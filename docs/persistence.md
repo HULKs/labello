@@ -464,7 +464,11 @@ its bounded sample, but a newer generation forces the next refresh. Index change
 remove departed image contributions; explicit repair invalidates its image.
 Restart rebuilds from authoritative files. Focus-window selection retains its
 historical event-prefix replay at a new boundary; current-user daily activity
-retains the separate projection described above.
+retains the separate projection described above for final workflow counts.
+The workspace header reads the caller's confirmed items, tier and streak from
+the same immutable statistics snapshot as the leaderboard. Sampling this
+header can therefore activate a focus interval. Header, summary, ranking and
+chart responses create no separate persisted statistics artifacts.
 
 Memory grows with indexed images, configured tasks/classes, active lease contexts,
 contributor days and credited label awards. Raw events and annotation-version

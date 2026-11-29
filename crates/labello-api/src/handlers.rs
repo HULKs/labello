@@ -43,6 +43,7 @@ mod jobs;
 mod oauth_routes;
 pub(crate) mod prelabels;
 mod presence;
+mod statistics;
 mod tutorial;
 mod workflow;
 

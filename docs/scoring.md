@@ -121,7 +121,7 @@ The mobile podium stays visible with less vertical space. Its displayed value is
 rounding cannot reorder contributors. Negative selected-period totals use the same
 compression with a negative sign. Period totals include rewards and deductions
 on their event dates; history graphs retain the existing cumulative-through-day
-semantics. The UI shows one score, without a pending balance, plus today's label
+semantics. The podium keeps three slots and reports how many additional contributors tie with its last slot. Exact score hundredths are available on the podium. The UI shows one score, without a pending balance, plus today's label
 count, next daily tier, and multiplier. The existing activity and acceptance
 metrics remain available. Older servers without scoring support are explicitly
 identified rather than displayed as zero scores.

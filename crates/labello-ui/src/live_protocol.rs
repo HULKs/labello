@@ -401,6 +401,11 @@ pub(crate) enum UiMessage {
         request: RequestIdentity,
         result: Result<(KeybindingSet, Vec<labello_client::LegacyKeybindings>), UiRequestError>,
     },
+    WorkspaceStatisticsLoaded {
+        request: RequestIdentity,
+        activity: Box<labello_client::CurrentUserActivity>,
+        result: Result<Option<DatasetStats>, UiRequestError>,
+    },
     StatsLoaded {
         request: RequestIdentity,
         result: Result<DatasetStats, UiRequestError>,
@@ -1023,6 +1028,9 @@ impl UiMessage {
                 .as_ref()
                 .err()
                 .is_some_and(|error| error.unauthorized),
+            Self::WorkspaceStatisticsLoaded { result, .. } => {
+                result.as_ref().err().is_some_and(|e| e.unauthorized)
+            }
             Self::StatsLoaded { result, .. } => result
                 .as_ref()
                 .as_ref()
@@ -1095,6 +1103,7 @@ impl UiMessage {
             | Self::PresenceLoaded { request, .. }
             | Self::OverviewLoaded { request, .. }
             | Self::PreferencesLoaded { request, .. }
+            | Self::WorkspaceStatisticsLoaded { request, .. }
             | Self::StatsLoaded { request, .. }
             | Self::WorkflowHistoryLoaded { request, .. }
             | Self::AssignmentAvailabilityLoaded { request, .. }

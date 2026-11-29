@@ -20,13 +20,42 @@ impl LabelloApp {
             UiCommand::Stats {
                 request,
                 dataset_id,
-            } => self.spawn_message(request.clone(), async move {
-                let result = api
-                    .dataset_stats(&dataset_id)
-                    .await
-                    .map_err(UiRequestError::from);
-                UiMessage::StatsLoaded { request, result }
-            }),
+            } => {
+                let full = self.statistics_visible();
+                self.spawn_message(request.clone(), async move {
+                    match api.current_user_activity(&dataset_id).await {
+                        Ok(activity)
+                            if activity.policy_version.is_some()
+                                || activity.confirmed_annotation_items.is_some() =>
+                        {
+                            let result = if full {
+                                api.dataset_stats(&dataset_id)
+                                    .await
+                                    .map(Some)
+                                    .map_err(UiRequestError::from)
+                            } else {
+                                Ok(None)
+                            };
+                            UiMessage::WorkspaceStatisticsLoaded {
+                                request,
+                                activity: Box::new(activity),
+                                result,
+                            }
+                        }
+                        Ok(_) => UiMessage::StatsLoaded {
+                            request,
+                            result: api
+                                .dataset_stats(&dataset_id)
+                                .await
+                                .map_err(UiRequestError::from),
+                        },
+                        Err(error) => UiMessage::StatsLoaded {
+                            request,
+                            result: Err(error.into()),
+                        },
+                    }
+                })
+            }
             UiCommand::AssignmentAvailability {
                 request,
                 dataset_id,

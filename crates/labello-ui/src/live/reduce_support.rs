@@ -1,4 +1,41 @@
 impl LabelloApp {
+    fn accept_workspace_statistics(
+        &mut self,
+        request: RequestIdentity,
+        activity: Option<labello_client::CurrentUserActivity>,
+        result: Result<Option<labello_domain::DatasetStats>, UiRequestError>,
+    ) {
+        if self.datasets.active_stats_request.as_ref()
+            != Some(&(request.request_id, self.config.dataset_id.clone()))
+            || request.dataset_id.as_ref() != Some(&self.config.dataset_id)
+        {
+            return;
+        }
+        self.datasets.active_stats_request = None;
+        self.loading.stats = false;
+        match result {
+            Ok(stats) => {
+                if let Some(stats) = stats {
+                    self.datasets.stats = stats;
+                    self.datasets.last_stats_completion = Some(Instant::now());
+                    self.datasets.stats_error = None;
+                }
+                self.datasets.personal_activity = activity.filter(|a| {
+                    a.dataset_id == self.config.dataset_id && a.user_id == self.config.user_id
+                });
+                if let Some(activity) = &self.datasets.personal_activity {
+                    self.datasets
+                        .stats
+                        .scoring_focus
+                        .clone_from(&activity.focus);
+                }
+            }
+            Err(error) => self.datasets.stats_error = Some(error.to_string()),
+        }
+        if std::mem::take(&mut self.datasets.refresh_stats_after_load) {
+            self.request_stats();
+        }
+    }
     fn reduce_support_message(
         &mut self,
         ctx: &egui::Context,
@@ -10,31 +47,12 @@ impl LabelloApp {
             UiMessage::Inspected { request, result } => self.accept_inspection(ctx, request, result),
             UiMessage::PresenceLoaded { request, result } => self.accept_presence(request, result),
             UiMessage::PresenceVisibilityRegained => self.request_presence(),
-                UiMessage::StatsLoaded { request, result } => {
-                    let dataset_id = request.dataset_id?;
-                    if !self.datasets.active_stats_request.as_ref().is_some_and(
-                        |(active_request_id, active_dataset_id)| {
-                            *active_request_id == request.request_id
-                                && active_dataset_id == &dataset_id
-                        },
-                    ) || self.config.dataset_id != dataset_id
-                    {
-                        return None;
-                    }
-                    self.datasets.active_stats_request = None;
-                    self.loading.stats = false;
-                    match result {
-                        Ok(stats) => {
-                            self.datasets.stats = stats;
-                            self.datasets.last_stats_completion = Some(Instant::now());
-                            self.datasets.stats_error = None;
-                        }
-                        Err(error) => self.datasets.stats_error = Some(error.to_string()),
-                    }
-                    if std::mem::take(&mut self.datasets.refresh_stats_after_load) {
-                        self.request_stats();
-                    }
-                }
+            UiMessage::WorkspaceStatisticsLoaded { request, activity, result } => {
+                self.accept_workspace_statistics(request,Some(*activity),result);
+            }
+            UiMessage::StatsLoaded {request,result} => {
+                self.accept_workspace_statistics(request,None,result.map(Some));
+            }
                 UiMessage::AssignmentAvailabilityLoaded { result, checked_assignments, .. } => {
                     self.work.availability.loading = false;
                     self.work.availability.last_attempt = Some(Instant::now());

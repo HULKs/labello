@@ -3,7 +3,7 @@ use super::*;
 #[derive(Debug)]
 pub(super) struct CachedStats {
     pub(super) generation: u64,
-    stats: DatasetStats,
+    stats: std::sync::Arc<DatasetStats>,
 }
 
 #[cfg(test)]
@@ -72,6 +72,11 @@ impl StatsCache {
 
 impl DatasetRepository {
     pub async fn dataset_stats(&self) -> StorageResult<DatasetStats> {
+        Ok((*self.statistics_snapshot().await?).clone())
+    }
+
+    /// Immutable projection shared by purpose-specific reads. Personal reads do not clone peer histories.
+    pub async fn statistics_snapshot(&self) -> StorageResult<std::sync::Arc<DatasetStats>> {
         let requested_generation = self.stats_cache.generation.load(Ordering::Acquire);
         {
             let cached = self.stats_cache.value.lock().await;
@@ -115,7 +120,7 @@ impl DatasetRepository {
         #[cfg(test)]
         self.stats_cache.scans.fetch_add(1, Ordering::Relaxed);
 
-        let stats = self.compute_dataset_stats().await?;
+        let stats = std::sync::Arc::new(self.compute_dataset_stats().await?);
         #[cfg(test)]
         if let Some(pause) = self.stats_cache.scan_pause.lock().await.take() {
             pause.started.notify_one();

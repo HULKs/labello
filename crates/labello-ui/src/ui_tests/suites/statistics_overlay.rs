@@ -1,5 +1,4 @@
 #[test]
-#[ignore = "D18: use the personal response's server UTC day for the header"]
 fn d18_header_counts_confirmed_items_on_server_day() {
     let api = Rc::new(SpyApi::new());
     api.state.borrow_mut().personal_activity = Some(serde_json::from_value(serde_json::json!({
@@ -1254,7 +1253,7 @@ fn statistics_score_chart_leads_and_mobile_controls_are_reachable() {
         assert!(harness.get_by_label("Highest score").rect().top()
             - harness.get_by_role_and_label(egui::accesskit::Role::Label, "Leaderboard").rect().top() < if size.x < 260.0 { 320.0 } else { 230.0 },
             "score chart must lead without expanding a disclosure at {size:?}");
-        let score_bar = harness.get_by_label("Score: rank 1, Taylor, 1627").rect();
+        let score_bar = harness.get_by_label("Score: rank 1, Taylor, 1627, 2648000 score hundredths").rect();
         assert!(score_bar.width() > (size.x.min(1050.0) - 100.0) / 4.0,
             "score chart must use the full content width at {size:?}: {score_bar:?}");
         let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
@@ -1541,4 +1540,22 @@ fn streak_item_tooltip_wraps_inside_narrow_viewports() {
             "Your streak: 4 day streak · 20/20 annotation items today · 2/30 review items today · Flame lit.");
         assert!(tooltip.rect().left() >= 0.0 && tooltip.rect().right() <= width, "tooltip exceeds viewport");
     }
+}
+
+#[test]
+fn header_success_then_first_summary_failure_offers_retry_without_image_count() {
+    let api = Rc::new(SpyApi::new());
+    api.state.borrow_mut().personal_activity = Some(labello_client::CurrentUserActivity::sample(
+        "demo".into(), "admin".into(), &stats(2), labello_domain::now(), Default::default(),
+    ));
+    let mut harness = loaded_work_harness(api.clone());
+    step_until(&mut harness, 20, |app| app.datasets.personal_activity.is_some());
+    assert_eq!(api.counts().dataset_stats, 0);
+    api.state.borrow_mut().fail_dataset_stats = true;
+    harness.state_mut().open_statistics();
+    harness.state_mut().datasets.overview.scope = crate::statistics::StatisticsScope::Workspace;
+    step_until(&mut harness, 20, |app| app.datasets.stats_error.is_some());
+    harness.step();
+    harness.get_by_label("Retry statistics");
+    assert!(harness.query_by_label("Metric Images").is_none());
 }

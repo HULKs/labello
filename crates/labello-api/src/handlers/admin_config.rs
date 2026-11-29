@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(super) struct DatasetPath {
-    dataset_id: String,
+    pub(super) dataset_id: String,
 }
 
 pub(super) fn revision(metadata: &DatasetMetadata) -> ApiResult<String> {

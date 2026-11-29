@@ -3,7 +3,10 @@ use labello_domain::{KeybindingSet, UserId};
 
 // Unlike the setup list, this enumeration fails closed on unreadable datasets:
 // skipping one would make an incomplete total appear complete.
-async fn accessible_datasets(state: &ApiState, actor: &Actor) -> ApiResult<Vec<DatasetMetadata>> {
+pub(super) async fn accessible_datasets(
+    state: &ApiState,
+    actor: &Actor,
+) -> ApiResult<Vec<DatasetMetadata>> {
     let root = state.datasets_root();
     let io = |source| labello_storage::StorageError::Io {
         path: root.to_owned(),
@@ -34,6 +37,9 @@ async fn accessible_datasets(state: &ApiState, actor: &Actor) -> ApiResult<Vec<D
             continue;
         }
         let metadata = state.repo(&id)?.load_dataset_config().await?;
+        if metadata.dataset_id != id {
+            return Err(ApiError::Internal("inconsistent dataset identity".into()));
+        }
         if ensure_any_dataset_role(&metadata, actor).is_ok() {
             datasets.push(metadata);
         }

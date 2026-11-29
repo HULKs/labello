@@ -40,3 +40,10 @@ export const recordedBoxObjectResponses: unknown = recordedBoxObjectJson;
 export type JobResource = Schemas['JobResource'];
 export type JobProgressEvent = Extract<Schemas['SessionEvent'], { type: 'jobProgress' }>;
 export const recordedIngestActivity: unknown = recordedIngestJson;
+
+export type StatisticsRanking =
+	operations['statisticsRankings']['responses'][200]['content']['application/json'];
+export type StatisticsChart =
+	operations['statisticsChart']['responses'][200]['content']['application/json'];
+export type WorkspaceHeader =
+	operations['workspaceStatisticsHeader']['responses'][200]['content']['application/json'];

@@ -1626,30 +1626,33 @@ pub(crate) async fn offline_sync(
 
 pub(crate) async fn current_user_activity(
     State(state): State<ApiState>,
-    Path(dataset_id): Path<DatasetId>,
+    Path(path): Path<super::admin_config::DatasetPath>,
     headers: HeaderMap,
-) -> ApiResult<impl IntoResponse> {
+) -> ApiResult<axum::response::Response> {
+    let dataset_id = DatasetId::from(path.dataset_id);
     let actor = actor_from_headers(&state, &headers)?;
     let repo = state.repo(&dataset_id)?;
     let metadata = repo.load_dataset_config().await?;
+    if metadata.dataset_id != dataset_id {
+        return Err(ApiError::Internal("inconsistent dataset identity".into()));
+    }
     ensure_any_dataset_role(&metadata, &actor)?;
     // A cold scan can cross midnight. Retry once for the new server day instead
     // of returning an old window with a sample timestamp from the next day.
     for _ in 0..2 {
         let window = labello_domain::UtcActivityWindow::containing(labello_domain::now());
         let counts = repo.daily_activity(&actor.user_id, window).await?;
+        let stats = repo.statistics_snapshot().await?;
         let sampled_at = labello_domain::now();
         if window.contains(sampled_at) {
-            return Ok((
-                [(axum::http::header::CACHE_CONTROL, "no-store")],
-                Json(labello_client::CurrentUserActivity {
-                    dataset_id,
-                    user_id: actor.user_id,
-                    window,
-                    sampled_at,
-                    counts,
-                }),
-            ));
+            let header = labello_domain::reads::CurrentUserActivity::sample(
+                dataset_id,
+                actor.user_id,
+                &stats,
+                sampled_at,
+                counts,
+            );
+            return super::statistics::response(header);
         }
     }
     Err(ApiError::Conflict("Activity window changed; retry.".into()))
@@ -1659,7 +1662,7 @@ pub(crate) async fn stats(
     State(state): State<ApiState>,
     Path(dataset_id): Path<DatasetId>,
     headers: HeaderMap,
-) -> ApiResult<Json<labello_domain::DatasetStats>> {
+) -> ApiResult<impl IntoResponse> {
     let actor = actor_from_headers(&state, &headers)?;
     let repo = state.repo(&dataset_id)?;
     let metadata = repo.load_dataset_config().await?;
@@ -1673,7 +1676,10 @@ pub(crate) async fn stats(
             }
         }
     }
-    Ok(Json(stats))
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(stats),
+    ))
 }
 
 pub(crate) async fn get_keybindings(

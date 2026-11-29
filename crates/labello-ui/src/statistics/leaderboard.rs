@@ -716,7 +716,8 @@ impl LeaderboardState {
                 ui.label("Reviewing a label earns 30% of its base value once per reviewer. Rejection deducts 50% once per label; an accepted geometry correction earns its author 20% once. Correction never refunds the rejection. Review and correction points receive no bonuses or daily-tier progress.");
                 ui.label("Score = 10 × square root of total points, rounded down. Rankings use exact points. Periods include deductions made during that period, so period scores can be negative. Historical work earns points; focus bonuses begin when scoring is activated.");
             }
-            ui.label("Streak: complete 20 annotation items or 30 review items per UTC day in this dataset. Gray flames still need today's goal; lit flames have reached it. Missing a day resets the streak. Streaks always use full history, regardless of the selected period.");
+            let scope = if aggregate {"across accessible datasets"} else {"in this dataset"};
+            ui.label(format!("Streak: complete 20 annotation items or 30 review items per UTC day {scope}. Gray flames still need today's goal; lit flames have reached it. Missing a day resets the streak. Streaks always use full history, regardless of the selected period."));
             ui.label("Labeled: completed annotation Objects and Overview items per person, including empty Overviews. A whole skeleton is one item. Partial saves, Skip and repeated confirmations add no credit. Legacy image–workflow submissions count once. Imported and automatic work earn no labeling credit.");
             ui.label("Reviewed: completed review Objects and Overview items per person. Repeated confirmations add no credit; legacy reviews count distinct decisions. Acceptance: approvals received / all reviews received on your work. Corrections count as rejections. Unattributable reviews do not affect acceptance.");
             ui.label("Acceptance shows accepted / reviewed counts. No reviews means no rating. Equal scores share rank; acceptance ties list larger samples first.");
@@ -1019,8 +1020,16 @@ fn podium(ui: &mut egui::Ui, rows: &[Row<'_>], metric: usize) {
                         value(&row.total, metric).is_some_and(|v| v > 0.0)
                     }
                 })
-                .take(3)
                 .collect();
+            if let Some((rank, _)) = winners.get(2) {
+                let tied = winners[3..]
+                    .iter()
+                    .take_while(|(other, _)| other == rank)
+                    .count();
+                if tied > 0 {
+                    ui.label(format!("and {tied} tied"));
+                }
+            }
             if winners.is_empty() {
                 ui.label("No ranked activity");
                 return;
@@ -1079,6 +1088,12 @@ fn podium(ui: &mut egui::Ui, rows: &[Row<'_>], metric: usize) {
                             row.name,
                             display(&row.total, metric)
                         );
+                        let label = if metric == 3 {
+                            format!("{label}, {} score hundredths", row.total.score.total())
+                        } else {
+                            label
+                        };
+                        let response = response.on_hover_text(&label);
                         response.widget_info(|| {
                             egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label)
                         });
@@ -1331,7 +1346,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "package 36 discloses contributors tied beyond the third podium slot"]
     fn d19_podium_announces_additional_tie() {
         use egui_kittest::{Harness, kittest::Queryable};
 

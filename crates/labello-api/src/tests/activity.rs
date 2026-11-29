@@ -285,3 +285,67 @@ async fn d18_object_review_credits_one_item_before_final_task_review() {
     let personal = activity_counts(&app, reviewer).await;
     assert_eq!(personal.counts.final_task_reviews, 0);
 }
+
+#[tokio::test]
+async fn statistics_scope_rechecks_membership_and_preserves_replayed_metrics() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    prepare_correction_task(&app, false, true, "rank.png").await;
+    let user = "reviewer_2";
+    async fn read(app: &axum::Router, path: &str, user: &str) -> serde_json::Value {
+        let response = activity_response(app, path, Some(user)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap()
+    }
+    let repo = state.repo(&DatasetId::from("ds")).unwrap();
+    let mut expected = repo.dataset_stats().await.unwrap();
+    let people = expected.contributors.take().unwrap();
+    let day = &expected.throughput[0].day;
+    let chart = |bound: &str| format!("/statistics/chart?datasetId=ds&start={bound}&end={bound}");
+    let canonical = read(&app, &chart(day), user).await;
+    assert!(!canonical["data"]["throughput"].as_array().unwrap().is_empty());
+    let padded = read(&app, &chart(&format!("%2B00{day}")), user).await;
+    assert_eq!(canonical["data"], padded["data"]);
+    expected.throughput.clear();
+    let summary = read(&app, "/statistics/summary?datasetId=ds", user).await;
+    assert_eq!(
+        summary["data"]["datasets"][0]["stats"],
+        serde_json::to_value(expected).unwrap()
+    );
+    let rank = read(&app, "/statistics/rankings?metric=labeled", user).await;
+    assert_eq!(rank["scope"], "across accessible datasets");
+    let rows = rank["data"]["rows"].as_array().unwrap();
+    assert!(!rows.is_empty());
+    for row in rows {
+        let history = &people[&UserId::from(row["userId"].as_str().unwrap())].history;
+        let mut totals = labello_domain::ContributorDay::default();
+        for day in history {
+            totals.accumulate(day)
+        }
+        assert_eq!(row["totals"], serde_json::to_value(totals).unwrap());
+    }
+    let mut metadata = repo.load_dataset().await.unwrap();
+    metadata
+        .role_assignments
+        .retain(|r| r.user_id.as_str() != user);
+    repo.save_dataset(&metadata).await.unwrap();
+    let summary = read(&app, "/statistics/summary", user).await;
+    assert!(summary["data"]["datasets"].as_array().unwrap().is_empty());
+    let rank = read(&app, "/statistics/rankings?metric=labeled", user).await;
+    assert_eq!(rank["data"]["total"], 0);
+    for path in [
+        "/statistics/summary?datasetId=ds",
+        "/statistics/rankings?datasetId=ds",
+        "/statistics/chart?datasetId=ds&start=2026-01-01&end=2026-01-02",
+    ] {
+        assert!(
+            !activity_response(&app, path, Some(user))
+                .await
+                .status()
+                .is_success()
+        );
+    }
+}
