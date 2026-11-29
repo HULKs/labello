@@ -28,10 +28,15 @@
 	let search = $state('');
 
 	async function choose(id: ActionId) {
+		// The click or Enter that chose the result, for the activation gate. A
+		// press the gate refuses (it began while a decision was busy) leaves the
+		// search open; release and choose again.
+		const from = actions.currentPress();
+		if (!actions.wouldActivate(id, { from })) return;
 		open = false;
 		// Run after focus has returned, so the action acts on the workspace, not the dialog.
 		await tick();
-		actions.run(id);
+		actions.activate(id, { from });
 	}
 </script>
 

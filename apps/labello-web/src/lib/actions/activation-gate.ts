@@ -1,116 +1,152 @@
 /**
- * Which presses may activate an action: one press, one activation, and only
- * when the action was available as the press started and is still available
- * when it activates.
+ * The activation contract for completion actions (Confirm & next and the other
+ * decisions that advance to the next item):
  *
- * Every outstanding press is tracked on its own, each key by physical code
- * and each pointer (mouse, touch, pen) by `pointerId`, so interleaved presses
- * cannot clear or reuse each other's state. A press that starts while the
- * action is unavailable is spent: holding it until the action is available
- * again, or releasing it then, never activates.
+ * - Keyboard: Enter or Space activates on a fresh keydown only, through a
+ *   focused button or a shortcut. Auto-repeat and a held key never do, and a
+ *   key release never does (completion buttons cancel the browser's own key
+ *   click).
+ * - Pointer: a mouse, touch or pen click activates only for its own press, and
+ *   only if that press began while the action was available.
+ * - All clear: once a completion fires, the next one is admitted only after
+ *   every key and pointer press that was down at any moment since has been
+ *   released. A press that begins before then never activates. Held or
+ *   overlapping presses therefore confirm at most one item; release
+ *   everything and press again.
+ * - Every path (button, shortcut, command search, menu, script or assistive
+ *   technology) asks `activate`. One without a press needs only an available
+ *   action and a clear gate.
  *
- * Keys are decided at keydown, because a cancelled keydown is the only way to
- * stop a focused button's native click (Enter clicks on keydown, Space on
- * release). Pointer presses are decided at their click, which the browser
- * dispatches on release whatever `aria-disabled` says. Clicks without a
- * pointer (keyboard activation admitted at keydown, assistive technology,
- * `element.click()`) only need the action to be available.
- *
- * Pure bookkeeping: the registry translates DOM events into these calls.
+ * Presses are tracked on their own: keys by physical code, pointers by
+ * `pointerId`. Pure bookkeeping: the registry translates DOM events and says
+ * which press, if any, an activation came from.
  */
 
-/** Where a click came from, as far as the click event can tell. */
-export type ClickSource =
-	/** A pointer click with its `pointerId`, or undefined when the event has none. */
-	| { kind: 'pointer'; pointerId: number | undefined }
-	/** Keyboard activation, assistive technology or a script. */
-	| { kind: 'other' };
+/** A press: `key:<code>` or `pointer:<pointerId>`. */
+export type PressId = `key:${string}` | `pointer:${number}`;
 
-interface KeyPress {
-	/** The latest keydown for this code started the press (not auto-repeat or held). */
+export const keyPress = (code: string): PressId => `key:${code}`;
+export const pointerPress = (pointerId: number): PressId => `pointer:${pointerId}`;
+
+interface Press {
+	down: boolean;
+	/** Keys: the latest keydown began this press, it is not auto-repeat or held. */
 	fresh: boolean;
-	/** The press was offered to an action; later keydowns of it never activate. */
+	/** The gate was clear when the press began. */
+	clear: boolean;
+	/** Completions fired before the press began. */
+	fired: number;
+	/** Completion actions available when the press began. */
+	enabled: Set<string>;
+	/** The press activated something or was cancelled; it never activates again. */
 	spent: boolean;
 }
 
-interface PointerPress {
-	/** The action whose control the press started on. */
-	action: string;
-	/** The action was available when the press started. */
-	startedEnabled: boolean;
-	released: boolean;
-}
-
 export class ActivationGate {
-	#keys = new Map<string, KeyPress>();
-	#pointers = new Map<number, PointerPress>();
-	/** The pointer released most recently, for clicks that do not name theirs. */
-	#lastReleased: number | undefined;
+	#presses = new Map<PressId, Press>();
+	#fired = 0;
+	#clear = true;
 
-	/** A keydown for `code`. Auto-repeat, or a key already down, continues its press. */
-	keyDown(code: string, repeat: boolean): void {
-		const press = this.#keys.get(code);
-		if (press) press.fresh = false;
-		else this.#keys.set(code, { fresh: !repeat, spent: false });
+	/** A keydown. Auto-repeat, or a key already down, continues its press. */
+	keyDown(code: string, repeat: boolean, enabled: Iterable<string>): void {
+		const press = this.#presses.get(keyPress(code));
+		if (press?.down) press.fresh = false;
+		else this.#begin(keyPress(code), enabled, !repeat);
 	}
 
-	/** A keyup for `code`: the next keydown starts a new press. */
 	keyUp(code: string): void {
-		this.#keys.delete(code);
+		this.#end(keyPress(code));
 	}
 
 	/**
-	 * The current keydown of `code` offers to activate a completion action that
-	 * is `enabled` now. Admits only the first keydown of a fresh press, and only
-	 * when the action is enabled; the press is spent either way.
+	 * Every key is up. macOS sends no keyup for keys released while Meta is
+	 * held, so Meta's release ends them all.
 	 */
-	admitKey(code: string, enabled: boolean): boolean {
-		const press = this.#keys.get(code) ?? { fresh: true, spent: false };
-		this.#keys.set(code, press);
-		if (!press.fresh || press.spent) return false;
-		press.spent = true;
-		return enabled;
+	allKeysUp(): void {
+		for (const [id, press] of this.#presses) if (id.startsWith('key:')) press.down = false;
+		this.#settle();
 	}
 
-	/** A pointer press starts on the control of `action`, which is `enabled` now. */
-	pointerDown(pointerId: number, action: string, enabled: boolean): void {
-		this.#pointers.set(pointerId, { action, startedEnabled: enabled, released: false });
+	pointerDown(pointerId: number, enabled: Iterable<string>): void {
+		this.#begin(pointerPress(pointerId), enabled, true);
 	}
 
-	/** A pointer is released anywhere. Its click, if any, follows. */
 	pointerUp(pointerId: number): void {
-		const press = this.#pointers.get(pointerId);
-		if (press) press.released = true;
-		this.#lastReleased = pointerId;
+		this.#end(pointerPress(pointerId));
 	}
 
-	/** The browser took the pointer over (scroll, gesture): no click belongs to it. */
+	/** The browser took the pointer over (scroll, gesture): its press never activates. */
 	pointerCancel(pointerId: number): void {
-		this.#pointers.delete(pointerId);
+		const press = this.#presses.get(pointerPress(pointerId));
+		if (press) press.spent = true;
+		this.#end(pointerPress(pointerId));
+	}
+
+	/** The control the press began on showed `action` as unavailable (for example busy). */
+	unavailableAtStart(id: PressId, action: string): void {
+		this.#presses.get(id)?.enabled.delete(action);
 	}
 
 	/**
-	 * A click on the control of `action`, which is `enabled` now. Returns
-	 * whether it activates. A pointer click consumes its press and counts only
-	 * if that press started on this action while it was enabled.
+	 * Whether completion `action`, `enabled` now, activates for the press `from`
+	 * (undefined: no press, such as a script or assistive technology). Records
+	 * the firing when it does.
 	 */
-	click(action: string, source: ClickSource, enabled: boolean): boolean {
-		if (source.kind === 'other') return enabled;
-		const pointerId = source.pointerId ?? this.#lastReleased;
-		if (pointerId === undefined) return false;
-		const press = this.#pointers.get(pointerId);
-		this.#pointers.delete(pointerId);
-		if (!press || press.action !== action || !press.released) return false;
-		return press.startedEnabled && enabled;
+	activate(action: string, from: PressId | undefined, enabled: boolean): boolean {
+		if (!this.admits(action, from, enabled)) return false;
+		const press = from && this.#presses.get(from);
+		if (press) press.spent = true;
+		this.#fired += 1;
+		this.#clear = !this.#anyDown();
+		return true;
+	}
+
+	/** Whether `activate` would admit this, without recording anything. */
+	admits(action: string, from: PressId | undefined, enabled: boolean): boolean {
+		if (!enabled || !this.#clear) return false;
+		if (!from) return true;
+		const press = this.#presses.get(from);
+		if (!press || press.spent || !press.clear || press.fired !== this.#fired) return false;
+		if (!press.enabled.has(action)) return false;
+		// Keys act on their fresh keydown; pointers on the click after release.
+		return from.startsWith('key:') ? press.down && press.fresh : !press.down;
 	}
 
 	/**
 	 * Focus left the window or the page was hidden: releases may never arrive.
-	 * Keys are fresh again; interrupted pointer presses never activate.
+	 * Forget every press; the gate is clear and held keys are fresh again.
 	 */
 	releaseAll(): void {
-		this.#keys.clear();
-		this.#pointers.clear();
-		this.#lastReleased = undefined;
+		this.#presses.clear();
+		this.#clear = true;
+	}
+
+	#begin(id: PressId, enabled: Iterable<string>, fresh: boolean): void {
+		// A released press is kept only for the click that follows its release;
+		// once another press begins, that click has had its turn.
+		for (const [other, press] of this.#presses) if (!press.down) this.#presses.delete(other);
+		this.#presses.set(id, {
+			down: true,
+			fresh,
+			clear: this.#clear,
+			fired: this.#fired,
+			enabled: new Set(enabled),
+			spent: false
+		});
+	}
+
+	#end(id: PressId): void {
+		const press = this.#presses.get(id);
+		if (press) press.down = false;
+		this.#settle();
+	}
+
+	#settle(): void {
+		if (!this.#anyDown()) this.#clear = true;
+	}
+
+	#anyDown(): boolean {
+		for (const press of this.#presses.values()) if (press.down) return true;
+		return false;
 	}
 }

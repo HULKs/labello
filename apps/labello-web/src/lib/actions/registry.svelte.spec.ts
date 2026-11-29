@@ -130,77 +130,174 @@ describe('shortcut dispatch', () => {
 		expect(runs).toBe(0);
 	});
 
-	it('admits native activation of a focused control once per fresh press', () => {
+	it('acts on a focused completion button once per fresh keydown, never on release', () => {
 		const registry = new ActionRegistry({ apple: false });
-		const host = mount('<button>Confirm & next</button>');
-		const button = host.querySelector('button')!;
+		let runs = 0;
 		let enabled = true;
-		// The control asks first, then the window listener sees the same event.
-		const keydown = (init: KeyboardEventInit = {}) => {
-			let admitted: boolean | undefined;
+		registry.register('confirmAndNext', { run: () => runs++ });
+		const button = mount('<button>Confirm & next</button>').querySelector('button')!;
+		// The button handles Enter and Space itself; the window then sees the same event.
+		const keydown = (key: string, init: KeyboardEventInit = {}) => {
+			let prevented = false;
 			button.addEventListener(
 				'keydown',
-				(event) => (admitted = registry.admitNativeKey(event, enabled)),
+				(event) => {
+					registry.activateFromKey(event, 'confirmAndNext', enabled);
+					prevented = event.defaultPrevented;
+				},
 				{ once: true }
 			);
-			press(registry, button, 'Enter', { code: 'Enter', ...init });
-			return admitted;
+			press(registry, button, key, { code: key === ' ' ? 'Space' : key, ...init });
+			return prevented;
 		};
-		expect(keydown()).toBe(true);
-		expect(keydown({ repeat: true })).toBe(false);
-		// Held without a repeat flag (some platforms) is still not fresh.
-		expect(keydown()).toBe(false);
+		// The browser's own key click is always cancelled.
+		expect(keydown('Enter')).toBe(true);
+		expect(runs).toBe(1);
+		keydown('Enter', { repeat: true });
+		keydown('Enter');
+		expect(runs).toBe(1);
 		release(registry, 'Enter', 'Enter');
-		expect(keydown()).toBe(true);
-		registry.releaseAll();
-		expect(keydown()).toBe(true);
-		release(registry, 'Enter', 'Enter');
+		keydown(' ');
+		expect(runs).toBe(2);
+		release(registry, ' ');
 
-		// A press that starts while the control is busy is spent: once the control
-		// is enabled again, neither the held key nor its release counts.
+		// A press that starts while the control is busy never acts.
 		enabled = false;
-		expect(keydown()).toBe(false);
+		keydown('Enter');
 		enabled = true;
-		expect(keydown()).toBe(false);
-		expect(keydown({ repeat: true })).toBe(false);
+		keydown('Enter', { repeat: true });
 		release(registry, 'Enter', 'Enter');
-		expect(keydown()).toBe(true);
+		expect(runs).toBe(2);
+		keydown('Enter');
+		expect(runs).toBe(3);
 	});
 
-	it('judges a click by the press that made it', () => {
-		const registry = new ActionRegistry({ apple: false });
+	describe('activation from presses', () => {
 		const pointer = (type: string, pointerId: number, init: PointerEventInit = {}) =>
 			new PointerEvent(type, { pointerId, pointerType: 'mouse', ...init });
+		const key = (type: string, code: string, init: KeyboardEventInit = {}) =>
+			new KeyboardEvent(type, { key: code === 'Space' ? ' ' : code, code, ...init });
 
-		// Mouse pressed while busy, Enter pressed once enabled, mouse released.
-		registry.pointerDown(pointer('pointerdown', 1), 'confirmAndNext', false);
-		const enter = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter' });
-		expect(registry.admitNativeKey(enter, true)).toBe(true);
-		// Chromium's keyboard click: pointerId -1, no pointer type.
-		const keyboardClick = new PointerEvent('click', { pointerId: -1, pointerType: '' });
-		expect(registry.admitClick(keyboardClick, 'confirmAndNext', true)).toBe(true);
-		registry.pointerUp(pointer('pointerup', 1));
-		const mouseClick = pointer('click', 1, { detail: 1 });
-		expect(registry.admitClick(mouseClick, 'confirmAndNext', true)).toBe(false);
+		function setup() {
+			const registry = new ActionRegistry({ apple: false });
+			const state = { runs: 0, busy: false };
+			registry.register('confirmAndNext', {
+				run: () => {
+					state.runs += 1;
+					state.busy = true;
+				},
+				enabled: () => !state.busy
+			});
+			const down = (id: number, init: PointerEventInit = {}) =>
+				registry.pointerDownOn(pointer('pointerdown', id, init), 'confirmAndNext', !state.busy);
+			const click = (id: number, init: PointerEventInit = {}) => {
+				registry.handlePointerup(pointer('pointerup', id, init));
+				registry.handleClick(pointer('click', id, { detail: 1, ...init }));
+				registry.activate('confirmAndNext', { enabled: !state.busy });
+			};
+			const keyDown = (code: string, init: KeyboardEventInit = {}) =>
+				registry.activateFromKey(key('keydown', code, init), 'confirmAndNext', !state.busy);
+			const keyUp = (code: string) => registry.handleKeyup(key('keyup', code));
+			return { registry, state, down, click, keyDown, keyUp };
+		}
 
-		// A fresh mouse press and a touch tap each confirm once.
-		registry.pointerDown(pointer('pointerdown', 1), 'confirmAndNext', true);
-		registry.pointerUp(pointer('pointerup', 1));
-		expect(registry.admitClick(mouseClick, 'confirmAndNext', true)).toBe(true);
-		const touch = { pointerType: 'touch', detail: 1 };
-		registry.pointerDown(pointer('pointerdown', 7, touch), 'confirmAndNext', true);
-		registry.pointerUp(pointer('pointerup', 7, touch));
-		expect(registry.admitClick(pointer('click', 7, touch), 'confirmAndNext', true)).toBe(true);
-		expect(registry.admitClick(pointer('click', 7, touch), 'confirmAndNext', true)).toBe(false);
+		it('mouse held from busy across an Enter decision: Enter confirms, the mouse does not', () => {
+			const { state, down, click, keyDown, keyUp } = setup();
+			down(1);
+			click(1);
+			expect(state.runs).toBe(1);
+			down(1);
+			state.busy = false;
+			keyDown('Enter');
+			expect(state.runs).toBe(2);
+			keyUp('Enter');
+			state.busy = false;
+			click(1);
+			expect(state.runs).toBe(2);
+			down(1);
+			click(1);
+			expect(state.runs).toBe(3);
+		});
 
-		// A plain MouseEvent click with a count is attributed to the last release.
-		registry.pointerDown(pointer('pointerdown', 2), 'confirmAndNext', false);
-		registry.pointerUp(pointer('pointerup', 2));
-		const legacy = new MouseEvent('click', { detail: 1 });
-		expect(registry.admitClick(legacy, 'confirmAndNext', true)).toBe(false);
-		// A scripted or assistive-technology click needs only availability.
-		expect(registry.admitClick(new MouseEvent('click'), 'confirmAndNext', true)).toBe(true);
-		expect(registry.admitClick(new MouseEvent('click'), 'confirmAndNext', false)).toBe(false);
+		it('Space held from enabled, Enter, release Space: one confirmation', () => {
+			const { state, keyDown, keyUp } = setup();
+			keyDown('Space');
+			expect(state.runs).toBe(1);
+			keyDown('Enter');
+			state.busy = false;
+			keyDown('Space', { repeat: true });
+			keyUp('Space');
+			keyUp('Enter');
+			expect(state.runs).toBe(1);
+			keyDown('Space');
+			expect(state.runs).toBe(2);
+		});
+
+		it('mouse down, Space down, mouse up, Space up: one confirmation', () => {
+			const { state, down, click, keyDown, keyUp } = setup();
+			down(1);
+			keyDown('Space');
+			expect(state.runs).toBe(1);
+			state.busy = false;
+			click(1);
+			keyUp('Space');
+			expect(state.runs).toBe(1);
+			down(1);
+			click(1);
+			expect(state.runs).toBe(2);
+		});
+
+		it('a touch tap and a pen press each confirm once', () => {
+			const { state, down, click } = setup();
+			down(7, { pointerType: 'touch' });
+			click(7, { pointerType: 'touch' });
+			state.busy = false;
+			down(2, { pointerType: 'pen' });
+			click(2, { pointerType: 'pen' });
+			expect(state.runs).toBe(2);
+		});
+
+		it('attributes a synthesised click to the press being handled', () => {
+			const { registry, state, down } = setup();
+			// A menu item clicks itself on pointerup: the press began while busy.
+			state.busy = true;
+			down(1);
+			state.busy = false;
+			registry.handlePointerup(pointer('pointerup', 1));
+			registry.handleClick(new PointerEvent('click', { pointerId: -1, pointerType: '' }));
+			expect(registry.activate('confirmAndNext')).toBe(false);
+			// Command search captures the press, then activates after its dialog closes.
+			down(1);
+			registry.handlePointerup(pointer('pointerup', 1));
+			const from = registry.currentPress();
+			expect(registry.activate('confirmAndNext', { from })).toBe(true);
+		});
+
+		it('admits a click without a press only when available and clear', async () => {
+			const { registry, state, keyDown, keyUp } = setup();
+			await new Promise((resolve) => setTimeout(resolve));
+			expect(registry.activate('confirmAndNext', { from: null })).toBe(true);
+			state.busy = false;
+			keyDown('Space');
+			expect(state.runs).toBe(2);
+			state.busy = false;
+			// Space is still down: not clear.
+			expect(registry.activate('confirmAndNext', { from: null })).toBe(false);
+			keyUp('Space');
+			expect(registry.activate('confirmAndNext', { from: null })).toBe(true);
+			expect(registry.activate('confirmAndNext', { from: null })).toBe(false);
+		});
+
+		it('ends every key press when Meta is released', () => {
+			const { registry, state, keyDown } = setup();
+			keyDown('Space');
+			expect(state.runs).toBe(1);
+			state.busy = false;
+			// macOS: no keyup for Space while Meta was held.
+			registry.handleKeyup(key('keyup', 'MetaLeft', { key: 'Meta' }));
+			keyDown('Space');
+			expect(state.runs).toBe(2);
+		});
 	});
 
 	it('leaves arrow keys to the composite widget that has focus', () => {
@@ -267,6 +364,6 @@ describe('shortcut dispatch', () => {
 			disabledReason: 'Nothing to redo'
 		});
 		expect(registry.describe('undo')).toBeUndefined();
-		expect(registry.run('redo')).toBe(false);
+		expect(registry.activate('redo')).toBe(false);
 	});
 });

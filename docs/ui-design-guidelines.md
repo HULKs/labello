@@ -136,6 +136,16 @@ qualify a term; compact synonyms must be listed in the glossary.
   wrap long bindings. Keep the save/cancel row at its content height.
 - Popup menus and drawers suppress workspace shortcuts. Consume captured
   keyboard events before other controls process them.
+- Completion actions require a fresh press
+  ([annotation and review](annotation.md#canvas-and-shortcuts)). The Svelte web
+  client under construction in `apps/labello-web` states this as one
+  activation contract, detailed in its
+  [README](../apps/labello-web/README.md#design-system-and-action-catalog): a
+  key acts on a fresh keydown and never on its release; a pointer click acts
+  only for a press that began while the action was available; and after a
+  completion fires, the next is admitted only once every key and pointer press
+  that was down since has been released. Buttons, shortcuts, command search,
+  menus and assistive technology share that one path.
 - Use a danger action plus concise confirmation for destructive work. Never use
   double-click as confirmation.
 - Preserve 44-point targets, except for the inspector menu choices and compact

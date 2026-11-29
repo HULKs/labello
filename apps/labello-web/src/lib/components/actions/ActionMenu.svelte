@@ -41,7 +41,7 @@
 		apple={actions.apple}
 		textValue={entry.action.label}
 		data-action={entry.action.id}
-		onSelect={() => actions.run(entry.action.id)}
+		onSelect={() => actions.activate(entry.action.id)}
 	>
 		{catalog[entry.action.id].label}
 	</Menu.Item>

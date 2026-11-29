@@ -12,13 +12,17 @@
 	const actions = provideActions(registry);
 </script>
 
-<!-- Keys are recorded in the capture phase, before a focused control asks
-     whether its native activation may proceed. Presses whose release may never
-     arrive (focus left the window, the page was hidden) are forgotten. -->
+<!-- Presses are recorded in the capture phase, before any control sees them,
+     for the activation gate. Presses whose release may never arrive (focus left
+     the window, the page was hidden) are forgotten. -->
 <svelte:window
 	onkeydowncapture={(event: KeyboardEvent) => actions.observeKeydown(event)}
 	onkeydown={(event: KeyboardEvent) => actions.handleKeydown(event)}
-	onkeyup={(event: KeyboardEvent) => actions.handleKeyup(event)}
+	onkeyupcapture={(event: KeyboardEvent) => actions.handleKeyup(event)}
+	onpointerdowncapture={(event: PointerEvent) => actions.handlePointerdown(event)}
+	onpointerupcapture={(event: PointerEvent) => actions.handlePointerup(event)}
+	onpointercancelcapture={(event: PointerEvent) => actions.handlePointercancel(event)}
+	onclickcapture={(event: MouseEvent) => actions.handleClick(event)}
 	onblur={() => actions.releaseAll()}
 />
 <svelte:document

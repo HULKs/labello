@@ -57,14 +57,24 @@ no third-party font and a future CSP needs no font origin.
   server's persisted keybinding IDs. Screens offer actions through the
   registry in `registry.svelte.ts`; buttons (`ActionButton`), the More menu
   (`ActionMenu`), the overflowing bar (`ActionBar`), command search
-  (`CommandSearch`, Ctrl+K or ⌘K) and the keyboard all read it. Completion
-  actions fire once per fresh key press, through a shortcut or a focused
-  button's own Enter or Space: a held key waits for release. The activation
-  gate in `activation-gate.ts` tracks every key and pointer press on its own:
-  a press that starts while the action is unavailable (for example busy)
-  never activates it, even when released after it is available again. Text
-  fields, menus and dialogs suppress workspace shortcuts; a drawer accepts
-  only its own toggle.
+  (`CommandSearch`, Ctrl+K or ⌘K) and the keyboard all read it, and every
+  activation goes through `ActionRegistry.activate`. Text fields, menus and
+  dialogs suppress workspace shortcuts; a drawer accepts only its own toggle.
+- Completion actions (Confirm & next and the other decisions that advance)
+  follow one activation contract, enforced by `activation-gate.ts`:
+  - Keyboard: a focused button's Enter or Space, or the action's shortcut,
+    acts on a fresh keydown only. Auto-repeat and held keys never act, and a
+    key release never does: completion buttons cancel the browser's own key
+    click.
+  - Pointer: a mouse, touch or pen click acts only for its own press, and only
+    if that press began while the action was available.
+  - All clear: once a completion fires, the next one is admitted only after
+    every key and pointer press that was down at any moment since has been
+    released. Held or overlapping presses confirm at most one item; release
+    everything and press again.
+  - Buttons, shortcuts, command search, the More menu, scripts and assistive
+    technology all take this path. An activation without a press needs only
+    an available action and a clear gate.
 - Product strings, including action names, live in `src/lib/strings/en.ts`.
 
 In development, `/dev/gallery` shows every component with sample content and

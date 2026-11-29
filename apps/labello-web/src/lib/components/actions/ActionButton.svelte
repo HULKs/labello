@@ -69,23 +69,25 @@
 		chords[0] ? `${action.label} (${formatChord(chords[0], actions.apple)})` : action.label
 	);
 
-	// One press, one activation, and only from a press that started while the
-	// action was available (the registry's activation gate). A mouse, touch or
-	// pen press is judged at its click, which the browser sends on release even
-	// to an `aria-disabled` button.
-	function activate(event: MouseEvent) {
-		if (actions.admitClick(event, id, enabled)) actions.run(id);
+	// Every activation goes through the registry, which applies the activation
+	// gate to completion actions: a pointer click counts only for a press that
+	// began while the action was available and the gate was clear.
+	function activate() {
+		actions.activate(id, { enabled });
 	}
 
-	// Keys are judged at keydown, the only point where a native click can be
-	// cancelled (Enter clicks on keydown, Space on release). A completion action
-	// takes one fresh press that starts while it is enabled, so neither a held
-	// key nor one pressed while busy confirms the next item. Other actions may
-	// repeat, but not from a press that finds them unavailable.
+	// A completion button acts on a fresh Enter or Space keydown and cancels
+	// the browser's own key click, so a key release never activates it. Other
+	// buttons keep native activation, except from a press that finds them
+	// unavailable.
 	function keydown(event: KeyboardEvent) {
 		if (event.key !== 'Enter' && event.key !== ' ') return;
-		const admitted = action.completion ? actions.admitNativeKey(event, enabled) : enabled;
-		if (!admitted) event.preventDefault();
+		if (action.completion) actions.activateFromKey(event, id, enabled);
+		else if (!enabled) event.preventDefault();
+	}
+
+	function keyup(event: KeyboardEvent) {
+		if (action.completion && event.key === ' ') event.preventDefault();
 	}
 
 	const own = $derived({
@@ -99,10 +101,9 @@
 			chords.map((chord) => ariaChord(chord, actions.apple)).join(' ') || undefined,
 		'aria-describedby': describedby,
 		onclick: activate,
-		onpointerdown: (event: PointerEvent) => actions.pointerDown(event, id, enabled),
-		onpointerup: (event: PointerEvent) => actions.pointerUp(event),
-		onpointercancel: (event: PointerEvent) => actions.pointerCancel(event),
-		onkeydown: keydown
+		onpointerdown: (event: PointerEvent) => actions.pointerDownOn(event, id, enabled),
+		onkeydown: keydown,
+		onkeyup: keyup
 	});
 </script>
 

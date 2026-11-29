@@ -103,7 +103,7 @@ test.describe('gallery keyboard', () => {
 		await expect(decision).not.toHaveAttribute('aria-busy');
 	});
 
-	test('confirms once while Space is held on the focused decision, on its release', async ({
+	test('confirms on the Space keydown of the focused decision, not again while held or on release', async ({
 		page
 	}) => {
 		await page.goto('/dev/gallery');
@@ -113,19 +113,46 @@ test.describe('gallery keyboard', () => {
 		const confirmed = page.getByRole('list', { name: 'Notifications' }).getByText('Confirmed.');
 		await decision.focus();
 
-		// Space activates a button on release; auto-repeat while held does nothing.
 		await page.keyboard.down('Space');
-		for (let repeat = 0; repeat < 5; repeat += 1) {
+		await expect(decision).toHaveAttribute('aria-busy', 'true');
+		while ((await decision.getAttribute('aria-busy')) === 'true') {
 			await page.keyboard.down('Space');
 			await page.waitForTimeout(50);
 		}
-		await expect(decision).not.toHaveAttribute('aria-busy');
-		await page.keyboard.up('Space');
-		await expect(decision).toHaveAttribute('aria-busy', 'true');
 		await expect(confirmed).toHaveCount(1);
+		await page.keyboard.down('Space');
+		await page.keyboard.up('Space');
+		await page.waitForTimeout(300);
 		await expect(decision).not.toHaveAttribute('aria-busy');
 		await expect(confirmed).toHaveCount(1);
 		await expect(decision).toBeFocused();
+	});
+
+	// All clear: after a decision, held or overlapping presses never confirm the
+	// next item; everything has to be released first.
+	test('Space held from enabled, then Enter, then Space released: one confirmation', async ({
+		page
+	}) => {
+		await page.goto('/dev/gallery');
+		const decision = page
+			.getByTestId('decision-sample')
+			.getByRole('button', { name: 'Confirm & next' });
+		const confirmed = page.getByRole('list', { name: 'Notifications' }).getByText('Confirmed.');
+		await decision.focus();
+
+		await page.keyboard.down('Space');
+		await expect(decision).toHaveAttribute('aria-busy', 'true');
+		await page.keyboard.press('Enter');
+		await expect(decision).not.toHaveAttribute('aria-busy');
+		await page.keyboard.press('Enter');
+		await page.keyboard.up('Space');
+		await page.waitForTimeout(300);
+		await expect(decision).not.toHaveAttribute('aria-busy');
+		await expect(confirmed).toHaveCount(1);
+
+		await page.keyboard.press('Space');
+		await expect(decision).toHaveAttribute('aria-busy', 'true');
+		await expect(confirmed).toHaveCount(2);
 	});
 
 	// A press that starts while the decision is busy is not a decision, even
@@ -354,6 +381,67 @@ test.describe('gallery mixed presses', () => {
 		await decision.click();
 		await expect(decision).toHaveAttribute('aria-busy', 'true');
 		await expect(confirmed).toHaveCount(3);
+	});
+});
+
+test.describe('gallery all clear', () => {
+	test.use({ viewport: { width: 1440, height: 1000 } });
+
+	test('mouse down, Space down, mouse up, Space up: one confirmation', async ({ page }) => {
+		await page.goto('/dev/gallery');
+		const decision = page
+			.getByTestId('decision-sample')
+			.getByRole('button', { name: 'Confirm & next' });
+		const confirmed = page.getByRole('list', { name: 'Notifications' }).getByText('Confirmed.');
+		await expect(decision).toHaveAttribute('aria-keyshortcuts', 'Space');
+		await decision.hover();
+
+		await page.mouse.down();
+		await expect(decision).toBeFocused();
+		await page.keyboard.down('Space');
+		await expect(decision).toHaveAttribute('aria-busy', 'true');
+		await page.mouse.up();
+		await expect(decision).not.toHaveAttribute('aria-busy');
+		await page.keyboard.up('Space');
+		await page.waitForTimeout(300);
+		await expect(decision).not.toHaveAttribute('aria-busy');
+		await expect(confirmed).toHaveCount(1);
+
+		await decision.click();
+		await expect(decision).toHaveAttribute('aria-busy', 'true');
+		await expect(confirmed).toHaveCount(2);
+	});
+
+	test('command search: a press on the busy decision result released after enable does not confirm', async ({
+		page
+	}) => {
+		await page.goto('/dev/gallery');
+		const decision = page
+			.getByTestId('decision-sample')
+			.getByRole('button', { name: 'Confirm & next' });
+		const confirmed = page.getByRole('list', { name: 'Notifications' }).getByText('Confirmed.');
+		await expect(decision).toHaveAttribute('aria-keyshortcuts', 'Space');
+
+		await decision.click();
+		await expect(decision).toHaveAttribute('aria-busy', 'true');
+		await page.keyboard.press('Control+k');
+		const dialog = page.getByRole('dialog', { name: 'Search actions' });
+		const result = dialog.getByRole('option', { name: /Confirm & next/ });
+		await expect(result).toHaveAttribute('aria-disabled', 'true');
+		await result.hover();
+		await page.mouse.down();
+		await expect(result).toHaveAttribute('aria-disabled', 'false');
+		await expect(confirmed).toHaveCount(1);
+		await page.mouse.up();
+		await page.waitForTimeout(300);
+		await expect(decision).not.toHaveAttribute('aria-busy');
+		await expect(confirmed).toHaveCount(1);
+		// The refused press leaves the search open; a fresh click confirms.
+		await expect(dialog).toBeVisible();
+		await result.click();
+		await expect(dialog).toBeHidden();
+		await expect(decision).toHaveAttribute('aria-busy', 'true');
+		await expect(confirmed).toHaveCount(2);
 	});
 });
 

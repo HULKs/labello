@@ -8,8 +8,15 @@ import {
 	type ActionId,
 	type BindingOverrides
 } from './catalog.js';
-import { ActivationGate, type ClickSource } from './activation-gate.js';
+import { ActivationGate, keyPress, pointerPress, type PressId } from './activation-gate.js';
 import { chordFromEvent, chordsEqual, isApplePlatform, type Chord } from './chords.js';
+
+export interface ActivationOptions {
+	/** The control's own availability, when it knows more (busy). */
+	enabled?: boolean;
+	/** The press it came from, captured with `currentPress()`; null for none. */
+	from?: PressId | null;
+}
 
 /** What a mounted screen offers for one catalogue action. */
 export interface ActionHandler {
@@ -106,10 +113,14 @@ export class ActionRegistry {
 	#handlers = new SvelteMap<ActionId, ActionHandler[]>();
 	overrides = $state<BindingOverrides>({});
 	readonly apple: boolean;
-	/** Which key and pointer presses may still activate an action. Never rendered. */
+	/** Which key and pointer presses may still activate a completion. Never rendered. */
 	#gate = new ActivationGate();
-	/** The keydown the gate has seen last, so each event counts once. */
-	#observed: KeyboardEvent | undefined;
+	/** The last input event the gate has seen, so each one counts once. */
+	#observed: Event | undefined;
+	/** The press whose input event is being handled now, if any. */
+	#current: PressId | undefined;
+	/** The pointer released most recently, for clicks that do not name theirs. */
+	#lastPointer: number | undefined;
 
 	constructor(options: { overrides?: BindingOverrides; apple?: boolean } = {}) {
 		this.overrides = options.overrides ?? {};
@@ -159,12 +170,62 @@ export class ActionRegistry {
 		return actionIds.flatMap((id) => this.describe(id) ?? []);
 	}
 
-	/** Run `id` if it is registered and enabled. Returns whether it ran. */
-	run(id: ActionId): boolean {
+	/**
+	 * The one way to activate `id`, from a button, shortcut, menu, command
+	 * search or script. Returns whether it ran. An action runs only when it is
+	 * registered and enabled (`enabled`, when the control knows more, such as
+	 * busy). A completion action also has to pass the activation gate, for the
+	 * press whose input is being handled now, or `from` when the caller
+	 * captured it earlier with `currentPress()`.
+	 */
+	activate(id: ActionId, options: ActivationOptions = {}): boolean {
 		const handler = this.#handler(id);
-		if (!handler || !(handler.enabled?.() ?? true)) return false;
+		if (!handler || !this.#enabled(id, options)) return false;
+		if (catalog[id].completion && !this.#gate.activate(id, this.#from(options), true)) return false;
 		handler.run();
 		return true;
+	}
+
+	/** Whether `activate` would run `id` now, without running it. */
+	wouldActivate(id: ActionId, options: ActivationOptions = {}): boolean {
+		if (!this.#enabled(id, options)) return false;
+		return !catalog[id].completion || this.#gate.admits(id, this.#from(options), true);
+	}
+
+	#enabled(id: ActionId, options: ActivationOptions): boolean {
+		const handler = this.#handler(id);
+		return !!handler && (handler.enabled?.() ?? true) && options.enabled !== false;
+	}
+
+	#from(options: ActivationOptions): PressId | undefined {
+		return options.from === undefined ? this.#current : (options.from ?? undefined);
+	}
+
+	/**
+	 * The press whose input is being handled now, for a caller that activates
+	 * later in the same interaction (command search closes its dialog first).
+	 */
+	currentPress(): PressId | null {
+		return this.#current ?? null;
+	}
+
+	#completionsEnabled(): ActionId[] {
+		return actionIds.filter((id) => {
+			const handler = this.#handler(id);
+			return catalog[id].completion && !!handler && (handler.enabled?.() ?? true);
+		});
+	}
+
+	/**
+	 * Mark `press` as the input being handled. It stays current for the rest of
+	 * this task, so a click a widget synthesises from it (a menu's pointerup or
+	 * Enter) is still attributed to it.
+	 */
+	#handling(press: PressId | undefined): void {
+		this.#current = press;
+		setTimeout(() => {
+			if (this.#current === press) this.#current = undefined;
+		});
 	}
 
 	#match(chord: Chord): ActionDefinition | undefined {
@@ -176,13 +237,14 @@ export class ActionRegistry {
 	}
 
 	/**
-	 * Record a keydown with the gate once, whichever listener sees it first: the
-	 * window's capture listener, a focused control or the shortcut dispatcher.
+	 * Window capture-phase `keydown`, before any control sees it. Records the
+	 * press with the gate once, whichever listener sees the event first.
 	 */
 	observeKeydown(event: KeyboardEvent): void {
 		if (this.#observed === event) return;
 		this.#observed = event;
-		this.#gate.keyDown(keyCode(event), event.repeat);
+		this.#gate.keyDown(keyCode(event), event.repeat, this.#completionsEnabled());
+		this.#handling(keyPress(keyCode(event)));
 	}
 
 	/** Window `keydown`. Returns whether the event was consumed. */
@@ -194,77 +256,81 @@ export class ActionRegistry {
 		const action = this.#match(chord);
 		if (!action || shortcutSuppression(event, action)) return false;
 		event.preventDefault();
-		if (!action.completion) this.run(action.id);
-		else if (this.#gate.admitKey(keyCode(event), !!this.describe(action.id)?.enabled))
-			this.run(action.id);
+		this.activate(action.id);
 		return true;
 	}
 
 	/**
-	 * Keydown of Enter or Space on a focused control of a completion action,
-	 * which would activate it natively (Enter clicks on keydown and every
-	 * auto-repeat; Space clicks on release). The browser's activation never
-	 * passes through `handleKeydown`, so the control asks here and cancels the
-	 * keydown unless the gate admits the press: fresh, and started while the
-	 * action is `enabled`. Returns whether the activation may proceed.
+	 * Enter or Space on a focused completion button. The browser's own key
+	 * click is always cancelled, so a release never activates; the keydown
+	 * itself activates when the gate admits it. `enabled` is the control's view.
 	 */
-	admitNativeKey(event: KeyboardEvent, enabled: boolean): boolean {
+	activateFromKey(event: KeyboardEvent, id: ActionId, enabled: boolean): void {
 		this.observeKeydown(event);
-		return this.#gate.admitKey(keyCode(event), enabled);
+		event.preventDefault();
+		this.activate(id, { enabled });
 	}
 
-	/** Window `keyup`: the next keydown of this key is a new press. */
+	/** Window `keyup`. */
 	handleKeyup(event: KeyboardEvent): void {
-		this.#gate.keyUp(keyCode(event));
+		if (event.key === 'Meta') this.#gate.allKeysUp();
+		else this.#gate.keyUp(keyCode(event));
+		this.#handling(keyPress(keyCode(event)));
 	}
 
-	/** `pointerdown` on the control of `id`, which is `enabled` now. */
-	pointerDown(event: PointerEvent, id: ActionId, enabled: boolean): void {
-		this.#gate.pointerDown(event.pointerId, id, enabled);
+	/** Window capture-phase `pointerdown`. */
+	handlePointerdown(event: PointerEvent): void {
+		if (this.#observed === event) return;
+		this.#observed = event;
+		this.#gate.pointerDown(event.pointerId, this.#completionsEnabled());
+		this.#handling(pointerPress(event.pointerId));
 	}
 
-	/** `pointerup` on an action control. */
-	pointerUp(event: PointerEvent): void {
+	/**
+	 * `pointerdown` on the control of `id`: the control knows it is unavailable
+	 * (busy) although the action is registered as enabled.
+	 */
+	pointerDownOn(event: PointerEvent, id: ActionId, enabled: boolean): void {
+		this.handlePointerdown(event);
+		if (!enabled) this.#gate.unavailableAtStart(pointerPress(event.pointerId), id);
+	}
+
+	/** Window capture-phase `pointerup`. */
+	handlePointerup(event: PointerEvent): void {
 		this.#gate.pointerUp(event.pointerId);
+		this.#lastPointer = event.pointerId;
+		this.#handling(pointerPress(event.pointerId));
 	}
 
-	/** `pointercancel` on an action control. */
-	pointerCancel(event: PointerEvent): void {
+	/** Window capture-phase `pointercancel`. */
+	handlePointercancel(event: PointerEvent): void {
 		this.#gate.pointerCancel(event.pointerId);
 	}
 
 	/**
-	 * A click on the control of `id`, which is `enabled` now. Returns whether
-	 * it activates: a pointer click only for a press that started on this
-	 * action while it was enabled; keyboard and assistive-technology clicks
-	 * whenever the action is enabled (keys were admitted at keydown).
+	 * Window capture-phase `click`. Chromium sends a pointer's click as a
+	 * `PointerEvent` naming it; keyboard and scripted clicks have `pointerId`
+	 * -1 and no `pointerType`, and keep the press already being handled (a
+	 * widget's synthesised click) or none. A plain `MouseEvent` with a click
+	 * count, as older engines send, belongs to the pointer released last.
 	 */
-	admitClick(event: MouseEvent, id: ActionId, enabled: boolean): boolean {
-		return this.#gate.click(id, clickSource(event), enabled);
+	handleClick(event: MouseEvent): void {
+		if (typeof PointerEvent !== 'undefined' && event instanceof PointerEvent && event.pointerType)
+			this.#handling(pointerPress(event.pointerId));
+		else if (event.detail > 0 && this.#lastPointer !== undefined)
+			this.#handling(pointerPress(this.#lastPointer));
 	}
 
 	/** Window `blur` or a hidden page: releases may never arrive, so forget presses. */
 	releaseAll(): void {
 		this.#gate.releaseAll();
 		this.#observed = undefined;
+		this.#current = undefined;
 	}
 }
 
 function keyCode(event: KeyboardEvent): string {
 	return event.code || event.key;
-}
-
-/**
- * Chromium dispatches `click` as a `PointerEvent` naming the pointer that
- * pressed; keyboard and scripted clicks have `pointerId` -1 and no
- * `pointerType`. A plain `MouseEvent` click with a click count, as older
- * engines send, is a pointer click whose pointer the gate infers.
- */
-function clickSource(event: MouseEvent): ClickSource {
-	if (typeof PointerEvent !== 'undefined' && event instanceof PointerEvent && event.pointerType)
-		return { kind: 'pointer', pointerId: event.pointerId };
-	if (event.detail > 0) return { kind: 'pointer', pointerId: undefined };
-	return { kind: 'other' };
 }
 
 const registryKey = Symbol('labello-actions');
