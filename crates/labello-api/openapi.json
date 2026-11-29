@@ -1,0 +1,143 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Labello bundled client",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/build-information": {
+      "get": {
+        "operationId": "buildInformation",
+        "responses": {
+          "200": {
+            "description": "Compiled build identity",
+            "headers": {
+              "Cache-Control": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuildIdentity"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/options": {
+      "get": {
+        "operationId": "authOptions",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthOptions"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AuthOptions": {
+        "type": "object",
+        "properties": {
+          "githubOauth": {
+            "type": "boolean"
+          },
+          "localAdminLogin": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "githubOauth",
+          "localAdminLogin"
+        ]
+      },
+      "BuildIdentity": {
+        "type": "object",
+        "properties": {
+          "releaseTag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceCommit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ErrorCode": {
+        "type": "string",
+        "enum": [
+          "invalidRequest",
+          "unauthenticated",
+          "forbidden",
+          "notFound",
+          "conflict",
+          "internalError"
+        ]
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          },
+          "fieldErrors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            }
+          },
+          "message": {
+            "description": "Public description supplied by the handler.",
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "fieldErrors",
+          "requestId"
+        ]
+      },
+      "FieldError": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "message"
+        ]
+      }
+    }
+  }
+}

@@ -83,7 +83,7 @@ profiles_for_path() {
         crates/labello-storage/*)
             printf '%s\n' storage
             ;;
-        crates/labello-api/*|apps/labello-server/*|labello.server.example.toml)
+        crates/labello-contract/*|crates/labello-api/*|apps/labello-server/*|labello.server.example.toml)
             printf '%s\n' api
             ;;
         crates/labello-client/*)

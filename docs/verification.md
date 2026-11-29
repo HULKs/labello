@@ -515,3 +515,17 @@ and full aggregate output. Repeat when scheduling variance obscures claim or
 submit latency. Keep fixtures out of commits; temporary data is removed when the
 test finishes. A smoke run with 100 images and two rounds checks the procedure,
 not the production-scale performance claim.
+
+## Generated HTTP contract
+
+From the repository root, regenerate the bundled client's partial OpenAPI
+document with the production route registrations:
+
+```sh
+cargo run --locked -p labello-api --bin generate-openapi > crates/labello-api/openapi.json
+cargo test --locked -p labello-api --test openapi
+```
+
+Workspace tests run the same byte-for-byte comparison in CI. To preview
+TypeScript declarations before the frontend package owns its generated client,
+run `npx --yes openapi-typescript@7.10.1 crates/labello-api/openapi.json -o /tmp/labello-api.d.ts`.

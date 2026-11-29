@@ -9,9 +9,10 @@ use axum::{
     routing::{get, post, put},
 };
 use labello_client::{
-    AuthOptions, CreateDatasetRequest, DatasetSummary, DatasetUser, ImageExplorerQuery,
-    SessionInfo, SetDatasetRolesRequest, UpdateDatasetConfigRequest,
+    CreateDatasetRequest, DatasetSummary, DatasetUser, ImageExplorerQuery, SessionInfo,
+    SetDatasetRolesRequest, UpdateDatasetConfigRequest,
 };
+use labello_contract::AuthOptions;
 use labello_domain::{
     Actor, DatasetId, DatasetMetadata, DatasetRole, DatasetRoleAssignment, ImageExplorerPage,
     PrelabelConfig, TaskDefinition, TaskStatus,
@@ -40,6 +41,47 @@ mod oauth_routes;
 pub(crate) mod prelabels;
 mod presence;
 mod workflow;
+
+fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
+    use aide::axum::{ApiRouter, routing::get_with};
+    aide::generate::in_context(|ctx| {
+        ctx.schema
+            .subschema_for::<labello_contract::ErrorEnvelope>()
+    });
+    ApiRouter::new()
+        .api_route(
+            "/build-information",
+            get_with(deployment::build_information, |op| {
+                op.id("buildInformation")
+                    .response_with::<200, Json<labello_contract::BuildIdentity>, _>(
+                        |mut response| {
+                            response.inner().headers.insert(
+                                "Cache-Control".into(),
+                                serde_json::from_value(serde_json::json!({
+                                    "required": true,
+                                    "schema": {"type": "string", "const": "no-store"}
+                                }))
+                                .expect("valid OpenAPI response header"),
+                            );
+                            response.description("Compiled build identity")
+                        },
+                    )
+            }),
+        )
+        .api_route(
+            "/auth/options",
+            get_with(auth_options, |op| op.id("authOptions")),
+        )
+        .finish_api(api)
+}
+
+pub fn openapi_document() -> aide::openapi::OpenApi {
+    let mut api = aide::openapi::OpenApi::default();
+    api.info.title = "Labello bundled client".into();
+    api.info.version = env!("CARGO_PKG_VERSION").into();
+    let _router = documented_routes(&mut api);
+    api
+}
 
 pub fn router(state: ApiState) -> Router {
     let browser_origins = state.browser_origins().to_vec();
@@ -91,14 +133,12 @@ pub fn router(state: ApiState) -> Router {
         .layer(axum::middleware::from_fn(crate::logging::observe_response))
         .layer(PropagateRequestIdLayer::x_request_id())
         .option_layer(cors);
-    let app = Router::new()
+    let app = documented_routes(&mut Default::default())
         .route("/health", get(health))
         .route("/presence", get(presence::server_presence))
         .route("/deployment/readiness", get(deployment::readiness))
-        .route("/build-information", get(deployment::build_information))
         .route("/me", get(me))
         .route("/logout", post(logout))
-        .route("/auth/options", get(auth_options))
         .route("/auth/local-admin", post(local_admin_login))
         .route("/auth/github/login", get(oauth_routes::github_login))
         .route("/auth/github/callback", get(oauth_routes::github_callback))

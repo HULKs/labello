@@ -167,3 +167,14 @@ no inference worker, model delivery or personal configuration. Pure IoU policy
 stays in the domain. API acceptance verifies signed evidence before the assignment
 transaction commits provenance. Historical browser-reported evidence remains
 readable without being treated as server execution.
+
+## Generated HTTP contract
+
+`labello-contract` owns wire DTOs for the bundled client. It depends on serde
+and schemars 0.9. The domain crate continues to own disk schemas with schemars
+0.8. The API's `handlers::documented_routes` mounts the same aide registrations
+for production and for the [OpenAPI generator](../crates/labello-api/src/bin/generate-openapi.rs).
+Extend that function when migrating routes. The initial document covers
+`GET /auth/options` and `GET /build-information`. The shared error envelope
+is a component for future operations. Existing error responses are described
+in [the HTTP API reference](api.md).
