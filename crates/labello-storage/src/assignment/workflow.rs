@@ -6,9 +6,11 @@ use labello_domain::{
 };
 
 mod availability;
+pub(super) mod commands;
 mod edits;
 mod history;
 mod preparation;
+mod projection;
 pub(super) mod workspace;
 use workspace::{Workspace, WorkspaceLease};
 #[cfg(test)]
@@ -683,6 +685,7 @@ impl DatasetRepository {
             .ok_or_else(|| StorageError::InvalidAssignment("workflow does not exist".into()))?;
         if let Some(w) = workspace {
             self.require_open_selection(selection, w).await?;
+            self.prepare_review_history().await?;
         }
         if box_claim && task.annotation_type != labello_domain::AnnotationType::BoundingBox {
             return Err(StorageError::InvalidAssignment(
@@ -703,6 +706,49 @@ impl DatasetRepository {
                 .has_independent_workflow_review(&metadata, user)
                 .await?;
         let mut excluded = excluded.to_vec();
+        // Treat the most recent skipped visit as the last choice for the next
+        // claim. The release and draft (when present) share an atomic batch.
+        if workspace.is_some()
+            && let Some(last) = self
+                .review_history_cache
+                .workflow_history(user, selection, metadata.workflow_queue.history_depth)?
+                .first()
+        {
+            let state = self
+                .workflow_polling_state(&last.image_id, metadata.bounding_box_visibility)
+                .await?;
+            let visit = state.assignments.iter().rev().find(|assignment| {
+                assignment.assigned_to == *user
+                    && state
+                        .workflow_assignments
+                        .get(&assignment.assignment_id)
+                        .is_some_and(|context| {
+                            context
+                                .source_assignment_id
+                                .as_ref()
+                                .unwrap_or(&assignment.assignment_id)
+                                == &last.assignment_id
+                        })
+            });
+            if let Some(visit) = visit
+                && visit.status == AssignmentStatus::Cancelled
+            {
+                let events = self.load_events(&last.image_id).await?;
+                let skipped=events.iter().rev().any(|e| {
+                    e.event_id.as_str().ends_with("_skip") && matches!(
+                        &e.payload,EventPayload::AssignmentUpdated {assignment} if assignment.assignment_id==visit.assignment_id
+                    )
+                });
+                if skipped {
+                    excluded.push(WorkflowItemRef {
+                        image_id: last.image_id.clone(),
+                        item: state.workflow_assignments[&visit.assignment_id]
+                            .item
+                            .clone(),
+                    });
+                }
+            }
+        }
         // Workspace, actor and selection are already bound by the lease. The
         // set of acknowledged assignments distinguishes successive prefetches.
         let prefetch_request = (prefetch && workspace.is_some()).then(|| {
@@ -1013,6 +1059,9 @@ impl DatasetRepository {
                         } else {
                             None
                         };
+                        if workspace.is_some() {
+                            self.project_workspace(&metadata, &state, &mut item)?;
+                        }
                         (item, binding, false)
                     } else {
                         if !claimable(&state, selection, &context, now) {
@@ -1094,6 +1143,9 @@ impl DatasetRepository {
                         if binding.is_some() {
                             item.writable = true;
                             item.generation = 1;
+                        }
+                        if workspace.is_some() {
+                            self.project_workspace(&metadata, &state, &mut item)?;
                         }
                         (item, binding, true)
                     };
@@ -1254,6 +1306,7 @@ impl DatasetRepository {
     ) -> StorageResult<ImageState> {
         self.refresh_item(user, context, mark_seen, false, None)
             .await
+            .map(|(state, _)| state)
     }
 
     pub async fn display_box_object(
@@ -1262,7 +1315,7 @@ impl DatasetRepository {
         context: AssignmentContext<'_>,
     ) -> StorageResult<ClaimedItem> {
         let assignment_id = context.assignment_id.clone();
-        let state = self.refresh_item(user, context, true, true, None).await?;
+        let (state, _) = self.refresh_item(user, context, true, true, None).await?;
         let assignment = state
             .assignments
             .iter()
@@ -1278,7 +1331,7 @@ impl DatasetRepository {
         mark_seen: bool,
         box_only: bool,
         workspace: Option<&WorkspaceLease<'_>>,
-    ) -> StorageResult<ImageState> {
+    ) -> StorageResult<(ImageState, Option<ClaimedItem>)> {
         self.ensure_artifact_migration().await?;
         let _config = self.review_config_lock.read().await;
         let _admission = self.assignment_claim_lock.lock().await;
@@ -1423,7 +1476,7 @@ impl DatasetRepository {
             .1;
         drop(_image);
         if !mark_seen {
-            return Ok(state);
+            return Ok((state, None));
         }
         self.prepare_review_history().await?;
         let mut keep = self
@@ -1451,9 +1504,24 @@ impl DatasetRepository {
         .await?;
         if box_only || workspace.is_some() {
             // History cleanup can release an older lease on this same image.
-            return self.load_image_state(context.image_id).await;
+            let state = self.load_image_state(context.image_id).await?;
+            let assignment = state
+                .assignments
+                .iter()
+                .find(|a| &a.assignment_id == context.assignment_id)
+                .expect("displayed assignment");
+            let projected = if let Some(lease) = workspace {
+                let mut item = claimed_item(&state, assignment.clone());
+                item.generation = lease.generation;
+                item.writable = true;
+                self.project_workspace(&metadata, &state, &mut item)?;
+                Some(item)
+            } else {
+                None
+            };
+            return Ok((state, projected));
         }
-        Ok(state)
+        Ok((state, None))
     }
 }
 
@@ -1477,6 +1545,7 @@ fn require_box_object(
 
 fn claimed_item(state: &ImageState, assignment: Assignment) -> ClaimedItem {
     ClaimedItem {
+        editor: None,
         generation: 0,
         writable: false,
         revision: box_revision(state, &assignment.assignment_id),
@@ -1523,6 +1592,9 @@ impl DatasetRepository {
         )?;
         ensure_assignment_target_exists(&metadata, context.image_id, context.task_id)?;
         let task = metadata.task(context.task_id).expect("validated task");
+        if workspace.is_some() {
+            self.prepare_review_history().await?;
+        }
         let lock = self.image_lock(context.image_id);
         let _guard = lock.lock().await;
         let state = self.load_image_state(context.image_id).await?;
@@ -1582,7 +1654,12 @@ impl DatasetRepository {
                 "item already confirmed".into(),
             ));
         }
-        if !task.enabled || box_revision(&state, context.assignment_id) != revision {
+        let expected = if let Some(lease) = workspace {
+            self.workspace_revision(&metadata, &state, assignment, lease.generation)?
+        } else {
+            box_revision(&state, context.assignment_id)
+        };
+        if !task.enabled || expected != revision {
             return Err(StorageError::AssignmentConflict(
                 "work item revision changed".into(),
             ));

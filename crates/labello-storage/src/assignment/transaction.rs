@@ -59,7 +59,7 @@ impl DatasetRepository {
         actor: &Actor,
         mut payloads: Vec<EventPayload>,
         previous: Option<&Assignment>,
-        confirmation_id: Option<&labello_domain::EventId>,
+        receipt_id: Option<&labello_domain::EventId>,
     ) -> StorageResult<(Vec<EventLogEntry>, ImageState)> {
         // 1. Load the replay-validated cache base from the authoritative event log.
         let mut next_state = self.load_image_state(image_id).await?;
@@ -68,6 +68,23 @@ impl DatasetRepository {
         let timestamp = labello_domain::now();
         let item_confirmation = payloads.iter().any(|payload| matches!(payload,
             EventPayload::Workflow { event } if matches!(event.as_ref(), labello_domain::WorkflowEvent::ItemConfirmed { .. })));
+        // A navigation can cancel a competing prefetch before opening the visit.
+        // Confirmation can follow annotation mutations, and skip can follow a draft.
+        let receipt_index = payloads
+            .iter()
+            .position(|p| match p {
+                EventPayload::Workflow { event } => matches!(
+                    event.as_ref(),
+                    labello_domain::WorkflowEvent::ItemConfirmed { .. }
+                        | labello_domain::WorkflowEvent::AssignmentOpened { .. }
+                ),
+                EventPayload::AssignmentUpdated { assignment } => {
+                    receipt_id.is_some_and(|id| id.as_str().ends_with("_skip"))
+                        && assignment.status == AssignmentStatus::Cancelled
+                }
+                _ => false,
+            })
+            .unwrap_or(0);
         // 2. Let assignment/migration policy finish the complete event batch.
         crate::assignment::append_guide_invalidation_payloads(
             &next_state,
@@ -98,10 +115,18 @@ impl DatasetRepository {
                 timestamp,
                 payload,
             );
-            if let Some(id) = confirmation_id
-                && matches!(&event.payload, EventPayload::Workflow { event } if matches!(event.as_ref(), labello_domain::WorkflowEvent::ItemConfirmed { .. }))
+            if let Some(id) = receipt_id
+                && events.len() == receipt_index
             {
                 event.event_id = id.clone();
+            }
+            if next_state.schema_version == labello_domain::POSE_SCHEMA_VERSION
+                && receipt_id.is_some()
+            {
+                event.schema_version = next_state.schema_version;
+                if let Some(history) = &next_state.pose_history {
+                    event.bind_pose_command_drafts(history)?;
+                }
             }
             event.bounding_box_visibility = next_state.bounding_box_visibility;
             next_state.apply_event(&event)?;

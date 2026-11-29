@@ -1,42 +1,114 @@
 {
   "claimed": {
-    "outcome": "claimed",
     "item": {
-      "imageId": "image-1",
       "assignmentId": "assignment-1",
-      "taskId": "bounding_box:pixel",
-      "revision": "0000000000000000000000000000000000000000000000000000000000000000",
-      "writable": true,
-      "generation": "1",
-      "source": {
-        "kind": "annotation",
-        "annotationId": "box"
+      "editor": {
+        "annotations": [
+          {
+            "annotationId": "box",
+            "classId": "pixel",
+            "geometry": {
+              "height": 0.5,
+              "kind": "box",
+              "width": 0.5,
+              "x": 0.1,
+              "y": 0.1
+            },
+            "version": 1
+          }
+        ],
+        "blocked": [
+          "displayRequired"
+        ],
+        "capabilities": [],
+        "classIds": [
+          "pixel"
+        ],
+        "draft": null,
+        "history": {
+          "forward": false,
+          "previous": false
+        },
+        "kindId": "bounding_box",
+        "kindRevision": 1,
+        "preview": {
+          "datasetId": "ds",
+          "imageId": "image-1"
+        },
+        "suggestions": [],
+        "template": null
       },
-      "variant": "objects"
-    }
+      "generation": "1",
+      "imageId": "image-1",
+      "revision": "0000000000000000000000000000000000000000000000000000000000000000",
+      "source": {
+        "annotationId": "box",
+        "kind": "annotation"
+      },
+      "taskId": "bounding_box:pixel",
+      "variant": "objects",
+      "writable": true
+    },
+    "outcome": "claimed"
   },
   "otherTab": {
-    "outcome": "claimed",
     "item": {
-      "imageId": "image-1",
       "assignmentId": "assignment-1",
-      "taskId": "bounding_box:pixel",
-      "revision": "0000000000000000000000000000000000000000000000000000000000000000",
-      "writable": false,
-      "generation": "1",
-      "source": {
-        "kind": "annotation",
-        "annotationId": "box"
+      "editor": {
+        "annotations": [
+          {
+            "annotationId": "box",
+            "classId": "pixel",
+            "geometry": {
+              "height": 0.5,
+              "kind": "box",
+              "width": 0.5,
+              "x": 0.1,
+              "y": 0.1
+            },
+            "version": 1
+          }
+        ],
+        "blocked": [
+          "ownedByAnotherWorkspace"
+        ],
+        "capabilities": [],
+        "classIds": [
+          "pixel"
+        ],
+        "draft": null,
+        "history": {
+          "forward": false,
+          "previous": false
+        },
+        "kindId": "bounding_box",
+        "kindRevision": 1,
+        "preview": {
+          "datasetId": "ds",
+          "imageId": "image-1"
+        },
+        "suggestions": [],
+        "template": null
       },
-      "variant": "objects"
-    }
+      "generation": "1",
+      "imageId": "image-1",
+      "revision": "0000000000000000000000000000000000000000000000000000000000000000",
+      "source": {
+        "annotationId": "box",
+        "kind": "annotation"
+      },
+      "taskId": "bounding_box:pixel",
+      "variant": "objects",
+      "writable": false
+    },
+    "outcome": "claimed"
+  },
+  "receipt": {
+    "eventId": "evt_example",
+    "operationId": "submit-once"
   },
   "takeover": {
     "assignmentId": "assignment-1",
     "generation": "2"
-  },
-  "receipt": {
-    "operationId": "submit-once",
-    "eventId": "evt_example"
   }
 }

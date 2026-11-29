@@ -2418,3 +2418,4 @@ fn workspace_binding_bounds_legacy_digests_and_refreshes_retry_order() {
     assert!(binding.matches_request("b"));
     assert!(binding.matches_request("i"));
 }
+mod commands;

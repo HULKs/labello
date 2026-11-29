@@ -416,6 +416,7 @@ async fn workspace_confirmation_survives_restart_and_fences_a_connected_tab() {
         json!({"claimed":first,"otherTab":read_only,"takeover":takeover,"receipt":receipt});
     for key in ["claimed", "otherTab"] {
         samples[key]["item"]["imageId"] = json!("image-1");
+        samples[key]["item"]["editor"]["preview"]["imageId"] = json!("image-1");
         samples[key]["item"]["assignmentId"] = json!("assignment-1");
         samples[key]["item"]["revision"] = json!("0".repeat(64));
     }
@@ -788,4 +789,112 @@ async fn workspace_retry_after_digest_eviction_and_own_expiry() {
         StatusCode::OK
     );
     assert_eq!(workspace_digest_count(&repo, replacement), 0);
+}
+
+#[tokio::test]
+async fn annotation_command_outcomes_through_production_router() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let setup = router(state.clone());
+    create_dataset(&setup).await;
+    configure_pixel_task(&setup).await;
+    upload_test_image(&setup, "one.png", &png_bytes(2, 2)).await;
+    upload_test_image(&setup, "two.png", &png_bytes(3, 2)).await;
+    let repo = state.repo(&"ds".into()).unwrap();
+    let mut metadata = repo.load_dataset().await.unwrap();
+    metadata.tasks[0].annotation_type = AnnotationType::Skeleton;
+    metadata.tasks[0].skeleton=Some(serde_json::from_value(json!({"keypoints":[{"name":"nose","required":false}],"edges":[],"allowAbsent":true,"allowHidden":true})).unwrap());
+    repo.save_dataset(&metadata).await.unwrap();
+    let app = production_router(state.clone());
+    let session = state.create_session("admin".into()).unwrap();
+    let (tab, first) = prefetch_overview_in_new_tab(&app, &session).await;
+    let target = |item: &Value| json!({"workspaceToken":tab["workspaceToken"],"kind":"annotation","generation":item["generation"],"item":{"datasetId":"ds","taskId":item["taskId"],"imageId":item["imageId"],"assignmentId":item["assignmentId"]}});
+    let display = async |t: &Value| {
+        let (status, body) = workspace_post(&app, &session, "/work/display", t.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    };
+    let command = async |target: &Value, revision: &Value, id: &str, intent: Value| {
+        workspace_post(
+            &app,
+            &session,
+            "/work/command",
+            json!({"target":target,"expectedRevision":revision,"operationId":id,"intent":intent}),
+        )
+        .await
+    };
+    let mut samples = json!({});
+    let t = target(&first);
+    let displayed = display(&t).await;
+    let revision = &displayed["revision"];
+    let (_, boundary) = command(&t, revision, "previous", json!({"kind":"previous"})).await;
+    assert_eq!(boundary["reason"], "historyBoundary");
+    samples["historyBoundary"] = boundary;
+    let draft = json!({"kind":"overview","changes":[{"kind":"add","annotationId":"a","classId":"pixel","geometry":{"kind":"pose","templateRevision":displayed["editor"]["template"]["revision"],"slots":[{"state":"absent"}]}}]});
+    let (_, blocked) = command(
+        &t,
+        revision,
+        "save",
+        json!({"kind":"saveDraft","draft":draft}),
+    )
+    .await;
+    assert_eq!(blocked["reason"], "requiresUpgradedDataset");
+    samples["requiresUpgradedDataset"] = blocked;
+    let skip = json!({"kind":"skip","draft":null});
+    let (status, mut committed) = command(&t, revision, "skip", skip.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{committed}");
+    assert_eq!(command(&t, revision, "skip", skip).await.1, committed);
+    committed["receipt"]["eventId"] = "event-example".into();
+    samples["committed"] = committed;
+    let (_, next) = workspace_post(&app, &session, "/work/acquire", json!({"selection":tab})).await;
+    let next = &next["item"];
+    assert_ne!(next["imageId"], first["imageId"]);
+    let t = target(next);
+    let current = display(&t).await;
+    let intent = json!({"kind":"previous"});
+    let (status, mut moved) = command(&t, &current["revision"], "previous", intent.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(moved["target"]["item"]["imageId"], first["imageId"]);
+    assert_eq!(
+        command(&t, &current["revision"], "previous", intent)
+            .await
+            .1,
+        moved
+    );
+    // Confirm the reopened earlier visit. The logical advance must return
+    // through the retained forward lease instead of allocating fresh work.
+    let reopened = &moved["target"];
+    let visit = display(reopened).await;
+    let confirm = json!({"kind":"confirm","changes":[]});
+    let (status, mut advanced) =
+        command(reopened, &visit["revision"], "complete", confirm.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{advanced}");
+    assert_eq!(
+        advanced["next"]["item"]["assignmentId"],
+        next["assignmentId"]
+    );
+    let (_, mut replayed) = command(reopened, &visit["revision"], "complete", confirm).await;
+    assert_eq!(replayed["receipt"], advanced["receipt"]);
+    assert_eq!(replayed["next"]["outcome"], "retryLater");
+    advanced["receipt"]["eventId"] = "event-example".into();
+    let returned = &mut advanced["next"]["item"];
+    returned["assignmentId"] = "assignment-example".into();
+    returned["imageId"] = "image-example".into();
+    returned["editor"]["preview"]["imageId"] = "image-example".into();
+    returned["revision"] = "0".repeat(64).into();
+    replayed["receipt"]["eventId"] = "event-example".into();
+    samples["confirmed"] = advanced;
+    samples["confirmedRetry"] = replayed;
+    moved["receipt"]["eventId"] = "event-example".into();
+    moved["target"]["item"]["assignmentId"] = "assignment-example".into();
+    moved["target"]["item"]["imageId"] = "image-example".into();
+    moved["target"]["workspaceToken"] = "workspace-example".into();
+    samples["navigated"] = moved;
+    assert_eq!(
+        samples,
+        serde_json::from_str::<Value>(include_str!(
+            "../../../labello-contract/fixtures/annotation-command-outcomes.json"
+        ))
+        .unwrap()
+    );
 }

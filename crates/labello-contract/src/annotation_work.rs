@@ -1,0 +1,192 @@
+use super::*;
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum EditorGeometry {
+    Box {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    },
+    Pose {
+        template_revision: String,
+        slots: Vec<EditorSlot>,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "camelCase", deny_unknown_fields)]
+pub enum EditorSlot {
+    Positioned { x: f32, y: f32 },
+    Occluded { x: f32, y: f32 },
+    Absent,
+    Unanswered,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum EditorChange {
+    Add {
+        annotation_id: String,
+        class_id: String,
+        geometry: EditorGeometry,
+    },
+    Edit {
+        annotation_id: String,
+        expected_version: u32,
+        geometry: EditorGeometry,
+    },
+    Remove {
+        annotation_id: String,
+        expected_version: u32,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum AnnotationDraft {
+    Object { geometry: EditorGeometry },
+    Overview { changes: Vec<EditorChange> },
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum AnnotationIntent {
+    Previous,
+    Forward,
+    Leave {
+        #[serde(default)]
+        transferred: std::collections::BTreeMap<String, DecimalU64>,
+    },
+    SaveDraft {
+        draft: AnnotationDraft,
+    },
+    Skip {
+        draft: Option<AnnotationDraft>,
+    },
+    Confirm {
+        changes: Vec<EditorChange>,
+    },
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AnnotationCommand {
+    pub target: WorkspaceTarget,
+    pub expected_revision: String,
+    pub operation_id: String,
+    pub intent: AnnotationIntent,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "outcome", rename_all = "camelCase")]
+pub enum AnnotationCommandOutcome {
+    Confirmed {
+        receipt: ConfirmationReceipt,
+        next: Box<WorkspaceOutcome>,
+    },
+    Navigated {
+        receipt: ConfirmationReceipt,
+        target: WorkspaceTarget,
+    },
+    Committed {
+        receipt: ConfirmationReceipt,
+    },
+    Blocked {
+        reason: AnnotationBlockReason,
+    },
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AnnotationBlockReason {
+    RequiresUpgradedDataset,
+    HistoryBoundary,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnotationEditor {
+    pub kind_id: String,
+    pub kind_revision: u16,
+    pub capabilities: Vec<AnnotationAction>,
+    pub annotations: Vec<EditorAnnotation>,
+    pub suggestions: Vec<EditorSuggestion>,
+    pub draft: Option<AnnotationDraft>,
+    pub template: Option<EditorTemplate>,
+    pub class_ids: Vec<String>,
+    pub preview: PreviewReference,
+    pub history: HistoryCursor,
+    pub blocked: Vec<EditorBlock>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorAnnotation {
+    pub annotation_id: String,
+    pub version: u32,
+    pub class_id: String,
+    pub geometry: EditorGeometry,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorSuggestion {
+    pub suggestion_id: String,
+    pub class_id: String,
+    pub geometry: EditorGeometry,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorTemplate {
+    pub allow_hidden: bool,
+    pub allow_absent: bool,
+    pub required: Vec<String>,
+    pub edges: Vec<[String; 2]>,
+    pub revision: String,
+    pub keypoints: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewReference {
+    pub dataset_id: String,
+    pub image_id: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+pub struct HistoryCursor {
+    pub previous: bool,
+    pub forward: bool,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum EditorBlock {
+    DisplayRequired,
+    OwnedByAnotherWorkspace,
+    MigrationCommandRequired,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AnnotationAction {
+    SaveDraft,
+    Confirm,
+    Skip,
+    Previous,
+    Forward,
+    Leave,
+}

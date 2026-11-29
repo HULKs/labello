@@ -633,3 +633,28 @@ Departure first records the closed workspace selection under
 requests that arrive after cleanup, including a delayed prefetch. Retrying
 departure finishes interrupted releases. Include these markers in the same backup.
 Markers older than the 30-day session lifetime can be discarded.
+
+### Annotation command receipts and pose drafts
+
+Annotation commands reauthorize the actor and verify the workspace binding before
+looking up a receipt. The command event ID binds the dataset, image, task,
+assignment, actor and operation ID to a fingerprint of the revision, generation,
+workspace verifier and typed intent. Identical retries return the event ID from
+the committed log. Reusing the operation ID with different inputs conflicts.
+Skip appends the draft and lease release in one image transaction. Confirmation
+and the subsequent claim commit independently.
+
+Navigation records its destination visit and command fingerprint in a private
+intent under `.labello/command-intents/` before reopening the visit. A matching
+destination event proves completion. The intent by itself does not. Preserve
+intents with workspace bindings during server backup. Snapshots omit both.
+During stopped-server maintenance, intents for terminal source leases can be
+removed after the 30-minute retry window.
+
+While v4 writes are gated, partial pose saves use v3 draft events. Positioned
+and occluded points retain their coordinates. Unanswered slots are omitted.
+A save or Skip which needs to preserve a deliberate absence returns
+`requiresUpgradedDataset` before appending any events or releasing the lease.
+A completed pose can contain a deliberate absence under the existing final
+geometry rules. With the v4 writer active, draft events carry the pinned slot
+array described in [event history](event-history.md#staged-v4-pose-events).
