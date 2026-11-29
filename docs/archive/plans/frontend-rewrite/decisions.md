@@ -376,6 +376,7 @@ Adopted from [backend-architecture.md](backend-architecture.md).
 
 | Topic | Decision |
 |---|---|
+| Merge methods | **Squash-merge every normal PR**, including package PRs into the integration branch. **Rebase-merge only a branch that itself consists of squashed PRs**, such as the final `refactor/modernize-frontend` into `main`. |
 | Final merge method | **Rebase merge.** The final PR from `refactor/modernize-frontend` into `main` is rebase-merged, so each package PR's squash commit (with its `(#NNN)` reference) lands on `main` as its own commit, preserving the PR history. |
 | Integration-branch hygiene | `refactor/modernize-frontend` stays strictly linear: package PRs are squash-merged into it, with no merge commits. Orchestration documentation commits are allowed. Before the final PR, check that every commit builds and its message is meaningful; fold fixups if needed. Keep the branch rebased on `main` if `main` moves. |
 | Repository setting | Rebase merging is currently disabled on `HULKs/labello` (`allow_rebase_merge: false`; only squash is allowed). A repository admin must enable it before the final merge. |
