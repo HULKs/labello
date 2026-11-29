@@ -115,6 +115,11 @@ impl LabelloApp {
             return;
         }
         let today = labello_domain::now().date_naive();
+        #[cfg(test)]
+        let today = ui
+            .ctx()
+            .data(|d| d.get_temp::<chrono::DateTime<chrono::Utc>>(egui::Id::new("browser-clock")))
+            .map_or(today, |clock| clock.date_naive());
         let streak = self.datasets.stats.contributors.as_ref().map(|people| {
             people
                 .get(&self.config.user_id)

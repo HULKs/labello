@@ -1,21 +1,30 @@
 #[test]
 #[ignore = "D18: use the personal response's server UTC day for the header"]
 fn d18_header_counts_confirmed_items_on_server_day() {
-    let mut harness = loaded_work_harness(Rc::new(SpyApi::new()));
+    let api = Rc::new(SpyApi::new());
+    api.state.borrow_mut().personal_activity = Some(serde_json::json!({
+        "datasetId": "demo", "userId": "admin", "sampledAt": "2026-06-01T23:59:59Z",
+        "window": {"start": "2026-06-01T00:00:00Z", "end": "2026-06-02T00:00:00Z"},
+        "counts": {"annotationTasksSubmitted": 1, "finalTaskReviews": 0},
+        "confirmedAnnotationItems": 2, "annotationGoal": 20
+    }));
+    let mut harness = loaded_work_harness(api.clone());
+    let browser_clock: labello_domain::Timestamp = "2026-06-02T00:00:01Z".parse().unwrap();
+    harness.ctx.data_mut(|d| d.insert_temp(egui::Id::new("browser-clock"), browser_clock));
     step_until(&mut harness, 20, |app| !app.loading.stats);
-    let app = harness.state_mut();
-    app.runtime.api = None;
-    let server_day = labello_domain::now().date_naive().pred_opt().unwrap();
-    app.datasets.stats.contributors = Some(BTreeMap::from([(app.config.user_id.clone(),
+    let user = harness.state().config.user_id.clone();
+    harness.state_mut().datasets.stats.contributors = Some(BTreeMap::from([(user,
         labello_domain::ContributorStats {
             history: vec![labello_domain::ContributorDay {
-                day: server_day.to_string(), labeled: 2, ..Default::default()
+                day: "2026-06-01".into(), labeled: 2, ..Default::default()
             }], ..Default::default()
-        })]));
+        },
+    )]));
     harness.step();
     let badge = harness.get_by_label_contains("Your streak:");
     let label = badge.accesskit_node().label().unwrap();
     assert!(label.contains(" · 2/20 annotation items today"), "{label}");
+    assert!(api.counts().current_user_activity > 0);
 }
 
 #[test]

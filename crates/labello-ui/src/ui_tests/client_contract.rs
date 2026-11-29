@@ -1,25 +1,41 @@
-// These negative API contracts concern callable client code, including commands
-// the current UI never emits. The navigation and history journeys are controls.
-#[test]
-#[ignore = "D14: OAuth callback is a browser navigation"]
-fn d14_client_has_no_account_returning_oauth_callback() {
-    let implementation = include_str!("../../../labello-client/src/http/auth.rs");
-    let legacy_method = implementation
-        .split("fn github_callback")
-        .nth(1)
-        .and_then(|method| method.split('{').next());
-    assert!(!legacy_method.is_some_and(|signature| signature.contains("UserAccount")));
-}
+use super::*;
 
 #[test]
 #[ignore = "D14: retire the missing-object write command and dispatch"]
 fn d14_client_has_no_retired_missing_object_write() {
-    let commands = include_str!("../live_protocol.rs");
-    let dispatch = include_str!("../live_workflow.rs");
-    let command_present = commands.contains("Option<Box<labello_domain::MissingObjectRejection>>");
-    let dispatch_present = dispatch.contains("api.reject_missing_objects(");
-    assert!(
-        !command_present && !dispatch_present,
-        "retired payload present={command_present}, dispatcher present={dispatch_present}"
+    let api = Rc::new(SpyApi::new());
+    let mut harness = loaded_review_harness(api.clone());
+    let app = harness.state_mut();
+    app.request_review(labello_domain::ReviewDecision::Approved);
+    let mut command = app.runtime.commands.pop_back().expect("queued review");
+    let UiCommand::Review {
+        review,
+        missing_objects,
+        ..
+    } = &mut command
+    else {
+        panic!("expected review command");
+    };
+    review.decision = labello_domain::ReviewDecision::Rejected;
+    *missing_objects = Some(Box::new(labello_domain::MissingObjectRejection {
+        review: review.clone(),
+        round: labello_domain::ReviewRound {
+            event_id: "submission".into(),
+            event_sequence: 1,
+            submitted_by: "annotator".into(),
+        },
+        locations: vec![labello_domain::MissingObjectLocation {
+            marker_id: 1,
+            class_id: "person".into(),
+            position: NormalizedPoint { x: 0.5, y: 0.5 },
+        }],
+    }));
+    let ordinary_reviews = api.counts().record_review;
+    app.start_workflow_command(api.clone(), command);
+    assert_eq!(api.counts().record_review, ordinary_reviews);
+    assert_eq!(
+        api.counts().reject_missing_objects,
+        0,
+        "retired write dispatched"
     );
 }

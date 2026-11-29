@@ -88,7 +88,7 @@ async def d12(context, scenario, fail):
         (() => {
             const get = IDBObjectStore.prototype.get;
             const put = IDBObjectStore.prototype.put;
-            window.draftProbe = {reads: 0, writes: 0};
+            window.draftProbe = {reads: 0, committedIds: []};
             IDBObjectStore.prototype.get = function(key) {
                 if (this.name === 'drafts' && String(key).includes(':draft:')) {
                     window.draftProbe.reads++;
@@ -99,17 +99,50 @@ async def d12(context, scenario, fail):
             };
             IDBObjectStore.prototype.put = function(value, key) {
                 if (this.name === 'drafts' && String(key).includes(':draft:'))
-                    this.transaction.addEventListener('complete', () => window.draftProbe.writes++);
+                    this.transaction.addEventListener('complete', () => {
+                        const payload = JSON.parse(value).record.payload;
+                        if (payload.payloadType === 'annotation') {
+                            window.draftProbe.committedIds.push(
+                                ...payload.payload.annotations.map(annotation => annotation.annotationId));
+                        }
+                    });
                 return put.call(this, value, key);
             };
         })()
     """.replace("FAIL", str(fail).lower()))
-    await scenario.open(1440, 1000, False, "cdp", "chromium")
+    recovered = False
+
+    async def recover_if_needed(page):
+        nonlocal recovered
+        if recovered or not await page.evaluate("window.draftProbe.reads"):
+            return
+        failure = page.get_by_text("Cannot protect this draft", exact=False)
+        await until(failure.is_visible, "D12: local draft protection failure is not visible")
+        await page.get_by_role("button", name="Retry", exact=True).click()
+
+        async def retried():
+            return await page.evaluate("window.draftProbe.reads >= 2")
+        await until(retried, "Retry did not repeat the draft read")
+        recovered = True
+
+    # A recovery dialog may cover the image until the user chooses Retry.
+    await scenario.open(1440, 1000, False, "cdp", "chromium",
+                        before_image=recover_if_needed if fail else None)
+    page = scenario.page
+
+    async def read_started():
+        return await page.evaluate("window.draftProbe.reads > 0")
+
+    await until(read_started, "initial assignment draft read missing")
+    if fail:
+        await recover_if_needed(page)
     await scenario.gesture((0.2, 0.2), (0.5, 0.5), pointer="mouse")
     await scenario.saved_addition()
-    probe = await scenario.page.evaluate("window.draftProbe")
-    require(probe["reads"] >= 1, "initial assignment draft read missing")
-    require(probe["writes"] > 0, "D12: staged edit has no committed browser draft")
+    annotation_id = scenario.last_draft["edits"]["changes"][0]["annotation_id"]
+
+    async def committed():
+        return await page.evaluate("id => window.draftProbe.committedIds.includes(id)", annotation_id)
+    await until(committed, "D12: drawn annotation has no committed browser draft")
 
 
 async def main(args):

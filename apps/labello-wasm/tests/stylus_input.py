@@ -177,7 +177,7 @@ class Scenario:
         with Image.open(io.BytesIO(await self.page.screenshot(scale="css"))) as capture:
             return capture.convert("RGB").crop(self.bounds)
 
-    async def open(self, width, height, negative_control, event_mode, browser_name):
+    async def open(self, width, height, negative_control, event_mode, browser_name, before_image=None):
         self.event_mode = event_mode
         self.page = await self.context.new_page()
         self.errors = []
@@ -214,6 +214,8 @@ class Scenario:
         # App navigation is available even when Setup has no recommendation yet.
         await self.page.wait_for_timeout(1000)
         async def annotation_ready():
+            if before_image:
+                await before_image(self.page)
             bounds = await self.color_bounds(COLOR)
             if bounds:
                 return bounds
