@@ -74,7 +74,17 @@ async function send(page: Page, method: string, path: string, body?: Body): Prom
 		},
 		{ method, path, body }
 	);
-	return { status: sent.status, body: sent.text ? (JSON.parse(sent.text) as unknown) : null };
+	return { status: sent.status, body: parseBody(sent.text) };
+}
+
+/** Keep plain-text rejections (such as a body extractor's) readable in assertions. */
+function parseBody(text: string): unknown {
+	if (!text) return null;
+	try {
+		return JSON.parse(text) as unknown;
+	} catch {
+		return text;
+	}
 }
 
 async function ok(page: Page, method: string, path: string, body?: Body): Promise<unknown> {
@@ -83,7 +93,10 @@ async function ok(page: Page, method: string, path: string, body?: Body): Promis
 	return sent.body;
 }
 
-/** Seed one bounding-box object through the current administration routes. */
+/**
+ * Seed one bounding-box object through the current administration routes. The
+ * form write echoes the opening `expectedRevision` with every other field.
+ */
 async function seedOneObject(page: Page, datasetId: string) {
 	await ok(page, 'POST', '/datasets', {
 		json: { datasetId, name: 'Playwright', adminUserId: 'admin' }
@@ -94,8 +107,7 @@ async function seedOneObject(page: Page, datasetId: string) {
 	>;
 	await ok(page, 'PUT', `/datasets/${datasetId}/admin`, {
 		json: {
-			name: metadata.name,
-			imageRoots: metadata.imageRoots,
+			...metadata,
 			labelClasses: [{ classId: 'ball', name: 'Ball', color: '#FF9A2E', description: null }],
 			tasks: [
 				{
@@ -109,10 +121,7 @@ async function seedOneObject(page: Page, datasetId: string) {
 					prelabelConfigIds: [],
 					enabled: true
 				}
-			],
-			roleAssignments: metadata.roleAssignments,
-			imbalance: metadata.imbalance,
-			prelabelConfigs: metadata.prelabelConfigs
+			]
 		}
 	});
 	await ok(page, 'POST', `/datasets/${datasetId}/uploads?root=uploads/e2e&ingest=true`, {
