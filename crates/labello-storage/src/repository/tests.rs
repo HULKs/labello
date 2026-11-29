@@ -1163,7 +1163,6 @@ async fn explorer_metadata_reuses_state_and_tracks_commits_repair_index_and_rest
 }
 
 #[tokio::test]
-#[ignore = "package 06 captures state and events at the same image revision"]
 async fn d02_snapshot_state_matches_copied_event_cut() {
     let temp = tempfile::tempdir().unwrap();
     let repo = DatasetRepository::new(temp.path());

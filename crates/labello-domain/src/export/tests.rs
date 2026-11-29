@@ -195,7 +195,6 @@ fn legacy_export_options_select_all_splits_and_empty_selection_is_invalid() {
 }
 
 #[test]
-#[ignore = "package 06 rejects unnecessary overrides"]
 fn d01_reject_override_for_one_recognized_split() {
     let image = ImageId::from("image");
     let mut options = options(ExportProfile::UltralyticsYoloDetectV1);
@@ -203,7 +202,11 @@ fn d01_reject_override_for_one_recognized_split() {
         .split_choices
         .insert(image.clone(), ExportSplit::Val);
     let resolved = options.image_split(&image, &["train".into()]);
-    assert!(resolved.is_err(), "unexpected split {resolved:?}");
+    assert_eq!(resolved, Err(ExportPolicyError::UnexpectedSplitChoice));
+    assert_eq!(
+        options.image_split(&image, &[]),
+        Err(ExportPolicyError::UnexpectedSplitChoice)
+    );
 }
 
 #[test]

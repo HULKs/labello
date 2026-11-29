@@ -5,19 +5,8 @@ impl DatasetRepository {
         #[cfg(test)]
         self.event_loads.fetch_add(1, Ordering::Relaxed);
         let path = self.events_path(image_id);
-        if !tokio::fs::try_exists(&path).await.with_path(&path)? {
-            return Ok(Vec::new());
-        }
-        let text = tokio::fs::read_to_string(&path).await.with_path(&path)?;
-        let events = text
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(|line| serde_json::from_str(line).with_json_path(&path))
-            .collect::<StorageResult<Vec<EventLogEntry>>>()?;
-        for event in &events {
-            labello_domain::validate_supported_schema_version(event.schema_version)?;
-        }
-        Ok(events)
+        let text = read_event_log(&path).await?;
+        parse_event_log(&path, &text)
     }
 
     pub async fn rebuild_image_state(&self, image_id: &ImageId) -> StorageResult<ImageState> {
@@ -178,4 +167,27 @@ impl DatasetRepository {
 
 pub(crate) fn stats_relevant_event(event: &EventLogEntry) -> bool {
     !matches!(&event.payload, EventPayload::AssignmentUpdated { .. })
+}
+
+pub(super) async fn read_event_log(path: &Path) -> StorageResult<String> {
+    match tokio::fs::read_to_string(path).await {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(source) => Err(StorageError::Io {
+            path: path.to_owned(),
+            source,
+        }),
+    }
+}
+
+pub(super) fn parse_event_log(path: &Path, text: &str) -> StorageResult<Vec<EventLogEntry>> {
+    let events = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).with_json_path(path))
+        .collect::<StorageResult<Vec<EventLogEntry>>>()?;
+    for event in &events {
+        labello_domain::validate_supported_schema_version(event.schema_version)?;
+    }
+    Ok(events)
 }
