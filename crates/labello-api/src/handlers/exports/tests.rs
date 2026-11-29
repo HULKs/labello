@@ -244,7 +244,15 @@ async fn export_api_requires_current_admin_and_csrf_and_streams_verified_attachm
     job(request(&app, "POST", &format!("{path}/start"), &admin, None).await).await;
     let completed = settle(&app, &admin, &path).await;
     assert_eq!(completed.phase, labello_client::ExportPhase::Succeeded);
+    let spec = serde_json::to_value(crate::handlers::openapi_document()).unwrap();
+    let operations = &spec["paths"]["/datasets/{dataset_id}/exports/{job_id}/download"];
     let response = request(&app, "HEAD", &format!("{path}/download"), &admin, None).await;
+    let head = &operations["head"]["responses"][response.status().as_str()];
+    assert!(head.get("content").is_none());
+    let etag = response.headers()[header::ETAG].clone();
+    for name in head["headers"].as_object().unwrap().keys() {
+        assert!(response.headers().contains_key(name));
+    }
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CONTENT_TYPE], "application/zip");
     assert!(to_bytes(response.into_body(), 1).await.unwrap().is_empty());
@@ -260,7 +268,30 @@ async fn export_api_requires_current_admin_and_csrf_and_streams_verified_attachm
             .unwrap()
             .starts_with("attachment; filename=\"labello-export-")
     );
+    let media_type = response.headers()[header::CONTENT_TYPE].to_str().unwrap();
+    assert_eq!(
+        operations["get"]["responses"][response.status().as_str()]["content"][media_type]["schema"]
+            ["format"],
+        "binary"
+    );
     let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let mut conditional = admin.clone();
+    conditional.insert(header::IF_NONE_MATCH, etag.clone());
+    for method in ["GET", "HEAD"] {
+        let response = request(
+            &app,
+            method,
+            &format!("{path}/download"),
+            &conditional,
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+        let contract = &operations[method.to_lowercase()]["responses"][response.status().as_str()];
+        assert!(contract.is_object() && contract.get("content").is_none());
+        assert_eq!(response.headers()[header::ETAG], etag);
+        assert!(to_bytes(response.into_body(), 1).await.unwrap().is_empty());
+    }
     assert_eq!(Some(bytes.len() as u64), completed.archive_bytes);
     assert_eq!(
         Some(blake3::hash(&bytes).to_hex().to_string()),

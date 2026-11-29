@@ -8,11 +8,21 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ApiError {
+    #[error("invalid request")]
+    Validation(Vec<labello_contract::FieldError>),
+
     #[error("bad request: {0}")]
     BadRequest(String),
 
     #[error("unauthorized: {0}")]
     Unauthorized(String),
+
+    #[error("unauthorized: {0}")]
+    RoleDenied(String),
+    #[error("unauthorized: invalid or expired session")]
+    SessionExpired,
+    #[error("unauthorized: {0}")]
+    Csrf(String),
 
     #[error("forbidden: {0}")]
     Forbidden(String),
@@ -59,6 +69,10 @@ struct ErrorBody {
     error: String,
 }
 
+impl aide::OperationOutput for ApiError {
+    type Inner = labello_contract::ErrorEnvelope;
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = self.status();
@@ -76,6 +90,21 @@ impl IntoResponse for ApiError {
                 error_kind,
                 warn: matches!(self, Self::ResourceLimit(_) | Self::HiddenDenial(_)),
             });
+        use labello_contract::ErrorCode;
+        let code = match self {
+            Self::Validation(fields) => {
+                response.extensions_mut().insert(fields);
+                Some(ErrorCode::Validation)
+            }
+            Self::RoleDenied(_) => Some(ErrorCode::Forbidden),
+            Self::SessionExpired => Some(ErrorCode::SessionExpired),
+            Self::Csrf(_) => Some(ErrorCode::CsrfFailure),
+            Self::ResourceLimit(_) if status == StatusCode::CONFLICT => Some(ErrorCode::Busy),
+            _ => None,
+        };
+        if let Some(code) = code {
+            response.extensions_mut().insert(code);
+        }
         response
     }
 }
@@ -84,9 +113,12 @@ impl ApiError {
     fn status(&self) -> StatusCode {
         match self {
             ApiError::ResourceLimit(error) | ApiError::HiddenDenial(error) => error.status(),
-            ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::Validation(_) | ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
             ApiError::InvalidId(_) => StatusCode::BAD_REQUEST,
-            ApiError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+            ApiError::Unauthorized(_)
+            | Self::RoleDenied(_)
+            | Self::Csrf(_)
+            | Self::SessionExpired => StatusCode::UNAUTHORIZED,
             ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
@@ -134,8 +166,10 @@ impl ApiError {
         match self {
             Self::ResourceLimit(_) => "resource_limit",
             Self::HiddenDenial(_) => "forbidden",
-            Self::BadRequest(_) => "bad_request",
-            Self::Unauthorized(_) => "unauthorized",
+            Self::Validation(_) | Self::BadRequest(_) => "bad_request",
+            Self::Unauthorized(_) | Self::RoleDenied(_) | Self::Csrf(_) | Self::SessionExpired => {
+                "unauthorized"
+            }
             Self::Forbidden(_) => "forbidden",
             Self::NotFound(_) => "not_found",
             Self::Conflict(_) => "conflict",

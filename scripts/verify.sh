@@ -280,6 +280,7 @@ clippy_check() {
 }
 
 workspace_tests() {
+    run ./scripts/contract-types.sh check
     case "$test_runner" in
         cargo)
             run cargo test --locked --workspace --all-features --exclude labello-ui

@@ -3,7 +3,8 @@ use axum::{
     http::{HeaderMap, HeaderValue, header::SET_COOKIE},
     response::{IntoResponse, Redirect, Response},
 };
-use labello_client::{OAuthCallbackRequest, OAuthLoginRequest};
+use labello_client::OAuthLoginRequest;
+use labello_contract::OAuthCallback;
 use labello_domain::{DatasetId, DatasetRole, DatasetRoleAssignment, UserId};
 
 use crate::{
@@ -39,9 +40,16 @@ pub(crate) async fn github_login(
 
 pub(crate) async fn github_callback(
     State(state): State<ApiState>,
-    Query(query): Query<OAuthCallbackRequest>,
+    query: Result<Query<OAuthCallback>, axum::extract::rejection::QueryRejection>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
+    let Query(query) = query.map_err(|_| {
+        ApiError::Validation(vec![labello_contract::FieldError {
+            path: "query".into(),
+            code: "invalidOAuthCallback".into(),
+            params: Default::default(),
+        }])
+    })?;
     let config = state
         .github_oauth
         .as_ref()

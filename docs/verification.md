@@ -526,6 +526,9 @@ cargo run --locked -p labello-api --bin generate-openapi > crates/labello-api/op
 cargo test --locked -p labello-api --test openapi
 ```
 
-Workspace tests run the same byte-for-byte comparison in CI. To preview
-TypeScript declarations before the frontend package owns its generated client,
-run `npx --yes openapi-typescript@7.10.1 crates/labello-api/openapi.json -o /tmp/labello-api.d.ts`.
+Regenerate the TypeScript declarations with `./scripts/contract-types.sh generate`.
+Run `./scripts/contract-types.sh check` to regenerate in a temporary directory,
+compile with TypeScript 5.9.3 in strict mode and compare against the checked-in
+declarations. Both commands require Node and npm and use openapi-typescript
+7.10.1. The workspace test stage checks both generated artifacts and compares
+the mounted methods and paths against OpenAPI and the legacy inventory.

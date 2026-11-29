@@ -32,6 +32,7 @@ use crate::{
     error::{ApiError, ApiResult},
 };
 
+mod contract;
 mod deployment;
 mod exports;
 mod global;
@@ -72,7 +73,21 @@ fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
             "/auth/options",
             get_with(auth_options, |op| op.id("authOptions")),
         )
-        .finish_api(api)
+        .api_route(
+            "/auth/github/callback",
+            get_with(oauth_routes::github_callback, contract::callback),
+        )
+        .api_route(
+            "/logout",
+            aide::axum::routing::post_with(logout, contract::logout)
+                .layer(DefaultBodyLimit::max(contract::LOGOUT_BODY_LIMIT)),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/exports/{job_id}/download",
+            get_with(exports::download, contract::download)
+                .head_with(exports::download, contract::download_head),
+        )
+        .finish_api_with(api, contract::shared_contract)
 }
 
 pub fn openapi_document() -> aide::openapi::OpenApi {
@@ -80,6 +95,34 @@ pub fn openapi_document() -> aide::openapi::OpenApi {
     api.info.title = "Labello bundled client".into();
     api.info.version = env!("CARGO_PKG_VERSION").into();
     let _router = documented_routes(&mut api);
+    // Axum serves HEAD through GET unless a handler overrides it.
+    for item in api
+        .paths
+        .iter_mut()
+        .flat_map(|paths| paths.paths.values_mut())
+    {
+        let aide::openapi::ReferenceOr::Item(path) = item else {
+            continue;
+        };
+        if path.head.is_none()
+            && let Some(get) = &path.get
+        {
+            let mut head = get.clone();
+            head.operation_id = head.operation_id.map(|id| format!("{id}Head"));
+            path.head = Some(head);
+        }
+        if let Some(responses) = path.head.as_mut().and_then(|op| op.responses.as_mut()) {
+            for response in responses
+                .responses
+                .values_mut()
+                .chain(responses.default.iter_mut())
+            {
+                if let aide::openapi::ReferenceOr::Item(response) = response {
+                    response.content.clear();
+                }
+            }
+        }
+    }
     api
 }
 
@@ -101,6 +144,7 @@ pub fn router(state: ApiState) -> Router {
                 .allow_origin(origins)
                 .allow_methods([
                     Method::GET,
+                    Method::HEAD,
                     Method::POST,
                     Method::PUT,
                     Method::PATCH,
@@ -109,6 +153,7 @@ pub fn router(state: ApiState) -> Router {
                 ])
                 .allow_headers([
                     header::CONTENT_TYPE,
+                    header::IF_NONE_MATCH,
                     header::HeaderName::from_static(crate::csrf::HEADER),
                     header::HeaderName::from_static("idempotency-key"),
                     header::HeaderName::from_static("upload-offset"),
@@ -122,6 +167,7 @@ pub fn router(state: ApiState) -> Router {
                     header::HeaderName::from_static("x-original-height"),
                     header::HeaderName::from_static("x-preview-profile"),
                     header::HeaderName::from_static("x-request-id"),
+                    header::ETAG,
                 ]),
         )
     };
@@ -132,16 +178,15 @@ pub fn router(state: ApiState) -> Router {
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(axum::middleware::from_fn(crate::logging::observe_response))
         .layer(PropagateRequestIdLayer::x_request_id())
-        .option_layer(cors);
+        .option_layer(cors)
+        .layer(axum::middleware::from_fn(contract::render_error));
     let app = documented_routes(&mut Default::default())
         .route("/health", get(health))
         .route("/presence", get(presence::server_presence))
         .route("/deployment/readiness", get(deployment::readiness))
         .route("/me", get(me))
-        .route("/logout", post(logout))
         .route("/auth/local-admin", post(local_admin_login))
         .route("/auth/github/login", get(oauth_routes::github_login))
-        .route("/auth/github/callback", get(oauth_routes::github_callback))
         .merge(imports::routes(&state))
         .merge(exports::routes())
         .route("/datasets", get(list_datasets).post(create_dataset))
@@ -485,7 +530,11 @@ async fn me(State(state): State<ApiState>, headers: HeaderMap) -> ApiResult<impl
     ))
 }
 
-async fn logout(State(state): State<ApiState>, headers: HeaderMap) -> ApiResult<impl IntoResponse> {
+async fn logout(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    _body: axum::body::Bytes,
+) -> ApiResult<axum::response::Response> {
     if let Some(token) = session_token(&headers) {
         state.server_store.delete_session(&token)?;
     }
@@ -498,7 +547,8 @@ async fn logout(State(state): State<ApiState>, headers: HeaderMap) -> ApiResult<
                 .map_err(|error| ApiError::Internal(error.to_string()))?,
         )],
         StatusCode::NO_CONTENT,
-    ))
+    )
+        .into_response())
 }
 
 async fn list_dataset_users(

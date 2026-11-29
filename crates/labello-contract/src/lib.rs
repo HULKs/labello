@@ -5,8 +5,11 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(extend("required" = ["releaseTag", "sourceCommit"]))]
 pub struct BuildIdentity {
+    #[serde(deserialize_with = "Option::deserialize")]
     pub release_tag: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub source_commit: Option<String>,
 }
 
@@ -27,10 +30,15 @@ pub struct ErrorEnvelope {
     pub request_id: String,
 }
 
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {
-    InvalidRequest,
+    Validation,
+    SessionExpired,
+    CsrfFailure,
+    MethodNotAllowed,
+    PayloadTooLarge,
+    Busy,
     Unauthenticated,
     Forbidden,
     NotFound,
@@ -38,8 +46,47 @@ pub enum ErrorCode {
     InternalError,
 }
 
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 pub struct FieldError {
-    pub field: String,
-    pub message: String,
+    pub path: String,
+    pub code: String,
+    pub params: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct OAuthCallback {
+    pub code: String,
+    pub state: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ExportPath {
+    pub dataset_id: String,
+    pub job_id: String,
+}
+
+/// Full-width unsigned counters travel as decimal strings in the HTTP contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+#[schemars(extend("pattern" = "^(0|[1-9][0-9]{0,19})$"))]
+pub struct DecimalU64(#[schemars(with = "String")] pub u64);
+
+impl From<DecimalU64> for String {
+    fn from(value: DecimalU64) -> Self {
+        value.0.to_string()
+    }
+}
+
+impl TryFrom<String> for DecimalU64 {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let number: u64 = value
+            .parse()
+            .map_err(|_| "invalid unsigned decimal counter")?;
+        if number.to_string() != value {
+            return Err("noncanonical decimal counter");
+        }
+        Ok(Self(number))
+    }
 }

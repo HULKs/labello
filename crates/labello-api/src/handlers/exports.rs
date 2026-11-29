@@ -28,10 +28,6 @@ pub(super) fn routes() -> Router<ApiState> {
             "/datasets/{dataset_id}/exports/{job_id}/cancel",
             post(cancel),
         )
-        .route(
-            "/datasets/{dataset_id}/exports/{job_id}/download",
-            get(download),
-        )
         .layer(DefaultBodyLimit::max(1024 * 1024))
 }
 
@@ -133,12 +129,14 @@ async fn cancel(
     )
 }
 
-async fn download(
+pub(super) async fn download(
     State(state): State<ApiState>,
-    Path((dataset, job)): Path<(DatasetId, String)>,
+    Path(path): Path<labello_contract::ExportPath>,
     headers: HeaderMap,
     method: Method,
 ) -> ApiResult<Response> {
+    let dataset = DatasetId::from(path.dataset_id);
+    let job = path.job_id;
     authorize(&state, &headers, &dataset).await?;
     let (file, job, permit) = service(&state)?
         .download(&dataset, &job)
@@ -146,6 +144,28 @@ async fn download(
         .map_err(map_failure)?;
     // Recheck after checksum I/O so a revoked role/session cannot gain a new stream.
     authorize(&state, &headers, &dataset).await?;
+    let digest = job
+        .archive_blake3
+        .as_deref()
+        .ok_or_else(|| ApiError::Internal("missing archive digest".into()))?;
+    let etag = format!(r#""{digest}""#);
+    if headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .any(|tag| tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == etag)
+    {
+        return Ok((
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, etag),
+                (header::CACHE_CONTROL, "private, no-store".into()),
+            ],
+        )
+            .into_response());
+    }
     let body = if method == Method::HEAD {
         Body::empty()
     } else {
@@ -166,6 +186,7 @@ async fn download(
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "application/zip".to_owned()),
+            (header::ETAG, etag),
             (
                 header::CONTENT_DISPOSITION,
                 format!("attachment; filename=\"labello-export-{}.zip\"", job.job_id),
@@ -195,9 +216,8 @@ fn map_failure(failure: ExportFailure) -> ApiError {
     let message = failure.to_string();
     match failure {
         ExportFailure::NotFound => ApiError::NotFound(message),
-        ExportFailure::Busy | ExportFailure::NotReady | ExportFailure::SourceChanged => {
-            ApiError::Conflict(message)
-        }
+        ExportFailure::Busy => ApiError::ResourceLimit(Box::new(ApiError::Conflict(message))),
+        ExportFailure::NotReady | ExportFailure::SourceChanged => ApiError::Conflict(message),
         ExportFailure::Limit => ApiError::PayloadTooLarge(message),
         ExportFailure::Policy(_)
         | ExportFailure::InvalidInput

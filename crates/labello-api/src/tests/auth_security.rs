@@ -442,6 +442,10 @@ async fn session_survives_state_recreation_and_logout_invalidates_it() {
         .await
         .unwrap();
     assert_eq!(missing_csrf.status(), StatusCode::UNAUTHORIZED);
+    let id = missing_csrf.headers()["x-request-id"].to_str().unwrap().to_owned();
+    let error = response_json(missing_csrf).await;
+    assert_eq!(error["requestId"], id);
+    assert_eq!(error["code"], "csrfFailure");
 
     let wrong_csrf = app
         .clone()
@@ -731,6 +735,10 @@ async fn oauth_flow_with_browser_cookie_paths(prefix: &str, secure: bool) {
         .await
         .unwrap();
     assert_eq!(callback.status(), StatusCode::SEE_OTHER);
+    let spec = serde_json::to_value(crate::handlers::openapi_document()).unwrap();
+    let redirect = &spec["paths"]["/auth/github/callback"]["get"]["responses"][callback.status().as_str()];
+    assert_eq!(redirect["headers"]["Location"]["required"], true);
+    assert!(redirect.get("content").is_none());
     assert_eq!(callback.headers()[header::LOCATION], return_to);
     let set_cookies: Vec<_> = callback
         .headers()
@@ -858,6 +866,7 @@ async fn credentialed_cors_only_allows_configured_origins() {
         "content-type",
         "x-csrf-token",
         "idempotency-key",
+        "if-none-match",
         "upload-offset",
         "upload-length",
         "digest",
@@ -881,7 +890,7 @@ async fn credentialed_cors_only_allows_configured_origins() {
         .unwrap();
     assert_eq!(
         actual.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS],
-        "x-image-width,x-image-height,x-original-width,x-original-height,x-preview-profile,x-request-id"
+        "x-image-width,x-image-height,x-original-width,x-original-height,x-preview-profile,x-request-id,etag"
     );
 
     let denied = app
