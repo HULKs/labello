@@ -340,6 +340,17 @@ async fn late_model_results_cannot_interrupt_a_displayed_overview() {
     );
     metadata.tasks[0].prelabel_config_ids = vec![PrelabelConfigId::from("model")];
     f.repo.save_dataset(&metadata).await.unwrap();
+    let sample = crate::progress::tests::ready(&f.repo).await;
+    let distance = f
+        .repo
+        .candidate_distance(&item.image_id, &item.task_id)
+        .unwrap();
+    assert_eq!(distance.remaining, 1);
+    assert_eq!(distance.pair, crate::progress::Pair::Label);
+    assert_eq!(
+        sample.last_blockers[item.task_id.as_str()].needs_labeling,
+        1
+    );
     f.service
         .synchronize_workflows(&f.dataset, f.repo.clone(), true)
         .await

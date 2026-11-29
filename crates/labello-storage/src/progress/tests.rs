@@ -84,7 +84,7 @@ async fn edit(repo: &DatasetRepository, image: usize, task: usize, status: TaskS
     repo.append_events_atomic(&id, &[event]).await.unwrap();
 }
 
-async fn ready(repo: &DatasetRepository) -> ProgressSample {
+pub(crate) async fn ready(repo: &DatasetRepository) -> ProgressSample {
     tokio::time::timeout(Duration::from_secs(90), async {
         loop {
             match repo.dataset_progress() {
@@ -122,13 +122,72 @@ async fn random_edits_policy_and_membership_match_cold_replay() {
     let root = tempfile::tempdir().unwrap();
     let repo = DatasetRepository::new(root.path());
     let mut config = config(3);
-    let mut index = index(8);
+    let mut index = index(9);
+    let worker: UserId = "worker".into();
+    config.role_assignments.push(DatasetRoleAssignment {
+        dataset_id: "ds".into(),
+        user_id: worker.clone(),
+        roles: [DatasetRole::Annotator].into(),
+        assigned_at: now(),
+        assigned_by: None,
+    });
+    config.prelabel_configs.push(PrelabelConfig {
+        config_id: "model".into(),
+        name: "Model".into(),
+        model: ModelSpec {
+            model_id: "model".into(),
+            display_name: "Model".into(),
+            version: None,
+            location: "model.onnx".into(),
+        },
+        execution: PrelabelExecution::ServerSide { command: vec![] },
+        output_processing: OutputProcessing {
+            confidence_threshold: 0.25,
+            suppress_overlaps_iou: None,
+        },
+        available_to_annotators: true,
+        yolo: Some(YoloModelSpec {
+            input_size: 320,
+            class_ids: vec![Some("class0".into())],
+            ..Default::default()
+        }),
+    });
     repo.initialize(config.clone()).await.unwrap();
     repo.save_images_index(&index).await.unwrap();
+    let overview = repo
+        .claim_workflow_item(
+            &worker,
+            &WorkflowSelection {
+                task_id: "t0".into(),
+                kind: AssignmentKind::Annotation,
+                variant: WorkflowVariant::Overview,
+            },
+            &[],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    repo.display_workflow_item(
+        &worker,
+        crate::assignment::AssignmentContext {
+            assignment_id: &overview.assignment_id,
+            image_id: &overview.image_id,
+            task_id: &overview.task_id,
+            kind: overview.kind.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    // Keep this Overview open while the other images undergo random edits.
+    let other_images: Vec<_> = (0..9)
+        .filter(|i| i.to_string() != overview.image_id.as_str())
+        .collect();
+    ready(&repo).await;
+    let mut checked_rebinding = false;
     let mut seed = 73_u64;
     for _ in 0..128 {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-        let image = (seed >> 11) as usize % 8;
+        let image = other_images[(seed >> 11) as usize % other_images.len()];
         let task = (seed >> 27) as usize % 3;
         match seed >> 61 {
             0 => {
@@ -155,11 +214,33 @@ async fn random_edits_policy_and_membership_match_cold_replay() {
                 };
                 repo.save_dataset(&config).await.unwrap();
             }
+            5 => {
+                let models = &mut config.tasks[0].prelabel_config_ids;
+                if models.is_empty() {
+                    models.push("model".into());
+                } else {
+                    models.clear();
+                }
+                repo.save_dataset(&config).await.unwrap();
+            }
             3 => edit(&repo, image, task, TaskStatus::Submitted).await,
             4 => edit(&repo, image, task, TaskStatus::NeedsCorrection).await,
             _ => edit(&repo, image, task, TaskStatus::Completed).await,
         }
         let mut warm = ready(&repo).await;
+        if seed >> 61 == 5
+            && config.tasks[0].enabled
+            && !config.tasks[0].prelabel_config_ids.is_empty()
+        {
+            assert!(workflow_prelabel_digest(&config, &config.tasks[0]).is_some());
+            assert_eq!(
+                repo.candidate_distance(&overview.image_id, &overview.task_id)
+                    .unwrap()
+                    .pair,
+                Pair::Label
+            );
+            checked_rebinding = true;
+        }
         let mut cold = ready(&DatasetRepository::new(root.path())).await;
         assert_eq!(warm.indexed_images as usize, index.images_by_hash.len());
         assert_eq!(
@@ -181,6 +262,7 @@ async fn random_edits_policy_and_membership_match_cold_replay() {
         cold.revision = warm.revision;
         assert_eq!(warm, cold);
     }
+    assert!(checked_rebinding);
 }
 
 #[tokio::test]

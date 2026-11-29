@@ -90,14 +90,15 @@ impl Workflow {
             Some(TaskStatus::Submitted) => return Pair::Repair,
             _ => (),
         }
+        if state.workflow_preparation_needs_refresh(&task.task_id, self.digest.as_deref()) {
+            return Pair::Preparation;
+        }
         match state.workflow_preparations.get(&task.task_id) {
-            Some(p) if p.config_digest != self.digest => Pair::Preparation,
             Some(p) => match p.status {
                 WorkflowPreparationStatus::Pending => Pair::Preparation,
                 WorkflowPreparationStatus::Failed => Pair::Repair,
                 WorkflowPreparationStatus::Ready => Pair::Label,
             },
-            None if self.digest.is_some() => Pair::Preparation,
             None => Pair::Label,
         }
     }
@@ -380,4 +381,4 @@ impl DatasetRepository {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

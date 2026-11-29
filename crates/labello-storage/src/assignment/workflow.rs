@@ -1028,14 +1028,10 @@ impl DatasetRepository {
                         .await?;
                 }
                 if selection.kind == AssignmentKind::Annotation
-                    && state
-                        .workflow_preparations
-                        .get(&task.task_id)
-                        .is_some_and(|p| {
-                            p.config_digest
-                                != labello_domain::workflow_prelabel_digest(&metadata, task)
-                        })
-                    && !state.workflow_item_seen(&task.task_id, &WorkflowItem::Overview)
+                    && state.workflow_preparation_needs_refresh(
+                        &task.task_id,
+                        labello_domain::workflow_prelabel_digest(&metadata, task).as_deref(),
+                    )
                 {
                     if matches!(outcome, ItemClaim::Empty) {
                         outcome = ItemClaim::RetryLater;
@@ -1436,9 +1432,10 @@ impl DatasetRepository {
             };
             if !valid
                 || (!state.workflow_seen.contains_key(context.assignment_id)
-                    && preparation.config_digest
-                        != labello_domain::workflow_prelabel_digest(&metadata, task)
-                    && !state.workflow_item_seen(context.task_id, &WorkflowItem::Overview))
+                    && state.workflow_preparation_needs_refresh(
+                        context.task_id,
+                        labello_domain::workflow_prelabel_digest(&metadata, task).as_deref(),
+                    ))
             {
                 return Err(StorageError::AssignmentConflict(
                     "workflow preparation changed before display".into(),

@@ -345,7 +345,9 @@ The histogram sum plus `outsideFullCoverage`, `unknownImages` and
 `noEnabledWorkflows` equals `indexedImages`. An excluded pair puts the
 entire image outside full coverage. An unreadable image history contributes
 one unknown. Each histogram image at distance one also contributes one
-action to its workflow's `lastBlockers` row. Among unfinished histogram
+action to its workflow's `lastBlockers` row. If the prelabel model changes
+after an annotator displays an Overview, the image still needs labeling.
+Among unfinished histogram
 images, repair takes precedence over preparation, followed by labeling only,
 review only, or mixed labeling and review. These counts precede export split
 and class selection and are independent of leases and assignment eligibility.
