@@ -4,6 +4,22 @@
  */
 
 export interface paths {
+    "/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sessionEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["sessionEventsHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/capabilities": {
         parameters: {
             query?: never;
@@ -519,6 +535,28 @@ export interface components {
             /** @constant */
             status: "unsupported";
         };
+        /** @description JSON carried in the data field of an EventSource message. */
+        SessionEvent: {
+            /** @constant */
+            type: "resync";
+        } | {
+            /** @constant */
+            type: "datasetChanged";
+            datasetId: string;
+        } | {
+            /** @constant */
+            type: "datasetJobsChanged";
+            datasetId: string;
+        } | {
+            /** @constant */
+            type: "importsChanged";
+        } | {
+            /** @constant */
+            type: "preferencesChanged";
+        } | {
+            /** @constant */
+            type: "heartbeat";
+        };
         /** @enum {string} */
         UnsupportedReason: "adapterUnavailable" | "unknownKind" | "unsupportedRevision";
         WorkItemTarget: {
@@ -536,6 +574,76 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    sessionEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sent events. Each data field contains SessionEvent JSON. Reconnect starts with resync. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    sessionEventsHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sent events. Each data field contains SessionEvent JSON. Reconnect starts with resync. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     kindCapabilities: {
         parameters: {
             query?: never;

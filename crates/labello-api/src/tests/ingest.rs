@@ -129,6 +129,52 @@ async fn uploads_images_and_serves_record_and_preview() {
 }
 
 #[tokio::test]
+async fn explorer_tracks_removal_and_restoration_of_a_configured_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    let repo = state.repo(&DatasetId::from("ds")).unwrap();
+    let png = png_bytes(2, 2);
+    repo.publish_uploads(
+        "admin".into(),
+        "uploads".into(),
+        vec![("uploads/pixel.png".into(), png.clone())],
+        true,
+    )
+    .await
+    .unwrap();
+    let root = repo.root().join("uploads");
+    let path = root.join("pixel.png");
+    let check_page = async |count: usize| {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/datasets/ds/images")
+                    .header("x-test-user-id", "admin")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let page = response_json(response).await;
+        assert_eq!(page["totalItems"], count);
+        assert_eq!(page["items"].as_array().unwrap().len(), count);
+    };
+    check_page(1).await;
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir(&root).unwrap();
+    repo.ingest_images().await.unwrap();
+    check_page(0).await;
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(path, png).unwrap();
+    repo.ingest_images().await.unwrap();
+    check_page(1).await;
+}
+
+#[tokio::test]
 async fn upload_requires_admin_and_rejects_unsafe_paths() {
     let temp = tempfile::tempdir().unwrap();
     let app = router(ApiState::new(temp.path()));
@@ -259,7 +305,7 @@ async fn deferred_upload_reconciles_indexed_path_and_notifies() {
     );
 }
 
-async fn check_imported_multipart_swap(app: &axum::Router, root: &std::path::Path, dataset: &str) {
+async fn check_imported_multipart_swap(root: &std::path::Path, dataset: &str) {
     let repo = labello_storage::DatasetRepository::new(root.join(dataset));
     let mut uninterrupted = std::collections::BTreeMap::new();
     for (ingest, interrupted) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -275,28 +321,45 @@ async fn check_imported_multipart_swap(app: &axum::Router, root: &std::path::Pat
         };
         assert_eq!(train.source_memberships, Some(vec!["train".into()]));
         assert_eq!(val.source_memberships, Some(vec!["val".into()]));
+        let mut paths = [train.canonical_path.as_str(), val.canonical_path.as_str()];
+        paths.sort();
+        let duplicate = "images/zz-copy.png";
+        let fields = [
+            (paths[0], paths[1]),
+            (paths[1], paths[0]),
+            (duplicate, paths[1]),
+        ];
+        let duplicate_hash = if paths[1] == train.canonical_path {
+            train.blake3.clone()
+        } else {
+            val.blake3.clone()
+        };
         let mut body = Vec::new();
-        for (target, source) in [
-            (&val.canonical_path, &train.canonical_path),
-            (&train.canonical_path, &val.canonical_path),
-        ] {
+        let mut contents = Vec::new();
+        for (target, source) in fields {
             let filename = target.strip_prefix("images/").unwrap();
             let bytes = std::fs::read(repo.image_path(source).unwrap()).unwrap();
             let mut field = multipart_body(filename, &bytes);
             field.truncate(field.len() - format!("--{TEST_BOUNDARY}--\r\n").len());
             body.extend(field);
+            contents.push((repo.image_path(target).unwrap(), bytes));
         }
         body.extend(format!("--{TEST_BOUNDARY}--\r\n").bytes());
         if interrupted {
             // Durable crash cut: the first sorted destination has been renamed,
             // and the previous index is still published.
-            let mut paths = [&train.canonical_path, &val.canonical_path];
-            paths.sort();
-            std::fs::copy(
-                repo.image_path(paths[1]).unwrap(),
-                repo.image_path(paths[0]).unwrap(),
-            )
-            .unwrap();
+            let staged = contents
+                .iter()
+                .map(|(target, bytes)| {
+                    let temporary = target.with_extension("tmp-interrupted");
+                    std::fs::write(&temporary, bytes).unwrap();
+                    temporary
+                })
+                .collect::<Vec<_>>();
+            std::fs::rename(&staged[0], &contents[0].0).unwrap();
+        }
+        let app = router(ApiState::new(root));
+        if interrupted {
             let scan = app
                 .clone()
                 .oneshot(
@@ -330,6 +393,12 @@ async fn check_imported_multipart_swap(app: &axum::Router, root: &std::path::Pat
         assert_eq!(response.status(), StatusCode::OK);
         std::mem::swap(&mut train.canonical_path, &mut val.canonical_path);
         std::mem::swap(&mut train.known_paths, &mut val.known_paths);
+        let copied = expected.images_by_hash.get_mut(&duplicate_hash).unwrap();
+        copied.known_paths.push(duplicate.into());
+        copied.duplicate_paths.push(duplicate.into());
+        for (path, bytes) in contents {
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
         let reopened = labello_storage::DatasetRepository::new(repo.root());
         let actual = reopened.load_images_index().await.unwrap();
         assert_eq!(actual, expected);
@@ -338,5 +407,7 @@ async fn check_imported_multipart_swap(app: &axum::Router, root: &std::path::Pat
         } else {
             uninterrupted.insert(ingest, actual);
         }
+        std::fs::remove_file(repo.image_path(duplicate).unwrap()).unwrap();
+        reopened.ingest_images().await.unwrap();
     }
 }

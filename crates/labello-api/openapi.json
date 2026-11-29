@@ -5,6 +5,88 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/events": {
+      "get": {
+        "operationId": "sessionEvents",
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Server-sent events. Each data field contains SessionEvent JSON. Reconnect starts with resync.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "x-event-data": {
+                  "$ref": "#/components/schemas/SessionEvent"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "sessionEventsHead",
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Server-sent events. Each data field contains SessionEvent JSON. Reconnect starts with resync."
+          },
+          "401": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/capabilities": {
       "get": {
         "operationId": "kindCapabilities",
@@ -2611,6 +2693,92 @@
             "required": [
               "status",
               "reason"
+            ]
+          }
+        ]
+      },
+      "SessionEvent": {
+        "description": "JSON carried in the data field of an EventSource message.",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "resync"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "datasetChanged"
+              },
+              "datasetId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "datasetId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "datasetJobsChanged"
+              },
+              "datasetId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "datasetId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "importsChanged"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "preferencesChanged"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          {
+            "description": "Revalidate leases, presence, and account identity projections.",
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "heartbeat"
+              }
+            },
+            "required": [
+              "type"
             ]
           }
         ]

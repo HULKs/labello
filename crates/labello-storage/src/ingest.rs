@@ -72,6 +72,13 @@ impl DatasetRepository {
                 let entry = match entry {
                     Ok(entry) if entry.file_type().is_file() => entry,
                     Ok(_) => continue,
+                    Err(error)
+                        if error
+                            .io_error()
+                            .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+                    {
+                        continue;
+                    }
                     Err(error) => {
                         tracing::warn!(
                             event = "ingest.traversal.failed",
@@ -116,6 +123,13 @@ impl DatasetRepository {
                         record_discovery(&mut index, partial, &mut report);
                     }
                 }
+                Err(
+                    StorageError::Io { source, .. }
+                    | StorageError::Image {
+                        source: image::ImageError::IoError(source),
+                        ..
+                    },
+                ) if source.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(error) => {
                     tracing::warn!(
                         event = "ingest.image.unreadable",
@@ -238,9 +252,16 @@ impl DatasetRepository {
         retain_observed_paths(&mut index, |hash, path| {
             final_hashes.get(path).is_none_or(|next| next == hash)
         });
-        let displaced: BTreeSet<_> = final_hashes
-            .values()
-            .filter(|hash| index.detached_by_hash.contains_key(*hash))
+        // A replacement at an indexed path introduces its digest even in a
+        // deferred batch. Include every copy, independent of destination order.
+        let tracked_hashes: BTreeSet<_> = final_hashes
+            .iter()
+            .filter(|(path, hash)| {
+                previous.contains_key(*path)
+                    || index.images_by_hash.contains_key(*hash)
+                    || index.detached_by_hash.contains_key(*hash)
+            })
+            .map(|(_, hash)| hash)
             .collect();
         let mut index_changed = false;
         let mut report = IngestReport::default();
@@ -248,12 +269,7 @@ impl DatasetRepository {
             let bytes = bytes.as_ref();
             let hash = &final_hashes[relative];
             let old = previous.get(relative);
-            // A known digest can move to a previously unindexed path in this
-            // request, even when discovery of entirely new images is deferred.
-            if old.is_none() && !displaced.contains(hash) {
-                continue;
-            }
-            if old == Some(hash) {
+            if old == Some(hash) || !tracked_hashes.contains(hash) {
                 continue;
             }
             index_changed = true;
@@ -840,9 +856,9 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let repo = DatasetRepository::new(temp.path());
-        repo.initialize(DatasetMetadata::new("ds".into(), "Dataset", now()))
-            .await
-            .unwrap();
+        let mut metadata = DatasetMetadata::new("ds".into(), "Dataset", now());
+        metadata.image_roots = vec!["images".into(), "images/nested".into()];
+        repo.initialize(metadata).await.unwrap();
         let nested = temp.path().join("images/nested");
         std::fs::create_dir(&nested).unwrap();
         write_png(&nested.join("inside.png"));
@@ -861,7 +877,7 @@ mod tests {
         let report = repo.ingest_images().await.unwrap();
         std::fs::set_permissions(&nested, permissions).unwrap();
         // Privileged test runners can traverse mode-000 directories.
-        assert_eq!(report.unreadable_files.len(), usize::from(denied));
+        assert_eq!(report.unreadable_files.len(), if denied { 2 } else { 0 });
         assert_eq!(repo.load_images_index().await.unwrap(), expected);
         repo.ingest_images().await.unwrap();
         assert_eq!(repo.load_images_index().await.unwrap(), expected);

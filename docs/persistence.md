@@ -59,13 +59,17 @@ staging the files. It syncs all temporary files before the first destination
 rename and keeps the previous index until the file writes finish.
 It reconciles the final paths by digest, preserving the existing image record,
 display name, and imported split memberships when a digest moves. A deferred
-upload also tracks a known digest moved entirely to a new path in the batch.
+upload records every destination for a digest already indexed or retained,
+and for a digest replacing an indexed path in that batch. Discovery of other
+new images waits for ingestion.
 
 Each file rename is atomic. If a write fails or the server stops before index
 publication, retry the request or run ingestion to reconcile the files on disk
 against the previous index. Ingestion ignores temporary file suffixes and reports
 unreadable entries. It preserves the indexed locations beneath an unreadable
-directory until a scan can inspect them.
+directory after a permission or other I/O failure. A missing root or subtree
+counts as absent. A temporarily unmounted root can therefore detach records.
+Remount it and run ingestion to restore the records and their labeling progress.
 
 When the last indexed copy disappears from a successfully scanned root or is
 replaced by an upload, the index moves its complete record to `detachedByHash`.
