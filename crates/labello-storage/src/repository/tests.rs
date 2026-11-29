@@ -400,6 +400,12 @@ async fn snapshot_replays_events_and_omits_images_auth_and_keybindings() {
     ))
     .await
     .unwrap();
+    let schema = tokio::fs::read(repo.schema_path()).await.unwrap();
+    // BLAKE3 of the pretty-printed v3 bundle, including its trailing newline.
+    assert_eq!(
+        blake3::hash(&schema).to_hex().as_str(),
+        "8829e17247a6b56b8b0e8e5562eb28b0903385192bcbfc710524be2b3d4b3eaf"
+    );
     let image_id = ImageId::from("img_1");
     repo.save_images_index(&ImagesIndex {
         detached_by_hash: Default::default(),
@@ -489,6 +495,12 @@ async fn snapshot_replays_events_and_omits_images_auth_and_keybindings() {
     .unwrap();
 
     let snapshot = repo.create_snapshot().await.unwrap();
+    assert_eq!(
+        repo.snapshot_file(&snapshot.snapshot_id, paths::SCHEMA_FILE)
+            .await
+            .unwrap(),
+        schema
+    );
     let snapshotted_config_bytes = repo
         .snapshot_file(&snapshot.snapshot_id, paths::DATASET_FILE)
         .await
@@ -1257,4 +1269,30 @@ async fn d02_snapshot_state_matches_copied_event_cut() {
     let replayed = rebuild_state(id, &events).unwrap();
     assert_eq!(state.current_sequence, replayed.current_sequence);
     assert_eq!(state, replayed);
+}
+
+#[tokio::test]
+async fn staged_pose_events_cannot_publish_even_as_part_of_a_batch() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = DatasetRepository::new(root.path());
+    let image = ImageId::from("img_1");
+    let legacy = include_str!("../../../labello-domain/tests/fixtures/mixed-events.jsonl");
+    let path = repo.events_path(&image);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, legacy).unwrap();
+    let event: EventLogEntry = serde_json::from_str(
+        include_str!("../../../labello-domain/tests/fixtures/pose-v4.jsonl")
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    let old = serde_json::from_str(legacy.lines().next().unwrap()).unwrap();
+    assert!(
+        repo.append_events_atomic(&image, &[old, event])
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read(path).unwrap(), legacy.as_bytes());
+    assert!(!repo.schema_path().exists());
 }

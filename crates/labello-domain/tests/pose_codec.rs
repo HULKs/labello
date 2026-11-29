@@ -1,0 +1,341 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use labello_domain::*;
+use serde_json::json;
+
+fn revision(names: &[&str]) -> TemplateRevision {
+    TemplateRevision {
+        template_id: "body".into(),
+        layout: SkeletonSpec {
+            keypoints: names
+                .iter()
+                .map(|name| KeypointSpec {
+                    name: (*name).into(),
+                    required: false,
+                })
+                .collect(),
+            edges: vec![],
+            allow_hidden: true,
+            allow_absent: true,
+        },
+    }
+}
+
+fn mixed_events() -> Vec<EventLogEntry> {
+    include_str!("fixtures/mixed-events.jsonl")
+        .lines()
+        .chain(include_str!("fixtures/pose-v4.jsonl").lines())
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn structural_changes_account_for_all_slots_and_presentation_is_free() {
+    let old = revision(&["ear", "nose", "tail"]);
+    let new = revision(&["nose", "ear", "paw"]);
+    let mapping = SlotMapping {
+        from: old.pin().unwrap(),
+        to: new.pin().unwrap(),
+        previous: BTreeMap::from([
+            ("ear".into(), SlotDestination::Keep("ear".into())),
+            ("nose".into(), SlotDestination::Keep("nose".into())),
+            ("tail".into(), SlotDestination::Drop),
+        ]),
+        added: BTreeSet::from(["paw".into()]),
+    };
+    let mut history = TemplateHistory {
+        revisions: vec![old.clone(), new.clone()],
+        mappings: vec![mapping.clone()],
+        presentation: BTreeMap::new(),
+    };
+    let previous = history.clone();
+    history.presentation.insert(
+        "ear".into(),
+        SlotPresentation {
+            label: "Left ear".into(),
+            color: None,
+            description: None,
+        },
+    );
+    history.validate_update(&previous).unwrap();
+    let json = serde_json::to_string(&history).unwrap();
+    assert_eq!(
+        serde_json::from_str::<TemplateHistory>(&json).unwrap(),
+        history
+    );
+    history.revisions.remove(0);
+    history.mappings.clear();
+    assert!(history.validate_update(&previous).is_err());
+    let mut invented = mapping.clone();
+    invented.added.insert("wing".into());
+    assert!(invented.validate(&old, &new).is_err());
+    let mut ambiguous = mapping;
+    ambiguous
+        .previous
+        .insert("tail".into(), SlotDestination::Keep("ear".into()));
+    assert!(ambiguous.validate(&old, &new).is_err());
+}
+
+#[test]
+fn mixed_log_reclaims_four_state_overview_on_a_clean_worker() {
+    let layout = revision(&["left", "right", "nose", "tail"]);
+    let point = NormalizedPoint { x: 0.2, y: 0.4 };
+    let draft = PoseDraft {
+        pin: layout.pin().unwrap(),
+        slots: vec![
+            PoseSlot::Positioned(point),
+            PoseSlot::Occluded(point),
+            PoseSlot::Absent,
+            PoseSlot::Unanswered,
+        ],
+    };
+    let events = mixed_events();
+    let mut state = ImageState::new("img_1".into());
+    for (i, e) in events.iter().enumerate() {
+        state.apply_event(e).unwrap();
+        assert_eq!(state, rebuild_state("img_1".into(), &events[..=i]).unwrap());
+        if e.schema_version == 4 {
+            assert!(serde_json::to_vec(e).is_err());
+        }
+    }
+    let (reclaim, prefix) = events.split_last().unwrap();
+    let before = rebuild_state("img_1".into(), prefix).unwrap();
+    let mut unpinned = reclaim.clone();
+    unpinned.pose = None;
+    let mut checkpoint = before.clone();
+    assert!(checkpoint.apply_event(&unpinned).is_err());
+    assert_eq!(checkpoint, before);
+    let context = &state.workflow_assignments[&AssignmentId::from("b")];
+    let pending = state
+        .pending_workflow_edits(&"pose".into(), &context.item, &AssignmentKind::Annotation)
+        .unwrap();
+    let history = state.pose_history.as_ref().unwrap();
+    assert_eq!(history.assignments[&AssignmentId::from("b")], layout);
+    assert_eq!(
+        state.resumed_pose_drafts(&"b".into()).unwrap(),
+        Some(std::slice::from_ref(&draft))
+    );
+    assert_eq!(history.drafts[&pending.sequence], [draft]);
+    assert!(serde_json::to_vec(&state).is_err());
+}
+
+#[test]
+fn legacy_baseline_needs_assignment_evidence_and_preserves_ambiguity() {
+    let task: TaskDefinition = serde_json::from_value(json!({
+        "taskId":"pose","name":"Pose","annotationType":"skeleton","classIds":["person"],
+        "instructions":{"title":"","exampleText":"","exampleImages":[]}, "skeleton":revision(&["ear","nose"]).layout,
+        "review":{"workflow":"none","allowReviewerCorrections":false},"prelabelConfigIds":[],"enabled":true
+    })).unwrap();
+    let mut context: WorkflowAssignmentContext = serde_json::from_value(json!({"item":{"kind":"overview"},"taskFingerprint":workflow_task_fingerprint(&task),"reviewException":false})).unwrap();
+    let geometry = SkeletonGeometry {
+        keypoints: vec![KeypointAnnotation {
+            name: "ear".into(),
+            state: KeypointState::Absent,
+            point: None,
+        }],
+    };
+    let draft = PoseDraft::from_legacy(&task, &context, &geometry).unwrap();
+    assert_eq!(draft.slots, [PoseSlot::Unanswered, PoseSlot::Unanswered]);
+    assert_eq!(
+        TemplateRevision::legacy(&task, &context)
+            .unwrap()
+            .pin()
+            .unwrap(),
+        draft.pin
+    );
+    context.task_fingerprint = "no matching history".into();
+    assert!(PoseDraft::from_legacy(&task, &context, &geometry).is_none());
+}
+
+fn pose_opening() -> EventLogEntry {
+    serde_json::from_str(
+        include_str!("fixtures/pose-v4.jsonl")
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn final_version_needs_its_exact_pose_layout() {
+    let layout = revision(&["left", "right"]);
+    let draft = PoseDraft {
+        pin: layout.pin().unwrap(),
+        slots: vec![
+            PoseSlot::Absent,
+            PoseSlot::Positioned(NormalizedPoint { x: 0.4, y: 0.8 }),
+        ],
+    };
+    let mut opening = pose_opening();
+    let annotation = AnnotationVersion::native(
+        "pose".into(),
+        "pose".into(),
+        "person".into(),
+        AnnotationType::Skeleton,
+        AnnotationGeometry::Skeleton(draft.geometry(&layout).unwrap()),
+        "alice".into(),
+        opening.timestamp,
+    );
+    let mut event = EventLogEntry::new(
+        2,
+        "img_1".into(),
+        "alice".into(),
+        DatasetRole::Annotator,
+        opening.timestamp,
+        EventPayload::AnnotationVersionCreated {
+            annotation,
+            previous_version: None,
+            reason: None,
+        },
+    );
+    event.schema_version = 4;
+    let mut state = ImageState::new("img_1".into());
+    opening.event_sequence = 1;
+    opening.pose = Some(PoseFacts::Assignment {
+        revision: layout.clone(),
+    });
+    state.apply_event(&opening).unwrap();
+    assert!(state.apply_event(&event).is_err());
+    let mut unrelated = layout.clone();
+    unrelated.template_id = "unrelated".into();
+    for candidate in [revision(&["right", "left"]), unrelated, layout.clone()] {
+        event.pose = Some(PoseFacts::Annotations {
+            assignment_id: Some("a".into()),
+            revisions: BTreeMap::from([("pose".into(), candidate.clone())]),
+        });
+        if candidate == layout {
+            let mut malformed = event.clone();
+            let EventPayload::AnnotationVersionCreated { annotation, .. } = &mut malformed.payload
+            else {
+                unreachable!()
+            };
+            let AnnotationGeometry::Skeleton(geometry) = &mut annotation.geometry else {
+                unreachable!()
+            };
+            geometry.keypoints.reverse();
+            assert!(state.apply_event(&malformed).is_err());
+        }
+        assert_eq!(state.apply_event(&event).is_ok(), candidate == layout);
+    }
+    assert_eq!(
+        state.pose_history.unwrap().annotations[&AnnotationId::from("pose")][&1],
+        layout
+    );
+}
+
+#[test]
+fn replacement_lease_owns_pose_annotations_at_the_expiry_boundary() {
+    let mut opening = pose_opening();
+    opening.event_sequence = 1;
+    let old = revision(&["nose"]);
+    opening.pose = Some(PoseFacts::Assignment {
+        revision: old.clone(),
+    });
+    let mut state = ImageState::new(opening.image_id.clone());
+    state.apply_event(&opening).unwrap();
+
+    let EventPayload::Workflow { event } = &mut opening.payload else {
+        unreachable!()
+    };
+    let WorkflowEvent::AssignmentOpened { assignment, .. } = event.as_mut() else {
+        unreachable!()
+    };
+    let expiry = assignment.expires_at.unwrap();
+    assignment.assignment_id = "b".into();
+    assignment.created_at = expiry;
+    assignment.updated_at = expiry;
+    assignment.expires_at = Some(expiry + chrono::Duration::minutes(30));
+    let mut new = old.clone();
+    new.layout.keypoints[0].required = true;
+    opening.pose = Some(PoseFacts::Assignment {
+        revision: new.clone(),
+    });
+    opening.event_id = "replacement".into();
+    opening.event_sequence = 2;
+    opening.timestamp = expiry;
+    state.apply_event(&opening).unwrap();
+
+    let draft = PoseDraft {
+        pin: new.pin().unwrap(),
+        slots: vec![PoseSlot::Positioned(NormalizedPoint { x: 0.4, y: 0.8 })],
+    };
+    let annotation = AnnotationVersion::native(
+        "pose".into(),
+        "pose".into(),
+        "person".into(),
+        AnnotationType::Skeleton,
+        AnnotationGeometry::Skeleton(draft.geometry(&new).unwrap()),
+        "alice".into(),
+        expiry,
+    );
+    let mut event = EventLogEntry::new(
+        3,
+        opening.image_id,
+        "alice".into(),
+        DatasetRole::Annotator,
+        expiry,
+        EventPayload::AnnotationVersionCreated {
+            annotation,
+            previous_version: None,
+            reason: None,
+        },
+    );
+    event.schema_version = POSE_SCHEMA_VERSION;
+    for (assignment, revision, accepted) in
+        [("a", &old, false), ("b", &old, false), ("b", &new, true)]
+    {
+        event.pose = Some(PoseFacts::Annotations {
+            assignment_id: Some(assignment.into()),
+            revisions: BTreeMap::from([("pose".into(), revision.clone())]),
+        });
+        assert_eq!(state.apply_event(&event).is_ok(), accepted);
+    }
+}
+
+#[test]
+fn dropped_slot_cannot_return_under_its_historical_pin() {
+    let original = revision(&["left", "right", "nose", "tail"]);
+    let trimmed = revision(&["left", "right", "nose"]);
+    let retained: BTreeMap<_, _> = trimmed
+        .layout
+        .keypoints
+        .iter()
+        .map(|slot| (slot.name.clone(), SlotDestination::Keep(slot.name.clone())))
+        .collect();
+    let mut previous = retained.clone();
+    previous.insert("tail".into(), SlotDestination::Drop);
+    let drop_tail = SlotMapping {
+        from: original.pin().unwrap(),
+        to: trimmed.pin().unwrap(),
+        previous,
+        added: BTreeSet::new(),
+    };
+    let history = TemplateHistory {
+        revisions: vec![original.clone(), trimmed.clone()],
+        mappings: vec![drop_tail],
+        presentation: BTreeMap::new(),
+    };
+    history.validate().unwrap();
+    let mut events = mixed_events();
+    let mut reclaim = events.pop().unwrap();
+    let mut state = rebuild_state("img_1".into(), &events).unwrap();
+    for slot in ["tail", "new-tail"] {
+        let next = revision(&["left", "right", "nose", slot]);
+        let mut candidate = history.clone();
+        candidate.revisions.push(next.clone());
+        candidate.mappings.push(SlotMapping {
+            from: trimmed.pin().unwrap(),
+            to: next.pin().unwrap(),
+            previous: retained.clone(),
+            added: BTreeSet::from([slot.into()]),
+        });
+        if slot == "tail" {
+            assert!(candidate.validate_update(&history).is_err());
+        } else {
+            candidate.validate_update(&history).unwrap();
+            reclaim.pose = Some(PoseFacts::Assignment { revision: next });
+            assert!(state.apply_event(&reclaim).is_err());
+        }
+    }
+}

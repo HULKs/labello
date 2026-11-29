@@ -252,6 +252,8 @@ pub struct EventLogEntry {
     pub actor_role: DatasetRole,
     pub timestamp: Timestamp,
     pub payload: EventPayload,
+    #[schemars(skip)]
+    pub pose: Option<crate::PoseFacts>,
     /// Server-selected query policy used to validate this event. Absent in historical events.
     pub bounding_box_visibility: Option<crate::BoundingBoxVisibility>,
 }

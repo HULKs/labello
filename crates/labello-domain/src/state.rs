@@ -16,7 +16,7 @@ use crate::{
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(remote = "Self", rename_all = "camelCase")]
 pub struct ImageState {
     pub schema_version: u32,
     pub image_id: ImageId,
@@ -24,6 +24,9 @@ pub struct ImageState {
     /// Policy captured by events; live repository reads overlay current dataset settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bounding_box_visibility: Option<crate::BoundingBoxVisibility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub pose_history: Option<crate::PoseHistory>,
     /// Derived-cache generation; authoritative event schema remains version 3.
     #[serde(default)]
     pub review_projection_version: u32,
@@ -98,6 +101,26 @@ pub struct ImageState {
     pub migration_companions: BTreeMap<AnnotationId, crate::MigrationCompanion>,
 }
 
+/// The read endpoint exposes replayed state even during a staged migration.
+#[derive(Serialize)]
+pub struct ImageStateResponse(#[serde(with = "ImageState")] pub ImageState);
+
+impl Serialize for ImageState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.schema_version == crate::POSE_SCHEMA_VERSION || self.pose_history.is_some() {
+            crate::pose::validate_pose_write(self.schema_version)
+                .map_err(serde::ser::Error::custom)?;
+        }
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ImageState {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::deserialize(deserializer)
+    }
+}
+
 impl ImageState {
     pub fn new(image_id: ImageId) -> Self {
         Self {
@@ -105,6 +128,7 @@ impl ImageState {
             image_id,
             current_sequence: 0,
             bounding_box_visibility: None,
+            pose_history: None,
             review_projection_version: 3,
             annotations: BTreeMap::new(),
             reviews: Vec::new(),

@@ -535,3 +535,30 @@ membership invalidations advance the shared generation; a racing scan cannot
 publish a reusable result for an obsolete generation. Results remain advisory
 samples. Claims and mutations
 retain admission serialization and reload the selected image exactly.
+
+## Staged pose template format
+
+Fresh datasets and snapshots retain the v3 schema bundle. Fixture histories
+exercise the staged v4 reader during migration rehearsal. Creating a v4 dataset, upgrading a root and
+publishing its first v4 event require the cutover migration. Rebuilding a mixed
+log returns its v4 state in memory and leaves the event bytes and cache on disk
+untouched.
+
+In the staged config, `poseTemplates` keys each template history by task ID.
+Its ordered `revisions` contain a template ID and a skeleton layout. Within
+that layout each keypoint's `name` is its stable slot ID. The revision digest
+is BLAKE3 over the compact Serde JSON encoding of the layout. It covers
+keypoint order, required flags, edges and the hidden/absent policies.
+`presentation` stores labels, colors and descriptions by slot ID.
+
+A structural edit appends a revision and a mapping between adjacent revision
+pins. The mapping names a destination or an explicit drop for every old slot
+and lists every added slot. A retired slot ID cannot recur in later revisions. Two old slots cannot claim the same destination.
+Presentation edits keep the pin. A candidate history must retain every
+previously published revision and mapping as a prefix.
+
+A legacy workflow assignment fingerprint can establish the baseline if a
+candidate task definition reproduces the recorded fingerprint. The reader
+derives the legacy template ID from the task ID and the revision digest from the
+proven layout. Without that evidence, preserve the old geometry and order for
+read-only display. Conversion needs an explicit mapping.

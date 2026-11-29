@@ -406,6 +406,7 @@ pub(super) async fn build(
             migration_target_sets,
         };
         let event = EventLogEntry {
+            pose: None,
             bounding_box_visibility: None,
             schema_version: SCHEMA_VERSION,
             event_sequence: 1,

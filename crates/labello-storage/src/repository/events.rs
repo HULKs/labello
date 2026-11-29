@@ -21,8 +21,14 @@ impl DatasetRepository {
         let events = self.load_events(image_id).await?;
         let state = rebuild_state(image_id.clone(), &events)?;
         self.observe_authoritative_completion(&state);
-        crate::fsjson::write_json_with_notice(&self.state_path(image_id), &state, self.notice())
+        if state.schema_version == SCHEMA_VERSION {
+            crate::fsjson::write_json_with_notice(
+                &self.state_path(image_id),
+                &state,
+                self.notice(),
+            )
             .await?;
+        }
         if events.iter().any(stats_relevant_event) {
             self.stats_cache.invalidate();
         }
@@ -64,13 +70,17 @@ impl DatasetRepository {
             .unwrap_or_default();
         if let Some(state) = cached.as_ref()
             && state.image_id == *image_id
+            && state.pose_history.is_none()
+            && !events
+                .iter()
+                .any(|e| e.schema_version == labello_domain::POSE_SCHEMA_VERSION)
             && state.current_sequence == event_sequence
             && state.review_projection_version == 3
         {
             return Ok((state.clone(), events));
         }
         let state = rebuild_state(image_id.clone(), &events)?;
-        if cache_exists || !events.is_empty() {
+        if state.schema_version == SCHEMA_VERSION && (cache_exists || !events.is_empty()) {
             tracing::warn!(
                 event = "image_state.cache.rebuilt",
                 image_id = %image_id,
@@ -110,6 +120,9 @@ impl DatasetRepository {
     ) -> StorageResult<()> {
         if events.is_empty() {
             return Ok(());
+        }
+        for event in events {
+            event.validate_write_version()?;
         }
         // Publish the current optional wire fields before any new event uses them.
         // Concurrent first writes are harmless; each schema publication is atomic.
@@ -177,7 +190,7 @@ pub(super) fn parse_event_log(path: &Path, text: &str) -> StorageResult<Vec<Even
         .map(|line| serde_json::from_str(line).with_json_path(path))
         .collect::<StorageResult<Vec<EventLogEntry>>>()?;
     for event in &events {
-        labello_domain::validate_supported_schema_version(event.schema_version)?;
+        labello_domain::validate_event_schema_version(event.schema_version)?;
     }
     Ok(events)
 }

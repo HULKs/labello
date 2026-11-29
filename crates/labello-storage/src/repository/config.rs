@@ -88,6 +88,7 @@ impl DatasetRepository {
         self.ensure_artifact_migration().await?;
         let config: DatasetConfig = read_current_toml(&self.dataset_path()).await?;
         labello_domain::validate_preload_queue_size(config.preload_queue_size)?;
+        config.validate_pose_templates()?;
         config.workflow_queue.validate()?;
         config.bounding_box_visibility.validate()?;
         let images = self
@@ -104,6 +105,7 @@ impl DatasetRepository {
         self.ensure_artifact_migration().await?;
         let config: DatasetConfig = read_current_toml(&self.dataset_path()).await?;
         labello_domain::validate_preload_queue_size(config.preload_queue_size)?;
+        config.validate_pose_templates()?;
         config.workflow_queue.validate()?;
         config.bounding_box_visibility.validate()?;
         Ok(config.into_metadata(BTreeMap::new()))

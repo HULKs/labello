@@ -181,3 +181,9 @@ annotation origin. Once normal workflow/review rules establish ground truth,
 that origin does not exclude them. The manifest preserves selected annotation
 origin; ordinary format re-import creates new import provenance rather than
 restoring native prediction history. Unaccepted private hints are never exported.
+
+Pose preflight checks each selected skeleton against its class's ordered slot
+layout. A mismatch blocks capture with the image and one-based label row. In a
+staged v4 replay the row must also have a recorded revision matching the export
+template. Exporting a mixture of incompatible revisions requires an explicit
+conversion before capture. The descriptor carries slot names and order.

@@ -1,9 +1,9 @@
 use super::*;
 use labello_domain::{
     AnnotationType, AnnotationVersion, BoundingBox, ClassId, DatasetMetadata, DatasetRole,
-    EventLogEntry, EventPayload, ExportProfile, ImagesIndex, LabelClass, ReviewConfig,
-    ReviewWorkflow, TaskDefinition, TaskOutcome, TaskState, TaskStatus, TutorialContent, UserId,
-    now,
+    EventLogEntry, EventPayload, ExportClassSelection, ExportProfile, ImagesIndex, LabelClass,
+    ReviewConfig, ReviewWorkflow, TaskDefinition, TaskOutcome, TaskState, TaskStatus,
+    TutorialContent, UserId, now,
 };
 
 pub(crate) async fn fixture() -> (tempfile::TempDir, DatasetRepository, ExportOptions) {

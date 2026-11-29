@@ -10,8 +10,8 @@ use std::{
 };
 
 use labello_domain::{
-    AnnotationGeometry, AnnotationId, AnnotationOrigin, DatasetId, ExportClassSelection,
-    ExportOptions, ExportSplit, ImageId, ImageRecord, ObjectGroupId, RevisionSource, Timestamp,
+    AnnotationGeometry, AnnotationId, AnnotationOrigin, DatasetId, ExportOptions, ExportSplit,
+    ImageId, ImageRecord, ObjectGroupId, RevisionSource, Timestamp,
 };
 use serde::Serialize;
 
@@ -267,6 +267,10 @@ pub(super) async fn prepare(
     {
         return Err(ExportFailure::InvalidInput);
     }
+    let by_class = mapping
+        .iter()
+        .map(|class| ((&class.selection.task_id, &class.selection.class_id), class))
+        .collect::<BTreeMap<_, _>>();
     let tasks = options
         .classes
         .iter()
@@ -355,16 +359,49 @@ pub(super) async fn prepare(
         let projection = (|| {
             let mut rows = Vec::new();
             let mut provenance = Vec::new();
-            for annotation in selected {
-                let selection = ExportClassSelection {
-                    task_id: annotation.task_id.clone(),
-                    class_id: annotation.class_id.clone(),
-                };
-                // Filtering a known object would turn selected coverage into false negatives.
-                let class = mapping
-                    .iter()
-                    .find(|class| class.selection == selection)
+            for &annotation in &selected {
+                let class = by_class
+                    .get(&(&annotation.task_id, &annotation.class_id))
                     .ok_or(ExportFailure::UnmappedObjects)?;
+                if let Some(pose) = annotation.geometry.as_skeleton() {
+                    let pinned = state
+                        .pose_history
+                        .as_ref()
+                        .and_then(|history| history.annotations.get(&annotation.annotation_id))
+                        .and_then(|versions| versions.get(&annotation.version));
+                    let layout_matches = class.skeleton.as_ref().is_some_and(|spec| {
+                        spec.keypoints
+                            .iter()
+                            .map(|p| &p.name)
+                            .eq(pose.keypoints.iter().map(|p| &p.name))
+                    });
+                    let current = source
+                        .metadata
+                        .pose_templates
+                        .get(&annotation.task_id)
+                        .and_then(|history| history.revisions.last());
+                    if !layout_matches
+                        || (state.pose_history.is_some() && (pinned.is_none() || pinned != current))
+                    {
+                        // labels() sorts by class index and then stable annotation ID.
+                        let key = (class.index, &annotation.annotation_id);
+                        let before = selected
+                            .iter()
+                            .filter(|other| {
+                                by_class
+                                    .get(&(&other.task_id, &other.class_id))
+                                    .is_some_and(|mapped| {
+                                        (mapped.index, &other.annotation_id) < key
+                                    })
+                            })
+                            .count();
+                        return Err(ExportFailure::Policy(
+                            labello_domain::ExportPolicyError::IncompatiblePoseRow {
+                                row: before + 1,
+                            },
+                        ));
+                    }
+                }
                 annotation
                     .validate_for_task(
                         source

@@ -36,41 +36,44 @@ pub(super) fn pose_final(task: &TaskDefinition, geometry: &AnnotationGeometry) -
             task.task_id
         ))
     })?;
-    if skeleton.keypoints.len() != spec.keypoints.len() {
-        return Err(DomainError::InvalidGeometry(format!(
-            "skeleton has {} keypoints; task {} requires {}",
-            skeleton.keypoints.len(),
-            task.task_id,
-            spec.keypoints.len()
-        )));
-    }
-    for (keypoint, expected) in skeleton.keypoints.iter().zip(&spec.keypoints) {
-        if keypoint.name != expected.name {
-            return Err(DomainError::InvalidGeometry(format!(
-                "skeleton keypoint {} must be {} in configured order",
-                keypoint.name, expected.name
-            )));
-        }
-        match keypoint.state {
-            crate::KeypointState::Hidden if !spec.allow_hidden => {
-                return Err(DomainError::InvalidGeometry(format!(
-                    "hidden keypoint {} is not allowed",
-                    keypoint.name
-                )));
-            }
-            crate::KeypointState::Absent if !spec.allow_absent || expected.required => {
-                return Err(DomainError::InvalidGeometry(format!(
-                    "absent keypoint {} is not allowed",
-                    keypoint.name
-                )));
-            }
-            _ => {}
-        }
-    }
-    skeleton.validate()
+    spec.validate_final_skeleton(skeleton)
 }
 
 impl SkeletonSpec {
+    pub(crate) fn validate_final_skeleton(&self, skeleton: &SkeletonGeometry) -> DomainResult<()> {
+        if skeleton.keypoints.len() != self.keypoints.len() {
+            return Err(DomainError::InvalidGeometry(format!(
+                "skeleton has {} keypoints; template requires {}",
+                skeleton.keypoints.len(),
+                self.keypoints.len()
+            )));
+        }
+        for (keypoint, expected) in skeleton.keypoints.iter().zip(&self.keypoints) {
+            if keypoint.name != expected.name {
+                return Err(DomainError::InvalidGeometry(format!(
+                    "skeleton keypoint {} must be {} in configured order",
+                    keypoint.name, expected.name
+                )));
+            }
+            match keypoint.state {
+                crate::KeypointState::Hidden if !self.allow_hidden => {
+                    return Err(DomainError::InvalidGeometry(format!(
+                        "hidden keypoint {} is not allowed",
+                        keypoint.name
+                    )));
+                }
+                crate::KeypointState::Absent if !self.allow_absent || expected.required => {
+                    return Err(DomainError::InvalidGeometry(format!(
+                        "absent keypoint {} is not allowed",
+                        keypoint.name
+                    )));
+                }
+                _ => {}
+            }
+        }
+        skeleton.validate()
+    }
+
     pub fn has_valid_topology(&self) -> bool {
         let names = self
             .keypoints

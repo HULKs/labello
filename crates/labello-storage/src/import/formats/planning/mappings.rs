@@ -125,6 +125,37 @@ fn validate_mappings(ir: &ImportIr, request: &PreflightRequest, diagnostics: &mu
         );
     }
     if invalid_geometry {
+        let incompatible = request
+            .geometry_mappings
+            .iter()
+            .filter(|mapping| {
+                mapping.target_geometry == ImportGeometryKind::Skeleton
+                    && matches!(mapping.policy, ImportGeometryPolicy::Direct)
+                    && !valid_geometry_policy(mapping, request, ir)
+            })
+            .map(|mapping| mapping.source_category_key.as_str())
+            .collect::<BTreeSet<_>>();
+        for object in ir.objects.iter().filter(|object| {
+            incompatible.contains(object.source_category_key.as_str())
+                && object.direct_skeleton.is_some()
+        }) {
+            let example = DiagnosticExample {
+                source_path: None,
+                source_image_key: Some(object.source_image_key.clone()),
+                source_object_key: Some(object.source_object_key.clone()),
+                line: None,
+            };
+            diagnostics.add(
+                "pose_layout_incompatible",
+                DiagnosticSeverity::Error,
+                "the source pose row and target template require the same slot identities and order",
+                true,
+                false,
+                true,
+                Some(example),
+            );
+        }
+
         diagnostics.add(
             "geometry_mapping_invalid",
             DiagnosticSeverity::Error,
