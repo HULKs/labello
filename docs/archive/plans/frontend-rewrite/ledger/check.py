@@ -11,6 +11,18 @@ COLUMNS = (
 )
 
 
+# Keep cases may refer back to their pinned baseline. Changed behavior and
+# HTTP operations need an assertion that identifies the observable result.
+GENERIC_ASSERTIONS = {
+    "Verify the generated operation preserves the inventory access, result and failure semantics.",
+    "Exercise the operation under the new resource contract; revalidate owned progress after reconnect.",
+    "Run role and lease checks against the server projection; reject stale revisions and verify retry behavior.",
+    "Exercise the operation for the job creator; deny a second bootstrap admin and preserve the durable job on retry.",
+    "Exercise the attributed job as a second dataset admin and reject an admin from a different dataset.",
+    "Check unsupported actions are absent from the released capability manifest and UI.",
+}
+
+
 def check():
     directory = Path(__file__).resolve().parent
     inventory = {}
@@ -34,6 +46,12 @@ def check():
                 raise ValueError(f"Duplicate or incomplete row {case}")
             if row["disposition"] not in {"keep", "change", "drop", "defer"}:
                 raise ValueError(f"Invalid disposition for {case}")
+            assertion = row["expectation"].strip()
+            baseline_only = assertion == "Match the inventory observation."
+            if assertion in GENERIC_ASSERTIONS or (
+                baseline_only and (row["disposition"] != "keep" or case.startswith("API-"))
+            ):
+                raise ValueError(f"Generic successor assertion for {case}")
             if inventory.get(case) != row["baseline"]:
                 raise ValueError(f"Inventory observation differs for {case}")
             seen.add(case)
