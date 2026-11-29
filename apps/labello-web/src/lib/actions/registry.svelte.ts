@@ -188,7 +188,9 @@ export class ActionRegistry {
 		if (!action || shortcutSuppression(event, action)) return false;
 		event.preventDefault();
 		if (action.completion && (event.repeat || wasHeld || this.#spent.has(code))) return true;
-		if (!this.run(action.id)) return true;
+		this.run(action.id);
+		// Spent even when the action was unavailable: holding the key until it is
+		// enabled again never confirms.
 		if (action.completion) this.#spent.add(code);
 		return true;
 	}
@@ -199,13 +201,16 @@ export class ActionRegistry {
 	 * The browser's activation never passes through `handleKeydown`, so the
 	 * control asks here first and cancels the keydown when the press is not
 	 * fresh: auto-repeat, a key still held from the previous decision, or one
-	 * already spent. Returns whether the activation may proceed.
+	 * already spent. A press that starts while the control is unavailable
+	 * (`enabled` false, for example busy) is spent too: Space activates on
+	 * release, and a release after the action is enabled again must not count.
+	 * Returns whether the activation may proceed.
 	 */
-	admitNativeActivation(event: KeyboardEvent): boolean {
+	admitNativeActivation(event: KeyboardEvent, enabled: boolean): boolean {
 		const code = event.code || event.key;
 		if (event.repeat || this.#held.has(code) || this.#spent.has(code)) return false;
 		this.#spent.add(code);
-		return true;
+		return enabled;
 	}
 
 	/** Window `keyup`: a released key is fresh again. */

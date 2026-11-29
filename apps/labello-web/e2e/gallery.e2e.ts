@@ -103,6 +103,77 @@ test.describe('gallery keyboard', () => {
 		await expect(decision).not.toHaveAttribute('aria-busy');
 	});
 
+	test('confirms once while Space is held on the focused decision, on its release', async ({
+		page
+	}) => {
+		await page.goto('/dev/gallery');
+		const decision = page
+			.getByTestId('decision-sample')
+			.getByRole('button', { name: 'Confirm & next' });
+		const confirmed = page.getByRole('list', { name: 'Notifications' }).getByText('Confirmed.');
+		await decision.focus();
+
+		// Space activates a button on release; auto-repeat while held does nothing.
+		await page.keyboard.down('Space');
+		for (let repeat = 0; repeat < 5; repeat += 1) {
+			await page.keyboard.down('Space');
+			await page.waitForTimeout(50);
+		}
+		await expect(decision).not.toHaveAttribute('aria-busy');
+		await page.keyboard.up('Space');
+		await expect(decision).toHaveAttribute('aria-busy', 'true');
+		await expect(confirmed).toHaveCount(1);
+		await expect(decision).not.toHaveAttribute('aria-busy');
+		await expect(confirmed).toHaveCount(1);
+		await expect(decision).toBeFocused();
+	});
+
+	// A press that starts while the decision is busy is not a decision, even
+	// when it is released after the decision is enabled again (Chromium clicks
+	// a focused button on Space release).
+	for (const [key, where] of [
+		['Space', 'focused decision'],
+		['Enter', 'focused decision'],
+		['Space', 'workspace shortcut']
+	] as const) {
+		test(`ignores ${key} pressed while busy and released after, on the ${where}`, async ({
+			page
+		}) => {
+			await page.goto('/dev/gallery');
+			const decision = page
+				.getByTestId('decision-sample')
+				.getByRole('button', { name: 'Confirm & next' });
+			const confirmed = page.getByRole('list', { name: 'Notifications' }).getByText('Confirmed.');
+			// The shortcut is listed once the workspace has registered it.
+			await expect(decision).toHaveAttribute('aria-keyshortcuts', 'Space');
+			if (where === 'focused decision') await decision.focus();
+			const start = async () => {
+				if (where === 'focused decision') await page.keyboard.press(key);
+				else await page.locator('body').press(key);
+			};
+
+			await start();
+			await expect(decision).toHaveAttribute('aria-busy', 'true');
+			// Second press while busy, held until the first confirmation finishes.
+			await page.keyboard.down(key);
+			while ((await decision.getAttribute('aria-busy')) === 'true') {
+				await page.keyboard.down(key);
+				await page.waitForTimeout(50);
+			}
+			await expect(confirmed).toHaveCount(1);
+			await page.keyboard.down(key);
+			await page.keyboard.up(key);
+			await page.waitForTimeout(300);
+			await expect(decision).not.toHaveAttribute('aria-busy');
+			await expect(confirmed).toHaveCount(1);
+
+			// A fresh press confirms.
+			await start();
+			await expect(decision).toHaveAttribute('aria-busy', 'true');
+			await expect(confirmed).toHaveCount(2);
+		});
+	}
+
 	test('keeps focus on an action whose label collapses to its icon', async ({ page }) => {
 		await page.goto('/dev/gallery');
 		const sample = page.getByTestId('decision-sample');

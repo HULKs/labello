@@ -59,6 +59,24 @@ describe('shortcut dispatch', () => {
 		expect(runs).toBe(2);
 	});
 
+	it('never confirms with a press that started while the action was unavailable', () => {
+		const registry = new ActionRegistry({ apple: false });
+		let busy = true;
+		let runs = 0;
+		registry.register('confirmAndNext', { run: () => runs++, enabled: () => !busy });
+		const body = document.body;
+
+		press(registry, body, ' ');
+		busy = false;
+		// Still the same press: held across the busy period, it stays spent.
+		press(registry, body, ' ');
+		press(registry, body, ' ', { repeat: true });
+		expect(runs).toBe(0);
+		release(registry, ' ');
+		press(registry, body, ' ');
+		expect(runs).toBe(1);
+	});
+
 	it('forgets held keys when the window loses focus', () => {
 		const registry = new ActionRegistry({ apple: false });
 		let runs = 0;
@@ -116,12 +134,13 @@ describe('shortcut dispatch', () => {
 		const registry = new ActionRegistry({ apple: false });
 		const host = mount('<button>Confirm & next</button>');
 		const button = host.querySelector('button')!;
+		let enabled = true;
 		const enter = (init: KeyboardEventInit = {}) =>
 			new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ...init });
 		// The control asks first, then the window listener records the key.
 		const keydown = (init: KeyboardEventInit = {}) => {
 			const event = enter(init);
-			const admitted = registry.admitNativeActivation(event);
+			const admitted = registry.admitNativeActivation(event, enabled);
 			press(registry, button, 'Enter', { code: 'Enter', ...init });
 			return admitted;
 		};
@@ -132,6 +151,17 @@ describe('shortcut dispatch', () => {
 		release(registry, 'Enter', 'Enter');
 		expect(keydown()).toBe(true);
 		registry.releaseAll();
+		expect(keydown()).toBe(true);
+		release(registry, 'Enter', 'Enter');
+
+		// A press that starts while the control is busy is spent: once the control
+		// is enabled again, neither the held key nor its release counts.
+		enabled = false;
+		expect(keydown()).toBe(false);
+		enabled = true;
+		expect(keydown()).toBe(false);
+		expect(keydown({ repeat: true })).toBe(false);
+		release(registry, 'Enter', 'Enter');
 		expect(keydown()).toBe(true);
 	});
 

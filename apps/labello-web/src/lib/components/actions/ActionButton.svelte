@@ -74,10 +74,13 @@
 	}
 
 	// A completion action fires once per fresh press, also through the button's
-	// own keyboard activation: a held Enter must not confirm the next item.
+	// own keyboard activation: a held Enter must not confirm the next item. A
+	// press only counts when it starts while the action is enabled; Space clicks
+	// on release, which may come after a busy action is enabled again.
 	function keydown(event: KeyboardEvent) {
-		if (!action.completion || (event.key !== 'Enter' && event.key !== ' ')) return;
-		if (!actions.admitNativeActivation(event)) event.preventDefault();
+		if (event.key !== 'Enter' && event.key !== ' ') return;
+		const admitted = action.completion ? actions.admitNativeActivation(event, enabled) : enabled;
+		if (!admitted) event.preventDefault();
 	}
 
 	const own = $derived({
