@@ -5,6 +5,12 @@ import re
 from pathlib import Path
 
 
+COLUMNS = (
+    "id", "baseline", "disposition", "decision", "role", "current_caller",
+    "fixture", "successor_case", "expectation", "source",
+)
+
+
 def check():
     directory = Path(__file__).resolve().parent
     inventory = {}
@@ -19,7 +25,10 @@ def check():
 
     seen = set()
     with (directory / "parity.tsv").open(encoding="utf-8", newline="") as ledger:
-        for row in csv.DictReader(ledger, delimiter="\t", quoting=csv.QUOTE_NONE):
+        reader = csv.DictReader(ledger, delimiter="\t", quoting=csv.QUOTE_NONE)
+        if tuple(reader.fieldnames or ()) != COLUMNS:
+            raise ValueError(f"Expected ledger columns {COLUMNS}, got {reader.fieldnames}")
+        for row in reader:
             case = row["id"]
             if case in seen or not all(row.values()) or None in row:
                 raise ValueError(f"Duplicate or incomplete row {case}")
