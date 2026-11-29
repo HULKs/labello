@@ -2399,3 +2399,22 @@ async fn workspace_takeover_replaces_an_unbound_legacy_lease_and_keeps_visit_his
     assert_eq!(before.len(), after.len());
     assert_eq!(before[0].assignment_id, after[0].assignment_id);
 }
+
+#[test]
+fn workspace_binding_bounds_legacy_digests_and_refreshes_retry_order() {
+    let mut binding: workspace::Binding = serde_json::from_value(serde_json::json!({
+        "owner": "test",
+        "generation": 1,
+        "prefetch_request": "opening",
+        "additional_requests": ["a","b","c","d","e","f","g","h"]
+    }))
+    .unwrap();
+    assert!(binding.record_request("opening".into()));
+    assert!(!binding.matches_request("a"));
+    assert!(binding.record_request("b".into()));
+    assert!(binding.record_request("i".into()));
+    assert!(!binding.matches_request("c"));
+    assert!(binding.matches_request("opening"));
+    assert!(binding.matches_request("b"));
+    assert!(binding.matches_request("i"));
+}

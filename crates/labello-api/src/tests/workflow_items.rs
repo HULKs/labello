@@ -276,6 +276,15 @@ async fn d06_leaving_unused_tab_preserves_own_other_tab_reservation() {
     );
 }
 
+fn workspace_digest_count(repo: &labello_storage::DatasetRepository, item: &Value) -> usize {
+    let path = repo.root().join(".labello/workspaces")
+        .join(item["imageId"].as_str().unwrap())
+        .join(item["assignmentId"].as_str().unwrap());
+    let binding: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    usize::from(binding["prefetch_request"].is_string())
+        + binding["additional_requests"].as_array().map_or(0, Vec::len)
+}
+
 #[tokio::test]
 async fn workspace_confirmation_survives_restart_and_fences_a_connected_tab() {
     let temp = tempfile::tempdir().unwrap();
@@ -318,7 +327,9 @@ async fn workspace_confirmation_survives_restart_and_fences_a_connected_tab() {
         tokens.push(response["workspaceToken"].clone());
     }
     let claim = |token: &Value| json!({"selection":{"datasetId":"ds","taskId":"bounding_box:pixel","kind":"annotation","variant":"objects","workspaceToken":token}});
-    let first: Value = post("/work/acquire", claim(&tokens[0]))
+    let mut prefetch = claim(&tokens[0]);
+    prefetch["prefetch"] = true.into();
+    let first: Value = post("/work/acquire", prefetch)
         .await
         .unwrap()
         .error_for_status()
@@ -355,6 +366,12 @@ async fn workspace_confirmation_survives_restart_and_fences_a_connected_tab() {
         .json()
         .await
         .unwrap();
+    assert_eq!(workspace_digest_count(&repo, item), 0);
+    let mut prefetch = claim(&tokens[1]);
+    prefetch["prefetch"] = true.into();
+    let reused: Value = post("/work/acquire", prefetch).await.unwrap().json().await.unwrap();
+    assert_eq!(reused["item"]["assignmentId"], item["assignmentId"]);
+    assert_eq!(workspace_digest_count(&repo, item), 1);
     target["generation"] = takeover["generation"].clone();
     let confirm = |target: Value, revision: &Value| json!({"target":target,"operationId":"submit-once","expectedRevision":revision});
     assert_eq!(
@@ -381,6 +398,7 @@ async fn workspace_confirmation_survives_restart_and_fences_a_connected_tab() {
             .unwrap(),
     );
     let image: ImageId = item["imageId"].as_str().unwrap().into();
+    assert_eq!(workspace_digest_count(&repo, item), 0);
     let committed = repo.load_events(&image).await.unwrap();
     server.abort();
     let restarted = production_router(ApiState::new(temp.path()));
@@ -684,6 +702,7 @@ async fn changed_shape_retry_after(sibling_action: &str) {
             "retry after sibling {sibling_action}"
         );
     }
+    assert_eq!(workspace_digest_count(&repo, &first), 0);
     let (status, next) = acquire(json!([
         second["assignmentId"],
         third["item"]["assignmentId"]
@@ -692,4 +711,81 @@ async fn changed_shape_retry_after(sibling_action: &str) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(next["item"]["imageId"], first["imageId"]);
     assert_eq!(next["item"]["writable"], true);
+}
+
+#[tokio::test]
+async fn workspace_retry_after_digest_eviction_and_own_expiry() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    configure_pixel_task(&app).await;
+    for i in 2..4 {
+        upload_test_image(&app, &format!("{i}.png"), &png_bytes(i, 2)).await;
+    }
+    let repo = state.repo(&"ds".into()).unwrap();
+    let session = state.create_session("admin".into()).unwrap();
+    let app = production_router(state);
+    let (sibling, _) = prefetch_overview_in_new_tab(&app, &session).await;
+    let (tab, item) = prefetch_overview_in_new_tab(&app, &session).await;
+    let acquire = |i: usize| {
+        workspace_post(
+            &app,
+            &session,
+            "/work/acquire",
+            json!({"selection":tab, "prefetch":true, "excludedAssignmentIds":[format!("unused_{i}")]}),
+        )
+    };
+    for i in 0..12 {
+        assert_eq!(
+            acquire(i).await.1["item"]["assignmentId"],
+            item["assignmentId"]
+        );
+    }
+    assert_eq!(workspace_digest_count(&repo, &item), 8);
+    assert_eq!(
+        workspace_post(&app, &session, "/work/leave", sibling)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        acquire(0).await.1["item"]["assignmentId"],
+        item["assignmentId"]
+    );
+
+    let image: ImageId = item["imageId"].as_str().unwrap().into();
+    let mut assignment = repo
+        .load_image_state(&image)
+        .await
+        .unwrap()
+        .assignments
+        .into_iter()
+        .find(|a| a.assignment_id.as_str() == item["assignmentId"].as_str().unwrap())
+        .unwrap();
+    // Give the lease a short remaining lifetime so the next acquisition observes
+    // wall-clock expiry without an intervening terminal event.
+    assignment.expires_at = Some(labello_domain::now() + std::time::Duration::from_millis(250));
+    repo.append_payload(
+        &image,
+        &labello_domain::Actor {
+            user_id: "admin".into(),
+            role: labello_domain::DatasetRole::Annotator,
+        },
+        labello_domain::EventPayload::AssignmentUpdated { assignment },
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(260)).await;
+    let (status, response) = acquire(0).await;
+    assert_eq!(status, StatusCode::OK);
+    let replacement = &response["item"];
+    assert_ne!(replacement["assignmentId"], item["assignmentId"]);
+    assert_eq!(workspace_digest_count(&repo, &item), 0);
+    assert_eq!(workspace_digest_count(&repo, replacement), 1);
+    assert_eq!(
+        workspace_post(&app, &session, "/work/leave", tab).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(workspace_digest_count(&repo, replacement), 0);
 }

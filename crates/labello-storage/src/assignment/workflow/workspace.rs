@@ -12,14 +12,16 @@ pub struct WorkspaceLease<'a> {
     pub generation: u64,
 }
 
+const ADDITIONAL_REQUEST_LIMIT: usize = 7;
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct Binding {
     pub(super) owner: String,
     pub(super) generation: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prefetch_request: Option<String>,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
-    additional_requests: std::collections::BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    additional_requests: Vec<String>,
 }
 
 impl Binding {
@@ -34,18 +36,29 @@ impl Binding {
 
     pub(super) fn matches_request(&self, request: &str) -> bool {
         self.prefetch_request.as_deref() == Some(request)
-            || self.additional_requests.contains(request)
+            || self.additional_requests.iter().any(|r| r == request)
     }
 
     pub(super) fn record_request(&mut self, request: String) -> bool {
-        match &self.prefetch_request {
-            None => {
-                self.prefetch_request = Some(request);
-                true
-            }
-            Some(first) if *first == request => false,
-            Some(_) => self.additional_requests.insert(request),
-        }
+        let changed = if self.prefetch_request.is_none() {
+            self.prefetch_request = Some(request);
+            true
+        } else if self.prefetch_request.as_ref() == Some(&request)
+            || self.additional_requests.last() == Some(&request)
+        {
+            false
+        } else {
+            self.additional_requests.retain(|r| r != &request);
+            self.additional_requests.push(request);
+            true
+        };
+        // Older sidecars contain a sorted array with no length limit.
+        let excess = self
+            .additional_requests
+            .len()
+            .saturating_sub(ADDITIONAL_REQUEST_LIMIT);
+        self.additional_requests.drain(..excess);
+        changed || excess > 0
     }
 }
 
@@ -121,6 +134,33 @@ impl DatasetRepository {
             Err(error) => Err(error),
         }
     }
+    pub(in crate::assignment) async fn clear_lease_requests(
+        &self,
+        image: &ImageId,
+        id: &AssignmentId,
+    ) -> StorageResult<()> {
+        if scoped(id)
+            && let Some(mut binding) = self.binding(image, id).await?
+            && (binding.prefetch_request.is_some() || !binding.additional_requests.is_empty())
+        {
+            binding.prefetch_request = None;
+            binding.additional_requests.clear();
+            self.save_binding(image, id, &binding).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn clear_expired_requests(&self, state: &ImageState) -> StorageResult<()> {
+        let now = labello_domain::now();
+        for a in &state.assignments {
+            if a.status == AssignmentStatus::Active && assignment_is_expired(a, now) {
+                self.clear_lease_requests(&state.image_id, &a.assignment_id)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn bind(
         &self,
         image: &ImageId,
@@ -205,6 +245,7 @@ impl DatasetRepository {
         let lock = self.image_lock(target.image_id);
         let _image = lock.lock().await;
         let state = self.load_image_state(target.image_id).await?;
+        self.clear_expired_requests(&state).await?;
         let now = labello_domain::now();
         let a = active_assignment_for_target(
             &state.assignments,

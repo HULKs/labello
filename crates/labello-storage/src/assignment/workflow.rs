@@ -712,6 +712,7 @@ impl DatasetRepository {
                 .to_string()
         });
         let mut retry = None;
+        let mut reusable = Vec::new();
         let mut unseen = 0;
         let fingerprint = labello_domain::workflow_task_fingerprint(task);
         let mut owned_images = std::collections::BTreeSet::new();
@@ -785,17 +786,26 @@ impl DatasetRepository {
                     && let (Some(w), Some(request)) = (workspace, &prefetch_request)
                     && let Some(binding) = self.binding(image, &assignment.assignment_id).await?
                     && binding.owner == w.0
-                    && binding.matches_request(request)
                 {
-                    retry = Some((
-                        image.clone(),
-                        state.workflow_assignments[&assignment.assignment_id]
+                    let item = WorkflowItemRef {
+                        image_id: image.clone(),
+                        item: state.workflow_assignments[&assignment.assignment_id]
                             .item
                             .clone(),
-                    ));
+                    };
+                    if binding.matches_request(request) {
+                        retry = Some(item.clone());
+                    }
+                    reusable.push(item);
                 }
             }
         }
+        // An evicted request may still have an unseen lease. Prefer eligible work
+        // already held by this tab before allocating another reservation.
+        let retry = retry
+            .filter(|r| !excluded.contains(r))
+            .or_else(|| reusable.into_iter().find(|r| !excluded.contains(r)))
+            .map(|r| (r.image_id, r.item));
         let progress = self.assignment_progress(&selection.kind).await?;
         let reservation_available = unseen < metadata.preload_queue_size + usize::from(!prefetch);
         let restricted_images = if selection.variant == WorkflowVariant::Objects {
@@ -1290,6 +1300,7 @@ impl DatasetRepository {
         let _image = lock.lock().await;
         let state = self.load_image_state(context.image_id).await?;
         if let Some(workspace) = workspace {
+            self.clear_expired_requests(&state).await?;
             self.verify_binding(&context, workspace).await?;
         } else {
             workspace::require_legacy(context.assignment_id)?;
@@ -1528,6 +1539,7 @@ impl DatasetRepository {
                 StorageError::Unauthorized("assignment is not owned by this annotator".into())
             })?;
         if let Some(lease) = workspace {
+            self.clear_expired_requests(&state).await?;
             if assignment.status != AssignmentStatus::Active
                 && assignment.updated_at + DEFAULT_ASSIGNMENT_LEASE_DURATION
                     <= labello_domain::now()

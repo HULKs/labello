@@ -243,5 +243,5 @@ writer. Leaving releases that workspace's reservations. Display history remains
 shared by actor across tabs. Redisplay retains the displayed lease even when a
 sibling has moved its visit outside the history window. Retrying a prefetch with
 the same exclusions returns its still-eligible unseen reservation, even after
-intervening prefetches with different exclusions. To reserve
+intervening prefetches within the [eight-digest retry window](persistence.md#workspace-lease-bindings). To reserve
 another item, include the assignments already received in the exclusions. See [tab-scoped work](api.md#tab-scoped-work).

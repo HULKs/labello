@@ -588,10 +588,21 @@ exclude these server-private controls.
 A tab-scoped assignment has a `tab_` ID and an ordinary v3 assignment event.
 Under the image lock the server stores a session-bound workspace verifier and
 generation in `.labello/workspaces/<image-id>/<assignment-id>`. A prefetch binding
-records a digest of each distinct exclusion set that returned the reservation,
-including requests that reused it. A retry can recover the same unseen reservation
-after intervening requests or a restart. Include this
-directory with the dataset and private auth state in a stopped-server backup.
+keeps at most eight exclusion-set digests per lease generation. It retains the first request
+and the seven most recently used other requests. A retry matching one of these
+returns the same eligible unseen reservation, including after restart. After
+eviction, prefetch first reuses eligible unseen work held by the tab. A client
+that excludes its acknowledged assignments can therefore retry a lost response
+without reserving extra work. With multiple unacknowledged responses, the
+specific item returned for an evicted digest may differ. Older, oversized
+bindings are trimmed on the next successful prefetch for that lease or cleared
+when its lease ends.
+
+Confirmation, skip, release, departure and replacement discard the ended
+lease's request digests. Takeover starts the new generation with none. Expiry
+is cleaned up when acquisition, departure or a workspace command observes it.
+The owner and generation remain available for confirmation receipt retries.
+Include this directory with the dataset and private auth state in a stopped-server backup.
 Snapshots omit it. Event replay supplies ownership, expiry, completion and visit
 history. A binding alone grants no access. If only the opening event committed,
 the worker sees read-only work and must explicitly take over. Adopting a legacy
