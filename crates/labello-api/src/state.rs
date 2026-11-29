@@ -4,11 +4,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use labello_client::IngestJob;
 use labello_domain::{DatasetId, IdValidationError, UserId};
 use labello_storage::DatasetRepository;
 use labello_storage::ImportService;
-use tokio::sync::{Mutex as AsyncMutex, RwLock};
+use tokio::sync::Mutex as AsyncMutex;
 use url::Url;
 
 use crate::{GithubOAuthConfig, error::ApiResult, session::ServerStore};
@@ -25,7 +24,8 @@ pub struct ApiState {
     session_cookie_secure: bool,
     pub(crate) server_store: ServerStore,
     pub(crate) preferences: labello_storage::UserPreferencesStore,
-    ingest_jobs: Arc<RwLock<BTreeMap<String, IngestJob>>>,
+    pub(crate) ingest_jobs: labello_storage::ingest_jobs::IngestJobs,
+    pub(crate) ingest_workers: Arc<AsyncMutex<crate::ingest_workers::Workers>>,
     repositories: Arc<Mutex<BTreeMap<DatasetId, Arc<DatasetRepository>>>>,
     import_service: Option<Arc<ImportService>>,
     pub(crate) previews: labello_storage::PreviewCache,
@@ -151,6 +151,10 @@ impl ApiState {
                 Default::default(),
             )
             .expect("default preview limits are valid"),
+            ingest_jobs: labello_storage::ingest_jobs::IngestJobs::new(
+                &datasets_root,
+                changes.clone(),
+            ),
             datasets_root: Arc::new(datasets_root),
             bootstrap_admins: Arc::new(BTreeSet::from([UserId::from("admin")])),
             local_admin_user_id: None,
@@ -159,7 +163,7 @@ impl ApiState {
             changes,
             shutdown: tokio::sync::watch::channel(false).0,
             incarnation: uuid::Uuid::new_v4(),
-            ingest_jobs: Arc::new(RwLock::new(BTreeMap::new())),
+            ingest_workers: Default::default(),
             repositories: Arc::new(Mutex::new(BTreeMap::new())),
             import_service: None,
             export_service: None,
@@ -338,20 +342,6 @@ impl ApiState {
                 )
             })
             .clone())
-    }
-
-    pub async fn put_ingest_job(&self, job: IngestJob) {
-        let dataset = job.dataset_id.clone();
-        self.ingest_jobs
-            .write()
-            .await
-            .insert(job.job_id.clone(), job);
-        self.changes
-            .publish(labello_storage::changes::Change::DatasetJobs(dataset));
-    }
-
-    pub async fn get_ingest_job(&self, job_id: &str) -> Option<IngestJob> {
-        self.ingest_jobs.read().await.get(job_id).cloned()
     }
 }
 

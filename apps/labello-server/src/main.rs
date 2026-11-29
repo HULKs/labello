@@ -111,6 +111,10 @@ async fn serve() -> anyhow::Result<()> {
     let browser_origin_count = config.browser_origins.len();
     let bootstrap_admin_count = config.bootstrap_admins.len();
     let state = build_state(config, bind).await?;
+    state
+        .recover_ingests()
+        .await
+        .context("cannot recover ingest jobs")?;
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
     tracing::info!(
@@ -145,6 +149,7 @@ async fn serve() -> anyhow::Result<()> {
         preparation.abort();
         let _ = preparation.await;
         shutdown_state.shutdown_exports().await;
+        shutdown_state.shutdown_ingests().await;
         shutdown_state.shutdown_prelabels().await;
     })
     .await?;

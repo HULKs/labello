@@ -107,7 +107,7 @@ impl Subscription {
 
     async fn authorize(&self, change: Change) -> ApiResult<Option<SessionEvent>> {
         let dataset = match &change {
-            Change::Dataset(id) | Change::DatasetJobs(id) => id,
+            Change::Dataset(id) | Change::DatasetJobs(id) | Change::JobProgress(id, ..) => id,
             Change::Preferences(owner) => {
                 return Ok((owner == &self.user).then_some(SessionEvent::PreferencesChanged));
             }
@@ -133,6 +133,16 @@ impl Subscription {
                 }) =>
             {
                 Some(SessionEvent::DatasetChanged { dataset_id })
+            }
+            Change::JobProgress(_, id, phase, progress)
+                if has_dataset_role(&config, &self.user, &DatasetRole::DataAdmin) =>
+            {
+                Some(SessionEvent::JobProgress {
+                    dataset_id,
+                    job_id: id.to_string(),
+                    phase,
+                    progress,
+                })
             }
             Change::DatasetJobs(_)
                 if has_dataset_role(&config, &self.user, &DatasetRole::DataAdmin) =>

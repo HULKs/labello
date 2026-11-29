@@ -2485,6 +2485,7 @@ dependencies = [
  "fs2",
  "image",
  "infer",
+ "labello-contract",
  "labello-domain",
  "mime_guess",
  "parking_lot",

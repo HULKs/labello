@@ -196,8 +196,15 @@ pub enum SessionEvent {
     DatasetJobsChanged {
         dataset_id: String,
     },
+    JobProgress {
+        dataset_id: String,
+        job_id: String,
+        phase: jobs::JobPhase,
+        progress: jobs::JobProgress,
+    },
     ImportsChanged,
     PreferencesChanged,
     /// Revalidate leases, presence, and account identity projections.
     Heartbeat,
 }
+pub mod jobs;

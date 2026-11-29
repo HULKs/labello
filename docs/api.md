@@ -824,3 +824,33 @@ account creation or an OAuth profile refresh cannot disclose login timing to
 other users.
 Logout closes the stream. Expiry is checked at delivery and on heartbeat.
 Keep polling as a fallback during disconnection.
+
+## Job activity
+
+Dataset data administrators can start a managed ingest with
+`POST /jobs/ingest` and a JSON body containing `datasetId` and a UUID
+`operationId`. Retrying the operation as the same account returns the
+original job while its control exists. Changed inputs conflict. Admission
+allows one active scan per dataset and four across the server.
+
+`GET /jobs?limit=50&before={id}` returns visible jobs newest first. Use the
+last ID as the exclusive cursor. Page sizes range from 1 to 100.
+`GET /jobs/{id}` returns the kind, dataset, creator, phase, progress,
+cancelability, outcome, next action and diagnostics link. Ingest diagnostics
+at `GET /jobs/{id}/diagnostics` count new, restored and detached images,
+changed paths, duplicate files and unreadable entries. Paths and filenames
+stay out of activity and SSE responses. Legacy ingest routes continue to
+serve the existing data-admin representation.
+
+`POST /jobs/{id}/cancel` requests cancellation. A queued or scanning job
+enters `cancelPending` until the worker acknowledges it. Publication is
+protected and returns a conflict. Authorized sessions receive `jobProgress`
+events with the ID, dataset, phase and processed/total counts. Refetch the
+resource on completion or resync. Counts saturate at the unsigned 32-bit limit.
+
+Ingest is the first activity adapter. Future adapters project their existing
+controls into `JobResource`, add their typed `JobPayload`, and use the same
+authorization for listing, detail, diagnostics and cancellation. Import
+visibility requires the creator and bootstrap access. Dataset jobs require
+current dataset data-admin access. Per-kind controls own publication,
+cancellation acknowledgment, diagnostics and retention.

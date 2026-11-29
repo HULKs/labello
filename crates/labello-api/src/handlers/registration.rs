@@ -21,6 +21,36 @@ fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
     ApiRouter::new()
         .api_route("/events", get_with(events::events, contract::events))
         .api_route(
+            "/jobs",
+            get_with(jobs::list, |op| {
+                op.id("listJobs").security_requirement("session")
+            }),
+        )
+        .api_route(
+            "/jobs/ingest",
+            post_with(jobs::start, |op| {
+                contract::work_command(op).id("startIngest")
+            }),
+        )
+        .api_route(
+            "/jobs/{id}",
+            get_with(jobs::get, |op| {
+                op.id("getJob").security_requirement("session")
+            }),
+        )
+        .api_route(
+            "/jobs/{id}/diagnostics",
+            get_with(jobs::diagnostics, |op| {
+                op.id("jobDiagnostics").security_requirement("session")
+            }),
+        )
+        .api_route(
+            "/jobs/{id}/cancel",
+            post_with(jobs::cancel, |op| {
+                contract::work_command(op).id("cancelJob")
+            }),
+        )
+        .api_route(
             "/capabilities",
             get_with(capabilities::manifest, |op| op.id("kindCapabilities")),
         )

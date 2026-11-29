@@ -1,0 +1,80 @@
+//! Common activity representation. Adapters project their authoritative controls here.
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum JobKind {
+    Import,
+    Export,
+    Ingest,
+    Prelabel,
+    Snapshot,
+    Conversion,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum JobPhase {
+    Queued,
+    Scanning,
+    CancelPending,
+    Publishing,
+    Finished,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum JobOutcome {
+    Completed,
+    Cancelled,
+    Failed,
+    Interrupted,
+    InputsChanged,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct JobProgress {
+    pub processed: u32,
+    pub total: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct IngestCounts {
+    pub new_images: u32,
+    pub duplicate_files: u32,
+    pub changed_paths: u32,
+    pub detached_images: u32,
+    pub restored_images: u32,
+    pub unreadable: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum JobPayload {
+    Ingest(IngestCounts),
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct JobResource {
+    pub id: String,
+    pub kind: JobKind,
+    pub dataset: Option<String>,
+    pub creator: String,
+    pub phase: JobPhase,
+    pub progress: JobProgress,
+    pub cancelable: bool,
+    pub outcome: Option<JobOutcome>,
+    pub diagnostics_link: String,
+    pub payload: JobPayload,
+    pub recoverable_action: Option<RecoveryAction>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum RecoveryAction {
+    StartNewScan,
+}

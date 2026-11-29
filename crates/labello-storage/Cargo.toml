@@ -13,6 +13,7 @@ fs2.workspace = true
 image.workspace = true
 infer.workspace = true
 labello-domain = { path = "../labello-domain" }
+labello-contract = { path = "../labello-contract" }
 mime_guess.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
