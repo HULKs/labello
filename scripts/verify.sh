@@ -72,6 +72,10 @@ profiles_for_path() {
     local path="$1"
 
     case "$path" in
+        crates/labello-contract/*|crates/labello-api/openapi.json)
+            # The web client consumes the generated declarations and recorded fixtures.
+            printf '%s\n' api web
+            ;;
         *.md|LICENSE|docs/*|.agents/*|.github/pull_request_template.md)
             printf '%s\n' docs
             ;;
@@ -83,10 +87,6 @@ profiles_for_path() {
             ;;
         crates/labello-storage/*)
             printf '%s\n' storage
-            ;;
-        crates/labello-contract/*)
-            # The web client consumes the generated declarations and recorded fixtures.
-            printf '%s\n' api web
             ;;
         crates/labello-api/*|apps/labello-server/*|labello.server.example.toml)
             printf '%s\n' api
@@ -127,49 +127,53 @@ default_comparison_base() {
     fi
 }
 
+diff_paths() {
+    local status source path
+    git diff --name-status -z -M -C --find-copies-harder "$@" -- |
+        while IFS= read -r -d '' status; do
+            case "$status" in
+                [RC][0-9][0-9][0-9])
+                    IFS= read -r -d '' source || return 1
+                    printf '%s\0' "$source"
+                    ;;
+                A|D|M|T|U) ;;
+                *)
+                    printf 'ci classification: unexpected Git status: %s\n' "$status" >&2
+                    return 1
+                    ;;
+            esac
+            IFS= read -r -d '' path || return 1
+            printf '%s\0' "$path"
+        done
+}
+
 changed_paths() {
     local base="$1"
-
-    if ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
-        printf 'verification base is not a commit: %s\n' "$base" >&2
-        return 1
-    fi
-
-    {
-        git diff --name-only --diff-filter=ACMRTUXB "$base...HEAD"
-        git diff --name-only --diff-filter=ACMRTUXB
-        git diff --cached --name-only --diff-filter=ACMRTUXB
-        git ls-files --others --exclude-standard
-    } | sed '/^$/d' | sort -u
+    diff_paths "$base...HEAD" || return 1
+    diff_paths --cached || return 1
+    diff_paths || return 1
+    git ls-files -z --others --exclude-standard
 }
 
 classify_changes() {
     local base="$1"
-    local path
-    local path_profiles
-    local paths
+    local path profiles
 
-    paths="$(changed_paths "$base")"
-    if [[ -z "$paths" ]]; then
-        printf 'No changed paths found relative to %s.\n' "$base"
-        printf '%s\n' baseline
-        return
-    fi
-
-    while IFS= read -r path; do
-        if ! path_profiles="$(profiles_for_path "$path")"; then
-            printf 'ci classification: unclassified path: %s\n' "$path" >&2
-            return 1
-        fi
-        printf '%s\n' "$path_profiles"
-    done <<<"$paths" | sort -u
+    profiles="$(changed_paths "$base" |
+        while IFS= read -r -d '' path; do
+            profiles_for_path "$path" || {
+                printf 'ci classification: unclassified path: %s\n' "$path" >&2
+                return 1
+            }
+        done | sort -u)" || return 1
+    printf '%s\n' "${profiles:-baseline}"
 }
 
 audit() {
     run bash -n scripts/verify.sh
     run git diff --check
     run python3 -B scripts/docs.py check
-    run python3 -B -m unittest discover -s scripts -p test_docs.py
+    run python3 -B -m unittest discover -s scripts -p 'test_*.py'
 
     require_literal README.md './scripts/verify.sh changed origin/main'
     require_literal CONTRIBUTING.md './scripts/verify.sh changed origin/main'

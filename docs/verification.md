@@ -20,7 +20,10 @@ without a stage runs those same checks sequentially for local reproduction.
 Both forms classify every changed path, and an unclassified path fails closed.
 Documentation-only changes run the documentation profile. Changes confined to
 documentation and the Svelte web client in `apps/labello-web` run the audit and
-the [web client checks](#web-client) without the Rust baseline. Every other
+the [web client checks](#web-client) without the Rust baseline. Classification
+includes deletions and both paths of Git-detected renames and copies in the
+branch, index, and working tree. Changes to the contract crate or generated
+OpenAPI document select both the Rust baseline and web checks. Every other
 change runs the baseline, browser-affecting changes also run the release Trunk
 build, and web-affecting changes also run the web client checks. Use
 `./scripts/verify.sh all` to run the baseline, browser build and web client
