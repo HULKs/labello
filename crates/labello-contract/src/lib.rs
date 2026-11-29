@@ -93,3 +93,90 @@ impl TryFrom<String> for DecimalU64 {
         Ok(Self(number))
     }
 }
+
+/// Acquire one bounding-box Objects-pass annotation item.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AcquireBoxObject {
+    pub dataset_id: String,
+    pub task_id: String,
+    #[serde(default)]
+    pub prefetch: bool,
+    /// Active leases already queued by this worker.
+    #[serde(default)]
+    pub excluded_assignment_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(
+    tag = "outcome",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum AcquireOutcome {
+    Claimed {
+        #[serde(flatten)]
+        item: BoxObjectItem,
+    },
+    Empty,
+    Blocked {
+        reason: ClaimBlockReason,
+    },
+    RetryLater,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ClaimBlockReason {
+    ImbalanceLimit,
+    ReservationLimit,
+    OverviewLimit,
+    PreparationFailed,
+    WorkflowDisabled,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkItemTarget {
+    pub dataset_id: String,
+    pub assignment_id: String,
+    pub image_id: String,
+    pub task_id: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BoxObjectItem {
+    pub assignment_id: String,
+    pub image_id: String,
+    pub task_id: String,
+    pub source: ObjectSource,
+    pub revision: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConfirmBoxObject {
+    pub target: WorkItemTarget,
+    pub expected_revision: String,
+    pub operation_id: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmationReceipt {
+    pub operation_id: String,
+    pub event_id: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ObjectSource {
+    Annotation { annotation_id: String },
+    Prelabel { suggestion_id: String },
+    Migration { object_group_id: String },
+}

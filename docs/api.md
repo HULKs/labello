@@ -769,3 +769,25 @@ retain all annotation records and carry the current visibility policy so shared
 clients can filter consistently. The policy does not authorize mutation of
 hidden records or bypass assignment ownership. See
 [configuration](configuration.md) and [workflow policy](workflow-policy.md#overlapping-box-visibility).
+
+### Bounding-box Objects commands
+
+The server provides three authenticated JSON POST operations. The bundled egui client
+uses the legacy workflow routes. Each command requires dataset annotator
+authorization and checks CSRF for cookie sessions. The wire schemas are in the [generated OpenAPI document](../crates/labello-api/openapi.json).
+
+| Operation | Request and result |
+| --- | --- |
+| `/work/box-objects/acquire` | Supply `datasetId`, `taskId`, optional `prefetch` and optional `excludedAssignmentIds`. A claimed item contains its lease, image, task, source identity and opaque revision. The other outcomes are `empty`, `blocked` with a typed reason, and `retryLater`. |
+| `/work/box-objects/display` | Send dataset, image, task and assignment IDs when the worker opens the item. The server acknowledges display, renews the lease and returns the current item revision. Acquisition and availability reads leave seen history untouched. |
+| `/work/box-objects/confirm` | Submit the displayed target, its `expectedRevision` and a stable `operationId` to confirm without edits. An identical retry returns the committed event ID and operation ID. A stale revision or a different confirmation for the same lease returns 409. |
+
+Foreground and prefetch check the captured task fingerprint before reusing a
+lease. If it has changed, acquisition releases the stale reservation and searches
+for eligible work. Saved drafts and visit history survive the release. A disabled
+workflow, failed preparation, pending-overview cap, reservation limit or balance
+limit yields a blocked reason.
+Temporary contention and pending model preparation can yield `retryLater`.
+Command failures include a public code, message, field errors and the same
+request ID as the response header. The OAuth callback is a browser navigation
+with a 303 Location response.

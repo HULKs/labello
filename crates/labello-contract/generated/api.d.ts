@@ -116,6 +116,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/work/box-objects/acquire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["acquireBoxObject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/work/box-objects/display": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["displayBoxObject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/work/box-objects/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["confirmBoxObject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/logout": {
         parameters: {
             query?: never;
@@ -153,6 +201,37 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Acquire one bounding-box Objects-pass annotation item. */
+        AcquireBoxObject: {
+            datasetId: string;
+            /**
+             * @description Active leases already queued by this worker.
+             * @default []
+             */
+            excludedAssignmentIds?: string[];
+            /** @default false */
+            prefetch?: boolean;
+            taskId: string;
+        };
+        AcquireOutcome: {
+            assignmentId: string;
+            imageId: string;
+            /** @constant */
+            outcome: "claimed";
+            revision: string;
+            source: components["schemas"]["ObjectSource"];
+            taskId: string;
+        } | {
+            /** @constant */
+            outcome: "empty";
+        } | {
+            /** @constant */
+            outcome: "blocked";
+            reason: components["schemas"]["ClaimBlockReason"];
+        } | {
+            /** @constant */
+            outcome: "retryLater";
+        };
         AdapterSlot: {
             adapters: string[];
             /** @constant */
@@ -166,6 +245,13 @@ export interface components {
             githubOauth: boolean;
             localAdminLogin: boolean;
         };
+        BoxObjectItem: {
+            assignmentId: string;
+            imageId: string;
+            revision: string;
+            source: components["schemas"]["ObjectSource"];
+            taskId: string;
+        };
         BuildIdentity: {
             releaseTag: string | null;
             sourceCommit: string | null;
@@ -174,6 +260,8 @@ export interface components {
             conversions: components["schemas"]["ConversionCapability"][];
             kinds: components["schemas"]["KindCapability"][];
         };
+        /** @enum {string} */
+        ClaimBlockReason: "imbalanceLimit" | "reservationLimit" | "overviewLimit" | "preparationFailed" | "workflowDisabled";
         Configuration: {
             /** @description Presentation policy for one image. It never changes annotation or review history. */
             boundingBoxVisibility: {
@@ -225,7 +313,7 @@ export interface components {
                  * @description Missing on historical configuration. Such configurations cannot execute a model.
                  * @default null
                  */
-                yolo: {
+                yolo?: {
                     /** Format: uint32 */
                     classCount?: number | null;
                     /** @description Legacy positional mapping, retained when reading existing configurations. */
@@ -238,7 +326,7 @@ export interface components {
                     /** Format: uint32 */
                     inputSize: number;
                     /** @default [] */
-                    keypoints: string[];
+                    keypoints?: string[];
                     modelDigest?: string | null;
                     outputName?: string | null;
                 } | null;
@@ -283,6 +371,15 @@ export interface components {
                 } | null;
                 taskId: string;
             }[];
+        };
+        ConfirmBoxObject: {
+            expectedRevision: string;
+            operationId: string;
+            target: components["schemas"]["WorkItemTarget"];
+        };
+        ConfirmationReceipt: {
+            eventId: string;
+            operationId: string;
         };
         ConversionCapability: {
             cardinality: string;
@@ -355,6 +452,19 @@ export interface components {
             code: string;
             state: string;
         };
+        ObjectSource: {
+            annotationId: string;
+            /** @constant */
+            kind: "annotation";
+        } | {
+            /** @constant */
+            kind: "prelabel";
+            suggestionId: string;
+        } | {
+            /** @constant */
+            kind: "migration";
+            objectGroupId: string;
+        };
         Preview: {
             labelClasses: {
                 description?: string | null;
@@ -411,6 +521,12 @@ export interface components {
         };
         /** @enum {string} */
         UnsupportedReason: "adapterUnavailable" | "unknownKind" | "unsupportedRevision";
+        WorkItemTarget: {
+            assignmentId: string;
+            datasetId: string;
+            imageId: string;
+            taskId: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -881,6 +997,139 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    acquireBoxObject: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Acquire one bounding-box Objects-pass annotation item. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcquireBoxObject"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcquireOutcome"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    displayBoxObject: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkItemTarget"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoxObjectItem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    confirmBoxObject: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmBoxObject"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfirmationReceipt"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
         };
     };

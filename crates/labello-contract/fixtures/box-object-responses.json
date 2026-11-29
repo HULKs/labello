@@ -1,0 +1,39 @@
+{
+  "blocked": {
+    "outcome": "blocked",
+    "reason": "imbalanceLimit"
+  },
+  "claimed": {
+    "assignmentId": "assignment-1",
+    "imageId": "img_be5c542c77c97d55206cd5975041ac39a8e5e33c870b9421ba918af2adc2a714",
+    "outcome": "claimed",
+    "revision": "0000000000000000000000000000000000000000000000000000000000000000",
+    "source": {
+      "annotationId": "box",
+      "kind": "annotation"
+    },
+    "taskId": "bounding_box:pixel"
+  },
+  "conflict": {
+    "code": "conflict",
+    "fieldErrors": [],
+    "message": "Request conflicts with current state",
+    "requestId": "request-1"
+  },
+  "duplicateReceipt": {
+    "eventId": "evt_example",
+    "operationId": "confirm-1"
+  },
+  "empty": {
+    "outcome": "empty"
+  },
+  "errorEnvelope": {
+    "code": "forbidden",
+    "fieldErrors": [],
+    "message": "Access denied",
+    "requestId": "request-1"
+  },
+  "retryLater": {
+    "outcome": "retryLater"
+  }
+}

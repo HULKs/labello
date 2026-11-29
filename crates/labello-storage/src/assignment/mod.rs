@@ -40,6 +40,23 @@ pub struct AssignmentContext<'a> {
     pub kind: AssignmentKind,
 }
 
+pub struct ClaimedItem {
+    pub assignment: Assignment,
+    pub item: labello_domain::WorkflowItem,
+    pub revision: String,
+}
+
+pub enum ItemClaim {
+    Claimed(Box<ClaimedItem>),
+    Empty,
+    Disabled,
+    ImbalanceLimit,
+    ReservationLimit,
+    OverviewLimit,
+    PreparationFailed,
+    RetryLater,
+}
+
 pub enum AssignmentClaimOutcome {
     Assigned(Box<Assignment>),
     ImbalanceLimit,
@@ -521,7 +538,11 @@ impl DatasetRepository {
                     &actor,
                     assignment_id,
                     payloads,
-                    complete,
+                    if complete {
+                        workflow::ItemSave::Confirm(None)
+                    } else {
+                        workflow::ItemSave::Draft
+                    },
                 )
                 .await;
         }
