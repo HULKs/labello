@@ -228,6 +228,99 @@ test.describe('gallery keyboard', () => {
 	});
 });
 
+// A pointer press (mouse, touch or pen) that starts on the busy decision and is
+// released after the decision is enabled again is not a decision either. The
+// browser clicks on release whatever `aria-disabled` says.
+for (const pointer of ['mouse', 'touch', 'pen'] as const) {
+	test.describe(`gallery ${pointer} press`, () => {
+		test.use({ viewport: { width: 1440, height: 1000 }, hasTouch: pointer === 'touch' });
+
+		test(`ignores a ${pointer} press started while busy and released after, then confirms on a fresh one`, async ({
+			page
+		}) => {
+			await page.goto('/dev/gallery');
+			const decision = page
+				.getByTestId('decision-sample')
+				.getByRole('button', { name: 'Confirm & next' });
+			const confirmed = page.getByRole('list', { name: 'Notifications' }).getByText('Confirmed.');
+			await expect(decision).toHaveAttribute('aria-keyshortcuts', 'Space');
+			await decision.scrollIntoViewIfNeeded();
+			const box = (await decision.boundingBox())!;
+			const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+			const cdp = await page.context().newCDPSession(page);
+			const down = async () => {
+				if (pointer === 'mouse') {
+					await page.mouse.move(point.x, point.y);
+					await page.mouse.down();
+				} else if (pointer === 'touch') {
+					await cdp.send('Input.dispatchTouchEvent', {
+						type: 'touchStart',
+						touchPoints: [{ ...point, id: 1 }]
+					});
+				} else {
+					await cdp.send('Input.dispatchMouseEvent', {
+						type: 'mousePressed',
+						...point,
+						button: 'left',
+						buttons: 1,
+						clickCount: 1,
+						pointerType: 'pen'
+					});
+				}
+			};
+			const up = async () => {
+				if (pointer === 'mouse') await page.mouse.up();
+				else if (pointer === 'touch')
+					await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+				else
+					await cdp.send('Input.dispatchMouseEvent', {
+						type: 'mouseReleased',
+						...point,
+						button: 'left',
+						buttons: 0,
+						clickCount: 1,
+						pointerType: 'pen'
+					});
+			};
+
+			await page.evaluate(() => {
+				const seen: string[] = [];
+				Object.assign(window, { pointerTypes: seen });
+				addEventListener('pointerdown', (event) => seen.push(event.pointerType), true);
+			});
+
+			// A whole press confirms.
+			await down();
+			await up();
+			await expect(decision).toHaveAttribute('aria-busy', 'true');
+
+			// A second press while busy, held until the first confirmation finishes.
+			await down();
+			await expect(decision).not.toHaveAttribute('aria-busy');
+			await expect(confirmed).toHaveCount(1);
+			await up();
+			await page.waitForTimeout(300);
+			await expect(decision).not.toHaveAttribute('aria-busy');
+			await expect(confirmed).toHaveCount(1);
+
+			// The presses were the intended pointer, on the decision.
+			expect(
+				await page.evaluate(() => (window as unknown as { pointerTypes: string[] }).pointerTypes)
+			).toEqual([pointer, pointer]);
+
+			// An ordinary click, tap or pen press confirms again.
+			if (pointer === 'mouse') await decision.click();
+			else if (pointer === 'touch') await decision.tap();
+			else {
+				await down();
+				await up();
+			}
+			await expect(decision).toHaveAttribute('aria-busy', 'true');
+			await expect(confirmed).toHaveCount(2);
+		});
+	});
+}
+
 test.describe('reduced motion', () => {
 	test.use({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
 

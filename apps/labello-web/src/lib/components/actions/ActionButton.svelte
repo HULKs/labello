@@ -69,7 +69,20 @@
 		chords[0] ? `${action.label} (${formatChord(chords[0], actions.apple)})` : action.label
 	);
 
-	function activate() {
+	// Whether the current pointer press (mouse, touch or pen) started while the
+	// action was enabled. A press that starts on a busy button and is released
+	// after it is enabled again is not an activation, as with Space below.
+	let pointerPressEnabled: boolean | undefined;
+
+	function pointerdown() {
+		pointerPressEnabled = enabled;
+	}
+
+	function activate(event: MouseEvent) {
+		const pressEnabled = pointerPressEnabled;
+		pointerPressEnabled = undefined;
+		// Keyboard and programmatic clicks have `detail` 0 and are guarded on keydown.
+		if (event.detail > 0 && pressEnabled === false) return;
 		if (enabled) actions.run(id);
 	}
 
@@ -94,6 +107,7 @@
 			chords.map((chord) => ariaChord(chord, actions.apple)).join(' ') || undefined,
 		'aria-describedby': describedby,
 		onclick: activate,
+		onpointerdown: pointerdown,
 		onkeydown: keydown
 	});
 </script>
