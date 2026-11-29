@@ -19,6 +19,7 @@ async fn daily_activity_cache_coalesces_invalidates_and_rebuilds_after_restart()
     };
     repository
         .save_images_index(&labello_domain::ImagesIndex {
+            detached_by_hash: Default::default(),
             schema_version: labello_domain::SCHEMA_VERSION,
             image_count: 1,
             images_by_hash: BTreeMap::from([("hash".into(), image)]),

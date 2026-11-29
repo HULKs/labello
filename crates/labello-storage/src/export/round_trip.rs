@@ -88,7 +88,7 @@ fn pose(names: &[&str], points: &[Option<(f32, f32)>]) -> AnnotationGeometry {
 
 async fn source(root: &Path) -> (DatasetRepository, Vec<AnnotationVersion>) {
     let repository = DatasetRepository::new(root.join("native"));
-    let mut dataset = DatasetMetadata::new("native".into(), "Native", now());
+    let mut dataset = crate::ingest::upload_test_dataset("native", "Native");
     for id in ["class-a", "class-b"] {
         dataset.label_classes.push(LabelClass {
             class_id: id.into(),
@@ -433,42 +433,45 @@ async fn both_profiles_round_trip_through_production_import_with_explicit_losses
         }
     }
     let original_index = source.load_images_index().await.unwrap();
-    // Move the validation and training contents before exporting. Reimport below
-    // compares every split by digest against the original, pre-upload index.
-    let train = "images/objects.png";
-    let val = "images/empty.png";
-    source
-        .publish_uploads(
-            "images".into(),
-            vec![
-                (
-                    val.into(),
-                    std::fs::read(source.root().join(train)).unwrap(),
-                ),
-                (
-                    train.into(),
-                    std::fs::read(source.root().join(val)).unwrap(),
-                ),
-            ],
-            false,
-        )
-        .await
-        .unwrap();
     let export = ExportService::new(root.path(), ExportLimits::default())
         .await
         .unwrap();
-    for (profile, import_profile, name) in [
+    for (profile, import_profile, name, ingest) in [
         (
             ExportProfile::UltralyticsYoloDetectV1,
             importing::ImportProfile::UltralyticsYoloDetectV1,
             "detect",
+            false,
         ),
         (
             ExportProfile::UltralyticsYoloPoseV1,
             importing::ImportProfile::UltralyticsYoloPoseV1,
             "pose",
+            true,
         ),
     ] {
+        // Move the validation and training contents before exporting. Reimport below
+        // compares every split by digest against the original, pre-upload index.
+        let train = "images/objects.png";
+        let val = "images/empty.png";
+        let uploads = vec![
+            (
+                val.into(),
+                std::fs::read(source.root().join(train)).unwrap(),
+            ),
+            (
+                train.into(),
+                std::fs::read(source.root().join(val)).unwrap(),
+            ),
+        ];
+        // Model a restart after the first destination rename, followed by an
+        // operator scan before retry. Export must still see the original splits.
+        std::fs::copy(source.root().join(train), source.root().join(val)).unwrap();
+        source.ingest_images().await.unwrap();
+        source
+            .publish_uploads("admin".into(), "images".into(), uploads, ingest)
+            .await
+            .unwrap();
         let classes = if name == "detect" {
             vec![("boxes-a", "class-a"), ("boxes-b", "class-b")]
         } else {

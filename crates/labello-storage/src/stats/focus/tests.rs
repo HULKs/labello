@@ -43,6 +43,7 @@ async fn focus_is_persisted_across_restart_changes_only_at_boundary_and_rejects_
         source_memberships: None,
     };
     repo.save_images_index(&ImagesIndex {
+        detached_by_hash: Default::default(),
         schema_version: SCHEMA_VERSION,
         image_count: 1,
         images_by_hash: std::collections::BTreeMap::from([("hash".into(), image)]),

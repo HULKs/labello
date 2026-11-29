@@ -99,21 +99,38 @@ mod tests {
         let feed = ChangeFeed::default();
         let repo =
             DatasetRepository::new(root.path()).with_change_feed(feed.clone(), dataset.clone());
-        repo.initialize(labello_domain::DatasetMetadata::new(
-            dataset.clone(),
-            "Dataset",
-            labello_domain::now(),
-        ))
-        .await
-        .unwrap();
+        repo.initialize(crate::ingest::upload_test_dataset("ds", "Dataset"))
+            .await
+            .unwrap();
         let target = root.path().join("images/a.png");
         image::GrayImage::new(2, 2).save(&target).unwrap();
         let original = std::fs::read(&target).unwrap();
         repo.ingest_images().await.unwrap();
         let mut receiver = feed.0.subscribe();
 
+        let denied = repo
+            .publish_uploads(
+                "former-admin".into(),
+                "images".into(),
+                vec![("images/unpublished.png".into(), original.clone())],
+                true,
+            )
+            .await;
+        assert!(matches!(
+            denied,
+            Err(crate::StorageError::Domain(
+                labello_domain::DomainError::MissingRole { .. }
+            ))
+        ));
+        assert!(!root.path().join("images/unpublished.png").exists());
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+
         for ingest in [true, false] {
             repo.publish_uploads(
+                "admin".into(),
                 "images".into(),
                 vec![("images/a.png".into(), original.clone())],
                 ingest,
@@ -137,6 +154,7 @@ mod tests {
         let before = repo.load_images_index().await.unwrap();
         let result = repo
             .publish_uploads(
+                "admin".into(),
                 "images".into(),
                 vec![
                     ("images/a.png".into(), replacement.clone()),

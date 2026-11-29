@@ -54,105 +54,96 @@ impl DatasetRepository {
 
     async fn scan_images(
         &self,
-        mut metadata: DatasetMetadata,
+        metadata: DatasetMetadata,
         mut index: ImagesIndex,
         mut report: IngestReport,
     ) -> StorageResult<IngestReport> {
         let path_to_hash = path_to_hash(index.images_by_hash.values());
         let mut seen_by_hash: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut reconciled_roots = Vec::new();
-        let mut preserve_paths = BTreeSet::new();
+        let mut preserve_paths: BTreeSet<PathBuf> = BTreeSet::new();
 
+        let mut returning = Vec::new();
+        let mut candidates = BTreeSet::new();
         for scan_root in self.scan_roots(&metadata).await? {
-            if !tokio::fs::try_exists(&scan_root)
-                .await
-                .with_path(&scan_root)?
-            {
-                tracing::warn!(
-                    event = "ingest.root.unreadable",
-                    "configured image root does not exist"
-                );
-                report
-                    .unreadable_files
-                    .push(self.relative_path_lossy(&scan_root));
-                continue;
-            }
             reconciled_roots.push(self.relative_path(&scan_root)?);
 
-            for entry in WalkDir::new(&scan_root)
-                .into_iter()
-                .filter_map(|entry| {
-                    entry
-                        .inspect_err(|_| {
-                            tracing::warn!(
-                                event = "ingest.traversal.failed",
-                                "could not traverse an image directory entry"
-                            );
-                        })
-                        .ok()
-                })
-                .filter(|e| e.file_type().is_file())
-            {
-                let path = entry.path().to_path_buf();
-                let Ok(relative_path) = self.relative_path(&path) else {
-                    report.unreadable_files.push(path.display().to_string());
-                    continue;
-                };
-                if !looks_like_image(&path) {
-                    continue;
-                }
-                report.discovered_files += 1;
-                match read_image_record(&path, &relative_path).await {
-                    Ok((hash, partial)) => {
-                        if let Some(previous_hash) = path_to_hash.get(&relative_path)
-                            && previous_hash != &hash
-                        {
-                            report.changed_paths.push(ChangedPath {
-                                relative_path: relative_path.clone(),
-                                previous_blake3: previous_hash.clone(),
-                                current_blake3: hash.clone(),
-                            });
-                        }
-                        seen_by_hash
-                            .entry(hash.clone())
-                            .or_default()
-                            .insert(relative_path.clone());
-                        record_discovery(&mut index, partial, &mut report);
-                    }
+            for entry in WalkDir::new(&scan_root) {
+                let entry = match entry {
+                    Ok(entry) if entry.file_type().is_file() => entry,
+                    Ok(_) => continue,
                     Err(error) => {
                         tracing::warn!(
-                            event = "ingest.image.unreadable",
-                            error_kind = error.kind(),
-                            "could not read image"
+                            event = "ingest.traversal.failed",
+                            "could not traverse an image directory entry"
                         );
-                        preserve_paths.insert(relative_path.clone());
-                        report.unreadable_files.push(relative_path);
+                        let subtree = self.relative_path(error.path().unwrap_or(&scan_root))?;
+                        preserve_paths.insert(subtree.into());
+                        report.unreadable_files.push("unreadable directory".into());
+                        continue;
                     }
+                };
+                if looks_like_image(entry.path()) {
+                    candidates.insert(entry.into_path());
                 }
             }
         }
 
-        for (hash, record) in &mut index.images_by_hash {
-            let paths_seen = seen_by_hash.get(hash);
-            record.known_paths.retain(|path| {
-                !path_in_roots(path, &reconciled_roots)
-                    || paths_seen.is_some_and(|paths| paths.contains(path))
-                    || preserve_paths.contains(path)
-            });
-            reconcile_paths(record);
+        for path in candidates {
+            let relative_path = self.relative_path(&path)?;
+            if beneath_preserved_path(&relative_path, &preserve_paths) {
+                continue;
+            }
+            report.discovered_files += 1;
+            match read_image_record(&path, &relative_path).await {
+                Ok((hash, partial)) => {
+                    if let Some(previous_hash) = path_to_hash.get(&relative_path)
+                        && previous_hash != &hash
+                    {
+                        report.changed_paths.push(ChangedPath {
+                            relative_path: relative_path.clone(),
+                            previous_blake3: previous_hash.clone(),
+                            current_blake3: hash.clone(),
+                        });
+                    }
+                    seen_by_hash
+                        .entry(hash.clone())
+                        .or_default()
+                        .insert(relative_path.clone());
+                    if index.detached_by_hash.contains_key(&hash) {
+                        returning.push(partial);
+                    } else {
+                        record_discovery(&mut index, partial, &mut report);
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        event = "ingest.image.unreadable",
+                        error_kind = error.kind(),
+                        "could not read image"
+                    );
+                    preserve_paths.insert(PathBuf::from(&relative_path));
+                    report.unreadable_files.push("unreadable image".into());
+                }
+            }
         }
-        index
-            .images_by_hash
-            .retain(|_, record| !record.known_paths.is_empty());
 
-        metadata.images = index
-            .images_by_hash
-            .values()
-            .map(|record| (record.image_id.clone(), record.clone()))
-            .collect();
-        metadata.updated_at = labello_domain::now();
+        for record in returning {
+            restore_observed_record(&mut index, &record.blake3, |path| {
+                seen_by_hash[&record.blake3].contains(path)
+            });
+            record_discovery(&mut index, record, &mut report);
+        }
+
+        retain_observed_paths(&mut index, |hash, path| {
+            !path_in_roots(path, &reconciled_roots)
+                || seen_by_hash
+                    .get(hash)
+                    .is_some_and(|paths| paths.contains(path))
+                || beneath_preserved_path(path, &preserve_paths)
+        });
+
         self.save_images_index(&index).await?;
-        self.save_dataset(&metadata).await?;
         Ok(report)
     }
 
@@ -194,6 +185,7 @@ impl DatasetRepository {
 
     pub async fn publish_uploads<B: AsRef<[u8]> + Send + 'static>(
         &self,
+        user_id: labello_domain::UserId,
         root: String,
         uploads: Vec<(String, B)>,
         ingest: bool,
@@ -205,7 +197,9 @@ impl DatasetRepository {
             // Collect commit notices locally until all writes, including the optional
             // scan, finish. A failed directory sync can still make a rename visible.
             let batch = repo.defer_dataset_notice();
-            let result = repo.publish_uploads_locked(root, uploads, ingest).await;
+            let result = repo
+                .publish_uploads_locked(user_id, root, uploads, ingest)
+                .await;
             if let Some(batch) = batch {
                 batch.finish();
             }
@@ -220,6 +214,7 @@ impl DatasetRepository {
 
     async fn publish_uploads_locked<B: AsRef<[u8]>>(
         &self,
+        user_id: labello_domain::UserId,
         root: String,
         uploads: Vec<(String, B)>,
         ingest: bool,
@@ -240,18 +235,14 @@ impl DatasetRepository {
                 )
             })
             .collect();
-        // Detach changed paths but keep their records available until every
-        // destination is known. Even a digest with zero paths here can survive.
-        let mut displaced = BTreeSet::new();
-        for (hash, record) in &mut index.images_by_hash {
-            record
-                .known_paths
-                .retain(|path| final_hashes.get(path).is_none_or(|next| next == hash));
-            reconcile_paths(record);
-            if record.known_paths.is_empty() {
-                displaced.insert(hash.clone());
-            }
-        }
+        retain_observed_paths(&mut index, |hash, path| {
+            final_hashes.get(path).is_none_or(|next| next == hash)
+        });
+        let displaced: BTreeSet<_> = final_hashes
+            .values()
+            .filter(|hash| index.detached_by_hash.contains_key(*hash))
+            .collect();
+        let mut index_changed = false;
         let mut report = IngestReport::default();
         for (relative, bytes) in &files {
             let bytes = bytes.as_ref();
@@ -265,6 +256,7 @@ impl DatasetRepository {
             if old == Some(hash) {
                 continue;
             }
+            index_changed = true;
             let path = self.image_path(relative)?;
             let format =
                 image::ImageFormat::from_path(&path).map_err(|source| StorageError::Image {
@@ -284,25 +276,33 @@ impl DatasetRepository {
                     current_blake3: hash.clone(),
                 });
             }
+            restore_observed_record(&mut index, hash, |path| {
+                final_hashes.get(path) == Some(hash)
+            });
             let record = make_record(&path, relative.clone(), bytes, hash.clone(), dimensions);
             record_discovery(&mut index, record, &mut report);
         }
 
+        let (writer, mut metadata) = self.config_writer().await?;
+        labello_domain::require_role(
+            &metadata.role_assignments,
+            &metadata.dataset_id,
+            &user_id,
+            labello_domain::DatasetRole::DataAdmin,
+        )?;
         self.publish_files(files, &previous).await?;
-        let mut metadata = self.load_dataset_config().await?;
         if !metadata.image_roots.contains(&root) {
             metadata.image_roots.push(root);
             metadata.updated_at = labello_domain::now();
-            self.save_dataset(&metadata).await?;
+            writer.commit(&metadata).await?;
+        } else {
+            drop(writer);
         }
         if ingest {
             // The scan can still find a displaced digest at an unreported path.
             return self.scan_images(metadata, index, report).await;
         }
-        if !report.changed_paths.is_empty() {
-            index
-                .images_by_hash
-                .retain(|_, record| !record.known_paths.is_empty());
+        if index_changed {
             self.save_images_index(&index).await?;
         }
         Ok(report)
@@ -377,10 +377,21 @@ impl DatasetRepository {
             .collect::<Vec<_>>()
             .join("/"))
     }
+}
 
-    fn relative_path_lossy(&self, path: &Path) -> String {
-        self.relative_path(path)
-            .unwrap_or_else(|_| path.display().to_string())
+fn beneath_preserved_path(path: &str, preserved: &BTreeSet<PathBuf>) -> bool {
+    Path::new(path)
+        .ancestors()
+        .any(|ancestor| preserved.contains(ancestor))
+}
+
+// Preserve the previous canonical path and duplicate ordering when the same
+// copies return. Only confirmed destinations may become active again.
+fn restore_observed_record(index: &mut ImagesIndex, hash: &str, observed: impl Fn(&str) -> bool) {
+    if let Some(mut record) = index.detached_by_hash.remove(hash) {
+        record.known_paths.retain(|path| observed(path));
+        reconcile_paths(&mut record);
+        index.images_by_hash.insert(hash.to_owned(), record);
     }
 }
 
@@ -416,6 +427,19 @@ fn record_discovery(
         index.images_by_hash.insert(hash, record);
         report.new_images += 1;
     }
+}
+
+// Keep the last complete record while its digest has no current location.
+fn retain_observed_paths(index: &mut ImagesIndex, keep: impl Fn(&str, &str) -> bool) {
+    let detached = index.images_by_hash.extract_if(.., |hash, record| {
+        if !record.known_paths.iter().any(|path| keep(hash, path)) {
+            return true;
+        }
+        record.known_paths.retain(|path| keep(hash, path));
+        reconcile_paths(record);
+        false
+    });
+    index.detached_by_hash.extend(detached);
 }
 
 fn reconcile_paths(record: &mut ImageRecord) {
@@ -516,6 +540,21 @@ fn path_in_roots(path: &str, roots: &[String]) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) fn upload_test_dataset(id: &str, name: &str) -> DatasetMetadata {
+    let mut metadata = DatasetMetadata::new(id.into(), name, labello_domain::now());
+    metadata
+        .role_assignments
+        .push(labello_domain::DatasetRoleAssignment {
+            dataset_id: id.into(),
+            user_id: "admin".into(),
+            roles: [labello_domain::DatasetRole::DataAdmin].into(),
+            assigned_at: labello_domain::now(),
+            assigned_by: None,
+        });
+    metadata
+}
+
+#[cfg(test)]
 mod tests {
     use image::{ImageBuffer, Rgba};
     use labello_domain::{DatasetId, DatasetMetadata, now};
@@ -558,13 +597,9 @@ mod tests {
     async fn replacement_preserves_other_paths_and_reuses_existing_image() {
         let root = tempfile::tempdir().unwrap();
         let repo = DatasetRepository::new(root.path());
-        repo.initialize(DatasetMetadata::new(
-            DatasetId::from("ds"),
-            "Dataset",
-            now(),
-        ))
-        .await
-        .unwrap();
+        repo.initialize(upload_test_dataset("ds", "Dataset"))
+            .await
+            .unwrap();
         let images = root.path().join("images");
         write_png(&images.join("first.png"));
         std::fs::copy(images.join("first.png"), images.join("copy.png")).unwrap();
@@ -578,13 +613,23 @@ mod tests {
         let before = repo.load_images_index().await.unwrap();
         let path = before.images_by_hash[&old_hash].canonical_path.clone();
         assert!(
-            repo.publish_uploads("images".into(), vec![(path.clone(), vec![1])], false)
-                .await
-                .is_err()
+            repo.publish_uploads(
+                "admin".into(),
+                "images".into(),
+                vec![(path.clone(), vec![1])],
+                false
+            )
+            .await
+            .is_err()
         );
         assert_eq!(before, repo.load_images_index().await.unwrap());
         let report = repo
-            .publish_uploads("images".into(), vec![(path.clone(), bytes)], false)
+            .publish_uploads(
+                "admin".into(),
+                "images".into(),
+                vec![(path.clone(), bytes)],
+                false,
+            )
             .await
             .unwrap();
         assert_eq!(report.new_images, 0);
@@ -605,7 +650,7 @@ mod tests {
     async fn rotation_and_last_path_removal_preserve_surviving_records() {
         let root = tempfile::tempdir().unwrap();
         let repo = DatasetRepository::new(root.path());
-        repo.initialize(DatasetMetadata::new("ds".into(), "Dataset", now()))
+        repo.initialize(upload_test_dataset("ds", "Dataset"))
             .await
             .unwrap();
         let paths = ["images/a.png", "images/b.png", "images/c.png"];
@@ -629,7 +674,7 @@ mod tests {
                 .zip(mapping)
                 .map(|(path, src)| (path.to_string(), bytes[src].clone()))
                 .collect();
-            repo.publish_uploads("images".into(), uploads, false)
+            repo.publish_uploads("admin".into(), "images".into(), uploads, false)
                 .await
                 .unwrap();
             let actual = DatasetRepository::new(root.path())
@@ -720,6 +765,106 @@ mod tests {
         std::fs::remove_file(image_path).unwrap();
         repo.ingest_images().await.unwrap();
         assert!(repo.load_dataset().await.unwrap().images.is_empty());
+    }
+
+    #[tokio::test]
+    async fn detached_record_survives_restart_snapshot_and_rediscovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = DatasetRepository::new(temp.path());
+        repo.initialize(upload_test_dataset("ds", "Dataset"))
+            .await
+            .unwrap();
+        let first = temp.path().join("images/first.png");
+        write_png(&first);
+        let bytes = std::fs::read(&first).unwrap();
+        std::fs::copy(&first, temp.path().join("images/copy.png")).unwrap();
+        repo.ingest_images().await.unwrap();
+        let mut index = repo.load_images_index().await.unwrap();
+        let original = index.images_by_hash.values_mut().next().unwrap();
+        original.source_memberships = Some(vec!["test".into()]);
+        original.file_name = "original.png".into();
+        original.canonical_path = "images/first.png".into();
+        original.known_paths = vec!["images/first.png".into(), "images/copy.png".into()];
+        original.duplicate_paths = vec!["images/copy.png".into()];
+        let mut expected = original.clone();
+        repo.save_images_index(&index).await.unwrap();
+        std::fs::remove_file(first).unwrap();
+        std::fs::remove_file(temp.path().join("images/copy.png")).unwrap();
+        repo.ingest_images().await.unwrap();
+        let repo = DatasetRepository::new(temp.path());
+        let index = repo.load_images_index().await.unwrap();
+        assert_eq!(index.image_count, 0);
+        assert_eq!(index.detached_by_hash[&expected.blake3], expected);
+        let snapshot = repo.create_snapshot().await.unwrap();
+        assert!(
+            snapshot
+                .files
+                .iter()
+                .any(|f| f.path == format!("annotations/{}/events.jsonl", expected.image_id))
+        );
+        for path in &expected.known_paths {
+            std::fs::write(temp.path().join(path), &bytes).unwrap();
+        }
+        repo.ingest_images().await.unwrap();
+        assert_eq!(
+            repo.load_images_index().await.unwrap().images_by_hash[&expected.blake3],
+            expected
+        );
+        for path in &expected.known_paths {
+            std::fs::remove_file(temp.path().join(path)).unwrap();
+        }
+        repo.ingest_images().await.unwrap();
+        let new_path = "images/reappeared.png";
+        repo.publish_uploads(
+            "admin".into(),
+            "images".into(),
+            vec![(new_path.into(), bytes)],
+            false,
+        )
+        .await
+        .unwrap();
+        expected.canonical_path = new_path.into();
+        expected.known_paths = vec![new_path.into()];
+        expected.duplicate_paths.clear();
+        let restored = DatasetRepository::new(temp.path())
+            .load_images_index()
+            .await
+            .unwrap();
+        assert_eq!(restored.images_by_hash[&expected.blake3], expected);
+        assert!(restored.detached_by_hash.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unreadable_subtree_preserves_indexed_records() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let repo = DatasetRepository::new(temp.path());
+        repo.initialize(DatasetMetadata::new("ds".into(), "Dataset", now()))
+            .await
+            .unwrap();
+        let nested = temp.path().join("images/nested");
+        std::fs::create_dir(&nested).unwrap();
+        write_png(&nested.join("inside.png"));
+        repo.ingest_images().await.unwrap();
+        let mut expected = repo.load_images_index().await.unwrap();
+        expected
+            .images_by_hash
+            .values_mut()
+            .next()
+            .unwrap()
+            .source_memberships = Some(vec!["val".into()]);
+        repo.save_images_index(&expected).await.unwrap();
+        let permissions = std::fs::metadata(&nested).unwrap().permissions();
+        std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let denied = std::fs::read_dir(&nested).is_err();
+        let report = repo.ingest_images().await.unwrap();
+        std::fs::set_permissions(&nested, permissions).unwrap();
+        // Privileged test runners can traverse mode-000 directories.
+        assert_eq!(report.unreadable_files.len(), usize::from(denied));
+        assert_eq!(repo.load_images_index().await.unwrap(), expected);
+        repo.ingest_images().await.unwrap();
+        assert_eq!(repo.load_images_index().await.unwrap(), expected);
     }
 
     fn write_png(path: &Path) {

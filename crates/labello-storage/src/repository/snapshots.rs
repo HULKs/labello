@@ -44,7 +44,11 @@ impl DatasetRepository {
             let imports = self
                 .snapshot_import_records(&config.dataset_id, &temporary, &mut files)
                 .await?;
-            for image in index.images_by_hash.values() {
+            for image in index
+                .images_by_hash
+                .values()
+                .chain(index.detached_by_hash.values())
+            {
                 let events_path = self.events_path(&image.image_id);
                 let event_log = {
                     let lock = self.image_lock(&image.image_id);

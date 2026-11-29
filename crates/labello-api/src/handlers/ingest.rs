@@ -190,7 +190,9 @@ pub(super) async fn upload_images(
             "upload contained no files".to_string(),
         ));
     }
-    let report = repo.publish_uploads(root, uploads, query.ingest).await?;
+    let report = repo
+        .publish_uploads(actor.user_id.clone(), root, uploads, query.ingest)
+        .await?;
     let report = storage_ingest_to_client(report);
     tracing::info!(
         event = "upload.completed",

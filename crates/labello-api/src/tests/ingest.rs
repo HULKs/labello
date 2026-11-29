@@ -261,7 +261,8 @@ async fn deferred_upload_reconciles_indexed_path_and_notifies() {
 
 async fn check_imported_multipart_swap(app: &axum::Router, root: &std::path::Path, dataset: &str) {
     let repo = labello_storage::DatasetRepository::new(root.join(dataset));
-    for ingest in [false, true] {
+    let mut uninterrupted = std::collections::BTreeMap::new();
+    for (ingest, interrupted) in [(false, false), (true, false), (false, true), (true, true)] {
         // Reopen to read the durable index independently of the server cache.
         let mut expected = labello_storage::DatasetRepository::new(repo.root())
             .load_images_index()
@@ -286,6 +287,28 @@ async fn check_imported_multipart_swap(app: &axum::Router, root: &std::path::Pat
             body.extend(field);
         }
         body.extend(format!("--{TEST_BOUNDARY}--\r\n").bytes());
+        if interrupted {
+            // Durable crash cut: the first sorted destination has been renamed,
+            // and the previous index is still published.
+            let mut paths = [&train.canonical_path, &val.canonical_path];
+            paths.sort();
+            std::fs::copy(
+                repo.image_path(paths[1]).unwrap(),
+                repo.image_path(paths[0]).unwrap(),
+            )
+            .unwrap();
+            let scan = app
+                .clone()
+                .oneshot(
+                    Request::post(format!("/datasets/{dataset}/ingest"))
+                        .header("x-test-user-id", "admin")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(scan.status(), StatusCode::OK);
+        }
         let response = app
             .clone()
             .oneshot(
@@ -308,6 +331,12 @@ async fn check_imported_multipart_swap(app: &axum::Router, root: &std::path::Pat
         std::mem::swap(&mut train.canonical_path, &mut val.canonical_path);
         std::mem::swap(&mut train.known_paths, &mut val.known_paths);
         let reopened = labello_storage::DatasetRepository::new(repo.root());
-        assert_eq!(reopened.load_images_index().await.unwrap(), expected);
+        let actual = reopened.load_images_index().await.unwrap();
+        assert_eq!(actual, expected);
+        if interrupted {
+            assert_eq!(actual, uninterrupted[&ingest]);
+        } else {
+            uninterrupted.insert(ingest, actual);
+        }
     }
 }

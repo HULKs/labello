@@ -63,7 +63,20 @@ upload also tracks a known digest moved entirely to a new path in the batch.
 
 Each file rename is atomic. If a write fails or the server stops before index
 publication, retry the request or run ingestion to reconcile the files on disk
-against the previous index. The scanner ignores temporary file suffixes.
+against the previous index. Ingestion ignores temporary file suffixes and reports
+unreadable entries. It preserves the indexed locations beneath an unreadable
+directory until a scan can inspect them.
+
+When the last indexed copy disappears from a successfully scanned root or is
+replaced by an upload, the index moves its complete record to `detachedByHash`.
+This includes the last known canonical and duplicate paths. A genuine deletion
+therefore removes the image from active counts, assignments and export selection.
+Its events and import provenance remain on disk. Snapshots include detached
+records and their event logs and replayed state. Rediscovering the same digest
+reactivates the record with its observed locations, original name, identity and
+split memberships. Schema v2 and v3 indexes without the optional detached map
+load with an empty map. Records already lost before this change require a
+backup to recover their original index metadata.
 Image file and preview reads verify the digest.
 A request that publishes dataset-visible changes emits one invalidation after
 its writes finish, including when a later step fails.
