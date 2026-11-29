@@ -352,6 +352,17 @@ Adopted from [backend-architecture.md](backend-architecture.md).
 | Downtime | **Very flexible.** Labello currently has essentially no users. The window can be at any time and may last longer than a day. Rehearse anyway, but the window needs no engineering to fit a time limit. |
 | Kickoff | P0 starts now: package 01 (parity ledger and fixtures), then 02 (defect witnesses). Astra subagents each work in an isolated worktree with one draft PR, based on `refactor/modernize-frontend`. |
 
+### Amendment A5: design phase 2 and defect witnesses
+
+| Topic | Decision |
+|---|---|
+| Design system | Adopt [design/design-system.md](design/design-system.md) and the nine prototypes in `design/screens/` as the reference for package 27 and all frontend packages. |
+| REV-11 proposed geometry (amends area 06) | **No amber overlay and no violet for prelabels.** Proposed and predicted geometry is drawn in the class color, dashed for predictions, with the original as a dotted outline behind it. A Proposed/Original toggle (key O) and the change list remain. State is carried by stroke style, not color (A3). |
+| Class-color rule | As specified in `design/design-system.md`. The constraints are: luminance Y ≥ 0.30 (7:1 against an always-black halo); OKLCH chroma ≥ 0.10 and lightness ≤ 0.95; hue outside 115°–175°; pairwise OKLab distance ≥ 0.080 (enforced only for the class being edited). The reference implementation and test vectors are in `design/class-colors/class_colors.py`. Migration is deterministic and idempotent and keeps colors that already comply. |
+| Import and quick-create colors | **Use the shared compliant default palette in class order.** Hash-based colors are dropped, since about 86% of them fail the rule. Package 47 owns this. |
+| D17 `allowReviewerCorrections` (amends area 02) | Witness PR #242 showed the flag changes whether historically corrected work is exportable. **Keep its persisted meaning for export and replay compatibility.** Remove it only from the editable admin UI and new writes, never from readers. Export eligibility for history recorded under the flag must not change. |
+| Flaky test | An existing concurrent-approval test failed once during WP02 and passed on rerun. Track it in package 41 as a determinism item; do not paper over it. |
+
 ### Work routing
 
 Frontend design and Svelte UI work is done by Opus 5.5 at high effort using
