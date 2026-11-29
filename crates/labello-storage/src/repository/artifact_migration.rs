@@ -32,6 +32,7 @@ impl DatasetRepository {
                 return Ok(());
             }
             let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
+            config.validate_pose_templates()?;
             labello_domain::validate_supported_schema_version(config.schema_version)?;
             if config.schema_version == SCHEMA_VERSION && !self.has_legacy_artifacts().await? {
                 self.upgrade_review_policy().await?;

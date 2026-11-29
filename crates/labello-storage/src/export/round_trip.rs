@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use labello_domain::*;
 
@@ -818,4 +821,40 @@ async fn copied_schema_exports_identical_class_and_keypoint_meanings() {
             "class indices, keypoint layout, and label rows must match"
         );
     }
+}
+
+#[tokio::test]
+async fn reordered_template_reports_the_incompatible_export_row() {
+    let root = tempfile::tempdir().unwrap();
+    let (repository, _) = source(root.path()).await;
+    let mut metadata = repository.load_dataset_config().await.unwrap();
+    let task = metadata
+        .tasks
+        .iter_mut()
+        .find(|task| task.task_id.as_str() == "pose-a")
+        .unwrap();
+    task.skeleton.as_mut().unwrap().keypoints.swap(0, 1);
+    repository.save_dataset(&metadata).await.unwrap();
+    let service = ExportService::new(root.path(), ExportLimits::default())
+        .await
+        .unwrap();
+    let options = ExportOptions {
+        profile: ExportProfile::UltralyticsYoloPoseV1,
+        classes: BTreeSet::from([ExportClassSelection {
+            task_id: "pose-a".into(),
+            class_id: "class-a".into(),
+        }]),
+        fallback_split: ExportSplit::Train,
+        splits: ExportSplit::all(),
+        split_choices: BTreeMap::new(),
+    };
+    let job = service
+        .preflight(&metadata.dataset_id, repository, options)
+        .await
+        .unwrap();
+    let summary = settle(&service, &job.job_id).await.summary.unwrap();
+    assert!(summary.blockers.iter().any(|blocker| matches!(
+        blocker.reason,
+        ExportFailure::Policy(ExportPolicyError::IncompatiblePoseRow { row: 1 })
+    )));
 }

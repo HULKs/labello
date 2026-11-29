@@ -168,6 +168,13 @@ pub enum AnnotationGeometry {
 }
 
 impl AnnotationGeometry {
+    pub fn as_skeleton(&self) -> Option<&SkeletonGeometry> {
+        match self {
+            Self::Skeleton(pose) => Some(pose),
+            Self::BoundingBox(_) => None,
+        }
+    }
+
     pub fn validate(&self) -> DomainResult<()> {
         match self {
             Self::BoundingBox(bbox) => bbox.validate(),

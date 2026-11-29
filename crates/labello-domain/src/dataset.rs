@@ -27,6 +27,7 @@ pub fn validate_preload_queue_size(size: usize) -> crate::DomainResult<()> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DatasetMetadata {
+    #[serde(serialize_with = "crate::pose::serialize_artifact_version")]
     pub schema_version: u32,
     pub dataset_id: DatasetId,
     pub name: String,
@@ -37,6 +38,12 @@ pub struct DatasetMetadata {
     pub migration_history: Vec<MigrationRecord>,
     pub label_classes: Vec<LabelClass>,
     pub tasks: Vec<TaskDefinition>,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        serialize_with = "crate::pose::serialize_staged"
+    )]
+    pub pose_templates: BTreeMap<TaskId, crate::TemplateHistory>,
     pub images: BTreeMap<ImageId, ImageRecord>,
     pub role_assignments: Vec<DatasetRoleAssignment>,
     pub imbalance: Option<ImbalanceConfig>,
@@ -62,6 +69,7 @@ impl DatasetMetadata {
             migration_history: Vec::new(),
             label_classes: Vec::new(),
             tasks: Vec::new(),
+            pose_templates: BTreeMap::new(),
             images: BTreeMap::new(),
             role_assignments: Vec::new(),
             imbalance: None,
@@ -76,6 +84,7 @@ impl DatasetMetadata {
     pub fn copy_annotation_schema_from(&mut self, source: &Self) {
         self.label_classes = source.label_classes.clone();
         self.tasks = source.tasks.clone();
+        self.pose_templates = source.pose_templates.clone();
         for task in &mut self.tasks {
             // These resources belong to the source dataset, not the annotation schema.
             task.instructions.example_images.clear();
@@ -95,6 +104,7 @@ impl DatasetMetadata {
 pub struct DatasetConfig {
     #[serde(default)]
     pub review_policy_version: u32,
+    #[serde(serialize_with = "crate::pose::serialize_artifact_version")]
     pub schema_version: u32,
     pub dataset_id: DatasetId,
     pub name: String,
@@ -105,6 +115,12 @@ pub struct DatasetConfig {
     pub migration_history: Vec<MigrationRecord>,
     pub label_classes: Vec<LabelClass>,
     pub tasks: Vec<TaskDefinition>,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        serialize_with = "crate::pose::serialize_staged"
+    )]
+    pub pose_templates: BTreeMap<TaskId, crate::TemplateHistory>,
     pub role_assignments: Vec<DatasetRoleAssignment>,
     pub imbalance: Option<ImbalanceConfig>,
     #[serde(default = "default_preload_queue_size")]
@@ -117,6 +133,32 @@ pub struct DatasetConfig {
 }
 
 impl DatasetConfig {
+    pub fn validate_pose_templates(&self) -> crate::DomainResult<()> {
+        crate::validate_event_schema_version(self.schema_version)?;
+        if self.schema_version != crate::POSE_SCHEMA_VERSION {
+            if self.pose_templates.is_empty() {
+                return Ok(());
+            }
+            return Err(crate::DomainError::InvalidSchemaArtifact(
+                "template histories require v4".into(),
+            ));
+        }
+        for (id, history) in &self.pose_templates {
+            history.validate()?;
+            let revision = history.revisions.last().expect("validated template");
+            if !self.tasks.iter().any(|task| {
+                &task.task_id == id
+                    && task.annotation_type == crate::AnnotationType::Skeleton
+                    && task.skeleton.as_ref() == Some(&revision.layout)
+            }) {
+                return Err(crate::DomainError::InvalidSchemaArtifact(
+                    "template history differs from task layout".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn revision(metadata: &DatasetMetadata) -> serde_json::Result<String> {
         let bytes = serde_json::to_vec(&Self::from_metadata(metadata))?;
         Ok(blake3::hash(&bytes).to_hex().to_string())
@@ -139,6 +181,7 @@ impl DatasetConfig {
             migration_history: metadata.migration_history.clone(),
             label_classes: metadata.label_classes.clone(),
             tasks: metadata.tasks.clone(),
+            pose_templates: metadata.pose_templates.clone(),
             role_assignments: metadata.role_assignments.clone(),
             imbalance: metadata.imbalance.clone(),
             preload_queue_size: metadata.preload_queue_size,
@@ -164,6 +207,7 @@ impl DatasetConfig {
             migration_history: self.migration_history,
             label_classes: self.label_classes,
             tasks: self.tasks,
+            pose_templates: self.pose_templates,
             images,
             role_assignments: self.role_assignments,
             imbalance: self.imbalance,

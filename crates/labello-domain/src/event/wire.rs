@@ -1,8 +1,8 @@
 use super::*;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct EventLogEntryWire {
+pub(crate) struct EventLogEntryWire {
     schema_version: u32,
     event_sequence: u64,
     event_id: EventId,
@@ -13,6 +13,8 @@ struct EventLogEntryWire {
     actor_role: DatasetRole,
     timestamp: Timestamp,
     payload: EventPayload,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pose: Option<crate::PoseFacts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bounding_box_visibility: Option<crate::BoundingBoxVisibility>,
 }
@@ -126,6 +128,7 @@ impl From<EventLogEntryWire> for EventLogEntry {
             actor_role: wire.actor_role,
             timestamp: wire.timestamp,
             payload: wire.payload,
+            pose: wire.pose,
             bounding_box_visibility: wire.bounding_box_visibility,
         }
     }
@@ -143,6 +146,7 @@ impl From<&EventLogEntry> for EventLogEntryWire {
             actor_role: entry.actor_role.clone(),
             timestamp: entry.timestamp,
             payload: entry.payload.clone(),
+            pose: entry.pose.clone(),
             bounding_box_visibility: entry.bounding_box_visibility,
         }
     }
@@ -153,6 +157,8 @@ impl Serialize for EventLogEntry {
     where
         S: Serializer,
     {
+        self.validate_write_version()
+            .map_err(serde::ser::Error::custom)?;
         if self.schema_version == crate::LEGACY_SCHEMA_VERSION
             && self.bounding_box_visibility.is_some()
         {
@@ -195,6 +201,13 @@ impl<'de> Deserialize<'de> for EventLogEntry {
             .get("schemaVersion")
             .and_then(serde_json::Value::as_u64)
             .ok_or_else(|| D::Error::custom("event schemaVersion is missing"))?;
+        crate::validate_event_schema_version(
+            u32::try_from(schema_version).map_err(D::Error::custom)?,
+        )
+        .map_err(D::Error::custom)?;
+        if value.get("pose").is_some() && schema_version != u64::from(crate::POSE_SCHEMA_VERSION) {
+            return Err(D::Error::custom("pose facts require v4"));
+        }
         if schema_version == u64::from(crate::LEGACY_SCHEMA_VERSION) {
             transform_event_annotations(&mut value, true).map_err(D::Error::custom)?;
         }

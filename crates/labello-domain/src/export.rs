@@ -96,6 +96,8 @@ pub enum ExportPolicyError {
     AmbiguousBox,
     #[error("selected pose classes must have equal nonempty keypoint counts")]
     IncompatibleSkeletons,
+    #[error("pose row {row} has an incompatible template revision")]
+    IncompatiblePoseRow { row: usize },
     #[error("conflicting split provenance requires an explicit split choice")]
     SplitConflict,
     #[error("a split choice requires conflicting split memberships")]

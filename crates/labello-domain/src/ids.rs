@@ -90,6 +90,7 @@ macro_rules! id_type {
 id_type!(DatasetId);
 id_type!(ImageId);
 id_type!(TaskId);
+id_type!(TemplateId);
 id_type!(ClassId);
 id_type!(UserId);
 id_type!(AnnotationId);

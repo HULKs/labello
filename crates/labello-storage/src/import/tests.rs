@@ -3518,3 +3518,53 @@ async fn server_directory_uses_root_handle_pinned_at_startup() {
         b"original"
     );
 }
+
+#[tokio::test]
+async fn reordered_direct_pose_mapping_identifies_the_source_object() {
+    let temp = tempfile::tempdir().unwrap();
+    let service = service(temp.path()).await;
+    let (owner, job) = browser_job(
+        &service,
+        ImportProfile::UltralyticsYoloPoseV1,
+        "pose-layout",
+        yolo_pose_files(),
+    )
+    .await;
+    let mut preflight = request(ImportProfile::UltralyticsYoloPoseV1);
+    let spec = labello_domain::SkeletonSpec {
+        keypoints: ["tail", "nose"]
+            .into_iter()
+            .map(|name| labello_domain::KeypointSpec {
+                name: name.into(),
+                required: false,
+            })
+            .collect(),
+        edges: vec![],
+        allow_absent: true,
+        allow_hidden: true,
+    };
+    preflight.category_mappings = vec![mapped_category("0", "person", "Person")];
+    preflight.task_mappings = vec![ImportTaskMapping {
+        source_category_key: "0".into(),
+        task: mapped_task("pose", "person", AnnotationType::Skeleton, Some(spec), None),
+        intent: ImportIntent::AuthoritativeGroundTruth,
+    }];
+    preflight.geometry_mappings = vec![labello_domain::ImportGeometryMapping {
+        source_category_key: "0".into(),
+        source_geometry: labello_domain::ImportGeometryKind::Skeleton,
+        target_geometry: labello_domain::ImportGeometryKind::Skeleton,
+        policy: labello_domain::ImportGeometryPolicy::Direct,
+    }];
+    let plan = service
+        .preflight(&job.import_id, &owner, preflight)
+        .await
+        .unwrap();
+    assert!(!plan.committable());
+    let diagnostic = plan
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "pose_layout_incompatible")
+        .unwrap();
+    assert_eq!(diagnostic.count, 1);
+    assert!(diagnostic.examples[0].source_object_key.is_some());
+}

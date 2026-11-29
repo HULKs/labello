@@ -841,7 +841,7 @@ async fn artifact_migration_recovers_after_every_phase_and_preserves_mixed_event
         assert_eq!(schema["schemaVersion"], SCHEMA_VERSION);
         assert_eq!(
             schema["eventLogEntry"]["oneOf"].as_array().unwrap().len(),
-            2
+            3
         );
         assert_eq!(
             restarted
@@ -1257,4 +1257,30 @@ async fn d02_snapshot_state_matches_copied_event_cut() {
     let replayed = rebuild_state(id, &events).unwrap();
     assert_eq!(state.current_sequence, replayed.current_sequence);
     assert_eq!(state, replayed);
+}
+
+#[tokio::test]
+async fn staged_pose_events_cannot_publish_even_as_part_of_a_batch() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = DatasetRepository::new(root.path());
+    let image = ImageId::from("img_1");
+    let legacy = include_str!("../../../labello-domain/tests/fixtures/mixed-events.jsonl");
+    let path = repo.events_path(&image);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, legacy).unwrap();
+    let event: EventLogEntry = serde_json::from_str(
+        include_str!("../../../labello-domain/tests/fixtures/pose-v4.jsonl")
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    let old = serde_json::from_str(legacy.lines().next().unwrap()).unwrap();
+    assert!(
+        repo.append_events_atomic(&image, &[old, event])
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read(path).unwrap(), legacy.as_bytes());
+    assert!(!repo.schema_path().exists());
 }

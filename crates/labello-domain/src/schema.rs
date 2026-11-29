@@ -20,21 +20,30 @@ pub fn event_log_entry_schema() -> Value {
     let mut v3 = serde_json::to_value(schema_for!(EventLogEntryV3WireSchema))
         .expect("v3 event schema is serializable");
     constrain_schema_version(&mut v2, crate::LEGACY_SCHEMA_VERSION);
-    constrain_schema_version(&mut v3, crate::SCHEMA_VERSION);
+    constrain_schema_version(&mut v3, 3);
 
+    let mut v4 =
+        serde_json::to_value(schema_for!(crate::event::EventLogEntryWire)).expect("v4 wire schema");
+    constrain_schema_version(&mut v4, crate::POSE_SCHEMA_VERSION);
+    for legacy in [&mut v2, &mut v3] {
+        legacy["not"] = serde_json::json!({"required":["pose"]});
+    }
     let mut definitions = serde_json::Map::new();
     merge_definitions(&mut definitions, &mut v2);
     merge_definitions(&mut definitions, &mut v3);
+    merge_definitions(&mut definitions, &mut v4);
+    remove_meta_schema(&mut v4);
     remove_meta_schema(&mut v2);
     remove_meta_schema(&mut v3);
     serde_json::json!({
         "title": "EventLogEntryWire",
-        "oneOf": [v2, v3],
+        "oneOf": [v2, v3, v4],
         "discriminator": {
             "propertyName": "schemaVersion",
             "mapping": {
                 "2": "#/oneOf/0",
-                "3": "#/oneOf/1"
+                "3": "#/oneOf/1",
+                "4": "#/oneOf/2"
             }
         },
         "definitions": definitions
@@ -121,10 +130,14 @@ mod tests {
     }
 
     #[test]
-    fn event_schema_is_an_explicit_v2_v3_wire_union() {
+    fn event_schema_is_an_explicit_versioned_wire_union() {
         let schema = event_log_entry_schema();
         let variants = schema["oneOf"].as_array().unwrap();
-        assert_eq!(variants.len(), 2);
+        assert_eq!(variants.len(), 3);
+        assert_eq!(
+            variants[2]["properties"]["schemaVersion"]["enum"],
+            serde_json::json!([4])
+        );
         assert_eq!(variants[0]["title"], "EventLogEntryV2WireSchema");
         assert_eq!(variants[1]["title"], "EventLogEntryV3WireSchema");
         assert_eq!(

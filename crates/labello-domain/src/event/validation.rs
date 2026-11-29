@@ -20,15 +20,29 @@ impl EventLogEntry {
             actor_role,
             timestamp,
             payload,
+            pose: None,
             bounding_box_visibility: None,
         }
     }
 
+    pub fn validate_write_version(&self) -> crate::DomainResult<()> {
+        crate::validate_event_schema_version(self.schema_version)?;
+        if self.schema_version == crate::POSE_SCHEMA_VERSION || self.pose.is_some() {
+            crate::validate_pose_write(self.schema_version)?;
+        }
+        Ok(())
+    }
+
     pub fn validate_shape(&self) -> crate::DomainResult<()> {
-        crate::validate_supported_schema_version(self.schema_version)?;
+        crate::validate_event_schema_version(self.schema_version)?;
+        if self.pose.is_some() && self.schema_version != crate::POSE_SCHEMA_VERSION {
+            return Err(crate::DomainError::InvalidSchemaArtifact(
+                "pose facts require v4".into(),
+            ));
+        }
         if let Some(policy) = self.bounding_box_visibility {
             policy.validate()?;
-            if self.schema_version != crate::SCHEMA_VERSION {
+            if self.schema_version < 3 {
                 return Err(crate::DomainError::InvalidSchemaArtifact(
                     "bounding-box visibility requires schema version 3".into(),
                 ));

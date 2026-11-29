@@ -252,6 +252,7 @@ pub struct EventLogEntry {
     pub actor_role: DatasetRole,
     pub timestamp: Timestamp,
     pub payload: EventPayload,
+    pub pose: Option<crate::PoseFacts>,
     /// Server-selected query policy used to validate this event. Absent in historical events.
     pub bounding_box_visibility: Option<crate::BoundingBoxVisibility>,
 }
@@ -259,8 +260,8 @@ pub struct EventLogEntry {
 mod validation;
 mod wire;
 
-pub(crate) use wire::transform_annotation;
 pub use wire::{
     AnnotationVersionV2WireSchema, EventLogEntryV2WireSchema, EventLogEntryV3WireSchema,
     EventPayloadV2WireSchema, EventTypeV2WireSchema,
 };
+pub(crate) use wire::{EventLogEntryWire, transform_annotation};

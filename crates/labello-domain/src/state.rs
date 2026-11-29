@@ -18,12 +18,16 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageState {
+    #[serde(serialize_with = "crate::pose::serialize_artifact_version")]
     pub schema_version: u32,
     pub image_id: ImageId,
     pub current_sequence: u64,
     /// Policy captured by events; live repository reads overlay current dataset settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bounding_box_visibility: Option<crate::BoundingBoxVisibility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "crate::pose::serialize_staged")]
+    pub pose_history: Option<crate::PoseHistory>,
     /// Derived-cache generation; authoritative event schema remains version 3.
     #[serde(default)]
     pub review_projection_version: u32,
@@ -105,6 +109,7 @@ impl ImageState {
             image_id,
             current_sequence: 0,
             bounding_box_visibility: None,
+            pose_history: None,
             review_projection_version: 3,
             annotations: BTreeMap::new(),
             reviews: Vec::new(),

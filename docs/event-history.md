@@ -290,3 +290,28 @@ from the dataset, actor, assignment, image, task, operation ID and expected
 revision. A retry reauthorizes the annotator and checks the committed event log
 under the image lock. The receipt survives a process restart and state-cache
 rebuild. Other confirmation writers retain their existing event IDs.
+
+## Staged v4 pose events
+
+A v4 event can carry a top-level `pose` field. On a pose workflow assignment
+opening it captures the structural revision. On an annotation creation,
+correction or compact import it associates each pose annotation ID with its
+revision in that event. Replay keeps the association by annotation ID and
+version. Each final skeleton must have the pinned slot order and obey its
+visibility and optionality rules.
+
+On `DraftSaved` or `EditsSaved`, the field holds one pinned draft per skeleton
+in payload order. Each draft records a slot array in the pinned order.
+`positioned` and `occluded` carry normalized coordinates. `absent` records a
+deliberate answer and `unanswered` leaves the slot open. Replay checks the
+redundant geometry against these values before applying the event. A draft
+saved in Overview can contain several objects. The existing task, item, kind
+and draft sequence resolve the latest edits after release and reacquisition.
+Resuming under a different pin requires explicit mapping.
+
+V2 and v3 retain their historical encodings and digest inputs. The staged
+reader rejects v4 pose metadata on those versions. An omitted legacy draft slot
+or a legacy partial slot marked absent yields unanswered when projected onto a
+proven baseline. The original event bytes retain the evidence. This rule
+applies only to partial drafts. An absent slot on a final annotation retains
+its recorded state.

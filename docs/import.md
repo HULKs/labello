@@ -241,3 +241,9 @@ Import does not currently support merging into an existing dataset, native
 snapshot restore, prediction or prelabel import, segmentation, remote sources,
 archives or multi-process filesystem coordination. Separate [dataset export](export.md)
 supports the documented detection and pose round trips.
+
+Direct pose mappings require the source and destination to agree on slot names
+and order. When preflight rejects a direct layout mapping, its
+`pose_layout_incompatible` diagnostic includes bounded source-object examples
+for the affected rows. The import creates new dataset identities. External
+keypoint positions alone cannot establish a historical Labello template pin.

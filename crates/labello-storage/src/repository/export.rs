@@ -56,7 +56,7 @@ impl DatasetRepository {
             Vec::new()
         };
         for event in &events {
-            labello_domain::validate_supported_schema_version(event.schema_version)
+            labello_domain::validate_event_schema_version(event.schema_version)
                 .map_err(|_| ExportFailure::InvalidInput)?;
         }
         let state =
