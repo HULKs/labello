@@ -469,6 +469,7 @@ async fn storage_failure_diagnostics_never_format_error_details() {
 }
 
 #[tokio::test]
+#[expect(clippy::disallowed_methods, reason = "isolated test fixture router")]
 async fn diagnostic_overrides_preserve_public_responses_and_dependency_errors_are_redacted() {
     use crate::error::ApiError;
     use axum::{response::IntoResponse, routing::get};

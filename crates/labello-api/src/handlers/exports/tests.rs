@@ -1,5 +1,5 @@
 use super::*;
-use axum::{body::to_bytes, http::Request};
+use axum::{Router, body::to_bytes, http::Request};
 use labello_domain::{
     DatasetMetadata, DatasetRoleAssignment, EventLogEntry, EventPayload, ExportClassSelection,
     ExportProfile, ExportSplit, ImageId, ImageRecord, ImagesIndex, TaskOutcome, TaskState,

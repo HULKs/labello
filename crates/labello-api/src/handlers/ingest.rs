@@ -332,6 +332,7 @@ mod logging_tests {
     use tower::ServiceExt;
 
     #[tokio::test]
+    #[expect(clippy::disallowed_methods, reason = "isolated test fixture router")]
     async fn multipart_stream_limit_keeps_public_400_and_warn_diagnostic() {
         async fn read(mut multipart: Multipart) -> ApiResult<()> {
             while let Some(field) = multipart.next_field().await.map_err(multipart_error)? {

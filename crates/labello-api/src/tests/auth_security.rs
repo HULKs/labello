@@ -566,6 +566,7 @@ async fn oauth_flow_binds_state_to_browser_and_redirects_once_to_valid_return_ta
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "isolated test fixture router")]
 async fn oauth_flow_with_browser_cookie_paths(prefix: &str, secure: bool) {
     use reqwest::cookie::CookieStore;
 

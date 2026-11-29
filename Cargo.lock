@@ -2459,14 +2459,15 @@ name = "labello-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "axum",
  "labello-api",
  "labello-domain",
  "labello-inference",
  "labello-storage",
+ "reqwest",
  "rustix 1.1.4",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "toml 0.8.23",
  "tracing",

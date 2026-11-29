@@ -98,7 +98,7 @@ profiles_for_path() {
         apps/egui-mcp-inspector/*|opencode.json)
             printf '%s\n' ui
             ;;
-        Cargo.toml|Cargo.lock|rust-toolchain.toml|.gitignore|scripts/*|.github/workflows/*|deployment/*|tools/*)
+        clippy.toml|Cargo.toml|Cargo.lock|rust-toolchain.toml|.gitignore|scripts/*|.github/workflows/*|deployment/*|tools/*)
             printf '%s\n' infrastructure browser
             ;;
         *)

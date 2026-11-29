@@ -132,8 +132,11 @@ static LEGACY: LazyLock<HashSet<(&str, &str)>> = LazyLock::new(|| {
         .collect()
 });
 
-pub(super) async fn render_error(request: Request, next: Next) -> Response {
-    let method = request.method().clone();
+pub(super) fn is_legacy(method: &str, path: &str) -> bool {
+    LEGACY.contains(&(method, path))
+}
+
+fn template(request: &Request) -> Option<&str> {
     let path = request
         .extensions()
         .get::<MatchedPath>()
@@ -142,9 +145,39 @@ pub(super) async fn render_error(request: Request, next: Next) -> Response {
         .extensions()
         .get::<NestedPath>()
         .map_or("", NestedPath::as_str);
-    let legacy = path
-        .and_then(|p| p.strip_prefix(prefix))
-        .is_some_and(|p| LEGACY.contains(&(method.as_str(), p)));
+    path.and_then(|p| p.strip_prefix(prefix))
+}
+
+pub(super) fn is_registered(method: &str, request: &Request) -> bool {
+    static DOCUMENTED: LazyLock<std::collections::HashMap<String, HashSet<String>>> =
+        LazyLock::new(|| {
+            super::openapi_document()
+                .paths
+                .expect("documented routes")
+                .paths
+                .into_iter()
+                .map(|(path, item)| {
+                    let methods = item
+                        .as_item()
+                        .expect("inline route")
+                        .iter()
+                        .map(|(method, _)| method.to_ascii_uppercase())
+                        .collect();
+                    (path, methods)
+                })
+                .collect()
+        });
+    template(request).is_some_and(|path| {
+        is_legacy(method, path)
+            || DOCUMENTED
+                .get(path)
+                .is_some_and(|methods| methods.contains(method))
+    })
+}
+
+pub(super) async fn render_error(request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    let legacy = template(&request).is_some_and(|path| is_legacy(method.as_str(), path));
     let request_id = request.headers()["x-request-id"]
         .to_str()
         .unwrap()

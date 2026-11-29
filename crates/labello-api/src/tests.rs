@@ -26,6 +26,7 @@ use tower::ServiceExt;
 
 use crate::{ApiState, router as production_router};
 
+#[expect(clippy::disallowed_methods, reason = "isolated test fixture router")]
 fn router(state: ApiState) -> axum::Router {
     let session_state = state.clone();
     production_router(state).layer(axum::middleware::from_fn(

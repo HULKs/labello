@@ -1,40 +1,4 @@
-pub(super) fn routes(chunk_limit: DefaultBodyLimit) -> Router<ApiState> {
-    let control = Router::new()
-        .route("/import-capabilities", get(capabilities))
-        .route("/import-roots/{root_id}/browse", post(browse_import_root))
-        .route("/imports", get(list_imports).post(create_import))
-        .route("/imports/{import_id}", get(get_import))
-        .route(
-            "/imports/{import_id}/source/browse",
-            post(browse_import_source),
-        )
-        .route(
-            "/imports/{import_id}/yolo-descriptor/inspect",
-            post(inspect_yolo_descriptor),
-        )
-        .route("/imports/{import_id}/seal", post(seal_import))
-        .route("/imports/{import_id}/preflight", post(preflight_import))
-        .route(
-            "/imports/{import_id}/plan",
-            get(get_import_plan).put(update_import_plan),
-        )
-        .route("/imports/{import_id}/diagnostics", get(import_diagnostics))
-        .route("/imports/{import_id}/commit", post(commit_import))
-        .route("/imports/{import_id}/cancel", post(cancel_import))
-        .layer(DefaultBodyLimit::max(MAX_JSON_BODY));
-    let registration = Router::new()
-        .route("/imports/{import_id}/files/register", post(register_files))
-        .layer(DefaultBodyLimit::max(MAX_REGISTRATION_BODY));
-    let chunks = Router::new()
-        .route(
-            "/imports/{import_id}/files/{file_id}/chunks",
-            post(upload_chunk),
-        )
-        .layer(chunk_limit);
-    control.merge(registration).merge(chunks)
-}
-
-async fn capabilities(
+pub(super) async fn capabilities(
     State(state): State<ApiState>,
     headers: HeaderMap,
 ) -> ApiResult<Json<client::ImportCapabilities>> {
@@ -43,7 +7,7 @@ async fn capabilities(
     Ok(Json(convert_capabilities(&state, &actor.user_id)))
 }
 
-async fn browse_import_root(
+pub(super) async fn browse_import_root(
     State(state): State<ApiState>,
     AxumPath(root_id): AxumPath<String>,
     headers: HeaderMap,
@@ -63,7 +27,7 @@ async fn browse_import_root(
     Ok(Json(convert_browse_page(page)))
 }
 
-async fn list_imports(
+pub(super) async fn list_imports(
     State(state): State<ApiState>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Vec<client::ImportJob>>> {
@@ -88,7 +52,7 @@ async fn list_imports(
     Ok(Json(jobs))
 }
 
-async fn get_import(
+pub(super) async fn get_import(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -111,7 +75,7 @@ async fn get_import(
     Ok(Json(convert_job(job, control.as_ref())))
 }
 
-async fn create_import(
+pub(super) async fn create_import(
     State(state): State<ApiState>,
     headers: HeaderMap,
     Json(request): Json<client::CreateImportRequest>,
@@ -228,7 +192,7 @@ async fn create_import(
     Ok(Json(response))
 }
 
-async fn register_files(
+pub(super) async fn register_files(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -333,7 +297,7 @@ struct ChunkIdentity<'a> {
     body_blake3: String,
 }
 
-async fn upload_chunk(
+pub(super) async fn upload_chunk(
     State(state): State<ApiState>,
     AxumPath((import_id, file_id)): AxumPath<(ImportId, String)>,
     headers: HeaderMap,
@@ -386,7 +350,7 @@ async fn upload_chunk(
     Ok(Json(response))
 }
 
-async fn inspect_yolo_descriptor(
+pub(super) async fn inspect_yolo_descriptor(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -415,7 +379,7 @@ async fn inspect_yolo_descriptor(
     }))
 }
 
-async fn browse_import_source(
+pub(super) async fn browse_import_source(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -464,7 +428,7 @@ fn convert_browse_page(page: storage::ImportBrowsePage) -> client::ImportBrowseP
     }
 }
 
-async fn seal_import(
+pub(super) async fn seal_import(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -513,7 +477,7 @@ async fn seal_import(
     Ok(Json(response))
 }
 
-async fn preflight_import(
+pub(super) async fn preflight_import(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -557,7 +521,7 @@ async fn preflight_import(
     Ok(Json(response))
 }
 
-async fn get_import_plan(
+pub(super) async fn get_import_plan(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -577,7 +541,7 @@ async fn get_import_plan(
     )))
 }
 
-async fn update_import_plan(
+pub(super) async fn update_import_plan(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -621,7 +585,7 @@ async fn update_import_plan(
     Ok(Json(response))
 }
 
-async fn import_diagnostics(
+pub(super) async fn import_diagnostics(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     Query(query): Query<client::ImportDiagnosticsQuery>,
@@ -702,7 +666,7 @@ fn diagnostic_page(
     }
 }
 
-async fn commit_import(
+pub(super) async fn commit_import(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -756,7 +720,7 @@ fn ensure_plan_update_settled(control: &JobControl) -> ApiResult<()> {
     Ok(())
 }
 
-async fn cancel_import(
+pub(super) async fn cancel_import(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,

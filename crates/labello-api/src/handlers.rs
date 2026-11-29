@@ -6,7 +6,6 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::IntoResponse,
-    routing::{get, post, put},
 };
 use labello_client::{
     CreateDatasetRequest, DatasetSummary, DatasetUser, ImageExplorerQuery, SessionInfo,
@@ -17,11 +16,7 @@ use labello_domain::{
     Actor, DatasetId, DatasetMetadata, DatasetRole, DatasetRoleAssignment, ImageExplorerPage,
     PrelabelConfig, TaskDefinition, TaskStatus,
 };
-use tower::ServiceBuilder;
-use tower_http::{
-    cors::CorsLayer,
-    request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
-};
+use tower_http::cors::CorsLayer;
 
 use crate::{
     ApiState,
@@ -43,88 +38,8 @@ pub(crate) mod prelabels;
 mod presence;
 mod workflow;
 
-fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
-    use aide::axum::{ApiRouter, routing::get_with};
-    aide::generate::in_context(|ctx| {
-        ctx.schema
-            .subschema_for::<labello_contract::ErrorEnvelope>()
-    });
-    ApiRouter::new()
-        .api_route(
-            "/build-information",
-            get_with(deployment::build_information, |op| {
-                op.id("buildInformation")
-                    .response_with::<200, Json<labello_contract::BuildIdentity>, _>(
-                        |mut response| {
-                            response.inner().headers.insert(
-                                "Cache-Control".into(),
-                                serde_json::from_value(serde_json::json!({
-                                    "required": true,
-                                    "schema": {"type": "string", "const": "no-store"}
-                                }))
-                                .expect("valid OpenAPI response header"),
-                            );
-                            response.description("Compiled build identity")
-                        },
-                    )
-            }),
-        )
-        .api_route(
-            "/auth/options",
-            get_with(auth_options, |op| op.id("authOptions")),
-        )
-        .api_route(
-            "/auth/github/callback",
-            get_with(oauth_routes::github_callback, contract::callback),
-        )
-        .api_route(
-            "/logout",
-            aide::axum::routing::post_with(logout, contract::logout)
-                .layer(DefaultBodyLimit::max(contract::LOGOUT_BODY_LIMIT)),
-        )
-        .api_route(
-            "/datasets/{dataset_id}/exports/{job_id}/download",
-            get_with(exports::download, contract::download)
-                .head_with(exports::download, contract::download_head),
-        )
-        .finish_api_with(api, contract::shared_contract)
-}
-
-pub fn openapi_document() -> aide::openapi::OpenApi {
-    let mut api = aide::openapi::OpenApi::default();
-    api.info.title = "Labello bundled client".into();
-    api.info.version = env!("CARGO_PKG_VERSION").into();
-    let _router = documented_routes(&mut api);
-    // Axum serves HEAD through GET unless a handler overrides it.
-    for item in api
-        .paths
-        .iter_mut()
-        .flat_map(|paths| paths.paths.values_mut())
-    {
-        let aide::openapi::ReferenceOr::Item(path) = item else {
-            continue;
-        };
-        if path.head.is_none()
-            && let Some(get) = &path.get
-        {
-            let mut head = get.clone();
-            head.operation_id = head.operation_id.map(|id| format!("{id}Head"));
-            path.head = Some(head);
-        }
-        if let Some(responses) = path.head.as_mut().and_then(|op| op.responses.as_mut()) {
-            for response in responses
-                .responses
-                .values_mut()
-                .chain(responses.default.iter_mut())
-            {
-                if let aide::openapi::ReferenceOr::Item(response) = response {
-                    response.content.clear();
-                }
-            }
-        }
-    }
-    api
-}
+mod registration;
+pub use registration::openapi_document;
 
 pub fn router(state: ApiState) -> Router {
     let browser_origins = state.browser_origins().to_vec();
@@ -171,285 +86,30 @@ pub fn router(state: ApiState) -> Router {
                 ]),
         )
     };
-    let middleware = ServiceBuilder::new()
-        .layer(axum::middleware::from_fn(
-            crate::logging::normalize_request_id,
-        ))
-        .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
-        .layer(axum::middleware::from_fn(crate::logging::observe_response))
-        .layer(PropagateRequestIdLayer::x_request_id())
-        .option_layer(cors)
-        .layer(axum::middleware::from_fn(contract::render_error));
+    let policy = tower::ServiceBuilder::new()
+        .option_layer(cors.clone())
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::csrf::enforce,
+        ));
     let chunk_limit = state
         .import_service()
         .map(|service| service.capabilities().limits.upload_chunk_bytes)
         .unwrap_or_else(|| labello_storage::ImportLimits::default().upload_chunk_bytes);
-    mounted_routes(DefaultBodyLimit::max(chunk_limit))
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            crate::csrf::enforce,
-        ))
-        .layer(DefaultBodyLimit::max(128 * 1024 * 1024))
-        .with_state(state)
-        .layer(middleware)
+    registration::mounted_routes(
+        PolicyLayer::new(policy),
+        cors,
+        DefaultBodyLimit::max(chunk_limit),
+    )
+    .with_state(state)
 }
 
-// Runtime state is bound after registration. The import layer controls only body size.
-fn mounted_routes(chunk_limit: DefaultBodyLimit) -> Router<ApiState> {
-    documented_routes(&mut Default::default())
-        .route("/health", get(health))
-        .route("/presence", get(presence::server_presence))
-        .route("/deployment/readiness", get(deployment::readiness))
-        .route("/me", get(me))
-        .route("/auth/local-admin", post(local_admin_login))
-        .route("/auth/github/login", get(oauth_routes::github_login))
-        .merge(imports::routes(chunk_limit))
-        .merge(exports::routes())
-        .route("/datasets", get(list_datasets).post(create_dataset))
-        .route("/datasets/{dataset_id}", get(get_dataset))
-        .route("/datasets/{dataset_id}/users", get(list_dataset_users))
-        .route("/datasets/{dataset_id}/roles", put(set_dataset_roles))
-        .route(
-            "/datasets/{dataset_id}/admin",
-            get(get_admin_dataset).put(update_dataset_config),
-        )
-        .route(
-            "/datasets/{dataset_id}/ingest",
-            post(ingest::ingest_dataset),
-        )
-        .route(
-            "/datasets/{dataset_id}/ingest-jobs",
-            post(ingest::start_ingest_job),
-        )
-        .route(
-            "/datasets/{dataset_id}/ingest-jobs/{job_id}",
-            get(ingest::get_ingest_job),
-        )
-        .route(
-            "/datasets/{dataset_id}/uploads",
-            post(ingest::upload_images),
-        )
-        .route(
-            "/datasets/{dataset_id}/snapshots",
-            get(list_snapshots).post(create_snapshot),
-        )
-        .route(
-            "/datasets/{dataset_id}/snapshots/{snapshot_id}/files/{*file_path}",
-            get(download_snapshot_file),
-        )
-        .route(
-            "/datasets/{dataset_id}/tasks",
-            get(list_tasks).post(add_task),
-        )
-        .route(
-            "/datasets/{dataset_id}/prelabels",
-            get(list_prelabel_configs).post(add_prelabel_config),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/next",
-            post(workflow::assign_next),
-        )
-        .route(
-            "/datasets/{dataset_id}/work-items/claim",
-            post(workflow::claim_workflow_item),
-        )
-        .route(
-            "/datasets/{dataset_id}/work-items/availability",
-            get(workflow::workflow_availability),
-        )
-        .route(
-            "/datasets/{dataset_id}/work-items/history",
-            get(workflow::workflow_history),
-        )
-        .route(
-            "/datasets/{dataset_id}/work-items/reopen",
-            post(workflow::reopen_workflow_item),
-        )
-        .route(
-            "/datasets/{dataset_id}/work-items/leave",
-            post(workflow::leave_workflow),
-        )
-        .route(
-            "/datasets/{dataset_id}/work-items/display",
-            post(workflow::display_workflow_item),
-        )
-        .route(
-            "/datasets/{dataset_id}/work-items/draft",
-            post(workflow::save_workflow_draft),
-        )
-        .route(
-            "/datasets/{dataset_id}/assignments/availability",
-            get(workflow::assignment_availability),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/assignments/revalidate",
-            post(workflow::revalidate_assignment),
-        )
-        .route("/datasets/{dataset_id}/images", get(list_images))
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/return-to-review",
-            post(return_to_review),
-        )
-        .route(
-            "/datasets/{dataset_id}/assignments/release",
-            post(workflow::release_assignment),
-        )
-        .route(
-            "/datasets/{dataset_id}/assignments/complete",
-            post(workflow::complete_assignment),
-        )
-        .route(
-            "/datasets/{dataset_id}/assignments/reopen",
-            post(workflow::reopen_assignment),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}",
-            get(workflow::get_image_state),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/reasons",
-            get(workflow::get_image_reasons),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/review-submitters",
-            get(workflow::get_review_submitters),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/record",
-            get(workflow::get_image_record),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/file",
-            get(workflow::get_image_file),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/detail",
-            get(workflow::get_original_detail),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/encoded-preview",
-            get(workflow::get_encoded_preview),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/preview",
-            get(workflow::get_image_preview),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/events",
-            post(workflow::append_event),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/annotation-batch",
-            post(workflow::apply_annotation_batch),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/migration/skeleton",
-            post(workflow::save_migration_skeleton),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/migration/skeletons",
-            post(workflow::add_migration_skeleton),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/migration/skeletons/edit",
-            post(workflow::edit_migration_skeleton),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/migration/skeletons/delete",
-            post(workflow::delete_migration_skeleton),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/migration/skeletons/reconcile",
-            post(workflow::reconcile_migration_companion),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/migration/exclude",
-            post(workflow::exclude_migration_target),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/migration/reopen",
-            post(workflow::reopen_migration_target),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/migration/revisit",
-            post(workflow::revisit_migration_target),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/migration/passes",
-            post(workflow::start_migration_pass),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/migration/keep",
-            post(workflow::keep_migration_target),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/migration/confirm",
-            post(workflow::confirm_migration),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/migration/review",
-            post(workflow::review_migration),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/admin/events",
-            post(workflow::append_admin_repair_event),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/rebuild",
-            post(workflow::rebuild_image),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/reviews",
-            post(workflow::record_review),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/missing-object-rejections",
-            post(workflow::reject_missing_objects),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/review-revisions",
-            post(workflow::commit_review_revision),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/review-corrections",
-            post(workflow::submit_review_corrections),
-        )
-        .route(
-            "/datasets/{dataset_id}/images/{image_id}/corrections",
-            post(workflow::record_correction),
-        )
-        .route(
-            "/datasets/{dataset_id}/offline-bundle",
-            get(workflow::offline_bundle),
-        )
-        .route(
-            "/datasets/{dataset_id}/offline-sync",
-            post(workflow::offline_sync),
-        )
-        .route("/datasets/{dataset_id}/stats", get(workflow::stats))
-        .route(
-            "/datasets/{dataset_id}/stats/me",
-            get(workflow::current_user_activity),
-        )
-        .route("/stats", get(global::statistics))
-        .route(
-            "/keybindings",
-            get(global::keybindings).put(global::save_keybindings),
-        )
-        .route("/keybindings/legacy", get(global::legacy_keybindings))
-        .route(
-            "/datasets/{dataset_id}/keybindings",
-            get(workflow::get_keybindings).put(workflow::put_keybindings),
-        )
-        .route(
-            "/datasets/{dataset_id}/prelabel-model-check",
-            post(prelabels::inspect_model).layer(DefaultBodyLimit::max(4096)),
-        )
-        .route(
-            "/datasets/{dataset_id}/prelabel-management",
-            get(prelabels::admin_state).post(prelabels::admin_command),
-        )
-}
+type PolicyLayer = tower::util::BoxCloneSyncServiceLayer<
+    axum::routing::Route,
+    axum::extract::Request,
+    axum::response::Response,
+    std::convert::Infallible,
+>;
 
 async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "ok": true, "service": "labello" }))

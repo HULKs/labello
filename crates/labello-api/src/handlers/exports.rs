@@ -1,10 +1,9 @@
 use axum::{
-    Json, Router,
+    Json,
     body::{Body, Bytes},
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{Path, State},
     http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
 };
 use labello_domain::{DatasetId, DatasetRole, ExportOptions};
 use labello_storage::export::{ExportFailure, ExportService};
@@ -14,22 +13,6 @@ use crate::{
     auth::{actor_from_headers, ensure_dataset_role},
     error::{ApiError, ApiResult},
 };
-
-pub(super) fn routes() -> Router<ApiState> {
-    Router::new()
-        .route(
-            "/datasets/{dataset_id}/exports/capabilities",
-            get(capabilities),
-        )
-        .route("/datasets/{dataset_id}/exports", get(list).post(preflight))
-        .route("/datasets/{dataset_id}/exports/{job_id}", get(status))
-        .route("/datasets/{dataset_id}/exports/{job_id}/start", post(start))
-        .route(
-            "/datasets/{dataset_id}/exports/{job_id}/cancel",
-            post(cancel),
-        )
-        .layer(DefaultBodyLimit::max(1024 * 1024))
-}
 
 async fn authorize(state: &ApiState, headers: &HeaderMap, dataset: &DatasetId) -> ApiResult<()> {
     let actor = actor_from_headers(state, headers)?;
@@ -44,7 +27,7 @@ fn service(state: &ApiState) -> ApiResult<&ExportService> {
         .ok_or_else(|| ApiError::Conflict("dataset export is unavailable on this server".into()))
 }
 
-async fn capabilities(
+pub(super) async fn capabilities(
     State(state): State<ApiState>,
     Path(dataset): Path<DatasetId>,
     headers: HeaderMap,
@@ -59,7 +42,7 @@ async fn capabilities(
     }))
 }
 
-async fn preflight(
+pub(super) async fn preflight(
     State(state): State<ApiState>,
     Path(dataset): Path<DatasetId>,
     headers: HeaderMap,
@@ -73,7 +56,7 @@ async fn preflight(
     convert_job(job)
 }
 
-async fn list(
+pub(super) async fn list(
     State(state): State<ApiState>,
     Path(dataset): Path<DatasetId>,
     headers: HeaderMap,
@@ -87,7 +70,7 @@ async fn list(
     ))
 }
 
-async fn status(
+pub(super) async fn status(
     State(state): State<ApiState>,
     Path((dataset, job)): Path<(DatasetId, String)>,
     headers: HeaderMap,
@@ -101,7 +84,7 @@ async fn status(
     )
 }
 
-async fn start(
+pub(super) async fn start(
     State(state): State<ApiState>,
     Path((dataset, job)): Path<(DatasetId, String)>,
     headers: HeaderMap,
@@ -115,7 +98,7 @@ async fn start(
     )
 }
 
-async fn cancel(
+pub(super) async fn cancel(
     State(state): State<ApiState>,
     Path((dataset, job)): Path<(DatasetId, String)>,
     headers: HeaderMap,

@@ -71,6 +71,13 @@ a stable `code`, a safe `message`, `fieldErrors` and the response header's
 paths and unsupported methods use this envelope too. A 405 retains `Allow`;
 HEAD responses have no body.
 
+The API registration module owns the 404 fallback and the 405 method handler.
+Configuration supplies services, request limits and middleware after the route
+table is fixed. Credentialed CORS preflight can answer OPTIONS for a registered
+path and requested method. Unknown paths return 404, including OPTIONS.
+Unsupported methods on known paths return 405 before CORS or CSRF can intercept
+them. The server serves this same application in every configuration.
+
 Handlers on the [legacy method/path list](../crates/labello-api/legacy-operations.txt)
 may return the existing error shape until each operation migrates:
 
