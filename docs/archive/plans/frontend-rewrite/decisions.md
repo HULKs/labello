@@ -372,6 +372,14 @@ Adopted from [backend-architecture.md](backend-architecture.md).
 | Legacy kinds at cutover | Instead of resuming legacy passes in the new UI, the cutover migration converts outstanding legacy passes and revisions into current work items. It folds legacy semantics into the migrated records so that effective outcomes and export eligibility are identical before and after. One example is the historical `allowReviewerCorrections` effect on export eligibility (D17). After the migration, code for those legacy kinds and flags can be deleted. This supersedes the resume-only rows in area 06 (REV-20/24) and area 08 ("Legacy passes"), and the A5 D17 row, all of which become migrate-then-delete. |
 | Review threshold | Defect witnesses and tests that exist only to pin egui or legacy-client behavior that cutover deletes are bounded. One targeted fix round, then any remaining weaknesses become non-blocking notes. Under this rule, PR #242's D14 witness was accepted after six rounds. |
 
+### Amendment A7: final merge to main
+
+| Topic | Decision |
+|---|---|
+| Final merge method | **Rebase merge.** The final PR from `refactor/modernize-frontend` into `main` is rebase-merged, so each package PR's squash commit (with its `(#NNN)` reference) lands on `main` as its own commit, preserving the PR history. |
+| Integration-branch hygiene | `refactor/modernize-frontend` stays strictly linear: package PRs are squash-merged into it, with no merge commits. Orchestration documentation commits are allowed. Before the final PR, check that every commit builds and its message is meaningful; fold fixups if needed. Keep the branch rebased on `main` if `main` moves. |
+| Repository setting | Rebase merging is currently disabled on `HULKs/labello` (`allow_rebase_merge: false`; only squash is allowed). A repository admin must enable it before the final merge. |
+
 ### Work routing
 
 Frontend design and Svelte UI work is done by Opus 5.5 at high effort using
