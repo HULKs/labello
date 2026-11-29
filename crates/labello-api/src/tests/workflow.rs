@@ -2806,3 +2806,15 @@ async fn bounding_box_visibility_configuration_is_admin_owned_validated_and_pers
         0.95
     );
 }
+
+#[test]
+fn annotation_batch_wire_matches_the_versioned_fixture() {
+    let text = include_str!("fixtures/annotation-batch-v3.json");
+    let request: labello_client::AnnotationBatchRequest = serde_json::from_str(text).unwrap();
+    assert!(request.complete);
+    assert_eq!(request.payloads.len(), 1);
+    assert_eq!(
+        serde_json::to_value(request).unwrap(),
+        serde_json::from_str::<Value>(text).unwrap()
+    );
+}
