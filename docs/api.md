@@ -836,7 +836,7 @@ allows one active scan per dataset and four across the server.
 `GET /jobs?limit=50&before={id}` returns visible jobs newest first. Use the
 last ID as the exclusive cursor. Page sizes range from 1 to 100.
 `GET /jobs/{id}` returns the kind, dataset, creator, phase, progress,
-cancelability, outcome, next action and diagnostics link. Ingest diagnostics
+cancelability, outcome, next action and diagnostics link. Resolve the link against the API base directory (for example, `/` or `/api/`). Ingest diagnostics
 at `GET /jobs/{id}/diagnostics` count new, restored and detached images,
 changed paths, duplicate files and unreadable entries. Paths and filenames
 stay out of activity and SSE responses. Legacy ingest routes continue to

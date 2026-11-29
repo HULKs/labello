@@ -580,5 +580,5 @@ new scan. A pending cancellation becomes cancelled. A process loss during
 publication yields an interrupted outcome because the index may already have
 been replaced. Starting another scan safely reconciles the current files.
 Shutdown closes admission and joins workers. Terminal records expire after
-30 days. Listing, admission and startup reclaim expired records. Snapshots
+30 days. Listing, admission and startup reclaim expired records. Before resuming workers, startup removes unpublished staged ingest controls and recovers from the committed JSON files. Snapshots
 exclude these server-private controls.

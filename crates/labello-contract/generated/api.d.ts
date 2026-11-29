@@ -560,6 +560,7 @@ export interface components {
             cancelable: boolean;
             creator: string;
             dataset?: string | null;
+            /** @description Resolve against the configured API base directory (including its trailing slash). */
             diagnosticsLink: string;
             id: string;
             kind: components["schemas"]["JobKind"];

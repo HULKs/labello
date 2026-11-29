@@ -68,6 +68,7 @@ pub struct JobResource {
     pub progress: JobProgress,
     pub cancelable: bool,
     pub outcome: Option<JobOutcome>,
+    /// Resolve against the configured API base directory (including its trailing slash).
     pub diagnostics_link: String,
     pub payload: JobPayload,
     pub recoverable_action: Option<RecoveryAction>,

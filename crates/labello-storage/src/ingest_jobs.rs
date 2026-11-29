@@ -49,7 +49,7 @@ impl IngestControl {
             progress: self.progress,
             cancelable: matches!(self.phase, JobPhase::Scanning | JobPhase::Queued),
             outcome: self.outcome,
-            diagnostics_link: format!("/api/jobs/{}/diagnostics", self.id),
+            diagnostics_link: format!("jobs/{}/diagnostics", self.id),
             recoverable_action: matches!(
                 self.outcome,
                 Some(JobOutcome::InputsChanged | JobOutcome::Interrupted | JobOutcome::Failed)
@@ -104,17 +104,37 @@ impl IngestJobs {
     }
     pub async fn list(&self) -> StorageResult<Vec<IngestControl>> {
         let _guard = self.gate.lock().await;
-        self.list_locked().await
+        self.list_locked(false).await
     }
-    async fn list_locked(&self) -> StorageResult<Vec<IngestControl>> {
+    /// Discard unpublished controls before resuming workers from committed records.
+    pub async fn recover(&self) -> StorageResult<Vec<IngestControl>> {
+        let _guard = self.gate.lock().await;
+        self.list_locked(true).await
+    }
+    async fn list_locked(&self, reclaim_staging: bool) -> StorageResult<Vec<IngestControl>> {
         let mut entries = match tokio::fs::read_dir(&self.root).await {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
             result => result.with_path(&self.root)?,
         };
         let mut jobs = Vec::new();
         while let Some(entry) = entries.next_entry().await.with_path(&self.root)? {
-            if entry.path().extension().is_some_and(|ext| ext == "json") {
-                let path = entry.path();
+            let path = entry.path();
+            if reclaim_staging
+                && path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| Uuid::try_parse(s).is_ok())
+                && path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .and_then(|s| s.strip_prefix("tmp-"))
+                    .is_some_and(|s| s.len() == 32 && Uuid::try_parse(s).is_ok())
+            {
+                tokio::fs::remove_file(&path).await.with_path(&path)?;
+                fsjson::sync_parent(&path).await?;
+                continue;
+            }
+            if path.extension().is_some_and(|ext| ext == "json") {
                 let mut job: IngestControl = fsjson::read_json(&path).await?;
                 // Lists and admission need the summary, never legacy path details.
                 job.report = None;
@@ -137,7 +157,7 @@ impl IngestJobs {
         operation: Option<Uuid>,
     ) -> StorageResult<IngestControl> {
         let _guard = self.gate.lock().await;
-        let jobs = self.list_locked().await?;
+        let jobs = self.list_locked(false).await?;
         if operation.is_some()
             && let Some(job) = jobs
                 .iter()
@@ -288,6 +308,66 @@ impl IngestRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn recovery_discards_synced_unpublished_report_then_expires_committed_control() {
+        let root = tempfile::tempdir().unwrap();
+        let store = IngestJobs::new(root.path(), Default::default());
+        let meta = DatasetMetadata::new("ds".into(), "test", labello_domain::now());
+        let mut job = store.admit(&meta, "creator".into(), None).await.unwrap();
+        store.run(job.id).checkpoint(3, 3, true).await.unwrap();
+        job.phase = JobPhase::Finished;
+        job.outcome = Some(JobOutcome::Completed);
+        job.report = Some(IngestReport {
+            new_images: 3,
+            ..Default::default()
+        });
+        let path = store.path(job.id);
+        let staged = fsjson::stage_bytes(&path, &serde_json::to_vec(&job).unwrap())
+            .await
+            .unwrap();
+        drop(store);
+
+        let restarted = IngestJobs::new(root.path(), Default::default());
+        assert_eq!(
+            restarted.recover().await.unwrap()[0].phase,
+            JobPhase::Publishing
+        );
+        assert!(!staged.exists());
+        restarted
+            .finish(job.id, JobOutcome::Interrupted, None)
+            .await
+            .unwrap();
+        let mut interrupted = restarted.get(job.id).await.unwrap();
+        assert!(interrupted.report.is_none());
+        interrupted.expires_at = Some(std::time::UNIX_EPOCH);
+        restarted.save(&interrupted).await.unwrap();
+        assert!(restarted.recover().await.unwrap().is_empty());
+        assert_eq!(std::fs::read_dir(&restarted.root).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn ingest_activity_matches_web_contract_fixture() {
+        let root = tempfile::tempdir().unwrap();
+        let store = IngestJobs::new(root.path(), Default::default());
+        let meta = DatasetMetadata::new("ds".into(), "test", labello_domain::now());
+        let mut job = store.admit(&meta, "creator".into(), None).await.unwrap();
+        store.run(job.id).checkpoint(2, 5, false).await.unwrap();
+        job = store.get(job.id).await.unwrap();
+        job.id = Uuid::nil();
+        let event = labello_contract::SessionEvent::JobProgress {
+            dataset_id: job.dataset.to_string(),
+            job_id: job.id.to_string(),
+            phase: job.phase,
+            progress: job.progress,
+        };
+        let sample = serde_json::json!({"job": job.resource(), "event": event});
+        let recorded: serde_json::Value = serde_json::from_str(include_str!(
+            "../../labello-contract/fixtures/ingest-activity.json"
+        ))
+        .unwrap();
+        assert_eq!(sample, recorded);
+    }
 
     #[tokio::test]
     async fn admission_cancel_and_publish_are_serialized_across_retries() {

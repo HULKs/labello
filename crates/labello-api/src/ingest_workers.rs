@@ -78,7 +78,7 @@ impl ApiState {
 
     pub async fn recover_ingests(&self) -> ApiResult<()> {
         let mut workers = self.ingest_workers.lock().await;
-        for job in self.ingest_jobs.list().await? {
+        for job in self.ingest_jobs.recover().await? {
             if workers.handles.contains_key(&job.id) {
                 continue;
             }
