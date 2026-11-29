@@ -2,6 +2,7 @@
   "serverDay": "2026-06-02",
   "sampledAt": "2026-06-02T08:00:00Z",
   "policyVersion": 1,
+  "scoringStatus": "supported",
   "unit": "score hundredths",
   "scope": "example",
   "data": {

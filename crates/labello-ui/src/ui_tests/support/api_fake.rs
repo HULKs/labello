@@ -244,6 +244,7 @@ pub(super) struct CallCounts {
 
 pub(super) struct SpyState {
     pub(super) personal_activity: Option<labello_client::CurrentUserActivity>,
+    pub(super) fail_dataset_stats: bool,
     pub(super) prelabel_available: bool,
     pub(super) review_submitters: Vec<labello_client::ReviewSubmitter>,
     pub(super) workflow_reasons: BTreeMap<ImageId, Vec<labello_client::WorkflowReasonEntry>>,
@@ -378,6 +379,7 @@ impl SpyState {
         ];
         Self {
             personal_activity: None,
+            fail_dataset_stats: false,
             prelabel_available: true,
             metadata,
             states,
@@ -2275,6 +2277,7 @@ impl StatsApi for SpyApi {
             multiplier_percent: None,
             next_tier_at: None,
             focus: None,
+            scoring_status: Default::default(),
             policy_version: None,
             unit: None,
             server_day: None,
@@ -2284,6 +2287,7 @@ impl StatsApi for SpyApi {
     fn dataset_stats<'a>(&'a self, _dataset_id: &'a DatasetId) -> ApiFuture<'a, DatasetStats> {
         let mut state = self.state.borrow_mut();
         state.counts.dataset_stats += 1;
+        if state.fail_dataset_stats { return ready(Err(ClientError::Demo("Statistics unavailable".into()))); }
         ready(Ok(stats(2)))
     }
 }

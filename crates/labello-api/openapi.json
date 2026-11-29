@@ -287,6 +287,3035 @@
         ]
       }
     },
+    "/statistics/summary": {
+      "get": {
+        "operationId": "statisticsSummary",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "datasetId",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Server-sampled statistics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "datasets": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "classNames": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "datasetId": {
+                                "type": "string"
+                              },
+                              "imbalance": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "enforce": {
+                                    "type": "boolean"
+                                  },
+                                  "maxDifference": {
+                                    "type": "integer",
+                                    "format": "uint64",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                  "enforce",
+                                  "maxDifference"
+                                ]
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "progress": {
+                                "type": "object",
+                                "properties": {
+                                  "completed": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "eligible": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "percent": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ],
+                                    "format": "double"
+                                  }
+                                },
+                                "required": [
+                                  "completed",
+                                  "eligible"
+                                ]
+                              },
+                              "stats": {
+                                "type": "object",
+                                "properties": {
+                                  "assignmentBalance": {
+                                    "type": [
+                                      "object",
+                                      "null"
+                                    ],
+                                    "properties": {
+                                      "annotationBlockedTasks": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "uniqueItems": true
+                                      },
+                                      "annotationCounts": {
+                                        "type": "object",
+                                        "additionalProperties": {
+                                          "type": "integer",
+                                          "format": "uint",
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0.0
+                                        }
+                                      },
+                                      "reviewBlockedTasks": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "uniqueItems": true
+                                      },
+                                      "reviewCounts": {
+                                        "type": "object",
+                                        "additionalProperties": {
+                                          "type": "integer",
+                                          "format": "uint",
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0.0
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "annotationBlockedTasks",
+                                      "annotationCounts",
+                                      "reviewBlockedTasks",
+                                      "reviewCounts"
+                                    ]
+                                  },
+                                  "awaitingReviewTasks": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "completedTasks": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "contributors": {
+                                    "type": [
+                                      "object",
+                                      "null"
+                                    ],
+                                    "additionalProperties": {
+                                      "type": "object",
+                                      "properties": {
+                                        "displayName": {
+                                          "type": "string"
+                                        },
+                                        "githubUserId": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "history": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "accepted": {
+                                                "type": "integer",
+                                                "format": "uint",
+                                                "maximum": 9007199254740991,
+                                                "minimum": 0.0
+                                              },
+                                              "day": {
+                                                "type": "string"
+                                              },
+                                              "labeled": {
+                                                "type": "integer",
+                                                "format": "uint",
+                                                "maximum": 9007199254740991,
+                                                "minimum": 0.0
+                                              },
+                                              "rejected": {
+                                                "type": "integer",
+                                                "format": "uint",
+                                                "maximum": 9007199254740991,
+                                                "minimum": 0.0
+                                              },
+                                              "reviewed": {
+                                                "type": "integer",
+                                                "format": "uint",
+                                                "maximum": 9007199254740991,
+                                                "minimum": 0.0
+                                              },
+                                              "score": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "corrections": {
+                                                    "type": "integer",
+                                                    "format": "int64",
+                                                    "maximum": 9007199254740991,
+                                                    "minimum": -9007199254740991
+                                                  },
+                                                  "deductions": {
+                                                    "type": "integer",
+                                                    "format": "int64",
+                                                    "maximum": 9007199254740991,
+                                                    "minimum": -9007199254740991
+                                                  },
+                                                  "labeling": {
+                                                    "type": "integer",
+                                                    "format": "int64",
+                                                    "maximum": 9007199254740991,
+                                                    "minimum": -9007199254740991
+                                                  },
+                                                  "labels": {
+                                                    "type": "integer",
+                                                    "format": "uint64",
+                                                    "maximum": 9007199254740991,
+                                                    "minimum": 0.0
+                                                  },
+                                                  "reviewing": {
+                                                    "type": "integer",
+                                                    "format": "int64",
+                                                    "maximum": 9007199254740991,
+                                                    "minimum": -9007199254740991
+                                                  }
+                                                },
+                                                "default": {
+                                                  "corrections": 0,
+                                                  "deductions": 0,
+                                                  "labeling": 0,
+                                                  "labels": 0,
+                                                  "reviewing": 0
+                                                },
+                                                "required": [
+                                                  "corrections",
+                                                  "deductions",
+                                                  "labeling",
+                                                  "labels",
+                                                  "reviewing"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "accepted",
+                                              "day",
+                                              "labeled",
+                                              "rejected",
+                                              "reviewed"
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "displayName",
+                                        "history"
+                                      ]
+                                    }
+                                  },
+                                  "importCoverage": {
+                                    "type": "object",
+                                    "properties": {
+                                      "complete": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "excluded": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "incomplete": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "verifiedEmpty": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      }
+                                    },
+                                    "default": {
+                                      "complete": 0,
+                                      "excluded": 0,
+                                      "incomplete": 0,
+                                      "verifiedEmpty": 0
+                                    },
+                                    "required": [
+                                      "complete",
+                                      "excluded",
+                                      "incomplete",
+                                      "verifiedEmpty"
+                                    ]
+                                  },
+                                  "inProgressTasks": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "migration": {
+                                    "type": "object",
+                                    "properties": {
+                                      "annotated": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "excluded": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "expected": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "pending": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      }
+                                    },
+                                    "default": {
+                                      "annotated": 0,
+                                      "excluded": 0,
+                                      "expected": 0,
+                                      "pending": 0
+                                    },
+                                    "required": [
+                                      "annotated",
+                                      "excluded",
+                                      "expected",
+                                      "pending"
+                                    ]
+                                  },
+                                  "needsCorrectionTasks": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "pendingTasks": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "perClass": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "object",
+                                      "properties": {
+                                        "annotations": {
+                                          "type": "integer",
+                                          "format": "uint",
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0.0
+                                        },
+                                        "completedTasks": {
+                                          "type": "integer",
+                                          "format": "uint",
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0.0
+                                        },
+                                        "provenance": {
+                                          "type": "object",
+                                          "properties": {
+                                            "acceptedPrelabelAnnotations": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "default": 0,
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            },
+                                            "humanAcceptedImports": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            },
+                                            "humanAuthoredAnnotations": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            },
+                                            "importedDerivedAnnotations": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            },
+                                            "importedDirectAnnotations": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            },
+                                            "reviewerCorrections": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            }
+                                          },
+                                          "default": {
+                                            "acceptedPrelabelAnnotations": 0,
+                                            "humanAcceptedImports": 0,
+                                            "humanAuthoredAnnotations": 0,
+                                            "importedDerivedAnnotations": 0,
+                                            "importedDirectAnnotations": 0,
+                                            "reviewerCorrections": 0
+                                          },
+                                          "required": [
+                                            "humanAcceptedImports",
+                                            "humanAuthoredAnnotations",
+                                            "importedDerivedAnnotations",
+                                            "importedDirectAnnotations",
+                                            "reviewerCorrections"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "annotations",
+                                        "completedTasks"
+                                      ]
+                                    }
+                                  },
+                                  "perTask": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "object",
+                                      "properties": {
+                                        "awaitingReview": {
+                                          "type": "integer",
+                                          "format": "uint",
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0.0
+                                        },
+                                        "completed": {
+                                          "type": "integer",
+                                          "format": "uint",
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0.0
+                                        },
+                                        "inProgress": {
+                                          "type": "integer",
+                                          "format": "uint",
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0.0
+                                        },
+                                        "migration": {
+                                          "type": "object",
+                                          "properties": {
+                                            "annotated": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            },
+                                            "excluded": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            },
+                                            "expected": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            },
+                                            "pending": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            }
+                                          },
+                                          "default": {
+                                            "annotated": 0,
+                                            "excluded": 0,
+                                            "expected": 0,
+                                            "pending": 0
+                                          },
+                                          "required": [
+                                            "annotated",
+                                            "excluded",
+                                            "expected",
+                                            "pending"
+                                          ]
+                                        },
+                                        "needsCorrection": {
+                                          "type": "integer",
+                                          "format": "uint",
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0.0
+                                        },
+                                        "pending": {
+                                          "type": "integer",
+                                          "format": "uint",
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0.0
+                                        },
+                                        "provenance": {
+                                          "type": "object",
+                                          "properties": {
+                                            "acceptedPrelabelAnnotations": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "default": 0,
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            },
+                                            "humanAcceptedImports": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            },
+                                            "humanAuthoredAnnotations": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            },
+                                            "importedDerivedAnnotations": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            },
+                                            "importedDirectAnnotations": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            },
+                                            "reviewerCorrections": {
+                                              "type": "integer",
+                                              "format": "uint",
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            }
+                                          },
+                                          "default": {
+                                            "acceptedPrelabelAnnotations": 0,
+                                            "humanAcceptedImports": 0,
+                                            "humanAuthoredAnnotations": 0,
+                                            "importedDerivedAnnotations": 0,
+                                            "importedDirectAnnotations": 0,
+                                            "reviewerCorrections": 0
+                                          },
+                                          "required": [
+                                            "humanAcceptedImports",
+                                            "humanAuthoredAnnotations",
+                                            "importedDerivedAnnotations",
+                                            "importedDirectAnnotations",
+                                            "reviewerCorrections"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "awaitingReview",
+                                        "completed",
+                                        "inProgress",
+                                        "needsCorrection",
+                                        "pending"
+                                      ]
+                                    }
+                                  },
+                                  "provenance": {
+                                    "type": "object",
+                                    "properties": {
+                                      "acceptedPrelabelAnnotations": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "default": 0,
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "humanAcceptedImports": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "humanAuthoredAnnotations": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "importedDerivedAnnotations": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "importedDirectAnnotations": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "reviewerCorrections": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      }
+                                    },
+                                    "default": {
+                                      "acceptedPrelabelAnnotations": 0,
+                                      "humanAcceptedImports": 0,
+                                      "humanAuthoredAnnotations": 0,
+                                      "importedDerivedAnnotations": 0,
+                                      "importedDirectAnnotations": 0,
+                                      "reviewerCorrections": 0
+                                    },
+                                    "required": [
+                                      "humanAcceptedImports",
+                                      "humanAuthoredAnnotations",
+                                      "importedDerivedAnnotations",
+                                      "importedDirectAnnotations",
+                                      "reviewerCorrections"
+                                    ]
+                                  },
+                                  "scoringFocus": {
+                                    "type": [
+                                      "object",
+                                      "null"
+                                    ],
+                                    "properties": {
+                                      "endsAt": {
+                                        "type": "string",
+                                        "format": "date-time"
+                                      },
+                                      "startsAt": {
+                                        "type": "string",
+                                        "format": "date-time"
+                                      },
+                                      "taskId": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "endsAt",
+                                      "startsAt"
+                                    ]
+                                  },
+                                  "scoringVersion": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "format": "uint32",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "throughput": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "annotations": {
+                                          "type": "integer",
+                                          "format": "uint",
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0.0
+                                        },
+                                        "day": {
+                                          "type": "string"
+                                        },
+                                        "reviews": {
+                                          "type": "integer",
+                                          "format": "uint",
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0.0
+                                        }
+                                      },
+                                      "required": [
+                                        "annotations",
+                                        "day",
+                                        "reviews"
+                                      ]
+                                    }
+                                  },
+                                  "totalImages": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  }
+                                },
+                                "required": [
+                                  "awaitingReviewTasks",
+                                  "completedTasks",
+                                  "inProgressTasks",
+                                  "needsCorrectionTasks",
+                                  "pendingTasks",
+                                  "perClass",
+                                  "perTask",
+                                  "throughput",
+                                  "totalImages"
+                                ]
+                              },
+                              "workflowNames": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "workflows": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "object",
+                                  "properties": {
+                                    "completed": {
+                                      "type": "integer",
+                                      "format": "uint",
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0.0
+                                    },
+                                    "eligible": {
+                                      "type": "integer",
+                                      "format": "uint",
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0.0
+                                    },
+                                    "percent": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ],
+                                      "format": "double"
+                                    }
+                                  },
+                                  "required": [
+                                    "completed",
+                                    "eligible"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "classNames",
+                              "datasetId",
+                              "name",
+                              "progress",
+                              "stats",
+                              "workflowNames",
+                              "workflows"
+                            ]
+                          }
+                        },
+                        "progress": {
+                          "type": "object",
+                          "properties": {
+                            "completed": {
+                              "type": "integer",
+                              "format": "uint",
+                              "maximum": 9007199254740991,
+                              "minimum": 0.0
+                            },
+                            "eligible": {
+                              "type": "integer",
+                              "format": "uint",
+                              "maximum": 9007199254740991,
+                              "minimum": 0.0
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "format": "double"
+                            }
+                          },
+                          "required": [
+                            "completed",
+                            "eligible"
+                          ]
+                        },
+                        "total": {
+                          "type": "object",
+                          "properties": {
+                            "assignmentBalance": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "annotationBlockedTasks": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "uniqueItems": true
+                                },
+                                "annotationCounts": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  }
+                                },
+                                "reviewBlockedTasks": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "uniqueItems": true
+                                },
+                                "reviewCounts": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  }
+                                }
+                              },
+                              "required": [
+                                "annotationBlockedTasks",
+                                "annotationCounts",
+                                "reviewBlockedTasks",
+                                "reviewCounts"
+                              ]
+                            },
+                            "awaitingReviewTasks": {
+                              "type": "integer",
+                              "format": "uint",
+                              "maximum": 9007199254740991,
+                              "minimum": 0.0
+                            },
+                            "completedTasks": {
+                              "type": "integer",
+                              "format": "uint",
+                              "maximum": 9007199254740991,
+                              "minimum": 0.0
+                            },
+                            "contributors": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "displayName": {
+                                    "type": "string"
+                                  },
+                                  "githubUserId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "history": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "accepted": {
+                                          "type": "integer",
+                                          "format": "uint",
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0.0
+                                        },
+                                        "day": {
+                                          "type": "string"
+                                        },
+                                        "labeled": {
+                                          "type": "integer",
+                                          "format": "uint",
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0.0
+                                        },
+                                        "rejected": {
+                                          "type": "integer",
+                                          "format": "uint",
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0.0
+                                        },
+                                        "reviewed": {
+                                          "type": "integer",
+                                          "format": "uint",
+                                          "maximum": 9007199254740991,
+                                          "minimum": 0.0
+                                        },
+                                        "score": {
+                                          "type": "object",
+                                          "properties": {
+                                            "corrections": {
+                                              "type": "integer",
+                                              "format": "int64",
+                                              "maximum": 9007199254740991,
+                                              "minimum": -9007199254740991
+                                            },
+                                            "deductions": {
+                                              "type": "integer",
+                                              "format": "int64",
+                                              "maximum": 9007199254740991,
+                                              "minimum": -9007199254740991
+                                            },
+                                            "labeling": {
+                                              "type": "integer",
+                                              "format": "int64",
+                                              "maximum": 9007199254740991,
+                                              "minimum": -9007199254740991
+                                            },
+                                            "labels": {
+                                              "type": "integer",
+                                              "format": "uint64",
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0.0
+                                            },
+                                            "reviewing": {
+                                              "type": "integer",
+                                              "format": "int64",
+                                              "maximum": 9007199254740991,
+                                              "minimum": -9007199254740991
+                                            }
+                                          },
+                                          "default": {
+                                            "corrections": 0,
+                                            "deductions": 0,
+                                            "labeling": 0,
+                                            "labels": 0,
+                                            "reviewing": 0
+                                          },
+                                          "required": [
+                                            "corrections",
+                                            "deductions",
+                                            "labeling",
+                                            "labels",
+                                            "reviewing"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "accepted",
+                                        "day",
+                                        "labeled",
+                                        "rejected",
+                                        "reviewed"
+                                      ]
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "displayName",
+                                  "history"
+                                ]
+                              }
+                            },
+                            "importCoverage": {
+                              "type": "object",
+                              "properties": {
+                                "complete": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "excluded": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "incomplete": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "verifiedEmpty": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                }
+                              },
+                              "default": {
+                                "complete": 0,
+                                "excluded": 0,
+                                "incomplete": 0,
+                                "verifiedEmpty": 0
+                              },
+                              "required": [
+                                "complete",
+                                "excluded",
+                                "incomplete",
+                                "verifiedEmpty"
+                              ]
+                            },
+                            "inProgressTasks": {
+                              "type": "integer",
+                              "format": "uint",
+                              "maximum": 9007199254740991,
+                              "minimum": 0.0
+                            },
+                            "migration": {
+                              "type": "object",
+                              "properties": {
+                                "annotated": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "excluded": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "expected": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "pending": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                }
+                              },
+                              "default": {
+                                "annotated": 0,
+                                "excluded": 0,
+                                "expected": 0,
+                                "pending": 0
+                              },
+                              "required": [
+                                "annotated",
+                                "excluded",
+                                "expected",
+                                "pending"
+                              ]
+                            },
+                            "needsCorrectionTasks": {
+                              "type": "integer",
+                              "format": "uint",
+                              "maximum": 9007199254740991,
+                              "minimum": 0.0
+                            },
+                            "pendingTasks": {
+                              "type": "integer",
+                              "format": "uint",
+                              "maximum": 9007199254740991,
+                              "minimum": 0.0
+                            },
+                            "perClass": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "annotations": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "completedTasks": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "provenance": {
+                                    "type": "object",
+                                    "properties": {
+                                      "acceptedPrelabelAnnotations": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "default": 0,
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "humanAcceptedImports": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "humanAuthoredAnnotations": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "importedDerivedAnnotations": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "importedDirectAnnotations": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "reviewerCorrections": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      }
+                                    },
+                                    "default": {
+                                      "acceptedPrelabelAnnotations": 0,
+                                      "humanAcceptedImports": 0,
+                                      "humanAuthoredAnnotations": 0,
+                                      "importedDerivedAnnotations": 0,
+                                      "importedDirectAnnotations": 0,
+                                      "reviewerCorrections": 0
+                                    },
+                                    "required": [
+                                      "humanAcceptedImports",
+                                      "humanAuthoredAnnotations",
+                                      "importedDerivedAnnotations",
+                                      "importedDirectAnnotations",
+                                      "reviewerCorrections"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "annotations",
+                                  "completedTasks"
+                                ]
+                              }
+                            },
+                            "perTask": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "awaitingReview": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "completed": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "inProgress": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "migration": {
+                                    "type": "object",
+                                    "properties": {
+                                      "annotated": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "excluded": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "expected": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "pending": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      }
+                                    },
+                                    "default": {
+                                      "annotated": 0,
+                                      "excluded": 0,
+                                      "expected": 0,
+                                      "pending": 0
+                                    },
+                                    "required": [
+                                      "annotated",
+                                      "excluded",
+                                      "expected",
+                                      "pending"
+                                    ]
+                                  },
+                                  "needsCorrection": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "pending": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "provenance": {
+                                    "type": "object",
+                                    "properties": {
+                                      "acceptedPrelabelAnnotations": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "default": 0,
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "humanAcceptedImports": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "humanAuthoredAnnotations": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "importedDerivedAnnotations": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "importedDirectAnnotations": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "reviewerCorrections": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      }
+                                    },
+                                    "default": {
+                                      "acceptedPrelabelAnnotations": 0,
+                                      "humanAcceptedImports": 0,
+                                      "humanAuthoredAnnotations": 0,
+                                      "importedDerivedAnnotations": 0,
+                                      "importedDirectAnnotations": 0,
+                                      "reviewerCorrections": 0
+                                    },
+                                    "required": [
+                                      "humanAcceptedImports",
+                                      "humanAuthoredAnnotations",
+                                      "importedDerivedAnnotations",
+                                      "importedDirectAnnotations",
+                                      "reviewerCorrections"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "awaitingReview",
+                                  "completed",
+                                  "inProgress",
+                                  "needsCorrection",
+                                  "pending"
+                                ]
+                              }
+                            },
+                            "provenance": {
+                              "type": "object",
+                              "properties": {
+                                "acceptedPrelabelAnnotations": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "default": 0,
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "humanAcceptedImports": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "humanAuthoredAnnotations": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "importedDerivedAnnotations": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "importedDirectAnnotations": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "reviewerCorrections": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                }
+                              },
+                              "default": {
+                                "acceptedPrelabelAnnotations": 0,
+                                "humanAcceptedImports": 0,
+                                "humanAuthoredAnnotations": 0,
+                                "importedDerivedAnnotations": 0,
+                                "importedDirectAnnotations": 0,
+                                "reviewerCorrections": 0
+                              },
+                              "required": [
+                                "humanAcceptedImports",
+                                "humanAuthoredAnnotations",
+                                "importedDerivedAnnotations",
+                                "importedDirectAnnotations",
+                                "reviewerCorrections"
+                              ]
+                            },
+                            "scoringFocus": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "endsAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "startsAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "taskId": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "endsAt",
+                                "startsAt"
+                              ]
+                            },
+                            "scoringVersion": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "format": "uint32",
+                              "maximum": 9007199254740991,
+                              "minimum": 0.0
+                            },
+                            "throughput": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "annotations": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "day": {
+                                    "type": "string"
+                                  },
+                                  "reviews": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  }
+                                },
+                                "required": [
+                                  "annotations",
+                                  "day",
+                                  "reviews"
+                                ]
+                              }
+                            },
+                            "totalImages": {
+                              "type": "integer",
+                              "format": "uint",
+                              "maximum": 9007199254740991,
+                              "minimum": 0.0
+                            }
+                          },
+                          "required": [
+                            "awaitingReviewTasks",
+                            "completedTasks",
+                            "inProgressTasks",
+                            "needsCorrectionTasks",
+                            "pendingTasks",
+                            "perClass",
+                            "perTask",
+                            "throughput",
+                            "totalImages"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "datasets",
+                        "progress",
+                        "total"
+                      ]
+                    },
+                    "policyVersion": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "maximum": 9007199254740991,
+                      "minimum": 0.0
+                    },
+                    "sampledAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "scope": {
+                      "type": "string"
+                    },
+                    "scoringStatus": {
+                      "type": "string",
+                      "enum": [
+                        "unavailable",
+                        "supported",
+                        "unsupportedScoringVersion"
+                      ]
+                    },
+                    "serverDay": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "unit": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "policyVersion",
+                    "sampledAt",
+                    "scope",
+                    "scoringStatus",
+                    "serverDay",
+                    "unit"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "statisticsSummaryHead",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "datasetId",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Server-sampled statistics"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/statistics/rankings": {
+      "get": {
+        "operationId": "statisticsRankings",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "ascending",
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "datasetId",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "metric",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null,
+              "enum": [
+                "score",
+                "labeled",
+                "reviewed",
+                "acceptance",
+                "streak"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "period",
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Period"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "sortByName",
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Server-sampled statistics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "additionalTied": {
+                          "type": "integer",
+                          "format": "uint",
+                          "maximum": 9007199254740991,
+                          "minimum": 0.0
+                        },
+                        "podium": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "denominator": {
+                                "type": "integer",
+                                "format": "int64",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991
+                              },
+                              "displayName": {
+                                "type": "string"
+                              },
+                              "displayedScore": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "format": "int64",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991
+                              },
+                              "githubUserId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "numerator": {
+                                "type": "integer",
+                                "format": "int64",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991
+                              },
+                              "rank": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "format": "uint",
+                                "maximum": 9007199254740991,
+                                "minimum": 0.0
+                              },
+                              "streakDays": {
+                                "type": "integer",
+                                "format": "uint",
+                                "maximum": 9007199254740991,
+                                "minimum": 0.0
+                              },
+                              "totals": {
+                                "type": "object",
+                                "properties": {
+                                  "accepted": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "day": {
+                                    "type": "string"
+                                  },
+                                  "labeled": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "rejected": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "reviewed": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "score": {
+                                    "type": [
+                                      "object",
+                                      "null"
+                                    ],
+                                    "properties": {
+                                      "corrections": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "maximum": 9007199254740991,
+                                        "minimum": -9007199254740991
+                                      },
+                                      "deductions": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "maximum": 9007199254740991,
+                                        "minimum": -9007199254740991
+                                      },
+                                      "labeling": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "maximum": 9007199254740991,
+                                        "minimum": -9007199254740991
+                                      },
+                                      "labels": {
+                                        "type": "integer",
+                                        "format": "uint64",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "reviewing": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "maximum": 9007199254740991,
+                                        "minimum": -9007199254740991
+                                      }
+                                    },
+                                    "required": [
+                                      "corrections",
+                                      "deductions",
+                                      "labeling",
+                                      "labels",
+                                      "reviewing"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "accepted",
+                                  "day",
+                                  "labeled",
+                                  "rejected",
+                                  "reviewed"
+                                ]
+                              },
+                              "userId": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "denominator",
+                              "displayName",
+                              "numerator",
+                              "streakDays",
+                              "totals",
+                              "userId"
+                            ]
+                          }
+                        },
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "denominator": {
+                                "type": "integer",
+                                "format": "int64",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991
+                              },
+                              "displayName": {
+                                "type": "string"
+                              },
+                              "displayedScore": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "format": "int64",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991
+                              },
+                              "githubUserId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "numerator": {
+                                "type": "integer",
+                                "format": "int64",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991
+                              },
+                              "rank": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "format": "uint",
+                                "maximum": 9007199254740991,
+                                "minimum": 0.0
+                              },
+                              "streakDays": {
+                                "type": "integer",
+                                "format": "uint",
+                                "maximum": 9007199254740991,
+                                "minimum": 0.0
+                              },
+                              "totals": {
+                                "type": "object",
+                                "properties": {
+                                  "accepted": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "day": {
+                                    "type": "string"
+                                  },
+                                  "labeled": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "rejected": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "reviewed": {
+                                    "type": "integer",
+                                    "format": "uint",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "score": {
+                                    "type": [
+                                      "object",
+                                      "null"
+                                    ],
+                                    "properties": {
+                                      "corrections": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "maximum": 9007199254740991,
+                                        "minimum": -9007199254740991
+                                      },
+                                      "deductions": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "maximum": 9007199254740991,
+                                        "minimum": -9007199254740991
+                                      },
+                                      "labeling": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "maximum": 9007199254740991,
+                                        "minimum": -9007199254740991
+                                      },
+                                      "labels": {
+                                        "type": "integer",
+                                        "format": "uint64",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "reviewing": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "maximum": 9007199254740991,
+                                        "minimum": -9007199254740991
+                                      }
+                                    },
+                                    "required": [
+                                      "corrections",
+                                      "deductions",
+                                      "labeling",
+                                      "labels",
+                                      "reviewing"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "accepted",
+                                  "day",
+                                  "labeled",
+                                  "rejected",
+                                  "reviewed"
+                                ]
+                              },
+                              "userId": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "denominator",
+                              "displayName",
+                              "numerator",
+                              "streakDays",
+                              "totals",
+                              "userId"
+                            ]
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "format": "uint",
+                          "maximum": 9007199254740991,
+                          "minimum": 0.0
+                        }
+                      },
+                      "required": [
+                        "additionalTied",
+                        "podium",
+                        "rows",
+                        "total"
+                      ]
+                    },
+                    "policyVersion": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "maximum": 9007199254740991,
+                      "minimum": 0.0
+                    },
+                    "sampledAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "scope": {
+                      "type": "string"
+                    },
+                    "scoringStatus": {
+                      "type": "string",
+                      "enum": [
+                        "unavailable",
+                        "supported",
+                        "unsupportedScoringVersion"
+                      ]
+                    },
+                    "serverDay": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "unit": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "policyVersion",
+                    "sampledAt",
+                    "scope",
+                    "scoringStatus",
+                    "serverDay",
+                    "unit"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "statisticsRankingsHead",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "ascending",
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "datasetId",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "metric",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null,
+              "enum": [
+                "score",
+                "labeled",
+                "reviewed",
+                "acceptance",
+                "streak"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "period",
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Period"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "sortByName",
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Server-sampled statistics"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/statistics/chart": {
+      "get": {
+        "operationId": "statisticsChart",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "datasetId",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "userId",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Server-sampled statistics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "scoringVersion": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "maximum": 9007199254740991,
+                          "minimum": 0.0
+                        },
+                        "series": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "days": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "activityLevel": {
+                                    "type": "integer",
+                                    "format": "uint8",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0.0
+                                  },
+                                  "cumulative": {
+                                    "type": "object",
+                                    "properties": {
+                                      "accepted": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "day": {
+                                        "type": "string"
+                                      },
+                                      "labeled": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "rejected": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "reviewed": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "score": {
+                                        "type": [
+                                          "object",
+                                          "null"
+                                        ],
+                                        "properties": {
+                                          "corrections": {
+                                            "type": "integer",
+                                            "format": "int64",
+                                            "maximum": 9007199254740991,
+                                            "minimum": -9007199254740991
+                                          },
+                                          "deductions": {
+                                            "type": "integer",
+                                            "format": "int64",
+                                            "maximum": 9007199254740991,
+                                            "minimum": -9007199254740991
+                                          },
+                                          "labeling": {
+                                            "type": "integer",
+                                            "format": "int64",
+                                            "maximum": 9007199254740991,
+                                            "minimum": -9007199254740991
+                                          },
+                                          "labels": {
+                                            "type": "integer",
+                                            "format": "uint64",
+                                            "maximum": 9007199254740991,
+                                            "minimum": 0.0
+                                          },
+                                          "reviewing": {
+                                            "type": "integer",
+                                            "format": "int64",
+                                            "maximum": 9007199254740991,
+                                            "minimum": -9007199254740991
+                                          }
+                                        },
+                                        "required": [
+                                          "corrections",
+                                          "deductions",
+                                          "labeling",
+                                          "labels",
+                                          "reviewing"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "accepted",
+                                      "day",
+                                      "labeled",
+                                      "rejected",
+                                      "reviewed"
+                                    ]
+                                  },
+                                  "daily": {
+                                    "type": "object",
+                                    "properties": {
+                                      "accepted": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "day": {
+                                        "type": "string"
+                                      },
+                                      "labeled": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "rejected": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "reviewed": {
+                                        "type": "integer",
+                                        "format": "uint",
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
+                                      "score": {
+                                        "type": [
+                                          "object",
+                                          "null"
+                                        ],
+                                        "properties": {
+                                          "corrections": {
+                                            "type": "integer",
+                                            "format": "int64",
+                                            "maximum": 9007199254740991,
+                                            "minimum": -9007199254740991
+                                          },
+                                          "deductions": {
+                                            "type": "integer",
+                                            "format": "int64",
+                                            "maximum": 9007199254740991,
+                                            "minimum": -9007199254740991
+                                          },
+                                          "labeling": {
+                                            "type": "integer",
+                                            "format": "int64",
+                                            "maximum": 9007199254740991,
+                                            "minimum": -9007199254740991
+                                          },
+                                          "labels": {
+                                            "type": "integer",
+                                            "format": "uint64",
+                                            "maximum": 9007199254740991,
+                                            "minimum": 0.0
+                                          },
+                                          "reviewing": {
+                                            "type": "integer",
+                                            "format": "int64",
+                                            "maximum": 9007199254740991,
+                                            "minimum": -9007199254740991
+                                          }
+                                        },
+                                        "required": [
+                                          "corrections",
+                                          "deductions",
+                                          "labeling",
+                                          "labels",
+                                          "reviewing"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "accepted",
+                                      "day",
+                                      "labeled",
+                                      "rejected",
+                                      "reviewed"
+                                    ]
+                                  },
+                                  "displayedScore": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "format": "int64",
+                                    "maximum": 9007199254740991,
+                                    "minimum": -9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "activityLevel",
+                                  "cumulative",
+                                  "daily"
+                                ]
+                              }
+                            },
+                            "opening": {
+                              "type": "object",
+                              "properties": {
+                                "accepted": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "day": {
+                                  "type": "string"
+                                },
+                                "labeled": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "rejected": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "reviewed": {
+                                  "type": "integer",
+                                  "format": "uint",
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "score": {
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "corrections": {
+                                      "type": "integer",
+                                      "format": "int64",
+                                      "maximum": 9007199254740991,
+                                      "minimum": -9007199254740991
+                                    },
+                                    "deductions": {
+                                      "type": "integer",
+                                      "format": "int64",
+                                      "maximum": 9007199254740991,
+                                      "minimum": -9007199254740991
+                                    },
+                                    "labeling": {
+                                      "type": "integer",
+                                      "format": "int64",
+                                      "maximum": 9007199254740991,
+                                      "minimum": -9007199254740991
+                                    },
+                                    "labels": {
+                                      "type": "integer",
+                                      "format": "uint64",
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0.0
+                                    },
+                                    "reviewing": {
+                                      "type": "integer",
+                                      "format": "int64",
+                                      "maximum": 9007199254740991,
+                                      "minimum": -9007199254740991
+                                    }
+                                  },
+                                  "required": [
+                                    "corrections",
+                                    "deductions",
+                                    "labeling",
+                                    "labels",
+                                    "reviewing"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "accepted",
+                                "day",
+                                "labeled",
+                                "rejected",
+                                "reviewed"
+                              ]
+                            },
+                            "openingDisplayedScore": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "format": "int64",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991
+                            },
+                            "totalActivity": {
+                              "type": "integer",
+                              "format": "uint",
+                              "maximum": 9007199254740991,
+                              "minimum": 0.0
+                            }
+                          },
+                          "required": [
+                            "days",
+                            "opening",
+                            "totalActivity"
+                          ]
+                        },
+                        "throughput": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "annotations": {
+                                "type": "integer",
+                                "format": "uint",
+                                "maximum": 9007199254740991,
+                                "minimum": 0.0
+                              },
+                              "day": {
+                                "type": "string"
+                              },
+                              "reviews": {
+                                "type": "integer",
+                                "format": "uint",
+                                "maximum": 9007199254740991,
+                                "minimum": 0.0
+                              }
+                            },
+                            "required": [
+                              "annotations",
+                              "day",
+                              "reviews"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "throughput"
+                      ]
+                    },
+                    "policyVersion": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "maximum": 9007199254740991,
+                      "minimum": 0.0
+                    },
+                    "sampledAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "scope": {
+                      "type": "string"
+                    },
+                    "scoringStatus": {
+                      "type": "string",
+                      "enum": [
+                        "unavailable",
+                        "supported",
+                        "unsupportedScoringVersion"
+                      ]
+                    },
+                    "serverDay": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "unit": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "policyVersion",
+                    "sampledAt",
+                    "scope",
+                    "scoringStatus",
+                    "serverDay",
+                    "unit"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "statisticsChartHead",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "datasetId",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "userId",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Server-sampled statistics"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/stats/me": {
+      "get": {
+        "operationId": "workspaceStatisticsHeader",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Server-sampled statistics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "annotationGoal": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint",
+                      "default": null,
+                      "maximum": 9007199254740991,
+                      "minimum": 0.0
+                    },
+                    "confirmedAnnotationItems": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint",
+                      "default": null,
+                      "maximum": 9007199254740991,
+                      "minimum": 0.0
+                    },
+                    "confirmedReviewItems": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint",
+                      "default": null,
+                      "maximum": 9007199254740991,
+                      "minimum": 0.0
+                    },
+                    "counts": {
+                      "type": "object",
+                      "properties": {
+                        "annotationTasksSubmitted": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "maximum": 9007199254740991,
+                          "minimum": 0.0
+                        },
+                        "finalTaskReviews": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "maximum": 9007199254740991,
+                          "minimum": 0.0
+                        }
+                      },
+                      "required": [
+                        "annotationTasksSubmitted",
+                        "finalTaskReviews"
+                      ]
+                    },
+                    "creditedObjects": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint64",
+                      "default": null,
+                      "maximum": 9007199254740991,
+                      "minimum": 0.0
+                    },
+                    "datasetId": {
+                      "type": "string"
+                    },
+                    "focus": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "endsAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "startsAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "taskId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "default": null,
+                      "required": [
+                        "endsAt",
+                        "startsAt"
+                      ]
+                    },
+                    "multiplierPercent": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64",
+                      "default": null,
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991
+                    },
+                    "nextTierAt": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint64",
+                      "default": null,
+                      "maximum": 9007199254740991,
+                      "minimum": 0.0
+                    },
+                    "policyVersion": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint32",
+                      "default": null,
+                      "maximum": 9007199254740991,
+                      "minimum": 0.0
+                    },
+                    "reviewGoal": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint",
+                      "default": null,
+                      "maximum": 9007199254740991,
+                      "minimum": 0.0
+                    },
+                    "sampledAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "scoringStatus": {
+                      "type": "string",
+                      "default": "unavailable",
+                      "enum": [
+                        "unavailable",
+                        "supported",
+                        "unsupportedScoringVersion"
+                      ]
+                    },
+                    "serverDay": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date",
+                      "default": null
+                    },
+                    "streakDays": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint",
+                      "default": null,
+                      "maximum": 9007199254740991,
+                      "minimum": 0.0
+                    },
+                    "unit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "default": null
+                    },
+                    "userId": {
+                      "type": "string"
+                    },
+                    "window": {
+                      "type": "object",
+                      "properties": {
+                        "end": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "start": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "end",
+                        "start"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "counts",
+                    "datasetId",
+                    "sampledAt",
+                    "userId",
+                    "window"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "workspaceStatisticsHeaderHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Server-sampled statistics"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/events": {
       "get": {
         "operationId": "sessionEvents",
@@ -2918,6 +5947,34 @@
           "conversions"
         ]
       },
+      "ChartQuery": {
+        "type": "object",
+        "properties": {
+          "datasetId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "end": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "start",
+          "end"
+        ]
+      },
       "ClaimBlockReason": {
         "type": "string",
         "enum": [
@@ -3979,6 +7036,17 @@
           }
         ]
       },
+      "Period": {
+        "type": "string",
+        "enum": [
+          "today",
+          "week",
+          "month",
+          "quarter",
+          "year",
+          "overall"
+        ]
+      },
       "PresenceDataset": {
         "type": "object",
         "properties": {
@@ -4232,6 +7300,76 @@
           "tasks"
         ]
       },
+      "RankQuery": {
+        "type": "object",
+        "properties": {
+          "ascending": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "datasetId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "metric": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null,
+            "enum": [
+              "score",
+              "labeled",
+              "reviewed",
+              "acceptance",
+              "streak"
+            ]
+          },
+          "offset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "period": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Period"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sortByName": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "start": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "RecoveryAction": {
         "type": "string",
         "enum": [
@@ -4273,6 +7411,18 @@
             ]
           }
         ]
+      },
+      "Scope": {
+        "type": "object",
+        "properties": {
+          "datasetId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "ServerPresence": {
         "description": "Presence in the viewer’s datasets. Contains no assignment, image, or session identifiers.",

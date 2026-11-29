@@ -890,7 +890,10 @@ currently accessible datasets. Stable user IDs and UTC dates are combined
 before computing a streak across accessible datasets. Each read checks current
 membership, returns `Cache-Control: no-store`, and includes the scope, server
 day, sample time, unit and read policy version. Revalidate on statistics SSE
-invalidation, reconnect and UTC rollover.
+invalidation, reconnect and UTC rollover. The personal header and scoped reads
+report `scoringStatus`. An unknown projection version yields
+`unsupportedScoringVersion`: score rankings, score components, displayed
+scores, daily tiers and focus are unavailable. Activity counts remain readable.
 
 - `GET /statistics/summary` returns dataset and workflow completion over all
   eligible pairs. Zero eligible pairs yields a null percent. Task and class
@@ -904,6 +907,6 @@ invalidation, reconnect and UTC rollover.
   unrated contributors. Score ranking uses signed hundredths.
 - `GET /statistics/chart` requires inclusive UTC `start` and `end` spanning up
   to 366 days. An optional `userId` selects one contributor. The response
-  includes totals before the range, daily and cumulative components, compressed
+  includes totals and the displayed opening score before the range, daily and cumulative components, compressed
   score, activity intensity and dataset throughput. Missing dates have zero
   daily activity and retain the preceding cumulative values.

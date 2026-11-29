@@ -10,9 +10,29 @@ pub struct StatisticsRead<T> {
     pub server_day: NaiveDate,
     pub sampled_at: Timestamp,
     pub policy_version: u32,
+    pub scoring_status: ScoringStatus,
     pub unit: String,
     pub scope: String,
     pub data: T,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ScoringStatus {
+    #[default]
+    Unavailable,
+    Supported,
+    UnsupportedScoringVersion,
+}
+
+impl DatasetStats {
+    pub fn scoring_status(&self) -> ScoringStatus {
+        match self.scoring_version {
+            Some(scoring::SCORING_VERSION) => ScoringStatus::Supported,
+            Some(_) => ScoringStatus::UnsupportedScoringVersion,
+            None => ScoringStatus::Unavailable,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, Default, PartialEq, Eq)]
@@ -38,6 +58,30 @@ impl RankingMetric {
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct ContributorDayRead {
+    pub score: Option<ScoreDay>,
+    pub day: String,
+    pub labeled: usize,
+    pub reviewed: usize,
+    pub accepted: usize,
+    pub rejected: usize,
+}
+
+impl ContributorDayRead {
+    fn new(day: ContributorDay, status: ScoringStatus) -> Self {
+        Self {
+            score: (status == ScoringStatus::Supported).then_some(day.score),
+            day: day.day,
+            labeled: day.labeled,
+            reviewed: day.reviewed,
+            accepted: day.accepted,
+            rejected: day.rejected,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct RankedContributor {
     pub user_id: UserId,
     pub display_name: String,
@@ -45,7 +89,7 @@ pub struct RankedContributor {
     pub rank: Option<usize>,
     pub numerator: i64,
     pub denominator: i64,
-    pub totals: ContributorDay,
+    pub totals: ContributorDayRead,
     pub displayed_score: Option<i64>,
     pub streak_days: usize,
 }
@@ -100,19 +144,17 @@ pub fn ranked_page(
     selection: PageSelection,
 ) -> Option<RankedPage> {
     let people = stats.contributors.as_ref()?;
-    if metric == RankingMetric::Score && stats.scoring_version.is_none() {
+    if metric == RankingMetric::Score && stats.scoring_status() != ScoringStatus::Supported {
         return None;
     }
-    let start = start.to_string();
-    let end = today.to_string();
     let mut rows = Vec::new();
     for (id, person) in people {
         let mut totals = ContributorDay::default();
-        for day in person
-            .history
-            .iter()
-            .filter(|d| d.day >= start && d.day <= end)
-        {
+        for day in person.history.iter().filter(|d| {
+            d.day
+                .parse::<NaiveDate>()
+                .is_ok_and(|day| (start..=today).contains(&day))
+        }) {
             totals.accumulate(day);
         }
         if totals == ContributorDay::default() {
@@ -136,10 +178,9 @@ pub fn ranked_page(
             rank: None,
             numerator,
             denominator,
-            displayed_score: stats
-                .scoring_version
-                .map(|_| displayed_score(totals.score.total())),
-            totals,
+            displayed_score: (stats.scoring_status() == ScoringStatus::Supported)
+                .then(|| displayed_score(totals.score.total())),
+            totals: ContributorDayRead::new(totals, stats.scoring_status()),
             streak_days,
         });
     }
@@ -191,15 +232,16 @@ pub fn ranked_page(
 #[serde(rename_all = "camelCase")]
 pub struct ChartSeries {
     pub total_activity: usize,
-    pub opening: ContributorDay,
+    pub opening: ContributorDayRead,
+    pub opening_displayed_score: Option<i64>,
     pub days: Vec<ChartDay>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChartDay {
     pub activity_level: u8,
-    pub daily: ContributorDay,
-    pub cumulative: ContributorDay,
+    pub daily: ContributorDayRead,
+    pub cumulative: ContributorDayRead,
     pub displayed_score: Option<i64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -220,8 +262,6 @@ pub fn chart_series(
     start: NaiveDate,
     end: NaiveDate,
 ) -> Option<ChartSeries> {
-    let start = start.to_string();
-    let end = end.to_string();
     let mut opening = ContributorDay::default();
     let mut days = BTreeMap::new();
     for (_, person) in stats
@@ -231,10 +271,13 @@ pub fn chart_series(
         .filter(|(id, _)| user.is_none_or(|u| u == *id))
     {
         for day in &person.history {
-            if day.day < start {
+            let Ok(date) = day.day.parse::<NaiveDate>() else {
+                continue;
+            };
+            if date < start {
                 opening.accumulate(day)
-            } else if day.day <= end {
-                days.entry(&day.day)
+            } else if date <= end {
+                days.entry(date)
                     .or_insert_with(|| ContributorDay {
                         day: day.day.clone(),
                         ..Default::default()
@@ -259,16 +302,17 @@ pub fn chart_series(
             ChartDay {
                 activity_level: (4 * (daily.labeled as u128 + daily.reviewed as u128))
                     .div_ceil(maximum as u128) as u8,
-                daily,
-                displayed_score: stats
-                    .scoring_version
-                    .map(|_| displayed_score(cumulative.score.total())),
-                cumulative: cumulative.clone(),
+                daily: ContributorDayRead::new(daily, stats.scoring_status()),
+                displayed_score: (stats.scoring_status() == ScoringStatus::Supported)
+                    .then(|| displayed_score(cumulative.score.total())),
+                cumulative: ContributorDayRead::new(cumulative.clone(), stats.scoring_status()),
             }
         })
         .collect();
     Some(ChartSeries {
-        opening,
+        opening_displayed_score: (stats.scoring_status() == ScoringStatus::Supported)
+            .then(|| displayed_score(opening.score.total())),
+        opening: ContributorDayRead::new(opening, stats.scoring_status()),
         days,
         total_activity,
     })
@@ -339,6 +383,8 @@ pub struct CurrentUserActivity {
     #[serde(default)]
     pub focus: Option<FocusWindow>,
     #[serde(default)]
+    pub scoring_status: ScoringStatus,
+    #[serde(default)]
     pub policy_version: Option<u32>,
     #[serde(default)]
     pub unit: Option<String>,
@@ -362,11 +408,13 @@ impl CurrentUserActivity {
             .contributors
             .as_ref()
             .map(|_| person.map(|p| p.label_streak(today)).unwrap_or_default());
-        let credited_objects = stats.scoring_version.and(streak).map(|_| {
-            person
-                .and_then(|p| p.history.iter().find(|d| d.day == day))
-                .map_or(0, |d| d.score.labels)
-        });
+        let credited_objects = streak
+            .filter(|_| stats.scoring_status() == ScoringStatus::Supported)
+            .map(|_| {
+                person
+                    .and_then(|p| p.history.iter().find(|d| d.day == day))
+                    .map_or(0, |d| d.score.labels)
+            });
         Self {
             dataset_id,
             user_id,
@@ -383,10 +431,13 @@ impl CurrentUserActivity {
             next_tier_at: credited_objects
                 .filter(|n| *n < 500)
                 .map(|n| (n / 100 + 1) * 100),
+            scoring_status: stats.scoring_status(),
             focus: stats
                 .scoring_focus
                 .as_ref()
-                .filter(|f| f.contains(sampled_at))
+                .filter(|f| {
+                    stats.scoring_status() == ScoringStatus::Supported && f.contains(sampled_at)
+                })
                 .cloned(),
             policy_version: Some(1),
             unit: Some("confirmed items".into()),

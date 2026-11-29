@@ -36,6 +36,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/statistics/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["statisticsSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["statisticsSummaryHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/statistics/rankings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["statisticsRankings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["statisticsRankingsHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/statistics/chart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["statisticsChart"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["statisticsChartHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/stats/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["workspaceStatisticsHeader"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["workspaceStatisticsHeaderHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/events": {
         parameters: {
             query?: never;
@@ -523,6 +587,12 @@ export interface components {
             conversions: components["schemas"]["ConversionCapability"][];
             kinds: components["schemas"]["KindCapability"][];
         };
+        ChartQuery: {
+            datasetId?: string | null;
+            end: string;
+            start: string;
+            userId?: string | null;
+        };
         /** @enum {string} */
         ClaimBlockReason: "imbalanceLimit" | "reservationLimit" | "overviewLimit" | "preparationFailed" | "workflowDisabled";
         Configuration: {
@@ -781,6 +851,8 @@ export interface components {
             kind: "migration";
             objectGroupId: string;
         };
+        /** @enum {string} */
+        Period: "today" | "week" | "month" | "quarter" | "year" | "overall";
         PresenceDataset: {
             datasetId: string;
             name: string;
@@ -838,6 +910,22 @@ export interface components {
                 taskId: string;
             }[];
         };
+        RankQuery: {
+            ascending?: boolean | null;
+            datasetId?: string | null;
+            /** Format: uint32 */
+            limit?: number | null;
+            /**
+             * @default null
+             * @enum {string|null}
+             */
+            metric?: "score" | "labeled" | "reviewed" | "acceptance" | "streak" | null;
+            /** Format: uint32 */
+            offset?: number | null;
+            period?: components["schemas"]["Period"] | null;
+            sortByName?: boolean | null;
+            start?: string | null;
+        };
         /** @enum {string} */
         RecoveryAction: "startNewScan";
         ReviewSlot: {
@@ -848,6 +936,9 @@ export interface components {
             reason: components["schemas"]["UnsupportedReason"];
             /** @constant */
             status: "unsupported";
+        };
+        Scope: {
+            datasetId?: string | null;
         };
         /** @description Presence in the viewer’s datasets. Contains no assignment, image, or session identifiers. */
         ServerPresence: {
@@ -1131,6 +1222,1068 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    statisticsSummary: {
+        parameters: {
+            query?: {
+                datasetId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sampled statistics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            datasets: {
+                                classNames: {
+                                    [key: string]: string;
+                                };
+                                datasetId: string;
+                                imbalance?: {
+                                    enforce: boolean;
+                                    /** Format: uint64 */
+                                    maxDifference: number;
+                                } | null;
+                                name: string;
+                                progress: {
+                                    /** Format: uint */
+                                    completed: number;
+                                    /** Format: uint */
+                                    eligible: number;
+                                    /** Format: double */
+                                    percent?: number | null;
+                                };
+                                stats: {
+                                    assignmentBalance?: {
+                                        annotationBlockedTasks: string[];
+                                        annotationCounts: {
+                                            [key: string]: number;
+                                        };
+                                        reviewBlockedTasks: string[];
+                                        reviewCounts: {
+                                            [key: string]: number;
+                                        };
+                                    } | null;
+                                    /** Format: uint */
+                                    awaitingReviewTasks: number;
+                                    /** Format: uint */
+                                    completedTasks: number;
+                                    contributors?: {
+                                        [key: string]: {
+                                            displayName: string;
+                                            githubUserId?: string | null;
+                                            history: {
+                                                /** Format: uint */
+                                                accepted: number;
+                                                day: string;
+                                                /** Format: uint */
+                                                labeled: number;
+                                                /** Format: uint */
+                                                rejected: number;
+                                                /** Format: uint */
+                                                reviewed: number;
+                                                /**
+                                                 * @default {
+                                                 *       "corrections": 0,
+                                                 *       "deductions": 0,
+                                                 *       "labeling": 0,
+                                                 *       "labels": 0,
+                                                 *       "reviewing": 0
+                                                 *     }
+                                                 */
+                                                score?: {
+                                                    /** Format: int64 */
+                                                    corrections: number;
+                                                    /** Format: int64 */
+                                                    deductions: number;
+                                                    /** Format: int64 */
+                                                    labeling: number;
+                                                    /** Format: uint64 */
+                                                    labels: number;
+                                                    /** Format: int64 */
+                                                    reviewing: number;
+                                                };
+                                            }[];
+                                        };
+                                    } | null;
+                                    /**
+                                     * @default {
+                                     *       "complete": 0,
+                                     *       "excluded": 0,
+                                     *       "incomplete": 0,
+                                     *       "verifiedEmpty": 0
+                                     *     }
+                                     */
+                                    importCoverage?: {
+                                        /** Format: uint */
+                                        complete: number;
+                                        /** Format: uint */
+                                        excluded: number;
+                                        /** Format: uint */
+                                        incomplete: number;
+                                        /** Format: uint */
+                                        verifiedEmpty: number;
+                                    };
+                                    /** Format: uint */
+                                    inProgressTasks: number;
+                                    /**
+                                     * @default {
+                                     *       "annotated": 0,
+                                     *       "excluded": 0,
+                                     *       "expected": 0,
+                                     *       "pending": 0
+                                     *     }
+                                     */
+                                    migration?: {
+                                        /** Format: uint */
+                                        annotated: number;
+                                        /** Format: uint */
+                                        excluded: number;
+                                        /** Format: uint */
+                                        expected: number;
+                                        /** Format: uint */
+                                        pending: number;
+                                    };
+                                    /** Format: uint */
+                                    needsCorrectionTasks: number;
+                                    /** Format: uint */
+                                    pendingTasks: number;
+                                    perClass: {
+                                        [key: string]: {
+                                            /** Format: uint */
+                                            annotations: number;
+                                            /** Format: uint */
+                                            completedTasks: number;
+                                            /**
+                                             * @default {
+                                             *       "acceptedPrelabelAnnotations": 0,
+                                             *       "humanAcceptedImports": 0,
+                                             *       "humanAuthoredAnnotations": 0,
+                                             *       "importedDerivedAnnotations": 0,
+                                             *       "importedDirectAnnotations": 0,
+                                             *       "reviewerCorrections": 0
+                                             *     }
+                                             */
+                                            provenance?: {
+                                                /**
+                                                 * Format: uint
+                                                 * @default 0
+                                                 */
+                                                acceptedPrelabelAnnotations?: number;
+                                                /** Format: uint */
+                                                humanAcceptedImports: number;
+                                                /** Format: uint */
+                                                humanAuthoredAnnotations: number;
+                                                /** Format: uint */
+                                                importedDerivedAnnotations: number;
+                                                /** Format: uint */
+                                                importedDirectAnnotations: number;
+                                                /** Format: uint */
+                                                reviewerCorrections: number;
+                                            };
+                                        };
+                                    };
+                                    perTask: {
+                                        [key: string]: {
+                                            /** Format: uint */
+                                            awaitingReview: number;
+                                            /** Format: uint */
+                                            completed: number;
+                                            /** Format: uint */
+                                            inProgress: number;
+                                            /**
+                                             * @default {
+                                             *       "annotated": 0,
+                                             *       "excluded": 0,
+                                             *       "expected": 0,
+                                             *       "pending": 0
+                                             *     }
+                                             */
+                                            migration?: {
+                                                /** Format: uint */
+                                                annotated: number;
+                                                /** Format: uint */
+                                                excluded: number;
+                                                /** Format: uint */
+                                                expected: number;
+                                                /** Format: uint */
+                                                pending: number;
+                                            };
+                                            /** Format: uint */
+                                            needsCorrection: number;
+                                            /** Format: uint */
+                                            pending: number;
+                                            /**
+                                             * @default {
+                                             *       "acceptedPrelabelAnnotations": 0,
+                                             *       "humanAcceptedImports": 0,
+                                             *       "humanAuthoredAnnotations": 0,
+                                             *       "importedDerivedAnnotations": 0,
+                                             *       "importedDirectAnnotations": 0,
+                                             *       "reviewerCorrections": 0
+                                             *     }
+                                             */
+                                            provenance?: {
+                                                /**
+                                                 * Format: uint
+                                                 * @default 0
+                                                 */
+                                                acceptedPrelabelAnnotations?: number;
+                                                /** Format: uint */
+                                                humanAcceptedImports: number;
+                                                /** Format: uint */
+                                                humanAuthoredAnnotations: number;
+                                                /** Format: uint */
+                                                importedDerivedAnnotations: number;
+                                                /** Format: uint */
+                                                importedDirectAnnotations: number;
+                                                /** Format: uint */
+                                                reviewerCorrections: number;
+                                            };
+                                        };
+                                    };
+                                    /**
+                                     * @default {
+                                     *       "acceptedPrelabelAnnotations": 0,
+                                     *       "humanAcceptedImports": 0,
+                                     *       "humanAuthoredAnnotations": 0,
+                                     *       "importedDerivedAnnotations": 0,
+                                     *       "importedDirectAnnotations": 0,
+                                     *       "reviewerCorrections": 0
+                                     *     }
+                                     */
+                                    provenance?: {
+                                        /**
+                                         * Format: uint
+                                         * @default 0
+                                         */
+                                        acceptedPrelabelAnnotations?: number;
+                                        /** Format: uint */
+                                        humanAcceptedImports: number;
+                                        /** Format: uint */
+                                        humanAuthoredAnnotations: number;
+                                        /** Format: uint */
+                                        importedDerivedAnnotations: number;
+                                        /** Format: uint */
+                                        importedDirectAnnotations: number;
+                                        /** Format: uint */
+                                        reviewerCorrections: number;
+                                    };
+                                    scoringFocus?: {
+                                        /** Format: date-time */
+                                        endsAt: string;
+                                        /** Format: date-time */
+                                        startsAt: string;
+                                        taskId?: string | null;
+                                    } | null;
+                                    /** Format: uint32 */
+                                    scoringVersion?: number | null;
+                                    throughput: {
+                                        /** Format: uint */
+                                        annotations: number;
+                                        day: string;
+                                        /** Format: uint */
+                                        reviews: number;
+                                    }[];
+                                    /** Format: uint */
+                                    totalImages: number;
+                                };
+                                workflowNames: {
+                                    [key: string]: string;
+                                };
+                                workflows: {
+                                    [key: string]: {
+                                        /** Format: uint */
+                                        completed: number;
+                                        /** Format: uint */
+                                        eligible: number;
+                                        /** Format: double */
+                                        percent?: number | null;
+                                    };
+                                };
+                            }[];
+                            progress: {
+                                /** Format: uint */
+                                completed: number;
+                                /** Format: uint */
+                                eligible: number;
+                                /** Format: double */
+                                percent?: number | null;
+                            };
+                            total: {
+                                assignmentBalance?: {
+                                    annotationBlockedTasks: string[];
+                                    annotationCounts: {
+                                        [key: string]: number;
+                                    };
+                                    reviewBlockedTasks: string[];
+                                    reviewCounts: {
+                                        [key: string]: number;
+                                    };
+                                } | null;
+                                /** Format: uint */
+                                awaitingReviewTasks: number;
+                                /** Format: uint */
+                                completedTasks: number;
+                                contributors?: {
+                                    [key: string]: {
+                                        displayName: string;
+                                        githubUserId?: string | null;
+                                        history: {
+                                            /** Format: uint */
+                                            accepted: number;
+                                            day: string;
+                                            /** Format: uint */
+                                            labeled: number;
+                                            /** Format: uint */
+                                            rejected: number;
+                                            /** Format: uint */
+                                            reviewed: number;
+                                            /**
+                                             * @default {
+                                             *       "corrections": 0,
+                                             *       "deductions": 0,
+                                             *       "labeling": 0,
+                                             *       "labels": 0,
+                                             *       "reviewing": 0
+                                             *     }
+                                             */
+                                            score?: {
+                                                /** Format: int64 */
+                                                corrections: number;
+                                                /** Format: int64 */
+                                                deductions: number;
+                                                /** Format: int64 */
+                                                labeling: number;
+                                                /** Format: uint64 */
+                                                labels: number;
+                                                /** Format: int64 */
+                                                reviewing: number;
+                                            };
+                                        }[];
+                                    };
+                                } | null;
+                                /**
+                                 * @default {
+                                 *       "complete": 0,
+                                 *       "excluded": 0,
+                                 *       "incomplete": 0,
+                                 *       "verifiedEmpty": 0
+                                 *     }
+                                 */
+                                importCoverage?: {
+                                    /** Format: uint */
+                                    complete: number;
+                                    /** Format: uint */
+                                    excluded: number;
+                                    /** Format: uint */
+                                    incomplete: number;
+                                    /** Format: uint */
+                                    verifiedEmpty: number;
+                                };
+                                /** Format: uint */
+                                inProgressTasks: number;
+                                /**
+                                 * @default {
+                                 *       "annotated": 0,
+                                 *       "excluded": 0,
+                                 *       "expected": 0,
+                                 *       "pending": 0
+                                 *     }
+                                 */
+                                migration?: {
+                                    /** Format: uint */
+                                    annotated: number;
+                                    /** Format: uint */
+                                    excluded: number;
+                                    /** Format: uint */
+                                    expected: number;
+                                    /** Format: uint */
+                                    pending: number;
+                                };
+                                /** Format: uint */
+                                needsCorrectionTasks: number;
+                                /** Format: uint */
+                                pendingTasks: number;
+                                perClass: {
+                                    [key: string]: {
+                                        /** Format: uint */
+                                        annotations: number;
+                                        /** Format: uint */
+                                        completedTasks: number;
+                                        /**
+                                         * @default {
+                                         *       "acceptedPrelabelAnnotations": 0,
+                                         *       "humanAcceptedImports": 0,
+                                         *       "humanAuthoredAnnotations": 0,
+                                         *       "importedDerivedAnnotations": 0,
+                                         *       "importedDirectAnnotations": 0,
+                                         *       "reviewerCorrections": 0
+                                         *     }
+                                         */
+                                        provenance?: {
+                                            /**
+                                             * Format: uint
+                                             * @default 0
+                                             */
+                                            acceptedPrelabelAnnotations?: number;
+                                            /** Format: uint */
+                                            humanAcceptedImports: number;
+                                            /** Format: uint */
+                                            humanAuthoredAnnotations: number;
+                                            /** Format: uint */
+                                            importedDerivedAnnotations: number;
+                                            /** Format: uint */
+                                            importedDirectAnnotations: number;
+                                            /** Format: uint */
+                                            reviewerCorrections: number;
+                                        };
+                                    };
+                                };
+                                perTask: {
+                                    [key: string]: {
+                                        /** Format: uint */
+                                        awaitingReview: number;
+                                        /** Format: uint */
+                                        completed: number;
+                                        /** Format: uint */
+                                        inProgress: number;
+                                        /**
+                                         * @default {
+                                         *       "annotated": 0,
+                                         *       "excluded": 0,
+                                         *       "expected": 0,
+                                         *       "pending": 0
+                                         *     }
+                                         */
+                                        migration?: {
+                                            /** Format: uint */
+                                            annotated: number;
+                                            /** Format: uint */
+                                            excluded: number;
+                                            /** Format: uint */
+                                            expected: number;
+                                            /** Format: uint */
+                                            pending: number;
+                                        };
+                                        /** Format: uint */
+                                        needsCorrection: number;
+                                        /** Format: uint */
+                                        pending: number;
+                                        /**
+                                         * @default {
+                                         *       "acceptedPrelabelAnnotations": 0,
+                                         *       "humanAcceptedImports": 0,
+                                         *       "humanAuthoredAnnotations": 0,
+                                         *       "importedDerivedAnnotations": 0,
+                                         *       "importedDirectAnnotations": 0,
+                                         *       "reviewerCorrections": 0
+                                         *     }
+                                         */
+                                        provenance?: {
+                                            /**
+                                             * Format: uint
+                                             * @default 0
+                                             */
+                                            acceptedPrelabelAnnotations?: number;
+                                            /** Format: uint */
+                                            humanAcceptedImports: number;
+                                            /** Format: uint */
+                                            humanAuthoredAnnotations: number;
+                                            /** Format: uint */
+                                            importedDerivedAnnotations: number;
+                                            /** Format: uint */
+                                            importedDirectAnnotations: number;
+                                            /** Format: uint */
+                                            reviewerCorrections: number;
+                                        };
+                                    };
+                                };
+                                /**
+                                 * @default {
+                                 *       "acceptedPrelabelAnnotations": 0,
+                                 *       "humanAcceptedImports": 0,
+                                 *       "humanAuthoredAnnotations": 0,
+                                 *       "importedDerivedAnnotations": 0,
+                                 *       "importedDirectAnnotations": 0,
+                                 *       "reviewerCorrections": 0
+                                 *     }
+                                 */
+                                provenance?: {
+                                    /**
+                                     * Format: uint
+                                     * @default 0
+                                     */
+                                    acceptedPrelabelAnnotations?: number;
+                                    /** Format: uint */
+                                    humanAcceptedImports: number;
+                                    /** Format: uint */
+                                    humanAuthoredAnnotations: number;
+                                    /** Format: uint */
+                                    importedDerivedAnnotations: number;
+                                    /** Format: uint */
+                                    importedDirectAnnotations: number;
+                                    /** Format: uint */
+                                    reviewerCorrections: number;
+                                };
+                                scoringFocus?: {
+                                    /** Format: date-time */
+                                    endsAt: string;
+                                    /** Format: date-time */
+                                    startsAt: string;
+                                    taskId?: string | null;
+                                } | null;
+                                /** Format: uint32 */
+                                scoringVersion?: number | null;
+                                throughput: {
+                                    /** Format: uint */
+                                    annotations: number;
+                                    day: string;
+                                    /** Format: uint */
+                                    reviews: number;
+                                }[];
+                                /** Format: uint */
+                                totalImages: number;
+                            };
+                        };
+                        /** Format: uint32 */
+                        policyVersion: number;
+                        /** Format: date-time */
+                        sampledAt: string;
+                        scope: string;
+                        /** @enum {string} */
+                        scoringStatus: "unavailable" | "supported" | "unsupportedScoringVersion";
+                        /** Format: date */
+                        serverDay: string;
+                        unit: string;
+                    };
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    statisticsSummaryHead: {
+        parameters: {
+            query?: {
+                datasetId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sampled statistics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    statisticsRankings: {
+        parameters: {
+            query?: {
+                ascending?: boolean | null;
+                datasetId?: string | null;
+                limit?: number | null;
+                metric?: "score" | "labeled" | "reviewed" | "acceptance" | "streak" | null;
+                offset?: number | null;
+                period?: components["schemas"]["Period"] | null;
+                sortByName?: boolean | null;
+                start?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sampled statistics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data?: {
+                            /** Format: uint */
+                            additionalTied: number;
+                            podium: {
+                                /** Format: int64 */
+                                denominator: number;
+                                displayName: string;
+                                /** Format: int64 */
+                                displayedScore?: number | null;
+                                githubUserId?: string | null;
+                                /** Format: int64 */
+                                numerator: number;
+                                /** Format: uint */
+                                rank?: number | null;
+                                /** Format: uint */
+                                streakDays: number;
+                                totals: {
+                                    /** Format: uint */
+                                    accepted: number;
+                                    day: string;
+                                    /** Format: uint */
+                                    labeled: number;
+                                    /** Format: uint */
+                                    rejected: number;
+                                    /** Format: uint */
+                                    reviewed: number;
+                                    score?: {
+                                        /** Format: int64 */
+                                        corrections: number;
+                                        /** Format: int64 */
+                                        deductions: number;
+                                        /** Format: int64 */
+                                        labeling: number;
+                                        /** Format: uint64 */
+                                        labels: number;
+                                        /** Format: int64 */
+                                        reviewing: number;
+                                    } | null;
+                                };
+                                userId: string;
+                            }[];
+                            rows: {
+                                /** Format: int64 */
+                                denominator: number;
+                                displayName: string;
+                                /** Format: int64 */
+                                displayedScore?: number | null;
+                                githubUserId?: string | null;
+                                /** Format: int64 */
+                                numerator: number;
+                                /** Format: uint */
+                                rank?: number | null;
+                                /** Format: uint */
+                                streakDays: number;
+                                totals: {
+                                    /** Format: uint */
+                                    accepted: number;
+                                    day: string;
+                                    /** Format: uint */
+                                    labeled: number;
+                                    /** Format: uint */
+                                    rejected: number;
+                                    /** Format: uint */
+                                    reviewed: number;
+                                    score?: {
+                                        /** Format: int64 */
+                                        corrections: number;
+                                        /** Format: int64 */
+                                        deductions: number;
+                                        /** Format: int64 */
+                                        labeling: number;
+                                        /** Format: uint64 */
+                                        labels: number;
+                                        /** Format: int64 */
+                                        reviewing: number;
+                                    } | null;
+                                };
+                                userId: string;
+                            }[];
+                            /** Format: uint */
+                            total: number;
+                        } | null;
+                        /** Format: uint32 */
+                        policyVersion: number;
+                        /** Format: date-time */
+                        sampledAt: string;
+                        scope: string;
+                        /** @enum {string} */
+                        scoringStatus: "unavailable" | "supported" | "unsupportedScoringVersion";
+                        /** Format: date */
+                        serverDay: string;
+                        unit: string;
+                    };
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    statisticsRankingsHead: {
+        parameters: {
+            query?: {
+                ascending?: boolean | null;
+                datasetId?: string | null;
+                limit?: number | null;
+                metric?: "score" | "labeled" | "reviewed" | "acceptance" | "streak" | null;
+                offset?: number | null;
+                period?: components["schemas"]["Period"] | null;
+                sortByName?: boolean | null;
+                start?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sampled statistics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    statisticsChart: {
+        parameters: {
+            query: {
+                datasetId?: string | null;
+                end: string;
+                start: string;
+                userId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sampled statistics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uint32 */
+                            scoringVersion?: number | null;
+                            series?: {
+                                days: {
+                                    /** Format: uint8 */
+                                    activityLevel: number;
+                                    cumulative: {
+                                        /** Format: uint */
+                                        accepted: number;
+                                        day: string;
+                                        /** Format: uint */
+                                        labeled: number;
+                                        /** Format: uint */
+                                        rejected: number;
+                                        /** Format: uint */
+                                        reviewed: number;
+                                        score?: {
+                                            /** Format: int64 */
+                                            corrections: number;
+                                            /** Format: int64 */
+                                            deductions: number;
+                                            /** Format: int64 */
+                                            labeling: number;
+                                            /** Format: uint64 */
+                                            labels: number;
+                                            /** Format: int64 */
+                                            reviewing: number;
+                                        } | null;
+                                    };
+                                    daily: {
+                                        /** Format: uint */
+                                        accepted: number;
+                                        day: string;
+                                        /** Format: uint */
+                                        labeled: number;
+                                        /** Format: uint */
+                                        rejected: number;
+                                        /** Format: uint */
+                                        reviewed: number;
+                                        score?: {
+                                            /** Format: int64 */
+                                            corrections: number;
+                                            /** Format: int64 */
+                                            deductions: number;
+                                            /** Format: int64 */
+                                            labeling: number;
+                                            /** Format: uint64 */
+                                            labels: number;
+                                            /** Format: int64 */
+                                            reviewing: number;
+                                        } | null;
+                                    };
+                                    /** Format: int64 */
+                                    displayedScore?: number | null;
+                                }[];
+                                opening: {
+                                    /** Format: uint */
+                                    accepted: number;
+                                    day: string;
+                                    /** Format: uint */
+                                    labeled: number;
+                                    /** Format: uint */
+                                    rejected: number;
+                                    /** Format: uint */
+                                    reviewed: number;
+                                    score?: {
+                                        /** Format: int64 */
+                                        corrections: number;
+                                        /** Format: int64 */
+                                        deductions: number;
+                                        /** Format: int64 */
+                                        labeling: number;
+                                        /** Format: uint64 */
+                                        labels: number;
+                                        /** Format: int64 */
+                                        reviewing: number;
+                                    } | null;
+                                };
+                                /** Format: int64 */
+                                openingDisplayedScore?: number | null;
+                                /** Format: uint */
+                                totalActivity: number;
+                            } | null;
+                            throughput: {
+                                /** Format: uint */
+                                annotations: number;
+                                day: string;
+                                /** Format: uint */
+                                reviews: number;
+                            }[];
+                        };
+                        /** Format: uint32 */
+                        policyVersion: number;
+                        /** Format: date-time */
+                        sampledAt: string;
+                        scope: string;
+                        /** @enum {string} */
+                        scoringStatus: "unavailable" | "supported" | "unsupportedScoringVersion";
+                        /** Format: date */
+                        serverDay: string;
+                        unit: string;
+                    };
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    statisticsChartHead: {
+        parameters: {
+            query: {
+                datasetId?: string | null;
+                end: string;
+                start: string;
+                userId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sampled statistics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    workspaceStatisticsHeader: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sampled statistics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uint
+                         * @default null
+                         */
+                        annotationGoal?: number | null;
+                        /**
+                         * Format: uint
+                         * @default null
+                         */
+                        confirmedAnnotationItems?: number | null;
+                        /**
+                         * Format: uint
+                         * @default null
+                         */
+                        confirmedReviewItems?: number | null;
+                        counts: {
+                            /** Format: uint64 */
+                            annotationTasksSubmitted: number;
+                            /** Format: uint64 */
+                            finalTaskReviews: number;
+                        };
+                        /**
+                         * Format: uint64
+                         * @default null
+                         */
+                        creditedObjects?: number | null;
+                        datasetId: string;
+                        /** @default null */
+                        focus?: {
+                            /** Format: date-time */
+                            endsAt: string;
+                            /** Format: date-time */
+                            startsAt: string;
+                            taskId?: string | null;
+                        } | null;
+                        /**
+                         * Format: int64
+                         * @default null
+                         */
+                        multiplierPercent?: number | null;
+                        /**
+                         * Format: uint64
+                         * @default null
+                         */
+                        nextTierAt?: number | null;
+                        /**
+                         * Format: uint32
+                         * @default null
+                         */
+                        policyVersion?: number | null;
+                        /**
+                         * Format: uint
+                         * @default null
+                         */
+                        reviewGoal?: number | null;
+                        /** Format: date-time */
+                        sampledAt: string;
+                        /**
+                         * @default unavailable
+                         * @enum {string}
+                         */
+                        scoringStatus?: "unavailable" | "supported" | "unsupportedScoringVersion";
+                        /**
+                         * Format: date
+                         * @default null
+                         */
+                        serverDay?: string | null;
+                        /**
+                         * Format: uint
+                         * @default null
+                         */
+                        streakDays?: number | null;
+                        /** @default null */
+                        unit?: string | null;
+                        userId: string;
+                        window: {
+                            /** Format: date-time */
+                            end: string;
+                            /** Format: date-time */
+                            start: string;
+                        };
+                    };
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    workspaceStatisticsHeaderHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sampled statistics */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

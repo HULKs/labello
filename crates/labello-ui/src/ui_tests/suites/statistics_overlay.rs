@@ -1541,3 +1541,21 @@ fn streak_item_tooltip_wraps_inside_narrow_viewports() {
         assert!(tooltip.rect().left() >= 0.0 && tooltip.rect().right() <= width, "tooltip exceeds viewport");
     }
 }
+
+#[test]
+fn header_success_then_first_summary_failure_offers_retry_without_image_count() {
+    let api = Rc::new(SpyApi::new());
+    api.state.borrow_mut().personal_activity = Some(labello_client::CurrentUserActivity::sample(
+        "demo".into(), "admin".into(), &stats(2), labello_domain::now(), Default::default(),
+    ));
+    let mut harness = loaded_work_harness(api.clone());
+    step_until(&mut harness, 20, |app| app.datasets.personal_activity.is_some());
+    assert_eq!(api.counts().dataset_stats, 0);
+    api.state.borrow_mut().fail_dataset_stats = true;
+    harness.state_mut().open_statistics();
+    harness.state_mut().datasets.overview.scope = crate::statistics::StatisticsScope::Workspace;
+    step_until(&mut harness, 20, |app| app.datasets.stats_error.is_some());
+    harness.step();
+    harness.get_by_label("Retry statistics");
+    assert!(harness.query_by_label("Metric Images").is_none());
+}

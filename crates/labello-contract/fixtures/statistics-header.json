@@ -15,6 +15,7 @@
   "multiplierPercent": 100,
   "nextTierAt": 100,
   "focus": null,
+  "scoringStatus": "supported",
   "policyVersion": 1,
   "unit": "confirmed items",
   "serverDay": "2026-06-02",

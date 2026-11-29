@@ -80,6 +80,7 @@ fn combined(rows: &[(DatasetMetadata, DatasetStats)], dataset: Option<&str>) -> 
 
 fn read<T>(
     dataset: Option<&str>,
+    scoring_status: ScoringStatus,
     unit: &str,
     sampled_at: labello_domain::Timestamp,
     data: T,
@@ -88,6 +89,7 @@ fn read<T>(
         scope: dataset.unwrap_or("across accessible datasets").to_owned(),
         unit: unit.to_owned(),
         policy_version: 1,
+        scoring_status,
         server_day: sampled_at.date_naive(),
         sampled_at,
         data,
@@ -103,6 +105,9 @@ pub(super) async fn summary(
     let dataset = q.dataset_id.as_deref();
     let mut rows = sources(&state, &actor, dataset).await?;
     for (_, s) in &mut rows {
+        if s.scoring_status() != ScoringStatus::Supported {
+            s.scoring_focus = None;
+        }
         s.contributors = None;
         s.throughput.clear();
     }
@@ -130,6 +135,7 @@ pub(super) async fn summary(
         .collect();
     response(read(
         dataset,
+        total.scoring_status(),
         "eligible image/workflow pairs",
         labello_domain::now(),
         SummaryRead {
@@ -210,8 +216,9 @@ pub(super) async fn rankings(
     let rows = sources(&state, &actor, dataset).await?;
     let sampled = labello_domain::now();
     let metric = q.metric.unwrap_or_default();
+    let stats = combined(&rows, dataset);
     let page = ranked_page(
-        &combined(&rows, dataset),
+        &stats,
         metric,
         start.unwrap_or_else(|| q.period.unwrap_or_default().start(sampled.date_naive())),
         sampled.date_naive(),
@@ -229,7 +236,13 @@ pub(super) async fn rankings(
             },
         },
     );
-    response(read(dataset, metric.unit(), sampled, page))
+    response(read(
+        dataset,
+        stats.scoring_status(),
+        metric.unit(),
+        sampled,
+        page,
+    ))
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -256,13 +269,19 @@ pub(super) async fn chart(
     let rows = sources(&state, &actor, dataset).await?;
     let stats = combined(&rows, dataset);
     let series = chart_series(&stats, q.user_id.map(UserId::from).as_ref(), start, end);
+    let scoring_status = stats.scoring_status();
     let throughput = stats
         .throughput
         .into_iter()
-        .filter(|p| p.day >= q.start && p.day <= q.end)
+        .filter(|p| {
+            p.day
+                .parse::<NaiveDate>()
+                .is_ok_and(|day| (start..=end).contains(&day))
+        })
         .collect();
     response(read(
         dataset,
+        scoring_status,
         StatisticsChart::UNIT,
         labello_domain::now(),
         StatisticsChart {

@@ -17,6 +17,8 @@ impl LabelloApp {
             Ok(stats) => {
                 if let Some(stats) = stats {
                     self.datasets.stats = stats;
+                    self.datasets.last_stats_completion = Some(Instant::now());
+                    self.datasets.stats_error = None;
                 }
                 self.datasets.personal_activity = activity.filter(|a| {
                     a.dataset_id == self.config.dataset_id && a.user_id == self.config.user_id
@@ -27,8 +29,6 @@ impl LabelloApp {
                         .scoring_focus
                         .clone_from(&activity.focus);
                 }
-                self.datasets.last_stats_completion = Some(Instant::now());
-                self.datasets.stats_error = None;
             }
             Err(error) => self.datasets.stats_error = Some(error.to_string()),
         }

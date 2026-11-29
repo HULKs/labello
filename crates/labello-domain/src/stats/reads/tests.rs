@@ -89,14 +89,18 @@ fn ranks_before_slicing_and_carries_prior_balance() {
     let penalty = page(RankingMetric::Score, 4);
     assert_eq!(penalty.rows[0].displayed_score, Some(-34));
     let chart = chart_series(&stats, Some(&UserId::from("eve")), date, date).unwrap();
-    assert_eq!(chart.opening.score.total(), 10000);
-    assert_eq!(chart.days[0].cumulative.score.total(), 8800);
-    assert_eq!(chart.days[0].daily.score.total(), -1200);
+    assert_eq!(chart.opening.score.as_ref().unwrap().total(), 10000);
+    assert_eq!(
+        chart.days[0].cumulative.score.as_ref().unwrap().total(),
+        8800
+    );
+    assert_eq!(chart.days[0].daily.score.as_ref().unwrap().total(), -1200);
     assert_eq!(PairProgress::dataset(&stats).percent, None);
     let ranked = StatisticsRead {
         server_day: date,
         sampled_at: "2026-06-02T08:00:00Z".parse().unwrap(),
         policy_version: 1,
+        scoring_status: stats.scoring_status(),
         scope: "example".into(),
         unit: RankingMetric::Score.unit().into(),
         data: page(RankingMetric::Score, 3),
@@ -131,6 +135,7 @@ fn ranks_before_slicing_and_carries_prior_balance() {
             server_day: date,
             sampled_at: ranked.sampled_at,
             policy_version: 1,
+            scoring_status: stats.scoring_status(),
             scope: "example".into(),
             unit: StatisticsChart::UNIT.into(),
             data: StatisticsChart {
@@ -220,4 +225,78 @@ fn benchmark_statistics_reads() {
             date,
         )
     });
+}
+
+#[test]
+fn quiet_chart_carries_displayed_opening_score() {
+    let mut stats = fixture();
+    let user = UserId::from("ada");
+    let history = &mut stats
+        .contributors
+        .as_mut()
+        .unwrap()
+        .get_mut(&user)
+        .unwrap()
+        .history;
+    history.truncate(1);
+    history[0].score.labeling = 18000;
+    let day = "2026-06-02".parse().unwrap();
+    let chart = chart_series(&stats, Some(&user), day, day).unwrap();
+    assert!(chart.days.is_empty());
+    assert_eq!(chart.opening_displayed_score, Some(134));
+}
+
+#[test]
+fn unknown_scoring_version_preserves_only_independent_metrics() {
+    let mut stats = fixture();
+    stats.scoring_version = Some(2);
+    let now: Timestamp = "2026-06-02T08:00:00Z".parse().unwrap();
+    stats.scoring_focus = Some(FocusWindow {
+        starts_at: now,
+        ends_at: now + chrono::Duration::minutes(20),
+        task_id: None,
+    });
+    let date = now.date_naive();
+    let page = |metric| {
+        ranked_page(
+            &stats,
+            metric,
+            date,
+            date,
+            PageSelection {
+                offset: 0,
+                limit: 5,
+                order: RowOrder::HighestFirst,
+            },
+        )
+    };
+    assert!(page(RankingMetric::Score).is_none());
+    let page = page(RankingMetric::Labeled).unwrap();
+    assert_eq!(page.rows[0].numerator, 40);
+    assert!(page.rows.iter().all(|r| r.displayed_score.is_none()));
+    let chart = chart_series(&stats, None, date, date).unwrap();
+    assert!(chart.opening_displayed_score.is_none());
+    assert!(chart.days[0].displayed_score.is_none());
+    assert!(
+        chart.opening.score.is_none()
+            && chart.days[0].daily.score.is_none()
+            && chart.days[0].cumulative.score.is_none()
+    );
+    assert!(page.rows[0].totals.score.is_none());
+    let header =
+        CurrentUserActivity::sample("ds".into(), "ada".into(), &stats, now, Default::default());
+    assert_eq!(
+        header.scoring_status,
+        ScoringStatus::UnsupportedScoringVersion
+    );
+    assert_eq!(header.confirmed_annotation_items, Some(40));
+    assert_eq!(
+        (
+            header.credited_objects,
+            header.multiplier_percent,
+            header.next_tier_at,
+            header.focus
+        ),
+        (None, None, None, None)
+    );
 }

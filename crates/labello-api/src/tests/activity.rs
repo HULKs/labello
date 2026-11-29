@@ -303,6 +303,12 @@ async fn statistics_scope_rechecks_membership_and_preserves_replayed_metrics() {
     let repo = state.repo(&DatasetId::from("ds")).unwrap();
     let mut expected = repo.dataset_stats().await.unwrap();
     let people = expected.contributors.take().unwrap();
+    let day = &expected.throughput[0].day;
+    let chart = |bound: &str| format!("/statistics/chart?datasetId=ds&start={bound}&end={bound}");
+    let canonical = read(&app, &chart(day), user).await;
+    assert!(!canonical["data"]["throughput"].as_array().unwrap().is_empty());
+    let padded = read(&app, &chart(&format!("%2B00{day}")), user).await;
+    assert_eq!(canonical["data"], padded["data"]);
     expected.throughput.clear();
     let summary = read(&app, "/statistics/summary?datasetId=ds", user).await;
     assert_eq!(

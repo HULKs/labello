@@ -2,6 +2,7 @@
   "serverDay": "2026-06-02",
   "sampledAt": "2026-06-02T08:00:00Z",
   "policyVersion": 1,
+  "scoringStatus": "supported",
   "unit": "confirmed items, score hundredths, active human-revision annotations and recorded reviews",
   "scope": "example",
   "data": {
@@ -21,6 +22,7 @@
         "accepted": 0,
         "rejected": 0
       },
+      "openingDisplayedScore": 100,
       "days": [
         {
           "activityLevel": 0,
