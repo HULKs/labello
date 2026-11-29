@@ -28,7 +28,6 @@ pub struct KindCapability {
     pub final_schema: Value,
     pub workflow_variants: Vec<String>,
     pub completion_unit: String,
-    pub review_target: String,
     pub score_weight: Option<String>,
     pub adapters: KindAdapters,
 }
@@ -40,7 +39,15 @@ pub struct KindAdapters {
     pub export: AdapterSlot,
     pub inference: AdapterSlot,
     pub batch_inference: AdapterSlot,
+    pub review: ReviewSlot,
     pub statistics: AdapterSlot,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum ReviewSlot {
+    Available { target: String },
+    Unsupported { reason: UnsupportedReason },
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -66,6 +73,7 @@ pub struct ConversionCapability {
     pub policy_revision: u16,
     pub cardinality: String,
     pub frozen_selection: String,
+    pub sequence: String,
     pub dispositions: Vec<String>,
     pub completion: String,
     pub companion: String,
@@ -91,6 +99,27 @@ impl KindKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_support_carries_the_target_or_the_absence_reason() {
+        let mut manifest: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/capabilities.json")).unwrap();
+        let entry = &mut manifest["kinds"][0];
+        let supported: KindCapability = serde_json::from_value(entry.clone()).unwrap();
+        assert!(
+            matches!(supported.adapters.review, ReviewSlot::Available { target } if target == "object_and_overview")
+        );
+        entry["adapters"]["review"] = serde_json::json!({
+            "status": "unsupported", "reason": "adapterUnavailable"
+        });
+        let unsupported: KindCapability = serde_json::from_value(entry.clone()).unwrap();
+        assert!(matches!(
+            unsupported.adapters.review,
+            ReviewSlot::Unsupported {
+                reason: UnsupportedReason::AdapterUnavailable
+            }
+        ));
+    }
 
     #[test]
     fn unfamiliar_entries_remain_listable_without_an_editor() {

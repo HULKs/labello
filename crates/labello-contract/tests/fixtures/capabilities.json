@@ -12,8 +12,9 @@
         "annotated",
         "excluded"
       ],
-      "frozenSelection": "imported_spatial_order_v1",
+      "frozenSelection": "direct_boxes_at_import",
       "policyRevision": 1,
+      "sequence": "imported_spatial_order_v1",
       "source": {
         "id": "bounding_box",
         "revision": 1
@@ -49,6 +50,10 @@
             "ultralytics_yolo_detect_onnx"
           ],
           "status": "available"
+        },
+        "review": {
+          "status": "available",
+          "target": "object_and_overview"
         },
         "statistics": {
           "adapters": [
@@ -126,7 +131,6 @@
         "id": "bounding_box",
         "revision": 1
       },
-      "reviewTarget": "object_and_overview",
       "scoreWeight": "box2000",
       "workflowVariants": [
         "objects",
@@ -157,6 +161,10 @@
             "ultralytics_yolo_pose_onnx"
           ],
           "status": "available"
+        },
+        "review": {
+          "status": "available",
+          "target": "object_and_overview"
         },
         "statistics": {
           "adapters": [
@@ -370,7 +378,6 @@
         "id": "skeleton",
         "revision": 1
       },
-      "reviewTarget": "object_and_overview",
       "scoreWeight": "first_landmark1000_additional500",
       "workflowVariants": [
         "objects",

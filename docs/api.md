@@ -241,6 +241,12 @@ describe kind-specific settings. Draft and final geometry use the same JSON
 shape in revision 1. Their validators distinguish a partial pose from a complete
 ordered set of slots. Schema revisions are independent of persisted dataset versions.
 
+Each kind declares its completion unit. Its `adapters.review` slot carries the
+review target when available or an unsupported reason. For box-to-skeleton
+conversion, `frozenSelection` selects objects in the mapped category with a
+direct box at import. Later boxes, including discovery companions, stay outside
+that set. The separate `sequence` policy orders the selected guides.
+
 `GET /build-information` returns only `releaseTag` and `sourceCommit`. Each is
 nullable: absent or invalid compiled metadata is `null`, never the shared Cargo
 package version. Tags contain at most 64 ASCII letters, digits, dots, underscores,

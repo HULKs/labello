@@ -12,7 +12,8 @@ pub struct Kind {
     pub model_adapter: Option<ModelAdapter>,
     pub score_weight: Option<ScoreWeight>,
     pub workflows: &'static [WorkflowVariant],
-    pub review_target: &'static str,
+    pub review_target: Option<KindReviewTarget>,
+    pub completion_unit: CompletionUnit,
     pub annotation_type: AnnotationType,
     /// Kind-specific settings (the optional skeleton field of a task).
     pub config_schema: fn() -> RootSchema,
@@ -26,6 +27,18 @@ pub struct Kind {
     pub evidence:
         fn(&ImageState, &TaskDefinition, &[EventLogEntry]) -> Option<ExportOmissionReason>,
     pub remaining_work: fn(usize, usize) -> usize,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KindReviewTarget {
+    ObjectAndOverview,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionUnit {
+    ImageWorkflow,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -76,7 +89,8 @@ pub static BOX: Kind = Kind {
     model_adapter: Some(ModelAdapter::UltralyticsYoloDetectOnnx),
     score_weight: Some(ScoreWeight::Box2000),
     workflows: &[WorkflowVariant::Objects, WorkflowVariant::Overview],
-    review_target: "object_and_overview",
+    review_target: Some(KindReviewTarget::ObjectAndOverview),
+    completion_unit: CompletionUnit::ImageWorkflow,
     revision: 1,
     annotation_type: AnnotationType::BoundingBox,
     config_schema: schema::<()>,
@@ -96,7 +110,8 @@ pub static SKELETON: Kind = Kind {
     model_adapter: Some(ModelAdapter::UltralyticsYoloPoseOnnx),
     score_weight: Some(ScoreWeight::FirstLandmark1000Additional500),
     workflows: &[WorkflowVariant::Objects, WorkflowVariant::Overview],
-    review_target: "object_and_overview",
+    review_target: Some(KindReviewTarget::ObjectAndOverview),
+    completion_unit: CompletionUnit::ImageWorkflow,
     revision: 1,
     annotation_type: AnnotationType::Skeleton,
     config_schema: schema::<SkeletonSpec>,
@@ -228,11 +243,20 @@ impl Kind {
     }
 }
 
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrozenSelection {
+    /// Snapshot the mapped category's source objects with a direct box during import.
+    /// Boxes discovered later, including generated companions, never become guides.
+    DirectBoxesAtImport,
+}
+
 pub struct Conversion {
     pub source: &'static Kind,
     pub destination: &'static Kind,
     pub policy_revision: u16,
     pub cardinality: MigrationCardinality,
+    pub frozen_selection: FrozenSelection,
     pub sequence: MigrationSequence,
     pub dispositions: &'static [&'static str],
     pub completion: &'static str,
@@ -244,6 +268,7 @@ pub const CONVERSIONS: [Conversion; 1] = [Conversion {
     destination: &SKELETON,
     policy_revision: 1,
     cardinality: MigrationCardinality::ExactlyOne,
+    frozen_selection: FrozenSelection::DirectBoxesAtImport,
     sequence: MigrationSequence::ImportedSpatialOrderV1,
     dispositions: &["annotated", "excluded"],
     completion: "all_guides_resolved_and_overview_confirmed",

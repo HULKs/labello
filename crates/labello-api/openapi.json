@@ -876,6 +876,9 @@
             "maximum": 65535,
             "minimum": 0
           },
+          "sequence": {
+            "type": "string"
+          },
           "source": {
             "$ref": "#/components/schemas/KindKey"
           }
@@ -886,6 +889,7 @@
           "policyRevision",
           "cardinality",
           "frozenSelection",
+          "sequence",
           "dispositions",
           "completion",
           "companion"
@@ -987,6 +991,9 @@
           "inference": {
             "$ref": "#/components/schemas/AdapterSlot"
           },
+          "review": {
+            "$ref": "#/components/schemas/ReviewSlot"
+          },
           "statistics": {
             "$ref": "#/components/schemas/AdapterSlot"
           }
@@ -996,6 +1003,7 @@
           "export",
           "inference",
           "batchInference",
+          "review",
           "statistics"
         ]
       },
@@ -1016,9 +1024,6 @@
           "finalSchema": true,
           "key": {
             "$ref": "#/components/schemas/KindKey"
-          },
-          "reviewTarget": {
-            "type": "string"
           },
           "scoreWeight": {
             "type": [
@@ -1041,7 +1046,6 @@
           "finalSchema",
           "workflowVariants",
           "completionUnit",
-          "reviewTarget",
           "adapters"
         ]
       },
@@ -1077,6 +1081,42 @@
         "required": [
           "code",
           "state"
+        ]
+      },
+      "ReviewSlot": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "const": "available"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "target"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "$ref": "#/components/schemas/UnsupportedReason"
+              },
+              "status": {
+                "type": "string",
+                "const": "unsupported"
+              }
+            },
+            "required": [
+              "status",
+              "reason"
+            ]
+          }
         ]
       },
       "UnsupportedReason": {

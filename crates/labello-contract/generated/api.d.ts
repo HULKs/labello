@@ -135,6 +135,7 @@ export interface components {
             frozenSelection: string;
             /** Format: uint16 */
             policyRevision: number;
+            sequence: string;
             source: components["schemas"]["KindKey"];
         };
         /** @enum {string} */
@@ -162,6 +163,7 @@ export interface components {
             export: components["schemas"]["AdapterSlot"];
             import: components["schemas"]["AdapterSlot"];
             inference: components["schemas"]["AdapterSlot"];
+            review: components["schemas"]["ReviewSlot"];
             statistics: components["schemas"]["AdapterSlot"];
         };
         KindCapability: {
@@ -172,7 +174,6 @@ export interface components {
             draftSchema: unknown;
             finalSchema: unknown;
             key: components["schemas"]["KindKey"];
-            reviewTarget: string;
             scoreWeight?: string | null;
             workflowVariants: string[];
         };
@@ -185,6 +186,15 @@ export interface components {
         OAuthCallback: {
             code: string;
             state: string;
+        };
+        ReviewSlot: {
+            /** @constant */
+            status: "available";
+            target: string;
+        } | {
+            reason: components["schemas"]["UnsupportedReason"];
+            /** @constant */
+            status: "unsupported";
         };
         /** @enum {string} */
         UnsupportedReason: "adapterUnavailable" | "unknownKind" | "unsupportedRevision";

@@ -1685,18 +1685,29 @@ async fn multiple_manual_categories_persist_independent_target_sets_and_stats() 
     let state = repository.load_image_state(&image.image_id).await.unwrap();
     assert_eq!(state.active_annotations().count(), 2);
     assert_eq!(state.migration_target_sets.len(), 2);
-    assert_eq!(
-        state.migration_target_sets[&TaskId::from("person-skeleton")]
-            .targets
-            .len(),
-        1
-    );
-    assert_eq!(
-        state.migration_target_sets[&TaskId::from("car-skeleton")]
-            .targets
-            .len(),
-        1
-    );
+    let conversion =
+        labello_domain::kinds::conversion(&AnnotationType::BoundingBox, &AnnotationType::Skeleton)
+            .unwrap();
+    assert!(matches!(
+        conversion.frozen_selection,
+        labello_domain::kinds::FrozenSelection::DirectBoxesAtImport
+    ));
+    for (guide, destination) in [
+        ("person-box", "person-skeleton"),
+        ("car-box", "car-skeleton"),
+    ] {
+        let imported = state
+            .active_annotations()
+            .find(|a| a.task_id == TaskId::from(guide))
+            .unwrap();
+        assert!(
+            matches!(&imported.origin, labello_domain::AnnotationOrigin::Imported { imported }
+            if imported.geometry_provenance == labello_domain::ImportGeometryProvenance::Direct)
+        );
+        let targets = &state.migration_target_sets[&TaskId::from(destination)].targets;
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].guide_annotation_id, imported.annotation_id);
+    }
     let manifest = repository.load_import_manifests().await.unwrap().remove(0);
     assert_eq!(manifest.geometry_mappings.len(), 4);
     assert_eq!(manifest.manual_migration_mappings.len(), 2);

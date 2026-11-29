@@ -43,10 +43,17 @@ fn describe(kind: &Kind) -> KindCapability {
         draft_schema: serde_json::to_value((kind.draft_schema)()).unwrap(),
         final_schema: serde_json::to_value((kind.final_schema)()).unwrap(),
         workflow_variants: kind.workflows.iter().map(wire_name).collect(),
-        completion_unit: "image_workflow".into(),
-        review_target: kind.review_target.into(),
+        completion_unit: wire_name(kind.completion_unit),
         score_weight: kind.score_weight.map(wire_name),
         adapters: KindAdapters {
+            review: match kind.review_target {
+                Some(target) => ReviewSlot::Available {
+                    target: wire_name(target),
+                },
+                None => ReviewSlot::Unsupported {
+                    reason: UnsupportedReason::AdapterUnavailable,
+                },
+            },
             import: adapters(imports),
             export: adapters(kind.export_profile.map(wire_name)),
             inference: adapters(kind.model_adapter.map(wire_name)),
@@ -68,7 +75,8 @@ static MANIFEST: LazyLock<CapabilityManifest> = LazyLock::new(|| CapabilityManif
             source: key(conversion.source),
             destination: key(conversion.destination),
             policy_revision: conversion.policy_revision,
-            frozen_selection: wire_name(conversion.sequence),
+            frozen_selection: wire_name(conversion.frozen_selection),
+            sequence: wire_name(conversion.sequence),
             cardinality: wire_name(conversion.cardinality),
             dispositions: conversion
                 .dispositions
