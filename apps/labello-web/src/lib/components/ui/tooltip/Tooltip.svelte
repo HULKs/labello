@@ -5,10 +5,13 @@
 	let {
 		text,
 		side = 'top',
+		disabled = false,
 		children
 	}: {
 		text: string;
 		side?: 'top' | 'bottom' | 'left' | 'right';
+		/** Keep the trigger mounted but never open, e.g. while a visible label says the same. */
+		disabled?: boolean;
 		/** Render the trigger and spread `props` onto it (Bits UI child snippet). */
 		children: Snippet<[Record<string, unknown>]>;
 	} = $props();
@@ -17,7 +20,7 @@
 <!-- Hover and keyboard focus show the same tooltip. It repeats the visible or
      accessible name with the shortcut, so it is never the only source of either. -->
 <Tooltip.Provider delayDuration={500} disableHoverableContent>
-	<Tooltip.Root>
+	<Tooltip.Root {disabled}>
 		<Tooltip.Trigger>
 			{#snippet child({ props })}{@render children(props)}{/snippet}
 		</Tooltip.Trigger>

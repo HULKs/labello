@@ -193,6 +193,21 @@ export class ActionRegistry {
 		return true;
 	}
 
+	/**
+	 * Keydown on a focused control that would activate a completion action
+	 * natively (Enter clicks on every auto-repeat; Space clicks on release).
+	 * The browser's activation never passes through `handleKeydown`, so the
+	 * control asks here first and cancels the keydown when the press is not
+	 * fresh: auto-repeat, a key still held from the previous decision, or one
+	 * already spent. Returns whether the activation may proceed.
+	 */
+	admitNativeActivation(event: KeyboardEvent): boolean {
+		const code = event.code || event.key;
+		if (event.repeat || this.#held.has(code) || this.#spent.has(code)) return false;
+		this.#spent.add(code);
+		return true;
+	}
+
 	/** Window `keyup`: a released key is fresh again. */
 	handleKeyup(event: KeyboardEvent): void {
 		const code = event.code || event.key;

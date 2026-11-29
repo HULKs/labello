@@ -258,7 +258,9 @@
 					<h3 class="text-lg font-semibold">Type</h3>
 					<ul class="flex flex-col gap-3">
 						{#each typeScale as [size, name, sample] (size)}
-							<li class="grid grid-cols-[5.5rem_minmax(0,1fr)] items-baseline gap-4">
+							<li
+								class="grid grid-cols-1 items-baseline gap-x-4 gap-y-0.5 sm:grid-cols-[5.5rem_minmax(0,1fr)]"
+							>
 								<span class="text-xs text-lb-muted">{name}</span>
 								<span
 									class="{size} min-w-0 {size === 'text-display'
@@ -276,9 +278,13 @@
 								</span>
 							</li>
 						{/each}
-						<li class="grid grid-cols-[5.5rem_minmax(0,1fr)] items-baseline gap-4">
+						<li
+							class="grid grid-cols-1 items-baseline gap-x-4 gap-y-0.5 sm:grid-cols-[5.5rem_minmax(0,1fr)]"
+						>
 							<span class="text-xs text-lb-muted">Mono 13.5</span>
-							<span class="font-mono text-sm">images/robots/0142.png, 56 × 56</span>
+							<span class="min-w-0 font-mono text-sm [overflow-wrap:anywhere]">
+								images/robots/0142.png, 56 × 56
+							</span>
 						</li>
 					</ul>
 				</div>

@@ -64,6 +64,11 @@ export function provideFeedback(feedback: Feedback): Feedback {
 	return setContext(feedbackKey, feedback);
 }
 
+/** The shell's feedback when a component may also render outside the shell. */
+export function findFeedback(): Feedback | undefined {
+	return getContext<Feedback | undefined>(feedbackKey);
+}
+
 export function useFeedback(): Feedback {
 	const feedback = getContext<Feedback | undefined>(feedbackKey);
 	if (!feedback) throw new Error('Shell feedback is not provided');

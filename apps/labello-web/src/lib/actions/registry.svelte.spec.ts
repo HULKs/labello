@@ -112,6 +112,29 @@ describe('shortcut dispatch', () => {
 		expect(runs).toBe(0);
 	});
 
+	it('admits native activation of a focused control once per fresh press', () => {
+		const registry = new ActionRegistry({ apple: false });
+		const host = mount('<button>Confirm & next</button>');
+		const button = host.querySelector('button')!;
+		const enter = (init: KeyboardEventInit = {}) =>
+			new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ...init });
+		// The control asks first, then the window listener records the key.
+		const keydown = (init: KeyboardEventInit = {}) => {
+			const event = enter(init);
+			const admitted = registry.admitNativeActivation(event);
+			press(registry, button, 'Enter', { code: 'Enter', ...init });
+			return admitted;
+		};
+		expect(keydown()).toBe(true);
+		expect(keydown({ repeat: true })).toBe(false);
+		// Held without a repeat flag (some platforms) is still not fresh.
+		expect(keydown()).toBe(false);
+		release(registry, 'Enter', 'Enter');
+		expect(keydown()).toBe(true);
+		registry.releaseAll();
+		expect(keydown()).toBe(true);
+	});
+
 	it('leaves arrow keys to the composite widget that has focus', () => {
 		const registry = new ActionRegistry({ apple: false });
 		let runs = 0;

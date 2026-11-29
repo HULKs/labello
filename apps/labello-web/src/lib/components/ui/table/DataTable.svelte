@@ -2,14 +2,17 @@
 	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
 	import ArrowUpDownIcon from '@lucide/svelte/icons/arrow-up-down';
+	import { ui } from '#lib/strings/en.js';
 	import { cn } from '#lib/utils.js';
+	import { Select } from '#lib/components/ui/field/index.js';
 	import type { Column, SortState } from './types.js';
 
 	/**
 	 * A native table with a caption. Sortable headers are buttons inside
 	 * `aria-sort` header cells. A row that opens something is clickable and its
 	 * first cell holds the one real link. On Compact the table becomes a list of
-	 * two-line rows, never a horizontally scrolling page.
+	 * two-line rows, never a horizontally scrolling page; a labelled native
+	 * select there offers the same sort keys and directions as the headers.
 	 */
 	let {
 		caption,
@@ -68,6 +71,21 @@
 	}
 
 	const [first, ...others] = $derived(columns);
+
+	const directions = ['ascending', 'descending'] as const;
+	const sortable = $derived(columns.filter((column) => column.sortable));
+	const sortChoice = $derived(sort ? `${sort.key}:${sort.direction}` : '');
+	const uid = $props.id();
+
+	function numeric(column: (typeof columns)[number]): boolean {
+		const sample = rows[0];
+		return sample === undefined ? column.align === 'end' : typeof column.value(sample) === 'number';
+	}
+
+	function chooseSort(event: Event) {
+		const [key, direction] = (event.currentTarget as HTMLSelectElement).value.split(':');
+		if (key && (direction === 'ascending' || direction === 'descending')) sort = { key, direction };
+	}
 </script>
 
 {#snippet value(column: (typeof columns)[number], row: (typeof rows)[number])}
@@ -169,7 +187,26 @@
 
 	<!-- Compact: two-line rows. -->
 	<section class="sm:hidden" aria-label={caption}>
-		{#if !hideCaption}<h3 class="pb-3 text-lg font-semibold">{caption}</h3>{/if}
+		{#if !hideCaption || sortable.length}
+			<div class="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 pb-3">
+				{#if !hideCaption}<h3 class="text-lg font-semibold">{caption}</h3>{/if}
+				{#if sortable.length}
+					<div class="flex min-w-0 flex-col gap-1.5 max-[22rem]:w-full">
+						<label for="{uid}-sort" class="text-sm font-semibold text-lb-ink">{ui.sortBy}</label>
+						<Select id="{uid}-sort" value={sortChoice} onchange={chooseSort}>
+							{#if !sort}<option value="" disabled>{ui.unsorted}</option>{/if}
+							{#each sortable as column (column.key)}
+								{#each directions as direction (direction)}
+									<option value="{column.key}:{direction}">
+										{ui.sortOption(column.label, direction, numeric(column))}
+									</option>
+								{/each}
+							{/each}
+						</Select>
+					</div>
+				{/if}
+			</div>
+		{/if}
 		<ul class="divide-y divide-lb-rule border-y border-lb-rule">
 			{#each sorted as row (rowKey(row))}
 				<li class="flex min-h-14 flex-col justify-center gap-0.5 px-1 py-2">

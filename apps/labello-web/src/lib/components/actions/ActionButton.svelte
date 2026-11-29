@@ -73,6 +73,13 @@
 		if (enabled) actions.run(id);
 	}
 
+	// A completion action fires once per fresh press, also through the button's
+	// own keyboard activation: a held Enter must not confirm the next item.
+	function keydown(event: KeyboardEvent) {
+		if (!action.completion || (event.key !== 'Enter' && event.key !== ' ')) return;
+		if (!actions.admitNativeActivation(event)) event.preventDefault();
+	}
+
 	const own = $derived({
 		type: 'button' as const,
 		'data-action': id,
@@ -83,7 +90,8 @@
 		'aria-keyshortcuts':
 			chords.map((chord) => ariaChord(chord, actions.apple)).join(' ') || undefined,
 		'aria-describedby': describedby,
-		onclick: activate
+		onclick: activate,
+		onkeydown: keydown
 	});
 </script>
 
@@ -98,15 +106,13 @@
 	{/if}
 {/snippet}
 
-{#if iconOnly}
-	<Tooltip text={tooltip}>
-		{#snippet children(props)}
-			<button bind:this={ref} {...mergeProps(props, own, rest)}>{@render content()}</button>
-		{/snippet}
-	</Tooltip>
-{:else}
-	<button bind:this={ref} {...own} {...rest}>{@render content()}</button>
-{/if}
+<!-- One button whether or not the label shows, so a label collapsing under a
+     focused button keeps its focus. Only the icon-only form shows the tooltip. -->
+<Tooltip text={tooltip} disabled={!iconOnly}>
+	{#snippet children(props)}
+		<button bind:this={ref} {...mergeProps(props, own, rest)}>{@render content()}</button>
+	{/snippet}
+</Tooltip>
 {#if reason && !describedBy}<span class="sr-only" id="{uid}-reason">{reason}</span>{/if}
 {#if chords.length}
 	<span class="sr-only" id="{uid}-keys">

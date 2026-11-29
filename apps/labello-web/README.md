@@ -58,16 +58,18 @@ no third-party font and a future CSP needs no font origin.
   registry in `registry.svelte.ts`; buttons (`ActionButton`), the More menu
   (`ActionMenu`), the overflowing bar (`ActionBar`), command search
   (`CommandSearch`, Ctrl+K or ⌘K) and the keyboard all read it. Completion
-  actions fire once per fresh key press. Text fields, menus and dialogs
-  suppress workspace shortcuts; a drawer accepts only its own toggle.
+  actions fire once per fresh key press, through a shortcut or a focused
+  button's own Enter or Space: a held key waits for release. Text fields,
+  menus and dialogs suppress workspace shortcuts; a drawer accepts only its
+  own toggle.
 - Product strings, including action names, live in `src/lib/strings/en.ts`.
 
 In development, `/dev/gallery` shows every component with sample content and
 live sample actions. It renders without the session shell. Production builds
 answer 404 there and drop the gallery module, which `npm run check:bundle`
-verifies. `npm run test:e2e` captures the gallery at desktop, iPad, phone and
-200% zoom widths and checks that the page never scrolls horizontally; set
-`LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
+verifies. `npm run test:e2e` captures the gallery at desktop, iPad, phone,
+200% zoom, 320×568 and 320×320, and checks that the page never scrolls
+horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
 
 ## Content Security Policy
 

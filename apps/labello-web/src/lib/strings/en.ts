@@ -137,8 +137,20 @@ export const ui = {
 	searchUnavailable: 'Not available here',
 	required: 'Required',
 	pixels: 'px',
-	sortAscending: 'sorted ascending',
-	sortDescending: 'sorted descending',
+	sortBy: 'Sort by',
+	unsorted: 'Not sorted',
+	/** A compact sort choice: numbers read lowest/highest first, text A to Z. */
+	sortOption: (column: string, direction: 'ascending' | 'descending', numeric: boolean) =>
+		`${column}, ${
+			numeric
+				? direction === 'ascending'
+					? 'lowest first'
+					: 'highest first'
+				: direction === 'ascending'
+					? 'A to Z'
+					: 'Z to A'
+		}`,
+	fieldError: (label: string, error: string) => `${label}: ${error}`,
 	progress: {
 		label: (done: number, total: number) =>
 			`Dataset progress: ${formatCount(done)} of ${formatCount(total)} images fully labeled. Open details`,

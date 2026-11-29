@@ -1,5 +1,7 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
+	import { findFeedback } from '#lib/feedback/feedback.svelte.js';
+	import { ui } from '#lib/strings/en.js';
 	import { cn } from '#lib/utils.js';
 	import { StateGlyph } from '#lib/components/ui/state/index.js';
 	import type { ControlAttributes } from './types.js';
@@ -8,7 +10,9 @@
 	 * Label above, help below, then the error (filled triangle, danger text) or
 	 * a non-blocking warning (hollow amber triangle). The control receives the
 	 * IDs it must reference, so `aria-describedby` and `aria-invalid` cannot drift.
-	 * Errors never move focus while someone types.
+	 * Errors never move focus while someone types. An error that appears while
+	 * focus is in the field (someone is editing it) is announced once through
+	 * the polite live region; it stays in `aria-describedby` for re-reading.
 	 */
 	let {
 		label,
@@ -37,9 +41,26 @@
 			.filter(Boolean)
 			.join(' ') || undefined
 	);
+
+	const feedback = findFeedback();
+	let root = $state<HTMLElement | null>(null);
+	// The error already known, so a persisting error is not announced per keystroke.
+	let known = untrack(() => error);
+	$effect(() => {
+		const current = error;
+		if (current === known) return;
+		known = current;
+		if (current && root?.contains(document.activeElement))
+			feedback?.announce(
+				ui.fieldError(
+					untrack(() => label),
+					current
+				)
+			);
+	});
 </script>
 
-<div class={cn('flex min-w-0 flex-col gap-1.5', className)}>
+<div bind:this={root} class={cn('flex min-w-0 flex-col gap-1.5', className)}>
 	<label for={id} class="text-sm font-semibold text-lb-ink">{label}</label>
 	{@render control({
 		id,

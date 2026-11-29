@@ -76,6 +76,43 @@ describe('action button', () => {
 		expect(ran).toEqual([]);
 	});
 
+	it('ignores a held Enter on the focused decision until it is released', async () => {
+		const { registry, ran } = registryWith({ confirmAndNext: {} });
+		await render(WithActions, {
+			component: ActionButton,
+			inner: { id: 'confirmAndNext', variant: 'primary', size: 'decision' },
+			registry
+		});
+		const button = page.getByRole('button', { name: 'Confirm & next' });
+		await userEvent.tab();
+		await expect.element(button).toHaveFocus();
+		await userEvent.keyboard('{Enter>3}');
+		expect(ran).toEqual(['confirmAndNext']);
+		await userEvent.keyboard('{/Enter}');
+		await userEvent.keyboard('{Enter}');
+		expect(ran).toEqual(['confirmAndNext', 'confirmAndNext']);
+	});
+
+	it('keeps the same focused button when its label collapses to the icon', async () => {
+		const { registry } = registryWith({ fit: {} });
+		const view = await render(WithActions, {
+			component: ActionButton,
+			inner: { id: 'fit' },
+			registry
+		});
+		const button = page.getByRole('button', { name: 'Fit' });
+		await userEvent.tab();
+		await expect.element(button).toHaveFocus();
+		const element = button.element();
+		await view.rerender({
+			component: ActionButton,
+			inner: { id: 'fit', iconOnly: true },
+			registry
+		});
+		await expect.element(button).toHaveAttribute('aria-label', 'Fit');
+		expect(document.activeElement).toBe(element);
+	});
+
 	it('names an icon-only button and shows the shortcut in its tooltip on focus', async () => {
 		const { registry } = registryWith({ fit: {} });
 		await render(WithActions, {
@@ -165,7 +202,11 @@ describe('command search', () => {
 	it('finds an action by its shortcut', async () => {
 		const { registry } = registryWith({ skip: {}, fit: {} });
 		await render(WithActions, { component: CommandSearch, inner: { open: true }, registry });
+		// The dialog focuses its input after mounting; type only once it has.
+		const input = page.getByRole('combobox', { name: 'Search actions' });
+		await expect.element(input).toHaveFocus();
 		await userEvent.keyboard('x');
+		await expect.element(input).toHaveValue('x');
 		await expect.element(page.getByRole('option', { name: /Skip/ })).toBeVisible();
 		await expect.element(page.getByRole('option', { name: /Fit/ })).not.toBeInTheDocument();
 	});
@@ -277,6 +318,35 @@ describe('forms', () => {
 			.toHaveAccessibleDescription('Shown to annotators. Enter a class name.');
 	});
 
+	it('announces an error introduced while editing once and keeps focus', async () => {
+		const feedback = new Feedback();
+		const messages: string[] = [];
+		const announce = feedback.announce.bind(feedback);
+		feedback.announce = (message, urgency) => {
+			messages.push(message);
+			announce(message, urgency);
+		};
+		await render(FieldHarness, { feedback, validate: true });
+		const input = page.getByRole('textbox', { name: 'Class name' });
+		await input.click();
+		await userEvent.keyboard('{Control>}a{/Control}{Backspace}');
+		await expect.element(input).toHaveAttribute('aria-invalid', 'true');
+		await expect.element(input).toHaveFocus();
+		await expect
+			.element(page.getByTestId('live-polite'))
+			.toHaveTextContent('Class name: Enter a class name.');
+		await expect
+			.element(input)
+			.toHaveAccessibleDescription('Shown to annotators. Enter a class name.');
+		// Still empty after more edits: the same error is not announced again.
+		await userEvent.keyboard('  ');
+		await expect.element(input).toHaveValue('  ');
+		expect(messages).toEqual(['Class name: Enter a class name.']);
+		await userEvent.keyboard('R');
+		await expect.element(input).not.toHaveAttribute('aria-invalid');
+		expect(messages).toEqual(['Class name: Enter a class name.']);
+	});
+
 	it('describes a warning without marking the field invalid', async () => {
 		await render(FieldHarness, { warning: 'This looks like a typo of Robot.' });
 		const input = page.getByRole('textbox', { name: 'Class name' });
@@ -361,6 +431,20 @@ describe('table', () => {
 		await expect.element(list.getByRole('listitem')).toHaveLength(3);
 		await expect.element(list.getByRole('link', { name: 'Robot boxes' })).toBeVisible();
 		expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+	});
+
+	it('offers the same sort keys and directions on Compact', async () => {
+		await page.viewport(390, 844);
+		await render(DataTable, { caption: 'Workflows', columns, rows, rowKey });
+		const list = page.getByRole('region', { name: 'Workflows' });
+		const sortBy = list.getByRole('combobox', { name: 'Sort by' });
+		await expect.element(sortBy).toHaveValue('');
+		await expect.element(sortBy.getByRole('option')).toHaveLength(5); // Not sorted, then two directions per sortable column
+		await sortBy.selectOptions('Images left, lowest first');
+		await expect.element(list.getByRole('listitem').first()).toMatchTextContent(/Goal post boxes/);
+		await sortBy.selectOptions('Workflow, Z to A');
+		await expect.element(list.getByRole('listitem').first()).toMatchTextContent(/Robot boxes/);
+		await expect.element(sortBy).toHaveValue('name:descending');
 	});
 });
 

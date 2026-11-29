@@ -58,13 +58,15 @@
 		>
 			<Dialog.Title class="sr-only">{actionCopy.searchActions.label}</Dialog.Title>
 			<Command.Root vimBindings={false} loop class="flex min-h-0 flex-col">
-				<div class="flex items-center gap-2 border-b border-lb-rule px-4">
+				<!-- The input keeps the shared (inset) focus ring, so focus stays visible
+				     when no result is selected. -->
+				<div class="flex items-center gap-1 border-b border-lb-rule px-3">
 					<SearchIcon class="size-5 text-lb-muted" strokeWidth={1.75} aria-hidden="true" />
 					<Command.Input
 						bind:value={search}
 						placeholder={ui.searchPlaceholder}
 						aria-label={actionCopy.searchActions.label}
-						class="h-14 min-w-0 flex-1 bg-transparent text-base text-lb-ink outline-none placeholder:text-lb-faint"
+						class="h-14 min-w-0 flex-1 rounded-control bg-transparent px-2 text-base text-lb-ink focus-inset placeholder:text-lb-faint"
 					/>
 				</div>
 				<Command.List class="min-h-0 overflow-y-auto p-1.5">

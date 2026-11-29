@@ -8,7 +8,8 @@
 	/**
 	 * Bottom left, above the decision bar, never over the primary button. One
 	 * sentence and at most one action. Toasts never take focus; the live regions
-	 * announce them, so the list itself is not a live region.
+	 * announce them, so the list itself is not a live region. Under reduced
+	 * motion a toast only fades in; it does not slide.
 	 */
 	let { feedback, offset = '5rem' }: { feedback: Feedback; offset?: string } = $props();
 </script>
@@ -21,7 +22,7 @@
 	>
 		{#each feedback.toasts as toast (toast.id)}
 			<li
-				class="motion-fade pointer-events-auto flex animate-in items-center gap-3 rounded-panel bg-popover py-1.5 pr-1.5 pl-3.5 text-sm text-popover-foreground shadow-float duration-(--lb-dur-2) fade-in-0 slide-in-from-bottom-2"
+				class="motion-fade pointer-events-auto flex animate-in items-center gap-3 rounded-panel bg-popover py-1.5 pr-1.5 pl-3.5 text-sm text-popover-foreground shadow-float duration-(--lb-dur-2) fade-in-0 motion-safe:slide-in-from-bottom-2"
 				data-tone={toast.tone}
 			>
 				{#if toast.tone === 'error'}<StateGlyph state="danger" class="size-4" />{/if}
