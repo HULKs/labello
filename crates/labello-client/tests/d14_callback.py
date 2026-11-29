@@ -4,14 +4,29 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import tempfile
 from threading import Thread
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 
 ACCOUNT = {"userId": "d14", "displayName": "D14",
            "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"}
+
+
+# Match create_oauth_flow and random_token in labello-api/src/session.rs.
+def session_token():
+    return uuid4().hex + uuid4().hex
+
+
+def auth_cases():
+    # validate_return_to accepts the default or an absolute URL on a configured
+    # browser origin. Use the origin from the API OAuth flow test.
+    for target in (None, "https://app.example.com/", "https://app.example.com/datasets/ds?tab=review"):
+        # GitHub supplies an opaque temporary code. Use synthetic 20-digit hex codes.
+        yield {"state": session_token(), "code": secrets.token_hex(10), "return_to": target}
 
 
 class Stub(BaseHTTPRequestHandler):
@@ -29,7 +44,7 @@ class Stub(BaseHTTPRequestHandler):
         bodies = {
             "/auth/github/callback": ACCOUNT,
             "/auth/options": {"githubOauth": True, "localAdminLogin": True},
-            "/me": {"account": ACCOUNT, "canCreateDatasets": True, "csrfToken": "fixture"},
+            "/me": {"account": ACCOUNT, "canCreateDatasets": True, "csrfToken": session_token()},
             "/logout": None,
         }
         bodies["/auth/local-admin"] = bodies["/me"]
@@ -63,7 +78,7 @@ def main():
                     ["cargo", "test", "--locked", "-p", "labello-client", "--test",
                      target.name, "--", "--nocapture"],
                     env={**os.environ, "D14_BASE": f"http://127.0.0.1:{server.server_port}",
-                         "D14_TRACE": str(trace)}, check=True,
+                         "D14_CASES": json.dumps(list(auth_cases())), "D14_TRACE": str(trace)}, check=True,
                 )
             finally:
                 server.shutdown()

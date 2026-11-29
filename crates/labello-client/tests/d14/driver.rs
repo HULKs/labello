@@ -2,7 +2,15 @@ use std::fs;
 
 use labello_client::{AuthApi, HttpLabelloApi, OAuthLoginRequest};
 
+#[derive(serde::Deserialize)]
+struct Inputs {
+    state: String,
+    code: String,
+    return_to: Option<String>,
+}
+
 struct Probe {
+    inputs: Inputs,
     base: String,
     violations: Vec<String>,
 }
@@ -31,16 +39,22 @@ macro_rules! invoke {
         struct CallbackCase;
         let _ = CallbackCase;
         let request = labello_client::OAuthCallbackRequest {
-            code: "fixture".into(),
-            state: "fixture".into(),
+            code: $p.inputs.code.clone(),
+            state: $p.inputs.state.clone(),
         };
-        let _ = $api.$name(request).await;
+        let outcome = $api.$name(request).await;
         $p.record(stringify!($name));
+        assert!(outcome.is_ok(), "callback probe failed on a valid-shaped input");
     };
     ($p:ident, $api:ident, github_login_url, $args:tt) => {
-        let request = OAuthLoginRequest { return_to: None };
+        let return_to = $p.inputs.return_to.clone();
+        let request = OAuthLoginRequest { return_to: return_to.clone() };
         let url = $api.github_login_url(request).await.unwrap();
-        assert_eq!(url, format!("{}/auth/github/login", $p.base));
+        let mut expected = url::Url::parse(&$p.base).unwrap().join("/auth/github/login").unwrap();
+        if let Some(target) = return_to {
+            expected.query_pairs_mut().append_pair("returnTo", &target);
+        }
+        assert_eq!(url, expected.as_str());
         $p.record("github_login_url");
     };
     ($p:ident, $api:ident, csrf_token, $args:tt) => {
@@ -49,7 +63,7 @@ macro_rules! invoke {
     };
     ($p:ident, $api:ident, $name:ident, $args:tt) => {
         known_no_arg!($name);
-        let _ = $api.$name().await;
+        $api.$name().await.unwrap();
         $p.record(stringify!($name));
     };
 }
@@ -80,11 +94,16 @@ macro_rules! auth_trait {
         #[tokio::test]
         async fn oauth_callback_belongs_to_navigation() {
             let base = std::env::var("D14_BASE").unwrap();
-            let client = HttpLabelloApi::new(&base).unwrap();
-            let api: &dyn AuthApi = &client;
-            let mut probe = Probe { base, violations: Vec::new() };
-            methods!(probe, api, $($items)*);
-            assert!(probe.violations.is_empty(), "D14: AuthApi requested the OAuth callback: {:?}", probe.violations);
+            let cases: Vec<Inputs> = serde_json::from_str(&std::env::var("D14_CASES").unwrap()).unwrap();
+            let mut violations = Vec::new();
+            for inputs in cases {
+                let client = HttpLabelloApi::new(&base).unwrap();
+                let api: &dyn AuthApi = &client;
+                let mut probe = Probe { base: base.clone(), inputs, violations };
+                methods!(probe, api, $($items)*);
+                violations = probe.violations;
+            }
+            assert!(violations.is_empty(), "D14: AuthApi requested the OAuth callback: {:?}", violations);
         }
     };
     ($other:item $($rest:tt)*) => { auth_trait!($($rest)*); };
