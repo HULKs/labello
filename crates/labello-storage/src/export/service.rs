@@ -528,14 +528,15 @@ impl ExportService {
                 current.cancel.store(true, Ordering::Release);
                 continue;
             }
-            tokio::fs::remove_dir_all(self.job_dir(&id)?)
+            let notice = self.inner.feed.read().clone().map(|feed| {
+                (
+                    feed,
+                    crate::changes::Change::DatasetJobs(current.job.dataset_id.clone()),
+                )
+            });
+            crate::fsjson::remove_directory_with_notice(self.job_dir(&id)?, notice)
                 .await
                 .map_err(|_| ExportFailure::Storage)?;
-            if let Some(feed) = self.inner.feed.read().as_ref() {
-                feed.publish(crate::changes::Change::DatasetJobs(
-                    current.job.dataset_id.clone(),
-                ));
-            }
             jobs.remove(&id);
         }
         Ok(())

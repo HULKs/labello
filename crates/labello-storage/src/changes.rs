@@ -7,6 +7,7 @@ pub enum Change {
     Dataset(DatasetId),
     DatasetJobs(DatasetId),
     Imports(UserId),
+    Preferences(UserId),
 }
 
 #[derive(Clone, Debug)]

@@ -57,6 +57,7 @@ pub struct DatasetRepository {
     explorer_cache: Arc<Mutex<BTreeMap<ImageId, explorer::ImageExplorerSummary>>>,
     pub(crate) review_history_cache: Arc<crate::review_history::ReviewHistoryCache>,
     locks: Arc<Mutex<BTreeMap<ImageId, Arc<AsyncMutex<()>>>>>,
+    pub(crate) ingest_lock: Arc<AsyncMutex<()>>,
     migration_lock: Arc<AsyncMutex<()>>,
     pub(crate) review_config_lock: Arc<AsyncRwLock<()>>,
     migration_complete: Arc<AtomicBool>,
@@ -104,7 +105,7 @@ impl DatasetRepository {
         self
     }
 
-    fn notice(&self) -> crate::fsjson::Notice {
+    pub(crate) fn notice(&self) -> crate::fsjson::Notice {
         self.publication.as_ref().map(|(feed, dataset)| {
             (
                 feed.clone(),
@@ -120,6 +121,7 @@ impl DatasetRepository {
             explorer_cache: Arc::default(),
             review_history_cache: Arc::default(),
             locks: Arc::new(Mutex::new(BTreeMap::new())),
+            ingest_lock: Default::default(),
             migration_lock: Arc::new(AsyncMutex::new(())),
             review_config_lock: Arc::new(AsyncRwLock::new(())),
             migration_complete: Arc::new(AtomicBool::new(false)),

@@ -44,6 +44,22 @@ Import job workspaces and API control records below
 storage-private and must not be consumed directly by API, UI, operator scripts,
 or external integrations.
 
+## Uploads to indexed paths
+
+Uploads reject managed configuration, annotation, user and private metadata paths
+and symlinked parent directories. An upload to an indexed path reconciles it immediately, including when
+`ingest=false` defers discovery of new paths. Identical content keeps its image
+ID. Changed bytes take the image ID derived from their BLAKE3 digest. Other
+paths for the old content retain its identity and history. If the new content
+already exists, the uploaded path becomes another path for that image.
+
+Storage serializes uploads with ingestion. For a changed indexed path it stages
+and validates the replacement, commits the removal of the old path from the
+index, replaces the bytes, then publishes the new index entry. Each index commit
+invalidates dataset reads. A crash between index commits leaves the path
+unindexed. Run ingestion to reconcile the bytes present at restart. Files with
+temporary upload suffixes are ignored by the image scanner.
+
 ## Artifact authority
 
 | Artifact | Classification | Recovery rule |

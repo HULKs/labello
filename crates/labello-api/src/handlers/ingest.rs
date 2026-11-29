@@ -172,6 +172,7 @@ pub(super) async fn upload_images(
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
     let root = normalize_upload_root(&query.root)?;
     repo.safe_relative_root(&root)?;
+    let mut replaced = labello_storage::IngestReport::default();
     let mut written_files = 0usize;
     while let Some(field) = multipart.next_field().await.map_err(multipart_error)? {
         if field.name() != Some("files") {
@@ -181,22 +182,11 @@ pub(super) async fn upload_images(
             continue;
         };
         let relative_path = upload_relative_path(&root, &file_name)?;
-        let path = repo.image_path(&relative_path)?;
-        if let Some(parent) = path.parent() {
-            tokio::fs::create_dir_all(parent).await.map_err(|source| {
-                labello_storage::StorageError::Io {
-                    path: parent.to_path_buf(),
-                    source,
-                }
-            })?;
-        }
         let bytes = field.bytes().await.map_err(multipart_error)?;
-        tokio::fs::write(&path, bytes).await.map_err(|source| {
-            labello_storage::StorageError::Io {
-                path: path.clone(),
-                source,
-            }
-        })?;
+        let update = repo.publish_upload(&relative_path, bytes).await?;
+        replaced.new_images += update.new_images;
+        replaced.changed_paths.extend(update.changed_paths);
+        replaced.duplicate_files.extend(update.duplicate_files);
         written_files += 1;
     }
     if written_files == 0 {
@@ -213,11 +203,14 @@ pub(super) async fn upload_images(
     } else {
         drop(writer);
     }
-    let report = if query.ingest {
+    let mut report = if query.ingest {
         repo.ingest_images().await?
     } else {
         labello_storage::IngestReport::default()
     };
+    report.new_images += replaced.new_images;
+    report.changed_paths.extend(replaced.changed_paths);
+    report.duplicate_files.extend(replaced.duplicate_files);
     let report = storage_ingest_to_client(report);
     tracing::info!(
         event = "upload.completed",

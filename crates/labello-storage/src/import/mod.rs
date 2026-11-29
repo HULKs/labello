@@ -62,7 +62,6 @@ struct PreflightArtifacts {
 
 #[derive(Clone)]
 pub struct ImportService {
-    feed: Arc<parking_lot::RwLock<Option<crate::changes::ChangeFeed>>>,
     datasets_root: Arc<PathBuf>,
     datasets_display_root: Arc<PathBuf>,
     config: Arc<ImportConfig>,
@@ -99,7 +98,7 @@ impl Drop for ActiveBuildGuard {
 
 impl ImportService {
     pub fn with_change_feed(self, feed: crate::changes::ChangeFeed) -> Self {
-        *self.feed.write() = Some(feed);
+        *self.control_store.feed.write() = Some(feed);
         self
     }
 
@@ -173,7 +172,6 @@ impl ImportService {
             config.limits.decoded_image_memory_bytes,
         ));
         Ok(Self {
-            feed: Default::default(),
             datasets_root: Arc::new(datasets_root),
             datasets_display_root: Arc::new(datasets_display_root),
             config: Arc::new(config),
@@ -252,16 +250,10 @@ impl ImportService {
     async fn save_job(&self, job: &ImportJob) -> StorageResult<()> {
         let mut job = job.clone();
         job.updated_at = now();
-        let notice = self.feed.read().clone().map(|feed| {
-            (
-                feed,
-                crate::changes::Change::Imports(job.owner_user_id.clone()),
-            )
-        });
         crate::fsjson::write_json_with_notice(
             &self.job_dir(&job.import_id).join(JOB_FILE),
             &job,
-            notice,
+            self.control_store.owner_notice(&job.owner_user_id),
         )
         .await
     }

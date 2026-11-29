@@ -1,6 +1,20 @@
 use super::*;
 
 impl ImportService {
+    async fn publish_source_files(
+        &self,
+        directory: &Path,
+        index: &SourceIndex,
+        owner: &UserId,
+    ) -> StorageResult<()> {
+        crate::fsjson::write_json_with_notice(
+            &directory.join(source::SOURCE_INDEX_FILE),
+            index,
+            self.control_store.owner_notice(owner),
+        )
+        .await
+    }
+
     pub async fn register_browser_files(
         &self,
         import_id: &ImportId,
@@ -21,13 +35,8 @@ impl ImportService {
         }
         let job_dir = self.job_dir(import_id);
         let mut index = source::load_source_index(&job_dir).await?;
-        let files = source::register_browser_files(
-            &job_dir,
-            &mut index,
-            registrations,
-            &self.config.limits,
-        )
-        .await?;
+        let files = source::register_browser_files(&mut index, registrations, &self.config.limits)?;
+        self.publish_source_files(&job_dir, &index, owner).await?;
         job.phase = ImportJobPhase::Uploading;
         update_job_counts(&mut job, &index);
         self.save_job(&job).await?;
@@ -62,6 +71,7 @@ impl ImportService {
             &self.config.limits,
         )
         .await?;
+        self.publish_source_files(&job_dir, &index, owner).await?;
         update_job_counts(&mut job, &index);
         self.save_job(&job).await?;
         Ok(file)
@@ -116,7 +126,7 @@ impl ImportService {
             &selection,
             &self.config.limits,
         )?;
-        source::save_source_index(&job_dir, &index).await?;
+        self.publish_source_files(&job_dir, &index, owner).await?;
         job.phase = ImportJobPhase::Uploading;
         update_job_counts(&mut job, &index);
         self.save_job(&job).await?;

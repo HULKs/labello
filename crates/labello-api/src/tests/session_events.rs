@@ -154,3 +154,53 @@ async fn session_events_require_login() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn preference_commit_reaches_sibling_session_only() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let owner = UserId::from("person");
+    for user in [owner.clone(), UserId::from("other")] {
+        state
+            .server_store
+            .upsert_user(UserAccount {
+                display_name: user.to_string(),
+                user_id: user,
+                github_user_id: None,
+                github_login: None,
+                created_at: now(),
+                updated_at: now(),
+            })
+            .unwrap();
+    }
+    let writer = state.create_session(owner.clone()).unwrap();
+    let sibling = state.create_session(owner.clone()).unwrap();
+    let other = state.create_session(UserId::from("other")).unwrap();
+    let mut own = open(&state, &format!("labello_session={}", sibling.cookie)).await;
+    let mut foreign = open(&state, &format!("labello_session={}", other.cookie)).await;
+    next(&mut own).await;
+    next(&mut foreign).await;
+    let response = production_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/keybindings")
+                .header(header::COOKIE, format!("labello_session={}", writer.cookie))
+                .header(crate::csrf::HEADER, writer.csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&labello_domain::KeybindingSet::defaults_for(owner))
+                        .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(next(&mut own).await.1, json!({"type":"preferencesChanged"}));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), foreign.next())
+            .await
+            .is_err()
+    );
+}

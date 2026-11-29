@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     DatasetRepository, StorageError, StorageResult,
     error::PathIo,
-    fsjson::{read_json, write_json_atomic},
+    fsjson::{read_json, write_json_with_notice},
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -144,7 +144,8 @@ impl DatasetRepository {
             ends_at: interval_start + std::time::Duration::from_secs(FOCUS_SECONDS as u64),
             task_id,
         });
-        write_json_atomic(&path, &next).await?;
+        *cached = None;
+        write_json_with_notice(&path, &next, self.notice()).await?;
         let windows = next.windows.clone();
         *cached = Some(next);
         Ok(windows)

@@ -58,7 +58,7 @@ impl ImportService {
                     &self.datasets_root,
                     &output,
                     &job.destination_dataset_id,
-                    self.feed.read().clone(),
+                    self.control_store.feed.read().clone(),
                 )?;
                 job.phase = ImportJobPhase::Succeeded;
                 self.save_job(&job).await?;
@@ -84,7 +84,11 @@ impl ImportService {
                 self.active_builds.lock().remove(&job.import_id);
                 self.release_reservation(&job.destination_dataset_id)
                     .await?;
-                remove_if_exists(&self.job_dir(&job.import_id)).await?;
+                crate::fsjson::remove_directory_with_notice(
+                    self.job_dir(&job.import_id),
+                    self.control_store.owner_notice(&job.owner_user_id),
+                )
+                .await?;
                 report.expired_abandoned_jobs += 1;
             } else if matches!(
                 job.phase,
@@ -168,7 +172,11 @@ impl ImportService {
                 self.active_builds.lock().remove(&job.import_id);
                 self.release_reservation(&job.destination_dataset_id)
                     .await?;
-                remove_if_exists(&self.job_dir(&job.import_id)).await?;
+                crate::fsjson::remove_directory_with_notice(
+                    self.job_dir(&job.import_id),
+                    self.control_store.owner_notice(&job.owner_user_id),
+                )
+                .await?;
                 cleaned += 1;
             }
         }

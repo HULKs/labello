@@ -84,15 +84,26 @@ pub(crate) async fn publish_file(
     path: &Path,
     notice: Notice,
 ) -> StorageResult<()> {
+    publish_file_with_sync(temporary, path, notice, sync_directory).await
+}
+
+pub(crate) fn sync_directory(path: &Path) -> StorageResult<()> {
+    std::fs::File::open(path)
+        .and_then(|dir| dir.sync_all())
+        .with_path(path)
+}
+
+pub(crate) async fn publish_file_with_sync(
+    temporary: std::path::PathBuf,
+    path: &Path,
+    notice: Notice,
+    sync: fn(&Path) -> StorageResult<()>,
+) -> StorageResult<()> {
     // Once rename starts, cancellation cannot separate visibility from notification.
     let target = path.to_owned();
     tokio::task::spawn_blocking(move || {
         std::fs::rename(temporary, &target).with_path(&target)?;
-        let result = target.parent().map_or(Ok(()), |parent| {
-            std::fs::File::open(parent)
-                .and_then(|file| file.sync_all())
-                .with_path(parent)
-        });
+        let result = target.parent().map_or(Ok(()), sync);
         // Even a failed directory sync can leave the new file visible.
         if let Some((feed, change)) = notice {
             feed.publish(change);
@@ -102,6 +113,33 @@ pub(crate) async fn publish_file(
     .await
     .map_err(|error| StorageError::Io {
         path: path.to_owned(),
+        source: std::io::Error::other(error),
+    })?
+}
+
+pub(crate) async fn remove_directory_with_notice(
+    path: std::path::PathBuf,
+    notice: Notice,
+) -> StorageResult<()> {
+    let target = path.clone();
+    tokio::task::spawn_blocking(move || {
+        let result = match std::fs::remove_dir_all(&target) {
+            Ok(()) => target.parent().map_or(Ok(()), sync_directory),
+            // A cancelled caller may retry after the first worker finished.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(source) => Err(StorageError::Io {
+                path: target,
+                source,
+            }),
+        };
+        if let Some((feed, change)) = notice {
+            feed.publish(change);
+        }
+        result
+    })
+    .await
+    .map_err(|error| StorageError::Io {
+        path,
         source: std::io::Error::other(error),
     })?
 }

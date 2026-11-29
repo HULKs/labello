@@ -188,3 +188,73 @@ async fn upload_requires_admin_and_rejects_unsafe_paths() {
         .unwrap();
     assert_eq!(unsafe_file_name.status(), StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn deferred_upload_reconciles_indexed_path_and_notifies() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    let original = png_bytes(2, 2);
+    let replacement = png_bytes(3, 3);
+    let repo = state.repo(&DatasetId::from("ds")).unwrap();
+    tokio::fs::write(repo.image_path("images/pixel.png").unwrap(), &original)
+        .await
+        .unwrap();
+    repo.ingest_images().await.unwrap();
+    let mut changes = state.changes.subscribe();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/datasets/ds/uploads?root=images&ingest=false")
+                .header("x-test-user-id", "admin")
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={TEST_BOUNDARY}"),
+                )
+                .body(Body::from(multipart_body("pixel.png", &replacement)))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(1), changes.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        labello_storage::changes::Change::Dataset(DatasetId::from("ds"))
+    );
+    let index = repo.load_images_index().await.unwrap();
+    assert_eq!(index.images_by_hash.len(), 1);
+    let hash = blake3::hash(&replacement).to_hex();
+    let record = &index.images_by_hash[hash.as_str()];
+    assert_eq!(record.image_id, ImageId::from_blake3_hex(hash.as_str()));
+    assert_eq!(record.canonical_path, "images/pixel.png");
+    assert_eq!(record.width, 3);
+    let read_file = |id: &ImageId| {
+        app.clone().oneshot(
+            Request::builder()
+                .uri(format!("/datasets/ds/images/{id}/file"))
+                .header("x-test-user-id", "admin")
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let original_id = ImageId::from_blake3_hex(blake3::hash(&original).to_hex().as_ref());
+    assert_eq!(
+        read_file(&original_id).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let file = read_file(&record.image_id).await.unwrap();
+    assert_eq!(file.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(file.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .as_ref(),
+        replacement.as_slice()
+    );
+}

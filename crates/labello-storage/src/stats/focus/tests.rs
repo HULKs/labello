@@ -49,9 +49,19 @@ async fn focus_is_persisted_across_restart_changes_only_at_boundary_and_rejects_
     })
     .await
     .unwrap();
+    let feed = crate::changes::ChangeFeed::default();
+    let mut notices = feed.subscribe();
+    let repo = repo.with_change_feed(feed, DatasetId::from("dataset"));
     let (initial, concurrent) =
         tokio::join!(repo.scoring_focus(timestamp), repo.scoring_focus(timestamp));
     let initial = initial.unwrap();
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(1), notices.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        crate::changes::Change::Dataset(DatasetId::from("dataset"))
+    );
     assert_eq!(initial, concurrent.unwrap());
     assert_eq!(initial[0].task_id, Some(TaskId::from("a")));
     assert_eq!(initial[0].starts_at, timestamp);
@@ -89,7 +99,7 @@ async fn focus_is_persisted_across_restart_changes_only_at_boundary_and_rejects_
             .any(|file| file.path == ".labello/scoring/focus-v1.json")
     );
     let path = directory.path().join(".labello/scoring/focus-v1.json");
-    write_json_atomic(&path, &serde_json::json!({"version":99,"windows":[]}))
+    crate::fsjson::write_json_atomic(&path, &serde_json::json!({"version":99,"windows":[]}))
         .await
         .unwrap();
     assert!(

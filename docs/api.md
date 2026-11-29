@@ -797,6 +797,8 @@ with a 303 Location response.
 Open an EventSource on `/api/events` through Caddy (`GET /events` on the
 server). The endpoint requires a session cookie. Each SSE message has an
 `id` consisting of the server incarnation and a connection-local sequence.
+Saving account keybindings sends `preferencesChanged` to each active session of that account. The frame contains only its type.
+
 The JSON in `data` follows the generated `SessionEvent` union. Example frames:
 
 ```text
@@ -815,6 +817,10 @@ can produce one invalidation. A dataset change invalidates workflow availability
 presence, statistics and dataset reads for current members. Data admins receive
 `datasetJobsChanged` for their dataset, and an import owner with bootstrap
 authority receives `importsChanged`. Fetch job details with the usual authorized
-read. The 15-second `heartbeat` also invalidates time-dependent lease reads.
+read. The 15-second `heartbeat` also invalidates time-dependent lease reads and
+account identity projections (session profile, account directory, and names on
+peer activity). Refresh those projections on the fixed heartbeat cadence so
+account creation or an OAuth profile refresh cannot disclose login timing to
+other users.
 Logout closes the stream. Expiry is checked at delivery and on heartbeat.
 Keep polling as a fallback during disconnection.

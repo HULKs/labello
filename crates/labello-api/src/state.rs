@@ -141,9 +141,11 @@ impl ApiState {
     }
     pub fn new(datasets_root: impl Into<PathBuf>) -> Self {
         let datasets_root = datasets_root.into();
+        let changes = labello_storage::changes::ChangeFeed::default();
         Self {
             server_store: ServerStore::new(&datasets_root),
-            preferences: labello_storage::UserPreferencesStore::new(&datasets_root),
+            preferences: labello_storage::UserPreferencesStore::new(&datasets_root)
+                .with_change_feed(changes.clone()),
             previews: labello_storage::PreviewCache::new(
                 datasets_root.join(".labello-server/previews"),
                 Default::default(),
@@ -154,7 +156,7 @@ impl ApiState {
             local_admin_user_id: None,
             browser_origins: Arc::new(Vec::new()),
             session_cookie_secure: true,
-            changes: Default::default(),
+            changes,
             shutdown: tokio::sync::watch::channel(false).0,
             incarnation: uuid::Uuid::new_v4(),
             ingest_jobs: Arc::new(RwLock::new(BTreeMap::new())),

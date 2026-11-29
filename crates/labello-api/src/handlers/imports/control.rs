@@ -55,11 +55,9 @@ async fn source_files(
 async fn save_job_control(state: &ApiState, control: &JobControl) -> ApiResult<()> {
     require_service(state)?
         .control_store()
-        .save_job(&control.import_id, control)
+        .save_job(&control.import_id, &control.owner_user_id, control)
         .await
-        .map_err(ApiError::Storage)?;
-    state.changes.publish(storage::changes::Change::Imports(control.owner_user_id.clone()));
-    Ok(())
+        .map_err(ApiError::Storage)
 }
 
 async fn load_job_control(state: &ApiState, import_id: &ImportId) -> ApiResult<JobControl> {

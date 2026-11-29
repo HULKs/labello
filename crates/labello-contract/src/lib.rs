@@ -197,6 +197,7 @@ pub enum SessionEvent {
         dataset_id: String,
     },
     ImportsChanged,
-    /// Revalidate time-dependent lease availability and presence.
+    PreferencesChanged,
+    /// Revalidate leases, presence, and account identity projections.
     Heartbeat,
 }

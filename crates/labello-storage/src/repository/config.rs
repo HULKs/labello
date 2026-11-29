@@ -51,23 +51,36 @@ impl DatasetRepository {
         let path = self.dataset_path();
         let text = toml::to_string_pretty(&DatasetConfig::from_metadata(metadata))
             .with_toml_encode_path(&path)?;
-        let mut file = match tokio::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&path)
-            .await
-        {
-            Ok(file) => file,
-            Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {
-                return Err(StorageError::AlreadyExists(path));
-            }
-            Err(source) => return Err(StorageError::Io { path, source }),
-        };
-        file.write_all(text.as_bytes()).await.with_path(&path)?;
-        if !text.ends_with('\n') {
-            file.write_all(b"\n").await.with_path(&path)?;
-        }
-        file.sync_all().await.with_path(&path)?;
+        let notice = self.notice();
+        let temporary = path.with_extension(format!("tmp-{}", uuid::Uuid::now_v7().simple()));
+        crate::fsjson::write_bytes_atomic(&temporary, text.as_bytes()).await?;
+        let target = path.clone();
+        tokio::task::spawn_blocking(move || {
+            let result = match std::fs::hard_link(&temporary, &target) {
+                Ok(()) => {
+                    let result =
+                        crate::fsjson::sync_directory(target.parent().expect("dataset directory"));
+                    if let Some((feed, change)) = notice {
+                        feed.publish(change);
+                    }
+                    result
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    Err(StorageError::AlreadyExists(target))
+                }
+                Err(source) => Err(StorageError::Io {
+                    path: target,
+                    source,
+                }),
+            };
+            std::fs::remove_file(&temporary).with_path(&temporary)?;
+            result
+        })
+        .await
+        .map_err(|error| StorageError::Io {
+            path,
+            source: std::io::Error::other(error),
+        })??;
         Ok(())
     }
 

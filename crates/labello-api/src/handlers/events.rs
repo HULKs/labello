@@ -108,6 +108,9 @@ impl Subscription {
     async fn authorize(&self, change: Change) -> ApiResult<Option<SessionEvent>> {
         let dataset = match &change {
             Change::Dataset(id) | Change::DatasetJobs(id) => id,
+            Change::Preferences(owner) => {
+                return Ok((owner == &self.user).then_some(SessionEvent::PreferencesChanged));
+            }
             Change::Imports(owner) => {
                 return Ok(
                     (owner == &self.user && self.state.is_bootstrap_admin(owner))
