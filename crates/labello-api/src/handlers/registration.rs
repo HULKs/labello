@@ -39,6 +39,33 @@ fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
             }),
         )
         .api_route(
+            "/datasets/{dataset_id}/configuration",
+            get_with(admin_config::get, |op| {
+                op.id("getConfiguration").security_requirement("session")
+            })
+            .put_with(admin_config::save, |op| {
+                contract::csrf_header(op)
+                    .id("saveConfiguration")
+                    .security_requirement("session")
+                    .response::<409, Json<labello_contract::ErrorEnvelope>>()
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/schema-preview",
+            get_with(admin_config::preview, |op| {
+                op.id("previewSchema").security_requirement("session")
+            }),
+        )
+        .api_route(
+            "/dataset-schema-copies",
+            aide::axum::routing::post_with(admin_config::copy, |op| {
+                contract::csrf_header(op)
+                    .id("copySchema")
+                    .security_requirement("session")
+                    .response::<409, Json<labello_contract::ErrorEnvelope>>()
+            }),
+        )
+        .api_route(
             "/auth/options",
             get_with(auth_options, |op| op.id("authOptions")),
         )

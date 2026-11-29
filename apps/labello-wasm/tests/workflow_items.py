@@ -70,8 +70,7 @@ async def run(kind, artifacts=None, latency_budget_ms=None, server_binary=None, 
                             "geometry": geometry, "authorUserId": "admin", "createdAt": now, "updatedAt": now, "deleted": False},
                             "previous_version": None, "reason": None}})
 
-                await scenario.request("PUT", "/datasets/stylus/admin", data={key: metadata[key] for key in
-                    ["name", "imageRoots", "labelClasses", "tasks", "roleAssignments", "imbalance", "prelabelConfigs"]})
+                await scenario.request("PUT", "/datasets/stylus/admin", data=metadata)
 
                 displayed = []
                 histories = {}

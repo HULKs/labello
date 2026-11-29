@@ -57,7 +57,7 @@ or external integrations.
 | `images/` | Authoritative image bytes addressed by the image index | Include in full backups; omitted from Labello snapshots |
 | `annotations/<image-id>/events.jsonl` | Authoritative append-only audit and workflow history | Replay in sequence; never truncate, reorder, merge, or edit by hand |
 | `annotations/<image-id>/state.json` | Derived, rebuildable cache | Rebuilt automatically when absent, stale by event sequence, on a supported older schema, or with an older review projection generation |
-| `labello.schema.json` | Generated schema bundle | Regenerated during supported artifact migration, configuration saves, and before the first event publication by each repository instance; do not treat it as annotation authority |
+| `labello.schema.json` | Generated schema bundle | Regenerated during dataset initialization, supported artifact migration, configuration saves, and before the first event publication by each repository instance; do not treat it as annotation authority |
 | `.labello-server/users/<user-id>/keybindings.toml` | Authoritative personal keyboard, mouse-button, and pan-drag shortcuts shared across datasets | Include in full-root backups; omitted from dataset snapshots |
 | `<dataset-id>/users/<user-id>/keybindings.toml` | Preserved legacy dataset-specific shortcuts | Retain for explicit migration and rollback; never overwrite from global settings |
 | `.labello/imports/<import-id>/manifest.json` | Authoritative committed import provenance | Must match the dataset and directory import ID |
@@ -115,6 +115,15 @@ The event append is the authoritative commit. If cache publication fails or a
 process stops after that boundary, later state loading replays the event log.
 No transaction spans multiple server processes, multiple dataset roots, or an
 external backup tool.
+
+Administrative configuration and membership share one TOML replacement. Writers
+complete artifact migration, acquire the configuration write guard, reload current
+state, validate, then publish. Configuration revisions hash the canonical serialized
+dataset configuration with BLAKE3. Image-index changes and derived files do not
+participate. The server stores no revision marker. Schema copy acquires the root
+publication lock before the source configuration read guard and holds both through
+destination initialization. Model selection takes its prelabel configuration guard
+before the dataset write guard and releases both before workflow preparation.
 
 Migration transactions complete artifact migration, acquire the repository
 configuration read guard, load and authorize current configuration, then acquire

@@ -328,11 +328,8 @@ impl LabelloApp {
                 UiMessage::AdminSaved { request, result } => match *result {
                     Ok(metadata) => {
                         self.loading.admin = false;
-                        self.sync_work_config(metadata.clone());
-                        self.upsert_dataset_summary(&metadata);
-                        self.datasets.admin_baseline = Some(metadata.clone());
+                        self.apply_saved_admin_config(metadata);
                         self.admin.prelabels.model_checks.clear();
-                        self.datasets.admin_config = Some(metadata);
                         self.clear_admin_draft();
                         self.runtime.error = None;
                         self.request_next_admin_role_save();
@@ -359,11 +356,12 @@ impl LabelloApp {
                 },
                 UiMessage::DatasetRolesSaved { request, result } => {
                     self.loading.roles_user = None;
-                    match result {
-                        Ok(user) => {
+                    match *result {
+                        Ok((user, metadata)) => {
                             replace_dataset_user(&mut self.datasets.users, user.clone());
                             replace_dataset_user(&mut self.datasets.users_baseline, user.clone());
-                            self.sync_role_assignment(&user);
+                            self.apply_saved_admin_config(metadata);
+                            self.sync_summary_roles(&user);
                             self.runtime.error = None;
                             self.request_next_admin_role_save();
                             self.assignment_availability_mutation_completed(

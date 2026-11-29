@@ -30,6 +30,9 @@ pub enum ApiError {
     #[error("not found: {0}")]
     NotFound(String),
 
+    #[error("configuration revision changed")]
+    ConfigConflict(Vec<labello_contract::FieldError>),
+
     #[error("conflict: {0}")]
     Conflict(String),
 
@@ -68,8 +71,10 @@ pub enum ApiError {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ErrorBody {
+struct ErrorBody<'a> {
     error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    field_errors: Option<&'a [labello_contract::FieldError]>,
 }
 
 impl aide::OperationOutput for ApiError {
@@ -84,6 +89,10 @@ impl IntoResponse for ApiError {
             status,
             Json(ErrorBody {
                 error: self.public_message(),
+                field_errors: match &self {
+                    Self::Validation(fields) | Self::ConfigConflict(fields) => Some(fields),
+                    _ => None,
+                },
             }),
         )
             .into_response();
@@ -95,6 +104,10 @@ impl IntoResponse for ApiError {
             });
         use labello_contract::ErrorCode;
         let code = match self {
+            Self::ConfigConflict(fields) => {
+                response.extensions_mut().insert(fields);
+                Some(ErrorCode::Conflict)
+            }
             Self::Validation(fields) => {
                 response.extensions_mut().insert(fields);
                 Some(ErrorCode::Validation)
@@ -125,7 +138,7 @@ impl ApiError {
             | Self::SessionExpired => StatusCode::UNAUTHORIZED,
             ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
-            ApiError::Conflict(_) => StatusCode::CONFLICT,
+            ApiError::ConfigConflict(_) | ApiError::Conflict(_) => StatusCode::CONFLICT,
             Self::ArchiveTooLarge | ApiError::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             ApiError::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::Storage(labello_storage::StorageError::NotFound(_)) => StatusCode::NOT_FOUND,
@@ -176,7 +189,7 @@ impl ApiError {
             }
             Self::Forbidden(_) => "forbidden",
             Self::NotFound(_) => "not_found",
-            Self::Conflict(_) => "conflict",
+            Self::ConfigConflict(_) | Self::Conflict(_) => "conflict",
             Self::ArchiveTooLarge => "archive_too_large",
             Self::PayloadTooLarge(_) => "payload_too_large",
             Self::Unprocessable(_) => "unprocessable_entity",

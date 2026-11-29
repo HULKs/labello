@@ -56,8 +56,7 @@ pub(super) fn callback(mut op: TransformOperation<'_>) -> TransformOperation<'_>
         .response::<401, Json<ErrorEnvelope>>()
 }
 
-pub(super) fn logout(mut op: TransformOperation<'_>) -> TransformOperation<'_> {
-    op.inner_mut().request_body = None;
+pub(super) fn csrf_header(mut op: TransformOperation<'_>) -> TransformOperation<'_> {
     op.inner_mut().parameters.push(
         serde_json::from_value(json!({
             "name":"x-csrf-token","in":"header","description":"Required with a session cookie",
@@ -65,6 +64,12 @@ pub(super) fn logout(mut op: TransformOperation<'_>) -> TransformOperation<'_> {
         }))
         .unwrap(),
     );
+    op
+}
+
+pub(super) fn logout(op: TransformOperation<'_>) -> TransformOperation<'_> {
+    let mut op = csrf_header(op);
+    op.inner_mut().request_body = None;
     op.inner_mut().responses = Some(
         serde_json::from_value(json!({
             "204":{"description":"Session cleared","headers":{"Set-Cookie":header_schema()}}

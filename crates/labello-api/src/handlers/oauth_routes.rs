@@ -149,7 +149,7 @@ async fn assign_initial_annotator_role(state: &ApiState, user_id: &UserId) -> Ap
                 continue;
             }
         };
-        let mut metadata = match repo.load_dataset_config().await {
+        let (writer, mut metadata) = match repo.config_writer().await {
             Ok(metadata) => metadata,
             Err(error) => {
                 tracing::warn!(
@@ -180,7 +180,7 @@ async fn assign_initial_annotator_role(state: &ApiState, user_id: &UserId) -> Ap
             });
         }
         metadata.updated_at = labello_domain::now();
-        repo.save_dataset(&metadata).await?;
+        writer.commit(&metadata).await?;
         tracing::info!(
             event = "auth.oauth.default_role.assigned",
             dataset_id = %dataset_id,

@@ -121,12 +121,16 @@ redacted logs. Clients must display the `x-request-id`, not raw internal state.
 | `GET /me` | Session | No input → `SessionInfo`, `Cache-Control: no-store` |
 | `POST /logout` | Session optional; CSRF when cookie present | No body needed (4 KiB limit) → 204 plus expired session cookie |
 | `GET /datasets` | Session | No input → `DatasetSummary[]` filtered to accessible datasets |
+| `GET /datasets/{dataset_id}/configuration` | Data admin | Editable configuration and membership, including opaque `expectedRevision` |
+| `PUT /datasets/{dataset_id}/configuration` | Data admin, CSRF | Complete staged configuration and membership with `expectedRevision` → committed configuration. A stale save returns 409 with field differences in the standard envelope. |
+| `GET /datasets/{dataset_id}/schema-preview` | Source data admin | Portable classes and tasks plus `sourceRevision` |
+| `POST /dataset-schema-copies` | Bootstrap admin and source data admin, CSRF | Destination `datasetId`, `name`, `adminUserId`, `sourceDatasetId`, and `sourceRevision` → new dataset ID. Stale preview returns 409 with field code `sourceChanged`. |
 | `POST /datasets` | Bootstrap admin | `CreateDatasetRequest` → `DatasetMetadata` |
 | `GET /datasets/{dataset_id}` | Any role | No input → role-sanitized `DatasetMetadata` |
 | `GET /datasets/{dataset_id}/users` | Data admin | No input → `DatasetUser[]` |
 | `PUT /datasets/{dataset_id}/roles` | Data admin | `SetDatasetRolesRequest` → `DatasetUser` |
-| `GET /datasets/{dataset_id}/admin` | Data admin | No input → full configuration `DatasetMetadata` |
-| `PUT /datasets/{dataset_id}/admin` | Data admin | `UpdateDatasetConfigRequest` → full configuration `DatasetMetadata` |
+| `GET /datasets/{dataset_id}/admin` | Data admin | No input → full configuration with `expectedRevision` |
+| `PUT /datasets/{dataset_id}/admin` | Data admin | Full form with opening `expectedRevision` → committed form with fresh revision. A stale form returns 409. |
 | `POST /datasets/{dataset_id}/ingest` | Data admin | No body → `IngestReport` |
 | `POST /datasets/{dataset_id}/ingest-jobs` | Data admin | No body → `IngestJob` |
 | `GET /datasets/{dataset_id}/ingest-jobs/{job_id}` | Data admin | No input → `IngestJob` for the same dataset |
@@ -212,14 +216,26 @@ blocked by the enforced window.
 same name are integers from 1 through 200. Missing values default to two. The
 existing DataAdmin authorization applies; invalid ranges return 400.
 
+Configuration validation returns indexed form paths such as
+`labelClasses[0].color` and `tasks[0].classIds[0]`. Class colors use
+`#RRGGBB`. The optional `maxPendingOverviews` decimal string accepts 1
+through 100000 inclusive. For queue settings, an integer outside the field's
+range returns `outOfRange`, including negative and oversized integers.
+Numeric configuration range errors carry inclusive decimal-string `min` and
+`max` parameters at the indexed field path. This includes visibility and output
+thresholds (0 through 1), YOLO input size (32 through 1280), class count
+(1 through 1000), and model class indices (0 through class count minus one).
+An integer field requires an integer literal within its bounds. Non-numeric
+inputs return `invalidValue`.
+
 ### Creating a dataset from an existing schema
 
-`POST /datasets` accepts optional `schemaSourceDatasetId`. Omitted or null
-creates empty classes and tasks. A source requires DataAdmin access in addition
-to the existing bootstrap-admin creation permission. The server reloads its
-current configuration and validates the copied definitions before initializing
-the destination. Missing, unauthorized, or invalid sources fail creation;
-they never fall back to an empty schema.
+`POST /datasets` creates an empty schema by default. When supplying
+`schemaSourceDatasetId`, include the matching `sourceRevision`. The dedicated
+copy endpoint uses the same revision check. To preview and copy a schema, use
+`GET /datasets/{dataset_id}/schema-preview` and submit its `sourceRevision`
+to `POST /dataset-schema-copies`. The server checks source DataAdmin access
+and holds the source revision through destination initialization.
 
 The copy preserves class and task IDs, names, class relationships, workflow
 settings, instructions text, and skeleton definitions. Manual box-guide migration

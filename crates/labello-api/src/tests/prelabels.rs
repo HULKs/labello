@@ -191,50 +191,29 @@ async fn workflow_model_selection_rejects_new_multiple_models_but_preserves_lega
     second.config_id = "second".into();
     metadata.prelabel_configs.push(second);
     fixture.repo.save_dataset(&metadata).await.unwrap();
-    metadata.tasks[0].prelabel_config_ids.push("second".into());
-    let update = serde_json::to_value(&metadata).unwrap();
-    assert_eq!(
+    let submit = async |metadata: labello_domain::DatasetMetadata| {
+        let baseline = fixture.repo.load_dataset_config().await.unwrap();
+        let revision = labello_domain::DatasetConfig::revision(&baseline).unwrap();
+        let form = labello_client::UpdateDatasetConfigRequest::from_metadata(&metadata, revision);
         fixture
-            .request("PUT", "/datasets/ds/admin", "admin", update.clone())
+            .request(
+                "PUT",
+                "/datasets/ds/admin",
+                "admin",
+                serde_json::to_value(form).unwrap(),
+            )
             .await
-            .status(),
-        StatusCode::BAD_REQUEST
-    );
+            .status()
+    };
+    metadata.tasks[0].prelabel_config_ids.push("second".into());
+    assert_eq!(submit(metadata.clone()).await, StatusCode::BAD_REQUEST);
     // Old datasets can retain their ordered list until an admin chooses a replacement.
     fixture.repo.save_dataset(&metadata).await.unwrap();
-    assert_eq!(
-        fixture
-            .request("PUT", "/datasets/ds/admin", "admin", update)
-            .await
-            .status(),
-        StatusCode::OK
-    );
+    assert_eq!(submit(metadata.clone()).await, StatusCode::OK);
     metadata.tasks[0].prelabel_config_ids.reverse();
-    assert_eq!(
-        fixture
-            .request(
-                "PUT",
-                "/datasets/ds/admin",
-                "admin",
-                serde_json::to_value(&metadata).unwrap()
-            )
-            .await
-            .status(),
-        StatusCode::BAD_REQUEST
-    );
+    assert_eq!(submit(metadata.clone()).await, StatusCode::BAD_REQUEST);
     metadata.tasks[0].prelabel_config_ids.truncate(1);
-    assert_eq!(
-        fixture
-            .request(
-                "PUT",
-                "/datasets/ds/admin",
-                "admin",
-                serde_json::to_value(&metadata).unwrap()
-            )
-            .await
-            .status(),
-        StatusCode::OK
-    );
+    assert_eq!(submit(metadata).await, StatusCode::OK);
 }
 
 #[tokio::test]

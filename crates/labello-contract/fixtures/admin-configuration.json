@@ -1,0 +1,34 @@
+{
+  "configuration": {
+    "expectedRevision": "de8f076e4b6fe448248ea91c1425b933c005509e30683f733a22dd7b576f9c81",
+    "name": "Training",
+    "imageRoots": ["images"],
+    "labelClasses": [],
+    "tasks": [],
+    "members": {"admin": ["data_admin"]},
+    "preloadQueueSize": 2,
+    "historyDepth": 5,
+    "maxPendingOverviews": "32",
+    "switchDwell": 8,
+    "boundingBoxVisibility": {"iouThreshold": 0.9},
+    "prelabelConfigs": []
+  },
+  "conflict": {
+    "code": "conflict",
+    "message": "Request conflicts with current state",
+    "fieldErrors": [{"path": "name", "code": "changed", "params": {"current": "\"Revised training\""}}],
+    "requestId": "example-conflict"
+  },
+  "validation": {
+    "code": "validation",
+    "message": "Invalid request",
+    "fieldErrors": [{"path": "members", "code": "selfDemotion", "params": {}}],
+    "requestId": "example-validation"
+  },
+  "sourceChanged": {
+    "code": "conflict",
+    "message": "Request conflicts with current state",
+    "fieldErrors": [{"path": "sourceRevision", "code": "sourceChanged", "params": {}}],
+    "requestId": "example-source"
+  }
+}

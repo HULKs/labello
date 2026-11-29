@@ -62,8 +62,7 @@ async def run(args):
                 if args.review:
                     metadata = await scenario.request("GET", "/datasets/stylus/admin")
                     metadata["tasks"][0]["review"] = {"workflow": "approval", "allowReviewerCorrections": True}
-                    await scenario.request("PUT", "/datasets/stylus/admin", data={key: metadata[key] for key in
-                        ["name", "imageRoots", "labelClasses", "tasks", "roleAssignments", "imbalance", "prelabelConfigs"]})
+                    await scenario.request("PUT", "/datasets/stylus/admin", data=metadata)
                     for _ in range(4):
                         assignment = await scenario.request("POST", "/datasets/stylus/work-items/claim",
                             data={"selection": {"taskId": f"{args.kind}:fixture", "kind": "annotation", "variant": "overview"}})

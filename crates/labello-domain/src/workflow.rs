@@ -19,14 +19,27 @@ pub const MAX_WORKFLOW_HISTORY_DEPTH: usize = 100;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct WorkflowQueueConfig {
+    #[serde(
+        default = "default_switch_dwell",
+        skip_serializing_if = "is_default_switch_dwell"
+    )]
+    pub switch_dwell: u8,
     pub history_depth: usize,
     /// Images awaiting Overview, not the number of objects they contain.
     pub max_pending_overviews: Option<usize>,
 }
 
+fn default_switch_dwell() -> u8 {
+    8
+}
+fn is_default_switch_dwell(value: &u8) -> bool {
+    *value == default_switch_dwell()
+}
+
 impl Default for WorkflowQueueConfig {
     fn default() -> Self {
         Self {
+            switch_dwell: default_switch_dwell(),
             history_depth: DEFAULT_WORKFLOW_HISTORY_DEPTH,
             max_pending_overviews: None,
         }
@@ -35,7 +48,9 @@ impl Default for WorkflowQueueConfig {
 
 impl WorkflowQueueConfig {
     pub fn validate(&self) -> crate::DomainResult<()> {
-        if self.history_depth > MAX_WORKFLOW_HISTORY_DEPTH || self.max_pending_overviews == Some(0)
+        if !(1..=32).contains(&self.switch_dwell)
+            || self.history_depth > MAX_WORKFLOW_HISTORY_DEPTH
+            || self.max_pending_overviews == Some(0)
         {
             return Err(crate::DomainError::InvalidWorkflow(
                 "invalid workflow queue limits".into(),

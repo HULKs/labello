@@ -137,6 +137,333 @@
         }
       }
     },
+    "/datasets/{dataset_id}/configuration": {
+      "get": {
+        "operationId": "getConfiguration",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Configuration"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "saveConfiguration",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Configuration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Configuration"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "getConfigurationHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/schema-preview": {
+      "get": {
+        "operationId": "previewSchema",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "previewSchemaHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/dataset-schema-copies": {
+      "post": {
+        "operationId": "copySchema",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/auth/options": {
       "get": {
         "operationId": "authOptions",
@@ -846,6 +1173,482 @@
           "conversions"
         ]
       },
+      "Configuration": {
+        "type": "object",
+        "properties": {
+          "boundingBoxVisibility": {
+            "description": "Presentation policy for one image. It never changes annotation or review history.",
+            "type": "object",
+            "properties": {
+              "iouThreshold": {
+                "type": "number",
+                "format": "float",
+                "maximum": 1.0,
+                "minimum": 0.0
+              }
+            },
+            "required": [
+              "iouThreshold"
+            ]
+          },
+          "expectedRevision": {
+            "type": "string"
+          },
+          "historyDepth": {
+            "type": "integer",
+            "format": "uint",
+            "maximum": 100.0,
+            "minimum": 0.0
+          },
+          "imageRoots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "labelClasses": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "classId": {
+                  "type": "string"
+                },
+                "color": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "classId",
+                "color",
+                "name"
+              ]
+            }
+          },
+          "maxPendingOverviews": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "members": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "annotator",
+                  "reviewer",
+                  "adjudicator",
+                  "data_admin"
+                ]
+              },
+              "uniqueItems": true
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "prelabelConfigs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "availableToAnnotators": {
+                  "type": "boolean"
+                },
+                "configId": {
+                  "type": "string"
+                },
+                "execution": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "command": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "server_side"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "command",
+                        "mode"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "acceleration": {
+                          "type": "string",
+                          "enum": [
+                            "web_gpu_preferred",
+                            "wasm_cpu_fallback"
+                          ]
+                        },
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "browser_local"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "acceleration",
+                        "mode"
+                      ]
+                    }
+                  ]
+                },
+                "model": {
+                  "type": "object",
+                  "properties": {
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "location": {
+                      "type": "string"
+                    },
+                    "modelId": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "displayName",
+                    "location",
+                    "modelId"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "outputProcessing": {
+                  "type": "object",
+                  "properties": {
+                    "confidenceThreshold": {
+                      "type": "number",
+                      "format": "float",
+                      "maximum": 1.0,
+                      "minimum": 0.0
+                    },
+                    "suppressOverlapsIou": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "format": "float",
+                      "maximum": 1.0,
+                      "minimum": 0.0
+                    }
+                  },
+                  "required": [
+                    "confidenceThreshold"
+                  ]
+                },
+                "yolo": {
+                  "description": "Missing on historical configuration. Such configurations cannot execute a model.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "classCount": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint32",
+                      "maximum": 1000.0,
+                      "minimum": 1.0
+                    },
+                    "classIds": {
+                      "description": "Legacy positional mapping, retained when reading existing configurations.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "classMappings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "classId": {
+                            "type": "string"
+                          },
+                          "modelClassId": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "maximum": 999.0,
+                            "minimum": 0.0
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "classId",
+                          "modelClassId"
+                        ]
+                      }
+                    },
+                    "inputSize": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "maximum": 1280.0,
+                      "minimum": 32.0
+                    },
+                    "keypoints": {
+                      "type": "array",
+                      "default": [],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "modelDigest": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "outputName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "default": null,
+                  "required": [
+                    "inputSize"
+                  ]
+                }
+              },
+              "required": [
+                "availableToAnnotators",
+                "configId",
+                "execution",
+                "model",
+                "name",
+                "outputProcessing"
+              ]
+            }
+          },
+          "preloadQueueSize": {
+            "type": "integer",
+            "format": "uint",
+            "maximum": 200.0,
+            "minimum": 1.0
+          },
+          "switchDwell": {
+            "type": "integer",
+            "format": "uint8",
+            "maximum": 32.0,
+            "minimum": 1.0
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "annotationType": {
+                  "type": "string",
+                  "enum": [
+                    "bounding_box",
+                    "skeleton"
+                  ]
+                },
+                "classIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "instructions": {
+                  "type": "object",
+                  "properties": {
+                    "title": {
+                      "type": "string"
+                    },
+                    "exampleImages": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "exampleText": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "exampleImages",
+                    "exampleText",
+                    "title"
+                  ]
+                },
+                "manualBoxGuideMigration": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "allowExclusion": {
+                      "type": "boolean"
+                    },
+                    "cardinality": {
+                      "type": "string",
+                      "enum": [
+                        "exactly_one"
+                      ]
+                    },
+                    "guideTaskId": {
+                      "type": "string"
+                    },
+                    "sequence": {
+                      "type": "string",
+                      "enum": [
+                        "imported_spatial_order_v1"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "allowExclusion",
+                    "cardinality",
+                    "guideTaskId",
+                    "sequence"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "prelabelConfigIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "reviewWorkflow": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "approval",
+                    "independent_agreement"
+                  ]
+                },
+                "skeleton": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "allowAbsent": {
+                      "type": "boolean"
+                    },
+                    "allowHidden": {
+                      "type": "boolean"
+                    },
+                    "edges": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "string"
+                          },
+                          "to": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "from",
+                          "to"
+                        ]
+                      }
+                    },
+                    "keypoints": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "required": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "required"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "allowAbsent",
+                    "allowHidden",
+                    "edges",
+                    "keypoints"
+                  ]
+                },
+                "taskId": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "annotationType",
+                "classIds",
+                "enabled",
+                "instructions",
+                "name",
+                "prelabelConfigIds",
+                "reviewWorkflow",
+                "taskId"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "boundingBoxVisibility",
+          "expectedRevision",
+          "historyDepth",
+          "imageRoots",
+          "labelClasses",
+          "members",
+          "name",
+          "prelabelConfigs",
+          "preloadQueueSize",
+          "switchDwell",
+          "tasks"
+        ]
+      },
       "ConversionCapability": {
         "type": "object",
         "properties": {
@@ -893,6 +1696,45 @@
           "dispositions",
           "completion",
           "companion"
+        ]
+      },
+      "CopyRequest": {
+        "type": "object",
+        "properties": {
+          "adminUserId": {
+            "type": "string"
+          },
+          "datasetId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sourceDatasetId": {
+            "type": "string"
+          },
+          "sourceRevision": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "datasetId",
+          "name",
+          "adminUserId",
+          "sourceDatasetId",
+          "sourceRevision"
+        ]
+      },
+      "DatasetPath": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataset_id"
         ]
       },
       "ErrorCode": {
@@ -1081,6 +1923,212 @@
         "required": [
           "code",
           "state"
+        ]
+      },
+      "Preview": {
+        "type": "object",
+        "properties": {
+          "labelClasses": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "classId": {
+                  "type": "string"
+                },
+                "color": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "classId",
+                "color",
+                "name"
+              ]
+            }
+          },
+          "sourceRevision": {
+            "type": "string"
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "annotationType": {
+                  "type": "string",
+                  "enum": [
+                    "bounding_box",
+                    "skeleton"
+                  ]
+                },
+                "classIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "instructions": {
+                  "type": "object",
+                  "properties": {
+                    "title": {
+                      "type": "string"
+                    },
+                    "exampleImages": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "exampleText": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "exampleImages",
+                    "exampleText",
+                    "title"
+                  ]
+                },
+                "manualBoxGuideMigration": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "allowExclusion": {
+                      "type": "boolean"
+                    },
+                    "cardinality": {
+                      "type": "string",
+                      "enum": [
+                        "exactly_one"
+                      ]
+                    },
+                    "guideTaskId": {
+                      "type": "string"
+                    },
+                    "sequence": {
+                      "type": "string",
+                      "enum": [
+                        "imported_spatial_order_v1"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "allowExclusion",
+                    "cardinality",
+                    "guideTaskId",
+                    "sequence"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "prelabelConfigIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "reviewWorkflow": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "approval",
+                    "independent_agreement"
+                  ]
+                },
+                "skeleton": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "allowAbsent": {
+                      "type": "boolean"
+                    },
+                    "allowHidden": {
+                      "type": "boolean"
+                    },
+                    "edges": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "string"
+                          },
+                          "to": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "from",
+                          "to"
+                        ]
+                      }
+                    },
+                    "keypoints": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "required": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "required"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "allowAbsent",
+                    "allowHidden",
+                    "edges",
+                    "keypoints"
+                  ]
+                },
+                "taskId": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "annotationType",
+                "classIds",
+                "enabled",
+                "instructions",
+                "name",
+                "prelabelConfigIds",
+                "reviewWorkflow",
+                "taskId"
+              ]
+            }
+          }
+        },
+        "required": [
+          "labelClasses",
+          "sourceRevision",
+          "tasks"
         ]
       },
       "ReviewSlot": {

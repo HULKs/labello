@@ -117,6 +117,11 @@ pub struct DatasetConfig {
 }
 
 impl DatasetConfig {
+    pub fn revision(metadata: &DatasetMetadata) -> serde_json::Result<String> {
+        let bytes = serde_json::to_vec(&Self::from_metadata(metadata))?;
+        Ok(blake3::hash(&bytes).to_hex().to_string())
+    }
+
     pub fn from_metadata(metadata: &DatasetMetadata) -> Self {
         Self {
             review_policy_version: 1,

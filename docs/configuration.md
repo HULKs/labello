@@ -478,11 +478,12 @@ Administrators configure these settings in Automation. In `labello.dataset.toml`
 [workflowQueue]
 historyDepth = 5
 # maxPendingOverviews = 20
+# switchDwell = 8
 ```
 
 `historyDepth` accepts 0 through 100. It bounds backward navigation and the retained
 forward reservation window, in addition to the current item. `maxPendingOverviews`
-is optional and must be positive when present. It counts distinct images awaiting
+is optional. Configuration saves accept values from 1 through 100000. It counts distinct images awaiting
 Overview, reserving capacity for active object work on new images. Already started
 images can finish their prerequisite objects even at the limit. Omission disables
 the limit. Objects and Overview share one task's image-based completion balance.
@@ -551,3 +552,5 @@ the included Tract backend is single-threaded. Idle processes expire within the
 configured interval plus at most 30 seconds, or earlier under capacity pressure.
 Interactive requests have priority between batch items. Up to 64 wait for admission
 for at most 30 seconds; saturation returns busy; managed preparation reports its pending or failed state.
+
+The revisioned configuration API accepts `switchDwell` from 1 through 32. Missing values in existing workflow queue settings default to 8. The API preserves the legacy imbalance policy.

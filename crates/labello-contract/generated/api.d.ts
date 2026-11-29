@@ -36,6 +36,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/datasets/{dataset_id}/configuration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getConfiguration"];
+        put: operations["saveConfiguration"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["getConfigurationHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/schema-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["previewSchema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["previewSchemaHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/dataset-schema-copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["copySchema"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/options": {
         parameters: {
             query?: never;
@@ -126,6 +174,116 @@ export interface components {
             conversions: components["schemas"]["ConversionCapability"][];
             kinds: components["schemas"]["KindCapability"][];
         };
+        Configuration: {
+            /** @description Presentation policy for one image. It never changes annotation or review history. */
+            boundingBoxVisibility: {
+                /** Format: float */
+                iouThreshold: number;
+            };
+            expectedRevision: string;
+            /** Format: uint */
+            historyDepth: number;
+            imageRoots: string[];
+            labelClasses: {
+                description?: string | null;
+                classId: string;
+                color: string;
+                name: string;
+            }[];
+            maxPendingOverviews?: string | null;
+            members: {
+                [key: string]: ("annotator" | "reviewer" | "adjudicator" | "data_admin")[];
+            };
+            name: string;
+            prelabelConfigs: {
+                availableToAnnotators: boolean;
+                configId: string;
+                execution: {
+                    command: string[];
+                    /** @enum {string} */
+                    mode: "server_side";
+                } | {
+                    /** @enum {string} */
+                    acceleration: "web_gpu_preferred" | "wasm_cpu_fallback";
+                    /** @enum {string} */
+                    mode: "browser_local";
+                };
+                model: {
+                    displayName: string;
+                    location: string;
+                    modelId: string;
+                    version?: string | null;
+                };
+                name: string;
+                outputProcessing: {
+                    /** Format: float */
+                    confidenceThreshold: number;
+                    /** Format: float */
+                    suppressOverlapsIou?: number | null;
+                };
+                /**
+                 * @description Missing on historical configuration. Such configurations cannot execute a model.
+                 * @default null
+                 */
+                yolo: {
+                    /** Format: uint32 */
+                    classCount?: number | null;
+                    /** @description Legacy positional mapping, retained when reading existing configurations. */
+                    classIds?: string[];
+                    classMappings?: {
+                        classId: string;
+                        /** Format: uint32 */
+                        modelClassId: number;
+                    }[];
+                    /** Format: uint32 */
+                    inputSize: number;
+                    /** @default [] */
+                    keypoints: string[];
+                    modelDigest?: string | null;
+                    outputName?: string | null;
+                } | null;
+            }[];
+            /** Format: uint */
+            preloadQueueSize: number;
+            /** Format: uint8 */
+            switchDwell: number;
+            tasks: {
+                /** @enum {string} */
+                annotationType: "bounding_box" | "skeleton";
+                classIds: string[];
+                enabled: boolean;
+                instructions: {
+                    title: string;
+                    exampleImages: string[];
+                    exampleText: string;
+                };
+                manualBoxGuideMigration?: {
+                    allowExclusion: boolean;
+                    /** @enum {string} */
+                    cardinality: "exactly_one";
+                    guideTaskId: string;
+                    /** @enum {string} */
+                    sequence: "imported_spatial_order_v1";
+                } | null;
+                name: string;
+                prelabelConfigIds: string[];
+                /** @enum {string} */
+                reviewWorkflow: "none" | "approval" | "independent_agreement";
+                skeleton?: {
+                    allowAbsent: boolean;
+                    allowHidden: boolean;
+                    edges: {
+                        from: string;
+                        to: string;
+                    }[];
+                    keypoints: {
+                        name: string;
+                        required: boolean;
+                    }[];
+                } | null;
+                taskId: string;
+            }[];
+        };
         ConversionCapability: {
             cardinality: string;
             companion: string;
@@ -137,6 +295,16 @@ export interface components {
             policyRevision: number;
             sequence: string;
             source: components["schemas"]["KindKey"];
+        };
+        CopyRequest: {
+            adminUserId: string;
+            datasetId: string;
+            name: string;
+            sourceDatasetId: string;
+            sourceRevision: string;
+        };
+        DatasetPath: {
+            dataset_id: string;
         };
         /** @enum {string} */
         ErrorCode: "validation" | "sessionExpired" | "csrfFailure" | "methodNotAllowed" | "payloadTooLarge" | "archiveTooLarge" | "busy" | "unauthenticated" | "forbidden" | "notFound" | "conflict" | "internalError";
@@ -186,6 +354,51 @@ export interface components {
         OAuthCallback: {
             code: string;
             state: string;
+        };
+        Preview: {
+            labelClasses: {
+                description?: string | null;
+                classId: string;
+                color: string;
+                name: string;
+            }[];
+            sourceRevision: string;
+            tasks: {
+                /** @enum {string} */
+                annotationType: "bounding_box" | "skeleton";
+                classIds: string[];
+                enabled: boolean;
+                instructions: {
+                    title: string;
+                    exampleImages: string[];
+                    exampleText: string;
+                };
+                manualBoxGuideMigration?: {
+                    allowExclusion: boolean;
+                    /** @enum {string} */
+                    cardinality: "exactly_one";
+                    guideTaskId: string;
+                    /** @enum {string} */
+                    sequence: "imported_spatial_order_v1";
+                } | null;
+                name: string;
+                prelabelConfigIds: string[];
+                /** @enum {string} */
+                reviewWorkflow: "none" | "approval" | "independent_agreement";
+                skeleton?: {
+                    allowAbsent: boolean;
+                    allowHidden: boolean;
+                    edges: {
+                        from: string;
+                        to: string;
+                    }[];
+                    keypoints: {
+                        name: string;
+                        required: boolean;
+                    }[];
+                } | null;
+                taskId: string;
+            }[];
         };
         ReviewSlot: {
             /** @constant */
@@ -316,6 +529,212 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    getConfiguration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Configuration"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    saveConfiguration: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Configuration"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Configuration"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getConfigurationHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    previewSchema: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preview"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    previewSchemaHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    copySchema: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopyRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
         };
     };
