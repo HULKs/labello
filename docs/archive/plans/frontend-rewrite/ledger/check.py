@@ -42,7 +42,7 @@ def check():
             raise ValueError(f"Expected ledger columns {COLUMNS}, got {reader.fieldnames}")
         for row in reader:
             case = row["id"]
-            if case in seen or not all(row.values()) or None in row:
+            if case in seen or None in row or not all(value and value.strip() for value in row.values()):
                 raise ValueError(f"Duplicate or incomplete row {case}")
             if row["disposition"] not in {"keep", "change", "drop", "defer"}:
                 raise ValueError(f"Invalid disposition for {case}")
