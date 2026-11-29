@@ -1,5 +1,5 @@
 import { deflateSync } from 'node:zlib';
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 const datasetId = 'e2e';
 const taskId = 'bounding_box:ball';
@@ -38,94 +38,123 @@ function png(width: number, height: number): Buffer {
 	]);
 }
 
-async function ok(response: Awaited<ReturnType<APIRequestContext['get']>>) {
-	expect(response.status(), await response.text()).toBeLessThan(300);
-	return response;
+interface Sent {
+	status: number;
+	body: unknown;
+}
+
+type Body =
+	{ json: unknown } | { file: { field: string; name: string; type: string; base64: string } };
+
+/**
+ * Sends an authenticated API request from inside the page. The session's
+ * CSRF value is read and used in the browser only, so it never reaches
+ * Playwright's call logs, error messages or test artifacts.
+ */
+async function send(page: Page, method: string, path: string, body?: Body): Promise<Sent> {
+	const sent = await page.evaluate(
+		async ({ method, path, body }) => {
+			const me = (await (await fetch('/api/me')).json()) as { csrfToken: string };
+			const headers: Record<string, string> = { 'x-csrf-token': me.csrfToken };
+			let payload: BodyInit | undefined;
+			if (body && 'json' in body) {
+				headers['content-type'] = 'application/json';
+				payload = JSON.stringify(body.json);
+			} else if (body) {
+				const bytes = Uint8Array.from(atob(body.file.base64), (char) => char.charCodeAt(0));
+				payload = new FormData();
+				payload.append(
+					body.file.field,
+					new Blob([bytes], { type: body.file.type }),
+					body.file.name
+				);
+			}
+			const response = await fetch(`/api${path}`, { method, headers, body: payload });
+			const text = await response.text();
+			return { status: response.status, text };
+		},
+		{ method, path, body }
+	);
+	return { status: sent.status, body: sent.text ? (JSON.parse(sent.text) as unknown) : null };
+}
+
+async function ok(page: Page, method: string, path: string, body?: Body): Promise<unknown> {
+	const sent = await send(page, method, path, body);
+	expect(sent.status, `${method} ${path}: ${JSON.stringify(sent.body)}`).toBeLessThan(300);
+	return sent.body;
 }
 
 /** Seed one bounding-box object through the current administration routes. */
 async function seedOneObject(page: Page) {
-	const request = page.request;
-	const me = (await (await ok(await request.get('/api/me'))).json()) as { csrfToken: string };
-	const headers = { 'x-csrf-token': me.csrfToken };
-	await ok(
-		await request.post('/api/datasets', {
-			headers,
-			data: { datasetId, name: 'Playwright', adminUserId: 'admin' }
-		})
-	);
-	const metadata = (await (
-		await ok(await request.get(`/api/datasets/${datasetId}/admin`))
-	).json()) as Record<string, unknown>;
-	await ok(
-		await request.put(`/api/datasets/${datasetId}/admin`, {
-			headers,
-			data: {
-				name: metadata.name,
-				imageRoots: metadata.imageRoots,
-				labelClasses: [{ classId: 'ball', name: 'Ball', color: '#FF9A2E', description: null }],
-				tasks: [
-					{
-						taskId,
-						name: 'Ball boxes',
-						annotationType: 'bounding_box',
-						classIds: ['ball'],
-						instructions: { title: 'Box every ball', exampleText: '', exampleImages: [] },
-						skeleton: null,
-						review: { workflow: 'approval', allowReviewerCorrections: false },
-						prelabelConfigIds: [],
-						enabled: true
-					}
-				],
-				roleAssignments: metadata.roleAssignments,
-				imbalance: metadata.imbalance,
-				prelabelConfigs: metadata.prelabelConfigs
-			}
-		})
-	);
-	await ok(
-		await request.post(`/api/datasets/${datasetId}/uploads?root=uploads/e2e&ingest=true`, {
-			headers,
-			multipart: { files: { name: 'frame.png', mimeType: 'image/png', buffer: png(8, 6) } }
-		})
-	);
-	const images = (await (
-		await ok(await request.get(`/api/datasets/${datasetId}/images`))
-	).json()) as {
+	await ok(page, 'POST', '/datasets', {
+		json: { datasetId, name: 'Playwright', adminUserId: 'admin' }
+	});
+	const metadata = (await ok(page, 'GET', `/datasets/${datasetId}/admin`)) as Record<
+		string,
+		unknown
+	>;
+	await ok(page, 'PUT', `/datasets/${datasetId}/admin`, {
+		json: {
+			name: metadata.name,
+			imageRoots: metadata.imageRoots,
+			labelClasses: [{ classId: 'ball', name: 'Ball', color: '#FF9A2E', description: null }],
+			tasks: [
+				{
+					taskId,
+					name: 'Ball boxes',
+					annotationType: 'bounding_box',
+					classIds: ['ball'],
+					instructions: { title: 'Box every ball', exampleText: '', exampleImages: [] },
+					skeleton: null,
+					review: { workflow: 'approval', allowReviewerCorrections: false },
+					prelabelConfigIds: [],
+					enabled: true
+				}
+			],
+			roleAssignments: metadata.roleAssignments,
+			imbalance: metadata.imbalance,
+			prelabelConfigs: metadata.prelabelConfigs
+		}
+	});
+	await ok(page, 'POST', `/datasets/${datasetId}/uploads?root=uploads/e2e&ingest=true`, {
+		file: {
+			field: 'files',
+			name: 'frame.png',
+			type: 'image/png',
+			base64: png(8, 6).toString('base64')
+		}
+	});
+	const images = (await ok(page, 'GET', `/datasets/${datasetId}/images`)) as {
 		items: { image: { imageId: string } }[];
 	};
 	const imageId = images.items[0]?.image.imageId;
 	expect(imageId).toBeTruthy();
 	const now = new Date().toISOString();
-	await ok(
-		await request.post(`/api/datasets/${datasetId}/images/${imageId}/admin/events`, {
-			headers,
-			data: {
-				payload: {
-					kind: 'annotation_version_created',
-					annotation: {
-						annotationId: 'ann_e2e',
-						version: 1,
-						taskId,
-						classId: 'ball',
+	await ok(page, 'POST', `/datasets/${datasetId}/images/${imageId}/admin/events`, {
+		json: {
+			payload: {
+				kind: 'annotation_version_created',
+				annotation: {
+					annotationId: 'ann_e2e',
+					version: 1,
+					taskId,
+					classId: 'ball',
+					type: 'bounding_box',
+					source: { source: 'human' },
+					geometry: {
 						type: 'bounding_box',
-						source: { source: 'human' },
-						geometry: {
-							type: 'bounding_box',
-							geometry: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 }
-						},
-						authorUserId: 'admin',
-						createdAt: now,
-						updatedAt: now,
-						deleted: false
+						geometry: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 }
 					},
-					previous_version: null,
-					reason: null
-				}
+					authorUserId: 'admin',
+					createdAt: now,
+					updatedAt: now,
+					deleted: false
+				},
+				previous_version: null,
+				reason: null
 			}
-		})
-	);
-	return headers;
+		}
+	});
 }
 
 test('acquires, displays and confirms a real box object across a stale revision', async ({
@@ -134,7 +163,7 @@ test('acquires, displays and confirms a real box object across a stale revision'
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Sign in as local administrator' }).click();
 	await expect(page.getByRole('heading', { name: 'Open a workflow' })).toBeVisible();
-	const headers = await seedOneObject(page);
+	await seedOneObject(page);
 
 	const displayed = page.waitForResponse('**/api/work/box-objects/display');
 	await page.getByLabel('Dataset ID').fill(datasetId);
@@ -146,7 +175,7 @@ test('acquires, displays and confirms a real box object across a stale revision'
 	await expect(confirm).toHaveAttribute('aria-disabled', 'false');
 
 	// Another tab opening the same item renews it, so this tab's revision is stale.
-	await ok(await page.request.post('/api/work/box-objects/display', { headers, data: target }));
+	await ok(page, 'POST', '/work/box-objects/display', { json: target });
 	await confirm.click();
 	await expect(page.getByRole('alert').filter({ hasText: 'This object changed' })).toBeVisible();
 	await expect(confirm).toHaveAttribute('aria-disabled', 'true');
@@ -159,10 +188,9 @@ test('acquires, displays and confirms a real box object across a stale revision'
 
 	// Replaying the committed command returns its original receipt.
 	const first = await committed;
-	const replay = await page.request.post('/api/work/box-objects/confirm', {
-		headers,
-		data: first.request().postDataJSON() as unknown
+	const replay = await send(page, 'POST', '/work/box-objects/confirm', {
+		json: first.request().postDataJSON() as unknown
 	});
-	expect(replay.status()).toBe(200);
-	expect(await replay.json()).toEqual(await first.json());
+	expect(replay.status).toBe(200);
+	expect(replay.body).toEqual(await first.json());
 });

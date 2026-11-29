@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { useWork } from '#lib/app-context.js';
 	import { start } from '#lib/strings/en.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 
+	const work = useWork();
 	let datasetId = $state('');
 	let workflow = $state('');
 
@@ -12,6 +14,8 @@
 		const dataset = datasetId.trim();
 		const task = workflow.trim();
 		if (!dataset || !task) return;
+		// Submitting is the intent to label; the coordinator acts once the route arrives.
+		work.start({ datasetId: dataset, taskId: task });
 		const path = resolve('/datasets/[datasetId]/annotate', { datasetId: dataset });
 		// The path is resolved; only the workflow query is appended.
 		// eslint-disable-next-line svelte/no-navigation-without-resolve

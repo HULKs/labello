@@ -38,7 +38,8 @@ export const start = {
 	body: 'Enter the dataset and the workflow you want to label.',
 	dataset: 'Dataset ID',
 	workflow: 'Workflow ID',
-	open: 'Start labeling'
+	open: 'Start labeling',
+	choose: 'Choose a workflow'
 };
 
 export const work = {
@@ -59,6 +60,11 @@ export const work = {
 	imageLabel: 'Image',
 	objectLabel: 'Object',
 	unavailableReason: 'Nothing to confirm yet',
+	notStartedReason: 'Start labeling to get an object',
+	notStarted: {
+		title: 'Nothing reserved for you yet',
+		body: 'Start labeling to reserve the next object in this workflow. Opening this page alone reserves nothing.'
+	} satisfies Notice,
 	source: (source: ObjectSource): string => {
 		switch (source.kind) {
 			case 'annotation':

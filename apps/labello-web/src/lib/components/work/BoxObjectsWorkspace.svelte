@@ -2,13 +2,31 @@
 	import type { ApiFailure } from '#lib/api/client.js';
 	import { work as copy, start } from '#lib/strings/en.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import type { BoxObjectsWork } from '#lib/work/box-objects.svelte.js';
+	import type {
+		BoxObjectsWork,
+		ItemIdentity,
+		WorkflowSelection
+	} from '#lib/work/box-objects.svelte.js';
 	import OutcomeNotice from './OutcomeNotice.svelte';
 
-	let { work, taskId }: { work: BoxObjectsWork; taskId: string } = $props();
+	let { work, selection }: { work: BoxObjectsWork; selection: WorkflowSelection | undefined } =
+		$props();
 
-	const view = $derived(work.view);
+	const taskId = $derived(selection?.taskId ?? '');
+	// The coordinator decides whether this route's workflow is the one it holds;
+	// anything else renders as idle, so no decision reaches an object not on screen.
+	const view = $derived(work.viewFor(selection));
+	const started = $derived(work.isActive(selection));
 	const claimed = $derived(view.kind === 'claimed' ? view : undefined);
+	const target = $derived<ItemIdentity | undefined>(
+		claimed && selection
+			? {
+					selection,
+					imageId: claimed.item.imageId,
+					assignmentId: claimed.item.assignmentId
+				}
+			: undefined
+	);
 	const confirmation = $derived(claimed?.confirmation);
 	const canConfirm = $derived(
 		!!claimed?.displayed && confirmation?.kind !== 'sending' && confirmation?.kind !== 'conflict'
@@ -46,7 +64,7 @@
 		if (event.key !== ' ' || event.repeat || event.defaultPrevented) return;
 		if (event.altKey || event.ctrlKey || event.metaKey || isTyping(event.target)) return;
 		event.preventDefault();
-		work.confirm();
+		if (canConfirm) work.confirm(target);
 	}
 </script>
 
@@ -65,10 +83,16 @@
 
 	<!-- Canvas well. The image renderer arrives with the canvas package. -->
 	<div class="flex min-h-0 flex-1 flex-col bg-lb-ground px-6 py-8 sm:px-10 sm:py-12">
-		{#if !taskId}
+		{#if !selection}
 			<OutcomeNotice state="pending" title={start.title} body={start.body}>
 				{#snippet actions()}
-					<Button href="/">{start.open}</Button>
+					<Button href="/">{start.choose}</Button>
+				{/snippet}
+			</OutcomeNotice>
+		{:else if !started}
+			<OutcomeNotice state="pending" title={copy.notStarted.title} body={copy.notStarted.body}>
+				{#snippet actions()}
+					<Button onclick={() => work.start(selection)}>{start.open}</Button>
 				{/snippet}
 			</OutcomeNotice>
 		{:else if view.kind === 'idle' || view.kind === 'acquiring'}
@@ -91,20 +115,20 @@
 		{:else if view.kind === 'empty'}
 			<OutcomeNotice state="complete" title={copy.empty.title} body={copy.empty.body}>
 				{#snippet actions()}
-					<Button onclick={() => work.checkAgain()}>{copy.checkAgain}</Button>
+					<Button onclick={() => work.checkAgain(selection)}>{copy.checkAgain}</Button>
 				{/snippet}
 			</OutcomeNotice>
 		{:else if view.kind === 'blocked'}
 			{@const notice = copy.blocked[view.reason]}
 			<OutcomeNotice state="warning" title={notice.title} body={notice.body}>
 				{#snippet actions()}
-					<Button onclick={() => work.checkAgain()}>{copy.checkAgain}</Button>
+					<Button onclick={() => work.checkAgain(selection)}>{copy.checkAgain}</Button>
 				{/snippet}
 			</OutcomeNotice>
 		{:else if view.kind === 'retryLater'}
 			<OutcomeNotice state="progress" title={copy.retryLater.title} body={copy.retryLater.body}>
 				{#snippet actions()}
-					<Button onclick={() => work.checkAgain()}>{copy.checkNow}</Button>
+					<Button onclick={() => work.checkAgain(selection)}>{copy.checkNow}</Button>
 				{/snippet}
 			</OutcomeNotice>
 		{:else if view.kind === 'failed'}
@@ -117,7 +141,7 @@
 				reference={notice.reference}
 			>
 				{#snippet actions()}
-					<Button onclick={() => work.checkAgain()}>{copy.retry}</Button>
+					<Button onclick={() => work.checkAgain(selection)}>{copy.retry}</Button>
 				{/snippet}
 			</OutcomeNotice>
 		{/if}
@@ -131,12 +155,12 @@
 			{#if confirmation?.kind === 'conflict'}
 				<div class="flex flex-wrap items-center gap-3" role="alert">
 					<p class="text-sm text-lb-ink">{copy.conflict}</p>
-					<Button size="sm" onclick={() => work.reload()}>{copy.reload}</Button>
+					<Button size="sm" onclick={() => target && work.reload(target)}>{copy.reload}</Button>
 				</div>
 			{:else if confirmation?.kind === 'unreachable'}
 				<div class="flex flex-wrap items-center gap-3" role="alert">
 					<p class="text-sm text-lb-ink">{copy.confirmUnreachable}</p>
-					<Button size="sm" onclick={() => work.confirm()}>{copy.retry}</Button>
+					<Button size="sm" onclick={() => work.confirm(target)}>{copy.retry}</Button>
 				</div>
 			{:else if confirmation?.kind === 'failed'}
 				{@const notice = failureNotice(confirmation.failure)}
@@ -146,8 +170,10 @@
 							{notice.reference}
 						</span>{/if}
 				</p>
-			{:else if !claimed && taskId}
-				<p class="text-sm text-lb-faint" id="confirm-unavailable">{copy.unavailableReason}</p>
+			{:else if !claimed && selection}
+				<p class="text-sm text-lb-faint" id="confirm-unavailable">
+					{started ? copy.unavailableReason : copy.notStartedReason}
+				</p>
 			{/if}
 		</div>
 		<p class="sr-only" role="status">{work.status}</p>
@@ -158,11 +184,11 @@
 			class="relative overflow-hidden"
 			aria-disabled={!canConfirm}
 			aria-keyshortcuts={copy.confirmShortcut}
-			aria-describedby={!claimed && taskId
+			aria-describedby={!claimed && selection
 				? 'confirm-unavailable confirm-shortcut'
 				: 'confirm-shortcut'}
 			onclick={() => {
-				if (canConfirm) work.confirm();
+				if (canConfirm) work.confirm(target);
 			}}
 		>
 			{copy.confirm}

@@ -28,3 +28,6 @@ test-results
 # Playwright reports
 /playwright-report
 /blob-report
+
+# Vitest browser failure screenshots
+/.vitest

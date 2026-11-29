@@ -9,9 +9,11 @@ slice: acquire, display and confirm, with every acquisition outcome.
 
 - **SvelteKit in single-page mode** with `@sveltejs/adapter-static`
   (`fallback: 'index.html'`, `ssr = false`). The output is a static bundle with
-  hashed immutable assets under `_app/immutable/`. Caddy serves it on the same
-  origin as `/api` and falls back to `index.html` for history routes (F4).
-  There is no Node server in production. SvelteKit was chosen over a plain
+  hashed immutable assets under `_app/immutable/`. At cutover, Caddy serves it
+  on the same origin as `/api` and falls back to `index.html` for history
+  routes (F4). That Caddy fallback and the immutable-asset cache headers are
+  cutover work (packages 28 and 44); the current deployment does not serve this
+  bundle. There is no Node server in production. SvelteKit was chosen over a plain
   Vite router for typed route parameters, `beforeNavigate` for the shared
   draft and lease decision path, and shallow routing for the query-state
   Statistics and Settings overlays (area 15).
@@ -24,10 +26,24 @@ slice: acquire, display and confirm, with every acquisition outcome.
 - **Server state** uses TanStack Query (session, sign-in options). Lease
   commands go through one coordinator per tab,
   `src/lib/work/box-objects.svelte.ts`; routes never claim on mount or release
-  on unmount.
+  on unmount. Opening a work URL reserves nothing: work starts only from
+  **Start labeling**. The shell reports the route to the coordinator, and
+  leaving the workflow cancels automatic checks and ignores late answers. The
+  workspace shows, and decides on, only the object of the workflow on the
+  current route.
 - **Styling** is Tailwind v4 with shadcn-svelte (Bits UI) components wired to
   the Touchline tokens in `src/app.css`. Dark only. Product strings live in
   `src/lib/strings/en.ts`.
+
+## Content Security Policy
+
+`build/index.html` boots the app with an inline `<script>` that SvelteKit
+generates, and its content changes with each build. A policy with
+`script-src 'self'` blocks it and the page stays blank. Before Caddy sends a
+CSP for this bundle, the cutover must allow that script, for example with
+SvelteKit's `kit.csp` in `hash` mode or a header that carries the build's
+script hash. `'unsafe-inline'` is not an acceptable fix. No CSP is sent for the
+bundle today.
 
 ## Commands
 
@@ -81,7 +97,11 @@ sessions use a placeholder CSRF value; no fixture or test carries a credential.
 `LABELLO_SERVER_BIN`. The setup writes a configuration with a temporary
 datasets root, loopback development login and the preview origin, starts the
 server, and removes the root afterwards. `LABELLO_E2E_API_PORT` and
-`LABELLO_E2E_WEB_PORT` change the ports (18080 and 4175). The journey signs in,
+`LABELLO_E2E_WEB_PORT` change the ports (18080 and 4175). The live journeys
+hold a real session, so they record no trace, video or HAR, which would capture
+the CSRF value and session cookie. A failure keeps a screenshot and the error
+context. Authenticated seeding runs inside the page, so the CSRF value never
+reaches Playwright's call logs. The journey signs in,
 seeds one box through the current administration routes, then acquires,
 displays and confirms it across a stale revision and replays the committed
 confirmation.

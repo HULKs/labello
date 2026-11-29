@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { page } from '$app/state';
 	import { createQuery } from '@tanstack/svelte-query';
 	import { createLabelloApi } from '#lib/api/client.js';
@@ -8,6 +8,7 @@
 	import { queryKeys } from '#lib/query.js';
 	import { shell, work as workCopy } from '#lib/strings/en.js';
 	import { BoxObjectsWork } from '#lib/work/box-objects.svelte.js';
+	import { workflowFromRoute } from '#lib/work/route.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import OutcomeNotice from '#lib/components/work/OutcomeNotice.svelte';
 	import AppBar from './AppBar.svelte';
@@ -26,9 +27,17 @@
 			csrfToken: () => (session.data?.kind === 'signedIn' ? session.data.csrfToken : undefined)
 		})
 	);
-	provideWork(new BoxObjectsWork(api));
+	const work = provideWork(new BoxObjectsWork(api));
 
 	const signedIn = $derived(session.data?.kind === 'signedIn' ? session.data : undefined);
+	const routeWorkflow = $derived(workflowFromRoute(page.route.id, page.params, page.url));
+
+	// The one place the tab's route reaches the coordinator. Leaving a workflow,
+	// switching to another or signing out deactivates it; nothing here claims.
+	$effect(() => {
+		const route = signedIn ? routeWorkflow : undefined;
+		untrack(() => work.follow(route));
+	});
 </script>
 
 <a

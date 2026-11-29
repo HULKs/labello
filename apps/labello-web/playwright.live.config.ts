@@ -14,7 +14,13 @@ export default defineConfig({
 	globalSetup: './e2e/live/server.ts',
 	use: {
 		baseURL: `http://127.0.0.1:${liveWebPort}`,
-		trace: 'retain-on-failure'
+		// These journeys hold a real session. Traces, videos and HAR files record
+		// request headers, cookies and bodies, so a failure would retain the CSRF
+		// value and session cookie. Keep only a screenshot and the error context
+		// (an accessibility snapshot of the page), which show neither.
+		trace: 'off',
+		video: 'off',
+		screenshot: 'only-on-failure'
 	},
 	projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
 	webServer: {
