@@ -2,9 +2,9 @@
 
 ## Summary
 
-Deliver 47 single-agent PRs and activate the rewrite in one maintenance window. The release unit includes the Svelte bundle, Rust server, configuration generation and v4 writer. Production stays on its current release until admission. Each package is independently reviewable against its declared base. P4 packages prepare the exact deployable artifact before the window. Only the release operator touches production.
+Deliver 48 single-agent PRs and activate the rewrite in one maintenance window. The release unit includes the Svelte bundle, Rust server, configuration generation and v4 writer. Production stays on its current release until admission. Each package is independently reviewable against its declared base. P4 packages prepare the exact deployable artifact before the window. Only the release operator touches production.
 
-[Decisions](decisions.md) take precedence over earlier proposals in the [backend design](backend-architecture.md), [completion design](completion-balancing.md) and [inventory](inventory/00-index.md). In particular, completion scheduling applies to existing datasets at cutover, and the same window activates v4. No migration of egui browser drafts. Scope includes the explicit area exceptions to parity. A1 keeps independent scoring and pair progress as secondary measures.
+[Decisions](decisions.md) take precedence over earlier proposals in the [backend design](backend-architecture.md), [completion design](completion-balancing.md) and [inventory](inventory/00-index.md). In particular, completion scheduling applies to existing datasets at cutover, and the same window activates v4. No migration of egui browser drafts. A6 permits removal of legacy routes and client DTOs without compatibility shims. Every production dataset must remain loadable through the one-way migration. A1 keeps independent scoring and pair progress as secondary measures.
 
 ## Phases and gates
 
@@ -12,7 +12,7 @@ Deliver 47 single-agent PRs and activate the rewrite in one maintenance window. 
 |---|---|---|
 | P0, establish baseline | Record common base, product decisions and test equipment | 01–02 produce capability/route/role ledger, Rust serialization, replay, renderer and journey fixtures, and reproducible defect witnesses. Capture old release latency/RSS, dataset shape and device results. Agree measurable 100k budgets on deployment hardware before optimizing. |
 | P1, prove the boundary | Baseline fixtures available | 03–05 run a real command end to end using the production router and generated client. Schema drift is fatal. Share tagged fixtures, lock order, private control versions and intended feature module registrations. 06–07 can fix verified backend defects concurrently on v3. |
-| P2, build feature tracks | Green P1 slice. 27 and 47 require the design pass specification. | Every retained feature has a real backend, generated operation and consumer test. Fixture-driven UI work may begin on contract examples while its server PR is open. Join both heads before live acceptance. 17 and 18 pass interrupted upgrades and conversion recovery on copies. No new historical facts written on production. |
+| P2, build feature tracks | Green P1 slice. 27 and 47 require the design pass specification. | Every retained feature has a real backend, generated operation and consumer test. Fixture-driven UI work may begin on contract examples while its server PR is open. Join both heads before live acceptance. 17, 18, 47 and 48 pass interrupted upgrades, conversion recovery and A6 replay comparisons on copies. No new historical facts written on production. |
 | P3, qualify the combined candidate | Feature tips independently verified and integrated | 41–44 close parity, capacity, accessibility, hardware, security and release-transaction evidence. Independent review and user testing identify exact SHAs. Any unresolved gate blocks release. |
 | P4, retire and switch | P3 gates passed and release owner available | Review 45–46 and rerun affected gates on the deletion candidate, rehearse the final artifact and restore, notify users, execute one transaction. Record admitted release identity or restored backup and previous release identity. |
 
@@ -62,17 +62,18 @@ The table assigns the accountable implementer. Dependencies are package IDs. In 
 | 38 | Export and snapshot panels | frontend export | Opus 5.5 High + /frontend-design | 14 28 |
 | 39 | Predictions and Activity | frontend jobs | Opus 5.5 High + /frontend-design | 19 28 |
 | 40 | Administration, settings and tutorial | frontend admin | Opus 5.5 High + /frontend-design | 25 26 28 29 31 47 |
-| 41 | Integrated parity and security journeys | integration | Astra 6.2 High | 24 26 32 33 34 35 36 37 38 39 40 |
+| 41 | Integrated parity and security journeys | integration | Astra 6.2 High | 24 26 32 33 34 35 36 37 38 39 40 48 |
 | 42 | Capacity and latency qualification | integration perf | Astra 6.2 High | 20 22 23 30 32 35 36 |
 | 43 | Accessibility and physical input qualification | integration QA | Astra 6.2 High | 41 |
-| 44 | Release transaction and rehearsal tooling | release | Astra 6.2 High | 17 28 47 |
+| 44 | Release transaction and rehearsal tooling | release | Astra 6.2 High | 28 48 |
 | 45 | Retire old production entry points | cutover candidate | Astra 6.2 High | 41 42 43 44 |
 | 46 | Operator handoff and release documentation | cutover | Astra 6.2 High | 45 |
 | 47 | Class-color validation and cutover migration | 2e | Astra 6.2 High | 17 25, A3 and `design/design-system.md` |
+| 48 | Legacy-kind cutover migration | 2d | Astra 6.2 High | 10 14 18 19 21 47 |
 
 ### How to verify a package
 
-Run `./scripts/verify.sh changed origin/main` for a main-based PR or `./scripts/verify.sh changed <base-sha>` for a stack. Apply every selected profile in [verification](../../../verification.md). Require hosted Testing on the current head. Each package also names the following focused checks. The web commands are proposed scripts that 05 must install and wire into CI. Keep existing tests running on the old product until their replacements prove the same behavior.
+Run `./scripts/verify.sh changed origin/main` for a main-based PR or `./scripts/verify.sh changed <base-sha>` for a stack. Apply every selected profile in [verification](../../../verification.md). Require hosted Testing on the current head. Each package also names the following focused checks. The web commands are proposed scripts that 05 must install and wire into CI. Keep baseline witnesses for the old product. Under A6, review tests that pin only retired egui or legacy-client behavior for one targeted fix round, then record remaining weaknesses as non-blocking notes. Data preservation, current behavior and security still require passing evidence.
 
 | Key | Required check |
 |---|---|
@@ -166,7 +167,7 @@ Check actor, target and request fingerprint before replaying a receipt. Crash be
 
 **Scope** — domain/review, storage visits, API feedback.
 
-Project immutable source, capabilities, Previous/forward and self-review exception at one cut. Unchanged approves, correction starts required new pass. Preserve resume-only legacy revisions and per-version receipts. Reopen exposes reason, actor, time and action to next reviewer and original annotators.
+Project immutable source, capabilities, Previous/forward and self-review exception at one cut. Unchanged approves, correction starts required new pass. Project converted work as current items with the previous effective decision and per-version receipts. Claim and complete an item without a legacy revision lease. Reopen exposes reason, actor, time and action to next reviewer and original annotators.
 
 **Verify** R P H · **Persistence** C · **High risk** yes · **Trace** F8 D15 REV-11 REV-16 REV-20..25 ASN-21.
 
@@ -230,7 +231,7 @@ Upgrade v2 through existing v3 path, then v4. Interrupt every publication step. 
 
 **Scope** — storage migration, domain conversion events, jobs API.
 
-Freeze guide versions and reserve output IDs. Source annotation continues, changed guide conflicts require reconciliation. One output or audited exclusion per guide, companion writes atomic, companion review independent. Cancel/restart retains committed provenance. Exact digest reconfirmation only emits receipt.
+Freeze guide versions and reserve output IDs. Source annotation continues, changed guide conflicts require reconciliation. One output or audited exclusion per guide, companion writes atomic, companion review independent. Cancel/restart retains committed provenance. Exact digest reconfirmation only emits receipt. Accept current items from a converted migration pass, retaining guide identity, completed dispositions, exclusions and outstanding work.
 
 **Verify** R H P · **Persistence** D · **High risk** yes · **Trace** U1 F9 A2 MIG-01..33.
 
@@ -238,7 +239,7 @@ Freeze guide versions and reserve output IDs. Source annotation continues, chang
 
 **Scope** — storage prelabels, labello-inference, server and API.
 
-Box and pose batch dry runs show reuse, blockers and run-specific pause scopes. Fence stale generation, preserve signed original after display, allow manual work on failure. Preserve historical trust fields. Route/schema assertions replace absent evidence endpoints in docs.
+Box and pose batch dry runs show reuse, blockers and run-specific pause scopes. Fence stale generation, preserve signed original after display, allow manual work on failure. Supply 48 with historical trust fixtures and preserve the distinction between browser-reported and server-executed provenance in current records. Route/schema assertions replace absent evidence endpoints in docs.
 
 **Verify** R H P · **Persistence** B · **High risk** yes · **Trace** F7 U1 D17 PRE-01..25.
 
@@ -286,7 +287,7 @@ Select by yield at future interval boundary, record actual winner and rule versi
 
 **Scope** — storage/repository/config, admin API.
 
-One expected-revision transaction validates permissions, self and last-admin and commits all fields/members or none. Return authorized field diff. Serialize every writer, pin copy to source revision. Read inert corrections config, omit wire field. Keep legacy imbalance readable and expose only 1–32 dwell, default 8.
+One expected-revision transaction validates permissions, self and last-admin and commits all fields/members or none. Return authorized field diff. Serialize every writer, pin copy to source revision. Omit the corrections flag from editable configuration and preserve its persisted input for the export comparison in 48. Keep legacy imbalance readable and expose only 1–32 dwell, default 8.
 
 **Verify** R P H · **Persistence** A · **High risk** yes · **Trace** D07 D17 A1 ADM-05..08 ADM-17 ADM-20.
 
@@ -350,7 +351,7 @@ Objects/Overview, bounded prefetch, shared Previous/forward and silent advance p
 
 **Scope** — web review and feedback components.
 
-Compare by keyboard, display return context to reviewer and author, correct Objects copy, show actual blockers. Test approval, fresh correction round, self-review exception and fingerprint-bound recovery of staged legacy decisions.
+Compare by keyboard, display return context to reviewer and author, correct Objects copy, show actual blockers. Test approval, a fresh correction round and the self-review exception. Recover a current draft only when its lease and fingerprint match. Claim converted work through Objects or Overview and verify the effective outcome stays in force until a current decision supersedes it.
 
 **Verify** W L V · **Persistence** C · **High risk** yes · **Trace** F8 D15 D16 REV-01..26.
 
@@ -358,7 +359,7 @@ Compare by keyboard, display return context to reviewer and author, correct Obje
 
 **Scope** — web admin conversion, migration workspace.
 
-One Start conversion panel previews frozen eligibility/conflicts. Save object, Skip for now, Exclude object with reason and Submit image remain distinct on revisit and legacy navigation. Render canonical counts, independent box review, source revisions and conflict on human edits.
+One Start conversion panel previews frozen eligibility/conflicts. Save object, Skip for now, Exclude object with reason and Submit image remain distinct when revisiting converted guides through current items. Check completed and excluded guides retain their dispositions and only outstanding work enters the queue. Render canonical counts, independent box review, source revisions and conflict on human edits.
 
 **Verify** W L V · **Persistence** D · **High risk** yes · **Trace** U1 F8 F9 MIG-01..33.
 
@@ -414,7 +415,7 @@ Restore every staged field including membership/workflowQueue only on acceptance
 
 **Scope** — real Axum fixtures and Playwright suites, parity ledger.
 
-Close every ledger row against real operations or verified removal. Two roles/tabs, stale or lost response, next-claim failure, revoke while streaming, build switch, job restart, conversion/pose round-trip and admin CAS survive combined load. Replay storage evidence and port every retained inspector preset/input journey.
+Close every ledger row against real operations or verified removal. Two roles/tabs, stale or lost response, next-claim failure, revoke while streaming, build switch, job restart, conversion/pose round-trip and admin CAS survive combined load. On a migrated copy, complete converted items through the current routes. Compare initial outcomes, scores and eligible exports with the pre-cutover replay from 48. Apply the A6 one-round limit only to retired-client witnesses. Replay storage evidence and port every retained inspector preset/input journey.
 
 **Verify** R H P X L V · **Persistence** D · **High risk** yes · **Trace** T1 F1 A1 A2 D01–D19 API-001..109.
 
@@ -446,7 +447,7 @@ Stage same-identity server and hashed Svelte assets, history fallback, API error
 
 **Scope** — Cargo workspace, apps/egui-mcp-inspector, apps/labello-wasm, crates/labello-ui and labello-client, API/domain/storage, CI.
 
-Delete egui, WASM, inspector, demos, presets, retired ingress and unused routes per ledger including offline domain/storage, browser inference/model delivery, legacy helpers, dataset bindings and queue override. Keep historical evidence/decoders, ignored legacy files, global bindings, readiness and operator routes. Production tree and CI have no Trunk/egui dependency, run every replacement gate on final SHA.
+Delete egui, WASM, inspector, demos, presets, retired ingress and unused routes per ledger including offline domain/storage, browser inference/model delivery, legacy helpers, dataset bindings and queue override. Remove legacy whole-image review passes and revision staging, migration navigation, the missing-object evidence UI, egui routes/DTOs and dataset keybinding routes. Verify the running product uses migrated provenance and export records without browser-prelabel trust-field readers or allowReviewerCorrections branches. Keep the one-way migrator and its source readers, including v2→v3, in the release until every production dataset passes 48 under maintenance. Only then retire migration-only readers no longer needed for replay or recovery. Preserve ignored files, global bindings, readiness and operator routes. Production tree and CI have no Trunk/egui dependency, run every replacement gate on final SHA.
 
 **Verify** R H P L · **Persistence** D · **High risk** yes · **Trace** C1 F5 F11 D14 D17 API-001..109 ASN-33 PRE-24 ADM-33..34 CNV-28.
 
@@ -464,9 +465,21 @@ Reconcile normative pages to final tree, cross-check each disposition, publish o
 
 Implement A3’s compliance predicate and nearest-compliant-color mapping from `design/design-system.md`. Enforce the predicate on new class-color writes. Read legacy dataset TOML before applying the stricter validator. During cutover, use the configuration writer from 25 and the resumable upgrade from 17 to replace each violating color. Record the class ID, original color and replacement in the migration record. Preserve class identities, compliant colors, unrelated configuration and annotation history.
 
-Test the specification’s boundary cases and deterministic nearest-color choices. Exercise historical v2 and v3 fixtures, an already compliant dataset, and interruption before and after configuration publication. A retry must produce the same TOML values and one recorded change per replacement. Document config compatibility, journal recovery and full-root rollback in the persistence and configuration guides.
+Test the specification’s boundary cases and deterministic nearest-color choices. Exercise historical v2 and v3 fixtures, an already compliant dataset, and interruption before and after configuration publication. A retry must produce the same TOML values and one recorded change per replacement. Complete the color journal before 48. Test both corrections-flag values across color replacement so the original export policy remains available for folding. Document config compatibility, journal recovery and full-root rollback in the persistence and configuration guides.
 
 **Verify** R P · **Persistence** D · **High risk** yes · **Trace** A3.
+
+#### 48 · Legacy-kind cutover migration
+
+**Scope** — domain replay, storage upgrade journal, current work-item records and operator verification.
+
+Capture the old release’s replay results on a stopped production copy before changing its format. Run 17 (v2→v3 where needed, then v4) and 47 first. In the same maintenance transaction, convert outstanding review passes, revisions and migration passes to current work items. Map each unfinished target once, preserve completed dispositions and keep prior decisions effective until current work supersedes them. Fold missing-object outcomes and browser-reported provenance into current records. Fold the historical export decision for reviewer corrections, including the omission reason, before removing the flag. Preserve original event bytes, IDs, digests and attribution.
+
+Use the durable journal pattern from v2→v3. Pin source identities, stage records, verify replay and checkpoint publication per dataset. Interrupt at every publication boundary, resume a mixed root and rerun a completed root. Each must converge to the uninterrupted result with one mapping per target and no duplicate work, events or credit. Block admission on ambiguous mappings.
+
+On copies of every production dataset, compare old and migrated replay by image, workflow, object/version and contributor. Require identical annotations, effective review outcomes, exclusions and reasons, provenance, scores and export eligibility including omission reasons. Compare selected export members under both historical flag values on fixtures. Rebuild from durable records with cold caches, verify outstanding items are claimable by the correct role, and retain privacy-safe counts and mismatch results. Repeat per-dataset verification on production before admission.
+
+**Verify** R P X · **Persistence** D · **High risk** yes · **Trace** A6 D17 REV-20/24 MIG-15 ADM-17 PRE-23 CNV-27/28 REV-25.
 
 ## Dependency graph and parallel schedule
 
@@ -477,6 +490,8 @@ flowchart TD
   design["A3 Touchline and design/design-system.md"] --> p27
   p47["47 Class-color validation and cutover migration"]
   design & p17 & p25 --> p47
+  p48["48 Legacy-kind cutover migration"]
+  p10 & p14 & p18 & p19 & p21 & p47 --> p48
   p01["01 Parity ledger and fixtures"]
   p02["02 Defect witnesses"]
   p01 --> p02
@@ -557,13 +572,13 @@ flowchart TD
   p40["40 Administration, settings and tutorial"]
   p25 & p26 & p28 & p29 & p31 & p47 --> p40
   p41["41 Integrated parity and security journeys"]
-  p24 & p26 & p32 & p33 & p34 & p35 & p36 & p37 & p38 & p39 & p40 --> p41
+  p24 & p26 & p32 & p33 & p34 & p35 & p36 & p37 & p38 & p39 & p40 & p48 --> p41
   p42["42 Capacity and latency qualification"]
   p20 & p22 & p23 & p30 & p32 & p35 & p36 --> p42
   p43["43 Accessibility and physical input qualification"]
   p41 --> p43
   p44["44 Release transaction and rehearsal tooling"]
-  p17 & p28 & p47 --> p44
+  p28 & p48 --> p44
   p45["45 Retire old production entry points"]
   p41 & p42 & p43 & p44 --> p45
   p46["46 Operator handoff and release documentation"]
@@ -571,14 +586,14 @@ flowchart TD
   p46 --> window["Maintenance window"]
 ```
 
-Start 01, then 02 and 03 together. Run 06 and 07 on separate v3 branches while 04/05 establish the contract. After 05, start 08, 11, 15, 25 and 27 in separate worktrees. After their respective prerequisites, release the 2b job adapters and 2c query modules to independent writers. Start shell and viewport in parallel after tokens are available. Start 29 against the lease slice. Workspace, Inspect, Stats and panel PRs own distinct feature directories. Use the table's dependencies to release individual PRs without waiting for a whole wave. Run 42 as soon as its browser and query inputs land, 47 once 17, 25 and the design specification are ready, 44 after 47 and the shell, and 43 on the integrated journey build. Reserve the physical iPad before P3.
+Start 01, then 02 and 03 together. Run 06 and 07 on separate v3 branches while 04/05 establish the contract. After 05, start 08, 11, 15, 25 and 27 in separate worktrees. After their respective prerequisites, release the 2b job adapters and 2c query modules to independent writers. Start shell and viewport in parallel after tokens are available. Start 29 against the lease slice. Workspace, Inspect, Stats and panel PRs own distinct feature directories. Use the table's dependencies to release individual PRs without waiting for a whole wave. Run 42 as soon as its browser and query inputs land, 47 once 17, 25 and the design specification are ready, 48 once its current work, export, prediction, score and color packages land, 44 after 48 and the shell, and 43 on the integrated journey build. Reserve the physical iPad before P3.
 
-With equal-sized PRs and available owners, one longest chain is **01 → 02 → 04 → 05 → 15 → 16 → 17 → 18 → 34 → 41 → 43 → 45 → 46 → window**. The equally long branch through 17 → 47 → 40 rejoins at 41. Both chains count dependencies assuming the design specification is ready when needed. Delay in hardware booking, directory access for the restore drill or owner approval can move the operational critical path.
+With equal-sized PRs and available owners, one longest chain is **01 → 02 → 04 → 05 → 15 → 16 → 17 → 18 → 34 → 41 → 43 → 45 → 46 → window**. Equally long branches through 17 → 47 → 40, 17 → 47 → 48 and 17 → 18 → 48 rejoin at 41. These chains count dependencies assuming the design specification is ready when needed. Delay in hardware booking, directory access for the restore drill or owner approval can move the operational critical path.
 
 | Shared file or interface | Single writer across tracks |
 |---|---|
 | Production router mounting, generated contract and root Cargo.lock | 03 contract maintainer. Feature PRs provide documented subrouters and fixture deltas. Serialize mount/regeneration edits through that maintainer on the feature branch before live checks. Plan dependency removal in 45 with the same lockfile owner. |
-| Persisted domain schemas and migration journal | 16/17 schema maintainer. 18 proposes provenance fixtures and schema deltas to this owner. Agree frozen manifest and event shape before 17 signs off. 24 consults this owner for historical focus encoding. |
+| Persisted domain schemas and migration journal | 16/17 schema maintainer. 48 extends the journal after 47. 18 proposes provenance fixtures and schema deltas to this owner. Agree frozen manifest and event shape before 17 signs off. 24 consults this owner for historical focus encoding. |
 | Repository publication hook | 11 maintainer. Other tracks supply typed consumers. Keep durable write, dirty marking and post-commit delivery order explicit under cancellation. |
 | Admin config writer and lock order | 25 maintainer. Agree config-before-image and root publication lock order with 08 and 13 at P1. |
 | Frontend package.json/lockfile and scripts | 05 frontend maintainer. Predeclare dependencies and test scripts for 27 onward. Serialize additions and avoid each track regenerating the lockfile. |
@@ -593,8 +608,8 @@ For each group, create a fresh local integration branch in `.worktrees/<group>-i
 
 1. Before booking the window, build the final 45/46 release with one tag/source SHA, verify archive inventory, release images, immutable compressed assets and configuration. Rehearse on an access-controlled copy of the complete production root. Exercise the existing v2→v3 path if needed, then interrupted and uninterrupted v3→v4. Compare replay at every event boundary, hashes, image IDs, imported annotations, template mappings, job and scoring history. Report ambiguous layouts as read-only. Time upgrade, checks and full restore. Run the previous release on restored data and reproduce the baseline. Keep evidence aggregate.
 2. Name the operator and go/no-go owner, confirm disk capacity and backup destination. Notify users to submit or discard egui drafts before the deadline. Check running imports, exports, conversions and assignments for protected commits or recoverable checkpoints. Stop if space, identity, replay or restoration evidence falls short.
-3. Use the journaled transaction in [deployment](../../../deployment.md). Take the host lock, enable maintenance 503, gracefully stop and confirm the single server exited. Inventory and copy the stopped **full root**, including images, dot-directories, empty directories, auth, private jobs and lease controls. Verify source and backup against pre-copy hashes, entry types and modes, sync the backup. Record previous release/config generations and backup identity.
-4. Publish candidate release/config without replacement. Flush `candidate_data_access_started` **before** any candidate opens the root. Run the rehearsed resumable upgrade under the single-writer guard. Check 47’s recorded replacements against the rehearsed color mapping. Verify journals, references, replay and per-dataset result before activating the new writer. Start candidate behind maintenance. Verify readiness reports exact tag/SHA and schema, asset inventory matches, protected representative reads work, and Caddy candidate routes distinguish history, missing assets and API failures. Verify unbuffered session SSE and coordinated reload using the candidate config on an isolated path. Use disposable data for mutations.
+3. Use the journaled transaction in [deployment](../../../deployment.md). Take the host lock, enable maintenance 503, gracefully stop and confirm the single server exited. Inventory and copy the stopped **full root**, including images, dot-directories, empty directories, auth, private jobs and lease controls. Verify source and backup against pre-copy hashes, entry types and modes, sync the backup. Record previous release/config generations and backup identity. Use the old release on an isolated copy of this backup to capture the per-dataset replay baseline for 48.
+4. Publish candidate release/config without replacement. Flush `candidate_data_access_started` **before** any candidate opens the root. Run the rehearsed resumable upgrade under the single-writer guard. Check 47’s replacements against the rehearsed color mapping, then run 48 and compare every dataset against the stopped-root baseline. Any missing dataset or mismatch blocks admission. Verify journals, references, replay and per-dataset result before activating the new writer. Start candidate behind maintenance. Verify readiness reports exact tag/SHA and schema, asset inventory matches, protected representative reads work, and Caddy candidate routes distinguish history, missing assets and API failures. Verify unbuffered session SSE and coordinated reload using the candidate config on an isolated path. Use disposable data for mutations.
 5. Confirm the operator's admission decision. Flush `admission_started`, switch Caddy to live and reload. Check login, representative deep link, image, scoped progress and Activity, static caching and SSE flush through production origin. Record terminal transaction status. Old UI, tools and retired routes are absent from this single release. Monitor safe error categories, queue and job lag, capacity and repair counts.
 6. Before candidate access, failure leaves data untouched and previous generations selected under maintenance. After candidate access but before admission, stop candidate, reverify and restore the **entire** backup, select the previous executable **and** configuration, restart and verify. At or after admission, return to maintenance and enter manual recovery. Preserve journal, failed release, backup and newer writes, assess and obtain authorization for loss/reconciliation since backup. Restore the verified full root with the previous release/config only under that recovery decision. Never serve migrated data with the old binary. Follow boot recovery and first-install exceptions in deployment.md. An annotation snapshot cannot restore the installation.
 
@@ -605,7 +620,7 @@ Feature owners update the relevant current guide with the change when the behavi
 | Packages | Current documents and changes |
 |---|---|
 | 03–05, 08–14, 19–26 | docs/api.md, architecture.md and operations.md under docs/. Method, grants, CSRF, safe errors, binary/redirect/SSE, job visibility and recovery, generated clients and projections. |
-| 06–10, 15–18, 22–25 | docs/persistence.md, docs/event-history.md, docs/workflow-policy.md and docs/migration.md. Authority, historical reads, per-image snapshot cut, private receipt retention, resume, template pins and frozen guides. |
+| 06–10, 15–18, 22–25, 48 | docs/persistence.md, docs/event-history.md, docs/workflow-policy.md and docs/migration.md. Authority, historical reads, per-image snapshot cut, private receipt retention, resume, template pins and frozen guides. |
 | 07, 13–14, 16–19, 34, 37–39 | docs/import.md, docs/export.md, docs/prelabels.md. Strict/conditional import options, profile preservation/loss, revision mapping, snapshot scope, conversion and prediction evidence. |
 | 21–26, 32, 36, 40 | docs/assignment.md, docs/scoring.md, docs/configuration.md and docs/administration.md. Role-separated queues, completeness units, prospective focus rule, enrollment, global bindings, dwell, membership CAS and tutorial media. |
 | 27–40, 43 | docs/annotation.md, docs/stylus-input.md, docs/ui-ownership.md and docs/ui-design-guidelines.md. Routes, save status, single panels, gesture contracts, accessibility and verified physical devices. |
