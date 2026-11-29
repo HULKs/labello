@@ -5893,4 +5893,135 @@ async fn completed_migration_overview_history_is_a_receipt_only_reconfirmation()
         repo.rebuild_image_state(&f.image_id).await.unwrap(),
         repeated.image_state
     );
+    // Repeat from the workspace command boundary with the same completed work.
+    use crate::assignment::{CommandResult, Workspace, WorkspaceLease};
+    use labello_contract::annotation_work::AnnotationIntent;
+    let previous = repo
+        .reopen_workflow_item(&f.annotator, context(&item))
+        .await
+        .unwrap();
+    let tab = Workspace("migration-tab".into());
+    let (assignment_id, generation) = repo
+        .change_workspace_lease(
+            &f.annotator,
+            context(&previous),
+            &WorkspaceLease {
+                workspace: &tab,
+                generation: 0,
+            },
+            true,
+        )
+        .await
+        .unwrap();
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation,
+    };
+    let target = AssignmentContext {
+        assignment_id: &assignment_id,
+        ..context(&previous)
+    };
+    let displayed = repo
+        .display_workspace_item(&f.annotator, target, &lease)
+        .await
+        .unwrap();
+    let before = repo.load_image_state(&f.image_id).await.unwrap();
+    let intent = AnnotationIntent::Confirm { changes: vec![] };
+    for _ in 0..2 {
+        assert!(matches!(
+            repo.annotation_command(
+                None,
+                &f.annotator,
+                context(&displayed.assignment),
+                &lease,
+                &displayed.revision,
+                "workspace-reconfirm",
+                &intent
+            )
+            .await
+            .unwrap(),
+            CommandResult::Confirmed(..)
+        ));
+    }
+    let after = repo.load_image_state(&f.image_id).await.unwrap();
+    assert_eq!(after.current_sequence, before.current_sequence + 1);
+    assert_eq!(after.task_states, submitted.image_state.task_states);
+    assert_eq!(
+        after.migration_confirmations,
+        submitted.image_state.migration_confirmations
+    );
+    assert_eq!(
+        after.workflow_confirmations[&assignment_id].annotation,
+        None
+    );
+}
+
+#[tokio::test]
+async fn skipping_a_migration_guide_preserves_partial_geometry_and_disposition() {
+    use crate::assignment::{ItemClaim, Workspace, WorkspaceLease};
+    use labello_contract::annotation_work::{
+        AnnotationDraft, AnnotationIntent, EditorGeometry, EditorSlot,
+    };
+    let f = fixture(ReviewWorkflow::None, 1).await;
+    let repo = &f.repository;
+    let selection = labello_domain::WorkflowSelection {
+        task_id: f.task_id.clone(),
+        kind: AssignmentKind::Annotation,
+        variant: labello_domain::WorkflowVariant::Objects,
+    };
+    let tab = Workspace("migration-guide".into());
+    let ItemClaim::Claimed(item) = repo
+        .acquire_workspace_item(&f.annotator, &selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected a guide");
+    };
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: item.generation,
+    };
+    let item = repo
+        .display_workspace_item(&f.annotator, context(&item.assignment), &lease)
+        .await
+        .unwrap();
+    let before = repo
+        .load_image_state(&item.assignment.image_id)
+        .await
+        .unwrap();
+    let template = item.editor.unwrap().template.unwrap();
+    let mut slots = vec![EditorSlot::Unanswered; template.keypoints.len()];
+    slots[0] = EditorSlot::Positioned { x: 0.3, y: 0.4 };
+    let draft = AnnotationDraft::Object {
+        geometry: EditorGeometry::Pose {
+            template_revision: template.revision,
+            slots,
+        },
+    };
+    repo.annotation_command(
+        None,
+        &f.annotator,
+        context(&item.assignment),
+        &lease,
+        &item.revision,
+        "skip-guide",
+        &AnnotationIntent::Skip { draft: Some(draft) },
+    )
+    .await
+    .unwrap();
+    let after = repo
+        .load_image_state(&item.assignment.image_id)
+        .await
+        .unwrap();
+    assert_eq!(before.migration_dispositions, after.migration_dispositions);
+    assert_eq!(before.task_states, after.task_states);
+    assert!(
+        after
+            .workflow_object_draft(&f.task_id, &item.item)
+            .is_some()
+    );
+    assert_eq!(
+        after.assignments.last().unwrap().status,
+        AssignmentStatus::Cancelled
+    );
 }

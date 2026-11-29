@@ -112,6 +112,7 @@ struct Fixture {
 }
 
 mod workflow;
+pub(crate) use workflow::prepared_command_dataset;
 
 #[tokio::test]
 async fn batch_cache_retains_gpu_execution_for_predictions_and_empty_results() {

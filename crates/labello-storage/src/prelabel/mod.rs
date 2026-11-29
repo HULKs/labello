@@ -21,6 +21,8 @@ mod predictions;
 mod runs;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::prepared_command_dataset;
 mod workflow;
 pub use predictions::AcceptanceGuard;
 

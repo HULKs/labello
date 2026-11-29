@@ -63,6 +63,12 @@ pub enum AnnotationDraft {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AnnotationIntent {
+    #[serde(rename_all = "camelCase")]
+    ConfirmSuggestion {
+        annotation_id: String,
+        geometry: Option<EditorGeometry>,
+    },
+    ConfirmSuggestionDeletion,
     Previous,
     Forward,
     Leave {
@@ -122,6 +128,7 @@ pub struct AnnotationEditor {
     pub kind_revision: u16,
     pub capabilities: Vec<AnnotationAction>,
     pub annotations: Vec<EditorAnnotation>,
+    pub suppressed: Vec<SuppressedAnnotation>,
     pub suggestions: Vec<EditorSuggestion>,
     pub draft: Option<AnnotationDraft>,
     pub template: Option<EditorTemplate>,
@@ -138,6 +145,13 @@ pub struct EditorAnnotation {
     pub version: u32,
     pub class_id: String,
     pub geometry: EditorGeometry,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SuppressedAnnotation {
+    pub annotation: EditorAnnotation,
+    pub retained_annotation_id: String,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -183,6 +197,8 @@ pub enum EditorBlock {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum AnnotationAction {
+    ConfirmSuggestion,
+    ConfirmSuggestionDeletion,
     SaveDraft,
     Confirm,
     Skip,

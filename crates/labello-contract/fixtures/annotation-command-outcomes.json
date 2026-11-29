@@ -35,6 +35,7 @@
             "imageId": "image-example"
           },
           "suggestions": [],
+          "suppressed": [],
           "template": {
             "allowAbsent": true,
             "allowHidden": true,

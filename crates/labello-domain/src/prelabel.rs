@@ -283,3 +283,23 @@ impl PrelabelSuggestion {
         self.confidence >= processing.confidence_threshold
     }
 }
+
+impl crate::AnnotationVersion {
+    pub fn accept_prediction(&mut self, proof: &PrelabelEvidence) {
+        self.revision_source = crate::RevisionSource::Human {
+            action: if self.geometry == proof.predicted_geometry
+                && self.class_id == proof.provenance.class_id
+            {
+                crate::HumanRevisionKind::AcceptedUnchanged
+            } else {
+                crate::HumanRevisionKind::Edited
+            },
+        };
+        self.origin = crate::AnnotationOrigin::Prelabel {
+            prelabel: Box::new(AcceptedPrelabel {
+                provenance: proof.provenance.clone(),
+                predicted_geometry: proof.predicted_geometry.clone(),
+            }),
+        };
+    }
+}

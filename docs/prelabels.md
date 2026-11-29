@@ -290,7 +290,7 @@ statistics, and export rules. Unaccepted hints never become ground truth.
 Schema version 3 events, states, generated schemas, snapshots, and offline bundles
 retain accepted provenance. Historical version-2 and version-3 annotations remain
 readable; version-2 output rejects new prelabel origins instead of dropping them.
-New prelabel acceptance requires signed evidence in an online annotation batch. Historical
+New prelabel acceptance requires signed evidence. The online annotation batch verifies the submitted proof, and the workspace command verifies the proof retained for the displayed suggestion. Historical
 `prelabel_suggestion` revisions remain readable but cannot be newly authored by
 ordinary event or offline synchronization requests.
 

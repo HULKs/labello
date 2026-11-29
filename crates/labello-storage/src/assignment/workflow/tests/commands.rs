@@ -71,6 +71,7 @@ async fn navigation_preserves_lineage_and_forward_leases_through_retries() {
             repo.fail_next_state_cache_write_after_completion();
             let interrupted = repo
                 .annotation_command(
+                    None,
                     user,
                     context(&displayed.assignment),
                     &lease,
@@ -85,6 +86,7 @@ async fn navigation_preserves_lineage_and_forward_leases_through_retries() {
             assert_ne!(after, original);
             let recovered = restart
                 .annotation_command(
+                    None,
                     user,
                     context(&displayed.assignment),
                     &lease,
@@ -106,6 +108,7 @@ async fn navigation_preserves_lineage_and_forward_leases_through_retries() {
         for _ in 0..2 {
             let CommandResult::Navigated(id, image, destination, generation) = repo
                 .annotation_command(
+                    None,
                     user,
                     context(&displayed.assignment),
                     &lease,
@@ -142,6 +145,7 @@ async fn navigation_preserves_lineage_and_forward_leases_through_retries() {
     }
     assert!(matches!(
         repo.annotation_command(
+            None,
             user,
             context(&displayed.assignment),
             &lease,
@@ -207,6 +211,7 @@ async fn skip_gates_absence_and_replays_partial_pose_for_another_worker() {
     let before = repo.load_events(&a.assignment.image_id).await.unwrap();
     let command = |intent| {
         repo.annotation_command(
+            None,
             &users[0],
             context(&a.assignment),
             &lease,
@@ -231,7 +236,7 @@ async fn skip_gates_absence_and_replays_partial_pose_for_another_worker() {
     let committed = repo.load_events(&a.assignment.image_id).await.unwrap();
     let repo = DatasetRepository::new(repo.root());
     assert!(
-        matches!(repo.annotation_command(&users[0],context(&a.assignment),&lease,&a.revision,"skip",&intent).await.unwrap(),CommandResult::Committed(replayed) if id==replayed)
+        matches!(repo.annotation_command(None,&users[0],context(&a.assignment),&lease,&a.revision,"skip",&intent).await.unwrap(),CommandResult::Committed(replayed) if id==replayed)
     );
     assert_eq!(
         committed,
@@ -287,6 +292,7 @@ async fn concurrent_overview_confirmations_commit_once_and_fence_tabs() {
     };
     let run = |op, l| {
         repo.annotation_command(
+            None,
             &users[0],
             context(&a.assignment),
             l,
@@ -302,6 +308,7 @@ async fn concurrent_overview_confirmations_commit_once_and_fence_tabs() {
     assert!(run(op, &lease).await.is_ok());
     assert!(
         repo.annotation_command(
+            None,
             &users[0],
             context(&a.assignment),
             &lease,
@@ -342,6 +349,7 @@ async fn failing_next_claim_preserves_completion_and_retry_receipt() {
     };
     let command = || {
         repo.annotation_command(
+            None,
             &users[0],
             context(&a.assignment),
             &lease,
@@ -369,5 +377,513 @@ async fn failing_next_claim_preserves_completion_and_retry_receipt() {
             .workflow_confirmations
             .len(),
         1
+    );
+}
+
+#[tokio::test]
+async fn skip_after_previous_prefers_another_image() {
+    let (_tmp, repo, task_id, users) =
+        crate::assignment::tests::annotation_repo(2, &["worker"]).await;
+    let user = &users[0];
+    let selection = WorkflowSelection {
+        task_id,
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    let w = Workspace("skip-tab".into());
+    let lease = WorkspaceLease {
+        workspace: &w,
+        generation: 1,
+    };
+    let first = acquire(&repo, user, &selection, &w, &[]).await;
+    let second = acquire(
+        &repo,
+        user,
+        &selection,
+        &w,
+        std::slice::from_ref(&first.assignment.assignment_id),
+    )
+    .await;
+    let CommandResult::Navigated(..) = repo
+        .annotation_command(
+            None,
+            user,
+            context(&second.assignment),
+            &lease,
+            &second.revision,
+            "previous",
+            &AnnotationIntent::Previous,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected previous visit");
+    };
+    let previous = repo
+        .display_workspace_item(user, context(&first.assignment), &lease)
+        .await
+        .unwrap();
+    repo.annotation_command(
+        None,
+        user,
+        context(&previous.assignment),
+        &lease,
+        &previous.revision,
+        "skip",
+        &AnnotationIntent::Skip { draft: None },
+    )
+    .await
+    .unwrap();
+    let next = acquire(&repo, user, &selection, &w, &[]).await;
+    assert_eq!(next.assignment.image_id, second.assignment.image_id);
+}
+
+#[tokio::test]
+async fn overview_suppression_uses_boxes_in_other_tasks_and_rejects_writes() {
+    let (_tmp, repo, task_id, users) =
+        crate::assignment::tests::annotation_repo(1, &["worker"]).await;
+    let mut metadata = repo.load_dataset().await.unwrap();
+    let mut other = metadata.tasks[0].clone();
+    other.task_id = "other".into();
+    metadata.tasks.push(other.clone());
+    repo.save_dataset(&metadata).await.unwrap();
+    seed(&repo, &other.task_id, &users[0], "img_0", "first").await;
+    seed(&repo, &task_id, &users[0], "img_0", "second").await;
+    let w = Workspace("boxes".into());
+    let selection = WorkflowSelection {
+        task_id,
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    let item = acquire(&repo, &users[0], &selection, &w, &[]).await;
+    let editor = item.editor.unwrap();
+    assert!(editor.annotations.is_empty());
+    assert_eq!(editor.suppressed.len(), 1);
+    assert_eq!(editor.suppressed[0].annotation.annotation_id, "second");
+    assert_eq!(editor.suppressed[0].retained_annotation_id, "first");
+    let lease = WorkspaceLease {
+        workspace: &w,
+        generation: item.generation,
+    };
+    let changes = vec![EditorChange::Remove {
+        annotation_id: "second".into(),
+        expected_version: 1,
+    }];
+    assert!(
+        repo.annotation_command(
+            None,
+            &users[0],
+            context(&item.assignment),
+            &lease,
+            &item.revision,
+            "remove",
+            &AnnotationIntent::Confirm { changes }
+        )
+        .await
+        .is_err()
+    );
+}
+
+/// Compare the durable effects from two independently initialized datasets.
+/// Only server-generated identities and wall-clock fields vary between runs.
+fn comparable(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, value) in map {
+                if matches!(
+                    key.as_str(),
+                    "assignmentId"
+                        | "suggestion_id"
+                        | "suggestionId"
+                        | "assignment_id"
+                        | "eventId"
+                        | "sourceAssignmentId"
+                        | "timestamp"
+                        | "createdAt"
+                        | "updatedAt"
+                        | "expiresAt"
+                        | "completedAt"
+                ) && !value.is_null()
+                {
+                    *value = serde_json::Value::from("generated");
+                } else {
+                    comparable(value);
+                }
+            }
+        }
+        serde_json::Value::Array(values) => values.iter_mut().for_each(comparable),
+        _ => {}
+    }
+}
+
+async fn ordinary_command_effects(
+    pose: bool,
+    prepared: bool,
+    variant: WorkflowVariant,
+    command: &str,
+    coordinator: bool,
+) -> serde_json::Value {
+    use labello_domain::{
+        KeypointAnnotation, KeypointSpec, KeypointState, NormalizedPoint, SkeletonGeometry,
+        SkeletonSpec, WorkflowEdits,
+    };
+    let (_tmp, repo, task_id, users) = if prepared {
+        crate::prelabel::prepared_command_dataset(pose).await
+    } else {
+        crate::assignment::tests::annotation_repo(2, &["worker"]).await
+    };
+    let user = &users[0];
+    let mut metadata = repo.load_dataset().await.unwrap();
+    let geometry = if prepared {
+        let state = repo
+            .load_image_state(metadata.images.keys().next().unwrap())
+            .await
+            .unwrap();
+        state.workflow_preparations[&task_id].prelabels[0]
+            .geometry
+            .clone()
+    } else if pose {
+        metadata.tasks[0].annotation_type = AnnotationType::Skeleton;
+        metadata.tasks[0].skeleton = Some(SkeletonSpec {
+            keypoints: vec![KeypointSpec {
+                name: "nose".into(),
+                required: true,
+            }],
+            edges: vec![],
+            allow_hidden: false,
+            allow_absent: false,
+        });
+        repo.save_dataset(&metadata).await.unwrap();
+        AnnotationGeometry::Skeleton(SkeletonGeometry {
+            keypoints: vec![KeypointAnnotation {
+                name: "nose".into(),
+                state: KeypointState::Visible,
+                point: Some(NormalizedPoint { x: 0.2, y: 0.3 }),
+            }],
+        })
+    } else {
+        AnnotationGeometry::BoundingBox(BoundingBox {
+            x: 0.1,
+            y: 0.1,
+            width: 0.2,
+            height: 0.2,
+        })
+    };
+    let object = variant == WorkflowVariant::Objects;
+    if object && !prepared {
+        for image in metadata.images.keys() {
+            repo.append_payload(
+                image,
+                &Actor {
+                    user_id: user.clone(),
+                    role: DatasetRole::Annotator,
+                },
+                EventPayload::AnnotationVersionCreated {
+                    annotation: AnnotationVersion::native(
+                        "seed".into(),
+                        task_id.clone(),
+                        "person".into(),
+                        metadata.tasks[0].annotation_type.clone(),
+                        geometry.clone(),
+                        user.clone(),
+                        labello_domain::now(),
+                    ),
+                    previous_version: None,
+                    reason: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+    }
+    let selection = WorkflowSelection {
+        task_id: task_id.clone(),
+        kind: AssignmentKind::Annotation,
+        variant,
+    };
+    if prepared && !object {
+        let objects = WorkflowSelection {
+            variant: WorkflowVariant::Objects,
+            ..selection.clone()
+        };
+        while let Some(assignment) = repo.claim_workflow_item(user, &objects, &[]).await.unwrap() {
+            repo.display_workflow_item(user, context(&assignment))
+                .await
+                .unwrap();
+            repo.apply_annotation_batch(user, context(&assignment), vec![], true)
+                .await
+                .unwrap();
+        }
+    }
+    let mut starts = std::collections::BTreeMap::new();
+    for image in metadata.images.keys() {
+        starts.insert(image.clone(), repo.load_events(image).await.unwrap().len());
+    }
+    let tab = Workspace("parity".into());
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: 1,
+    };
+    let mut displayed = None;
+    let assignment = if coordinator {
+        let item = acquire(&repo, user, &selection, &tab, &[]).await;
+        let assignment = item.assignment.clone();
+        displayed = Some(item);
+        assignment
+    } else {
+        let assignment = repo
+            .claim_workflow_item(user, &selection, &[])
+            .await
+            .unwrap()
+            .unwrap();
+        repo.display_workflow_item(user, context(&assignment))
+            .await
+            .unwrap();
+        assignment
+    };
+    if command == "history" {
+        let source = &assignment;
+        let other = if coordinator {
+            let second = acquire(
+                &repo,
+                user,
+                &selection,
+                &tab,
+                std::slice::from_ref(&source.assignment_id),
+            )
+            .await;
+            let mut current = second;
+            let second_id = current.assignment.assignment_id.clone();
+            for (operation, intent, expected) in [
+                (
+                    "previous",
+                    AnnotationIntent::Previous,
+                    &source.assignment_id,
+                ),
+                ("forward", AnnotationIntent::Forward, &second_id),
+            ] {
+                let CommandResult::Navigated(_, image, id, generation) = repo
+                    .annotation_command(
+                        None,
+                        user,
+                        context(&current.assignment),
+                        &lease,
+                        &current.revision,
+                        operation,
+                        &intent,
+                    )
+                    .await
+                    .unwrap()
+                else {
+                    panic!("expected a history lease");
+                };
+                assert_eq!(&id, expected);
+                current = repo
+                    .display_workspace_item(
+                        user,
+                        AssignmentContext {
+                            assignment_id: &id,
+                            image_id: &image,
+                            task_id: &task_id,
+                            kind: AssignmentKind::Annotation,
+                        },
+                        &WorkspaceLease {
+                            workspace: &tab,
+                            generation,
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+            current.assignment
+        } else {
+            let state = repo.load_image_state(&source.image_id).await.unwrap();
+            let excluded = WorkflowItemRef {
+                image_id: source.image_id.clone(),
+                item: state.workflow_assignments[&source.assignment_id]
+                    .item
+                    .clone(),
+            };
+            let second = repo
+                .claim_workflow_item(user, &selection, &[excluded])
+                .await
+                .unwrap()
+                .unwrap();
+            repo.display_workflow_item(user, context(&second))
+                .await
+                .unwrap();
+            for target in [source, &second] {
+                let visit = repo
+                    .reopen_workflow_item(user, context(target))
+                    .await
+                    .unwrap();
+                assert_eq!(visit.assignment_id, target.assignment_id);
+                repo.display_workflow_item(user, context(&visit))
+                    .await
+                    .unwrap();
+            }
+            second
+        };
+        let mut effects = Vec::new();
+        for visit in [source, &other] {
+            let state = repo.load_image_state(&visit.image_id).await.unwrap();
+            let events = repo.load_events(&visit.image_id).await.unwrap();
+            let mut credits = Default::default();
+            let mut scoring = labello_domain::ScoringProjection::default();
+            scoring.record_image(&state, &events);
+            scoring.finish(&mut credits, &[]);
+            // Navigation in an existing tab appends a lease renewal bearing its
+            // retry receipt. Legacy navigation returns the existing assignment.
+            let history: Vec<_> = events[starts[&visit.image_id]..]
+                .iter()
+                .filter(|e| !matches!(&e.payload, EventPayload::AssignmentUpdated { assignment } if assignment.status == AssignmentStatus::Active))
+                .map(|e| &e.payload)
+                .collect();
+            let mut effect =
+                serde_json::json!({"events":history,"tasks":state.task_states,"credits":credits});
+            comparable(&mut effect);
+            effects.push(effect);
+        }
+        return effects.into();
+    }
+    let start = repo.load_events(&assignment.image_id).await.unwrap().len();
+    if let Some(item) = displayed {
+        let editor = item.editor.unwrap();
+        let draft = if object {
+            AnnotationDraft::Object {
+                geometry: if prepared {
+                    editor.suggestions[0].geometry.clone()
+                } else {
+                    editor.annotations[0].geometry.clone()
+                },
+            }
+        } else {
+            AnnotationDraft::Overview { changes: vec![] }
+        };
+        let intent = match command {
+            "draft" => AnnotationIntent::SaveDraft { draft },
+            "skip" => AnnotationIntent::Skip { draft: None },
+            "leave" => AnnotationIntent::Leave {
+                transferred: Default::default(),
+            },
+            "confirm" if prepared && object => AnnotationIntent::ConfirmSuggestionDeletion,
+            "confirm" => AnnotationIntent::Confirm { changes: vec![] },
+            _ => unreachable!(),
+        };
+        repo.annotation_command(
+            None,
+            user,
+            context(&assignment),
+            &lease,
+            &item.revision,
+            "compare",
+            &intent,
+        )
+        .await
+        .unwrap();
+    } else {
+        match command {
+            "draft" if object => {
+                repo.save_workflow_draft(user, context(&assignment), geometry, 0)
+                    .await
+                    .unwrap();
+            }
+            "draft" => {
+                repo.save_workflow_edits(user, context(&assignment), WorkflowEdits::default(), 0)
+                    .await
+                    .unwrap();
+            }
+            "skip" => {
+                repo.release_assignment(
+                    user,
+                    &assignment.assignment_id,
+                    &assignment.image_id,
+                    &task_id,
+                    AssignmentKind::Annotation,
+                )
+                .await
+                .unwrap();
+            }
+            "leave" => {
+                repo.leave_workflow(user, &selection).await.unwrap();
+            }
+            "confirm" => {
+                repo.apply_annotation_batch(user, context(&assignment), vec![], true)
+                    .await
+                    .unwrap();
+            }
+            _ => unreachable!(),
+        }
+    }
+    let state = repo.load_image_state(&assignment.image_id).await.unwrap();
+    let events = repo.load_events(&assignment.image_id).await.unwrap();
+    let mut projection = labello_domain::ScoringProjection::default();
+    projection.record_image(&state, &events);
+    let mut credits = Default::default();
+    projection.finish(&mut credits, &[]);
+    let mut observation = serde_json::json!({
+        "events": events[start..].iter().map(|e| &e.payload).collect::<Vec<_>>(),
+        "tasks":state.task_states,
+        "credits":credits,
+    });
+    comparable(&mut observation);
+    observation
+}
+
+#[tokio::test]
+async fn annotation_command_matrix_matches_legacy_events_state_and_credit() {
+    for pose in [false, true] {
+        for variant in [WorkflowVariant::Objects, WorkflowVariant::Overview] {
+            for command in ["draft", "skip", "leave", "confirm", "history"] {
+                for prepared in [false, true] {
+                    let legacy =
+                        ordinary_command_effects(pose, prepared, variant, command, false).await;
+                    let workspace =
+                        ordinary_command_effects(pose, prepared, variant, command, true).await;
+                    assert_eq!(
+                        legacy, workspace,
+                        "pose={pose}, prepared={prepared}, {variant:?}, {command}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+pub(super) async fn assert_review_commands_rejected(
+    repo: &DatasetRepository,
+    user: &UserId,
+    assignment: &Assignment,
+) {
+    let before = repo.load_events(&assignment.image_id).await.unwrap();
+    let tab = Workspace("review".into());
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: 1,
+    };
+    for intent in [
+        AnnotationIntent::SaveDraft {
+            draft: AnnotationDraft::Overview { changes: vec![] },
+        },
+        AnnotationIntent::Confirm { changes: vec![] },
+        AnnotationIntent::ConfirmSuggestion {
+            annotation_id: "review".into(),
+            geometry: None,
+        },
+        AnnotationIntent::ConfirmSuggestionDeletion,
+        AnnotationIntent::Previous,
+        AnnotationIntent::Forward,
+        AnnotationIntent::Skip { draft: None },
+        AnnotationIntent::Leave {
+            transferred: Default::default(),
+        },
+    ] {
+        assert!(
+            matches!(repo.annotation_command(None,user,context(assignment),&lease,"revision","denied",&intent).await, Err(StorageError::InvalidAssignment(reason)) if reason == "expected annotation work")
+        );
+    }
+    assert_eq!(
+        repo.load_events(&assignment.image_id).await.unwrap(),
+        before
     );
 }

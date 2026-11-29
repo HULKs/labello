@@ -964,7 +964,8 @@ scores, daily tiers and focus are unavailable. Activity counts remain readable.
 
 `POST /work/command` requires an authenticated annotator, CSRF, a workspace
 target with lease generation, an operation ID, an expected revision and a typed
-intent. The supported intents are `saveDraft`, `confirm`, `skip`, `previous`,
+intent. The supported intents are `saveDraft`, `confirm`, `confirmSuggestion`,
+`confirmSuggestionDeletion`, `skip`, `previous`,
 `forward` and `leave`. Objects drafts carry partial geometry. Overview drafts
 and confirmations carry item-scoped changes. Skip accepts the current draft
 and releases the lease in one transaction. A committed response includes the
@@ -981,3 +982,11 @@ that the worker actually viewed it. Reaching the history boundary returns
 `blocked` with `historyBoundary`. A gated four-state pose save returns
 `blocked` with `requiresUpgradedDataset`. A changed revision or reused
 operation ID with different inputs returns HTTP 409.
+
+A displayed, unaccepted Objects prediction requires an explicit decision.
+`confirmSuggestion` takes the new annotation ID and optional edited geometry.
+Storage verifies the signed source retained at display and records the original
+prediction with the human revision. `confirmSuggestionDeletion` confirms a
+pending deletion without creating an annotation. Skip and draft save preserve
+the source for a later decision. The editor lists suppressed boxes separately
+with the retained annotation ID. They are read-only.

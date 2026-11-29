@@ -253,3 +253,6 @@ A navigation receipt identifies the destination lease, including its generation.
 Display that lease before editing a newly reopened visit. Skip saves the supplied
 partial work and releases the current lease atomically. A subsequent acquire
 prefers another eligible item, or returns the skipped item if it is the only one.
+An unchanged migration Overview reopened through history can be confirmed again.
+Storage checks the original migration digests and appends one visit receipt.
+The original submission, migration confirmation and contribution credit persist.

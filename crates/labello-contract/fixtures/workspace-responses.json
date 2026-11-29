@@ -36,6 +36,7 @@
           "imageId": "image-1"
         },
         "suggestions": [],
+        "suppressed": [],
         "template": null
       },
       "generation": "1",
@@ -88,6 +89,7 @@
           "imageId": "image-1"
         },
         "suggestions": [],
+        "suppressed": [],
         "template": null
       },
       "generation": "1",

@@ -706,49 +706,7 @@ impl DatasetRepository {
                 .has_independent_workflow_review(&metadata, user)
                 .await?;
         let mut excluded = excluded.to_vec();
-        // Treat the most recent skipped visit as the last choice for the next
-        // claim. The release and draft (when present) share an atomic batch.
-        if workspace.is_some()
-            && let Some(last) = self
-                .review_history_cache
-                .workflow_history(user, selection, metadata.workflow_queue.history_depth)?
-                .first()
-        {
-            let state = self
-                .workflow_polling_state(&last.image_id, metadata.bounding_box_visibility)
-                .await?;
-            let visit = state.assignments.iter().rev().find(|assignment| {
-                assignment.assigned_to == *user
-                    && state
-                        .workflow_assignments
-                        .get(&assignment.assignment_id)
-                        .is_some_and(|context| {
-                            context
-                                .source_assignment_id
-                                .as_ref()
-                                .unwrap_or(&assignment.assignment_id)
-                                == &last.assignment_id
-                        })
-            });
-            if let Some(visit) = visit
-                && visit.status == AssignmentStatus::Cancelled
-            {
-                let events = self.load_events(&last.image_id).await?;
-                let skipped=events.iter().rev().any(|e| {
-                    e.event_id.as_str().ends_with("_skip") && matches!(
-                        &e.payload,EventPayload::AssignmentUpdated {assignment} if assignment.assignment_id==visit.assignment_id
-                    )
-                });
-                if skipped {
-                    excluded.push(WorkflowItemRef {
-                        image_id: last.image_id.clone(),
-                        item: state.workflow_assignments[&visit.assignment_id]
-                            .item
-                            .clone(),
-                    });
-                }
-            }
-        }
+        let mut latest_visit = None;
         // Workspace, actor and selection are already bound by the lease. The
         // set of acknowledged assignments distinguishes successive prefetches.
         let prefetch_request = (prefetch && workspace.is_some()).then(|| {
@@ -811,6 +769,27 @@ impl DatasetRepository {
                 .into();
             }
             for assignment in &state.assignments {
+                if workspace.is_some()
+                    && assignment.assigned_to == *user
+                    && assignment.task_id == selection.task_id
+                    && assignment.kind == selection.kind
+                    && let Some(context) = state.workflow_assignments.get(&assignment.assignment_id)
+                    && context.item.variant() == selection.variant
+                    && state.workflow_seen.contains_key(&assignment.assignment_id)
+                    && latest_visit
+                        .as_ref()
+                        .is_none_or(|(time, _, _, _)| assignment.updated_at > *time)
+                {
+                    latest_visit = Some((
+                        assignment.updated_at,
+                        assignment.status.clone(),
+                        assignment.assignment_id.clone(),
+                        WorkflowItemRef {
+                            image_id: image.clone(),
+                            item: context.item.clone(),
+                        },
+                    ));
+                }
                 if excluded_ids.contains(&assignment.assignment_id)
                     && assignment.assigned_to == *user
                     && assignment.task_id == selection.task_id
@@ -845,6 +824,11 @@ impl DatasetRepository {
                     reusable.push(item);
                 }
             }
+        }
+        if let Some((_, AssignmentStatus::Cancelled, id, item)) = latest_visit
+            && self.load_events(&item.image_id).await?.iter().rev().any(|e| e.event_id.as_str().ends_with("_skip") && matches!(&e.payload, EventPayload::AssignmentUpdated { assignment } if assignment.assignment_id == id))
+        {
+            excluded.push(item);
         }
         // An evicted request may still have an unseen lease. Prefer eligible work
         // already held by this tab before allocating another reservation.
@@ -1525,6 +1509,12 @@ impl DatasetRepository {
     }
 }
 
+fn requires_suggestion_decision(state: &ImageState, task: &TaskId, item: &WorkflowItem) -> bool {
+    matches!(item, WorkflowItem::Object { object: object @ WorkflowObject::Prelabel { .. } }
+        if !state.workflow_annotation_confirmed(task, object)
+        && !state.active_annotations().any(|a| &a.task_id == task && state.workflow_object_matches_annotation(item, a)))
+}
+
 fn require_box_object(
     task: &TaskDefinition,
     state: &ImageState,
@@ -1662,6 +1652,15 @@ impl DatasetRepository {
         if !task.enabled || expected != revision {
             return Err(StorageError::AssignmentConflict(
                 "work item revision changed".into(),
+            ));
+        }
+        if requires_suggestion_decision(
+            &state,
+            context.task_id,
+            &state.workflow_assignments[context.assignment_id].item,
+        ) {
+            return Err(StorageError::InvalidAssignment(
+                "confirm acceptance or deletion of the displayed suggestion".into(),
             ));
         }
         let actor = Actor {

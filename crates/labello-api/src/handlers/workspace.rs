@@ -263,10 +263,27 @@ pub(super) async fn command(
     let mut target = request.target;
     let c = Command::new(&state, &headers, target.clone())?;
     box_objects::validate_confirmation(&request.operation_id, &request.expected_revision)?;
+    let guard = if matches!(
+        request.intent,
+        annotation_work::AnnotationIntent::ConfirmSuggestion { .. }
+    ) {
+        let metadata = c.repo.load_dataset_config().await?;
+        ensure_dataset_role(&metadata, &c.actor, DatasetRole::Annotator)?;
+        Some(
+            state
+                .prelabel_service()?
+                .configuration_guard(&metadata.dataset_id)
+                .await
+                .map_err(super::prelabels::failure)?,
+        )
+    } else {
+        None
+    };
     Ok(Json(
         match c
             .repo
             .annotation_command(
+                guard.as_ref(),
                 &c.actor.user_id,
                 c.context(),
                 &c.lease(),

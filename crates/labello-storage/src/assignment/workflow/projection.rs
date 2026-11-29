@@ -134,29 +134,39 @@ impl DatasetRepository {
                 }
             })
         };
-        let annotations = state
+        let exclusions = state.bounding_box_exclusions();
+        let mut annotations = Vec::new();
+        let mut suppressed = Vec::new();
+        for v in state
             .active_annotations()
             .filter(|v| v.task_id == a.task_id && state.workflow_object_matches_annotation(item, v))
-            .map(|v| {
-                Ok::<_, StorageError>(EditorAnnotation {
-                    annotation_id: v.annotation_id.to_string(),
-                    version: v.version,
-                    class_id: v.class_id.to_string(),
-                    geometry: geometry(&v.geometry, false)?,
-                })
-            })
-            .collect::<StorageResult<_>>()?;
+        {
+            let annotation = EditorAnnotation {
+                annotation_id: v.annotation_id.to_string(),
+                version: v.version,
+                class_id: v.class_id.to_string(),
+                geometry: geometry(&v.geometry, false)?,
+            };
+            if let Some(retained) = exclusions.get(&v.annotation_id) {
+                suppressed.push(SuppressedAnnotation {
+                    annotation,
+                    retained_annotation_id: retained.to_string(),
+                });
+            } else {
+                annotations.push(annotation);
+            }
+        }
         let mut suggestions = Vec::new();
         if let Some(preparation) = state.workflow_preparations.get(&a.task_id) {
             for suggestion in &preparation.prelabels {
                 let in_scope = match item {
-                    WorkflowItem::Overview => true,
+                    WorkflowItem::Overview => false,
                     WorkflowItem::Object {
                         object: WorkflowObject::Prelabel { suggestion_id },
                     } => suggestion_id == &suggestion.suggestion_id,
                     _ => false,
                 };
-                if in_scope {
+                if in_scope && annotations.is_empty() && suppressed.is_empty() {
                     suggestions.push(EditorSuggestion {
                         suggestion_id: suggestion.suggestion_id.clone(),
                         class_id: suggestion.class_id.to_string(),
@@ -172,14 +182,26 @@ impl DatasetRepository {
         if !state.workflow_seen.contains_key(&a.assignment_id) {
             blocked.push(EditorBlock::DisplayRequired);
         }
-        if task.manual_box_guide_migration.is_some()
+        let migration_item = task.manual_box_guide_migration.is_some()
             && !matches!(
                 item,
                 WorkflowItem::Object {
                     object: WorkflowObject::Annotation { .. } | WorkflowObject::Prelabel { .. }
                 }
-            )
-        {
+            );
+        let reconfirm = migration_item
+            && item == &WorkflowItem::Overview
+            && captured.source_assignment_id.is_some()
+            && !state.assignment_eligible(&task.task_id)
+            && state
+                .migration_confirmations
+                .get(&task.task_id)
+                .is_some_and(|confirmation| {
+                    state
+                        .current_migration_state_hash(&task.task_id)
+                        .is_ok_and(|hash| hash == confirmation.state_hash)
+                });
+        if migration_item && !reconfirm {
             blocked.push(EditorBlock::MigrationCommandRequired);
         }
         let mut draft = if let Some(d) = state.pending_workflow_edits(&a.task_id, item, &a.kind) {
@@ -290,12 +312,17 @@ impl DatasetRepository {
             if history.forward {
                 capabilities.push(AnnotationAction::Forward);
             }
-            if blocked.is_empty() {
+            if !migration_item || matches!(item, WorkflowItem::Object { .. }) {
+                capabilities.push(AnnotationAction::SaveDraft);
+            }
+            capabilities.push(AnnotationAction::Skip);
+            if !suggestions.is_empty() {
                 capabilities.extend([
-                    AnnotationAction::SaveDraft,
-                    AnnotationAction::Skip,
-                    AnnotationAction::Confirm,
+                    AnnotationAction::ConfirmSuggestion,
+                    AnnotationAction::ConfirmSuggestionDeletion,
                 ]);
+            } else if !migration_item || reconfirm {
+                capabilities.push(AnnotationAction::Confirm);
             }
         }
         Ok(Some(AnnotationEditor {
@@ -304,6 +331,7 @@ impl DatasetRepository {
             capabilities,
             annotations,
             suggestions,
+            suppressed,
             draft,
             template,
             class_ids: task.class_ids.iter().map(ToString::to_string).collect(),

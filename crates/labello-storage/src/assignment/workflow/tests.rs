@@ -1371,6 +1371,7 @@ async fn review_waits_for_annotation_overview_then_objects_and_records_final_fal
         .display_workflow_item(&users[1], context(&item))
         .await
         .unwrap();
+    commands::assert_review_commands_rejected(&repo, &users[1], &item).await;
     assert!(!state.workflow_assignments[&item.assignment_id].review_exception);
     let decision = ReviewRecord {
         review_id: ReviewId::generate(),
@@ -1409,6 +1410,7 @@ async fn review_waits_for_annotation_overview_then_objects_and_records_final_fal
         .display_workflow_item(&users[1], context(&overview))
         .await
         .unwrap();
+    commands::assert_review_commands_rejected(&repo, &users[1], &overview).await;
     assert!(state.workflow_assignments[&overview.assignment_id].review_exception);
     let state = repo
         .confirm_workflow_review(

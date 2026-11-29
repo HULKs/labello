@@ -77,6 +77,15 @@ impl Editor<'_> {
         state: &ImageState,
         changes: &[EditorChange],
     ) -> StorageResult<WorkflowEdits> {
+        let excluded = state.bounding_box_exclusions();
+        for change in changes {
+            if let EditorChange::Edit { annotation_id, .. }
+            | EditorChange::Remove { annotation_id, .. } = change
+                && excluded.contains_key(&AnnotationId::new(annotation_id))
+            {
+                return Err(invalid("suppressed annotation is read-only"));
+            }
+        }
         let changes = changes
             .iter()
             .map(|change| {
@@ -118,8 +127,108 @@ impl Editor<'_> {
             changes,
             reason: None,
         };
-        state.validate_workflow_edits(&self.task.task_id, &self.context.item, &edits)?;
+        // Once a suggestion has been accepted, history edits address its saved
+        // annotation by ID and version, just like a native Objects visit.
+        let accepted = if matches!(
+            self.context.item,
+            WorkflowItem::Object {
+                object: WorkflowObject::Prelabel { .. }
+            }
+        ) {
+            state
+                .active_annotations()
+                .find(|a| {
+                    a.task_id == self.task.task_id
+                        && state.workflow_object_matches_annotation(&self.context.item, a)
+                })
+                .map(|a| WorkflowItem::Object {
+                    object: WorkflowObject::Annotation {
+                        annotation_id: a.annotation_id.clone(),
+                    },
+                })
+        } else {
+            None
+        };
+        state.validate_workflow_edits(
+            &self.task.task_id,
+            accepted.as_ref().unwrap_or(&self.context.item),
+            &edits,
+        )?;
         Ok(edits)
+    }
+
+    fn suggestion_decision(
+        &self,
+        state: &ImageState,
+        dataset: &labello_domain::DatasetId,
+        user: &UserId,
+        proof_guard: Option<&crate::prelabel::AcceptanceGuard>,
+        intent: &AnnotationIntent,
+    ) -> StorageResult<Vec<EventPayload>> {
+        let WorkflowItem::Object {
+            object: WorkflowObject::Prelabel { suggestion_id },
+        } = &self.context.item
+        else {
+            return Err(invalid("expected a leased suggestion"));
+        };
+        if state
+            .active_annotations()
+            .any(|a| state.workflow_object_matches_annotation(&self.context.item, a))
+        {
+            return Err(invalid("suggestion already has an annotation"));
+        }
+        let suggestion = state
+            .workflow_preparations
+            .get(&self.task.task_id)
+            .and_then(|p| {
+                p.prelabels
+                    .iter()
+                    .find(|s| &s.suggestion_id == suggestion_id)
+            })
+            .ok_or_else(|| invalid("leased suggestion missing"))?;
+        if let AnnotationIntent::ConfirmSuggestion {
+            annotation_id,
+            geometry,
+        } = intent
+        {
+            let proof = suggestion
+                .evidence
+                .as_deref()
+                .ok_or_else(|| invalid("missing prediction evidence"))?;
+            if !proof_guard.is_some_and(|g| g.verify_displayed(dataset, &state.image_id, proof))
+                || proof.provenance.suggestion_id != *suggestion_id
+                || proof.provenance.task_id != self.task.task_id
+                || proof.provenance.class_id != suggestion.class_id
+                || proof.predicted_geometry != suggestion.geometry
+            {
+                return Err(invalid("invalid prediction evidence"));
+            }
+            let id = AnnotationId::new(annotation_id);
+            id.validate_path_segment()
+                .map_err(|_| invalid("invalid annotation ID"))?;
+            let geometry = geometry
+                .as_ref()
+                .map(|g| self.geometry(g))
+                .transpose()?
+                .unwrap_or_else(|| suggestion.geometry.clone());
+            let mut annotation = AnnotationVersion::native(
+                id,
+                self.task.task_id.clone(),
+                suggestion.class_id.clone(),
+                self.task.annotation_type.clone(),
+                geometry,
+                user.clone(),
+                labello_domain::now(),
+            );
+            annotation.accept_prediction(proof);
+            Ok(vec![EventPayload::AnnotationVersionCreated {
+                annotation,
+                previous_version: None,
+                reason: None,
+            }])
+        } else {
+            Ok(vec![])
+        }
     }
 
     fn draft(
@@ -244,8 +353,10 @@ fn mutations(
 }
 
 impl DatasetRepository {
+    #[allow(clippy::too_many_arguments)]
     pub async fn annotation_command(
         &self,
+        proof_guard: Option<&crate::prelabel::AcceptanceGuard>,
         user: &UserId,
         target: AssignmentContext<'_>,
         lease: &WorkspaceLease<'_>,
@@ -365,7 +476,12 @@ impl DatasetRepository {
                     )
                     .await?;
                 }
-                if matches!(intent, AnnotationIntent::Confirm { .. }) {
+                if matches!(
+                    intent,
+                    AnnotationIntent::Confirm { .. }
+                        | AnnotationIntent::ConfirmSuggestion { .. }
+                        | AnnotationIntent::ConfirmSuggestionDeletion
+                ) {
                     // The original advance may already have been displayed. A
                     // lost completion response must never allocate a second lease.
                     return Ok(CommandResult::Confirmed(event_id, ItemClaim::RetryLater));
@@ -469,7 +585,19 @@ impl DatasetRepository {
                 .await?;
             return Ok(CommandResult::Committed(event_id));
         }
-        if task.manual_box_guide_migration.is_some()
+        let migration_reconfirm = task.manual_box_guide_migration.is_some()
+            && context.item == WorkflowItem::Overview
+            && context.source_assignment_id.is_some()
+            && matches!(intent, AnnotationIntent::Confirm { changes } if changes.is_empty());
+        let migration_queue_action = matches!(intent, AnnotationIntent::Skip { draft: None })
+            || (matches!(context.item, WorkflowItem::Object { .. })
+                && matches!(
+                    intent,
+                    AnnotationIntent::SaveDraft { .. } | AnnotationIntent::Skip { .. }
+                ));
+        if !migration_reconfirm
+            && !migration_queue_action
+            && task.manual_box_guide_migration.is_some()
             && !matches!(
                 context.item,
                 WorkflowItem::Object {
@@ -491,24 +619,52 @@ impl DatasetRepository {
             user_id: user.clone(),
             role: DatasetRole::Annotator,
         };
-        if let AnnotationIntent::Confirm { changes } = intent {
-            let edits = editor.changes(&state, changes)?;
-            let payloads = validate_annotation_batch(
-                &state,
-                task,
-                metadata.images[target.image_id].dimensions(),
-                &actor,
-                mutations(edits, &state, task, user)?,
-            )?;
-            self.apply_workflow_annotation_unlocked(
-                &state,
-                task,
-                &actor,
-                target.assignment_id,
-                payloads,
-                ItemSave::Confirm(Some(&event_id)),
-            )
-            .await?;
+        if matches!(
+            intent,
+            AnnotationIntent::Confirm { .. }
+                | AnnotationIntent::ConfirmSuggestion { .. }
+                | AnnotationIntent::ConfirmSuggestionDeletion
+        ) {
+            if migration_reconfirm {
+                self.commit_history_reconfirmation(&state, task, &target, user, &event_id)
+                    .await?;
+            } else {
+                let payloads = match intent {
+                    AnnotationIntent::Confirm { changes } => {
+                        if requires_suggestion_decision(&state, target.task_id, &context.item) {
+                            return Err(invalid(
+                                "confirm acceptance or deletion of the displayed suggestion",
+                            ));
+                        }
+                        mutations(editor.changes(&state, changes)?, &state, task, user)?
+                    }
+                    AnnotationIntent::ConfirmSuggestion { .. }
+                    | AnnotationIntent::ConfirmSuggestionDeletion => editor.suggestion_decision(
+                        &state,
+                        &metadata.dataset_id,
+                        user,
+                        proof_guard,
+                        intent,
+                    )?,
+                    _ => unreachable!(),
+                };
+                let payloads = validate_annotation_batch(
+                    &state,
+                    task,
+                    metadata.images[target.image_id].dimensions(),
+                    &actor,
+                    payloads,
+                )?;
+                self.apply_workflow_annotation_unlocked(
+                    &state,
+                    task,
+                    &actor,
+                    target.assignment_id,
+                    payloads,
+                    ItemSave::Confirm(Some(&event_id)),
+                )
+                .await?;
+            }
             drop(_image);
             let history = self.review_history_cache.workflow_history(
                 user,

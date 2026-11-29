@@ -746,21 +746,7 @@ pub(crate) async fn apply_annotation_batch(
                 .current_annotation(&annotation.annotation_id)
                 .is_none()
             {
-                annotation.revision_source = labello_domain::RevisionSource::Human {
-                    action: if annotation.geometry == proof.predicted_geometry
-                        && annotation.class_id == proof.provenance.class_id
-                    {
-                        labello_domain::HumanRevisionKind::AcceptedUnchanged
-                    } else {
-                        labello_domain::HumanRevisionKind::Edited
-                    },
-                };
-                annotation.origin = labello_domain::AnnotationOrigin::Prelabel {
-                    prelabel: Box::new(labello_domain::AcceptedPrelabel {
-                        provenance: proof.provenance,
-                        predicted_geometry: proof.predicted_geometry,
-                    }),
-                };
+                annotation.accept_prediction(&proof);
             }
         }
         validate_payload(&metadata, &image_id, &payload)?;

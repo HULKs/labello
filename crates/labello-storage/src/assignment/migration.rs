@@ -1474,29 +1474,14 @@ impl DatasetRepository {
         if !history_overview {
             ensure_annotation_status(&state, context.task_id)?;
         }
-        if state.migration_cursor(context.task_id, None)? != MigrationCursor::FullImage {
-            return Err(conflict(
-                "migration cannot be submitted from an object phase",
-            ));
-        }
-        // Earlier passes record decisions about earlier revisions. The latest
-        // assignment pass owns the remaining work that the UI can resume.
-        if let Some(pass_id) = assignment_pass(&state, context.assignment_id, context.task_id)
-            && state.migration_cursor(context.task_id, Some(pass_id))? != MigrationCursor::FullImage
-        {
-            return Err(conflict("migration correction pass is incomplete"));
-        }
-        validate_exact_one(&state, task)?;
-        let set = &state.migration_target_sets[context.task_id];
-        let current_state_hash = state.current_migration_state_hash(context.task_id)?;
-        let current_confirmation_hash =
-            migration_confirmation_hash(&set.target_set_hash, &current_state_hash)?;
-        if target_set_hash != &set.target_set_hash
-            || state_hash != &current_state_hash
-            || confirmation_hash != &current_confirmation_hash
-        {
-            return Err(conflict("migration confirmation digest is stale"));
-        }
+        validate_overview_confirmation(
+            &state,
+            task,
+            &context,
+            target_set_hash,
+            state_hash,
+            confirmation_hash,
+        )?;
         if history_overview
             && !state.assignment_eligible(context.task_id)
             && state
@@ -1506,28 +1491,8 @@ impl DatasetRepository {
         {
             // An unchanged history visit completes only its lease. Preserve the
             // original submission, review round and migration confirmation.
-            let payload = EventPayload::Workflow {
-                event: Box::new(labello_domain::WorkflowEvent::ItemConfirmed {
-                    confirmation: labello_domain::WorkflowConfirmation {
-                        assignment_id: context.assignment_id.clone(),
-                        task_id: context.task_id.clone(),
-                        annotation: None,
-                        review: None,
-                        reviewed_targets: vec![],
-                    },
-                }),
-            };
             let state = self
-                .append_migration_command_unlocked(
-                    context.image_id,
-                    user_id,
-                    DatasetRole::Annotator,
-                    idempotency_key,
-                    context.assignment_id,
-                    vec![payload],
-                    0,
-                    now,
-                )
+                .commit_history_reconfirmation(&state, task, &context, user_id, &primary_id)
                 .await?;
             assignment = state
                 .assignments
@@ -2018,6 +1983,104 @@ fn require_annotation_context(
         DatasetRole::Annotator,
     )?;
     Ok(())
+}
+
+fn validate_overview_confirmation(
+    state: &ImageState,
+    task: &TaskDefinition,
+    context: &AssignmentContext<'_>,
+    target_set_hash: &MigrationHash,
+    state_hash: &MigrationHash,
+    confirmation_hash: &MigrationHash,
+) -> StorageResult<()> {
+    if state.migration_cursor(context.task_id, None)? != MigrationCursor::FullImage {
+        return Err(conflict(
+            "migration cannot be submitted from an object phase",
+        ));
+    }
+    // Earlier passes record decisions about earlier revisions. The latest
+    // assignment pass owns the remaining work that the UI can resume.
+    if let Some(pass_id) = assignment_pass(state, context.assignment_id, context.task_id)
+        && state.migration_cursor(context.task_id, Some(pass_id))? != MigrationCursor::FullImage
+    {
+        return Err(conflict("migration correction pass is incomplete"));
+    }
+    validate_exact_one(state, task)?;
+    let set = &state.migration_target_sets[context.task_id];
+    let current_state_hash = state.current_migration_state_hash(context.task_id)?;
+    let current_confirmation_hash =
+        migration_confirmation_hash(&set.target_set_hash, &current_state_hash)?;
+    if target_set_hash != &set.target_set_hash
+        || state_hash != &current_state_hash
+        || confirmation_hash != &current_confirmation_hash
+    {
+        return Err(conflict("migration confirmation digest is stale"));
+    }
+    Ok(())
+}
+
+fn reconfirmation_payload(context: &AssignmentContext<'_>) -> EventPayload {
+    EventPayload::Workflow {
+        event: Box::new(labello_domain::WorkflowEvent::ItemConfirmed {
+            confirmation: labello_domain::WorkflowConfirmation {
+                assignment_id: context.assignment_id.clone(),
+                task_id: context.task_id.clone(),
+                annotation: None,
+                review: None,
+                reviewed_targets: vec![],
+            },
+        }),
+    }
+}
+
+impl DatasetRepository {
+    pub(super) async fn commit_history_reconfirmation(
+        &self,
+        state: &ImageState,
+        task: &TaskDefinition,
+        context: &AssignmentContext<'_>,
+        user: &UserId,
+        receipt: &EventId,
+    ) -> StorageResult<ImageState> {
+        let captured = state
+            .workflow_assignments
+            .get(context.assignment_id)
+            .filter(|capture| {
+                capture.item == labello_domain::WorkflowItem::Overview
+                    && capture.source_assignment_id.is_some()
+                    && state.workflow_seen.contains_key(context.assignment_id)
+            })
+            .ok_or_else(|| conflict("expected a displayed history Overview"))?;
+        if captured.task_fingerprint != labello_domain::workflow_task_fingerprint(task) {
+            return Err(conflict("workflow definition changed since claim"));
+        }
+        let confirmed = state
+            .migration_confirmations
+            .get(context.task_id)
+            .filter(|_| !state.assignment_eligible(context.task_id))
+            .ok_or_else(|| conflict("migration requires full-image submission"))?;
+        validate_overview_confirmation(
+            state,
+            task,
+            context,
+            &confirmed.target_set_hash,
+            &confirmed.state_hash,
+            &confirmed.confirmation_hash,
+        )?;
+        let actor = labello_domain::Actor {
+            user_id: user.clone(),
+            role: DatasetRole::Annotator,
+        };
+        self.commit_payloads_unlocked(
+            context.image_id,
+            &actor,
+            vec![reconfirmation_payload(context)],
+            None,
+            Some(receipt),
+        )
+        .await
+        .map(|(_, state)| state)
+    }
 }
 
 fn migration_metadata<'a>(
