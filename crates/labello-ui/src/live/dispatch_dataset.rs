@@ -79,14 +79,13 @@ impl LabelloApp {
                 let dataset_id = metadata.dataset_id.clone();
                 let update = UpdateDatasetConfigRequest::from_metadata(&metadata, expected_revision);
                 self.spawn_message(request.clone(), async move {
-                    UiMessage::AdminSaved {
-                        request,
-                        result: Box::new(
-                            api.update_dataset_config(&dataset_id, update)
-                                .await
-                                .map_err(UiRequestError::from),
-                        ),
+                    let result = async {
+                        api.update_dataset_config(&dataset_id, update).await?;
+                        api.get_admin_dataset(&dataset_id).await
                     }
+                    .await
+                    .map_err(UiRequestError::from);
+                    UiMessage::AdminSaved { request, result: Box::new(result) }
                 });
             }
             UiCommand::SaveDatasetRoles {
@@ -95,13 +94,16 @@ impl LabelloApp {
                 user_id,
                 roles,
             } => self.spawn_message(request.clone(), async move {
-                UiMessage::DatasetRolesSaved {
-                    request,
-                    result: api
+                let result = async {
+                    let user = api
                         .set_dataset_roles(&dataset_id, SetDatasetRolesRequest { user_id, roles })
-                        .await
-                        .map_err(UiRequestError::from),
+                        .await?;
+                    let metadata = api.get_admin_dataset(&dataset_id).await?;
+                    Ok::<_, labello_client::ClientError>((user, metadata))
                 }
+                .await
+                .map_err(UiRequestError::from);
+                UiMessage::DatasetRolesSaved { request, result: Box::new(result) }
             }),
             UiCommand::LoadImages {
                 request,

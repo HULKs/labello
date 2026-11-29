@@ -497,6 +497,7 @@ fn admin_people_directory_saves_roles_and_protects_the_last_admin() {
     );
     assert_eq!(api.counts().update_dataset_config, 0);
     assert_eq!(api.counts().set_dataset_roles, 2);
+    assert_eq!(harness.state().datasets.admin_baseline.as_ref(), Some(&api.metadata()));
     assert!(
         harness
             .state()

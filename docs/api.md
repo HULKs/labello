@@ -219,7 +219,9 @@ existing DataAdmin authorization applies; invalid ranges return 400.
 Configuration validation returns indexed form paths such as
 `labelClasses[0].color` and `tasks[0].classIds[0]`. Class colors use
 `#RRGGBB`. The optional `maxPendingOverviews` decimal string accepts 1
-through 100000 inclusive.
+through 100000 inclusive. For queue settings, an integer outside the field's
+range returns `outOfRange`, including negative and oversized integers.
+Non-integer inputs return `invalidValue` at the same field path.
 
 ### Creating a dataset from an existing schema
 

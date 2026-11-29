@@ -348,6 +348,15 @@ async fn data_admin_lists_discovered_users_and_assigns_roles() {
         .unwrap();
     assert_eq!(assigned.status(), StatusCode::OK);
 
+    let path = "/datasets/ds/admin";
+    let (status, baseline) = import_json_request(&app, "GET", path, "admin", None, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let metadata: DatasetMetadata = serde_json::from_value(baseline).unwrap();
+    let revision = labello_domain::DatasetConfig::revision(&metadata).unwrap();
+    let update = labello_client::UpdateDatasetConfigRequest::from_metadata(&metadata, revision);
+    let (status, _) = import_json_request(&app, "PUT", path, "admin", None, json!(update)).await;
+    assert_eq!(status, StatusCode::OK);
+
     let users = app
         .oneshot(
             Request::builder()
@@ -1008,6 +1017,18 @@ async fn configuration_field_errors_leave_members_and_config_untouched() {
     for (key, value, code) in [
         ("members", json!({"worker":["data_admin"]}), "selfDemotion"),
         ("members", json!({}), "lastAdmin"),
+        ("maxPendingOverviews", json!("-1"), "outOfRange"),
+        ("maxPendingOverviews", json!(-1), "outOfRange"),
+        ("maxPendingOverviews", json!("18446744073709551616"), "outOfRange"),
+        ("maxPendingOverviews", json!("one"), "invalidValue"),
+        ("preloadQueueSize", json!(-1), "outOfRange"),
+        ("preloadQueueSize", json!(0), "outOfRange"),
+        ("preloadQueueSize", json!(1.5), "invalidValue"),
+        ("historyDepth", json!(-1), "outOfRange"),
+        ("historyDepth", json!("one"), "invalidValue"),
+        ("switchDwell", json!(-1), "outOfRange"),
+        ("switchDwell", json!(0), "outOfRange"),
+        ("switchDwell", json!(256), "outOfRange"),
         ("switchDwell", json!(33), "outOfRange"),
         ("maxPendingOverviews", json!("0"), "outOfRange"),
         ("maxPendingOverviews", json!("100001"), "outOfRange"),
@@ -1032,6 +1053,32 @@ async fn configuration_field_errors_leave_members_and_config_untouched() {
         let (_, saved) = import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
         assert_eq!(saved, original);
     }
+    // Build the request body directly so the client JSON encoder cannot narrow the integer.
+    let mut oversized = original.clone();
+    oversized["preloadQueueSize"] = json!("oversized");
+    let body = oversized.to_string().replace("\"oversized\"", &"9".repeat(400));
+    let response = app.clone().oneshot(
+        Request::put(path)
+            .header("x-test-user-id", "admin")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body))
+            .unwrap(),
+    ).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response_json(response).await["fieldErrors"][0],
+        json!({"path":"preloadQueueSize","code":"outOfRange","params":{}}));
+
+    let mut form = original;
+    for (preload, history, dwell, limit) in [(1, 0, 1, "1"), (200, 100, 32, "100000")] {
+        form["preloadQueueSize"] = json!(preload);
+        form["historyDepth"] = json!(history);
+        form["switchDwell"] = json!(dwell);
+        form["maxPendingOverviews"] = json!(limit);
+        let (status, saved) = import_json_request(&app, "PUT", path, "admin", None, form).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        form = saved;
+    }
+
 }
 
 #[tokio::test]

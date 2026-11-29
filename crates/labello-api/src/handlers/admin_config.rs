@@ -7,6 +7,7 @@ use labello_domain::{
     TutorialContent, UserId,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::value::{RawValue, to_raw_value};
 use std::collections::BTreeMap;
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -96,14 +97,14 @@ pub(super) struct Configuration {
     label_classes: Vec<LabelClass>,
     tasks: Vec<AdminTask>,
     members: BTreeMap<UserId, BTreeSet<DatasetRole>>,
-    #[schemars(range(min = 1, max = 200))]
-    preload_queue_size: usize,
-    #[schemars(range(min = 0, max = 100))]
-    history_depth: usize,
+    #[schemars(with = "usize", range(min = 1, max = 200))]
+    preload_queue_size: Box<RawValue>,
+    #[schemars(with = "usize", range(min = 0, max = 100))]
+    history_depth: Box<RawValue>,
     #[schemars(with = "Option<String>")]
-    max_pending_overviews: Option<labello_contract::DecimalU64>,
-    #[schemars(range(min = 1, max = 32))]
-    switch_dwell: u8,
+    max_pending_overviews: Option<Box<RawValue>>,
+    #[schemars(with = "u8", range(min = 1, max = 32))]
+    switch_dwell: Box<RawValue>,
     bounding_box_visibility: BoundingBoxVisibility,
     prelabel_configs: Vec<PrelabelConfig>,
 }
@@ -121,13 +122,14 @@ impl Configuration {
                 .iter()
                 .map(|a| (a.user_id.clone(), a.roles.clone()))
                 .collect(),
-            preload_queue_size: m.preload_queue_size,
-            history_depth: m.workflow_queue.history_depth,
+            preload_queue_size: to_raw_value(&m.preload_queue_size)?,
+            history_depth: to_raw_value(&m.workflow_queue.history_depth)?,
             max_pending_overviews: m
                 .workflow_queue
                 .max_pending_overviews
-                .map(|n| labello_contract::DecimalU64(n as u64)),
-            switch_dwell: m.workflow_queue.switch_dwell,
+                .map(|n| to_raw_value(&n.to_string()))
+                .transpose()?,
+            switch_dwell: to_raw_value(&m.workflow_queue.switch_dwell)?,
             bounding_box_visibility: m.bounding_box_visibility,
             prelabel_configs: m.prelabel_configs.clone(),
         })
@@ -208,6 +210,39 @@ fn differences(
     }
 }
 
+// Inspect the JSON token before narrowing it. Even integers larger than u64
+// have a field-level range error, while fractions and exponents are invalid.
+fn integer<T: std::str::FromStr>(token: &str, path: &str) -> ApiResult<T> {
+    let digits = token.strip_prefix('-').unwrap_or(token);
+    if digits.is_empty()
+        || !digits.bytes().all(|b| b.is_ascii_digit())
+        || (digits.starts_with('0') && digits.len() > 1)
+    {
+        return Err(invalid(path, "invalidValue"));
+    }
+    let token = if token == "-0" { "0" } else { token };
+    token.parse().map_err(|_| invalid(path, "outOfRange"))
+}
+
+fn overview_limit(raw: &RawValue) -> ApiResult<usize> {
+    let path = "maxPendingOverviews";
+    if raw.get().starts_with('"') {
+        let text: String =
+            serde_json::from_str(raw.get()).map_err(|_| invalid(path, "invalidValue"))?;
+        return integer(&text, path);
+    }
+    // In-range values use the decimal-string representation on the wire.
+    let count: usize = integer(raw.get(), path)?;
+    Err(invalid(
+        path,
+        if (1..=100_000).contains(&count) {
+            "invalidValue"
+        } else {
+            "outOfRange"
+        },
+    ))
+}
+
 fn decode_form<T>(input: Result<Json<T>, axum::extract::rejection::JsonRejection>) -> ApiResult<T> {
     use std::error::Error;
     input.map(|Json(value)| value).map_err(|rejection| {
@@ -253,6 +288,14 @@ pub(super) async fn save(
     let (writer, mut metadata) = repo.config_writer().await?;
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
     let form = decode_form(input)?;
+    let preload_queue_size = integer(form.preload_queue_size.get(), "preloadQueueSize")?;
+    let history_depth = integer(form.history_depth.get(), "historyDepth")?;
+    let switch_dwell = integer(form.switch_dwell.get(), "switchDwell")?;
+    let max_pending_overviews = form
+        .max_pending_overviews
+        .as_deref()
+        .map(overview_limit)
+        .transpose()?;
     let current = Configuration::from_metadata(&metadata)?;
     if current.expected_revision != form.expected_revision {
         let mut fields = Vec::new();
@@ -296,14 +339,11 @@ pub(super) async fn save(
             }
         })
         .collect();
-    request.preload_queue_size = form.preload_queue_size;
+    request.preload_queue_size = preload_queue_size;
     request.workflow_queue = labello_domain::WorkflowQueueConfig {
-        history_depth: form.history_depth,
-        max_pending_overviews: form
-            .max_pending_overviews
-            .map(|n| usize::try_from(n.0).map_err(|_| invalid("maxPendingOverviews", "outOfRange")))
-            .transpose()?,
-        switch_dwell: form.switch_dwell,
+        history_depth,
+        max_pending_overviews,
+        switch_dwell,
     };
     request.bounding_box_visibility = form.bounding_box_visibility;
     request.prelabel_configs = form.prelabel_configs;

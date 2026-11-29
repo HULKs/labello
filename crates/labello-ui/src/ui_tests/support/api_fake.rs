@@ -2417,7 +2417,20 @@ impl UserApi for SpyApi {
             .find(|user| user.account.user_id == request.user_id)
             .unwrap();
         user.roles = request.roles;
-        ready(Ok(user.clone()))
+        let user = user.clone();
+        let metadata = &mut state.metadata;
+        metadata.updated_at = labello_domain::now();
+        metadata.role_assignments.retain(|a| a.user_id != request.user_id);
+        if !user.roles.is_empty() {
+            metadata.role_assignments.push(labello_domain::DatasetRoleAssignment {
+                dataset_id: metadata.dataset_id.clone(),
+                user_id: request.user_id,
+                roles: user.roles.iter().cloned().collect(),
+                assigned_at: metadata.updated_at,
+                assigned_by: Some("admin".into()),
+            });
+        }
+        ready(Ok(user))
     }
 }
 

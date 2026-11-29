@@ -308,7 +308,7 @@ pub(crate) enum UiMessage {
     },
     DatasetRolesSaved {
         request: RequestIdentity,
-        result: Result<DatasetUser, UiRequestError>,
+        result: Box<Result<(DatasetUser, DatasetMetadata), UiRequestError>>,
     },
     ImagesLoaded {
         request: RequestIdentity,
