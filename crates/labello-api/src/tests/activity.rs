@@ -263,8 +263,7 @@ async fn current_user_activity_counts_guided_migration_with_and_without_review()
 }
 
 #[tokio::test]
-#[ignore = "package 21 replaces the personal activity read with confirmed-item streak data"]
-async fn d18_personal_progress_matches_review_item_credit() {
+async fn d18_object_review_credits_one_item_before_final_task_review() {
     let temp = tempfile::tempdir().unwrap();
     let app = router(ApiState::new(temp.path()));
     create_dataset(&app).await;
@@ -284,5 +283,5 @@ async fn d18_personal_progress_matches_review_item_credit() {
     let credited: usize = person.history.iter().map(|day| day.reviewed).sum();
     assert_eq!(credited, 1);
     let personal = activity_counts(&app, reviewer).await;
-    assert_eq!(personal.counts.final_task_reviews as usize, credited);
+    assert_eq!(personal.counts.final_task_reviews, 0);
 }

@@ -88,6 +88,7 @@ include!("suites/workspace_overflow.rs");
 include!("suites/presence.rs");
 
 include!("suites/workflow_reasons.rs");
+mod client_contract;
 mod prelabels;
 mod work_items;
 

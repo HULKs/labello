@@ -1,3 +1,4 @@
+use crate::chunk_progress::validate_chunk_response;
 use labello_ui::{RawImportChunkRequest, RawImportChunkResponse};
 use wasm_bindgen::JsCast;
 
@@ -65,21 +66,6 @@ pub(crate) async fn upload_chunk(
         accepted_offset,
         complete,
     })
-}
-
-fn validate_chunk_response(
-    offset: u64,
-    expected_end: u64,
-    accepted_offset: u64,
-    complete: bool,
-) -> Result<(), String> {
-    if accepted_offset < offset || accepted_offset > expected_end {
-        return Err("import chunk response returned an invalid accepted offset".to_string());
-    }
-    if complete && accepted_offset != expected_end {
-        return Err("completed import chunk response did not accept the full body".to_string());
-    }
-    Ok(())
 }
 
 fn encode_component(value: &str) -> String {

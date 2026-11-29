@@ -1,4 +1,24 @@
 #[test]
+#[ignore = "D18: use the personal response's server UTC day for the header"]
+fn d18_header_counts_confirmed_items_on_server_day() {
+    let mut harness = loaded_work_harness(Rc::new(SpyApi::new()));
+    step_until(&mut harness, 20, |app| !app.loading.stats);
+    let app = harness.state_mut();
+    app.runtime.api = None;
+    let server_day = labello_domain::now().date_naive().pred_opt().unwrap();
+    app.datasets.stats.contributors = Some(BTreeMap::from([(app.config.user_id.clone(),
+        labello_domain::ContributorStats {
+            history: vec![labello_domain::ContributorDay {
+                day: server_day.to_string(), labeled: 2, ..Default::default()
+            }], ..Default::default()
+        })]));
+    harness.step();
+    let badge = harness.get_by_label_contains("Your streak:");
+    let label = badge.accesskit_node().label().unwrap();
+    assert!(label.contains(" · 2/20 annotation items today"), "{label}");
+}
+
+#[test]
 fn daily_flame_threshold_motion_and_header_fit() {
     let mut harness = loaded_work_harness(Rc::new(SpyApi::new()));
     step_until(&mut harness, 20, |app| !app.loading.stats);

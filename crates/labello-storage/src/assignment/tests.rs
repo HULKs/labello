@@ -2068,6 +2068,7 @@ async fn concurrent_final_approvals_cannot_leave_the_task_submitted() {
     metadata.tasks[0].name.push_str(" changed");
     repo.save_dataset(&metadata).await.unwrap();
     let first = claim_review(&repo, &image_id, &task_id, &reviewers[0]).await;
+    approve_test_objects(&repo, &first).await;
     let second = first.clone();
     let first_repo = repo.clone();
     let second_repo = repo.clone();
@@ -3049,7 +3050,6 @@ async fn record_task_approval(
     assignment: &Assignment,
     review_id: &str,
 ) -> StorageResult<labello_domain::ImageState> {
-    approve_test_objects(repo, assignment).await;
     repo.record_review_for_assignment(
         reviewer,
         AssignmentContext {

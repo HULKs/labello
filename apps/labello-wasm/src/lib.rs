@@ -6,6 +6,8 @@ use wasm_bindgen::prelude::*;
 #[cfg(target_arch = "wasm32")]
 mod build_information;
 #[cfg(any(target_arch = "wasm32", test))]
+mod chunk_progress;
+#[cfg(any(target_arch = "wasm32", test))]
 mod config;
 #[cfg(target_arch = "wasm32")]
 mod motion;

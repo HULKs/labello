@@ -898,6 +898,12 @@ async fn d07_stale_admin_form_preserves_the_first_save() {
     second["preloadQueueSize"] = json!(3);
     let (status, _) = import_json_request(&app, "PUT", path, "admin", None, first).await;
     assert_eq!(status, StatusCode::OK);
+    let (status, saved) = import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["name"], "First save");
     let (status, _) = import_json_request(&app, "PUT", path, "admin", None, second).await;
     assert_eq!(status, StatusCode::CONFLICT);
+    let (status, after) = import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(after, saved);
 }

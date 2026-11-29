@@ -123,7 +123,9 @@ async fn d05_item_prefetch_distinguishes_balance_denial_from_empty() {
     let (status, available) = import_json_request(&app, "POST", path, "admin", None, next).await;
     assert_eq!(status, StatusCode::OK);
     assert!(available["assignmentId"].is_string());
-    assert_ne!(blocked, empty);
+    assert_eq!(empty["outcome"], "empty");
+    assert_eq!(blocked["outcome"], "blocked");
+    assert_eq!(blocked["reason"], "imbalanceLimit");
 }
 
 #[tokio::test]
