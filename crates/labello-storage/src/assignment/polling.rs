@@ -14,6 +14,10 @@ pub(crate) struct PollingImage {
     // Deliberately partial: only the fields consumed by assignment eligibility.
     pub(super) state: ImageState,
     workflow: parking_lot::Mutex<Arc<ImageState>>,
+    // A poll can cross a lease deadline without an intervening event. Drain
+    // each deadline once per cached projection under the image lock.
+    workspace_deadlines:
+        parking_lot::Mutex<Vec<(labello_domain::Timestamp, labello_domain::AssignmentId)>>,
     normal: BTreeMap<TaskId, FinalReviews>,
     migration: BTreeMap<TaskId, FinalReviews>,
 }
@@ -87,7 +91,21 @@ impl PollingImage {
             }
             migration.insert(task, migrated);
         }
+        let mut workspace_deadlines: Vec<_> = compact
+            .assignments
+            .iter()
+            .filter(|a| super::workflow::workspace::scoped(&a.assignment_id))
+            .map(|a| {
+                (
+                    a.expires_at
+                        .unwrap_or_else(|| super::lease_expiration(a.updated_at)),
+                    a.assignment_id.clone(),
+                )
+            })
+            .collect();
+        workspace_deadlines.sort_unstable_by(|a, b| b.cmp(a));
         Self {
+            workspace_deadlines: parking_lot::Mutex::new(workspace_deadlines),
             state: compact,
             workflow: parking_lot::Mutex::new(Arc::new(state.clone())),
             normal,
@@ -113,8 +131,23 @@ impl DatasetRepository {
         image: &ImageId,
         visibility: labello_domain::BoundingBoxVisibility,
     ) -> StorageResult<Arc<ImageState>> {
-        let image = self.polling_image(image).await?;
-        let mut state = image.workflow.lock();
+        self.ensure_artifact_migration().await?;
+        let lock = self.image_lock(image);
+        let _guard = lock.lock().await;
+        let projection = self.polling_image_unlocked(image).await?;
+        let now = labello_domain::now();
+        loop {
+            let expired = projection
+                .workspace_deadlines
+                .lock()
+                .last()
+                .filter(|(deadline, _)| *deadline <= now)
+                .map(|(_, id)| id.clone());
+            let Some(id) = expired else { break };
+            self.clear_lease_requests(image, &id).await?;
+            projection.workspace_deadlines.lock().pop();
+        }
+        let mut state = projection.workflow.lock();
         if state.bounding_box_visibility != Some(visibility) {
             Arc::make_mut(&mut state).bounding_box_visibility = Some(visibility);
         }

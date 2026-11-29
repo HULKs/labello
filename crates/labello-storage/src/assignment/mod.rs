@@ -23,6 +23,7 @@ mod review;
 mod revision;
 mod transaction;
 mod workflow;
+pub use workflow::workspace::{Workspace, WorkspaceLease};
 
 pub(crate) use migration::append_guide_invalidation_payloads;
 pub use migration::*;
@@ -44,6 +45,8 @@ pub struct ClaimedItem {
     pub assignment: Assignment,
     pub item: labello_domain::WorkflowItem,
     pub revision: String,
+    pub generation: u64,
+    pub writable: bool,
 }
 
 pub enum ItemClaim {
@@ -531,6 +534,7 @@ impl DatasetRepository {
         let mut payloads =
             validate_annotation_batch(&state, task, image.dimensions(), &actor, payloads)?;
         if state.workflow_assignments.contains_key(assignment_id) {
+            workflow::workspace::require_legacy(assignment_id)?;
             return self
                 .apply_workflow_annotation_unlocked(
                     &state,
@@ -845,6 +849,27 @@ fn ensure_assignment_target_exists(
 }
 
 fn exact_active_assignment<'a>(
+    assignments: &'a [Assignment],
+    assignment_id: &AssignmentId,
+    image_id: &ImageId,
+    task_id: &TaskId,
+    user_id: &UserId,
+    kind: &AssignmentKind,
+    now: labello_domain::Timestamp,
+) -> StorageResult<&'a Assignment> {
+    workflow::workspace::require_legacy(assignment_id)?;
+    active_assignment_for_target(
+        assignments,
+        assignment_id,
+        image_id,
+        task_id,
+        user_id,
+        kind,
+        now,
+    )
+}
+
+fn active_assignment_for_target<'a>(
     assignments: &'a [Assignment],
     assignment_id: &AssignmentId,
     image_id: &ImageId,

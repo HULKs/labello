@@ -235,3 +235,13 @@ Active review no longer creates location markers. A missing object is corrected
 by creating its annotation. Existing marker events, revision records and evidence
 remain replayable, available in snapshots/offline data, and visible as read-only
 history. Historical records never become annotations implicitly.
+
+The tab-scoped work API exposes the same annotation and review queues to each
+workspace. A sibling workspace can inspect the claim read-only. Explicit
+takeover changes its generation and fences requests already queued by the former
+writer. Leaving releases that workspace's reservations. Display history remains
+shared by actor across tabs. Redisplay retains the displayed lease even when a
+sibling has moved its visit outside the history window. Retrying a prefetch with
+the same exclusions returns its still-eligible unseen reservation, even after
+intervening prefetches within the [eight-digest retry window](persistence.md#workspace-lease-bindings). To reserve
+another item, include the assignments already received in the exclusions. See [tab-scoped work](api.md#tab-scoped-work).

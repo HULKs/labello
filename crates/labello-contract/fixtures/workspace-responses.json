@@ -1,0 +1,42 @@
+{
+  "claimed": {
+    "outcome": "claimed",
+    "item": {
+      "imageId": "image-1",
+      "assignmentId": "assignment-1",
+      "taskId": "bounding_box:pixel",
+      "revision": "0000000000000000000000000000000000000000000000000000000000000000",
+      "writable": true,
+      "generation": "1",
+      "source": {
+        "kind": "annotation",
+        "annotationId": "box"
+      },
+      "variant": "objects"
+    }
+  },
+  "otherTab": {
+    "outcome": "claimed",
+    "item": {
+      "imageId": "image-1",
+      "assignmentId": "assignment-1",
+      "taskId": "bounding_box:pixel",
+      "revision": "0000000000000000000000000000000000000000000000000000000000000000",
+      "writable": false,
+      "generation": "1",
+      "source": {
+        "kind": "annotation",
+        "annotationId": "box"
+      },
+      "variant": "objects"
+    }
+  },
+  "takeover": {
+    "assignmentId": "assignment-1",
+    "generation": "2"
+  },
+  "receipt": {
+    "operationId": "submit-once",
+    "eventId": "evt_example"
+  }
+}

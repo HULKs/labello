@@ -30,6 +30,7 @@ mod admin_config;
 mod admin_schema;
 mod box_objects;
 mod capabilities;
+mod workspace;
 use admin_schema::validate_annotation_schema;
 mod contract;
 mod deployment;

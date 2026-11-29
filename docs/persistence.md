@@ -582,3 +582,40 @@ been replaced. Starting another scan safely reconciles the current files.
 Shutdown closes admission and joins workers. Terminal records expire after
 30 days. Listing, admission and startup reclaim expired records. Before resuming workers, startup removes unpublished staged ingest controls and recovers from the committed JSON files. Snapshots
 exclude these server-private controls.
+
+## Workspace lease bindings
+
+A tab-scoped assignment has a `tab_` ID and an ordinary v3 assignment event.
+Under the image lock the server stores a session-bound workspace verifier and
+generation in `.labello/workspaces/<image-id>/<assignment-id>`. A prefetch binding
+keeps at most eight exclusion-set digests per lease generation. It retains the first request
+and the seven most recently used other requests. A retry matching one of these
+returns the same eligible unseen reservation, including after restart. After
+eviction, prefetch first reuses eligible unseen work held by the tab. A client
+that excludes its acknowledged assignments can therefore retry a lost response
+without reserving extra work. With multiple unacknowledged responses, the
+specific item returned for an evicted digest may differ. Older, oversized
+bindings are trimmed on the next successful prefetch for that lease or cleared
+when its lease ends.
+
+Confirmation, skip, release, departure and replacement discard the ended
+lease's request digests. Takeover starts the new generation with none. Expiry
+is cleaned up when acquisition, departure or a workspace command observes it.
+The owner and generation remain available for confirmation receipt retries.
+Include this directory with the dataset and private auth state in a stopped-server backup.
+Snapshots omit it. Event replay supplies ownership, expiry, completion and visit
+history. A binding alone grants no access. If only the opening event committed,
+the worker sees read-only work and must explicitly take over. Adopting a legacy
+lease writes a new binding before atomically closing and replacing the legacy
+lease. A crash before that append leaves an unused binding.
+
+The existing 30-minute assignment expiry fences abandoned writers. A completed
+confirmation can replay its receipt for 30 minutes after completion while the session and binding are retained.
+During stopped-server maintenance, bindings for absent or expired assignments
+can be removed. Retain completed bindings for the 30-minute receipt retry window. Removing an active binding requires explicit takeover on the next write.
+
+Departure first records the closed workspace selection under
+`.labello/departed-workspaces/` while holding claim admission. This rejects
+requests that arrive after cleanup, including a delayed prefetch. Retrying
+departure finishes interrupted releases. Include these markers in the same backup.
+Markers older than the 30-day session lifetime can be discarded.

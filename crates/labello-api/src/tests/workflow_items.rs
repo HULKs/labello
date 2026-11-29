@@ -83,8 +83,34 @@ async fn availability_reads_do_not_prepare_or_write_dataset_work() {
     assert_eq!(repo.load_events(image).await.unwrap(), before, "GET availability must not reconcile every image");
 }
 
+async fn workspace_post(
+    app: &axum::Router,
+    session: &crate::session::SessionTokens,
+    path: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(path)
+                .header(
+                    header::COOKIE,
+                    format!("labello_session={}", session.cookie),
+                )
+                .header(crate::csrf::HEADER, &session.csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    (status, response_json(response).await)
+}
+
 #[tokio::test]
-#[ignore = "package 08 scopes an account's reservations to its workspace tabs"]
 async fn d06_leaving_unused_tab_preserves_own_other_tab_reservation() {
     let temp = tempfile::tempdir().unwrap();
     let state = ApiState::new(temp.path());
@@ -92,39 +118,674 @@ async fn d06_leaving_unused_tab_preserves_own_other_tab_reservation() {
     create_dataset(&app).await;
     configure_pixel_task(&app).await;
     upload_test_image(&app, "one.png", &png_bytes(2, 2)).await;
-    let selection = json!({"taskId":"bounding_box:pixel","kind":"annotation","variant":"overview"});
-    let (status, lease) = import_json_request(
-        &app,
-        "POST",
-        "/datasets/ds/work-items/claim",
-        "admin",
-        None,
-        json!({"selection":selection,"prefetch":true,"workspaceToken":"tab-a"}),
-    )
-    .await;
+    let session = state.create_session("admin".into()).unwrap();
+    let mut selections = Vec::new();
+    for _ in 0..2 {
+        let (status, tab) = workspace_post(&app, &session, "/workspaces", Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        selections.push(json!({"datasetId":"ds","taskId":"bounding_box:pixel","kind":"annotation","variant":"overview","workspaceToken":tab["workspaceToken"]}));
+    }
+    let legacy_selection =
+        json!({"taskId":"bounding_box:pixel","kind":"annotation","variant":"overview"});
+    let (status,legacy)=workspace_post(&app,&session,"/datasets/ds/work-items/claim",json!({"selection":legacy_selection,"prefetch":true,"workspaceToken":selections[0]["workspaceToken"]})).await;
     assert_eq!(status, StatusCode::OK);
-    let id = lease["assignmentId"].as_str().unwrap();
-    let mut departure = selection;
-    departure["workspaceToken"] = json!("tab-b");
-    let (status, _) = import_json_request(
-        &app,
-        "POST",
-        "/datasets/ds/work-items/leave",
-        "admin",
-        None,
-        departure,
-    )
-    .await;
+    let claim = json!({"selection":selections[0],"prefetch":true});
+    let (status, first) = workspace_post(&app, &session, "/work/acquire", claim.clone()).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["item"]["assignmentId"], legacy["assignmentId"]);
+    assert_eq!(first["item"]["writable"], true);
+    assert_eq!(
+        workspace_post(&app, &session, "/work/acquire", claim.clone())
+            .await
+            .1,
+        first
+    );
+    let (status, _) = workspace_post(&app, &session, "/datasets/ds/work-items/leave", json!({"taskId":"bounding_box:pixel","kind":"annotation","variant":"overview","workspaceToken":selections[1]["workspaceToken"]})).await;
+    assert_eq!(status, StatusCode::OK);
+    let item = &first["item"];
+    let id = item["assignmentId"].as_str().unwrap();
+    let image = item["imageId"].as_str().unwrap();
     let repo = state.repo(&"ds".into()).unwrap();
-    let state = repo
-        .load_image_state(&lease["imageId"].as_str().unwrap().into())
+    let exact = repo.load_image_state(&image.into()).await.unwrap();
+    assert!(
+        exact
+            .assignments
+            .iter()
+            .any(|a| a.assignment_id.as_str() == id
+                && a.status == labello_domain::AssignmentStatus::Active)
+    );
+    assert_eq!(
+        workspace_post(
+            &app,
+            &session,
+            "/work/acquire",
+            json!({"selection":selections[1]})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    selections[1]["workspaceToken"] = workspace_post(&app, &session, "/workspaces", Value::Null)
+        .await
+        .1["workspaceToken"]
+        .clone();
+    let (_, second) = workspace_post(
+        &app,
+        &session,
+        "/work/acquire",
+        json!({"selection":selections[1]}),
+    )
+    .await;
+    assert_eq!(second["item"]["writable"], false);
+    let target = |selection: &Value, generation: &Value| json!({"workspaceToken":selection["workspaceToken"],"generation":generation,"kind":"annotation","item":{"datasetId":"ds","taskId":item["taskId"],"assignmentId":id,"imageId":image}});
+    let old = target(&selections[0], &item["generation"]);
+    let other = target(&selections[1], &item["generation"]);
+    let attempts = tokio::join!(
+        workspace_post(&app, &session, "/work/takeover", other.clone()),
+        workspace_post(&app, &session, "/work/takeover", other.clone())
+    );
+    let (winner, loser) = if attempts.0.0.is_success() {
+        attempts
+    } else {
+        (attempts.1, attempts.0)
+    };
+    assert_eq!(winner.0, StatusCode::OK);
+    assert_eq!(loser.0, StatusCode::CONFLICT);
+    for path in ["/work/display", "/work/skip", "/work/release"] {
+        assert_eq!(
+            workspace_post(&app, &session, path, old.clone()).await.0,
+            StatusCode::CONFLICT
+        );
+    }
+    assert_eq!(
+        workspace_post(&app, &session, "/work/leave", selections[0].clone())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let current = target(&selections[1], &winner.1["generation"]);
+    assert_eq!(
+        workspace_post(&app, &session, "/work/display", current.clone())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let another_session = state.create_session("admin".into()).unwrap();
+    assert_eq!(
+        workspace_post(&app, &another_session, "/work/display", current.clone())
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+
+    // Reopen the repository with the exact durable state left by an interrupted
+    // claim: the event exists, but its private binding was never published.
+    let binding = repo.root().join(".labello/workspaces").join(image).join(id);
+    std::fs::remove_file(&binding).unwrap();
+    let restarted = router(ApiState::new(temp.path()));
+    assert_eq!(
+        workspace_post(&restarted, &session, "/work/display", current)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    selections[0]["workspaceToken"] =
+        workspace_post(&restarted, &session, "/workspaces", Value::Null)
+            .await
+            .1["workspaceToken"]
+            .clone();
+    let (_, recovered) = workspace_post(
+        &restarted,
+        &session,
+        "/work/acquire",
+        json!({"selection":selections[0]}),
+    )
+    .await;
+    assert_eq!(recovered["item"]["writable"], false);
+    let missing = target(&selections[0], &recovered["item"]["generation"]);
+    let (status, generation) =
+        workspace_post(&restarted, &session, "/work/takeover", missing).await;
+    assert_eq!(status, StatusCode::OK);
+    let repaired = target(&selections[0], &generation["generation"]);
+    let mut departure = selections[0].clone();
+    departure["transferred"] = json!({id:item["generation"]});
+    assert_eq!(
+        workspace_post(&restarted, &session, "/work/leave", departure.clone())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        workspace_post(&restarted, &session, "/work/display", repaired.clone())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    departure["transferred"][id] = generation["generation"].clone();
+    assert_eq!(
+        workspace_post(&restarted, &session, "/work/leave", departure)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        workspace_post(&restarted, &session, "/work/display", repaired)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+}
+
+fn workspace_digest_count(repo: &labello_storage::DatasetRepository, item: &Value) -> usize {
+    let path = repo.root().join(".labello/workspaces")
+        .join(item["imageId"].as_str().unwrap())
+        .join(item["assignmentId"].as_str().unwrap());
+    let binding: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    usize::from(binding["prefetch_request"].is_string())
+        + binding["additional_requests"].as_array().map_or(0, Vec::len)
+}
+
+#[tokio::test]
+async fn workspace_confirmation_survives_restart_and_fences_a_connected_tab() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    configure_pixel_task(&app).await;
+    let repo = state.repo(&"ds".into()).unwrap();
+    seed_box_object(&app, &repo, 2).await;
+    let session = state.create_session("admin".into()).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        crate::serve(listener, state, std::future::pending())
+            .await
+            .unwrap()
+    });
+    let client = reqwest::Client::new();
+    let post = |path: &str, body: Value| {
+        client
+            .post(format!("{origin}{path}"))
+            .header(
+                header::COOKIE,
+                format!("labello_session={}", session.cookie),
+            )
+            .header(crate::csrf::HEADER, &session.csrf)
+            .json(&body)
+            .send()
+    };
+    let mut tokens = Vec::new();
+    for _ in 0..2 {
+        let response: Value = post("/workspaces", Value::Null)
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        tokens.push(response["workspaceToken"].clone());
+    }
+    let claim = |token: &Value| json!({"selection":{"datasetId":"ds","taskId":"bounding_box:pixel","kind":"annotation","variant":"objects","workspaceToken":token}});
+    let mut prefetch = claim(&tokens[0]);
+    prefetch["prefetch"] = true.into();
+    let first: Value = post("/work/acquire", prefetch)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
         .await
         .unwrap();
-    let held = state
-        .assignments
-        .iter()
-        .find(|a| a.assignment_id.as_str() == id)
+    let item = &first["item"];
+    let mut target = json!({"kind":"annotation","item":{"datasetId":"ds","taskId":item["taskId"],"assignmentId":item["assignmentId"],"imageId":item["imageId"]},"workspaceToken":tokens[0],"generation":item["generation"]});
+    let old = target.clone();
+    let displayed: Value = post("/work/display", old.clone())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
         .unwrap();
-    assert_eq!(held.status, labello_domain::AssignmentStatus::Active);
+    let read_only: Value = post("/work/acquire", claim(&tokens[1]))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(read_only["item"]["writable"], false);
+    target["workspaceToken"] = tokens[1].clone();
+    let takeover: Value = post("/work/takeover", target.clone())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(workspace_digest_count(&repo, item), 0);
+    let mut prefetch = claim(&tokens[1]);
+    prefetch["prefetch"] = true.into();
+    let reused: Value = post("/work/acquire", prefetch).await.unwrap().json().await.unwrap();
+    assert_eq!(reused["item"]["assignmentId"], item["assignmentId"]);
+    assert_eq!(workspace_digest_count(&repo, item), 1);
+    target["generation"] = takeover["generation"].clone();
+    let confirm = |target: Value, revision: &Value| json!({"target":target,"operationId":"submit-once","expectedRevision":revision});
+    assert_eq!(
+        post("/work/confirm", confirm(old, &displayed["revision"]))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let displayed: Value = post("/work/display", target.clone())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let command = confirm(target, &displayed["revision"]);
+    drop(
+        post("/work/confirm", command.clone())
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap(),
+    );
+    let image: ImageId = item["imageId"].as_str().unwrap().into();
+    assert_eq!(workspace_digest_count(&repo, item), 0);
+    let committed = repo.load_events(&image).await.unwrap();
+    server.abort();
+    let restarted = production_router(ApiState::new(temp.path()));
+    let (status, receipt) = workspace_post(&restarted, &session, "/work/confirm", command).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(receipt["operationId"], "submit-once");
+    assert!(
+        committed
+            .iter()
+            .any(|e| Some(e.event_id.as_str()) == receipt["eventId"].as_str())
+    );
+    assert_eq!(committed, repo.load_events(&image).await.unwrap());
+
+    let mut samples =
+        json!({"claimed":first,"otherTab":read_only,"takeover":takeover,"receipt":receipt});
+    for key in ["claimed", "otherTab"] {
+        samples[key]["item"]["imageId"] = json!("image-1");
+        samples[key]["item"]["assignmentId"] = json!("assignment-1");
+        samples[key]["item"]["revision"] = json!("0".repeat(64));
+    }
+    samples["takeover"]["assignmentId"] = json!("assignment-1");
+    samples["receipt"]["eventId"] = json!("evt_example");
+    assert_eq!(
+        samples,
+        serde_json::from_str::<Value>(include_str!(
+            "../../../labello-contract/fixtures/workspace-responses.json"
+        ))
+        .unwrap()
+    );
+}
+
+async fn prefetch_overview_in_new_tab(
+    app: &axum::Router,
+    session: &crate::session::SessionTokens,
+) -> (Value, Value) {
+    let (status, tab) = workspace_post(app, session, "/workspaces", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let selection = json!({
+        "datasetId": "ds",
+        "taskId": "bounding_box:pixel",
+        "kind": "annotation",
+        "variant": "overview",
+        "workspaceToken": tab["workspaceToken"]
+    });
+    let (status, response) = workspace_post(
+        app,
+        session,
+        "/work/acquire",
+        json!({"selection": selection, "prefetch": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(response["item"]["writable"], true);
+    (selection, response["item"].clone())
+}
+
+#[tokio::test]
+async fn workspace_lost_prefetch_same_request_after_sibling_leave() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    configure_pixel_task(&app).await;
+    upload_test_image(&app, "one.png", &png_bytes(2, 2)).await;
+    upload_test_image(&app, "two.png", &png_bytes(3, 2)).await;
+    let app = production_router(state.clone());
+    let session = state.create_session("admin".into()).unwrap();
+    let (first_tab, first) = prefetch_overview_in_new_tab(&app, &session).await;
+    let (second_tab, second) = prefetch_overview_in_new_tab(&app, &session).await;
+    assert_ne!(first["imageId"], second["imageId"]);
+    assert_eq!(
+        workspace_post(&app, &session, "/work/leave", first_tab)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (s, retry) = workspace_post(
+        &app,
+        &session,
+        "/work/acquire",
+        json!({"selection": second_tab, "prefetch": true}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        retry["item"]["assignmentId"], second["assignmentId"],
+        "lost claim retry took the newly free earlier image"
+    );
+    let next_request = json!({
+        "selection": second_tab,
+        "prefetch": true,
+        "excludedAssignmentIds": [second["assignmentId"]]
+    });
+    let (status, next) = workspace_post(&app, &session, "/work/acquire", next_request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(next["item"]["imageId"], first["imageId"]);
+    assert_eq!(next["item"]["writable"], true);
+
+    // Both leases now belong to this tab. An empty exclusion set still
+    // identifies the original prefetch, even when the server starts cold.
+    drop(app);
+    let app = production_router(ApiState::new(temp.path()));
+    let (status, original) = workspace_post(
+        &app, &session, "/work/acquire", json!({"selection": second_tab, "prefetch": true}),
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(original["item"]["assignmentId"], second["assignmentId"]);
+}
+
+#[tokio::test]
+async fn workspace_redisplay_keeps_own_current_lease() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    configure_pixel_task(&app).await;
+    upload_test_image(&app, "one.png", &png_bytes(2, 2)).await;
+    upload_test_image(&app, "two.png", &png_bytes(3, 2)).await;
+    let repo = state.repo(&"ds".into()).unwrap();
+    let mut metadata = repo.load_dataset().await.unwrap();
+    metadata.workflow_queue.history_depth = 0;
+    repo.save_dataset(&metadata).await.unwrap();
+    let app = production_router(state.clone());
+    let session = state.create_session("admin".into()).unwrap();
+    let (first_tab, first) = prefetch_overview_in_new_tab(&app, &session).await;
+    let (second_tab, second) = prefetch_overview_in_new_tab(&app, &session).await;
+    assert_ne!(first["imageId"], second["imageId"]);
+
+    let target = |tab: &Value, item: &Value| {
+        json!({
+            "workspaceToken": tab["workspaceToken"], "generation": item["generation"], "kind": "annotation",
+            "item": {"datasetId":"ds", "imageId":item["imageId"], "taskId":item["taskId"], "assignmentId":item["assignmentId"]}
+        })
+    };
+    let aa = target(&first_tab, &first);
+    let bb = target(&second_tab, &second);
+    for t in [&aa, &bb, &aa] {
+        let (s, v) = workspace_post(&app, &session, "/work/display", t.clone()).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["writable"], true);
+    }
+    assert_eq!(
+        workspace_post(&app, &session, "/work/skip", aa).await.0,
+        StatusCode::OK,
+        "redisplay returned writable but cancelled the current lease"
+    );
+}
+
+#[tokio::test]
+async fn workspace_cold_takeover_of_displayed_legacy_item() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let setup = router(state.clone());
+    create_dataset(&setup).await;
+    configure_pixel_task(&setup).await;
+    upload_test_image(&setup, "one.png", &png_bytes(2, 2)).await;
+    let session = state.create_session("admin".into()).unwrap();
+    let app = production_router(state);
+    let mut selection =
+        json!({"taskId":"bounding_box:pixel","kind":"annotation","variant":"overview"});
+    let (s, old) = workspace_post(
+        &app,
+        &session,
+        "/datasets/ds/work-items/claim",
+        json!({"selection":selection}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let action = json!({"assignmentId":old["assignmentId"],"imageId":old["imageId"],"taskId":old["taskId"],"kind":"annotation"});
+    assert_eq!(
+        workspace_post(
+            &app,
+            &session,
+            "/datasets/ds/work-items/display",
+            action.clone()
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    drop(app);
+    let app = production_router(ApiState::new(temp.path()));
+    let (s, t) = workspace_post(&app, &session, "/workspaces", Value::Null).await;
+    assert_eq!(s, StatusCode::OK);
+    selection["workspaceToken"] = t["workspaceToken"].clone();
+    selection["datasetId"] = json!("ds");
+    let (s, view) = workspace_post(
+        &app,
+        &session,
+        "/work/acquire",
+        json!({"selection":selection}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(view["item"]["assignmentId"], old["assignmentId"]);
+    let mut item = action;
+    item["datasetId"] = json!("ds");
+    item.as_object_mut().unwrap().remove("kind");
+    let takeover = json!({
+        "workspaceToken": t["workspaceToken"],
+        "kind": "annotation",
+        "generation": view["item"]["generation"],
+        "item": item
+    });
+    let (s, _) = workspace_post(&app, &session, "/work/takeover", takeover).await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn review_changed_shape_then_identical_retry() {
+    for sibling_action in ["leave", "skip", "expiry"] {
+        changed_shape_retry_after(sibling_action).await;
+    }
+}
+
+async fn changed_shape_retry_after(sibling_action: &str) {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let setup = router(state.clone());
+    create_dataset(&setup).await;
+    configure_pixel_task(&setup).await;
+    for i in 2..5 {
+        upload_test_image(&setup, &format!("{i}.png"), &png_bytes(i, 2)).await;
+    }
+    let repo = state.repo(&"ds".into()).unwrap();
+    let mut metadata = repo.load_dataset().await.unwrap();
+    metadata.preload_queue_size = 4;
+    repo.save_dataset(&metadata).await.unwrap();
+    let session = state.create_session("admin".into()).unwrap();
+    let app = production_router(state);
+    let (a, first) = prefetch_overview_in_new_tab(&app, &session).await;
+    let (b, second) = prefetch_overview_in_new_tab(&app, &session).await;
+    let acquire = |ids: Value| {
+        workspace_post(
+            &app,
+            &session,
+            "/work/acquire",
+            json!({"selection":b,"prefetch":true,"excludedAssignmentIds":ids}),
+        )
+    };
+    let (s, third) = acquire(json!([second["assignmentId"]])).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_ne!(third["item"]["assignmentId"], second["assignmentId"]);
+    let shape = json!([third["item"]["assignmentId"]]);
+    let (s, original) = acquire(shape.clone()).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(original["item"]["writable"], true);
+    assert_eq!(original["item"]["assignmentId"], second["assignmentId"]);
+
+    // Remember both earlier shapes even after another request also selects item two.
+    let other_shape = json!([first["assignmentId"], third["item"]["assignmentId"]]);
+    assert_eq!(
+        acquire(other_shape.clone()).await.1["item"]["assignmentId"],
+        second["assignmentId"]
+    );
+    match sibling_action {
+        "leave" => assert_eq!(
+            workspace_post(&app, &session, "/work/leave", a).await.0,
+            StatusCode::OK
+        ),
+        "skip" => {
+            let target = json!({
+                "workspaceToken": a["workspaceToken"], "generation": first["generation"], "kind": "annotation",
+                "item": {"datasetId":"ds", "imageId":first["imageId"], "taskId":first["taskId"], "assignmentId":first["assignmentId"]}
+            });
+            assert_eq!(
+                workspace_post(&app, &session, "/work/skip", target).await.0,
+                StatusCode::OK
+            );
+        }
+        "expiry" => {
+            let image = labello_domain::ImageId::from(first["imageId"].as_str().unwrap());
+            let mut assignment = repo
+                .load_image_state(&image)
+                .await
+                .unwrap()
+                .assignments
+                .into_iter()
+                .find(|a| a.assignment_id.as_str() == first["assignmentId"].as_str().unwrap())
+                .unwrap();
+            assignment.expires_at = Some(labello_domain::now() - std::time::Duration::from_secs(1));
+            repo.append_payload(
+                &image,
+                &labello_domain::Actor {
+                    user_id: "admin".into(),
+                    role: labello_domain::DatasetRole::Annotator,
+                },
+                labello_domain::EventPayload::AssignmentUpdated { assignment },
+            )
+            .await
+            .unwrap();
+        }
+        _ => unreachable!(),
+    }
+    for request in [shape, json!([]), other_shape] {
+        let (status, retry) = acquire(request).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(retry["item"]["writable"], true);
+        assert_eq!(
+            original["item"]["assignmentId"], retry["item"]["assignmentId"],
+            "retry after sibling {sibling_action}"
+        );
+    }
+    assert_eq!(workspace_digest_count(&repo, &first), 0);
+    let (status, next) = acquire(json!([
+        second["assignmentId"],
+        third["item"]["assignmentId"]
+    ]))
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(next["item"]["imageId"], first["imageId"]);
+    assert_eq!(next["item"]["writable"], true);
+}
+
+#[tokio::test]
+async fn workspace_retry_after_digest_eviction_and_own_expiry() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    configure_pixel_task(&app).await;
+    for i in 2..4 {
+        upload_test_image(&app, &format!("{i}.png"), &png_bytes(i, 2)).await;
+    }
+    let repo = state.repo(&"ds".into()).unwrap();
+    let session = state.create_session("admin".into()).unwrap();
+    let app = production_router(state);
+    let (sibling, _) = prefetch_overview_in_new_tab(&app, &session).await;
+    let (tab, item) = prefetch_overview_in_new_tab(&app, &session).await;
+    let acquire = |i: usize| {
+        workspace_post(
+            &app,
+            &session,
+            "/work/acquire",
+            json!({"selection":tab, "prefetch":true, "excludedAssignmentIds":[format!("unused_{i}")]}),
+        )
+    };
+    for i in 0..12 {
+        assert_eq!(
+            acquire(i).await.1["item"]["assignmentId"],
+            item["assignmentId"]
+        );
+    }
+    assert_eq!(workspace_digest_count(&repo, &item), 8);
+    assert_eq!(
+        workspace_post(&app, &session, "/work/leave", sibling)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        acquire(0).await.1["item"]["assignmentId"],
+        item["assignmentId"]
+    );
+
+    let image: ImageId = item["imageId"].as_str().unwrap().into();
+    let mut assignment = repo
+        .load_image_state(&image)
+        .await
+        .unwrap()
+        .assignments
+        .into_iter()
+        .find(|a| a.assignment_id.as_str() == item["assignmentId"].as_str().unwrap())
+        .unwrap();
+    // Give the lease a short remaining lifetime so the next acquisition observes
+    // wall-clock expiry without an intervening terminal event.
+    assignment.expires_at = Some(labello_domain::now() + std::time::Duration::from_millis(250));
+    repo.append_payload(
+        &image,
+        &labello_domain::Actor {
+            user_id: "admin".into(),
+            role: labello_domain::DatasetRole::Annotator,
+        },
+        labello_domain::EventPayload::AssignmentUpdated { assignment },
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(260)).await;
+    let (status, response) = acquire(0).await;
+    assert_eq!(status, StatusCode::OK);
+    let replacement = &response["item"];
+    assert_ne!(replacement["assignmentId"], item["assignmentId"]);
+    assert_eq!(workspace_digest_count(&repo, &item), 0);
+    assert_eq!(workspace_digest_count(&repo, replacement), 1);
+    assert_eq!(
+        workspace_post(&app, &session, "/work/leave", tab).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(workspace_digest_count(&repo, replacement), 0);
 }

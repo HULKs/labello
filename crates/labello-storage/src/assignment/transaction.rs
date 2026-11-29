@@ -116,6 +116,21 @@ impl DatasetRepository {
         let history_commit = self
             .review_history_commit(&previous_state, &next_state, previous)
             .await?;
+        // Discard the retry hints before publishing a terminal transition. If
+        // publication fails, prefetch can still reuse the unseen lease.
+        for previous in &previous_state.assignments {
+            if previous.status == AssignmentStatus::Active
+                && super::workflow::workspace::scoped(&previous.assignment_id)
+                && !next_state.assignments.iter().any(|a| {
+                    a.assignment_id == previous.assignment_id
+                        && a.status == AssignmentStatus::Active
+                        && !assignment_is_expired(a, timestamp)
+                })
+            {
+                self.clear_lease_requests(image_id, &previous.assignment_id)
+                    .await?;
+            }
+        }
         // 4. Atomically publish events.jsonl, the authoritative state transition.
         let completion_publication = self.completion_publication();
         self.append_events_atomic(image_id, &events).await?;

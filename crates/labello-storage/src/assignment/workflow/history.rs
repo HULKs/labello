@@ -115,6 +115,7 @@ impl DatasetRepository {
                     .get(&a.assignment_id)
                     .is_some_and(|c| c.item == captured.item)
         }) {
+            workspace::require_legacy(&existing.assignment_id)?;
             let held = &state.workflow_assignments[&existing.assignment_id];
             if held
                 .source_assignment_id
@@ -231,6 +232,15 @@ impl DatasetRepository {
         user: &UserId,
         selection: &WorkflowSelection,
     ) -> StorageResult<()> {
+        self.leave_workspace_selection(user, selection, None).await
+    }
+
+    pub async fn leave_workspace_selection(
+        &self,
+        user: &UserId,
+        selection: &WorkflowSelection,
+        workspace: Option<workspace::Departure<'_>>,
+    ) -> StorageResult<()> {
         self.ensure_artifact_migration().await?;
         let _config = self.review_config_lock.read().await;
         let _admission = self.assignment_claim_lock.lock().await;
@@ -241,12 +251,24 @@ impl DatasetRepository {
             user,
             role_for_kind(&selection.kind),
         )?;
-        self.release_workflow_reservations(&metadata, user, selection, &[], true)
-            .await
+        if let Some((w, _)) = workspace {
+            self.close_selection(selection, w).await?;
+        }
+        self.release_workflow_reservations(
+            &metadata,
+            user,
+            selection,
+            &[],
+            true,
+            workspace.map(|(w, _)| w),
+            workspace.map(|(_, generations)| generations),
+        )
+        .await
     }
 
     /// The caller holds dataset admission. Keep only the bounded history window;
     /// saved geometry and visit records survive lease release.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn release_workflow_reservations(
         &self,
         metadata: &DatasetMetadata,
@@ -254,6 +276,8 @@ impl DatasetRepository {
         selection: &WorkflowSelection,
         keep: &[AssignmentId],
         release_unseen: bool,
+        workspace: Option<&Workspace>,
+        transferred: Option<&workspace::Generations>,
     ) -> StorageResult<()> {
         let now = labello_domain::now();
         let releasable = |state: &ImageState, assignment: &Assignment| {
@@ -269,6 +293,7 @@ impl DatasetRepository {
                 && assignment.kind == selection.kind
                 && context.item.variant() == selection.variant
                 && assignment.status == AssignmentStatus::Active
+                && (workspace.is_none() || !assignment_is_expired(assignment, now))
                 && !keep.contains(root)
                 && (release_unseen || state.workflow_seen.contains_key(&assignment.assignment_id))
         };
@@ -293,12 +318,22 @@ impl DatasetRepository {
             let lock = self.image_lock(image_id);
             let _image = lock.lock().await;
             let state = self.load_image_state(image_id).await?;
-            let payloads = state
-                .assignments
-                .iter()
-                .filter(|assignment| releasable(&state, assignment))
-                .map(|assignment| release_item_payload(assignment, now))
-                .collect::<Vec<_>>();
+            let mut payloads = Vec::new();
+            for assignment in state.assignments.iter().filter(|a| releasable(&state, a)) {
+                let id = &assignment.assignment_id;
+                let owned = match workspace {
+                    Some(w) => self.binding(image_id, id).await?.is_some_and(|b| {
+                        b.owner == w.0
+                            && transferred.is_none_or(|g| {
+                                b.generation == 1 || g.get(id) == Some(&b.generation)
+                            })
+                    }),
+                    None => !workspace::scoped(id),
+                };
+                if owned {
+                    payloads.push(release_item_payload(assignment, now));
+                }
+            }
             if !payloads.is_empty() {
                 self.append_payloads_unlocked(
                     image_id,

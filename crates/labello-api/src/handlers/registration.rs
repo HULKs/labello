@@ -109,6 +109,54 @@ fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
             get_with(oauth_routes::github_callback, contract::callback),
         )
         .api_route(
+            "/workspaces",
+            post_with(workspace::open, |op| {
+                contract::work_command(op).id("openWorkspace")
+            }),
+        )
+        .api_route(
+            "/work/acquire",
+            post_with(workspace::acquire, |op| {
+                contract::work_command(op).id("acquireWorkspaceItem")
+            }),
+        )
+        .api_route(
+            "/work/display",
+            post_with(workspace::display, |op| {
+                contract::work_command(op).id("displayWorkspaceItem")
+            }),
+        )
+        .api_route(
+            "/work/takeover",
+            post_with(workspace::takeover, |op| {
+                contract::work_command(op).id("takeoverWorkspaceItem")
+            }),
+        )
+        .api_route(
+            "/work/release",
+            post_with(workspace::release, |op| {
+                contract::work_command(op).id("releaseWorkspaceItem")
+            }),
+        )
+        .api_route(
+            "/work/skip",
+            post_with(workspace::release, |op| {
+                contract::work_command(op).id("skipWorkspaceItem")
+            }),
+        )
+        .api_route(
+            "/work/confirm",
+            post_with(workspace::confirm, |op| {
+                contract::work_command(op).id("confirmWorkspaceItem")
+            }),
+        )
+        .api_route(
+            "/work/leave",
+            post_with(workspace::leave, |op| {
+                contract::work_command(op).id("leaveWorkspaceItem")
+            }),
+        )
+        .api_route(
             "/work/box-objects/acquire",
             post_with(box_objects::acquire, |op| {
                 contract::work_command(op).id("acquireBoxObject")

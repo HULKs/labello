@@ -504,3 +504,7 @@ Persistent inference workers retain model memory between requests. Size
 each with the limits described in the prelabel guide. Session eviction and idle
 expiry do not delete hints. Restarting discards compiled sessions and interrupts
 active runs; completed results remain reusable when the administrator retries.
+
+Treat workspace tokens as credentials. Keep them out of URLs, browser logs,
+telemetry and support captures. Back up workspace verifiers with the matching
+event histories and auth store as described in [persistence](persistence.md#workspace-lease-bindings).

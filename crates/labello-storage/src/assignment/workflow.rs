@@ -9,6 +9,8 @@ mod availability;
 mod edits;
 mod history;
 mod preparation;
+pub(super) mod workspace;
+use workspace::{Workspace, WorkspaceLease};
 #[cfg(test)]
 mod tests;
 
@@ -432,7 +434,7 @@ impl DatasetRepository {
         }
         validate_definition(context, task)?;
         let now = labello_domain::now();
-        let mut assignment = exact_active_assignment(
+        let mut assignment = active_assignment_for_target(
             &state.assignments,
             assignment_id,
             &state.image_id,
@@ -596,11 +598,25 @@ impl DatasetRepository {
         excluded: &[WorkflowItemRef],
         prefetch: bool,
     ) -> StorageResult<Option<Assignment>> {
+        self.claim_workflow_item_for_workspace(user, selection, excluded, prefetch, None)
+            .await
+    }
+
+    pub async fn claim_workflow_item_for_workspace(
+        &self,
+        user: &UserId,
+        selection: &WorkflowSelection,
+        excluded: &[WorkflowItemRef],
+        prefetch: bool,
+        workspace: Option<&Workspace>,
+    ) -> StorageResult<Option<Assignment>> {
         let outcome = self
-            .claim_item(user, selection, excluded, prefetch, false, &[])
+            .claim_item(user, selection, excluded, prefetch, workspace, false, &[])
             .await?;
         Ok(match outcome {
-            ItemClaim::Claimed(item) => Some(item.assignment),
+            ItemClaim::Claimed(item) if workspace.is_none() || item.writable => {
+                Some(item.assignment)
+            }
             _ => None,
         })
     }
@@ -617,16 +633,38 @@ impl DatasetRepository {
             kind: AssignmentKind::Annotation,
             variant: WorkflowVariant::Objects,
         };
-        self.claim_item(user, &selection, &[], prefetch, true, excluded_ids)
+        self.claim_item(user, &selection, &[], prefetch, None, true, excluded_ids)
             .await
     }
 
+    pub async fn acquire_workspace_item(
+        &self,
+        user: &UserId,
+        selection: &WorkflowSelection,
+        workspace: &Workspace,
+        prefetch: bool,
+        excluded_ids: &[AssignmentId],
+    ) -> StorageResult<ItemClaim> {
+        self.claim_item(
+            user,
+            selection,
+            &[],
+            prefetch,
+            Some(workspace),
+            false,
+            excluded_ids,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn claim_item(
         &self,
         user: &UserId,
         selection: &WorkflowSelection,
         excluded: &[WorkflowItemRef],
         prefetch: bool,
+        workspace: Option<&Workspace>,
         box_claim: bool,
         excluded_ids: &[AssignmentId],
     ) -> StorageResult<ItemClaim> {
@@ -643,6 +681,9 @@ impl DatasetRepository {
         let task = metadata
             .task(&selection.task_id)
             .ok_or_else(|| StorageError::InvalidAssignment("workflow does not exist".into()))?;
+        if let Some(w) = workspace {
+            self.require_open_selection(selection, w).await?;
+        }
         if box_claim && task.annotation_type != labello_domain::AnnotationType::BoundingBox {
             return Err(StorageError::InvalidAssignment(
                 "expected a bounding-box workflow".into(),
@@ -662,6 +703,16 @@ impl DatasetRepository {
                 .has_independent_workflow_review(&metadata, user)
                 .await?;
         let mut excluded = excluded.to_vec();
+        // Workspace, actor and selection are already bound by the lease. The
+        // set of acknowledged assignments distinguishes successive prefetches.
+        let prefetch_request = (prefetch && workspace.is_some()).then(|| {
+            let ids: std::collections::BTreeSet<_> = excluded_ids.iter().collect();
+            blake3::hash(&serde_json::to_vec(&ids).expect("serializable assignment IDs"))
+                .to_hex()
+                .to_string()
+        });
+        let mut retry = None;
+        let mut reusable = Vec::new();
         let mut unseen = 0;
         let fingerprint = labello_domain::workflow_task_fingerprint(task);
         let mut owned_images = std::collections::BTreeSet::new();
@@ -713,19 +764,48 @@ impl DatasetRepository {
                 }
                 .into();
             }
-            for assignment in state.assignments.iter().filter(|a| owned(&state, a)) {
-                if excluded_ids.contains(&assignment.assignment_id) {
+            for assignment in &state.assignments {
+                if excluded_ids.contains(&assignment.assignment_id)
+                    && assignment.assigned_to == *user
+                    && assignment.task_id == selection.task_id
+                    && assignment.kind == selection.kind
+                    && let Some(context) = state.workflow_assignments.get(&assignment.assignment_id)
+                {
                     excluded.push(WorkflowItemRef {
+                        image_id: image.clone(),
+                        item: context.item.clone(),
+                    });
+                }
+                if !owned(&state, assignment) {
+                    continue;
+                }
+                owned_images.insert(image.clone());
+                let unacknowledged = !state.workflow_seen.contains_key(&assignment.assignment_id);
+                unseen += usize::from(unacknowledged);
+                if unacknowledged
+                    && let (Some(w), Some(request)) = (workspace, &prefetch_request)
+                    && let Some(binding) = self.binding(image, &assignment.assignment_id).await?
+                    && binding.owner == w.0
+                {
+                    let item = WorkflowItemRef {
                         image_id: image.clone(),
                         item: state.workflow_assignments[&assignment.assignment_id]
                             .item
                             .clone(),
-                    });
+                    };
+                    if binding.matches_request(request) {
+                        retry = Some(item.clone());
+                    }
+                    reusable.push(item);
                 }
-                owned_images.insert(image.clone());
-                unseen += usize::from(!state.workflow_seen.contains_key(&assignment.assignment_id));
             }
         }
+        // An evicted request may still have an unseen lease. Prefer eligible work
+        // already held by this tab before allocating another reservation.
+        let retry = retry
+            .filter(|r| !excluded.contains(r))
+            .or_else(|| reusable.into_iter().find(|r| !excluded.contains(r)))
+            .map(|r| (r.image_id, r.item));
         let progress = self.assignment_progress(&selection.kind).await?;
         let reservation_available = unseen < metadata.preload_queue_size + usize::from(!prefetch);
         let restricted_images = if selection.variant == WorkflowVariant::Objects {
@@ -751,7 +831,13 @@ impl DatasetRepository {
             if allow_excluded && prefetch {
                 break;
             }
-            for image_id in metadata.images.keys() {
+            let retry_image = retry.as_ref().map(|(image, _)| image);
+            for image_id in retry_image.into_iter().chain(
+                metadata
+                    .images
+                    .keys()
+                    .filter(|image| Some(*image) != retry_image),
+            ) {
                 // At capacity only existing leases can be returned. Avoid preparing
                 // or reloading unrelated images while holding dataset admission.
                 if !reservation_available && !owned_images.contains(image_id) {
@@ -760,7 +846,7 @@ impl DatasetRepository {
                 let outside_overview_limit = restricted_images
                     .as_ref()
                     .is_some_and(|images| !images.contains(image_id));
-                if outside_overview_limit && !box_claim {
+                if outside_overview_limit && !box_claim && workspace.is_none() {
                     continue;
                 }
                 // Use invalidated projections to skip unrelated histories. Admission
@@ -881,7 +967,13 @@ impl DatasetRepository {
                     continue;
                 }
                 let now = labello_domain::now();
-                for mut context in candidates(&state, task, selection)? {
+                let mut available = candidates(&state, task, selection)?;
+                if let Some((image, item)) = &retry
+                    && image == image_id
+                {
+                    available.sort_by_key(|context| &context.item != item);
+                }
+                for mut context in available {
                     if excluded.contains(&WorkflowItemRef {
                         image_id: image_id.clone(),
                         item: context.item.clone(),
@@ -889,96 +981,131 @@ impl DatasetRepository {
                     {
                         continue;
                     }
-                    if let Some(existing) = state.assignments.iter().find(|a| {
-                        a.task_id == task.task_id
-                            && a.kind == selection.kind
-                            && a.assigned_to == *user
-                            && a.status == AssignmentStatus::Active
-                            && !assignment_is_expired(a, now)
-                            && state
-                                .workflow_assignments
-                                .get(&a.assignment_id)
-                                .is_some_and(|c| {
-                                    c.item == context.item && matches_definition(c, &fingerprint)
-                                })
-                    }) {
-                        return Ok(ItemClaim::Claimed(Box::new(claimed_item(
-                            &state,
-                            existing.clone(),
-                        ))));
-                    }
-                    if !claimable(&state, selection, &context, now) {
-                        continue;
-                    }
-                    if unseen >= metadata.preload_queue_size + usize::from(!prefetch) {
-                        continue;
-                    }
-                    if prefetch
-                        && let Some(balance) = metadata.imbalance.as_ref().filter(|c| c.enforce)
-                        && let Some(minimum) = super::claim::minimum_peer_count(
-                            &metadata,
-                            &selection.task_id,
-                            &progress.counts,
-                        )
-                    {
-                        let reserved = progress
-                            .reservations
-                            .iter()
-                            .any(|a| a.task_id == selection.task_id && a.image_id == *image_id);
-                        let projected = progress
-                            .counts
-                            .get(&selection.task_id)
-                            .copied()
-                            .unwrap_or_default()
-                            .saturating_add(progress.outstanding(&selection.task_id))
-                            .saturating_add(usize::from(!reserved));
-                        if balance.blocks_count(projected, minimum) {
-                            outcome = ItemClaim::ImbalanceLimit;
+                    let (item, binding, newly_bound) = if let Some(existing) =
+                        state.assignments.iter().find(|a| {
+                            a.task_id == task.task_id
+                                && a.kind == selection.kind
+                                && a.assigned_to == *user
+                                && a.status == AssignmentStatus::Active
+                                && !assignment_is_expired(a, now)
+                                && state
+                                    .workflow_assignments
+                                    .get(&a.assignment_id)
+                                    .is_some_and(|c| {
+                                        c.item == context.item
+                                            && matches_definition(c, &fingerprint)
+                                    })
+                        }) {
+                        let mut item = claimed_item(&state, existing.clone());
+                        let binding = if let Some(workspace) = workspace {
+                            let binding = self.binding(image_id, &existing.assignment_id).await?;
+                            item.generation = binding.as_ref().map_or(0, |b| b.generation);
+                            item.writable =
+                                binding.as_ref().is_some_and(|b| b.owner == workspace.0);
+                            if prefetch && !item.writable {
+                                outcome = ItemClaim::RetryLater;
+                                continue;
+                            }
+                            binding
+                        } else if workspace::scoped(&existing.assignment_id) {
+                            outcome = ItemClaim::RetryLater;
+                            continue;
+                        } else {
+                            None
+                        };
+                        (item, binding, false)
+                    } else {
+                        if !claimable(&state, selection, &context, now) {
                             continue;
                         }
-                    }
-                    if let Some(target) = &context.review_target {
-                        let independent =
-                            state.workflow_independent_reviewer(&context.item, target, user);
-                        if !independent && !exception {
+                        if unseen >= metadata.preload_queue_size + usize::from(!prefetch) {
                             continue;
                         }
-                        context.review_exception = !independent;
-                    }
-                    let assignment = Assignment {
-                        assignment_id: AssignmentId::generate(),
-                        image_id: image_id.clone(),
-                        task_id: task.task_id.clone(),
-                        assigned_to: user.clone(),
-                        kind: selection.kind.clone(),
-                        status: AssignmentStatus::Active,
-                        expires_at: Some(lease_expiration(now)),
-                        created_at: now,
-                        updated_at: now,
-                    };
-                    let mut payloads = vec![workflow_payload(WorkflowEvent::AssignmentOpened {
-                        assignment: assignment.clone(),
-                        context,
-                    })];
-                    if selection.kind == AssignmentKind::Annotation {
-                        payloads.push(EventPayload::TaskStateChanged {
-                            task_state: TaskState {
-                                task_id: task.task_id.clone(),
-                                status: TaskStatus::InProgress,
-                                outcome: None,
-                                assigned_to: None,
-                                completed_by: None,
-                                completed_at: None,
-                                updated_at: now,
+                        if prefetch
+                            && let Some(balance) = metadata.imbalance.as_ref().filter(|c| c.enforce)
+                            && let Some(minimum) = super::claim::minimum_peer_count(
+                                &metadata,
+                                &selection.task_id,
+                                &progress.counts,
+                            )
+                        {
+                            let reserved = progress
+                                .reservations
+                                .iter()
+                                .any(|a| a.task_id == selection.task_id && a.image_id == *image_id);
+                            let projected = progress
+                                .counts
+                                .get(&selection.task_id)
+                                .copied()
+                                .unwrap_or_default()
+                                .saturating_add(progress.outstanding(&selection.task_id))
+                                .saturating_add(usize::from(!reserved));
+                            if balance.blocks_count(projected, minimum) {
+                                outcome = ItemClaim::ImbalanceLimit;
+                                continue;
+                            }
+                        }
+                        if let Some(target) = &context.review_target {
+                            let independent =
+                                state.workflow_independent_reviewer(&context.item, target, user);
+                            if !independent && !exception {
+                                continue;
+                            }
+                            context.review_exception = !independent;
+                        }
+                        let assignment = Assignment {
+                            assignment_id: if workspace.is_some() {
+                                format!("tab_{}", AssignmentId::generate()).into()
+                            } else {
+                                AssignmentId::generate()
                             },
-                        });
+                            image_id: image_id.clone(),
+                            task_id: task.task_id.clone(),
+                            assigned_to: user.clone(),
+                            kind: selection.kind.clone(),
+                            status: AssignmentStatus::Active,
+                            expires_at: Some(lease_expiration(now)),
+                            created_at: now,
+                            updated_at: now,
+                        };
+                        let mut payloads =
+                            vec![workflow_payload(WorkflowEvent::AssignmentOpened {
+                                assignment: assignment.clone(),
+                                context,
+                            })];
+                        if selection.kind == AssignmentKind::Annotation {
+                            payloads.push(EventPayload::TaskStateChanged {
+                                task_state: TaskState {
+                                    task_id: task.task_id.clone(),
+                                    status: TaskStatus::InProgress,
+                                    outcome: None,
+                                    assigned_to: None,
+                                    completed_by: None,
+                                    completed_at: None,
+                                    updated_at: now,
+                                },
+                            });
+                        }
+                        let (_, state) = self
+                            .append_payloads_with_state_unlocked(image_id, &actor, payloads)
+                            .await?;
+                        let mut item = claimed_item(&state, assignment);
+                        let binding = workspace.map(|w| workspace::Binding::new(w, 1));
+                        if binding.is_some() {
+                            item.writable = true;
+                            item.generation = 1;
+                        }
+                        (item, binding, true)
+                    };
+                    if let Some(mut binding) = binding {
+                        let recorded =
+                            prefetch_request.is_some_and(|request| binding.record_request(request));
+                        if newly_bound || recorded {
+                            self.save_binding(image_id, &item.assignment.assignment_id, &binding)
+                                .await?;
+                        }
                     }
-                    let (_, state) = self
-                        .append_payloads_with_state_unlocked(image_id, &actor, payloads)
-                        .await?;
-                    return Ok(ItemClaim::Claimed(Box::new(claimed_item(
-                        &state, assignment,
-                    ))));
+                    return Ok(ItemClaim::Claimed(Box::new(item)));
                 }
             }
         }
@@ -1125,7 +1252,8 @@ impl DatasetRepository {
         context: AssignmentContext<'_>,
         mark_seen: bool,
     ) -> StorageResult<ImageState> {
-        self.refresh_item(user, context, mark_seen, false).await
+        self.refresh_item(user, context, mark_seen, false, None)
+            .await
     }
 
     pub async fn display_box_object(
@@ -1134,7 +1262,7 @@ impl DatasetRepository {
         context: AssignmentContext<'_>,
     ) -> StorageResult<ClaimedItem> {
         let assignment_id = context.assignment_id.clone();
-        let state = self.refresh_item(user, context, true, true).await?;
+        let state = self.refresh_item(user, context, true, true, None).await?;
         let assignment = state
             .assignments
             .iter()
@@ -1149,6 +1277,7 @@ impl DatasetRepository {
         context: AssignmentContext<'_>,
         mark_seen: bool,
         box_only: bool,
+        workspace: Option<&WorkspaceLease<'_>>,
     ) -> StorageResult<ImageState> {
         self.ensure_artifact_migration().await?;
         let _config = self.review_config_lock.read().await;
@@ -1170,7 +1299,13 @@ impl DatasetRepository {
         let lock = self.image_lock(context.image_id);
         let _image = lock.lock().await;
         let state = self.load_image_state(context.image_id).await?;
-        let mut renewed = exact_active_assignment(
+        if let Some(workspace) = workspace {
+            self.clear_expired_requests(&state).await?;
+            self.verify_binding(&context, workspace).await?;
+        } else {
+            workspace::require_legacy(context.assignment_id)?;
+        }
+        let mut renewed = active_assignment_for_target(
             &state.assignments,
             context.assignment_id,
             context.image_id,
@@ -1291,15 +1426,30 @@ impl DatasetRepository {
             return Ok(state);
         }
         self.prepare_review_history().await?;
-        let keep = self
+        let mut keep = self
             .review_history_cache
             .workflow_history(user, &selection, metadata.workflow_queue.history_depth)?
             .into_iter()
             .map(|entry| entry.assignment_id)
             .collect::<Vec<_>>();
-        self.release_workflow_reservations(&metadata, user, &selection, &keep, false)
-            .await?;
-        if box_only {
+        keep.push(
+            state.workflow_assignments[context.assignment_id]
+                .source_assignment_id
+                .as_ref()
+                .unwrap_or(context.assignment_id)
+                .clone(),
+        );
+        self.release_workflow_reservations(
+            &metadata,
+            user,
+            &selection,
+            &keep,
+            false,
+            workspace.map(|lease| lease.workspace),
+            None,
+        )
+        .await?;
+        if box_only || workspace.is_some() {
             // History cleanup can release an older lease on this same image.
             return self.load_image_state(context.image_id).await;
         }
@@ -1327,6 +1477,8 @@ fn require_box_object(
 
 fn claimed_item(state: &ImageState, assignment: Assignment) -> ClaimedItem {
     ClaimedItem {
+        generation: 0,
+        writable: false,
         revision: box_revision(state, &assignment.assignment_id),
         item: state.workflow_assignments[&assignment.assignment_id]
             .item
@@ -1357,6 +1509,7 @@ impl DatasetRepository {
         context: AssignmentContext<'_>,
         revision: &str,
         operation_id: &str,
+        workspace: Option<&WorkspaceLease<'_>>,
     ) -> StorageResult<labello_domain::EventId> {
         self.ensure_artifact_migration().await?;
         let _config = self.review_config_lock.read().await;
@@ -1385,6 +1538,20 @@ impl DatasetRepository {
             .ok_or_else(|| {
                 StorageError::Unauthorized("assignment is not owned by this annotator".into())
             })?;
+        if let Some(lease) = workspace {
+            self.clear_expired_requests(&state).await?;
+            if assignment.status != AssignmentStatus::Active
+                && assignment.updated_at + DEFAULT_ASSIGNMENT_LEASE_DURATION
+                    <= labello_domain::now()
+            {
+                return Err(StorageError::AssignmentConflict(
+                    "confirmation retry window expired".into(),
+                ));
+            }
+            self.verify_binding(&context, lease).await?;
+        } else {
+            workspace::require_legacy(context.assignment_id)?;
+        }
         require_box_object(task, &state, &assignment.assignment_id)?;
         let identity = serde_json::to_vec(&(
             "confirmBoxObject",

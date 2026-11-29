@@ -208,3 +208,100 @@ pub enum SessionEvent {
     Heartbeat,
 }
 pub mod jobs;
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceToken {
+    pub workspace_token: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkKind {
+    Annotation,
+    Review,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkPass {
+    Objects,
+    Overview,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceSelection {
+    pub workspace_token: String,
+    pub dataset_id: String,
+    pub task_id: String,
+    pub kind: WorkKind,
+    pub variant: WorkPass,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AcquireWorkspaceItem {
+    pub selection: WorkspaceSelection,
+    #[serde(default)]
+    pub prefetch: bool,
+    #[serde(default)]
+    pub excluded_assignment_ids: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceTarget {
+    pub workspace_token: String,
+    pub generation: DecimalU64,
+    pub kind: WorkKind,
+    pub item: WorkItemTarget,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceConfirmation {
+    pub target: WorkspaceTarget,
+    pub expected_revision: String,
+    pub operation_id: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceItem {
+    pub assignment_id: String,
+    pub image_id: String,
+    pub task_id: String,
+    pub variant: WorkPass,
+    pub source: Option<ObjectSource>,
+    pub revision: String,
+    pub writable: bool,
+    pub generation: DecimalU64,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "outcome", rename_all = "camelCase")]
+pub enum WorkspaceOutcome {
+    Claimed { item: WorkspaceItem },
+    Empty,
+    Blocked { reason: ClaimBlockReason },
+    RetryLater,
+}
+
+/// Original reservations can be released even when their claim reply was lost.
+/// Include the observed generation of every reservation acquired by takeover.
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceDeparture {
+    #[serde(flatten)]
+    pub selection: WorkspaceSelection,
+    #[serde(default)]
+    pub transferred: std::collections::BTreeMap<String, DecimalU64>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TakeoverResult {
+    pub assignment_id: String,
+    pub generation: DecimalU64,
+}

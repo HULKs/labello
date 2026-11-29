@@ -2,6 +2,16 @@ use super::*;
 use labello_client::{ClaimWorkflowRequest, SaveWorkflowDraftRequest};
 use labello_domain::{ImageState, WorkflowItem, WorkflowObject};
 
+// The transition URLs still accept egui's tokenless request. A caller that
+// supplies a workspace must never be silently downgraded to actor-wide cleanup.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TransitionalWorkRequest<T> {
+    workspace_token: Option<String>,
+    #[serde(flatten)]
+    request: T,
+}
+
 fn validate_action(request: &AssignmentActionRequest) -> ApiResult<()> {
     request.assignment_id.validate_path_segment()?;
     request.image_id.validate_path_segment()?;
@@ -75,14 +85,24 @@ pub(crate) async fn leave_workflow(
     State(state): State<ApiState>,
     Path(dataset_id): Path<DatasetId>,
     headers: HeaderMap,
-    Json(selection): Json<labello_domain::WorkflowSelection>,
+    Json(input): Json<TransitionalWorkRequest<labello_domain::WorkflowSelection>>,
 ) -> ApiResult<Json<()>> {
+    let selection = input.request;
     validate_selection(&selection)?;
     let actor = actor_from_headers(&state, &headers)?;
-    state
-        .repo(&dataset_id)?
-        .leave_workflow(&actor.user_id, &selection)
-        .await?;
+    let repo = state.repo(&dataset_id)?;
+    let workspace = input
+        .workspace_token
+        .as_deref()
+        .map(|token| super::super::workspace::workspace(&headers, token))
+        .transpose()?;
+    let generations = Default::default();
+    repo.leave_workspace_selection(
+        &actor.user_id,
+        &selection,
+        workspace.as_ref().map(|w| (w, &generations)),
+    )
+    .await?;
     Ok(Json(()))
 }
 
@@ -114,8 +134,9 @@ pub(crate) async fn claim_workflow_item(
     State(state): State<ApiState>,
     Path(dataset_id): Path<DatasetId>,
     headers: HeaderMap,
-    Json(request): Json<ClaimWorkflowRequest>,
+    Json(input): Json<TransitionalWorkRequest<ClaimWorkflowRequest>>,
 ) -> ApiResult<Json<Option<Assignment>>> {
+    let request = input.request;
     request.selection.task_id.validate_path_segment()?;
     if request.excluded.len()
         > labello_domain::MAX_PRELOAD_QUEUE_SIZE + labello_domain::MAX_WORKFLOW_HISTORY_DEPTH + 1
@@ -158,12 +179,18 @@ pub(crate) async fn claim_workflow_item(
             DatasetRole::Reviewer
         },
     )?;
+    let workspace = input
+        .workspace_token
+        .as_deref()
+        .map(|token| super::super::workspace::workspace(&headers, token))
+        .transpose()?;
     Ok(Json(
-        repo.claim_workflow_item_with_prefetch(
+        repo.claim_workflow_item_for_workspace(
             &actor.user_id,
             &request.selection,
             &request.excluded,
             request.prefetch,
+            workspace.as_ref(),
         )
         .await?,
     ))
