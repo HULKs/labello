@@ -758,6 +758,25 @@ fn admin_staged_changes_can_be_discarded_without_a_server_reload() {
 }
 
 #[test]
+#[ignore = "D16: explain upload gating for a role-only edit"]
+fn d16_upload_explains_unsaved_permissions() {
+    let mut harness = loaded_admin_harness(Rc::new(SpyApi::new()));
+    harness.set_size(egui::vec2(1180.0, 4000.0));
+    harness.step();
+    select_admin_section(&mut harness, "Images");
+    harness.run_steps(3);
+    assert!(!harness.get_by_label("Pick folder and upload").accesskit_node().is_disabled());
+    harness.state_mut().datasets.users.iter_mut().find(|user| user.account.user_id == UserId::from("reviewer")).unwrap().roles.push(DatasetRole::Reviewer);
+    harness.step();
+    assert!(harness.get_by_label("Pick folder and upload").accesskit_node().is_disabled());
+    let explanation = harness.query_by_label_contains("before uploading");
+    assert!(explanation.is_some_and(|node| {
+        let label = node.accesskit_node().label().unwrap_or_default().to_lowercase();
+        label.contains("permission") || label.contains("role") || label.contains("membership")
+    }));
+}
+
+#[test]
 fn admin_permission_changes_can_be_discarded() {
     let api = Rc::new(SpyApi::new());
     let mut harness = loaded_admin_harness(api.clone());

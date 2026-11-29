@@ -457,3 +457,39 @@ pub(super) fn return_workflow_choice(
     })
     .inner
 }
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+    #[test]
+    #[ignore = "D13: refresh must request current eligibility with a staged reason"]
+    fn d13_refresh_with_reason_requests_state() {
+        for reason in ["", "Recheck this work"] {
+            let mut app = crate::inspector_presets::build(
+                crate::inspector_presets::InspectorPreset::DatasetInspection,
+                &egui::Context::default(),
+            );
+            app.inspection.reason = reason.into();
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(1440.0, 1000.0))
+                .build_ui_state(
+                    |ui, app: &mut LabelloApp| app.inspection_context(ui, LayoutMode::Wide),
+                    app,
+                );
+            harness.run();
+            harness.get_by_label("Refresh image").click();
+            harness.run();
+            assert_eq!(harness.state().inspection.reason, reason);
+            assert!(
+                harness
+                    .state()
+                    .inspection
+                    .pending
+                    .values()
+                    .any(|action| matches!(action, InspectorAction::State(_))),
+                "missing state request with reason {reason:?}"
+            );
+        }
+    }
+}

@@ -35,6 +35,13 @@ def check():
                     raise ValueError(f"Duplicate inventory ID {case}")
                 inventory[case] = baseline.strip().strip("`")
 
+    defect_ids = {f"W02-D{number:02}" for number in range(1, 20)}
+    witnesses = re.findall(
+        r"^\| (W02-D\d+) \|", (directory / "defects.md").read_text(encoding="utf-8"), re.M
+    )
+    if sorted(witnesses) != sorted(defect_ids):
+        raise ValueError("Expected one witness entry for each of D01 through D19")
+    referenced_witnesses = set()
     seen = set()
     with (directory / "parity.tsv").open(encoding="utf-8", newline="") as ledger:
         reader = csv.DictReader(ledger, delimiter="\t", quoting=csv.QUOTE_NONE)
@@ -54,6 +61,9 @@ def check():
                 raise ValueError(f"Generic successor assertion for {case}")
             if inventory.get(case) != row["baseline"]:
                 raise ValueError(f"Inventory observation differs for {case}")
+            referenced_witnesses.update(
+                ref for ref in row["successor_case"].split() if ref.startswith("W02-")
+            )
             seen.add(case)
     if seen != inventory.keys():
         raise ValueError(f"Missing ledger entries {sorted(inventory.keys() - seen)}")
@@ -61,6 +71,8 @@ def check():
         f"API-{number:03}" for number in range(1, 110)
     }:
         raise ValueError("Expected API-001 through API-109")
+    if referenced_witnesses != defect_ids:
+        raise ValueError("Defect witnesses and parity case references differ")
     print(f"Checked {len(seen)} inventory IDs, including 109 method/path rows.")
 
 

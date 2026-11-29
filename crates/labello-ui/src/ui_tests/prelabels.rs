@@ -533,6 +533,44 @@ fn pending_box_deletion_waits_for_confirmation_and_shares_undo_history() {
 }
 
 #[test]
+#[ignore = "D16: a leased skeleton deletion must identify the pose"]
+fn d16_leased_pose_deletion_names_the_pose() {
+    use labello_domain::{WorkflowAssignmentContext, WorkflowItem, WorkflowObject};
+    let mut harness = loaded_prelabel_work_harness(Rc::new(SpyApi::new()));
+    let app = harness.state_mut();
+    let item = &mut app.work.prelabel_review.objects[0];
+    item.annotation.geometry = AnnotationGeometry::Skeleton(SkeletonGeometry { keypoints: vec![] });
+    item.annotation.annotation_type = AnnotationType::Skeleton;
+    app.work
+        .current_state
+        .as_mut()
+        .unwrap()
+        .workflow_assignments
+        .insert(
+            app.work.assignment.as_ref().unwrap().assignment_id.clone(),
+            WorkflowAssignmentContext {
+                item: WorkflowItem::Object {
+                    object: WorkflowObject::Prelabel {
+                        suggestion_id: item.suggestion.suggestion_id.clone(),
+                    },
+                },
+                task_fingerprint: String::new(),
+                overview_fingerprint: None,
+                review_target: None,
+                review_exception: false,
+                source_assignment_id: None,
+            },
+        );
+    assert!(app.delete_prelabel_object());
+    assert!(app.selected_prelabel_object().unwrap().annotation.deleted);
+    let progress = app.prelabel_progress().unwrap().to_lowercase();
+    assert!(
+        progress.contains("pose") || progress.contains("skeleton"),
+        "{progress}"
+    );
+}
+
+#[test]
 fn pending_skeleton_deletion_still_advances_immediately() {
     let mut harness = loaded_prelabel_work_harness(Rc::new(SpyApi::new()));
     let app = harness.state_mut();

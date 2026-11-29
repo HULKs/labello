@@ -970,6 +970,61 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "D13: the server accepts at most 100 selected workflows"]
+    fn d13_return_selection_stops_at_one_hundred() {
+        let mut app = app();
+        let template = app.work.tasks[0].clone();
+        let state = app.inspection.state.as_mut().unwrap();
+        let completed = state.task_states[&template.task_id].clone();
+        app.work.tasks.clear();
+        app.inspection.reason = "Recheck this work".into();
+        for index in 0..101 {
+            let mut task = template.clone();
+            task.task_id = format!("workflow-{index}").into();
+            let mut progress = completed.clone();
+            progress.task_id = task.task_id.clone();
+            state.task_states.insert(task.task_id.clone(), progress);
+            assert!(
+                state
+                    .return_to_review_block(&task, labello_domain::now())
+                    .is_none()
+            );
+            if index < 100 {
+                app.inspection.return_tasks.insert(task.task_id.clone());
+            }
+            app.work.tasks.push(task);
+        }
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(800.0, 8000.0))
+            .build_ui_state(
+                |ui, app: &mut LabelloApp| {
+                    let record = app.inspection.selected.clone().unwrap();
+                    app.inspection_return_controls(ui, &record, false);
+                },
+                app,
+            );
+        harness.run();
+        assert!(
+            !harness
+                .get_by_label("Return selected workflows")
+                .accesskit_node()
+                .is_disabled()
+        );
+        harness
+            .state_mut()
+            .inspection
+            .return_tasks
+            .insert("workflow-100".into());
+        harness.run();
+        assert!(
+            harness
+                .get_by_label("Return selected workflows")
+                .accesskit_node()
+                .is_disabled()
+        );
+    }
+
+    #[test]
     fn overlay_status_menu_matches_gallery_choices_and_keeps_multi_selection() {
         for size in [
             egui::vec2(1440.0, 1000.0),

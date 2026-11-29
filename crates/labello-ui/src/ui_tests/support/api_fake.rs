@@ -213,6 +213,7 @@ pub(super) struct CallCounts {
     pub(super) rebuild_image: usize,
     pub(super) record_review: usize,
     pub(super) record_correction: usize,
+    pub(super) reject_missing_objects: usize,
     pub(super) current_user_activity: usize,
     pub(super) dataset_stats: usize,
     pub(super) get_keybindings: usize,
@@ -242,6 +243,7 @@ pub(super) struct CallCounts {
 }
 
 pub(super) struct SpyState {
+    pub(super) personal_activity: Option<labello_client::CurrentUserActivity>,
     pub(super) prelabel_available: bool,
     pub(super) review_submitters: Vec<labello_client::ReviewSubmitter>,
     pub(super) workflow_reasons: BTreeMap<ImageId, Vec<labello_client::WorkflowReasonEntry>>,
@@ -375,6 +377,7 @@ impl SpyState {
             },
         ];
         Self {
+            personal_activity: None,
             prelabel_available: true,
             metadata,
             states,
@@ -2063,6 +2066,13 @@ impl AnnotationApi for SpyApi {
 }
 
 impl ReviewApi for SpyApi {
+    fn reject_missing_objects<'a>(
+        &'a self, _: &'a DatasetId, _: AssignmentActionRequest, _: labello_domain::MissingObjectRejection,
+    ) -> ApiFuture<'a, ImageState> {
+        self.state.borrow_mut().counts.reject_missing_objects += 1;
+        ready(Err(ClientError::Demo("retired write".into())))
+    }
+
     fn record_review<'a>(
         &'a self,
         _dataset_id: &'a DatasetId,
@@ -2248,6 +2258,9 @@ impl StatsApi for SpyApi {
 
     fn current_user_activity<'a>(&'a self, dataset_id: &'a DatasetId) -> ApiFuture<'a, labello_client::CurrentUserActivity> {
         self.state.borrow_mut().counts.current_user_activity += 1;
+        if let Some(response) = self.state.borrow().personal_activity.as_ref() {
+            return ready(Ok(response.clone()));
+        }
         let sampled_at = labello_domain::now();
         ready(Ok(labello_client::CurrentUserActivity {
             dataset_id: dataset_id.clone(), user_id: UserId::from("admin"),

@@ -394,6 +394,26 @@ mod tests {
         assert!(DraftRecord::Admin(Box::new(draft)).validate_size().is_ok());
     }
 
+    #[test]
+    #[ignore = "package 40 recovers every staged admin field"]
+    fn d08_admin_recovery_restores_queue_policy() {
+        let baseline = metadata("baseline");
+        let mut edited = baseline.clone();
+        edited.workflow_queue.history_depth = baseline.workflow_queue.history_depth + 1;
+        let draft = AdminDraft::new(&identity(), baseline.dataset_id.clone(), &baseline, &edited);
+        let mut app = crate::app::LabelloApp::default();
+        app.datasets.admin_baseline = Some(baseline);
+        app.runtime.persistence.recovery = Some(DraftRecovery::Admin(
+            Box::new(draft),
+            DraftValidation::Valid,
+        ));
+        app.recover_browser_draft();
+        assert_eq!(
+            app.datasets.admin_config.unwrap().workflow_queue,
+            edited.workflow_queue
+        );
+    }
+
     fn metadata(name: &str) -> DatasetMetadata {
         let mut metadata =
             DatasetMetadata::new(DatasetId::from("data-a"), name, labello_domain::now());

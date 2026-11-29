@@ -322,6 +322,22 @@ fn review_object_app() -> LabelloApp {
 }
 
 #[test]
+#[ignore = "D16: explain submission on the Objects pass"]
+fn d16_objects_correction_copy_matches_submit_action() {
+    let app = review_object_app();
+    assert!(app.has_review_corrections() && !app.review_overview());
+    let harness = Harness::builder().build_ui_state(
+        |ui, app: &mut LabelloApp| app.review_corrections_panel(ui),
+        app,
+    );
+    assert!(
+        harness
+            .query_by_label_contains("submit the review from the overview")
+            .is_none()
+    );
+}
+
+#[test]
 fn focused_review_correction_submits_without_visiting_overview() {
     let mut app = review_object_app();
     assert!(!app.review_overview());

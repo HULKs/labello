@@ -1161,3 +1161,77 @@ async fn explorer_metadata_reuses_state_and_tracks_commits_repair_index_and_rest
     repo.save_images_index(&index).await.unwrap();
     assert!(!repo.explorer_cache.lock().contains_key(&image.image_id));
 }
+
+#[tokio::test]
+#[ignore = "package 06 captures state and events at the same image revision"]
+async fn d02_snapshot_state_matches_copied_event_cut() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = DatasetRepository::new(temp.path());
+    std::fs::write(
+        repo.dataset_path(),
+        include_bytes!("../../tests/fixtures/dataset-v3.toml"),
+    )
+    .unwrap();
+    let image = image_record("img_1", "hash");
+    let id = image.image_id.clone();
+    repo.save_images_index(&ImagesIndex {
+        schema_version: SCHEMA_VERSION,
+        image_count: 1,
+        images_by_hash: BTreeMap::from([(image.blake3.clone(), image)]),
+    })
+    .await
+    .unwrap();
+    let captured = Arc::new(Notify::new());
+    let resume = Arc::new(Notify::new());
+    let snapshot =
+        snapshots::EVENT_CUT.scope((captured.clone(), resume.clone()), repo.create_snapshot());
+    let append = async {
+        captured.notified().await;
+        let lock = repo.image_lock(&id);
+        let writer_can_commit = lock.try_lock().is_ok();
+        if !writer_can_commit {
+            resume.notify_one();
+        }
+        repo.append_payload(
+            &id,
+            &Actor {
+                user_id: "worker".into(),
+                role: DatasetRole::Annotator,
+            },
+            EventPayload::TaskStateChanged {
+                task_state: TaskState::new("task".into(), now()),
+            },
+        )
+        .await
+        .unwrap();
+        if writer_can_commit {
+            resume.notify_one();
+        }
+    };
+    let (snapshot, ()) = tokio::join!(snapshot, append);
+    let snapshot = snapshot.unwrap();
+    let prefix = format!("{}/{id}", paths::ANNOTATIONS_DIR);
+    let bytes = repo
+        .snapshot_file(
+            &snapshot.snapshot_id,
+            &format!("{prefix}/{}", paths::EVENTS_FILE),
+        )
+        .await
+        .unwrap();
+    let events = std::str::from_utf8(&bytes)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect::<Vec<_>>();
+    let bytes = repo
+        .snapshot_file(
+            &snapshot.snapshot_id,
+            &format!("{prefix}/{}", paths::STATE_FILE),
+        )
+        .await
+        .unwrap();
+    let state: ImageState = serde_json::from_slice(&bytes).unwrap();
+    let replayed = rebuild_state(id, &events).unwrap();
+    assert_eq!(state.current_sequence, replayed.current_sequence);
+    assert_eq!(state, replayed);
+}

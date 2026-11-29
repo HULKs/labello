@@ -33,3 +33,5 @@ Fixture names such as `prelabel-boxes`, `import-ready` and `review-correction` i
 - API-003 retains the deployment probe. API-066 and API-067 retain explicit repair and cache rebuild. Their access column records the actual handler policy. CNV-27 and REV-25 preserve historical missing-object evidence after CNV-28 and API-069 retire the writer. PRE-23 preserves historical browser execution evidence after PRE-24 retires browser inference. Keep the [historical evidence tests](../../../../../crates/labello-api/src/tests/missing_objects.rs) through cutover.
 
 Run `python3 docs/archive/plans/frontend-rewrite/ledger/check.py` after editing the ledger. It checks inventory coverage, HTTP method and path identity, required fields, duplicate IDs and known generic successor assertions. Only non-HTTP keep cases may use the pinned baseline as their entire assertion.
+
+The W02-D01 through W02-D19 IDs in the successor-case column point to [defect witnesses](defects.md). Each entry gives the setup, observed or source-derived baseline result, and the assertion for the fix package.

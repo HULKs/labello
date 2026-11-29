@@ -1292,3 +1292,52 @@ async fn server_directory_import_copies_selected_source_and_publishes() {
         .unwrap();
     assert_eq!(dataset.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+#[ignore = "package 07 reconciles registered files before counting new admissions"]
+async fn d03_reselect_folder_at_file_count_cap() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut config = labello_storage::ImportConfig {
+        enabled: true,
+        ..Default::default()
+    };
+    config.limits.browser_source_files = 1;
+    let service = labello_storage::ImportService::new(temp.path(), config)
+        .await
+        .unwrap();
+    let app = router(
+        ApiState::new(temp.path())
+            .with_bootstrap_admins([UserId::from("admin")])
+            .with_import_service(service),
+    );
+    let (status, job) = import_json_request(&app, "POST", "/imports", "admin", Some("create"), json!({
+        "destinationDatasetId": "resume", "destinationName": "Resume",
+        "profile": "coco_instances_gt_v1", "source": {"transport": "browser_folder"},
+        "attestations": {"groundTruth": true, "exhaustive": true, "coverageScope": [], "provenance": "fixture"}
+    })).await;
+    assert_eq!(status, StatusCode::OK);
+    let path = format!(
+        "/imports/{}/files/register",
+        job["importId"].as_str().unwrap()
+    );
+    let files = json!({"files": [{"clientFileId": "one", "relativePath": "annotations.json",
+        "byteSize": 2, "blake3": blake3::hash(b"{}").to_hex().to_string()}]});
+    let (status, first) = import_json_request(
+        &app,
+        "POST",
+        &path,
+        "admin",
+        Some("register"),
+        files.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, resumed) =
+        import_json_request(&app, "POST", &path, "admin", Some("reselect"), files).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "reselect must recognize the existing file"
+    );
+    assert_eq!(resumed["files"], first["files"]);
+}
