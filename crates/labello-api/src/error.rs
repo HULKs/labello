@@ -71,8 +71,10 @@ pub enum ApiError {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ErrorBody {
+struct ErrorBody<'a> {
     error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    field_errors: Option<&'a [labello_contract::FieldError]>,
 }
 
 impl aide::OperationOutput for ApiError {
@@ -87,6 +89,10 @@ impl IntoResponse for ApiError {
             status,
             Json(ErrorBody {
                 error: self.public_message(),
+                field_errors: match &self {
+                    Self::Validation(fields) | Self::ConfigConflict(fields) => Some(fields),
+                    _ => None,
+                },
             }),
         )
             .into_response();

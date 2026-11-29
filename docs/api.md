@@ -129,8 +129,8 @@ redacted logs. Clients must display the `x-request-id`, not raw internal state.
 | `GET /datasets/{dataset_id}` | Any role | No input → role-sanitized `DatasetMetadata` |
 | `GET /datasets/{dataset_id}/users` | Data admin | No input → `DatasetUser[]` |
 | `PUT /datasets/{dataset_id}/roles` | Data admin | `SetDatasetRolesRequest` → `DatasetUser` |
-| `GET /datasets/{dataset_id}/admin` | Data admin | No input → full configuration `DatasetMetadata` |
-| `PUT /datasets/{dataset_id}/admin` | Data admin | `UpdateDatasetConfigRequest` → full configuration `DatasetMetadata` |
+| `GET /datasets/{dataset_id}/admin` | Data admin | No input → full configuration with `expectedRevision` |
+| `PUT /datasets/{dataset_id}/admin` | Data admin | Full form with opening `expectedRevision` → committed form with fresh revision. A stale form returns 409. |
 | `POST /datasets/{dataset_id}/ingest` | Data admin | No body → `IngestReport` |
 | `POST /datasets/{dataset_id}/ingest-jobs` | Data admin | No body → `IngestJob` |
 | `GET /datasets/{dataset_id}/ingest-jobs/{job_id}` | Data admin | No input → `IngestJob` for the same dataset |
@@ -216,14 +216,19 @@ blocked by the enforced window.
 same name are integers from 1 through 200. Missing values default to two. The
 existing DataAdmin authorization applies; invalid ranges return 400.
 
+Configuration validation returns indexed form paths such as
+`labelClasses[0].color` and `tasks[0].classIds[0]`. Class colors use
+`#RRGGBB`. The optional `maxPendingOverviews` decimal string accepts 1
+through 100000 inclusive.
+
 ### Creating a dataset from an existing schema
 
-`POST /datasets` accepts optional `schemaSourceDatasetId`. Omitted or null
-creates empty classes and tasks. A source requires DataAdmin access in addition
-to the existing bootstrap-admin creation permission. The server reloads its
-current configuration and validates the copied definitions before initializing
-the destination. Missing, unauthorized, or invalid sources fail creation;
-they never fall back to an empty schema.
+`POST /datasets` creates an empty schema by default. When supplying
+`schemaSourceDatasetId`, include the matching `sourceRevision`. The dedicated
+copy endpoint uses the same revision check. To preview and copy a schema, use
+`GET /datasets/{dataset_id}/schema-preview` and submit its `sourceRevision`
+to `POST /dataset-schema-copies`. The server checks source DataAdmin access
+and holds the source revision through destination initialization.
 
 The copy preserves class and task IDs, names, class relationships, workflow
 settings, instructions text, and skeleton definitions. Manual box-guide migration

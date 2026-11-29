@@ -183,6 +183,7 @@ async fn configure_pixel_task_review(app: &axum::Router, workflow: &str) {
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
+                        "expectedRevision": metadata["expectedRevision"],
                         "name": metadata["name"],
                         "imageRoots": metadata["imageRoots"],
                         "labelClasses": metadata["labelClasses"],
@@ -244,6 +245,7 @@ async fn prepare_correction_task(
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
+                        "expectedRevision": metadata["expectedRevision"],
                         "name": metadata["name"],
                         "imageRoots": metadata["imageRoots"],
                         "labelClasses": metadata["labelClasses"],

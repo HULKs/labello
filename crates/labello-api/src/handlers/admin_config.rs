@@ -15,8 +15,7 @@ pub(super) struct DatasetPath {
 }
 
 pub(super) fn revision(metadata: &DatasetMetadata) -> ApiResult<String> {
-    let bytes = serde_json::to_vec(&DatasetConfig::from_metadata(metadata))?;
-    Ok(blake3::hash(&bytes).to_hex().to_string())
+    Ok(DatasetConfig::revision(metadata)?)
 }
 
 pub(super) fn field(path: &str, code: &str) -> FieldError {
@@ -265,7 +264,7 @@ pub(super) async fn save(
         );
         return Err(ApiError::ConfigConflict(fields));
     }
-    let mut request = UpdateDatasetConfigRequest::from_metadata(&metadata);
+    let mut request = UpdateDatasetConfigRequest::from_metadata(&metadata, form.expected_revision);
     request.name = form.name;
     request.image_roots = form.image_roots;
     request.label_classes = form.label_classes;
@@ -368,8 +367,8 @@ pub(super) async fn copy(
             name: input.name,
             admin_user_id: input.admin_user_id.into(),
             schema_source_dataset_id: Some(input.source_dataset_id.into()),
+            source_revision: Some(input.source_revision),
         },
-        Some(&input.source_revision),
     )
     .await?;
     Ok(Json(metadata.dataset_id.to_string()))

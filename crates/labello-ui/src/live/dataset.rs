@@ -59,6 +59,11 @@ impl LabelloApp {
             self.runtime.error = Some("Dataset name cannot be empty".to_string());
             return;
         }
+        let Ok(source_revision) = self.setup.schema_copy.preview.as_ref()
+            .map(labello_domain::DatasetConfig::revision).transpose() else {
+            self.runtime.error = Some("Could not read the schema preview revision".into());
+            return;
+        };
         self.loading.dataset = true;
         let request = self.request_identity(Some(dataset_id.clone()));
         self.queue_command(UiCommand::CreateDataset {
@@ -67,6 +72,7 @@ impl LabelloApp {
             name,
             admin_user_id: self.config.user_id.clone(),
             schema_source_dataset_id: self.setup.schema_copy.source.clone(),
+            source_revision,
         });
     }
 
@@ -219,9 +225,14 @@ impl LabelloApp {
         if self.loading.admin || self.loading.roles_user.is_some() {
             return false;
         }
+        let Some(baseline) = &self.datasets.admin_baseline else { return false };
+        let Ok(expected_revision) = labello_domain::DatasetConfig::revision(baseline) else {
+            self.runtime.error = Some("Could not read the opening configuration revision".into());
+            return false;
+        };
         self.loading.admin = true;
         let request = self.request_identity(Some(self.config.dataset_id.clone()));
-        self.queue_command(UiCommand::SaveAdmin { request, metadata })
+        self.queue_command(UiCommand::SaveAdmin { request, metadata, expected_revision })
     }
 
     fn request_next_admin_role_save(&mut self) {

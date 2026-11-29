@@ -483,7 +483,7 @@ historyDepth = 5
 
 `historyDepth` accepts 0 through 100. It bounds backward navigation and the retained
 forward reservation window, in addition to the current item. `maxPendingOverviews`
-is optional and must be positive when present. It counts distinct images awaiting
+is optional. Configuration saves accept values from 1 through 100000. It counts distinct images awaiting
 Overview, reserving capacity for active object work on new images. Already started
 images can finish their prerequisite objects even at the limit. Omission disables
 the limit. Objects and Overview share one task's image-based completion balance.

@@ -35,6 +35,8 @@ pub struct CreateDatasetRequest {
     pub admin_user_id: UserId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema_source_dataset_id: Option<DatasetId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_revision: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +51,7 @@ pub struct DatasetSummary {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateDatasetConfigRequest {
+    pub expected_revision: String,
     pub name: String,
     pub image_roots: Vec<String>,
     pub label_classes: Vec<LabelClass>,
@@ -65,8 +68,12 @@ pub struct UpdateDatasetConfigRequest {
 }
 
 impl UpdateDatasetConfigRequest {
-    pub fn from_metadata(metadata: &labello_domain::DatasetMetadata) -> Self {
+    pub fn from_metadata(
+        metadata: &labello_domain::DatasetMetadata,
+        expected_revision: String,
+    ) -> Self {
         Self {
+            expected_revision,
             name: metadata.name.clone(),
             image_roots: metadata.image_roots.clone(),
             label_classes: metadata.label_classes.clone(),

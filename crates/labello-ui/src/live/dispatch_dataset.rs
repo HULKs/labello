@@ -25,6 +25,7 @@ impl LabelloApp {
                 name,
                 admin_user_id,
                 schema_source_dataset_id,
+                source_revision,
             } => self.spawn_message(request.clone(), async move {
                 UiMessage::DatasetCreated {
                     request,
@@ -34,6 +35,7 @@ impl LabelloApp {
                             name,
                             admin_user_id,
                             schema_source_dataset_id,
+                            source_revision,
                         })
                         .await
                         .map_err(UiRequestError::from),
@@ -73,9 +75,9 @@ impl LabelloApp {
                     result: Box::new(result),
                 }
             }),
-            UiCommand::SaveAdmin { request, metadata } => {
+            UiCommand::SaveAdmin { request, metadata, expected_revision } => {
                 let dataset_id = metadata.dataset_id.clone();
-                let update = UpdateDatasetConfigRequest::from_metadata(&metadata);
+                let update = UpdateDatasetConfigRequest::from_metadata(&metadata, expected_revision);
                 self.spawn_message(request.clone(), async move {
                     UiMessage::AdminSaved {
                         request,

@@ -579,6 +579,7 @@ pub(crate) enum UiCommand {
         name: String,
         admin_user_id: UserId,
         schema_source_dataset_id: Option<DatasetId>,
+        source_revision: Option<String>,
     },
     LoadDataset {
         request: RequestIdentity,
@@ -590,6 +591,7 @@ pub(crate) enum UiCommand {
     },
     SaveAdmin {
         request: RequestIdentity,
+        expected_revision: String,
         metadata: DatasetMetadata,
     },
     SaveDatasetRoles {

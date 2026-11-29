@@ -904,6 +904,7 @@ async fn config_rejects_retired_review_settings_and_roles() {
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
+                        "expectedRevision": metadata["expectedRevision"],
                         "name": metadata["name"],
                         "imageRoots": metadata["imageRoots"],
                         "labelClasses": metadata["labelClasses"],
@@ -952,6 +953,7 @@ async fn config_rejects_ratio_imbalance_configuration() {
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
+                        "expectedRevision": metadata["expectedRevision"],
                         "name": metadata["name"],
                         "imageRoots": metadata["imageRoots"],
                         "labelClasses": metadata["labelClasses"],
@@ -1002,6 +1004,7 @@ async fn config_accepts_only_absolute_completion_windows() {
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
+                        "expectedRevision": metadata["expectedRevision"],
                         "name": metadata["name"],
                         "imageRoots": metadata["imageRoots"],
                         "labelClasses": metadata["labelClasses"],
@@ -2702,6 +2705,9 @@ async fn preload_configuration_is_admin_owned_validated_and_advertised() {
             .await
             .unwrap();
         assert_eq!(response.status(), expected);
+        if expected == StatusCode::OK {
+            config = response_json(response).await;
+        }
     }
     let availability = get_assignment_availability(&app, "admin", "annotation").await;
     assert_eq!(availability["queue"]["size"], 100);
@@ -2795,6 +2801,9 @@ async fn bounding_box_visibility_configuration_is_admin_owned_validated_and_pers
             .await
             .unwrap();
         assert_eq!(response.status(), expected);
+        if expected == StatusCode::OK {
+            config = response_json(response).await;
+        }
     }
     let reopened = labello_storage::DatasetRepository::new(temp.path().join("ds"));
     assert_eq!(

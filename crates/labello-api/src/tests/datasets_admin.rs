@@ -234,6 +234,7 @@ async fn protects_admin_dataset_config() {
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
+                        "expectedRevision": value["expectedRevision"],
                         "name": value["name"],
                         "imageRoots": value["imageRoots"],
                         "labelClasses": value["labelClasses"],
@@ -250,6 +251,7 @@ async fn protects_admin_dataset_config() {
         .unwrap();
     assert_eq!(update.status(), StatusCode::OK);
 
+    let value = response_json(update).await;
     let mut duplicate_roles = value["roleAssignments"].as_array().unwrap().clone();
     duplicate_roles.push(duplicate_roles[0].clone());
     let duplicate = app
@@ -261,6 +263,7 @@ async fn protects_admin_dataset_config() {
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
+                        "expectedRevision": value["expectedRevision"],
                         "name": value["name"],
                         "imageRoots": value["imageRoots"],
                         "labelClasses": value["labelClasses"],
@@ -648,12 +651,38 @@ async fn inspector_filters_and_totals_follow_warm_annotation_and_status_changes(
     assert_eq!(page["totalItems"], 0);
 }
 
-async fn create_with_schema(app: &axum::Router, id: &str, source: Option<&str>, actor: &str) -> axum::response::Response {
-    app.clone().oneshot(Request::builder().method("POST").uri("/datasets")
-        .header("x-test-user-id", actor)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(json!({"datasetId": id, "name": "New dataset", "adminUserId": actor,
-            "schemaSourceDatasetId": source}).to_string())).unwrap()).await.unwrap()
+async fn create_with_schema(
+    app: &axum::Router,
+    id: &str,
+    source: Option<&str>,
+    actor: &str,
+) -> axum::response::Response {
+    let mut body = json!({"datasetId": id, "name": "New dataset", "adminUserId": actor});
+    if let Some(source) = source {
+        let (_, preview) = import_json_request(
+            app,
+            "GET",
+            &format!("/datasets/{source}/schema-preview"),
+            actor,
+            None,
+            Value::Null,
+        )
+        .await;
+        body["sourceRevision"] = json!(preview["sourceRevision"].as_str().unwrap_or("unavailable"));
+        body["schemaSourceDatasetId"] = json!(source);
+    }
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/datasets")
+                .header("x-test-user-id", actor)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -892,7 +921,17 @@ async fn d07_stale_admin_form_preserves_the_first_save() {
     let (status, mut first) =
         import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
     assert_eq!(status, StatusCode::OK);
+    let (_, legacy) = import_json_request(
+        &app,
+        "GET",
+        "/datasets/ds/admin",
+        "admin",
+        None,
+        Value::Null,
+    )
+    .await;
     let mut second = first.clone();
+    first["members"]["worker"] = json!(["reviewer"]);
     first["name"] = json!("First save");
     second["preloadQueueSize"] = json!(3);
     let (status, _) = import_json_request(&app, "PUT", path, "admin", None, first).await;
@@ -900,6 +939,13 @@ async fn d07_stale_admin_form_preserves_the_first_save() {
     let (status, saved) = import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(saved["name"], "First save");
+    assert_eq!(saved["members"]["worker"], json!(["reviewer"]));
+    assert_eq!(
+        import_json_request(&app, "PUT", "/datasets/ds/admin", "admin", None, legacy)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
     let (status, _) = import_json_request(&app, "PUT", path, "admin", None, second).await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (status, after) = import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
@@ -963,6 +1009,15 @@ async fn configuration_field_errors_leave_members_and_config_untouched() {
         ("members", json!({"worker":["data_admin"]}), "selfDemotion"),
         ("members", json!({}), "lastAdmin"),
         ("switchDwell", json!(33), "outOfRange"),
+        ("maxPendingOverviews", json!("0"), "outOfRange"),
+        ("maxPendingOverviews", json!("100001"), "outOfRange"),
+        (
+            "maxPendingOverviews",
+            json!(u64::MAX.to_string()),
+            "outOfRange",
+        ),
+        ("preloadQueueSize", json!(201), "outOfRange"),
+        ("historyDepth", json!(101), "outOfRange"),
         ("switchDwell", json!("invalid"), "invalidValue"),
     ] {
         let mut form = original.clone();
@@ -984,6 +1039,15 @@ async fn configuration_copy_requires_the_previewed_revision() {
     let dir = tempfile::tempdir().unwrap();
     let app = router(ApiState::new(dir.path()));
     create_dataset(&app).await;
+    let unpinned = json!({"datasetId":"unpinned","name":"Copy","adminUserId":"admin","schemaSourceDatasetId":"ds"});
+    let (status, error) =
+        import_json_request(&app, "POST", "/datasets", "admin", None, unpinned).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        error["fieldErrors"][0],
+        json!({"path":"sourceRevision","code":"required","params":{}})
+    );
+    assert!(!dir.path().join("unpinned").exists());
     let preview = "/datasets/ds/schema-preview";
     let (_, source) = import_json_request(&app, "GET", preview, "admin", None, json!(null)).await;
     let path = "/datasets/ds/configuration";
@@ -1046,4 +1110,74 @@ async fn configuration_save_preserves_retained_review_policy_on_restart() {
     let (status, denied) = import_json_request(&app, "PUT", path, "stranger", None, saved).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(denied["fieldErrors"], json!([]));
+}
+
+#[tokio::test]
+async fn configuration_rejects_invalid_schema_at_the_edited_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = router(ApiState::new(dir.path()));
+    create_dataset(&app).await;
+    configure_pixel_task(&app).await;
+    let path = "/datasets/ds/configuration";
+    let (_, original) = import_json_request(&app, "GET", path, "admin", None, Value::Null).await;
+    for (pointer, value, field, code) in [
+        (
+            "/labelClasses/0/color",
+            json!("blue"),
+            "labelClasses[0].color",
+            "classColor.syntax",
+        ),
+        (
+            "/tasks/0/annotationType",
+            json!("skeleton"),
+            "tasks[0].skeleton",
+            "required",
+        ),
+        (
+            "/tasks/0/classIds/0",
+            json!("missing"),
+            "tasks[0].classIds[0]",
+            "unknownClass",
+        ),
+        (
+            "/tasks/0/prelabelConfigIds",
+            json!(["missing"]),
+            "tasks[0].prelabelConfigIds[0]",
+            "unknownModel",
+        ),
+        (
+            "/tasks/0/instructions/exampleImages",
+            json!(["../outside"]),
+            "tasks[0].instructions.exampleImages[0]",
+            "invalidPath",
+        ),
+    ] {
+        let mut form = original.clone();
+        *form.pointer_mut(pointer).unwrap() = value;
+        let (status, error) = import_json_request(&app, "PUT", path, "admin", None, form).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            error["fieldErrors"][0],
+            json!({"path":field,"code":code,"params":{}})
+        );
+    }
+    let mut form = original.clone();
+    form["tasks"][0]["annotationType"] = json!("skeleton");
+    form["tasks"][0]["skeleton"] = json!({
+        "keypoints":[{"name":"nose","required":true},{"name":"tail","required":false}],
+        "edges":[{"from":"nose","to":"tail"},{"from":"tail","to":"nose"}],
+        "allowHidden":true,"allowAbsent":false
+    });
+    let (status, error) = import_json_request(&app, "PUT", path, "admin", None, form).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        error["fieldErrors"][0],
+        json!({"path":"tasks[0].skeleton.edges[1]","code":"duplicateEdge","params":{}})
+    );
+    assert_eq!(
+        import_json_request(&app, "GET", path, "admin", None, Value::Null)
+            .await
+            .1,
+        original
+    );
 }

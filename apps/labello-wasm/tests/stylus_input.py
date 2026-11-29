@@ -134,16 +134,17 @@ class Scenario:
 
     async def seed(self, kind, enabled=True):
         self.headers["x-csrf-token"] = (await self.request("POST", "/auth/local-admin"))["csrfToken"]
-        metadata = await self.request("POST", "/datasets", data={
+        await self.request("POST", "/datasets", data={
             "datasetId": "stylus", "name": "Stylus fixture", "adminUserId": "admin",
         })
+        metadata = await self.request("GET", "/datasets/stylus/admin")
         metadata["labelClasses"] = [{
             "classId": "fixture", "name": "Fixture", "color": "#5eead4", "description": None,
         }]
         metadata["tasks"] = [{
             "taskId": f"{kind}:fixture", "name": "Stylus fixture",
             "annotationType": kind, "classIds": ["fixture"],
-            "instructions": {"title": "", "exampleText": "", "exampleImages": []},
+            "instructions": {"title": "Label the fixture", "exampleText": "", "exampleImages": []},
             "skeleton": None if kind == "bounding_box" else {
                 "keypoints": [{"name": "center", "required": True}],
                 "edges": [], "allowHidden": True, "allowAbsent": False,
@@ -151,12 +152,7 @@ class Scenario:
             "review": {"workflow": "none", "allowReviewerCorrections": False},
             "prelabelConfigIds": [], "enabled": enabled,
         }]
-        await self.request("PUT", "/datasets/stylus/admin", data={
-            key: metadata[key] for key in [
-                "name", "imageRoots", "labelClasses", "tasks", "roleAssignments",
-                "imbalance", "prelabelConfigs",
-            ]
-        })
+        await self.request("PUT", "/datasets/stylus/admin", data=metadata)
         await self.request("POST", "/datasets/stylus/uploads?root=uploads/stylus&ingest=true", multipart={
             "files": {"name": "fixture.png", "mimeType": "image/png", "buffer": png()},
         })
