@@ -3,7 +3,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use labello_domain::{ImageId, ImageRecord};
+use labello_domain::{DatasetMetadata, ImageId, ImageRecord, ImagesIndex};
 use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
@@ -44,10 +44,21 @@ impl DatasetRepository {
     pub async fn ingest_images(&self) -> StorageResult<IngestReport> {
         let _guard = self.ingest_lock.lock().await;
         self.ensure_layout().await?;
-        let metadata = self.load_dataset().await?;
-        let mut index = self.load_images_index().await?;
-        let mut report = IngestReport::default();
-        let mut path_to_hash = path_to_hash(&metadata.images);
+        self.scan_images(
+            self.load_dataset_config().await?,
+            self.load_images_index().await?,
+            IngestReport::default(),
+        )
+        .await
+    }
+
+    async fn scan_images(
+        &self,
+        mut metadata: DatasetMetadata,
+        mut index: ImagesIndex,
+        mut report: IngestReport,
+    ) -> StorageResult<IngestReport> {
+        let path_to_hash = path_to_hash(index.images_by_hash.values());
         let mut seen_by_hash: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut reconciled_roots = Vec::new();
         let mut preserve_paths = BTreeSet::new();
@@ -134,17 +145,18 @@ impl DatasetRepository {
             .images_by_hash
             .retain(|_, record| !record.known_paths.is_empty());
 
+        metadata.images = index
+            .images_by_hash
+            .values()
+            .map(|record| (record.image_id.clone(), record.clone()))
+            .collect();
+        metadata.updated_at = labello_domain::now();
         self.save_images_index(&index).await?;
-        path_to_hash.clear();
+        self.save_dataset(&metadata).await?;
         Ok(report)
     }
 
-    /// Reconcile an indexed path even when the caller defers discovery of new files.
-    pub async fn publish_upload(
-        &self,
-        relative: &str,
-        bytes: impl AsRef<[u8]> + Send + Sync + 'static,
-    ) -> StorageResult<IngestReport> {
+    async fn checked_upload_path(&self, relative: &str) -> StorageResult<String> {
         let path = self.image_path(relative)?;
         let relative = self.relative_path(&path)?;
         let first = relative.split('/').next().unwrap_or_default();
@@ -177,30 +189,83 @@ impl DatasetRepository {
                 _ => {}
             }
         }
-        let repo = self.clone();
-        // The transaction owns the lock through both file and index publication
-        // even if the HTTP request is dropped.
+        Ok(relative)
+    }
+
+    pub async fn publish_uploads<B: AsRef<[u8]> + Send + 'static>(
+        &self,
+        root: String,
+        uploads: Vec<(String, B)>,
+        ingest: bool,
+    ) -> StorageResult<IngestReport> {
+        let mut repo = self.clone();
         tokio::spawn(async move {
-            let _guard = repo.ingest_lock.lock().await;
-            let bytes = bytes.as_ref();
-            let shared_index = repo.load_images_index_shared().await?;
-            let mut report = IngestReport::default();
-            let Some(previous) = shared_index
-                .images_by_hash
-                .values()
-                .find(|record| {
-                    record.canonical_path == relative || record.known_paths.contains(&relative)
-                })
-                .map(|r| r.blake3.clone())
-            else {
-                crate::fsjson::write_bytes_atomic(&path, bytes).await?;
-                return Ok(report);
-            };
-            let hash = blake3::hash(bytes).to_hex().to_string();
-            if hash == previous {
-                crate::fsjson::write_bytes_with_notice(&path, bytes, repo.notice()).await?;
-                return Ok(report);
+            let lock = repo.ingest_lock.clone();
+            let _guard = lock.lock().await;
+            // Collect commit notices locally until all writes, including the optional
+            // scan, finish. A failed directory sync can still make a rename visible.
+            let batch = repo.defer_dataset_notice();
+            let result = repo.publish_uploads_locked(root, uploads, ingest).await;
+            if let Some(batch) = batch {
+                batch.finish();
             }
+            result
+        })
+        .await
+        .map_err(|error| StorageError::Io {
+            path: self.root().to_owned(),
+            source: std::io::Error::other(error),
+        })?
+    }
+
+    async fn publish_uploads_locked<B: AsRef<[u8]>>(
+        &self,
+        root: String,
+        uploads: Vec<(String, B)>,
+        ingest: bool,
+    ) -> StorageResult<IngestReport> {
+        self.safe_relative_root(&root)?;
+        let mut files = BTreeMap::new();
+        for (path, bytes) in uploads {
+            files.insert(self.checked_upload_path(&path).await?, bytes);
+        }
+        let mut index = self.load_images_index().await?;
+        let previous = path_to_hash(index.images_by_hash.values());
+        let final_hashes: BTreeMap<_, _> = files
+            .iter()
+            .map(|(path, bytes)| {
+                (
+                    path.clone(),
+                    blake3::hash(bytes.as_ref()).to_hex().to_string(),
+                )
+            })
+            .collect();
+        // Detach changed paths but keep their records available until every
+        // destination is known. Even a digest with zero paths here can survive.
+        let mut displaced = BTreeSet::new();
+        for (hash, record) in &mut index.images_by_hash {
+            record
+                .known_paths
+                .retain(|path| final_hashes.get(path).is_none_or(|next| next == hash));
+            reconcile_paths(record);
+            if record.known_paths.is_empty() {
+                displaced.insert(hash.clone());
+            }
+        }
+        let mut report = IngestReport::default();
+        for (relative, bytes) in &files {
+            let bytes = bytes.as_ref();
+            let hash = &final_hashes[relative];
+            let old = previous.get(relative);
+            // A known digest can move to a previously unindexed path in this
+            // request, even when discovery of entirely new images is deferred.
+            if old.is_none() && !displaced.contains(hash) {
+                continue;
+            }
+            if old == Some(hash) {
+                continue;
+            }
+            let path = self.image_path(relative)?;
             let format =
                 image::ImageFormat::from_path(&path).map_err(|source| StorageError::Image {
                     path: path.clone(),
@@ -212,40 +277,63 @@ impl DatasetRepository {
                     path: path.clone(),
                     source,
                 })?;
+            if let Some(previous_blake3) = old {
+                report.changed_paths.push(ChangedPath {
+                    relative_path: relative.clone(),
+                    previous_blake3: previous_blake3.clone(),
+                    current_blake3: hash.clone(),
+                });
+            }
             let record = make_record(&path, relative.clone(), bytes, hash.clone(), dimensions);
-            let mut index = shared_index.as_ref().clone();
-            let old = index
-                .images_by_hash
-                .get_mut(&previous)
-                .expect("indexed path");
-            old.known_paths.retain(|p| p != &relative);
-            if old.known_paths.is_empty() {
-                index.images_by_hash.remove(&previous);
-            } else {
-                reconcile_paths(old);
-            }
-            // An interrupted replacement leaves an unindexed path recoverable by ingest.
-            let staged = path.with_extension(format!("upload-{}", uuid::Uuid::now_v7().simple()));
-            crate::fsjson::write_bytes_atomic(&staged, bytes).await?;
-            if let Err(error) = repo.save_images_index(&index).await {
-                let _ = tokio::fs::remove_file(&staged).await;
-                return Err(error);
-            }
-            crate::fsjson::publish_file(staged, &path, None).await?;
             record_discovery(&mut index, record, &mut report);
-            repo.save_images_index(&index).await?;
-            report.changed_paths.push(ChangedPath {
-                relative_path: relative,
-                previous_blake3: previous,
-                current_blake3: hash,
-            });
-            Ok(report)
-        })
-        .await
-        .map_err(|error| StorageError::Io {
-            path: self.root().to_owned(),
-            source: std::io::Error::other(error),
-        })?
+        }
+
+        self.publish_files(files, &previous).await?;
+        let mut metadata = self.load_dataset_config().await?;
+        if !metadata.image_roots.contains(&root) {
+            metadata.image_roots.push(root);
+            metadata.updated_at = labello_domain::now();
+            self.save_dataset(&metadata).await?;
+        }
+        if ingest {
+            // The scan can still find a displaced digest at an unreported path.
+            return self.scan_images(metadata, index, report).await;
+        }
+        if !report.changed_paths.is_empty() {
+            index
+                .images_by_hash
+                .retain(|_, record| !record.known_paths.is_empty());
+            self.save_images_index(&index).await?;
+        }
+        Ok(report)
+    }
+
+    async fn publish_files<B: AsRef<[u8]>>(
+        &self,
+        files: BTreeMap<String, B>,
+        previous: &BTreeMap<String, String>,
+    ) -> StorageResult<()> {
+        let mut staged = Vec::with_capacity(files.len());
+        let publication = async {
+            for (relative, bytes) in files {
+                let path = self.image_path(&relative)?;
+                let temporary = crate::fsjson::stage_bytes(&path, bytes.as_ref()).await?;
+                staged.push((temporary, path, previous.contains_key(&relative)));
+            }
+            for (temporary, path, indexed) in &staged {
+                let notice = if *indexed { self.notice() } else { None };
+                crate::fsjson::publish_file(temporary.clone(), path, notice).await?;
+            }
+            Ok::<_, StorageError>(())
+        }
+        .await;
+        if let Err(error) = publication {
+            for (temporary, _, _) in staged {
+                let _ = tokio::fs::remove_file(temporary).await;
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     async fn scan_roots(
@@ -304,6 +392,9 @@ fn record_discovery(
     let hash = record.blake3.clone();
     let relative_path = record.canonical_path.clone();
     if let Some(existing) = index.images_by_hash.get_mut(&hash) {
+        if existing.known_paths.is_empty() {
+            existing.canonical_path.clone_from(&relative_path);
+        }
         let newly_discovered = !existing.known_paths.contains(&relative_path);
         if newly_discovered {
             existing.known_paths.push(relative_path.clone());
@@ -332,11 +423,6 @@ fn reconcile_paths(record: &mut ImageRecord) {
         && let Some(new_canonical) = record.known_paths.first()
     {
         record.canonical_path = new_canonical.clone();
-        record.file_name = Path::new(new_canonical)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or(new_canonical)
-            .to_string();
     }
     record
         .duplicate_paths
@@ -413,9 +499,9 @@ fn looks_like_image(path: &Path) -> bool {
         .is_some_and(|mime| mime.type_() == "image")
 }
 
-fn path_to_hash(images: &BTreeMap<ImageId, ImageRecord>) -> BTreeMap<String, String> {
+fn path_to_hash<'a>(images: impl Iterator<Item = &'a ImageRecord>) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
-    for record in images.values() {
+    for record in images {
         for path in &record.known_paths {
             map.insert(path.clone(), record.blake3.clone());
         }
@@ -491,9 +577,16 @@ mod tests {
             .to_string();
         let before = repo.load_images_index().await.unwrap();
         let path = before.images_by_hash[&old_hash].canonical_path.clone();
-        assert!(repo.publish_upload(&path, vec![1]).await.is_err());
+        assert!(
+            repo.publish_uploads("images".into(), vec![(path.clone(), vec![1])], false)
+                .await
+                .is_err()
+        );
         assert_eq!(before, repo.load_images_index().await.unwrap());
-        let report = repo.publish_upload(&path, bytes).await.unwrap();
+        let report = repo
+            .publish_uploads("images".into(), vec![(path.clone(), bytes)], false)
+            .await
+            .unwrap();
         assert_eq!(report.new_images, 0);
         assert_eq!(report.duplicate_files.len(), 1);
         let reopened = DatasetRepository::new(root.path())
@@ -506,6 +599,65 @@ mod tests {
         let new = &reopened.images_by_hash[&new_hash];
         assert_eq!(new.canonical_path, "images/second.png");
         assert_eq!(new.duplicate_paths, vec![path]);
+    }
+
+    #[tokio::test]
+    async fn rotation_and_last_path_removal_preserve_surviving_records() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = DatasetRepository::new(root.path());
+        repo.initialize(DatasetMetadata::new("ds".into(), "Dataset", now()))
+            .await
+            .unwrap();
+        let paths = ["images/a.png", "images/b.png", "images/c.png"];
+        for (i, path) in paths.iter().enumerate() {
+            write_png_color(&root.path().join(path), [i as u8, 2, 3, 255]);
+        }
+        repo.ingest_images().await.unwrap();
+        let bytes = paths.map(|p| std::fs::read(root.path().join(p)).unwrap());
+        let hashes = bytes
+            .each_ref()
+            .map(|b| blake3::hash(b).to_hex().to_string());
+        let mut expected = repo.load_images_index().await.unwrap();
+        for record in expected.images_by_hash.values_mut() {
+            record.source_memberships = Some(vec!["val".into()]);
+            record.file_name = format!("imported-{}", record.file_name);
+        }
+        repo.save_images_index(&expected).await.unwrap();
+        for mapping in [[1, 2, 0], [2, 1, 2]] {
+            let uploads = paths
+                .iter()
+                .zip(mapping)
+                .map(|(path, src)| (path.to_string(), bytes[src].clone()))
+                .collect();
+            repo.publish_uploads("images".into(), uploads, false)
+                .await
+                .unwrap();
+            let actual = DatasetRepository::new(root.path())
+                .load_images_index()
+                .await
+                .unwrap();
+            assert_eq!(
+                actual.images_by_hash.len(),
+                mapping.into_iter().collect::<BTreeSet<_>>().len()
+            );
+            for (src, hash) in hashes.iter().enumerate() {
+                let destinations: Vec<_> = paths
+                    .iter()
+                    .zip(mapping)
+                    .filter(|(_, i)| *i == src)
+                    .map(|(p, _)| p.to_string())
+                    .collect();
+                if destinations.is_empty() {
+                    assert!(!actual.images_by_hash.contains_key(hash));
+                    continue;
+                }
+                let mut record = expected.images_by_hash[hash].clone();
+                record.canonical_path = destinations[0].clone();
+                record.duplicate_paths = destinations[1..].to_vec();
+                record.known_paths = destinations;
+                assert_eq!(actual.images_by_hash[hash], record);
+            }
+        }
     }
 
     #[tokio::test]

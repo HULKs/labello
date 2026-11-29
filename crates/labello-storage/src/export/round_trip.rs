@@ -433,6 +433,27 @@ async fn both_profiles_round_trip_through_production_import_with_explicit_losses
         }
     }
     let original_index = source.load_images_index().await.unwrap();
+    // Move the validation and training contents before exporting. Reimport below
+    // compares every split by digest against the original, pre-upload index.
+    let train = "images/objects.png";
+    let val = "images/empty.png";
+    source
+        .publish_uploads(
+            "images".into(),
+            vec![
+                (
+                    val.into(),
+                    std::fs::read(source.root().join(train)).unwrap(),
+                ),
+                (
+                    train.into(),
+                    std::fs::read(source.root().join(val)).unwrap(),
+                ),
+            ],
+            false,
+        )
+        .await
+        .unwrap();
     let export = ExportService::new(root.path(), ExportLimits::default())
         .await
         .unwrap();

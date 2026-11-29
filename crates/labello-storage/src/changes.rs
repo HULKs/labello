@@ -62,3 +62,101 @@ impl ChangeReader {
         Ok(first)
     }
 }
+
+/// Collect publications from one repository clone without delaying other writers.
+pub(crate) struct BatchNotice {
+    pending: broadcast::Receiver<Change>,
+    feed: ChangeFeed,
+    dataset: DatasetId,
+}
+
+impl BatchNotice {
+    pub(crate) fn collect(feed: &mut ChangeFeed, dataset: DatasetId) -> Self {
+        let (sender, pending) = broadcast::channel(1);
+        Self {
+            pending,
+            feed: std::mem::replace(feed, ChangeFeed(sender)),
+            dataset,
+        }
+    }
+
+    pub(crate) fn finish(self) {
+        if !self.pending.is_empty() {
+            self.feed.publish(Change::Dataset(self.dataset));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DatasetRepository;
+
+    #[tokio::test]
+    async fn upload_notifies_once_after_publication_and_never_for_failed_staging() {
+        let root = tempfile::tempdir().unwrap();
+        let dataset = DatasetId::from("ds");
+        let feed = ChangeFeed::default();
+        let repo =
+            DatasetRepository::new(root.path()).with_change_feed(feed.clone(), dataset.clone());
+        repo.initialize(labello_domain::DatasetMetadata::new(
+            dataset.clone(),
+            "Dataset",
+            labello_domain::now(),
+        ))
+        .await
+        .unwrap();
+        let target = root.path().join("images/a.png");
+        image::GrayImage::new(2, 2).save(&target).unwrap();
+        let original = std::fs::read(&target).unwrap();
+        repo.ingest_images().await.unwrap();
+        let mut receiver = feed.0.subscribe();
+
+        for ingest in [true, false] {
+            repo.publish_uploads(
+                "images".into(),
+                vec![("images/a.png".into(), original.clone())],
+                ingest,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                receiver.try_recv().unwrap(),
+                Change::Dataset(dataset.clone())
+            );
+            assert!(matches!(
+                receiver.try_recv(),
+                Err(broadcast::error::TryRecvError::Empty)
+            ));
+        }
+
+        let other = root.path().join("other.png");
+        image::GrayImage::new(3, 2).save(&other).unwrap();
+        let replacement = std::fs::read(&other).unwrap();
+        std::fs::write(root.path().join("images/z"), b"blocked parent").unwrap();
+        let before = repo.load_images_index().await.unwrap();
+        let result = repo
+            .publish_uploads(
+                "images".into(),
+                vec![
+                    ("images/a.png".into(), replacement.clone()),
+                    ("images/z/b.png".into(), replacement),
+                ],
+                false,
+            )
+            .await;
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), original);
+        assert_eq!(repo.load_images_index().await.unwrap(), before);
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+        assert_eq!(
+            std::fs::read_dir(root.path().join("images"))
+                .unwrap()
+                .count(),
+            2
+        );
+    }
+}

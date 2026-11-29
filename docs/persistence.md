@@ -53,12 +53,24 @@ ID. Changed bytes take the image ID derived from their BLAKE3 digest. Other
 paths for the old content retain its identity and history. If the new content
 already exists, the uploaded path becomes another path for that image.
 
-Storage serializes uploads with ingestion. For a changed indexed path it stages
-and validates the replacement, commits the removal of the old path from the
-index, replaces the bytes, then publishes the new index entry. Each index commit
-invalidates dataset reads. A crash between index commits leaves the path
-unindexed. Run ingestion to reconcile the bytes present at restart. Files with
-temporary upload suffixes are ignored by the image scanner.
+Storage serializes each multipart request with ingestion. The last field for a
+path supplies its final bytes. Storage checks indexed replacements before
+staging the files. It syncs all temporary files before the first destination
+rename and keeps the previous index until the file writes finish.
+It reconciles the final paths by digest, preserving the existing image record,
+display name, and imported split memberships when a digest moves. A deferred
+upload also tracks a known digest moved entirely to a new path in the batch.
+
+Each file rename is atomic. If a write fails or the server stops before index
+publication, retry the request or run ingestion to reconcile the files on disk
+against the previous index. The scanner ignores temporary file suffixes.
+Image file and preview reads verify the digest.
+A request that publishes dataset-visible changes emits one invalidation after
+its writes finish, including when a later step fails.
+
+Directory ingestion discovers files across all configured roots before removing
+stale paths. Server-folder ground-truth import groups source images by digest
+and builds a fresh index before publishing the new dataset.
 
 ## Artifact authority
 

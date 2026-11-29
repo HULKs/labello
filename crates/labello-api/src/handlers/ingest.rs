@@ -172,8 +172,7 @@ pub(super) async fn upload_images(
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
     let root = normalize_upload_root(&query.root)?;
     repo.safe_relative_root(&root)?;
-    let mut replaced = labello_storage::IngestReport::default();
-    let mut written_files = 0usize;
+    let mut uploads = Vec::new();
     while let Some(field) = multipart.next_field().await.map_err(multipart_error)? {
         if field.name() != Some("files") {
             continue;
@@ -183,34 +182,15 @@ pub(super) async fn upload_images(
         };
         let relative_path = upload_relative_path(&root, &file_name)?;
         let bytes = field.bytes().await.map_err(multipart_error)?;
-        let update = repo.publish_upload(&relative_path, bytes).await?;
-        replaced.new_images += update.new_images;
-        replaced.changed_paths.extend(update.changed_paths);
-        replaced.duplicate_files.extend(update.duplicate_files);
-        written_files += 1;
+        uploads.push((relative_path, bytes));
     }
+    let written_files = uploads.len();
     if written_files == 0 {
         return Err(ApiError::BadRequest(
             "upload contained no files".to_string(),
         ));
     }
-    let (writer, mut metadata) = repo.config_writer().await?;
-    ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
-    if !metadata.image_roots.contains(&root) {
-        metadata.image_roots.push(root);
-        metadata.updated_at = labello_domain::now();
-        writer.commit(&metadata).await?;
-    } else {
-        drop(writer);
-    }
-    let mut report = if query.ingest {
-        repo.ingest_images().await?
-    } else {
-        labello_storage::IngestReport::default()
-    };
-    report.new_images += replaced.new_images;
-    report.changed_paths.extend(replaced.changed_paths);
-    report.duplicate_files.extend(replaced.duplicate_files);
+    let report = repo.publish_uploads(root, uploads, query.ingest).await?;
     let report = storage_ingest_to_client(report);
     tracing::info!(
         event = "upload.completed",

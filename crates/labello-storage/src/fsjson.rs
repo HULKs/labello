@@ -66,6 +66,12 @@ pub(crate) async fn write_bytes_with_notice(
     bytes: &[u8],
     notice: Notice,
 ) -> StorageResult<()> {
+    let staged = stage_bytes(path, bytes).await?;
+    publish_file(staged, path, notice).await
+}
+
+/// Prepare a synced sibling for atomic publication on the destination filesystem.
+pub(crate) async fn stage_bytes(path: &Path, bytes: &[u8]) -> StorageResult<std::path::PathBuf> {
     if let Some(parent) = path.parent() {
         create_dir_all_synced(parent).await?;
     }
@@ -73,10 +79,20 @@ pub(crate) async fn write_bytes_with_notice(
     let mut file = tokio::fs::File::create(&tmp_path)
         .await
         .with_path(&tmp_path)?;
-    file.write_all(bytes).await.with_path(&tmp_path)?;
-    file.sync_all().await.with_path(&tmp_path)?;
+    let result = async {
+        file.write_all(bytes).await?;
+        file.sync_all().await
+    }
+    .await;
     drop(file);
-    publish_file(tmp_path, path, notice).await
+    if let Err(source) = result {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(StorageError::Io {
+            path: tmp_path,
+            source,
+        });
+    }
+    Ok(tmp_path)
 }
 
 pub(crate) async fn publish_file(

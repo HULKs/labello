@@ -258,3 +258,56 @@ async fn deferred_upload_reconciles_indexed_path_and_notifies() {
         replacement.as_slice()
     );
 }
+
+async fn check_imported_multipart_swap(app: &axum::Router, root: &std::path::Path, dataset: &str) {
+    let repo = labello_storage::DatasetRepository::new(root.join(dataset));
+    for ingest in [false, true] {
+        // Reopen to read the durable index independently of the server cache.
+        let mut expected = labello_storage::DatasetRepository::new(repo.root())
+            .load_images_index()
+            .await
+            .unwrap();
+        let mut records: Vec<_> = expected.images_by_hash.values_mut().collect();
+        records.sort_by_key(|record| record.source_memberships.clone());
+        let [train, val] = records.as_mut_slice() else {
+            panic!("expected two imported images")
+        };
+        assert_eq!(train.source_memberships, Some(vec!["train".into()]));
+        assert_eq!(val.source_memberships, Some(vec!["val".into()]));
+        let mut body = Vec::new();
+        for (target, source) in [
+            (&val.canonical_path, &train.canonical_path),
+            (&train.canonical_path, &val.canonical_path),
+        ] {
+            let filename = target.strip_prefix("images/").unwrap();
+            let bytes = std::fs::read(repo.image_path(source).unwrap()).unwrap();
+            let mut field = multipart_body(filename, &bytes);
+            field.truncate(field.len() - format!("--{TEST_BOUNDARY}--\r\n").len());
+            body.extend(field);
+        }
+        body.extend(format!("--{TEST_BOUNDARY}--\r\n").bytes());
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!(
+                        "/datasets/{dataset}/uploads?root=images&ingest={ingest}"
+                    ))
+                    .header("x-test-user-id", "admin")
+                    .header(
+                        header::CONTENT_TYPE,
+                        format!("multipart/form-data; boundary={TEST_BOUNDARY}"),
+                    )
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        std::mem::swap(&mut train.canonical_path, &mut val.canonical_path);
+        std::mem::swap(&mut train.known_paths, &mut val.known_paths);
+        let reopened = labello_storage::DatasetRepository::new(repo.root());
+        assert_eq!(reopened.load_images_index().await.unwrap(), expected);
+    }
+}

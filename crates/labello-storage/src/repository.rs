@@ -105,6 +105,11 @@ impl DatasetRepository {
         self
     }
 
+    pub(crate) fn defer_dataset_notice(&mut self) -> Option<crate::changes::BatchNotice> {
+        let (feed, dataset) = self.publication.as_mut()?;
+        Some(crate::changes::BatchNotice::collect(feed, dataset.clone()))
+    }
+
     pub(crate) fn notice(&self) -> crate::fsjson::Notice {
         self.publication.as_ref().map(|(feed, dataset)| {
             (
