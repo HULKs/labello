@@ -7,8 +7,7 @@ tokio::task_local! {
 
 impl DatasetRepository {
     pub async fn create_snapshot(&self) -> StorageResult<DatasetSnapshot> {
-        let config = self.load_dataset_config().await?;
-        let index = self.load_images_index().await?;
+        self.ensure_artifact_migration().await?;
         let snapshot_id = format!(
             "{}-{}",
             now().format("%Y%m%dT%H%M%S%.3fZ"),
@@ -23,45 +22,50 @@ impl DatasetRepository {
 
         let result = async {
             let mut files = Vec::new();
-            self.snapshot_copy_file(paths::DATASET_FILE, &temporary, &mut files)
-                .await?;
-            self.snapshot_copy_file(paths::IMAGES_INDEX_FILE, &temporary, &mut files)
-                .await?;
-            if tokio::fs::try_exists(self.schema_path())
-                .await
-                .with_path(self.schema_path())?
-            {
-                self.snapshot_copy_file(paths::SCHEMA_FILE, &temporary, &mut files)
+            let (config, index) = {
+                let _configuration = self.review_config_lock.read().await;
+                let _index = self.images_index_cache.read().await;
+                let config = self.load_dataset_config().await?;
+                self.snapshot_copy_file(paths::DATASET_FILE, &temporary, &mut files)
                     .await?;
-            }
+                self.snapshot_copy_file(paths::IMAGES_INDEX_FILE, &temporary, &mut files)
+                    .await?;
+                if tokio::fs::try_exists(self.schema_path())
+                    .await
+                    .with_path(self.schema_path())?
+                {
+                    self.snapshot_copy_file(paths::SCHEMA_FILE, &temporary, &mut files)
+                        .await?;
+                }
+                let index: ImagesIndex =
+                    read_current_json(&temporary.join(paths::IMAGES_INDEX_FILE)).await?;
+                (config, index)
+            };
             let imports = self
                 .snapshot_import_records(&config.dataset_id, &temporary, &mut files)
                 .await?;
             for image in index.images_by_hash.values() {
-                let events = self.load_events(&image.image_id).await?;
-                #[cfg(test)]
-                if let Ok((captured, resume)) = EVENT_CUT.try_with(Clone::clone) {
-                    captured.notify_one();
-                    resume.notified().await;
-                }
                 let events_path = self.events_path(&image.image_id);
-                let event_bytes = if tokio::fs::try_exists(&events_path)
-                    .await
-                    .with_path(&events_path)?
-                {
-                    tokio::fs::read(&events_path)
-                        .await
-                        .with_path(&events_path)?
-                } else {
-                    Vec::new()
+                let event_log = {
+                    let lock = self.image_lock(&image.image_id);
+                    let _guard = lock.lock().await;
+                    let text = events::read_event_log(&events_path).await?;
+                    #[cfg(test)]
+                    if let Ok((captured, resume)) = EVENT_CUT.try_with(Clone::clone) {
+                        captured.notify_one();
+                        resume.notified().await;
+                    }
+                    text
                 };
+                let events = events::parse_event_log(&events_path, &event_log)?;
                 let relative = format!(
                     "{}/{}/{}",
                     paths::ANNOTATIONS_DIR,
                     image.image_id,
                     paths::EVENTS_FILE
                 );
-                write_snapshot_bytes(&temporary, &relative, &event_bytes, &mut files).await?;
+                write_snapshot_bytes(&temporary, &relative, event_log.as_bytes(), &mut files)
+                    .await?;
 
                 let state = rebuild_state(image.image_id.clone(), &events)?;
                 let state_bytes = serde_json::to_vec_pretty(&state)

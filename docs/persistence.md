@@ -63,7 +63,7 @@ or external integrations.
 | `.labello/imports/<import-id>/manifest.json` | Authoritative committed import provenance | Must match the dataset and directory import ID |
 | `.labello/imports/<import-id>/source-objects.jsonl` | Authoritative committed source-object audit record | Preserve with its manifest and event history |
 | `.labello/migrations/...` | Durable migration journal and staged generation | Recovery state until migration completion; do not remove during an interrupted migration |
-| `.labello/snapshots/` | Derived point-in-time annotation/audit packages | Downloadable but not directly restorable; retain according to operator policy |
+| `.labello/snapshots/` | Derived annotation/audit packages with per-image event cuts | Downloadable but not directly restorable; retain according to operator policy |
 | Statistics and process caches | Derived | Recompute or invalidate after authoritative writes |
 | `.labello/scoring/focus-v1.json` | Authoritative versioned 20-minute focus selections | Preserve in full backups and snapshots; score totals rebuild from events plus this file. Never discard as a cache |
 
@@ -192,11 +192,14 @@ production server.
 
 ### Snapshots
 
-Snapshot creation reads the dataset configuration and image index, copies the
-generated schema when present, includes committed import manifests and
-source-object records, copies authoritative event logs, and rebuilds each
-included `state.json` from those events. The completed snapshot directory is
-published by rename.
+Snapshot creation holds the configuration and image-index read locks together
+while copying dataset TOML, the index, and the generated schema when present.
+The copied index determines which images the snapshot includes. For each image,
+the repository takes its event lock and reads the raw log once. It archives
+those exact bytes and rebuilds the included `state.json` from them. Each image
+has its own capture time, so a later image can include an edit committed after
+an earlier image was captured. The snapshot also includes committed import
+manifests and source-object records. A rename publishes the completed directory.
 
 Snapshots omit:
 

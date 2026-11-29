@@ -98,6 +98,8 @@ pub enum ExportPolicyError {
     IncompatibleSkeletons,
     #[error("conflicting split provenance requires an explicit split choice")]
     SplitConflict,
+    #[error("a split choice requires conflicting split memberships")]
+    UnexpectedSplitChoice,
     #[error("the image or annotation has invalid geometry")]
     InvalidGeometry,
     #[error("a pose requires a valid linked box or at least one placed keypoint")]
@@ -196,9 +198,6 @@ impl ExportOptions {
         image_id: &ImageId,
         memberships: &[String],
     ) -> Result<ExportSplit, ExportPolicyError> {
-        if let Some(choice) = self.split_choices.get(image_id) {
-            return Ok(*choice);
-        }
         let splits = memberships
             .iter()
             .filter_map(|membership| match membership.as_str() {
@@ -208,9 +207,11 @@ impl ExportOptions {
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
-        match splits.len() {
-            0 => Ok(self.fallback_split),
-            1 => Ok(*splits.first().expect("one split")),
+        match (splits.len(), self.split_choices.get(image_id)) {
+            (0 | 1, Some(_)) => Err(ExportPolicyError::UnexpectedSplitChoice),
+            (_, Some(choice)) => Ok(*choice),
+            (0, None) => Ok(self.fallback_split),
+            (1, None) => Ok(*splits.first().expect("one split")),
             _ => Err(ExportPolicyError::SplitConflict),
         }
     }

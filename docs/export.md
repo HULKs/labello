@@ -35,7 +35,8 @@ omissions. A blocked or wholly omitted selection cannot start.
 A single recognized `train`, `val`, or `test` membership is preserved. Images
 without such membership use the selected fallback, initially `train` in the
 UI. Conflicting recognized memberships require an explicit per-image choice.
-There is no random split or silent reassignment of an unambiguous split.
+Preflight blocks a per-image choice with `unexpected_split_choice` when the
+image has fewer than two distinct recognized memberships.
 
 ### Compatible exports from copied schemas
 
