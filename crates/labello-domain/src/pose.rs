@@ -230,8 +230,22 @@ impl TemplateHistory {
         {
             return Err(invalid("invalid template history or presentation"));
         }
+        let mut retired = BTreeSet::new();
         for (pair, mapping) in self.revisions.windows(2).zip(&self.mappings) {
             mapping.validate(&pair[0], &pair[1])?;
+            if pair[1]
+                .layout
+                .keypoints
+                .iter()
+                .any(|slot| retired.contains(&slot.name))
+            {
+                return Err(invalid("retired template slot reused"));
+            }
+            for (id, destination) in &mapping.previous {
+                if destination.target() != Some(id) {
+                    retired.insert(id.clone());
+                }
+            }
         }
         Ok(())
     }

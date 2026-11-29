@@ -16,9 +16,8 @@ use crate::{
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(remote = "Self", rename_all = "camelCase")]
 pub struct ImageState {
-    #[serde(serialize_with = "crate::pose::serialize_artifact_version")]
     pub schema_version: u32,
     pub image_id: ImageId,
     pub current_sequence: u64,
@@ -26,7 +25,7 @@ pub struct ImageState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bounding_box_visibility: Option<crate::BoundingBoxVisibility>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[serde(serialize_with = "crate::pose::serialize_staged")]
+    #[schemars(skip)]
     pub pose_history: Option<crate::PoseHistory>,
     /// Derived-cache generation; authoritative event schema remains version 3.
     #[serde(default)]
@@ -100,6 +99,26 @@ pub struct ImageState {
     pub migration_confirmations: BTreeMap<TaskId, MigrationConfirmation>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub migration_companions: BTreeMap<AnnotationId, crate::MigrationCompanion>,
+}
+
+/// The read endpoint exposes replayed state even during a staged migration.
+#[derive(Serialize)]
+pub struct ImageStateResponse(#[serde(with = "ImageState")] pub ImageState);
+
+impl Serialize for ImageState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.schema_version == crate::POSE_SCHEMA_VERSION || self.pose_history.is_some() {
+            crate::pose::validate_pose_write(self.schema_version)
+                .map_err(serde::ser::Error::custom)?;
+        }
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ImageState {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::deserialize(deserializer)
+    }
 }
 
 impl ImageState {

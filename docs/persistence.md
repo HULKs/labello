@@ -538,8 +538,8 @@ retain admission serialization and reload the selected image exactly.
 
 ## Staged pose template format
 
-The schema bundle describes a v4 event reader for migration rehearsal. Production
-datasets still use the v3 writer. Creating a v4 dataset, upgrading a root and
+Fresh datasets and snapshots retain the v3 schema bundle. Fixture histories
+exercise the staged v4 reader during migration rehearsal. Creating a v4 dataset, upgrading a root and
 publishing its first v4 event require the cutover migration. Rebuilding a mixed
 log returns its v4 state in memory and leaves the event bytes and cache on disk
 untouched.
@@ -553,7 +553,7 @@ keypoint order, required flags, edges and the hidden/absent policies.
 
 A structural edit appends a revision and a mapping between adjacent revision
 pins. The mapping names a destination or an explicit drop for every old slot
-and lists every added slot. Two old slots cannot claim the same destination.
+and lists every added slot. A retired slot ID cannot recur in later revisions. Two old slots cannot claim the same destination.
 Presentation edits keep the pin. A candidate history must retain every
 previously published revision and mapping as a prefix.
 

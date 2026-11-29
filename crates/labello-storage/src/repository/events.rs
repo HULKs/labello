@@ -22,7 +22,12 @@ impl DatasetRepository {
         let state = rebuild_state(image_id.clone(), &events)?;
         self.observe_authoritative_completion(&state);
         if state.schema_version == SCHEMA_VERSION {
-            crate::fsjson::write_json_with_notice(&self.state_path(image_id), &state, self.notice()).await?;
+            crate::fsjson::write_json_with_notice(
+                &self.state_path(image_id),
+                &state,
+                self.notice(),
+            )
+            .await?;
         }
         if events.iter().any(stats_relevant_event) {
             self.stats_cache.invalidate();

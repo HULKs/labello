@@ -43,6 +43,7 @@ pub struct DatasetMetadata {
         skip_serializing_if = "BTreeMap::is_empty",
         serialize_with = "crate::pose::serialize_staged"
     )]
+    #[schemars(skip)]
     pub pose_templates: BTreeMap<TaskId, crate::TemplateHistory>,
     pub images: BTreeMap<ImageId, ImageRecord>,
     pub role_assignments: Vec<DatasetRoleAssignment>,
@@ -120,6 +121,7 @@ pub struct DatasetConfig {
         skip_serializing_if = "BTreeMap::is_empty",
         serialize_with = "crate::pose::serialize_staged"
     )]
+    #[schemars(skip)]
     pub pose_templates: BTreeMap<TaskId, crate::TemplateHistory>,
     pub role_assignments: Vec<DatasetRoleAssignment>,
     pub imbalance: Option<ImbalanceConfig>,

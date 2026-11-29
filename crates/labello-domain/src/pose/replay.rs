@@ -8,6 +8,8 @@ pub enum PoseFacts {
         revision: TemplateRevision,
     },
     Annotations {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        assignment_id: Option<AssignmentId>,
         revisions: BTreeMap<AnnotationId, TemplateRevision>,
     },
     Drafts {
@@ -25,7 +27,11 @@ pub struct PoseHistory {
 }
 
 impl PoseHistory {
-    pub(crate) fn apply(&mut self, event: &EventLogEntry) -> DomainResult<()> {
+    pub(crate) fn apply(
+        &mut self,
+        event: &EventLogEntry,
+        assignments: &[Assignment],
+    ) -> DomainResult<()> {
         let facts = event.pose.as_ref();
         match &event.payload {
             EventPayload::Workflow { event: workflow } => match workflow.as_ref() {
@@ -94,18 +100,84 @@ impl PoseHistory {
                 }
             }
             EventPayload::AnnotationVersionCreated { annotation, .. } => {
+                let kind = match annotation.revision_source {
+                    RevisionSource::ReviewerCorrection { .. } => AssignmentKind::Review,
+                    _ => AssignmentKind::Annotation,
+                };
+                self.validate_authoring_revision(event, assignments, annotation, kind)?;
                 return self.record_annotations(facts, std::slice::from_ref(annotation));
             }
-            EventPayload::ReviewerCorrectionRecorded { annotation, .. } => {
+            EventPayload::ReviewerCorrectionRecorded {
+                annotation,
+                correction,
+                ..
+            } => {
+                if let Some(PoseFacts::Annotations { assignment_id, .. }) = facts
+                    && assignment_id.as_ref() != Some(&correction.assignment_id)
+                {
+                    return Err(invalid("incorrect pose correction assignment"));
+                }
+                self.validate_authoring_revision(
+                    event,
+                    assignments,
+                    annotation,
+                    AssignmentKind::Review,
+                )?;
                 return self.record_annotations(facts, std::slice::from_ref(annotation.as_ref()));
             }
             EventPayload::ImportInitialized { annotations, .. } => {
+                if matches!(
+                    facts,
+                    Some(PoseFacts::Annotations {
+                        assignment_id: Some(_),
+                        ..
+                    })
+                ) {
+                    return Err(invalid("import cannot have an authoring assignment"));
+                }
                 return self.record_annotations(facts, annotations);
             }
             _ => {}
         }
         if facts.is_some() {
             return Err(invalid("pose facts do not belong to this event"));
+        }
+        Ok(())
+    }
+
+    fn validate_authoring_revision(
+        &self,
+        event: &EventLogEntry,
+        assignments: &[Assignment],
+        annotation: &AnnotationVersion,
+        kind: AssignmentKind,
+    ) -> DomainResult<()> {
+        if annotation.geometry.as_skeleton().is_none() {
+            return Ok(());
+        }
+        let Some(PoseFacts::Annotations {
+            assignment_id: Some(id),
+            revisions,
+        }) = &event.pose
+        else {
+            return Err(invalid("pose annotation needs its authoring assignment"));
+        };
+        if !assignments.iter().any(|assignment| {
+            &assignment.assignment_id == id
+                && assignment.task_id == annotation.task_id
+                && assignment.assigned_to == event.actor_user_id
+                && assignment.assigned_to == annotation.author_user_id
+                && assignment.kind == kind
+                && assignment.status == AssignmentStatus::Active
+        }) {
+            return Err(invalid("invalid pose authoring assignment"));
+        }
+        let required = self
+            .assignments
+            .get(id)
+            .ok_or_else(|| invalid("unpinned pose authoring assignment"))?;
+        if revisions.get(&annotation.annotation_id) != Some(required) {
+            return Err(invalid("annotation differs from authoring assignment pin"));
         }
         Ok(())
     }
@@ -118,7 +190,7 @@ impl PoseHistory {
         let poses = annotations
             .iter()
             .filter(|a| matches!(a.geometry, AnnotationGeometry::Skeleton(_)));
-        let Some(PoseFacts::Annotations { revisions }) = facts else {
+        let Some(PoseFacts::Annotations { revisions, .. }) = facts else {
             return if facts.is_none() && poses.count() == 0 {
                 Ok(())
             } else {

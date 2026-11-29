@@ -345,14 +345,16 @@ pub(crate) async fn get_image_state(
     State(state): State<ApiState>,
     Path((dataset_id, image_id)): Path<(DatasetId, ImageId)>,
     headers: HeaderMap,
-) -> ApiResult<Json<labello_domain::ImageState>> {
+) -> ApiResult<Json<labello_domain::ImageStateResponse>> {
     image_id.validate_path_segment()?;
     let actor = actor_from_headers(&state, &headers)?;
     let repo = state.repo(&dataset_id)?;
     let metadata = repo.load_dataset_config().await?;
     ensure_any_dataset_role(&metadata, &actor)?;
     repo.load_image_record(&image_id).await?;
-    Ok(Json(repo.load_image_state(&image_id).await?))
+    Ok(Json(labello_domain::ImageStateResponse(
+        repo.load_image_state(&image_id).await?,
+    )))
 }
 
 pub(crate) async fn get_review_submitters(
@@ -1358,14 +1360,16 @@ pub(crate) async fn rebuild_image(
     State(state): State<ApiState>,
     Path((dataset_id, image_id)): Path<(DatasetId, ImageId)>,
     headers: HeaderMap,
-) -> ApiResult<Json<labello_domain::ImageState>> {
+) -> ApiResult<Json<labello_domain::ImageStateResponse>> {
     image_id.validate_path_segment()?;
     let actor = actor_from_headers(&state, &headers)?;
     let repo = state.repo(&dataset_id)?;
     let metadata = repo.load_dataset_config().await?;
     ensure_any_dataset_role(&metadata, &actor)?;
     repo.load_image_record(&image_id).await?;
-    Ok(Json(repo.rebuild_image_state(&image_id).await?))
+    Ok(Json(labello_domain::ImageStateResponse(
+        repo.rebuild_image_state(&image_id).await?,
+    )))
 }
 
 pub(crate) async fn record_review(

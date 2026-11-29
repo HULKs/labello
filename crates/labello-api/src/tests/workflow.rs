@@ -2827,3 +2827,23 @@ fn annotation_batch_wire_matches_the_versioned_fixture() {
         serde_json::from_str::<Value>(text).unwrap()
     );
 }
+
+#[tokio::test]
+async fn restarted_image_read_returns_replayed_pose_history() {
+    let fixture = api_review_revision_fixture(None).await;
+    let log = concat!(
+        include_str!("../../../labello-domain/tests/fixtures/mixed-events.jsonl"),
+        include_str!("../../../labello-domain/tests/fixtures/pose-v4.jsonl")
+    ).replace("img_1", fixture.image_id.as_str());
+    let path = fixture.repository.events_path(&fixture.image_id);
+    std::fs::write(&path, &log).unwrap();
+    let cache = fixture.repository.state_path(&fixture.image_id);
+    let before = std::fs::read(&cache).ok();
+    let app = router(ApiState::new(fixture._temp.path()));
+    let state: ImageState = serde_json::from_value(load_test_image_state(&app, &fixture.image_id).await).unwrap();
+    assert_eq!(state.schema_version, 4);
+    assert_eq!(state.current_sequence, 7);
+    assert_eq!(state.resumed_pose_drafts(&"b".into()).unwrap().unwrap()[0].slots.len(), 4);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), log);
+    assert_eq!(std::fs::read(cache).ok(), before);
+}

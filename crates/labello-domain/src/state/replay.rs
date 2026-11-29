@@ -7,12 +7,17 @@ impl ImageState {
             next.schema_version = crate::POSE_SCHEMA_VERSION;
             next.pose_history
                 .get_or_insert_with(Default::default)
-                .apply(event)?;
+                .apply(event, &self.assignments)?;
             if let Some(policy) = event.bounding_box_visibility {
                 policy.validate()?;
                 next.bounding_box_visibility = Some(policy);
             }
             next.apply_event_payload(event)?;
+            if let EventPayload::Workflow { event } = &event.payload
+                && let crate::WorkflowEvent::AssignmentOpened { assignment, .. } = event.as_ref()
+            {
+                next.resumed_pose_drafts(&assignment.assignment_id)?;
+            }
             *self = next;
             return Ok(());
         }

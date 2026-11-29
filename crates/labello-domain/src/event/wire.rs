@@ -1,8 +1,8 @@
 use super::*;
 
-#[derive(Serialize, Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct EventLogEntryWire {
+struct EventLogEntryWire {
     schema_version: u32,
     event_sequence: u64,
     event_id: EventId,

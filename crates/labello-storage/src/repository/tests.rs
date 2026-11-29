@@ -400,6 +400,12 @@ async fn snapshot_replays_events_and_omits_images_auth_and_keybindings() {
     ))
     .await
     .unwrap();
+    let schema = tokio::fs::read(repo.schema_path()).await.unwrap();
+    // BLAKE3 of the pretty-printed v3 bundle, including its trailing newline.
+    assert_eq!(
+        blake3::hash(&schema).to_hex().as_str(),
+        "8829e17247a6b56b8b0e8e5562eb28b0903385192bcbfc710524be2b3d4b3eaf"
+    );
     let image_id = ImageId::from("img_1");
     repo.save_images_index(&ImagesIndex {
         detached_by_hash: Default::default(),
@@ -489,6 +495,12 @@ async fn snapshot_replays_events_and_omits_images_auth_and_keybindings() {
     .unwrap();
 
     let snapshot = repo.create_snapshot().await.unwrap();
+    assert_eq!(
+        repo.snapshot_file(&snapshot.snapshot_id, paths::SCHEMA_FILE)
+            .await
+            .unwrap(),
+        schema
+    );
     let snapshotted_config_bytes = repo
         .snapshot_file(&snapshot.snapshot_id, paths::DATASET_FILE)
         .await
@@ -841,7 +853,7 @@ async fn artifact_migration_recovers_after_every_phase_and_preserves_mixed_event
         assert_eq!(schema["schemaVersion"], SCHEMA_VERSION);
         assert_eq!(
             schema["eventLogEntry"]["oneOf"].as_array().unwrap().len(),
-            3
+            2
         );
         assert_eq!(
             restarted
