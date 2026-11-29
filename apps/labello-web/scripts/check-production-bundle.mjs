@@ -1,0 +1,52 @@
+// Fails when the production bundle is not a static single-page build or still
+// carries development scenario code. Run after `npm run build`.
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+
+const root = new URL('../build/', import.meta.url).pathname;
+
+// Strings that exist only in MSW and the development scenario modules.
+const forbidden = [
+	'mockServiceWorker',
+	'setupWorker',
+	'labello.dev.scenario',
+	'scenario-csrf-placeholder',
+	'Development scenarios'
+];
+
+/**
+ * @param {string} directory
+ * @returns {Promise<string[]>}
+ */
+async function files(directory) {
+	const entries = await readdir(directory, { withFileTypes: true });
+	const nested = await Promise.all(
+		entries.map(async (entry) => {
+			const path = join(directory, entry.name);
+			return entry.isDirectory() ? files(path) : [path];
+		})
+	);
+	return nested.flat();
+}
+
+/** @type {string[]} */
+const failures = [];
+try {
+	if (!(await stat(join(root, 'index.html'))).isFile()) failures.push('index.html is missing');
+} catch {
+	failures.push('build/index.html is missing; run `npm run build` first');
+}
+
+for (const path of failures.length ? [] : await files(root)) {
+	if (!/\.(html|js|css|json|txt|map)$/.test(path)) continue;
+	const content = await readFile(path, 'utf8');
+	for (const marker of forbidden) {
+		if (content.includes(marker)) failures.push(`${path.slice(root.length)} contains ${marker}`);
+	}
+}
+
+if (failures.length) {
+	console.error(`Production bundle check failed:\n${failures.map((f) => `  ${f}`).join('\n')}`);
+	process.exit(1);
+}
+console.log('Production bundle check passed: static entry present, no development scenarios.');

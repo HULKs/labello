@@ -18,11 +18,14 @@ contract. The hosted workflow first calls its `audit` and `plan` stages, then
 runs the selected verification stages as separate parallel jobs. Calling `ci`
 without a stage runs those same checks sequentially for local reproduction.
 Both forms classify every changed path, and an unclassified path fails closed.
-Documentation-only changes run the documentation profile; every other change
-runs the baseline, and browser-affecting changes also run the release Trunk
-build. Use `./scripts/verify.sh all` to run the baseline and browser build
-without changed-path optimization, or `./scripts/verify.sh classify <base>` to
-inspect the selected profiles.
+Documentation-only changes run the documentation profile. Changes confined to
+documentation and the Svelte web client in `apps/labello-web` run the audit and
+the [web client checks](#web-client) without the Rust baseline. Every other
+change runs the baseline, browser-affecting changes also run the release Trunk
+build, and web-affecting changes also run the web client checks. Use
+`./scripts/verify.sh all` to run the baseline, browser build and web client
+checks without changed-path optimization, or `./scripts/verify.sh classify <base>`
+to inspect the selected profiles.
 
 Hosted native-build jobs refresh Ubuntu's `ubuntu.sources` package index only.
 The required native libraries come from Ubuntu; third-party repositories bundled
@@ -249,6 +252,49 @@ Pen-input changes also run the focused production-client checks in
 [Stylus input](stylus-input.md#automated-browser-procedure). Record CDP-generated
 events separately from scripted DOM events. iPadOS Safari/Firefox support requires
 the named physical-device procedure; desktop WebKit is only adapter evidence.
+
+### Web client
+
+The `web` profile covers `apps/labello-web`, the generated contract and recorded
+fixtures in `crates/labello-contract` that it consumes, and all
+infrastructure paths. Node.js comes from `apps/labello-web/.nvmrc`; npm is the
+pinned `packageManager` in `package.json`, and `package-lock.json` is the only
+lockfile. The stage runs, from the repository root and then from
+`apps/labello-web`:
+
+```text
+cargo build --locked -p labello-server
+npm ci
+npm run check
+npm run lint
+npx playwright install chromium
+npm run test:unit
+npm run build
+npm run check:bundle
+npm run test:e2e
+npm run test:e2e:live
+```
+
+`npm ci` installs exactly the committed lockfile and fails when it is stale.
+`check` is strict TypeScript and Svelte checking, and `lint` is Prettier and
+ESLint. `test:unit` runs Vitest twice: node tests for the generated-operation
+adapter, fixture decoding and the work coordinator against the named MSW
+scenarios, and component tests in headless Chromium that assert roles, names,
+descriptions and keyboard behavior. `check:bundle` fails when the static build
+lacks its HTML entry or contains development scenario code. `test:e2e` drives
+the named scenarios on the Vite dev server. `test:e2e:live` builds the release
+bundle, serves it with `vite preview` on one origin with `/api` proxied, and runs
+the journeys against a disposable `labello-server` on a temporary datasets root
+with loopback development login. Set `LABELLO_SERVER_BIN` to test another
+server build and `LABELLO_E2E_KEEP_ROOT=1` to keep the temporary root and its
+server log for diagnosis. The Playwright browser download needs network access
+on the first run.
+
+Scenario names and their fixtures are listed in
+[`apps/labello-web/README.md`](../apps/labello-web/README.md). Visual changes
+still need the screenshots described in
+[visual evidence](#visual-evidence-in-pull-requests), and the full viewport,
+zoom and accessibility matrix applies once the design-system package lands.
 
 ### Domain, events, and schema
 
@@ -549,3 +595,7 @@ metadata to check all direct dependencies of `labello-server`, including renamed
 optional, development, and target-specific dependencies. Axum, Tower, tower-http
 and Hyper belong behind the API service entry point. The server configuration
 matrix starts that entry point on a loopback listener.
+
+The web client reads the declarations and `crates/labello-contract/fixtures`
+only through `apps/labello-web/src/lib/api/contract.ts`, so a contract change
+also selects the [web client](#web-client) profile.

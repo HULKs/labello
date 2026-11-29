@@ -16,9 +16,10 @@ Commands:
   ci <base>       Run the complete CI profile sequentially with cargo-nextest.
   ci <base> <stage>
                   Run one CI stage: audit, plan, format, clippy,
-                  workspace-tests, ui-tests, doctests, inspector, wasm, or browser.
+                  workspace-tests, ui-tests, doctests, inspector, wasm, browser,
+                  or web.
   baseline        Run the required non-browser repository baseline.
-  all             Run the baseline and the release browser build.
+  all             Run the baseline, the release browser build and the web client checks.
   docs            Run the documentation-only checks.
   audit           Audit workflow/docs synchronization and path classification.
   classify [base] Print the risk profiles selected for the changed paths.
@@ -83,7 +84,11 @@ profiles_for_path() {
         crates/labello-storage/*)
             printf '%s\n' storage
             ;;
-        crates/labello-contract/*|crates/labello-api/*|apps/labello-server/*|labello.server.example.toml)
+        crates/labello-contract/*)
+            # The web client consumes the generated declarations and recorded fixtures.
+            printf '%s\n' api web
+            ;;
+        crates/labello-api/*|apps/labello-server/*|labello.server.example.toml)
             printf '%s\n' api
             ;;
         crates/labello-client/*)
@@ -95,11 +100,14 @@ profiles_for_path() {
         apps/labello-wasm/*)
             printf '%s\n' browser
             ;;
+        apps/labello-web/*)
+            printf '%s\n' web
+            ;;
         apps/egui-mcp-inspector/*|opencode.json)
             printf '%s\n' ui
             ;;
         clippy.toml|Cargo.toml|Cargo.lock|rust-toolchain.toml|.gitignore|scripts/*|.github/workflows/*|deployment/*|tools/*)
-            printf '%s\n' infrastructure browser
+            printf '%s\n' infrastructure browser web
             ;;
         *)
             return 1
@@ -171,6 +179,9 @@ audit() {
     require_literal .github/workflows/ci.yml 'name: Testing'
     require_literal .github/workflows/ci.yml 'if: always()'
     require_literal .github/workflows/ci.yml 'require_result browser "$BROWSER_REQUIRED" "$BROWSER_RESULT"'
+    require_literal .github/workflows/ci.yml 'require_result web "$WEB_REQUIRED" "$WEB_RESULT"'
+    require_literal .github/workflows/ci.yml 'uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
+    require_literal .github/workflows/ci.yml 'node-version-file: apps/labello-web/.nvmrc'
     require_literal .github/workflows/ci.yml 'uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6'
     require_literal .github/workflows/ci.yml 'apps/egui-mcp-inspector -> target'
     require_literal .github/workflows/ci.yml 'cache-bin: false'
@@ -239,6 +250,23 @@ cargo nextest run --locked -p labello-ui --all-features
 cargo test --locked --workspace --all-features --doc
 EOF
 
+    local web_command
+    while IFS= read -r web_command; do
+        require_literal scripts/verify.sh "$web_command"
+        require_literal docs/verification.md "$web_command"
+    done <<'EOF'
+cargo build --locked -p labello-server
+npm ci
+npm run check
+npm run lint
+npx playwright install chromium
+npm run test:unit
+npm run build
+npm run check:bundle
+npm run test:e2e
+npm run test:e2e:live
+EOF
+
     local ci_stage
     while IFS= read -r ci_stage; do
         require_literal .github/workflows/ci.yml "./scripts/verify.sh ci \"\$CI_BASE_SHA\" $ci_stage"
@@ -253,6 +281,7 @@ doctests
 inspector
 wasm
 browser
+web
 EOF
 
     local tracked_path
@@ -347,6 +376,29 @@ browser_build() {
     )
 }
 
+web_checks() {
+    # The live journeys start the debug server binary built from this checkout.
+    run cargo build --locked -p labello-server
+    (
+        cd apps/labello-web
+        run npm ci
+        run npm run check
+        run npm run lint
+        run npx playwright install chromium
+        run npm run test:unit
+        run npm run build
+        run npm run check:bundle
+        run npm run test:e2e
+        run npm run test:e2e:live
+    )
+}
+
+# Documentation and the web client have their own complete profiles. Any
+# other path needs the Rust baseline.
+needs_baseline() {
+    grep -qvxE 'docs|web' <<<"$1"
+}
+
 changed() {
     local base="$1"
     local profiles
@@ -359,9 +411,16 @@ changed() {
         return
     fi
 
-    baseline
+    if needs_baseline "$profiles"; then
+        baseline
+    else
+        audit
+    fi
     if grep -qx browser <<<"$profiles"; then
         browser_build
+    fi
+    if grep -qx web <<<"$profiles"; then
+        web_checks
     fi
 
     printf '%s\n' 'Machine checks passed. Complete the profile-specific review and evidence in docs/verification.md.'
@@ -372,17 +431,22 @@ ci_plan() {
     local profiles
     local baseline_required=true
     local browser_required=false
+    local web_required=false
 
     profiles="$(classify_changes "$base")"
-    if [[ "$profiles" == docs ]]; then
+    if ! needs_baseline "$profiles"; then
         baseline_required=false
     fi
     if grep -qx browser <<<"$profiles"; then
         browser_required=true
     fi
+    if grep -qx web <<<"$profiles"; then
+        web_required=true
+    fi
 
     printf 'baseline=%s\n' "$baseline_required"
     printf 'browser=%s\n' "$browser_required"
+    printf 'web=%s\n' "$web_required"
 }
 
 ci_stage() {
@@ -421,6 +485,9 @@ ci_stage() {
         browser)
             browser_build
             ;;
+        web)
+            web_checks
+            ;;
         *)
             printf 'unsupported CI verification stage: %s\n' "$stage" >&2
             usage >&2
@@ -452,6 +519,7 @@ case "$command" in
     all)
         baseline
         browser_build
+        web_checks
         ;;
     docs)
         docs_checks

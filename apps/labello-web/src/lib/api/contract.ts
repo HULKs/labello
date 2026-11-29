@@ -1,0 +1,37 @@
+/**
+ * The single seam between the app and the Rust-generated HTTP contract.
+ *
+ * Every other module imports contract types from here. When the generated
+ * declarations or recorded fixtures move, only the paths below change.
+ */
+import type {
+	components,
+	operations,
+	paths
+} from '../../../../../crates/labello-contract/generated/api';
+import recordedBoxObjectJson from '../../../../../crates/labello-contract/fixtures/box-object-responses.json';
+
+export type LabelloPaths = paths;
+export type LabelloOperations = operations;
+type Schemas = components['schemas'];
+
+export type AcquireBoxObject = Schemas['AcquireBoxObject'];
+export type AcquireOutcome = Schemas['AcquireOutcome'];
+export type ClaimedOutcome = Extract<AcquireOutcome, { outcome: 'claimed' }>;
+export type ClaimBlockReason = Schemas['ClaimBlockReason'];
+export type BoxObjectItem = Schemas['BoxObjectItem'];
+export type ObjectSource = Schemas['ObjectSource'];
+export type WorkItemTarget = Schemas['WorkItemTarget'];
+export type ConfirmBoxObject = Schemas['ConfirmBoxObject'];
+export type ConfirmationReceipt = Schemas['ConfirmationReceipt'];
+export type ErrorCode = Schemas['ErrorCode'];
+export type ErrorEnvelope = Schemas['ErrorEnvelope'];
+export type AuthOptions = Schemas['AuthOptions'];
+export type BuildIdentity = Schemas['BuildIdentity'];
+
+/**
+ * Real server responses recorded by the `labello-api` box-object test. Values
+ * minted per run (assignment, revision, event and request IDs) are normalized
+ * there. Decode before use: JSON imports widen string literals.
+ */
+export const recordedBoxObjectResponses: unknown = recordedBoxObjectJson;

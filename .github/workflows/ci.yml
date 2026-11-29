@@ -22,6 +22,7 @@ jobs:
     outputs:
       baseline: ${{ steps.plan.outputs.baseline }}
       browser: ${{ steps.plan.outputs.browser }}
+      web: ${{ steps.plan.outputs.web }}
     steps:
       - name: Check out pull request
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -275,6 +276,34 @@ jobs:
       - name: Build browser release
         run: ./scripts/verify.sh ci "$CI_BASE_SHA" browser
 
+  web:
+    name: Web client
+    needs: plan
+    if: needs.plan.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out pull request
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: apps/labello-web/.nvmrc
+
+      - name: Install Rust
+        run: |
+          rustup show
+
+      - name: Restore Rust build cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: . -> target
+          cache-bin: false
+
+      - name: Verify web client
+        run: ./scripts/verify.sh ci "$CI_BASE_SHA" web
+
   testing:
     name: Testing
     needs:
@@ -287,6 +316,7 @@ jobs:
       - inspector
       - wasm
       - browser
+      - web
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -304,6 +334,8 @@ jobs:
           INSPECTOR_RESULT: ${{ needs.inspector.result }}
           WASM_RESULT: ${{ needs.wasm.result }}
           BROWSER_RESULT: ${{ needs.browser.result }}
+          WEB_REQUIRED: ${{ needs.plan.outputs.web }}
+          WEB_RESULT: ${{ needs.web.result }}
         run: |
           require_result() {
             local label="$1"
@@ -333,3 +365,4 @@ jobs:
           require_result inspector "$BASELINE_REQUIRED" "$INSPECTOR_RESULT"
           require_result wasm "$BASELINE_REQUIRED" "$WASM_RESULT"
           require_result browser "$BROWSER_REQUIRED" "$BROWSER_RESULT"
+          require_result web "$WEB_REQUIRED" "$WEB_RESULT"

@@ -1,0 +1,77 @@
+import { spawn } from 'node:child_process';
+import { existsSync, openSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { liveApiPort, liveWebPort } from './ports';
+
+const repositoryRoot = resolve(import.meta.dirname, '../../../..');
+
+/**
+ * Starts a labello-server on a fresh, disposable datasets root and returns
+ * the teardown. Build it first with `cargo build --locked -p labello-server`,
+ * or point LABELLO_SERVER_BIN at another build.
+ */
+export default async function startLabelloServer(): Promise<() => Promise<void>> {
+	const binary = resolve(
+		process.env.LABELLO_SERVER_BIN ?? join(repositoryRoot, 'target/debug/labello-server')
+	);
+	if (!existsSync(binary)) {
+		throw new Error(
+			`labello-server not found at ${binary}. Run \`cargo build --locked -p labello-server\` from the repository root or set LABELLO_SERVER_BIN.`
+		);
+	}
+	const root = await mkdtemp(join(tmpdir(), 'labello-web-e2e-'));
+	const config = join(root, 'labello.server.toml');
+	// Loopback-only development login on a throwaway root: no credentials involved.
+	await writeFile(
+		config,
+		[
+			`bind = "127.0.0.1:${liveApiPort}"`,
+			`datasetsRoot = ${JSON.stringify(join(root, 'datasets'))}`,
+			'bootstrapAdmins = ["admin"]',
+			`browserOrigins = ["http://127.0.0.1:${liveWebPort}"]`,
+			'sessionCookieSecure = false',
+			'',
+			'[developmentAuth]',
+			'localAdminLogin = true',
+			'',
+			'[previews]',
+			`cacheRoot = ${JSON.stringify(join(root, 'previews'))}`,
+			''
+		].join('\n')
+	);
+	const log = openSync(join(root, 'server.log'), 'a');
+	const server = spawn(binary, [], {
+		cwd: root,
+		env: { ...process.env, LABELLO_CONFIG: config, LABELLO_LOG_FORMAT: 'text' },
+		stdio: ['ignore', log, log]
+	});
+	let exited = false;
+	server.once('exit', () => (exited = true));
+
+	const health = `http://127.0.0.1:${liveApiPort}/health`;
+	const deadline = Date.now() + 60_000;
+	for (;;) {
+		if (exited) throw new Error(`labello-server exited during startup; see ${root}/server.log`);
+		try {
+			if ((await fetch(health)).ok) break;
+		} catch {
+			// Not listening yet.
+		}
+		if (Date.now() > deadline) {
+			server.kill();
+			throw new Error(`labello-server did not become healthy; see ${root}/server.log`);
+		}
+		await new Promise((done) => setTimeout(done, 200));
+	}
+
+	return async () => {
+		if (!exited) {
+			const stopped = new Promise((done) => server.once('exit', done));
+			server.kill('SIGTERM');
+			await stopped;
+		}
+		if (!process.env.LABELLO_E2E_KEEP_ROOT) await rm(root, { recursive: true, force: true });
+	};
+}
