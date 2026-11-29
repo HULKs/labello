@@ -147,6 +147,16 @@ fn legacy_baseline_needs_assignment_evidence_and_preserves_ambiguity() {
     assert!(PoseDraft::from_legacy(&task, &context, &geometry).is_none());
 }
 
+fn pose_opening() -> EventLogEntry {
+    serde_json::from_str(
+        include_str!("fixtures/pose-v4.jsonl")
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap()
+}
+
 #[test]
 fn final_version_needs_its_exact_pose_layout() {
     let layout = revision(&["left", "right"]);
@@ -157,6 +167,7 @@ fn final_version_needs_its_exact_pose_layout() {
             PoseSlot::Positioned(NormalizedPoint { x: 0.4, y: 0.8 }),
         ],
     };
+    let mut opening = pose_opening();
     let annotation = AnnotationVersion::native(
         "pose".into(),
         "pose".into(),
@@ -164,14 +175,14 @@ fn final_version_needs_its_exact_pose_layout() {
         AnnotationType::Skeleton,
         AnnotationGeometry::Skeleton(draft.geometry(&layout).unwrap()),
         "alice".into(),
-        now(),
+        opening.timestamp,
     );
     let mut event = EventLogEntry::new(
         2,
         "img_1".into(),
         "alice".into(),
         DatasetRole::Annotator,
-        now(),
+        opening.timestamp,
         EventPayload::AnnotationVersionCreated {
             annotation,
             previous_version: None,
@@ -180,13 +191,6 @@ fn final_version_needs_its_exact_pose_layout() {
     );
     event.schema_version = 4;
     let mut state = ImageState::new("img_1".into());
-    let mut opening: EventLogEntry = serde_json::from_str(
-        include_str!("fixtures/pose-v4.jsonl")
-            .lines()
-            .next()
-            .unwrap(),
-    )
-    .unwrap();
     opening.event_sequence = 1;
     opening.pose = Some(PoseFacts::Assignment {
         revision: layout.clone(),
@@ -218,6 +222,75 @@ fn final_version_needs_its_exact_pose_layout() {
         state.pose_history.unwrap().annotations[&AnnotationId::from("pose")][&1],
         layout
     );
+}
+
+#[test]
+fn replacement_lease_owns_pose_annotations_at_the_expiry_boundary() {
+    let mut opening = pose_opening();
+    opening.event_sequence = 1;
+    let old = revision(&["nose"]);
+    opening.pose = Some(PoseFacts::Assignment {
+        revision: old.clone(),
+    });
+    let mut state = ImageState::new(opening.image_id.clone());
+    state.apply_event(&opening).unwrap();
+
+    let EventPayload::Workflow { event } = &mut opening.payload else {
+        unreachable!()
+    };
+    let WorkflowEvent::AssignmentOpened { assignment, .. } = event.as_mut() else {
+        unreachable!()
+    };
+    let expiry = assignment.expires_at.unwrap();
+    assignment.assignment_id = "b".into();
+    assignment.created_at = expiry;
+    assignment.updated_at = expiry;
+    assignment.expires_at = Some(expiry + chrono::Duration::minutes(30));
+    let mut new = old.clone();
+    new.layout.keypoints[0].required = true;
+    opening.pose = Some(PoseFacts::Assignment {
+        revision: new.clone(),
+    });
+    opening.event_id = "replacement".into();
+    opening.event_sequence = 2;
+    opening.timestamp = expiry;
+    state.apply_event(&opening).unwrap();
+
+    let draft = PoseDraft {
+        pin: new.pin().unwrap(),
+        slots: vec![PoseSlot::Positioned(NormalizedPoint { x: 0.4, y: 0.8 })],
+    };
+    let annotation = AnnotationVersion::native(
+        "pose".into(),
+        "pose".into(),
+        "person".into(),
+        AnnotationType::Skeleton,
+        AnnotationGeometry::Skeleton(draft.geometry(&new).unwrap()),
+        "alice".into(),
+        expiry,
+    );
+    let mut event = EventLogEntry::new(
+        3,
+        opening.image_id,
+        "alice".into(),
+        DatasetRole::Annotator,
+        expiry,
+        EventPayload::AnnotationVersionCreated {
+            annotation,
+            previous_version: None,
+            reason: None,
+        },
+    );
+    event.schema_version = POSE_SCHEMA_VERSION;
+    for (assignment, revision, accepted) in
+        [("a", &old, false), ("b", &old, false), ("b", &new, true)]
+    {
+        event.pose = Some(PoseFacts::Annotations {
+            assignment_id: Some(assignment.into()),
+            revisions: BTreeMap::from([("pose".into(), revision.clone())]),
+        });
+        assert_eq!(state.apply_event(&event).is_ok(), accepted);
+    }
 }
 
 #[test]

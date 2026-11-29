@@ -61,6 +61,13 @@ pub struct Assignment {
     pub updated_at: Timestamp,
 }
 
+impl Assignment {
+    pub(crate) fn has_live_lease_at(&self, timestamp: Timestamp) -> bool {
+        self.status == AssignmentStatus::Active
+            && self.expires_at.is_some_and(|expires| timestamp < expires)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

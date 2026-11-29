@@ -296,9 +296,10 @@ rebuild. Other confirmation writers retain their existing event IDs.
 A v4 event can carry a top-level `pose` field. On a pose workflow assignment
 opening it captures the structural revision. On an annotation creation,
 correction or compact import it associates each pose annotation ID with its
-revision in that event. Authored versions and corrections identify the active
-authoring assignment and must use its revision. Imports omit the assignment. Replay keeps the association by annotation ID and
-version. Each final skeleton must have the pinned slot order and obey its
+revision in that event. Authored versions and corrections must cite an active authoring
+assignment whose lease expires after the event timestamp and use its pinned
+revision. Imports omit the assignment. Replay keeps the association by
+annotation ID and version. Each final skeleton must have the pinned slot order and obey its
 visibility and optionality rules.
 
 On `DraftSaved` or `EditsSaved`, the field holds one pinned draft per skeleton

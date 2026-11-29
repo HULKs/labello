@@ -227,10 +227,7 @@ impl ImageState {
             } => {
                 if assignment.image_id != self.image_id
                     || assignment.assigned_to != event.actor_user_id
-                    || assignment.status != AssignmentStatus::Active
-                    || assignment
-                        .expires_at
-                        .is_none_or(|expires| expires <= event.timestamp)
+                    || !assignment.has_live_lease_at(event.timestamp)
                     || self
                         .assignments
                         .iter()
@@ -294,10 +291,7 @@ impl ImageState {
                 }
                 if self.assignments.iter().any(|other| {
                     other.task_id == assignment.task_id
-                        && other.status == AssignmentStatus::Active
-                        && other
-                            .expires_at
-                            .is_some_and(|expiry| expiry > event.timestamp)
+                        && other.has_live_lease_at(event.timestamp)
                         && self
                             .workflow_assignments
                             .get(&other.assignment_id)
@@ -372,10 +366,7 @@ impl ImageState {
             .ok_or_else(|| invalid("item assignment context is missing"))?;
         if assignment.task_id != *task_id
             || assignment.assigned_to != event.actor_user_id
-            || assignment.status != AssignmentStatus::Active
-            || assignment
-                .expires_at
-                .is_none_or(|expires| expires <= event.timestamp)
+            || !assignment.has_live_lease_at(event.timestamp)
             || event.actor_role
                 != if assignment.kind == AssignmentKind::Annotation {
                     DatasetRole::Annotator

@@ -168,7 +168,7 @@ impl PoseHistory {
                 && assignment.assigned_to == event.actor_user_id
                 && assignment.assigned_to == annotation.author_user_id
                 && assignment.kind == kind
-                && assignment.status == AssignmentStatus::Active
+                && assignment.has_live_lease_at(event.timestamp)
         }) {
             return Err(invalid("invalid pose authoring assignment"));
         }
