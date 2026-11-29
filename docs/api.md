@@ -221,7 +221,12 @@ Configuration validation returns indexed form paths such as
 `#RRGGBB`. The optional `maxPendingOverviews` decimal string accepts 1
 through 100000 inclusive. For queue settings, an integer outside the field's
 range returns `outOfRange`, including negative and oversized integers.
-Non-integer inputs return `invalidValue` at the same field path.
+Numeric configuration range errors carry inclusive decimal-string `min` and
+`max` parameters at the indexed field path. This includes visibility and output
+thresholds (0 through 1), YOLO input size (32 through 1280), class count
+(1 through 1000), and model class indices (0 through class count minus one).
+An integer field requires an integer literal within its bounds. Non-numeric
+inputs return `invalidValue`.
 
 ### Creating a dataset from an existing schema
 

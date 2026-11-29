@@ -12,6 +12,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BoundingBoxVisibility {
+    #[schemars(range(min = 0, max = 1))]
     pub iou_threshold: f32,
 }
 

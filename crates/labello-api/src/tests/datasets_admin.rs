@@ -1048,7 +1048,16 @@ async fn configuration_field_errors_leave_members_and_config_untouched() {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(
             error["fieldErrors"][0],
-            json!({"path":key,"code":code,"params":{}})
+            json!({"path":key,"code":code,"params": if code == "outOfRange" {
+                let (min, max) = match key {
+                    "maxPendingOverviews" => ("1", "100000"),
+                    "historyDepth" => ("0", "100"),
+                    "preloadQueueSize" => ("1", "200"),
+                    "switchDwell" => ("1", "32"),
+                    _ => unreachable!(),
+                };
+                json!({"min":min,"max":max})
+            } else { json!({}) }})
         );
         let (_, saved) = import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
         assert_eq!(saved, original);
@@ -1066,7 +1075,7 @@ async fn configuration_field_errors_leave_members_and_config_untouched() {
     ).await.unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(response_json(response).await["fieldErrors"][0],
-        json!({"path":"preloadQueueSize","code":"outOfRange","params":{}}));
+        json!({"path":"preloadQueueSize","code":"outOfRange","params":{"min":"1","max":"200"}}));
 
     let mut form = original;
     for (preload, history, dwell, limit) in [(1, 0, 1, "1"), (200, 100, 32, "100000")] {

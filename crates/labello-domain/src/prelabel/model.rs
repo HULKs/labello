@@ -3,6 +3,7 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct YoloClassMapping {
+    #[schemars(range(min = 0, max = 999))]
     pub model_class_id: u32,
     pub class_id: ClassId,
 }

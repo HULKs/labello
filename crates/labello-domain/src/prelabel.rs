@@ -53,7 +53,9 @@ pub enum PrelabelExecution {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputProcessing {
+    #[schemars(range(min = 0, max = 1))]
     pub confidence_threshold: f32,
+    #[schemars(range(min = 0, max = 1))]
     pub suppress_overlaps_iou: Option<f32>,
 }
 
@@ -81,6 +83,7 @@ impl OutputProcessing {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct YoloModelSpec {
+    #[schemars(range(min = 32, max = 1280))]
     pub input_size: u32,
     /// Legacy positional mapping, retained when reading existing configurations.
     #[serde(default, with = "class_mapping", skip_serializing_if = "Vec::is_empty")]
@@ -89,6 +92,7 @@ pub struct YoloModelSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 1000))]
     pub class_count: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub class_mappings: Vec<YoloClassMapping>,

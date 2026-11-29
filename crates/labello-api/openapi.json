@@ -1182,7 +1182,9 @@
             "properties": {
               "iouThreshold": {
                 "type": "number",
-                "format": "float"
+                "format": "float",
+                "maximum": 1.0,
+                "minimum": 0.0
               }
             },
             "required": [
@@ -1348,14 +1350,18 @@
                   "properties": {
                     "confidenceThreshold": {
                       "type": "number",
-                      "format": "float"
+                      "format": "float",
+                      "maximum": 1.0,
+                      "minimum": 0.0
                     },
                     "suppressOverlapsIou": {
                       "type": [
                         "number",
                         "null"
                       ],
-                      "format": "float"
+                      "format": "float",
+                      "maximum": 1.0,
+                      "minimum": 0.0
                     }
                   },
                   "required": [
@@ -1375,7 +1381,8 @@
                         "null"
                       ],
                       "format": "uint32",
-                      "minimum": 0.0
+                      "maximum": 1000.0,
+                      "minimum": 1.0
                     },
                     "classIds": {
                       "description": "Legacy positional mapping, retained when reading existing configurations.",
@@ -1395,6 +1402,7 @@
                           "modelClassId": {
                             "type": "integer",
                             "format": "uint32",
+                            "maximum": 999.0,
                             "minimum": 0.0
                           }
                         },
@@ -1408,7 +1416,8 @@
                     "inputSize": {
                       "type": "integer",
                       "format": "uint32",
-                      "minimum": 0.0
+                      "maximum": 1280.0,
+                      "minimum": 32.0
                     },
                     "keypoints": {
                       "type": "array",
