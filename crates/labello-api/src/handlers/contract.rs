@@ -4,7 +4,6 @@ use axum::{
     body::Body,
     extract::{MatchedPath, NestedPath, Request},
     http::{Method, StatusCode, header},
-    middleware::Next,
     response::{IntoResponse, Response},
 };
 use labello_contract::{ErrorCode, ErrorEnvelope, FieldError};
@@ -136,7 +135,7 @@ pub(super) fn is_legacy(method: &str, path: &str) -> bool {
     LEGACY.contains(&(method, path))
 }
 
-fn template(request: &Request) -> Option<&str> {
+pub(super) fn template(request: &Request) -> Option<&str> {
     let path = request
         .extensions()
         .get::<MatchedPath>()
@@ -148,43 +147,39 @@ fn template(request: &Request) -> Option<&str> {
     path.and_then(|p| p.strip_prefix(prefix))
 }
 
-pub(super) fn is_registered(method: &str, request: &Request) -> bool {
-    static DOCUMENTED: LazyLock<std::collections::HashMap<String, HashSet<String>>> =
+pub(super) fn registered_methods(path: &str) -> Option<&'static HashSet<String>> {
+    static OPERATIONS: LazyLock<std::collections::HashMap<String, HashSet<String>>> =
         LazyLock::new(|| {
-            super::openapi_document()
-                .paths
-                .expect("documented routes")
-                .paths
-                .into_iter()
-                .map(|(path, item)| {
-                    let methods = item
-                        .as_item()
-                        .expect("inline route")
-                        .iter()
-                        .map(|(method, _)| method.to_ascii_uppercase())
-                        .collect();
-                    (path, methods)
-                })
-                .collect()
+            let mut methods_by_path: std::collections::HashMap<_, HashSet<_>> =
+                super::openapi_document()
+                    .paths
+                    .expect("documented routes")
+                    .paths
+                    .into_iter()
+                    .map(|(path, item)| {
+                        let methods = item
+                            .as_item()
+                            .expect("inline route")
+                            .iter()
+                            .map(|(method, _)| method.to_ascii_uppercase())
+                            .collect();
+                        (path, methods)
+                    })
+                    .collect();
+            for &(method, path) in LEGACY.iter() {
+                methods_by_path
+                    .entry(path.to_owned())
+                    .or_default()
+                    .insert(method.to_owned());
+            }
+            methods_by_path
         });
-    template(request).is_some_and(|path| {
-        is_legacy(method, path)
-            || DOCUMENTED
-                .get(path)
-                .is_some_and(|methods| methods.contains(method))
-    })
+    OPERATIONS.get(path)
 }
 
-pub(super) async fn render_error(request: Request, next: Next) -> Response {
-    let method = request.method().clone();
-    let legacy = template(&request).is_some_and(|path| is_legacy(method.as_str(), path));
-    let request_id = request.headers()["x-request-id"]
-        .to_str()
-        .unwrap()
-        .to_owned();
-    let mut response = next.run(request).await;
+pub(super) fn render_error(mut response: Response, method: Method, request_id: String) -> Response {
     let status = response.status();
-    if legacy || !(status.is_client_error() || status.is_server_error()) {
+    if !(status.is_client_error() || status.is_server_error()) {
         return response;
     }
     let code = response

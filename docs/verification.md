@@ -533,3 +533,19 @@ declarations. Both commands require Node and npm and use openapi-typescript
 7.10.1. The script installs the locked dependency tree with `npm ci` in the
 temporary directory. The workspace test stage checks both generated artifacts and compares
 the mounted methods and paths against OpenAPI and the legacy inventory.
+
+The registration boundary protects against accidental undocumented operations
+introduced by ordinary code outside `handlers::registration`. Changes to the
+owner itself require review. Its `production_service` composes the full HTTP
+service and its `serve` function attaches that service to the listener. After
+Axum matches a path, the outer guard checks the template and method before
+running any application middleware. It handles routing failures and registered
+CORS preflights directly. Rejections use the standard request ID, envelope, and
+redacted request log.
+
+The Clippy stage runs `python3 -B scripts/check-api-ownership.py`. It checks
+Rust sources for registration lint suppressions outside the owner and uses Cargo
+metadata to check all direct dependencies of `labello-server`, including renamed,
+optional, development, and target-specific dependencies. Axum, Tower, tower-http
+and Hyper belong behind the API service entry point. The server configuration
+matrix starts that entry point on a loopback listener.

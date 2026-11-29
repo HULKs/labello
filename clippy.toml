@@ -2,6 +2,7 @@
 disallowed-types = ["axum::routing::MethodRouter"]
 
 disallowed-methods = [
+    "axum::serve::serve",
     "axum::Router::new",
     "axum::Router::route",
     "axum::Router::route_service",

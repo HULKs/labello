@@ -106,7 +106,7 @@ async fn fixture() -> (
         splits: labello_domain::ExportSplit::all(),
         split_choices: BTreeMap::new(),
     };
-    let app = crate::router(state.clone());
+    let app = crate::production_service(state.clone());
     (root, state, app, headers, options)
 }
 
@@ -210,7 +210,7 @@ async fn download_after_lowering_archive_limit_reports_stored_artifact_failure()
     let service = ExportService::new(root.path(), limits).await.unwrap();
     let state = ApiState::new(root.path()).with_export_service(service);
     let admin = credentials(&state, "admin");
-    let app = crate::router(state);
+    let app = crate::production_service(state);
     let response = request(&app, "GET", &format!("{path}/download"), &admin, None).await;
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
     let request_id = response.headers()["x-request-id"]
@@ -405,7 +405,7 @@ async fn export_api_validation_is_bounded_and_failures_do_not_include_source_con
         StatusCode::NOT_FOUND
     );
     // Disabled service advertises unavailability through the same closed client DTO.
-    let disabled = crate::router(ApiState::new(state.datasets_root()));
+    let disabled = crate::production_service(ApiState::new(state.datasets_root()));
     let response = request(
         &disabled,
         "GET",

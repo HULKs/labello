@@ -275,6 +275,7 @@ format_check() {
 }
 
 clippy_check() {
+    run python3 -B scripts/check-api-ownership.py
     run cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
     run cargo clippy --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml --all-targets --all-features -- -D warnings
 }

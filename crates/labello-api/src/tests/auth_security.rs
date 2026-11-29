@@ -566,7 +566,6 @@ async fn oauth_flow_binds_state_to_browser_and_redirects_once_to_valid_return_ta
     }
 }
 
-#[expect(clippy::disallowed_methods, reason = "isolated test fixture router")]
 async fn oauth_flow_with_browser_cookie_paths(prefix: &str, secure: bool) {
     use reqwest::cookie::CookieStore;
 
@@ -583,18 +582,7 @@ async fn oauth_flow_with_browser_cookie_paths(prefix: &str, secure: bool) {
     let temp = tempfile::tempdir().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mock_address = listener.local_addr().unwrap();
-    let mock_github = axum::Router::new()
-        .route(
-            "/token",
-            axum::routing::post(|| async { axum::Json(json!({ "access_token": "github-token" })) }),
-        )
-        .route(
-            "/user",
-            axum::routing::get(|| async {
-                axum::Json(json!({ "id": 42, "login": "octocat", "name": "Octo Cat" }))
-            }),
-        );
-    tokio::spawn(async move { axum::serve(listener, mock_github).await.unwrap() });
+    tokio::spawn(crate::handlers::fixtures::serve_github(listener));
 
     let state = ApiState::new(temp.path())
         .with_browser_origins(vec!["https://app.example.com".to_string()])
@@ -624,7 +612,7 @@ async fn oauth_flow_with_browser_cookie_paths(prefix: &str, secure: bool) {
     let app = if prefix.is_empty() {
         router(state.clone())
     } else {
-        axum::Router::new().nest(prefix, router(state.clone()))
+        crate::handlers::fixtures::nested(prefix, router(state.clone()))
     };
     let return_to = "https://app.example.com/datasets/ds?tab=review";
     let login = app

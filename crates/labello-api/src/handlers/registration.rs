@@ -1,9 +1,12 @@
 //! The application route table. Runtime configuration supplies request middleware and body limits.
 #![allow(clippy::disallowed_methods)] // Sole production owner of Axum and aide registration.
 use super::*;
+use axum::{Router, extract::DefaultBodyLimit, http::Method};
+use tower_http::cors::CorsLayer;
+#[cfg(test)]
+pub(crate) mod fixtures;
 use axum::routing::{get, post, put};
-use tower::ServiceBuilder;
-use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
+use tracing::Instrument;
 
 fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
     use aide::axum::{ApiRouter, routing::get_with};
@@ -106,7 +109,7 @@ macro_rules! legacy_routes {
     }};
 }
 
-pub(super) fn mounted_routes(
+fn mounted_routes(
     policy: PolicyLayer,
     cors: Option<CorsLayer>,
     chunk_limit: DefaultBodyLimit,
@@ -187,30 +190,58 @@ pub(super) fn mounted_routes(
             DefaultBodyLimit::max(4096);
         "/datasets/{dataset_id}/prelabel-management" => get(prelabels::admin_state).post(prelabels::admin_command);
     };
-    documented_routes(&mut Default::default())
+    let router = documented_routes(&mut Default::default())
         .merge(legacy)
         .merge(imports_routes(chunk_limit))
         .merge(exports_routes())
         // Installing the method fallback after the route layer leaves CSRF on every
         // handler and keeps unsupported methods out of application middleware.
         .route_layer(policy)
-        .method_not_allowed_fallback(move |request| unsupported_method(cors.clone(), request))
+        .method_not_allowed_fallback(|| async { StatusCode::METHOD_NOT_ALLOWED })
         .fallback(|| async { StatusCode::NOT_FOUND })
-        .layer(DefaultBodyLimit::max(128 * 1024 * 1024))
-        .layer(
-            ServiceBuilder::new()
-                .layer(axum::middleware::from_fn(
-                    crate::logging::normalize_request_id,
-                ))
-                .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
-                .layer(axum::middleware::from_fn(crate::logging::observe_response))
-                .layer(PropagateRequestIdLayer::x_request_id())
-                .layer(axum::middleware::from_fn(contract::render_error)),
-        )
+        .layer(DefaultBodyLimit::max(128 * 1024 * 1024));
+    guard_operations(router, cors)
+}
+
+fn guard_operations<S: Clone + Send + Sync + 'static>(
+    router: Router<S>,
+    cors: Option<CorsLayer>,
+) -> Router<S> {
+    router.layer(axum::middleware::from_fn_with_state(cors, guard_request))
+}
+
+async fn guard_request(
+    State(cors): State<Option<CorsLayer>>,
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let id = crate::logging::normalize_request_id(&mut request);
+    let span = crate::logging::request_span(&request);
+    async move {
+        let started = std::time::Instant::now();
+        let method = request.method().clone();
+        let template = contract::template(&request);
+        let discovery = method == Method::GET && template == Some("/me");
+        let legacy = template.is_some_and(|path| contract::is_legacy(method.as_str(), path));
+        let mut response = match template.and_then(contract::registered_methods) {
+            Some(methods) if methods.contains(method.as_str()) => next.run(request).await,
+            Some(methods) => unsupported_method(cors, methods, request).await,
+            None => StatusCode::NOT_FOUND.into_response(),
+        };
+        if !legacy {
+            response = contract::render_error(response, method, id.to_str().unwrap().to_owned());
+        }
+        response.headers_mut().insert("x-request-id", id);
+        crate::logging::record_response(&response, started, discovery);
+        response
+    }
+    .instrument(span)
+    .await
 }
 
 async fn unsupported_method(
     cors: Option<CorsLayer>,
+    methods: &std::collections::HashSet<String>,
     request: axum::extract::Request,
 ) -> axum::response::Response {
     use tower::{Layer, ServiceExt};
@@ -220,7 +251,7 @@ async fn unsupported_method(
         .and_then(|value| value.to_str().ok());
     if request.method() == Method::OPTIONS
         && let Some(cors) = cors
-        && requested_method.is_some_and(|method| contract::is_registered(method, &request))
+        && requested_method.is_some_and(|method| methods.contains(method))
     {
         // CorsLayer supplies the preflight headers. Its inner service has no route handler.
         let fallback = tower::service_fn(|_| async {
@@ -272,4 +303,85 @@ fn exports_routes() -> Router<ApiState> {
         "/datasets/{dataset_id}/exports/{job_id}/cancel" => post(exports::cancel);
     }
     .layer(DefaultBodyLimit::max(1024 * 1024))
+}
+
+pub fn production_service(state: ApiState) -> Router {
+    let browser_origins = state.browser_origins().to_vec();
+    let cors = if browser_origins.is_empty() {
+        None
+    } else {
+        let origins = browser_origins
+            .iter()
+            .map(|origin| {
+                HeaderValue::from_str(origin)
+                    .expect("browser origins are validated when API state is configured")
+            })
+            .collect::<Vec<_>>();
+        Some(
+            CorsLayer::new()
+                .allow_credentials(true)
+                .allow_origin(origins)
+                .allow_methods([
+                    Method::GET,
+                    Method::HEAD,
+                    Method::POST,
+                    Method::PUT,
+                    Method::PATCH,
+                    Method::DELETE,
+                    Method::OPTIONS,
+                ])
+                .allow_headers([
+                    header::CONTENT_TYPE,
+                    header::IF_NONE_MATCH,
+                    header::HeaderName::from_static(crate::csrf::HEADER),
+                    header::HeaderName::from_static("idempotency-key"),
+                    header::HeaderName::from_static("upload-offset"),
+                    header::HeaderName::from_static("upload-length"),
+                    header::HeaderName::from_static("digest"),
+                ])
+                .expose_headers([
+                    header::HeaderName::from_static("x-image-width"),
+                    header::HeaderName::from_static("x-image-height"),
+                    header::HeaderName::from_static("x-original-width"),
+                    header::HeaderName::from_static("x-original-height"),
+                    header::HeaderName::from_static("x-preview-profile"),
+                    header::HeaderName::from_static("x-request-id"),
+                    header::ETAG,
+                ]),
+        )
+    };
+    let policy = tower::ServiceBuilder::new()
+        .option_layer(cors.clone())
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::csrf::enforce,
+        ));
+    let chunk_limit = state
+        .import_service()
+        .map(|service| service.capabilities().limits.upload_chunk_bytes)
+        .unwrap_or_else(|| labello_storage::ImportLimits::default().upload_chunk_bytes);
+    mounted_routes(
+        PolicyLayer::new(policy),
+        cors,
+        DefaultBodyLimit::max(chunk_limit),
+    )
+    .with_state(state)
+}
+
+type PolicyLayer = tower::util::BoxCloneSyncServiceLayer<
+    axum::routing::Route,
+    axum::extract::Request,
+    axum::response::Response,
+    std::convert::Infallible,
+>;
+
+/// Serve the registered application, including its routing fallbacks and request policy.
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    state: ApiState,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    axum::serve(listener, production_service(state))
+        .with_graceful_shutdown(shutdown)
+        .await
 }

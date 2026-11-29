@@ -75,7 +75,7 @@ async fn all_mounted_operations_have_a_contract_or_legacy_entry() {
             } else {
                 state
             };
-            assert_operation_coverage(labello_api::router(state)).await;
+            assert_operation_coverage(labello_api::production_service(state)).await;
         }
     }
 }
@@ -137,7 +137,7 @@ async fn assert_operation_coverage(app: axum::Router) {
 #[tokio::test]
 async fn public_wire_responses_match_contract() {
     let dir = tempfile::tempdir().unwrap();
-    let app = labello_api::router(labello_api::ApiState::new(dir.path()));
+    let app = labello_api::production_service(labello_api::ApiState::new(dir.path()));
     let spec: Value = serde_json::from_str(include_str!("../openapi.json")).unwrap();
     for (method, path, status, code, message, fields) in [
         (

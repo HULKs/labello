@@ -315,7 +315,7 @@ mod tests {
     }
 }
 
-fn multipart_error(error: axum::extract::multipart::MultipartError) -> ApiError {
+pub(super) fn multipart_error(error: axum::extract::multipart::MultipartError) -> ApiError {
     let limited = error.status() == axum::http::StatusCode::PAYLOAD_TOO_LARGE;
     let rejection = ApiError::BadRequest(error.to_string());
     if limited {
@@ -327,22 +327,11 @@ fn multipart_error(error: axum::extract::multipart::MultipartError) -> ApiError 
 
 #[cfg(test)]
 mod logging_tests {
-    use super::*;
-    use axum::{Router, extract::DefaultBodyLimit, routing::post};
     use tower::ServiceExt;
 
     #[tokio::test]
-    #[expect(clippy::disallowed_methods, reason = "isolated test fixture router")]
     async fn multipart_stream_limit_keeps_public_400_and_warn_diagnostic() {
-        async fn read(mut multipart: Multipart) -> ApiResult<()> {
-            while let Some(field) = multipart.next_field().await.map_err(multipart_error)? {
-                field.bytes().await.map_err(multipart_error)?;
-            }
-            Ok(())
-        }
-        let app = Router::new()
-            .route("/", post(read))
-            .layer(DefaultBodyLimit::max(16));
+        let app = crate::handlers::fixtures::multipart_app();
         let response = app.oneshot(axum::http::Request::builder().method("POST").uri("/")
             .header(axum::http::header::CONTENT_TYPE, "multipart/form-data; boundary=fixture")
             .body(axum::body::Body::from("--fixture\r\nContent-Disposition: form-data; name=\"files\"\r\n\r\nfixture\r\n--fixture--\r\n"))

@@ -172,7 +172,7 @@ readable without being treated as server execution.
 
 `labello-contract` owns wire DTOs for the bundled client. It depends on serde
 and schemars 0.9. The domain crate continues to own disk schemas with schemars
-0.8. The API's `handlers::documented_routes` mounts the same aide registrations
+0.8. The API's `handlers::registration::documented_routes` mounts the same aide registrations
 for production and for the [OpenAPI generator](../crates/labello-api/src/bin/generate-openapi.rs).
 Register each new operation with `api_route` in that function using aide's
 method routers. Register explicit HEAD when its behavior differs from GET.

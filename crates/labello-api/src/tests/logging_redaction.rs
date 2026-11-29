@@ -469,72 +469,8 @@ async fn storage_failure_diagnostics_never_format_error_details() {
 }
 
 #[tokio::test]
-#[expect(clippy::disallowed_methods, reason = "isolated test fixture router")]
 async fn diagnostic_overrides_preserve_public_responses_and_dependency_errors_are_redacted() {
-    use crate::error::ApiError;
-    use axum::{response::IntoResponse, routing::get};
-    let app = axum::Router::new()
-        .route(
-            "/legacy-quota",
-            get(|| async {
-                ApiError::ResourceLimit(Box::new(ApiError::Internal("private-sentinel".into())))
-            }),
-        )
-        .route(
-            "/quota",
-            get(|| async {
-                ApiError::ResourceLimit(Box::new(ApiError::Conflict("capacity unavailable".into())))
-            }),
-        )
-        .route(
-            "/owner",
-            get(|| async {
-                ApiError::HiddenDenial(Box::new(ApiError::NotFound("import job".into())))
-            }),
-        )
-        .route(
-            "/dependency",
-            get(|| async {
-                // URL-bearing builder errors exercise redaction without network access.
-                let error = reqwest::Client::new()
-                    .get("http://[private-sentinel")
-                    .build()
-                    .unwrap_err();
-                ApiError::Http(error)
-            }),
-        )
-        .route(
-            "/known-review-conflict",
-            get(|| async {
-                ApiError::Storage(labello_storage::StorageError::AssignmentConflict(
-                    "previous review submission changed".into(),
-                ))
-            }),
-        )
-        .route(
-            "/unknown-review-conflict",
-            get(|| async {
-                ApiError::Storage(labello_storage::StorageError::AssignmentConflict(
-                    "private-conflict-sentinel".into(),
-                ))
-            }),
-        )
-        .route(
-            "/unavailable",
-            get(|| async { StatusCode::SERVICE_UNAVAILABLE.into_response() }),
-        )
-        .route(
-            "/rate",
-            get(|| async { StatusCode::TOO_MANY_REQUESTS.into_response() }),
-        )
-        .layer(
-            tower::ServiceBuilder::new()
-                .layer(tower_http::request_id::SetRequestIdLayer::x_request_id(
-                    tower_http::request_id::MakeRequestUuid,
-                ))
-                .layer(axum::middleware::from_fn(crate::logging::observe_response))
-                .layer(tower_http::request_id::PropagateRequestIdLayer::x_request_id()),
-        );
+    let app = crate::handlers::fixtures::diagnostic_app();
     for (route, status, level, category, message) in [
         (
             "/legacy-quota",

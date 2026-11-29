@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 
 use axum::{
-    Json, Router,
+    Json,
     body::Body,
-    extract::{DefaultBodyLimit, Path, Query, State},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    extract::{Path, Query, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::IntoResponse,
 };
 use labello_client::{
@@ -16,7 +16,6 @@ use labello_domain::{
     Actor, DatasetId, DatasetMetadata, DatasetRole, DatasetRoleAssignment, ImageExplorerPage,
     PrelabelConfig, TaskDefinition, TaskStatus,
 };
-use tower_http::cors::CorsLayer;
 
 use crate::{
     ApiState,
@@ -39,77 +38,9 @@ mod presence;
 mod workflow;
 
 mod registration;
-pub use registration::openapi_document;
-
-pub fn router(state: ApiState) -> Router {
-    let browser_origins = state.browser_origins().to_vec();
-    let cors = if browser_origins.is_empty() {
-        None
-    } else {
-        let origins = browser_origins
-            .iter()
-            .map(|origin| {
-                HeaderValue::from_str(origin)
-                    .expect("browser origins are validated when API state is configured")
-            })
-            .collect::<Vec<_>>();
-        Some(
-            CorsLayer::new()
-                .allow_credentials(true)
-                .allow_origin(origins)
-                .allow_methods([
-                    Method::GET,
-                    Method::HEAD,
-                    Method::POST,
-                    Method::PUT,
-                    Method::PATCH,
-                    Method::DELETE,
-                    Method::OPTIONS,
-                ])
-                .allow_headers([
-                    header::CONTENT_TYPE,
-                    header::IF_NONE_MATCH,
-                    header::HeaderName::from_static(crate::csrf::HEADER),
-                    header::HeaderName::from_static("idempotency-key"),
-                    header::HeaderName::from_static("upload-offset"),
-                    header::HeaderName::from_static("upload-length"),
-                    header::HeaderName::from_static("digest"),
-                ])
-                .expose_headers([
-                    header::HeaderName::from_static("x-image-width"),
-                    header::HeaderName::from_static("x-image-height"),
-                    header::HeaderName::from_static("x-original-width"),
-                    header::HeaderName::from_static("x-original-height"),
-                    header::HeaderName::from_static("x-preview-profile"),
-                    header::HeaderName::from_static("x-request-id"),
-                    header::ETAG,
-                ]),
-        )
-    };
-    let policy = tower::ServiceBuilder::new()
-        .option_layer(cors.clone())
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            crate::csrf::enforce,
-        ));
-    let chunk_limit = state
-        .import_service()
-        .map(|service| service.capabilities().limits.upload_chunk_bytes)
-        .unwrap_or_else(|| labello_storage::ImportLimits::default().upload_chunk_bytes);
-    registration::mounted_routes(
-        PolicyLayer::new(policy),
-        cors,
-        DefaultBodyLimit::max(chunk_limit),
-    )
-    .with_state(state)
-}
-
-type PolicyLayer = tower::util::BoxCloneSyncServiceLayer<
-    axum::routing::Route,
-    axum::extract::Request,
-    axum::response::Response,
-    std::convert::Infallible,
->;
+#[cfg(test)]
+pub(crate) use registration::fixtures;
+pub use registration::{openapi_document, production_service, serve};
 
 async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "ok": true, "service": "labello" }))
