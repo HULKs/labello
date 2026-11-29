@@ -243,7 +243,7 @@ pub(super) struct CallCounts {
 }
 
 pub(super) struct SpyState {
-    pub(super) personal_activity: Option<serde_json::Value>,
+    pub(super) personal_activity: Option<labello_client::CurrentUserActivity>,
     pub(super) prelabel_available: bool,
     pub(super) review_submitters: Vec<labello_client::ReviewSubmitter>,
     pub(super) workflow_reasons: BTreeMap<ImageId, Vec<labello_client::WorkflowReasonEntry>>,
@@ -2259,7 +2259,7 @@ impl StatsApi for SpyApi {
     fn current_user_activity<'a>(&'a self, dataset_id: &'a DatasetId) -> ApiFuture<'a, labello_client::CurrentUserActivity> {
         self.state.borrow_mut().counts.current_user_activity += 1;
         if let Some(response) = self.state.borrow().personal_activity.as_ref() {
-            return ready(Ok(serde_json::from_value(response.clone()).unwrap()));
+            return ready(Ok(response.clone()));
         }
         let sampled_at = labello_domain::now();
         ready(Ok(labello_client::CurrentUserActivity {

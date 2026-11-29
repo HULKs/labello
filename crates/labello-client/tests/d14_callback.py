@@ -1,59 +1,38 @@
-"""Opt-in negative type check for the OAuth callback. Run from the repository root."""
-import json
+"""Opt-in OAuth navigation witness. Run from the repository root."""
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
 
 def main():
-    build = subprocess.run(
-        ["cargo", "check", "--locked", "-p", "labello-client", "--message-format=json"],
-        stdout=subprocess.PIPE, text=True, check=True,
-    )
-    externs = {}
-    for line in build.stdout.splitlines():
-        artifact = json.loads(line)
-        name = artifact.get("target", {}).get("name")
-        if artifact["reason"] == "compiler-artifact" and name in ("labello_client", "labello_domain"):
-            externs[name] = next(Path(p) for p in artifact["filenames"] if p.endswith(".rmeta"))
-
+    # Inspect compiled functions so trait method spelling and Rust type aliases
+    # do not determine which HTTP implementation the witness examines.
     with tempfile.TemporaryDirectory() as out:
-        def compile_call(expression):
-            source = f"""
-                use labello_client::{{AuthApi, HttpLabelloApi}};
-                fn fixture<T>() -> T {{ unimplemented!() }}
-                pub async fn probe(api: &HttpLabelloApi) -> Result<(), labello_client::ClientError> {{
-                    {expression}
-                    Ok(())
-                }}
-            """
-            args = ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
-                    "--error-format=json", "--out-dir", out, "-L",
-                    f"dependency={externs['labello_domain'].parent}"]
-            for name, path in externs.items():
-                args.extend(["--extern", f"{name}={path}"])
-            return subprocess.run([*args, "-"], input=source, capture_output=True, text=True)
+        mir = Path(out) / "client.mir"
+        subprocess.run(
+            ["cargo", "rustc", "--locked", "-p", "labello-client", "--lib",
+             "--", f"--emit=mir={mir}"],
+            check=True,
+        )
+        functions = re.findall(r"^fn .*?^}", mir.read_text(), re.MULTILINE | re.DOTALL)
 
-        control = compile_call("let _: String = api.github_login_url("
-                               "labello_client::OAuthLoginRequest { return_to: None }).await?;")
-        assert control.returncode == 0, control.stderr
-        print("GitHub login navigation control compiled", flush=True)
-        # Infer the argument so deleting the retired request DTO cannot mask the diagnostic.
-        callback = compile_call("let _account: labello_domain::UserAccount = "
-                                "api.github_callback(fixture()).await?;")
-        assert callback.returncode != 0, "D14: account-returning github_callback call compiled"
-        diagnostics = [json.loads(line) for line in callback.stderr.splitlines()]
-        errors = [d for d in diagnostics if d.get("code") and d["level"] == "error"]
-        assert len(errors) == 1, callback.stderr
-        error = errors[0]
-        code = error["code"]["code"]
-        if code == "E0599":
-            assert "no method named `github_callback`" in error["message"], callback.stderr
-        else:
-            assert code == "E0308" and any(
-                "expected `UserAccount`" in (span.get("label") or "")
-                for span in error["spans"]
-            ), callback.stderr
+    def route_functions(route):
+        return [body for body in functions if route in body]
+
+    # Fail closed if the compiler changes how it prints route literals or
+    # navigation calls. Login is the existing URL-only operation.
+    login = route_functions("/auth/github/login")
+    assert any("HttpLabelloApi::endpoint(" in body for body in login), "missing login URL control"
+    for body in route_functions("/auth/github/callback"):
+        # A URL builder is allowed. All transport operations on this redirect
+        # belong to browser navigation, including a JSON request for UserAccount.
+        assert ("HttpLabelloApi::endpoint(" in body
+                and "HttpLabelloApi::request(" not in body
+                and "::send(" not in body
+                and "::json" not in body), (
+            "D14: OAuth callback used outside navigation in " + body.splitlines()[0]
+        )
 
 
 if __name__ == "__main__":
