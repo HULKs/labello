@@ -2230,6 +2230,7 @@ async fn workspace_binding_recovery_requires_an_active_event_and_explicit_takeov
         &unpublished.assignment_id,
         &workspace,
         generation,
+        None,
     )
     .await
     .unwrap();
@@ -2359,6 +2360,12 @@ async fn workspace_takeover_replaces_an_unbound_legacy_lease_and_keeps_visit_his
         workspace: &workspace,
         generation: view.generation,
     };
+    // A crash after publishing the replacement binding leaves the original
+    // assignment as the only live event-backed writer.
+    repo.bind(&old.image_id, &"tab_orphan".into(), &workspace, 2, None)
+        .await
+        .unwrap();
+    let repo = DatasetRepository::new(repo.root());
     let (id, generation) = repo
         .change_workspace_lease(user, context(&old), &lease, true)
         .await

@@ -703,6 +703,15 @@ impl DatasetRepository {
                 .has_independent_workflow_review(&metadata, user)
                 .await?;
         let mut excluded = excluded.to_vec();
+        // Workspace, actor and selection are already bound by the lease. The
+        // set of acknowledged assignments distinguishes successive prefetches.
+        let prefetch_request = (prefetch && workspace.is_some()).then(|| {
+            let ids: std::collections::BTreeSet<_> = excluded_ids.iter().collect();
+            blake3::hash(&serde_json::to_vec(&ids).expect("serializable assignment IDs"))
+                .to_hex()
+                .to_string()
+        });
+        let mut retry = None;
         let mut unseen = 0;
         let fingerprint = labello_domain::workflow_task_fingerprint(task);
         let mut owned_images = std::collections::BTreeSet::new();
@@ -770,7 +779,21 @@ impl DatasetRepository {
                     continue;
                 }
                 owned_images.insert(image.clone());
-                unseen += usize::from(!state.workflow_seen.contains_key(&assignment.assignment_id));
+                let unacknowledged = !state.workflow_seen.contains_key(&assignment.assignment_id);
+                unseen += usize::from(unacknowledged);
+                if unacknowledged
+                    && let (Some(w), Some(request)) = (workspace, &prefetch_request)
+                    && let Some(binding) = self.binding(image, &assignment.assignment_id).await?
+                    && binding.owner == w.0
+                    && binding.prefetch_request.as_ref() == Some(request)
+                {
+                    retry = Some((
+                        image.clone(),
+                        state.workflow_assignments[&assignment.assignment_id]
+                            .item
+                            .clone(),
+                    ));
+                }
             }
         }
         let progress = self.assignment_progress(&selection.kind).await?;
@@ -798,7 +821,13 @@ impl DatasetRepository {
             if allow_excluded && prefetch {
                 break;
             }
-            for image_id in metadata.images.keys() {
+            let retry_image = retry.as_ref().map(|(image, _)| image);
+            for image_id in retry_image.into_iter().chain(
+                metadata
+                    .images
+                    .keys()
+                    .filter(|image| Some(*image) != retry_image),
+            ) {
                 // At capacity only existing leases can be returned. Avoid preparing
                 // or reloading unrelated images while holding dataset admission.
                 if !reservation_available && !owned_images.contains(image_id) {
@@ -928,7 +957,13 @@ impl DatasetRepository {
                     continue;
                 }
                 let now = labello_domain::now();
-                for mut context in candidates(&state, task, selection)? {
+                let mut available = candidates(&state, task, selection)?;
+                if let Some((image, item)) = &retry
+                    && image == image_id
+                {
+                    available.sort_by_key(|context| &context.item != item);
+                }
+                for mut context in available {
                     if excluded.contains(&WorkflowItemRef {
                         image_id: image_id.clone(),
                         item: context.item.clone(),
@@ -1039,8 +1074,14 @@ impl DatasetRepository {
                         .await?;
                     let mut item = claimed_item(&state, assignment);
                     if let Some(workspace) = workspace {
-                        self.bind(image_id, &item.assignment.assignment_id, workspace, 1)
-                            .await?;
+                        self.bind(
+                            image_id,
+                            &item.assignment.assignment_id,
+                            workspace,
+                            1,
+                            prefetch_request,
+                        )
+                        .await?;
                         item.writable = true;
                         item.generation = 1;
                     }
@@ -1364,12 +1405,19 @@ impl DatasetRepository {
             return Ok(state);
         }
         self.prepare_review_history().await?;
-        let keep = self
+        let mut keep = self
             .review_history_cache
             .workflow_history(user, &selection, metadata.workflow_queue.history_depth)?
             .into_iter()
             .map(|entry| entry.assignment_id)
             .collect::<Vec<_>>();
+        keep.push(
+            state.workflow_assignments[context.assignment_id]
+                .source_assignment_id
+                .as_ref()
+                .unwrap_or(context.assignment_id)
+                .clone(),
+        );
         self.release_workflow_reservations(
             &metadata,
             user,

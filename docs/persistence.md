@@ -587,7 +587,9 @@ exclude these server-private controls.
 
 A tab-scoped assignment has a `tab_` ID and an ordinary v3 assignment event.
 Under the image lock the server stores a session-bound workspace verifier and
-generation in `.labello/workspaces/<image-id>/<assignment-id>`. Include this
+generation in `.labello/workspaces/<image-id>/<assignment-id>`. A prefetch binding
+also records a digest of the sorted, distinct assignment exclusions so a retry can
+recover the same unseen reservation after restart. Include this
 directory with the dataset and private auth state in a stopped-server backup.
 Snapshots omit it. Event replay supplies ownership, expiry, completion and visit
 history. A binding alone grants no access. If only the opening event committed,

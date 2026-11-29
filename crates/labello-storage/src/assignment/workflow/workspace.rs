@@ -16,6 +16,8 @@ pub struct WorkspaceLease<'a> {
 pub(super) struct Binding {
     pub(super) owner: String,
     pub(super) generation: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) prefetch_request: Option<String>,
 }
 
 pub(in crate::assignment) fn scoped(id: &AssignmentId) -> bool {
@@ -96,12 +98,14 @@ impl DatasetRepository {
         id: &AssignmentId,
         w: &Workspace,
         generation: u64,
+        prefetch_request: Option<String>,
     ) -> StorageResult<()> {
         write_private(
             &self.binding_path(image, id),
             &Binding {
                 owner: w.0.clone(),
                 generation,
+                prefetch_request,
             },
         )
         .await
@@ -134,8 +138,12 @@ impl DatasetRepository {
         let assignment = state
             .assignments
             .iter()
-            .find(|a| a.assignment_id == id)
-            .expect("displayed assignment");
+            .find(|a| {
+                a.assignment_id == id
+                    && a.status == AssignmentStatus::Active
+                    && !assignment_is_expired(a, labello_domain::now())
+            })
+            .ok_or_else(conflict)?;
         let mut item = claimed_item(&state, assignment.clone());
         item.writable = true;
         item.generation = lease.generation;
@@ -161,6 +169,9 @@ impl DatasetRepository {
             role.clone(),
         )?;
         ensure_assignment_target_exists(&metadata, target.image_id, target.task_id)?;
+        if takeover && !scoped(target.assignment_id) {
+            self.prepare_review_history().await?;
+        }
         let lock = self.image_lock(target.image_id);
         let _image = lock.lock().await;
         let state = self.load_image_state(target.image_id).await?;
@@ -215,6 +226,7 @@ impl DatasetRepository {
                 &replacement.assignment_id,
                 lease.workspace,
                 generation,
+                None,
             )
             .await?;
             let replacement_id = replacement.assignment_id.clone();
@@ -249,8 +261,14 @@ impl DatasetRepository {
             } else {
                 current.checked_add(1).ok_or_else(conflict)?
             };
-            self.bind(target.image_id, target.assignment_id, lease.workspace, next)
-                .await?;
+            self.bind(
+                target.image_id,
+                target.assignment_id,
+                lease.workspace,
+                next,
+                None,
+            )
+            .await?;
             Ok((target.assignment_id.clone(), next))
         } else {
             self.verify_binding(&target, lease).await?;

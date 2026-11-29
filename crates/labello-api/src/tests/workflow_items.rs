@@ -411,3 +411,180 @@ async fn workspace_confirmation_survives_restart_and_fences_a_connected_tab() {
         .unwrap()
     );
 }
+
+async fn prefetch_overview_in_new_tab(
+    app: &axum::Router,
+    session: &crate::session::SessionTokens,
+) -> (Value, Value) {
+    let (status, tab) = workspace_post(app, session, "/workspaces", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let selection = json!({
+        "datasetId": "ds",
+        "taskId": "bounding_box:pixel",
+        "kind": "annotation",
+        "variant": "overview",
+        "workspaceToken": tab["workspaceToken"]
+    });
+    let (status, response) = workspace_post(
+        app,
+        session,
+        "/work/acquire",
+        json!({"selection": selection, "prefetch": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(response["item"]["writable"], true);
+    (selection, response["item"].clone())
+}
+
+#[tokio::test]
+async fn workspace_lost_prefetch_same_request_after_sibling_leave() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    configure_pixel_task(&app).await;
+    upload_test_image(&app, "one.png", &png_bytes(2, 2)).await;
+    upload_test_image(&app, "two.png", &png_bytes(3, 2)).await;
+    let app = production_router(state.clone());
+    let session = state.create_session("admin".into()).unwrap();
+    let (first_tab, first) = prefetch_overview_in_new_tab(&app, &session).await;
+    let (second_tab, second) = prefetch_overview_in_new_tab(&app, &session).await;
+    assert_ne!(first["imageId"], second["imageId"]);
+    assert_eq!(
+        workspace_post(&app, &session, "/work/leave", first_tab)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (s, retry) = workspace_post(
+        &app,
+        &session,
+        "/work/acquire",
+        json!({"selection": second_tab, "prefetch": true}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        retry["item"]["assignmentId"], second["assignmentId"],
+        "lost claim retry took the newly free earlier image"
+    );
+    let next_request = json!({
+        "selection": second_tab,
+        "prefetch": true,
+        "excludedAssignmentIds": [second["assignmentId"]]
+    });
+    let (status, next) = workspace_post(&app, &session, "/work/acquire", next_request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(next["item"]["imageId"], first["imageId"]);
+    assert_eq!(next["item"]["writable"], true);
+
+    // Both leases now belong to this tab. An empty exclusion set still
+    // identifies the original prefetch, even when the server starts cold.
+    drop(app);
+    let app = production_router(ApiState::new(temp.path()));
+    let (status, original) = workspace_post(
+        &app, &session, "/work/acquire", json!({"selection": second_tab, "prefetch": true}),
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(original["item"]["assignmentId"], second["assignmentId"]);
+}
+
+#[tokio::test]
+async fn workspace_redisplay_keeps_own_current_lease() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    configure_pixel_task(&app).await;
+    upload_test_image(&app, "one.png", &png_bytes(2, 2)).await;
+    upload_test_image(&app, "two.png", &png_bytes(3, 2)).await;
+    let repo = state.repo(&"ds".into()).unwrap();
+    let mut metadata = repo.load_dataset().await.unwrap();
+    metadata.workflow_queue.history_depth = 0;
+    repo.save_dataset(&metadata).await.unwrap();
+    let app = production_router(state.clone());
+    let session = state.create_session("admin".into()).unwrap();
+    let (first_tab, first) = prefetch_overview_in_new_tab(&app, &session).await;
+    let (second_tab, second) = prefetch_overview_in_new_tab(&app, &session).await;
+    assert_ne!(first["imageId"], second["imageId"]);
+
+    let target = |tab: &Value, item: &Value| {
+        json!({
+            "workspaceToken": tab["workspaceToken"], "generation": item["generation"], "kind": "annotation",
+            "item": {"datasetId":"ds", "imageId":item["imageId"], "taskId":item["taskId"], "assignmentId":item["assignmentId"]}
+        })
+    };
+    let aa = target(&first_tab, &first);
+    let bb = target(&second_tab, &second);
+    for t in [&aa, &bb, &aa] {
+        let (s, v) = workspace_post(&app, &session, "/work/display", t.clone()).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["writable"], true);
+    }
+    assert_eq!(
+        workspace_post(&app, &session, "/work/skip", aa).await.0,
+        StatusCode::OK,
+        "redisplay returned writable but cancelled the current lease"
+    );
+}
+
+#[tokio::test]
+async fn workspace_cold_takeover_of_displayed_legacy_item() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let setup = router(state.clone());
+    create_dataset(&setup).await;
+    configure_pixel_task(&setup).await;
+    upload_test_image(&setup, "one.png", &png_bytes(2, 2)).await;
+    let session = state.create_session("admin".into()).unwrap();
+    let app = production_router(state);
+    let mut selection =
+        json!({"taskId":"bounding_box:pixel","kind":"annotation","variant":"overview"});
+    let (s, old) = workspace_post(
+        &app,
+        &session,
+        "/datasets/ds/work-items/claim",
+        json!({"selection":selection}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let action = json!({"assignmentId":old["assignmentId"],"imageId":old["imageId"],"taskId":old["taskId"],"kind":"annotation"});
+    assert_eq!(
+        workspace_post(
+            &app,
+            &session,
+            "/datasets/ds/work-items/display",
+            action.clone()
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    drop(app);
+    let app = production_router(ApiState::new(temp.path()));
+    let (s, t) = workspace_post(&app, &session, "/workspaces", Value::Null).await;
+    assert_eq!(s, StatusCode::OK);
+    selection["workspaceToken"] = t["workspaceToken"].clone();
+    selection["datasetId"] = json!("ds");
+    let (s, view) = workspace_post(
+        &app,
+        &session,
+        "/work/acquire",
+        json!({"selection":selection}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(view["item"]["assignmentId"], old["assignmentId"]);
+    let mut item = action;
+    item["datasetId"] = json!("ds");
+    item.as_object_mut().unwrap().remove("kind");
+    let takeover = json!({
+        "workspaceToken": t["workspaceToken"],
+        "kind": "annotation",
+        "generation": view["item"]["generation"],
+        "item": item
+    });
+    let (s, _) = workspace_post(&app, &session, "/work/takeover", takeover).await;
+    assert_eq!(s, StatusCode::OK);
+}
