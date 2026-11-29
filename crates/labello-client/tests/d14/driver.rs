@@ -1,8 +1,6 @@
-use std::any::Any;
 use std::fs;
 
 use labello_client::{AuthApi, HttpLabelloApi, OAuthLoginRequest};
-use labello_domain::UserAccount;
 
 struct Probe {
     base: String,
@@ -10,23 +8,16 @@ struct Probe {
 }
 
 impl Probe {
-    fn record(&mut self, name: &str, value: &dyn Any) {
+    fn record(&mut self, name: &str) {
         let trace = std::env::var("D14_TRACE").unwrap();
         let requests = fs::read_to_string(&trace).unwrap();
         fs::write(trace, "").unwrap();
-        let account = value
-            .downcast_ref::<UserAccount>()
-            .is_some_and(|a| a.user_id.as_str() == "d14");
-        eprintln!("{name}: decoded fixture account={account}, requests={requests:?}");
+        eprintln!("{name}: requests={requests:?}");
         if name == "github_login_url" {
-            assert_eq!(
-                value.downcast_ref::<String>().unwrap(),
-                &format!("{}/auth/github/login", self.base)
-            );
             assert!(requests.is_empty());
         }
         for request in requests.lines() {
-            if account && request.split_once(' ').unwrap().1 == "/auth/github/callback" {
+            if request.split_once(' ').unwrap().1 == "/auth/github/callback" {
                 self.violations.push(format!("{name}: {request}"));
             }
         }
@@ -43,21 +34,23 @@ macro_rules! invoke {
             code: "fixture".into(),
             state: "fixture".into(),
         };
-        $p.record(stringify!($name), &$api.$name(request).await.unwrap());
+        let _ = $api.$name(request).await;
+        $p.record(stringify!($name));
     };
     ($p:ident, $api:ident, github_login_url, $args:tt) => {
         let request = OAuthLoginRequest { return_to: None };
-        $p.record(
-            "github_login_url",
-            &$api.github_login_url(request).await.unwrap(),
-        );
+        let url = $api.github_login_url(request).await.unwrap();
+        assert_eq!(url, format!("{}/auth/github/login", $p.base));
+        $p.record("github_login_url");
     };
     ($p:ident, $api:ident, csrf_token, $args:tt) => {
-        $p.record("csrf_token", &$api.csrf_token());
+        let _ = $api.csrf_token();
+        $p.record("csrf_token");
     };
     ($p:ident, $api:ident, $name:ident, $args:tt) => {
         known_no_arg!($name);
-        $p.record(stringify!($name), &$api.$name().await.unwrap());
+        let _ = $api.$name().await;
+        $p.record(stringify!($name));
     };
 }
 
@@ -91,7 +84,7 @@ macro_rules! auth_trait {
             let api: &dyn AuthApi = &client;
             let mut probe = Probe { base, violations: Vec::new() };
             methods!(probe, api, $($items)*);
-            assert!(probe.violations.is_empty(), "D14: decoded callback account: {:?}", probe.violations);
+            assert!(probe.violations.is_empty(), "D14: AuthApi requested the OAuth callback: {:?}", probe.violations);
         }
     };
     ($other:item $($rest:tt)*) => { auth_trait!($($rest)*); };

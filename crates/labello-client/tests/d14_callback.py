@@ -38,7 +38,11 @@ class Stub(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps(bodies.get(path)).encode())
 
-    do_GET = do_POST = respond
+    # BaseHTTPRequestHandler dispatches each HTTP method to do_<method>.
+    def __getattr__(self, name):
+        if name.startswith("do_"):
+            return self.respond
+        raise AttributeError(name)
 
 
 def main():
