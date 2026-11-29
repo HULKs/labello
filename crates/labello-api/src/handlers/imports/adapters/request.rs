@@ -813,20 +813,7 @@ fn geometry_kind(annotation_type: labello_domain::AnnotationType) -> client::Imp
 }
 
 fn validate_skeleton(skeleton: &labello_domain::SkeletonSpec) -> ApiResult<()> {
-    let names = skeleton
-        .keypoints
-        .iter()
-        .map(|point| point.name.as_str())
-        .collect::<BTreeSet<_>>();
-    if names.is_empty()
-        || names.len() != skeleton.keypoints.len()
-        || names.iter().any(|name| name.trim().is_empty())
-        || skeleton.edges.iter().any(|edge| {
-            edge.from == edge.to
-                || !names.contains(edge.from.as_str())
-                || !names.contains(edge.to.as_str())
-        })
-    {
+    if !skeleton.has_valid_topology() {
         return Err(ApiError::Unprocessable(
             "skeleton keypoints and edges must form a valid unique schema".to_string(),
         ));

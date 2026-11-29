@@ -62,13 +62,15 @@ pub fn displayed_score(hundredths: i64) -> i64 {
     (hundredths.unsigned_abs() as f64).sqrt().floor() as i64 * hundredths.signum()
 }
 
-fn base_value(geometry: &AnnotationGeometry) -> i64 {
-    match geometry {
-        AnnotationGeometry::BoundingBox(_) => 2_000,
-        AnnotationGeometry::Skeleton(skeleton) => {
-            1_000 + 500 * skeleton.keypoints.len().saturating_sub(1) as i64
-        }
-    }
+fn base_value(geometry: &AnnotationGeometry) -> Option<i64> {
+    let landmarks = match geometry {
+        AnnotationGeometry::BoundingBox(_) => 0,
+        AnnotationGeometry::Skeleton(skeleton) => skeleton.keypoints.len(),
+    };
+    geometry
+        .kind()
+        .score_weight
+        .map(|weight| weight.hundredths(landmarks))
 }
 
 #[derive(Clone, Debug)]
@@ -301,9 +303,9 @@ impl ScoringProjection {
                                 ),
                             );
                             if !credited.contains_key(&annotation.annotation_id)
+                                && let Some(base) = base_value(&annotation.geometry)
                                 && logical_labels.insert(logical)
                             {
-                                let base = base_value(&annotation.geometry);
                                 credited.insert(
                                     annotation.annotation_id.clone(),
                                     (event.actor_user_id.clone(), base),
@@ -351,7 +353,9 @@ impl ScoringProjection {
                         {
                             continue;
                         }
-                        let base = base_value(&annotation.geometry);
+                        let Some(base) = base_value(&annotation.geometry) else {
+                            continue;
+                        };
                         credited.insert(
                             annotation.annotation_id.clone(),
                             (annotation.author_user_id.clone(), base),
@@ -407,10 +411,12 @@ impl ScoringProjection {
             let Some(annotation) = annotation_at(annotation_id, *version) else {
                 continue;
             };
+            let Some(weight) = base_value(&annotation.geometry) else {
+                continue;
+            };
             // Decision revisions still represent one piece of review work per person/object.
             if reviewed.insert((review.reviewer_user_id.clone(), annotation_id.clone())) {
-                self.day(&review.reviewer_user_id, *timestamp).reviewing +=
-                    base_value(&annotation.geometry) * 30 / 100;
+                self.day(&review.reviewer_user_id, *timestamp).reviewing += weight * 30 / 100;
             }
             if review.decision == ReviewDecision::Rejected
                 && !state.superseded_review_ids.contains(&review.review_id)
@@ -421,7 +427,7 @@ impl ScoringProjection {
                 }
                 let base = credited
                     .get(annotation_id)
-                    .map_or_else(|| base_value(&annotation.geometry), |(_, base)| *base);
+                    .map_or(weight, |(_, base)| *base);
                 if let Some((author, _)) = credited.get(annotation_id) {
                     self.day(author, *timestamp).deductions += base * 50 / 100;
                 }

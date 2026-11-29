@@ -253,3 +253,26 @@ async fn public_wire_responses_match_contract() {
         assert!(body.get(name).is_some_and(|v| v.is_string() || v.is_null()));
     }
 }
+
+#[tokio::test]
+async fn capability_manifest_matches_bundled_client_fixture() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = labello_api::production_service(labello_api::ApiState::new(dir.path()));
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/capabilities")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let value: Value = serde_json::from_slice(&body).unwrap();
+    let expected: Value = serde_json::from_str(include_str!(
+        "../../labello-contract/tests/fixtures/capabilities.json"
+    ))
+    .unwrap();
+    assert_eq!(value, expected);
+}

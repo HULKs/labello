@@ -2,8 +2,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ClassId, DomainError, DomainResult, ManualBoxGuideMigration, MigrationCardinality,
-    MigrationSequence, PrelabelConfigId, TaskId, Timestamp, UserId,
+    ClassId, DomainError, DomainResult, ManualBoxGuideMigration, PrelabelConfigId, TaskId,
+    Timestamp, UserId,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -15,10 +15,7 @@ pub enum AnnotationType {
 
 impl std::fmt::Display for AnnotationType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::BoundingBox => "bounding_box",
-            Self::Skeleton => "skeleton",
-        })
+        f.write_str(self.kind().id)
     }
 }
 
@@ -203,14 +200,14 @@ impl TaskDefinition {
         let Some(config) = &self.manual_box_guide_migration else {
             return Ok(());
         };
-        let valid = self.annotation_type == AnnotationType::Skeleton
-            && guide.annotation_type == AnnotationType::BoundingBox
+        let valid = crate::kinds::conversion(&guide.annotation_type, &self.annotation_type)
+            .is_some_and(|entry| {
+                config.cardinality == entry.cardinality && config.sequence == entry.sequence
+            })
             && config.guide_task_id == guide.task_id
             && self.task_id != guide.task_id
             && self.class_ids.len() == 1
             && self.class_ids == guide.class_ids
-            && config.cardinality == MigrationCardinality::ExactlyOne
-            && config.sequence == MigrationSequence::ImportedSpatialOrderV1
             && config.allow_exclusion
             && matches!(
                 self.review.workflow,

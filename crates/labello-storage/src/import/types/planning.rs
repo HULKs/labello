@@ -112,6 +112,14 @@ pub struct OutputPolicy {
 }
 
 impl OutputPolicy {
+    /// Native outputs of the source reader, before any optional conversion.
+    pub fn supports_kind(&self, kind: &labello_domain::AnnotationType) -> bool {
+        match kind {
+            labello_domain::AnnotationType::BoundingBox => self.bounding_boxes,
+            labello_domain::AnnotationType::Skeleton => self.skeletons,
+        }
+    }
+
     pub fn defaults_for(profile: ImportProfile) -> Self {
         let pose = matches!(
             profile,

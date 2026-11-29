@@ -16,6 +16,10 @@ fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
     });
     ApiRouter::new()
         .api_route(
+            "/capabilities",
+            get_with(capabilities::manifest, |op| op.id("kindCapabilities")),
+        )
+        .api_route(
             "/build-information",
             get_with(deployment::build_information, |op| {
                 op.id("buildInformation")

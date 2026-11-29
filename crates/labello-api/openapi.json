@@ -5,6 +5,62 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/capabilities": {
+      "get": {
+        "operationId": "kindCapabilities",
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityManifest"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "kindCapabilitiesHead",
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/build-information": {
       "get": {
         "operationId": "buildInformation",
@@ -693,6 +749,45 @@
       }
     },
     "schemas": {
+      "AdapterSlot": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "adapters": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "status": {
+                "type": "string",
+                "const": "available"
+              }
+            },
+            "required": [
+              "status",
+              "adapters"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "$ref": "#/components/schemas/UnsupportedReason"
+              },
+              "status": {
+                "type": "string",
+                "const": "unsupported"
+              }
+            },
+            "required": [
+              "status",
+              "reason"
+            ]
+          }
+        ]
+      },
       "AuthOptions": {
         "type": "object",
         "properties": {
@@ -728,6 +823,72 @@
         "required": [
           "releaseTag",
           "sourceCommit"
+        ]
+      },
+      "CapabilityManifest": {
+        "type": "object",
+        "properties": {
+          "conversions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversionCapability"
+            }
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindCapability"
+            }
+          }
+        },
+        "required": [
+          "kinds",
+          "conversions"
+        ]
+      },
+      "ConversionCapability": {
+        "type": "object",
+        "properties": {
+          "cardinality": {
+            "type": "string"
+          },
+          "companion": {
+            "type": "string"
+          },
+          "completion": {
+            "type": "string"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/KindKey"
+          },
+          "dispositions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "frozenSelection": {
+            "type": "string"
+          },
+          "policyRevision": {
+            "type": "integer",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0
+          },
+          "source": {
+            "$ref": "#/components/schemas/KindKey"
+          }
+        },
+        "required": [
+          "source",
+          "destination",
+          "policyRevision",
+          "cardinality",
+          "frozenSelection",
+          "dispositions",
+          "completion",
+          "companion"
         ]
       },
       "ErrorCode": {
@@ -811,6 +972,98 @@
           "params"
         ]
       },
+      "KindAdapters": {
+        "type": "object",
+        "properties": {
+          "batchInference": {
+            "$ref": "#/components/schemas/AdapterSlot"
+          },
+          "export": {
+            "$ref": "#/components/schemas/AdapterSlot"
+          },
+          "import": {
+            "$ref": "#/components/schemas/AdapterSlot"
+          },
+          "inference": {
+            "$ref": "#/components/schemas/AdapterSlot"
+          },
+          "statistics": {
+            "$ref": "#/components/schemas/AdapterSlot"
+          }
+        },
+        "required": [
+          "import",
+          "export",
+          "inference",
+          "batchInference",
+          "statistics"
+        ]
+      },
+      "KindCapability": {
+        "type": "object",
+        "properties": {
+          "adapters": {
+            "$ref": "#/components/schemas/KindAdapters"
+          },
+          "completionUnit": {
+            "type": "string"
+          },
+          "configSchema": true,
+          "displayName": {
+            "type": "string"
+          },
+          "draftSchema": true,
+          "finalSchema": true,
+          "key": {
+            "$ref": "#/components/schemas/KindKey"
+          },
+          "reviewTarget": {
+            "type": "string"
+          },
+          "scoreWeight": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workflowVariants": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "displayName",
+          "configSchema",
+          "draftSchema",
+          "finalSchema",
+          "workflowVariants",
+          "completionUnit",
+          "reviewTarget",
+          "adapters"
+        ]
+      },
+      "KindKey": {
+        "description": "Preserve unfamiliar identifiers and revisions for read-only client listings.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "revision"
+        ]
+      },
       "OAuthCallback": {
         "type": "object",
         "properties": {
@@ -824,6 +1077,14 @@
         "required": [
           "code",
           "state"
+        ]
+      },
+      "UnsupportedReason": {
+        "type": "string",
+        "enum": [
+          "adapterUnavailable",
+          "unknownKind",
+          "unsupportedRevision"
         ]
       }
     }

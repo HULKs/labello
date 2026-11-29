@@ -9,6 +9,4 @@ repository.workspace = true
 [dependencies]
 schemars = "0.9"
 serde.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true

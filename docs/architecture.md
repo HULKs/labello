@@ -185,3 +185,21 @@ Only the legacy pairs retain legacy error bodies. The workspace tests probe the
 production router's allowed methods for every mounted path template.
 Use decimal strings for full-width integer counters. JSON integers must have
 a known safe width or explicit bounds within the JavaScript safe integer range.
+
+## Annotation kind registry
+
+The domain registry identifies an editor payload by kind ID and revision.
+Box and skeleton share object receipts, Overview confirmation and terminal
+evidence. Preparation uses a small footprint for a single positioned landmark.
+Export and migration use their own bounds policies because they have different
+requirements at image edges. Conversion descriptors identify the frozen guide
+order and companion policy. The manifest lists compiled operations before
+dataset configuration and authorization checks.
+
+Two design probes illustrate what another entry would need. An open polyline
+would allow a partial one-vertex draft, require at least two vertices for a
+final object and use its vertex envelope for focus. Its format adapters and
+scoring rule would need explicit registration. An image classification answer
+would use Overview alone, have no spatial bounds and need an explicit terminal
+answer or verified empty evidence. Unknown IDs and payload revisions resolve
+to typed unsupported reasons. Both probes stay outside the compiled registry.
