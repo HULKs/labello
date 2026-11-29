@@ -297,14 +297,7 @@ impl DatasetRepository {
                 .assignments
                 .iter()
                 .filter(|assignment| releasable(&state, assignment))
-                .map(|assignment| {
-                    let mut released = assignment.clone();
-                    released.status = AssignmentStatus::Cancelled;
-                    released.updated_at = now;
-                    EventPayload::AssignmentUpdated {
-                        assignment: released,
-                    }
-                })
+                .map(|assignment| release_item_payload(assignment, now))
                 .collect::<Vec<_>>();
             if !payloads.is_empty() {
                 self.append_payloads_unlocked(

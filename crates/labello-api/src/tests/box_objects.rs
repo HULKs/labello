@@ -1,3 +1,114 @@
+async fn seed_box_object(
+    app: &axum::Router,
+    repo: &labello_storage::DatasetRepository,
+    width: u32,
+) {
+    upload_test_image(app, &format!("box-{width}.png"), &png_bytes(width, 2)).await;
+    let index = repo.load_images_index().await.unwrap();
+    let image = index
+        .images_by_hash
+        .values()
+        .find(|image| image.file_name == format!("box-{width}.png"))
+        .unwrap();
+    let actor = Actor {
+        user_id: "admin".into(),
+        role: DatasetRole::Annotator,
+    };
+    let annotation = AnnotationVersion::native(
+        "box".into(),
+        "bounding_box:pixel".into(),
+        "pixel".into(),
+        AnnotationType::BoundingBox,
+        AnnotationGeometry::BoundingBox(BoundingBox {
+            x: 0.1,
+            y: 0.1,
+            width: 0.5,
+            height: 0.5,
+        }),
+        actor.user_id.clone(),
+        now(),
+    );
+    repo.append_payload(
+        &image.image_id,
+        &actor,
+        EventPayload::AnnotationVersionCreated {
+            annotation,
+            previous_version: None,
+            reason: None,
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn box_object_reacquisition_after_config_change() {
+    for (rename, prefetch) in [(true, false), (true, true), (false, true)] {
+        let temp = tempfile::tempdir().unwrap();
+        let state = ApiState::new(temp.path());
+        let app = router(state.clone());
+        create_dataset(&app).await;
+        configure_pixel_task(&app).await;
+        let repo = state.repo(&"ds".into()).unwrap();
+        seed_box_object(&app, &repo, 2).await;
+        let mut config = repo.load_dataset_config().await.unwrap();
+        config.preload_queue_size = 1;
+        repo.save_dataset(&config).await.unwrap();
+        let acquire = "/work/box-objects/acquire";
+        let mut request = json!({"datasetId":"ds", "taskId":"bounding_box:pixel", "prefetch":true});
+        let (status, first) =
+            import_json_request(&app, "POST", acquire, "admin", None, request.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(first["outcome"], "claimed");
+
+        let target = |claim: &Value| {
+            json!({
+                "datasetId": "ds",
+                "taskId": claim["taskId"],
+                "imageId": claim["imageId"],
+                "assignmentId": claim["assignmentId"],
+            })
+        };
+        let display = "/work/box-objects/display";
+        if rename {
+            let mut task = serde_json::to_value(&config.tasks[0]).unwrap();
+            task["name"] = json!("Renamed pixel task");
+            let (status, _) =
+                import_json_request(&app, "POST", "/datasets/ds/tasks", "admin", None, task).await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, _) =
+                import_json_request(&app, "POST", display, "admin", None, target(&first)).await;
+            assert_eq!(status, StatusCode::CONFLICT);
+        } else {
+            config.preload_queue_size = 2;
+            repo.save_dataset(&config).await.unwrap();
+        }
+        request["prefetch"] = json!(prefetch);
+        let (status, next) =
+            import_json_request(&app, "POST", acquire, "admin", None, request).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(next["outcome"], "claimed");
+        if rename {
+            assert_ne!(next["assignmentId"], first["assignmentId"]);
+            let state = repo
+                .load_image_state(&ImageId::from(first["imageId"].as_str().unwrap()))
+                .await
+                .unwrap();
+            let old = state
+                .assignments
+                .iter()
+                .find(|a| a.assignment_id.as_str() == first["assignmentId"].as_str().unwrap())
+                .unwrap();
+            assert_eq!(old.status, labello_domain::AssignmentStatus::Cancelled);
+        } else {
+            assert_eq!(next["assignmentId"], first["assignmentId"]);
+        }
+        let (status, _) =
+            import_json_request(&app, "POST", display, "admin", None, target(&next)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+}
+
 #[tokio::test]
 async fn d05_item_prefetch_distinguishes_balance_denial_from_empty() {
     let temp = tempfile::tempdir().unwrap();
@@ -43,42 +154,7 @@ async fn d05_item_prefetch_distinguishes_balance_denial_from_empty() {
         empty
     );
     for width in [2, 3] {
-        upload_test_image(&app, &format!("box-{width}.png"), &png_bytes(width, 2)).await;
-        let index = repo.load_images_index().await.unwrap();
-        let image = index
-            .images_by_hash
-            .values()
-            .find(|image| image.file_name == format!("box-{width}.png"))
-            .unwrap();
-        let actor = Actor {
-            user_id: "admin".into(),
-            role: DatasetRole::Annotator,
-        };
-        let annotation = AnnotationVersion::native(
-            "box".into(),
-            "bounding_box:pixel".into(),
-            "pixel".into(),
-            AnnotationType::BoundingBox,
-            AnnotationGeometry::BoundingBox(BoundingBox {
-                x: 0.1,
-                y: 0.1,
-                width: 0.5,
-                height: 0.5,
-            }),
-            actor.user_id.clone(),
-            now(),
-        );
-        repo.append_payload(
-            &image.image_id,
-            &actor,
-            EventPayload::AnnotationVersionCreated {
-                annotation,
-                previous_version: None,
-                reason: None,
-            },
-        )
-        .await
-        .unwrap();
+        seed_box_object(&app, &repo, width).await;
     }
     let (status, first) =
         import_json_request(&app, "POST", path, "admin", None, claim.clone()).await;
