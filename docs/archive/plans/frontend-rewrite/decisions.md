@@ -363,6 +363,15 @@ Adopted from [backend-architecture.md](backend-architecture.md).
 | D17 `allowReviewerCorrections` (amends area 02) | Witness PR #242 showed the flag changes whether historically corrected work is exportable. **Keep its persisted meaning for export and replay compatibility.** Remove it only from the editable admin UI and new writes, never from readers. Export eligibility for history recorded under the flag must not change. |
 | Flaky test | An existing concurrent-approval test failed once during WP02 and passed on rerun. Track it in package 41 as a determinism item; do not paper over it. |
 
+### Amendment A6: backwards compatibility
+
+| Topic | Decision |
+|---|---|
+| Scope | **Feature backwards compatibility is not required.** This covers API and client compatibility: no shims for egui or legacy routes, and legacy endpoints and DTOs may be deleted freely before cutover. It also covers legacy workflow kinds: there is no UI or resume support for legacy whole-image review passes, legacy migration navigation, retired missing-object evidence, historical browser-prelabel trust fields, or the `allowReviewerCorrections` semantics. |
+| Data retention (unchanged and mandatory) | **Production datasets must stay loadable and must be migrated without losing any labeling progress.** That means every annotation, review outcome, exclusion, provenance record, score and export eligibility. The persisted readers, including the v2 reader and the v2 to v3 upgrade, stay until a one-way cutover migration has converted every production dataset and verified it by replay. |
+| Legacy kinds at cutover | Instead of resuming legacy passes in the new UI, the cutover migration converts outstanding legacy passes and revisions into current work items. It folds legacy semantics into the migrated records so that effective outcomes and export eligibility are identical before and after. One example is the historical `allowReviewerCorrections` effect on export eligibility (D17). After the migration, code for those legacy kinds and flags can be deleted. This supersedes the resume-only rows in area 06 (REV-20/24) and area 08 ("Legacy passes"), and the A5 D17 row, all of which become migrate-then-delete. |
+| Review threshold | Defect witnesses and tests that exist only to pin egui or legacy-client behavior that cutover deletes are bounded. One targeted fix round, then any remaining weaknesses become non-blocking notes. Under this rule, PR #242's D14 witness was accepted after six rounds. |
+
 ### Work routing
 
 Frontend design and Svelte UI work is done by Opus 5.5 at high effort using
