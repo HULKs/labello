@@ -190,8 +190,8 @@ There is no partial merge into an existing dataset.
 
 ## Schema compatibility
 
-The current persisted schema is version 3; version 2 is the supported legacy
-schema. Current artifacts must carry `schemaVersion`. Unknown older or newer
+New datasets use version 3. Version 2 enters the existing v3 migration. An
+operator can then upgrade an individual dataset to version 4. Current artifacts must carry `schemaVersion`. Unknown older or newer
 versions are rejected rather than guessed.
 
 Version 2 event entries are decoded through explicit wire types and upcast for
@@ -228,6 +228,27 @@ The repository validates an existing migration journal, verifies staged-file
 hashes, resumes the next incomplete publication phase, rebuilds state caches,
 and records completion. A completed journal is retained as evidence. Unknown
 files must not be substituted into its generation.
+
+### Operator-controlled v4 upgrade
+
+Run `labello-upgrade` against one stopped dataset at a time. The journal at
+`.labello/migrations/schema-v3-to-v4/journal.json` binds the dataset ID,
+staged-file hashes, source hashes and replay report. Publication starts with
+the config so a v3 reader rejects the root. After a crash, `upgrade` checks
+each file against its staged or original hash before continuing. Replaying
+the same generation rebuilds caches without appending historical events.
+Normal repository access requires the journal's active phase.
+
+The read-only `report` command hashes each raw event log and every successive
+replayed state in image ID order. It includes index entries in
+`detachedByHash` and histories under `annotations/` outside the index.
+The private journal lists ambiguous skeleton tasks for operator mapping.
+Historical geometry remains available. A task needs a revision before it can
+open new pinned pose work. Legacy partial inputs cannot express an explicit
+absent slot. V4 producers can encode the distinction in the pinned draft.
+
+See the [maintenance procedure](deployment.md#rehearse-and-admit-a-v4-dataset)
+for the copy comparison, writer admission and rollback.
 
 ### Import
 
@@ -581,15 +602,15 @@ publish a reusable result for an obsolete generation. Results remain advisory
 samples. Claims and mutations
 retain admission serialization and reload the selected image exactly.
 
-## Staged pose template format
+## Pose template format
 
-Fresh datasets and snapshots retain the v3 schema bundle. Fixture histories
-exercise the staged v4 reader during migration rehearsal. Creating a v4 dataset, upgrading a root and
-publishing its first v4 event require the cutover migration. Rebuilding a mixed
-log returns its v4 state in memory and leaves the event bytes and cache on disk
-untouched.
+New datasets use the v3 bundle. An upgraded dataset uses the v4 bundle for
+configuration, index and new events. Legacy event entries retain their original
+bytes and versions. Replay uses the historical schema until the first v4 event
+on an image. Snapshots include the configuration, template histories,
+schema bundle, active and detached image histories and their replayed states.
 
-In the staged config, `poseTemplates` keys each template history by task ID.
+In the v4 config, `poseTemplates` keys each template history by task ID.
 Its ordered `revisions` contain a template ID and a skeleton layout. Within
 that layout each keypoint's `name` is its stable slot ID. The revision digest
 is BLAKE3 over the compact Serde JSON encoding of the layout. It covers

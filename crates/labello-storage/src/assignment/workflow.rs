@@ -499,7 +499,7 @@ impl DatasetRepository {
                     "mutation belongs to another queue item".into(),
                 ));
             }
-            next.apply_event(&EventLogEntry::new(
+            next.preview_command_payload(&EventLogEntry::new(
                 next.current_sequence + 1,
                 state.image_id.clone(),
                 actor.user_id.clone(),

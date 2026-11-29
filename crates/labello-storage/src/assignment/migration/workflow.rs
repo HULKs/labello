@@ -277,7 +277,7 @@ impl DatasetRepository {
         payloads.retain(|p| !matches!(p, EventPayload::AssignmentUpdated { assignment } if assignment.assignment_id == *assignment_id && assignment.status == AssignmentStatus::Completed));
         let mut next = state.clone();
         for payload in &payloads {
-            next.apply_event(&EventLogEntry::new(
+            next.preview_command_payload(&EventLogEntry::new(
                 next.current_sequence + 1,
                 image.clone(),
                 user.clone(),

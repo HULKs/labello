@@ -295,7 +295,7 @@ renewal, migration full-image confirmation, or item confirmation. See [annotatio
 drafts](persistence.md#annotation-command-receipts-and-pose-drafts) for retry
 and recovery behavior.
 
-## Staged v4 pose events
+## V4 pose events
 
 A v4 event can carry a top-level `pose` field. On a pose workflow assignment
 opening it captures the structural revision. On an annotation creation,
@@ -316,7 +316,7 @@ and draft sequence resolve the latest edits after release and reacquisition.
 Replay rejects a claim with a missing or mismatched pin when that claim would
 resume a pinned draft.
 
-V2 and v3 retain their historical encodings and digest inputs. The staged
+V2 and v3 retain their historical encodings and digest inputs. The
 reader rejects v4 pose metadata on those versions. An omitted legacy draft slot
 or a legacy partial slot marked absent yields unanswered when projected onto a
 proven baseline. The original event bytes retain the evidence. This rule

@@ -76,7 +76,7 @@ async fn mixed_pose_log_rebuilds_on_restart_without_publishing_v4_bytes() {
 }
 
 #[test]
-fn toml_template_history_preserves_explicit_drops_with_writer_off() {
+fn toml_template_history_preserves_explicit_drops() {
     use labello_domain::{
         KeypointSpec, SkeletonSpec, SlotDestination, SlotMapping, TemplateHistory, TemplateRevision,
     };
@@ -120,10 +120,8 @@ fn toml_template_history_preserves_explicit_drops_with_writer_off() {
         toml::from_str(include_str!("fixtures/dataset-v3.toml")).unwrap();
     config.pose_templates.insert("pose".into(), history);
     assert!(config.validate_pose_templates().is_err());
-    assert!(toml::to_string(&config).is_err());
     config.schema_version = 4;
     assert!(config.validate_pose_templates().is_err()); // no corresponding task
-    assert!(toml::to_string(&config).is_err());
 }
 
 #[test]
@@ -134,5 +132,8 @@ fn staged_config_fixture_keeps_slot_identity_separate_from_its_label() {
     let history = &config.pose_templates[&labello_domain::TaskId::from("pose")];
     assert_eq!(history.revisions[0].layout.keypoints[0].name, "slot-1");
     assert_eq!(history.presentation["slot-1"].label, "Nose");
-    assert!(toml::to_string(&config).is_err());
+    assert_eq!(
+        toml::from_str::<DatasetConfig>(&toml::to_string(&config).unwrap()).unwrap(),
+        config
+    );
 }

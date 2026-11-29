@@ -95,7 +95,10 @@ fn mixed_log_reclaims_four_state_overview_on_a_clean_worker() {
         state.apply_event(e).unwrap();
         assert_eq!(state, rebuild_state("img_1".into(), &events[..=i]).unwrap());
         if e.schema_version == 4 {
-            assert!(serde_json::to_vec(e).is_err());
+            assert_eq!(
+                &serde_json::from_slice::<EventLogEntry>(&serde_json::to_vec(e).unwrap()).unwrap(),
+                e
+            );
         }
     }
     let (reclaim, prefix) = events.split_last().unwrap();
@@ -116,7 +119,10 @@ fn mixed_log_reclaims_four_state_overview_on_a_clean_worker() {
         Some(std::slice::from_ref(&draft))
     );
     assert_eq!(history.drafts[&pending.sequence], [draft]);
-    assert!(serde_json::to_vec(&state).is_err());
+    assert_eq!(
+        serde_json::from_slice::<ImageState>(&serde_json::to_vec(&state).unwrap()).unwrap(),
+        state
+    );
 }
 
 #[test]

@@ -46,6 +46,8 @@ mod locks;
 mod ordered;
 mod snapshots;
 mod timeline;
+mod v4;
+pub use v4::ReplayReport;
 
 use cache::AssignmentAvailabilityCache;
 #[cfg(test)]
@@ -65,6 +67,7 @@ pub struct DatasetRepository {
     migration_lock: Arc<AsyncMutex<()>>,
     pub(crate) review_config_lock: Arc<AsyncRwLock<()>>,
     migration_complete: Arc<AtomicBool>,
+    v4_active: Arc<AtomicBool>,
     current_schema_published: Arc<AtomicBool>,
     pub(crate) images_index_cache: Arc<AsyncRwLock<Option<Arc<ImagesIndex>>>>,
     pub(crate) polling_images:
@@ -160,6 +163,7 @@ impl DatasetRepository {
             migration_lock: Arc::new(AsyncMutex::new(())),
             review_config_lock: Arc::new(AsyncRwLock::new(())),
             migration_complete: Arc::new(AtomicBool::new(false)),
+            v4_active: Arc::default(),
             current_schema_published: Arc::new(AtomicBool::new(false)),
             images_index_cache: Arc::new(AsyncRwLock::new(None)),
             presence_cache: Arc::default(),

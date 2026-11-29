@@ -862,3 +862,24 @@ async fn reordered_template_reports_the_incompatible_export_row() {
         ExportFailure::Policy(ExportPolicyError::IncompatiblePoseRow { row: 1 })
     )));
 }
+
+#[tokio::test]
+async fn v4_rehearsal_preserves_detection_and_pose_payloads() {
+    let root = tempfile::tempdir().unwrap();
+    let (before, _) = source(root.path()).await;
+    let copy = root.path().join("upgraded");
+    for entry in walkdir::WalkDir::new(before.root()) {
+        let entry = entry.unwrap();
+        let destination = copy.join(entry.path().strip_prefix(before.root()).unwrap());
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(destination).unwrap();
+        } else {
+            std::fs::copy(entry.path(), destination).unwrap();
+        }
+    }
+    let after = DatasetRepository::new(copy);
+    let report = after.upgrade_v4().await.unwrap();
+    assert_eq!(report.ambiguous_tasks.len(), 2);
+    before.verify_v4_copy(&after, &[]).await.unwrap();
+    assert!(after.load_dataset().await.is_err());
+}

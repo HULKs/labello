@@ -106,6 +106,42 @@ fn remove_meta_schema(schema: &mut Value) {
     }
 }
 
+/// Formats written after the operator admits v4. The v3 bundle stays stable.
+pub fn v4_schema_bundle() -> Value {
+    let mut bundle = labello_schema_bundle();
+    bundle["schemaVersion"] = 4.into();
+    fn property(parent: &mut Value, name: &str, mut schema: Value) {
+        merge_definitions(
+            parent["definitions"]
+                .as_object_mut()
+                .expect("schema definitions"),
+            &mut schema,
+        );
+        remove_meta_schema(&mut schema);
+        parent["properties"][name] = schema;
+    }
+    property(
+        &mut bundle["dataset"],
+        "poseTemplates",
+        serde_json::json!(schema_for!(std::collections::BTreeMap<String,crate::TemplateHistory>)),
+    );
+    property(
+        &mut bundle["imageState"],
+        "poseHistory",
+        serde_json::json!(schema_for!(crate::PoseHistory)),
+    );
+    let events = &mut bundle["eventLogEntry"];
+    let mut v4 = events["oneOf"][1].clone();
+    let mut pose = serde_json::json!(schema_for!(crate::PoseFacts));
+    merge_definitions(events["definitions"].as_object_mut().unwrap(), &mut pose);
+    remove_meta_schema(&mut pose);
+    v4["properties"]["pose"] = pose;
+    constrain_schema_version(&mut v4, 4);
+    events["oneOf"].as_array_mut().unwrap().push(v4);
+    events["discriminator"]["mapping"]["4"] = "#/oneOf/2".into();
+    bundle
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

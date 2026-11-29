@@ -1867,11 +1867,7 @@ impl DatasetRepository {
                     | EventPayload::ReviewCorrectionSubmitted { .. }
             )
         }) {
-            crate::fsjson::write_json_atomic(
-                &self.schema_path(),
-                &labello_domain::labello_schema_bundle(),
-            )
-            .await?;
+            crate::fsjson::write_json_atomic(&self.schema_path(), &self.schema_bundle()).await?;
         }
         let mut state = self.load_image_state(image_id).await?;
         let events = payloads
@@ -2571,7 +2567,7 @@ fn push_simulated(
     {
         event.event_id = exclusion.event_id.clone();
     }
-    state.apply_event(&event)?;
+    state.preview_command_payload(&event)?;
     payloads.push(payload);
     Ok(())
 }
@@ -2592,7 +2588,7 @@ fn simulate_payloads(
             now,
             payload.clone(),
         );
-        state.apply_event(&event)?;
+        state.preview_command_payload(&event)?;
     }
     Ok(())
 }

@@ -123,8 +123,7 @@ Labello is under active development. These boundaries matter when choosing it:
 - Import creates new datasets and accepts only the documented ground-truth
   profiles. It does not merge datasets, import segmentation or predictions, or
   fetch archives or remote sources.
-- Dataset configuration and keybindings use TOML. Schema version 3 is current;
-  version 2 is the only supported legacy version.
+- Dataset configuration and keybindings use TOML. New datasets use schema v3. An operator can upgrade v2 through v3 and explicitly activate v4 during maintenance.
 - Snapshots omit images, authentication, keybindings, and private job state.
   They have no native restore operation. Back up the complete data root.
 - One server process must own each data root. Assignment balance compares

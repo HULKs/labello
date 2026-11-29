@@ -8,22 +8,10 @@ use crate::*;
 
 pub const POSE_SCHEMA_VERSION: u32 = 4;
 
-/// Package 17 owns activation after successful dataset upgrade. No production
-/// caller can enable v4 serialization in this release.
-pub fn pose_writes_enabled(version: u32) -> bool {
-    #[cfg(test)]
-    if FIXTURE_WRITER.get() {
-        return version == POSE_SCHEMA_VERSION;
-    }
-    let _ = version;
-    false
-}
-
-#[cfg(test)]
-thread_local! { static FIXTURE_WRITER:std::cell::Cell<bool>=const {std::cell::Cell::new(false)}; }
-
+pub fn pose_writes_enabled(version: u32) -> bool { version == POSE_SCHEMA_VERSION }
+/// The repository admits these wire values only on activated datasets.
 pub(crate) fn validate_pose_write(version: u32) -> DomainResult<()> {
-    if pose_writes_enabled(version) {
+    if version == POSE_SCHEMA_VERSION {
         Ok(())
     } else {
         Err(invalid("pose writes require the v4 dataset upgrade"))
@@ -206,6 +194,7 @@ impl PoseDraft {
 }
 
 mod replay;
+mod writer;
 pub use replay::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -284,14 +273,6 @@ impl SlotDestination {
     }
 }
 
-pub(crate) fn serialize_staged<S: serde::Serializer, T: Serialize>(
-    value: &T,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    validate_pose_write(POSE_SCHEMA_VERSION).map_err(serde::ser::Error::custom)?;
-    value.serialize(serializer)
-}
-
 impl PoseDraft {
     /// Only call with the assignment that owned the legacy draft. A mismatch or
     /// duplicate leaves the source geometry on its historical read-only path.
@@ -327,17 +308,6 @@ impl PoseDraft {
         Some(draft)
     }
 }
-
-pub(crate) fn serialize_artifact_version<S: serde::Serializer>(
-    version: &u32,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    if *version == POSE_SCHEMA_VERSION {
-        validate_pose_write(*version).map_err(serde::ser::Error::custom)?;
-    }
-    serializer.serialize_u32(*version)
-}
-
 impl EventLogEntry {
     /// Attach the four-state draft evidence to a staged annotation command.
     /// The command codec omits unanswered points and emits explicit absent points.
@@ -417,7 +387,6 @@ mod writer_tests {
         let lines = include_str!("../tests/fixtures/mixed-events.jsonl")
             .lines()
             .chain(include_str!("../tests/fixtures/pose-v4.jsonl").lines());
-        FIXTURE_WRITER.set(true);
         for line in lines {
             let mut event: EventLogEntry = serde_json::from_str(line).unwrap();
             if matches!(event.pose, Some(PoseFacts::Drafts { .. })) {
@@ -432,7 +401,6 @@ mod writer_tests {
                 .apply_event(&serde_json::from_slice(&bytes).unwrap())
                 .unwrap();
         }
-        FIXTURE_WRITER.set(false);
         assert!(matches!(
             &state.resumed_pose_drafts(&"b".into()).unwrap().unwrap()[0].slots[..],
             [

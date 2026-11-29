@@ -397,3 +397,36 @@ Runtime Web assets and does not download models. Trunk builds no longer fetch
 an ONNX Runtime Web archive. Publish the complete browser distribution
 atomically with the server and configure server model execution as described
 in [prelabels](prelabels.md).
+
+### Rehearse and admit a v4 dataset
+
+Keep the service stopped and hold the deployment's single-writer guard. Create
+and verify a full-root backup, including private controls, auth and image bytes.
+Run the migration with the candidate release. Build the operator binary with
+`cargo build --release --locked -p labello-storage --bin labello-upgrade`.
+
+1. Work on a disposable clone of the backup. Allow the existing release to
+   finish any v2-to-v3 and review-policy migration on that clone, then stop it.
+   Make two copies of that same stopped v3 baseline for comparison.
+2. Run `labello-upgrade report DATASET` on the baseline. Retain its counts,
+   replay digest and ambiguous task IDs. Resolve operator mappings before
+   enabling pose work that needs a historical layout.
+3. Run `labello-upgrade upgrade CANDIDATE_DATASET`. Repeat the command after
+   interruption. It resumes the recorded generation and leaves admission closed.
+4. Run `labello-upgrade verify BASELINE_DATASET CANDIDATE_DATASET` on the two
+   disposable copies. The verifier exercises the statistics reader, which may
+   persist a scoring window in each copy. It compares event prefixes, index
+   records, task counts, statistics and export capture manifests for each
+   task/class selection. The export comparison includes payload hashes and
+   omissions. Pass an optional fourth argument naming a JSON array of
+   `ExportOptions` to compare production-specific split or multi-class selections.
+5. During cutover, close ingress and repeat the rehearsed upgrade for every
+   dataset after the deployment journal records candidate access to the root.
+   Reconcile the reports and any later conversion or class-color migrations.
+   After the release operator accepts the results, run
+   `labello-upgrade activate DATASET` for each dataset. Start the service
+   behind maintenance, verify release identity and perform the admission checks.
+
+Keep existing snapshots. Restore the verified full-root backup to roll back
+and reconcile writes since the backup. Downgrading the executable alone
+cannot recover v3 data from a v4 root.

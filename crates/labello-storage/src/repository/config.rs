@@ -38,6 +38,34 @@ fn members(config: &DatasetMetadata) -> BTreeSet<UserId> {
 }
 
 impl DatasetRepository {
+    async fn read_committed_dataset_config(&self) -> StorageResult<DatasetConfig> {
+        if self.artifact_version() == 4 {
+            let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
+            if config.schema_version != 4 {
+                return Err(StorageError::InvalidAssignment(
+                    "dataset version mismatch".into(),
+                ));
+            }
+            Ok(config)
+        } else {
+            read_current_toml(&self.dataset_path()).await
+        }
+    }
+
+    pub(super) async fn read_index(&self, path: &Path) -> StorageResult<ImagesIndex> {
+        if self.artifact_version() == 4 {
+            let index: ImagesIndex = read_json(path).await?;
+            if index.schema_version != 4 {
+                return Err(StorageError::InvalidAssignment(
+                    "index version mismatch".into(),
+                ));
+            }
+            Ok(index)
+        } else {
+            read_current_json(path).await
+        }
+    }
+
     pub async fn config_writer(&self) -> StorageResult<(ConfigWriter<'_>, DatasetMetadata)> {
         self.ensure_artifact_migration().await?;
         let guard = self.review_config_lock.write().await;
@@ -66,12 +94,17 @@ impl DatasetRepository {
         metadata.updated_at = now();
         self.create_dataset(&metadata).await?;
         self.save_images_index(&ImagesIndex::default()).await?;
-        write_json_atomic(&self.schema_path(), &labello_schema_bundle()).await?;
+        write_json_atomic(&self.schema_path(), &self.schema_bundle()).await?;
         Ok(())
     }
 
     async fn create_dataset(&self, metadata: &DatasetMetadata) -> StorageResult<()> {
-        labello_domain::validate_schema_version(metadata.schema_version)?;
+        if metadata.schema_version != self.artifact_version() {
+            return Err(StorageError::InvalidAssignment(
+                "dataset version mismatch".into(),
+            ));
+        }
+        DatasetConfig::from_metadata(metadata).validate_pose_templates()?;
         validate_current_review_config(metadata)?;
         metadata.bounding_box_visibility.validate()?;
         let path = self.dataset_path();
@@ -110,7 +143,7 @@ impl DatasetRepository {
 
     pub async fn load_dataset(&self) -> StorageResult<DatasetMetadata> {
         self.ensure_artifact_migration().await?;
-        let config: DatasetConfig = read_current_toml(&self.dataset_path()).await?;
+        let config = self.read_committed_dataset_config().await?;
         labello_domain::validate_preload_queue_size(config.preload_queue_size)?;
         config.validate_pose_templates()?;
         config.workflow_queue.validate()?;
@@ -127,7 +160,7 @@ impl DatasetRepository {
 
     pub async fn load_dataset_config(&self) -> StorageResult<DatasetMetadata> {
         self.ensure_artifact_migration().await?;
-        let config: DatasetConfig = read_current_toml(&self.dataset_path()).await?;
+        let config = self.read_committed_dataset_config().await?;
         labello_domain::validate_preload_queue_size(config.preload_queue_size)?;
         config.validate_pose_templates()?;
         config.workflow_queue.validate()?;
@@ -152,10 +185,27 @@ impl DatasetRepository {
         metadata: &DatasetMetadata,
         notice: crate::fsjson::Notice,
     ) -> StorageResult<()> {
-        labello_domain::validate_schema_version(metadata.schema_version)?;
+        if metadata.schema_version != self.artifact_version() {
+            return Err(StorageError::InvalidAssignment(
+                "dataset version mismatch".into(),
+            ));
+        }
+        DatasetConfig::from_metadata(metadata).validate_pose_templates()?;
         validate_current_review_config(metadata)?;
+        if self.artifact_version() == 4 {
+            let previous = self.read_committed_dataset_config().await?;
+            for (id, history) in previous.pose_templates {
+                metadata
+                    .pose_templates
+                    .get(&id)
+                    .ok_or_else(|| {
+                        StorageError::InvalidAssignment("template history removed".into())
+                    })?
+                    .validate_update(&history)?;
+            }
+        }
         metadata.bounding_box_visibility.validate()?;
-        write_json_atomic(&self.schema_path(), &labello_schema_bundle()).await?;
+        write_json_atomic(&self.schema_path(), &self.schema_bundle()).await?;
         self.ordered.invalidate(None);
         crate::fstoml::write_toml_with_notice(
             &self.dataset_path(),
@@ -191,7 +241,7 @@ impl DatasetRepository {
         let index = if tokio::fs::try_exists(&path).await.with_path(&path)? {
             #[cfg(test)]
             self.images_index_loads.fetch_add(1, Ordering::Relaxed);
-            read_current_json(&path).await?
+            self.read_index(&path).await?
         } else {
             ImagesIndex::default()
         };
@@ -225,7 +275,11 @@ impl DatasetRepository {
 
     pub async fn save_images_index(&self, index: &ImagesIndex) -> StorageResult<()> {
         self.ensure_artifact_migration().await?;
-        labello_domain::validate_schema_version(index.schema_version)?;
+        if index.schema_version != self.artifact_version() {
+            return Err(StorageError::InvalidAssignment(
+                "index version mismatch".into(),
+            ));
+        }
         let mut index = index.clone();
         index.image_count = index.images_by_hash.len();
         let _history_membership = self.review_history_cache.membership.write().await;
@@ -235,7 +289,7 @@ impl DatasetRepository {
         } else {
             let path = self.images_index_path();
             Arc::new(if tokio::fs::try_exists(&path).await.with_path(&path)? {
-                read_current_json(&path).await?
+                self.read_index(&path).await?
             } else {
                 ImagesIndex::default()
             })
@@ -479,7 +533,7 @@ impl DatasetRepository {
         config
             .role_assignments
             .retain(|assignment| !assignment.roles.is_empty());
-        write_json_atomic(&self.schema_path(), &labello_schema_bundle()).await?;
+        write_json_atomic(&self.schema_path(), &self.schema_bundle()).await?;
         // Publishing configuration last makes every interrupted prefix safely resumable.
         config.review_policy_version = 1;
         crate::fstoml::write_toml_with_notice(

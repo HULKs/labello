@@ -75,8 +75,9 @@ impl DatasetRepository {
                     self.snapshot_copy_file(paths::SCHEMA_FILE, &temporary, &mut files)
                         .await?;
                 }
-                let index: ImagesIndex =
-                    read_current_json(&temporary.join(paths::IMAGES_INDEX_FILE)).await?;
+                let index: ImagesIndex = self
+                    .read_index(&temporary.join(paths::IMAGES_INDEX_FILE))
+                    .await?;
                 (config, index)
             };
             let imports = self

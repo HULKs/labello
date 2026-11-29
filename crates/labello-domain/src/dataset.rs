@@ -27,7 +27,6 @@ pub fn validate_preload_queue_size(size: usize) -> crate::DomainResult<()> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DatasetMetadata {
-    #[serde(serialize_with = "crate::pose::serialize_artifact_version")]
     pub schema_version: u32,
     pub dataset_id: DatasetId,
     pub name: String,
@@ -38,11 +37,7 @@ pub struct DatasetMetadata {
     pub migration_history: Vec<MigrationRecord>,
     pub label_classes: Vec<LabelClass>,
     pub tasks: Vec<TaskDefinition>,
-    #[serde(
-        default,
-        skip_serializing_if = "BTreeMap::is_empty",
-        serialize_with = "crate::pose::serialize_staged"
-    )]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(skip)]
     pub pose_templates: BTreeMap<TaskId, crate::TemplateHistory>,
     pub images: BTreeMap<ImageId, ImageRecord>,
@@ -105,7 +100,6 @@ impl DatasetMetadata {
 pub struct DatasetConfig {
     #[serde(default)]
     pub review_policy_version: u32,
-    #[serde(serialize_with = "crate::pose::serialize_artifact_version")]
     pub schema_version: u32,
     pub dataset_id: DatasetId,
     pub name: String,
@@ -116,11 +110,7 @@ pub struct DatasetConfig {
     pub migration_history: Vec<MigrationRecord>,
     pub label_classes: Vec<LabelClass>,
     pub tasks: Vec<TaskDefinition>,
-    #[serde(
-        default,
-        skip_serializing_if = "BTreeMap::is_empty",
-        serialize_with = "crate::pose::serialize_staged"
-    )]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(skip)]
     pub pose_templates: BTreeMap<TaskId, crate::TemplateHistory>,
     pub role_assignments: Vec<DatasetRoleAssignment>,

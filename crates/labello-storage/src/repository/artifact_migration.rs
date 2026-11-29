@@ -9,6 +9,10 @@ impl DatasetRepository {
         if self.migration_complete.load(Ordering::Acquire) {
             return Ok(());
         }
+        if self.admit_v4().await? {
+            self.migration_complete.store(true, Ordering::Release);
+            return Ok(());
+        }
         let journal_path = self.artifact_migration_journal_path();
         let mut journal = if tokio::fs::try_exists(&journal_path)
             .await
