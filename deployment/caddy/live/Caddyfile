@@ -1,5 +1,6 @@
 {$LABELLO_SITE_ADDRESS} {
-    encode zstd gzip {
+    @compressible not path /api/events
+    encode @compressible zstd gzip {
         match {
             header Content-Type text/*
             header Content-Type application/json*

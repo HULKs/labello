@@ -42,12 +42,30 @@ pub async fn read_schema_version(path: &Path) -> StorageResult<u32> {
 }
 
 pub async fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> StorageResult<()> {
+    write_json_with_notice(path, value, None).await
+}
+
+pub(crate) type Notice = Option<(crate::changes::ChangeFeed, crate::changes::Change)>;
+
+pub(crate) async fn write_json_with_notice<T: Serialize>(
+    path: &Path,
+    value: &T,
+    notice: Notice,
+) -> StorageResult<()> {
     let mut bytes = serde_json::to_vec_pretty(value).with_json_path(path)?;
     bytes.push(b'\n');
-    write_bytes_atomic(path, &bytes).await
+    write_bytes_with_notice(path, &bytes, notice).await
 }
 
 pub async fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> StorageResult<()> {
+    write_bytes_with_notice(path, bytes, None).await
+}
+
+pub(crate) async fn write_bytes_with_notice(
+    path: &Path,
+    bytes: &[u8],
+    notice: Notice,
+) -> StorageResult<()> {
     if let Some(parent) = path.parent() {
         create_dir_all_synced(parent).await?;
     }
@@ -58,9 +76,34 @@ pub async fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> StorageResult<()> 
     file.write_all(bytes).await.with_path(&tmp_path)?;
     file.sync_all().await.with_path(&tmp_path)?;
     drop(file);
-    tokio::fs::rename(&tmp_path, path).await.with_path(path)?;
-    sync_parent(path).await?;
-    Ok(())
+    publish_file(tmp_path, path, notice).await
+}
+
+pub(crate) async fn publish_file(
+    temporary: std::path::PathBuf,
+    path: &Path,
+    notice: Notice,
+) -> StorageResult<()> {
+    // Once rename starts, cancellation cannot separate visibility from notification.
+    let target = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        std::fs::rename(temporary, &target).with_path(&target)?;
+        let result = target.parent().map_or(Ok(()), |parent| {
+            std::fs::File::open(parent)
+                .and_then(|file| file.sync_all())
+                .with_path(parent)
+        });
+        // Even a failed directory sync can leave the new file visible.
+        if let Some((feed, change)) = notice {
+            feed.publish(change);
+        }
+        result
+    })
+    .await
+    .map_err(|error| StorageError::Io {
+        path: path.to_owned(),
+        source: std::io::Error::other(error),
+    })?
 }
 
 pub async fn create_dir_all_synced(path: &Path) -> StorageResult<()> {

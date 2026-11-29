@@ -1,0 +1,156 @@
+use super::*;
+use futures::StreamExt;
+use labello_storage::changes::Change;
+
+async fn open(state: &ApiState, cookie: &str) -> axum::body::BodyDataStream {
+    let response = production_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/events")
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "text/event-stream"
+    );
+    response.into_body().into_data_stream()
+}
+
+async fn next(stream: &mut axum::body::BodyDataStream) -> (String, Value) {
+    let bytes = tokio::time::timeout(std::time::Duration::from_secs(3), stream.next())
+        .await
+        .expect("stream stalled")
+        .unwrap()
+        .unwrap();
+    let frame = std::str::from_utf8(&bytes).unwrap();
+    let field = |key: &str| {
+        frame
+            .lines()
+            .find_map(|line| line.strip_prefix(key))
+            .unwrap()
+            .trim()
+    };
+    (
+        field("id:").to_owned(),
+        serde_json::from_str(field("data:")).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn session_events_follow_commits_lag_revocation_logout_and_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let admin = UserId::from("admin");
+    let state = ApiState::new(root.path()).with_bootstrap_admins([admin.clone()]);
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    let credentials = state.create_session(admin.clone()).unwrap();
+    let cookie = format!("labello_session={}", credentials.cookie);
+    let mut stream = open(&state, &cookie).await;
+    let (id, resync) = next(&mut stream).await;
+    assert_eq!(resync, json!({"type":"resync"}));
+
+    let dataset = DatasetId::from("ds");
+    let foreign = DatasetId::from("foreign");
+    state
+        .repo(&foreign)
+        .unwrap()
+        .initialize(DatasetMetadata::new(foreign, "Foreign", now()))
+        .await
+        .unwrap();
+    let repo = state.repo(&dataset).unwrap();
+    let mut config = repo.load_dataset_config().await.unwrap();
+    config.name = "committed name".into();
+    state
+        .changes
+        .publish(Change::Imports(UserId::from("other")));
+    repo.save_dataset(&config).await.unwrap();
+    repo.create_snapshot().await.unwrap();
+    assert_eq!(
+        next(&mut stream).await.1,
+        json!({"type":"datasetChanged","datasetId":"ds"})
+    );
+    assert_eq!(
+        next(&mut stream).await.1,
+        json!({"type":"datasetJobsChanged","datasetId":"ds"})
+    );
+
+    for _ in 0..1024 {
+        state.changes.publish(Change::Dataset(dataset.clone()));
+    }
+    repo.save_images_index(&repo.load_images_index().await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(next(&mut stream).await.1, resync);
+    drop(stream);
+    let restarted = ApiState::new(root.path()).with_bootstrap_admins([admin.clone()]);
+    let mut stream = open(&restarted, &cookie).await;
+    let (new_id, event) = next(&mut stream).await;
+    assert_ne!(new_id, id);
+    assert_eq!(event, resync);
+    let read = production_router(restarted.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/datasets/ds")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(read.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(read.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(body["name"], "committed name");
+
+    restarted
+        .changes
+        .publish(Change::DatasetJobs(dataset.clone()));
+    config.role_assignments.clear();
+    restarted
+        .repo(&dataset)
+        .unwrap()
+        .save_dataset(&config)
+        .await
+        .unwrap();
+    restarted.changes.publish(Change::Imports(admin));
+    assert_eq!(next(&mut stream).await.1, json!({"type":"importsChanged"}));
+    let logout = production_router(restarted)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/logout")
+                .header(header::COOKIE, &cookie)
+                .header(crate::csrf::HEADER, credentials.csrf)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logout.status(), StatusCode::NO_CONTENT);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(1), stream.next())
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn session_events_require_login() {
+    let root = tempfile::tempdir().unwrap();
+    let response = production_router(ApiState::new(root.path()))
+        .oneshot(
+            Request::builder()
+                .uri("/events")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}

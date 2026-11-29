@@ -21,7 +21,8 @@ impl DatasetRepository {
         let events = self.load_events(image_id).await?;
         let state = rebuild_state(image_id.clone(), &events)?;
         self.observe_authoritative_completion(&state);
-        write_json_atomic(&self.state_path(image_id), &state).await?;
+        crate::fsjson::write_json_with_notice(&self.state_path(image_id), &state, self.notice())
+            .await?;
         if events.iter().any(stats_relevant_event) {
             self.stats_cache.invalidate();
         }
@@ -150,18 +151,7 @@ impl DatasetRepository {
             self.stats_cache.invalidate_image(image_id);
         }
         self.assignment_availability_cache.invalidate();
-        tokio::fs::rename(&temporary, &path)
-            .await
-            .with_path(&path)?;
-        if let Some(parent) = path.parent() {
-            tokio::fs::File::open(parent)
-                .await
-                .with_path(parent)?
-                .sync_all()
-                .await
-                .with_path(parent)?;
-        }
-        Ok(())
+        crate::fsjson::publish_file(temporary, &path, self.notice()).await
     }
 }
 

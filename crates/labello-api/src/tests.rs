@@ -1012,3 +1012,5 @@ include!("tests/workflow_reasons.rs");
 mod polling_performance;
 
 include!("tests/global.rs");
+
+mod session_events;

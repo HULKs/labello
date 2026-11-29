@@ -203,3 +203,10 @@ scoring rule would need explicit registration. An image classification answer
 would use Overview alone, have no spatial bounds and need an explicit terminal
 answer or verified empty evidence. Unknown IDs and payload revisions resolve
 to typed unsupported reasons. Both probes stay outside the compiled registry.
+
+Dataset repositories and the import, export, ingest and prelabel workers publish
+small invalidations through the API state's bounded broadcast channel. File
+replacement, parent-directory sync and notification finish together even if the
+request is cancelled after publication starts. A directory-sync error still
+invalidates the visible replacement. The stream carries no durable workflow
+history. Reconnecting clients reconstruct state with authorized resource reads.

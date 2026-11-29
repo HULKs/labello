@@ -57,7 +57,9 @@ async fn save_job_control(state: &ApiState, control: &JobControl) -> ApiResult<(
         .control_store()
         .save_job(&control.import_id, control)
         .await
-        .map_err(ApiError::Storage)
+        .map_err(ApiError::Storage)?;
+    state.changes.publish(storage::changes::Change::Imports(control.owner_user_id.clone()));
+    Ok(())
 }
 
 async fn load_job_control(state: &ApiState, import_id: &ImportId) -> ApiResult<JobControl> {

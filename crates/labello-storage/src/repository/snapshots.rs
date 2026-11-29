@@ -107,9 +107,13 @@ impl DatasetRepository {
                 &mut Vec::new(),
             )
             .await?;
-            tokio::fs::rename(&temporary, &destination)
-                .await
-                .with_path(&destination)?;
+            let notice = self.publication.as_ref().map(|(feed, dataset)| {
+                (
+                    feed.clone(),
+                    crate::changes::Change::DatasetJobs(dataset.clone()),
+                )
+            });
+            crate::fsjson::publish_file(temporary.clone(), &destination, notice).await?;
             Ok(manifest)
         }
         .await;

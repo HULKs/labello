@@ -131,6 +131,7 @@ impl ImportService {
             &self.datasets_root,
             &self.job_dir(&job.import_id).join("output"),
             &job.destination_dataset_id,
+            self.feed.read().clone(),
         )?;
         job.phase = ImportJobPhase::Succeeded;
         self.save_job(job).await?;

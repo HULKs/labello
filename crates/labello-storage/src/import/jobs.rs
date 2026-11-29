@@ -117,6 +117,11 @@ impl ImportService {
             let _ = remove_if_exists(&job_dir).await;
             let _ = self.release_reservation(&destination_dataset_id).await;
         }
+        if create_result.is_ok()
+            && let Some(feed) = self.feed.read().as_ref()
+        {
+            feed.publish(crate::changes::Change::Imports(job.owner_user_id.clone()));
+        }
         create_result
     }
 

@@ -96,6 +96,12 @@ impl DatasetRepository {
         Ok(config.into_metadata(BTreeMap::new()))
     }
 
+    /// Serialize grant checks for a stream delivery with configuration publication.
+    pub async fn load_committed_config(&self) -> StorageResult<DatasetMetadata> {
+        let _guard = self.review_config_lock.read().await;
+        self.load_dataset_config().await
+    }
+
     pub async fn save_dataset(&self, metadata: &DatasetMetadata) -> StorageResult<()> {
         self.ensure_artifact_migration().await?;
         let _review_config_guard = self.review_config_lock.write().await;
@@ -107,9 +113,10 @@ impl DatasetRepository {
         validate_current_review_config(metadata)?;
         metadata.bounding_box_visibility.validate()?;
         write_json_atomic(&self.schema_path(), &labello_schema_bundle()).await?;
-        write_toml_atomic(
+        crate::fstoml::write_toml_with_notice(
             &self.dataset_path(),
             &DatasetConfig::from_metadata(metadata),
+            self.notice(),
         )
         .await?;
         self.stats_cache.invalidate();
@@ -207,7 +214,8 @@ impl DatasetRepository {
         self.stats_cache.retain_images(&next_image_ids);
         self.assignment_availability_cache.invalidate();
         *cached = None;
-        write_json_atomic(&self.images_index_path(), &index).await?;
+        crate::fsjson::write_json_with_notice(&self.images_index_path(), &index, self.notice())
+            .await?;
         *cached = Some(Arc::new(index));
         if previous_image_ids != next_image_ids {
             self.task_completion_cache
@@ -419,7 +427,7 @@ impl DatasetRepository {
         write_json_atomic(&self.schema_path(), &labello_schema_bundle()).await?;
         // Publishing configuration last makes every interrupted prefix safely resumable.
         config.review_policy_version = 1;
-        write_toml_atomic(&self.dataset_path(), &config).await?;
+        crate::fstoml::write_toml_with_notice(&self.dataset_path(), &config, self.notice()).await?;
         self.stats_cache.invalidate();
         self.assignment_availability_cache.invalidate();
         self.task_completion_cache

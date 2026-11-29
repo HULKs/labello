@@ -318,6 +318,10 @@ returns 404; there is no SPA fallback.
 The maintenance configuration returns 503 for every network request. The
 transaction manager calls only the loopback API while maintenance is active.
 
+The live configuration excludes `/api/events` from response compression. Caddy
+flushes the upstream `text/event-stream` as events arrive. A signed-in probe
+should receive the initial resync immediately and a heartbeat after 15 seconds.
+
 ## Outbound access
 
 The deployment guest needs outbound HTTPS access to GitHub release, API, and

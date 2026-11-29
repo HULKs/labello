@@ -28,8 +28,7 @@ use crate::{
     completion_projection::TaskCompletionCache,
     error::{PathIo, PathJson, PathTomlEncode, StorageError, StorageResult},
     fsjson::{
-        create_dir_all_synced, read_current_json, read_json, read_schema_version,
-        write_bytes_atomic, write_json_atomic,
+        create_dir_all_synced, read_current_json, read_json, read_schema_version, write_json_atomic,
     },
     fstoml::{read_current_toml, read_toml, write_toml_atomic},
     paths,
@@ -53,6 +52,7 @@ pub(crate) use events::stats_relevant_event;
 
 #[derive(Clone, Debug)]
 pub struct DatasetRepository {
+    publication: Option<(crate::changes::ChangeFeed, labello_domain::DatasetId)>,
     root: Arc<PathBuf>,
     explorer_cache: Arc<Mutex<BTreeMap<ImageId, explorer::ImageExplorerSummary>>>,
     pub(crate) review_history_cache: Arc<crate::review_history::ReviewHistoryCache>,
@@ -95,8 +95,27 @@ pub(crate) struct CompletionCommitPause {
 }
 
 impl DatasetRepository {
+    pub fn with_change_feed(
+        mut self,
+        feed: crate::changes::ChangeFeed,
+        dataset: labello_domain::DatasetId,
+    ) -> Self {
+        self.publication = Some((feed, dataset));
+        self
+    }
+
+    fn notice(&self) -> crate::fsjson::Notice {
+        self.publication.as_ref().map(|(feed, dataset)| {
+            (
+                feed.clone(),
+                crate::changes::Change::Dataset(dataset.clone()),
+            )
+        })
+    }
+
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
+            publication: None,
             root: Arc::new(root.into()),
             explorer_cache: Arc::default(),
             review_history_cache: Arc::default(),

@@ -107,7 +107,9 @@ async fn failed_image_index_save_clears_the_cached_value() {
 #[tokio::test]
 async fn appends_events_and_rebuilds_state() {
     let temp = tempfile::tempdir().unwrap();
-    let repo = DatasetRepository::new(temp.path());
+    let feed = crate::changes::ChangeFeed::default();
+    let dataset = DatasetId::from("ds");
+    let repo = DatasetRepository::new(temp.path()).with_change_feed(feed.clone(), dataset.clone());
     repo.initialize(DatasetMetadata::new(
         DatasetId::from("ds"),
         "Dataset",
@@ -116,6 +118,8 @@ async fn appends_events_and_rebuilds_state() {
     .await
     .unwrap();
     let image_id = ImageId::from("img_test");
+    let mut changes = feed.subscribe();
+    let expected = crate::changes::Change::Dataset(dataset);
     let actor = Actor {
         user_id: UserId::from("user_1"),
         role: DatasetRole::Annotator,
@@ -131,11 +135,25 @@ async fn appends_events_and_rebuilds_state() {
         .await
         .unwrap();
     assert_eq!(event.event_sequence, 1);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), changes.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        expected
+    );
 
     let events = repo.load_events(&image_id).await.unwrap();
     assert_eq!(events.len(), 1);
     let rebuilt = repo.rebuild_image_state(&image_id).await.unwrap();
     assert_eq!(rebuilt.current_sequence, 1);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), changes.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        expected
+    );
 }
 
 #[tokio::test]
