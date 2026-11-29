@@ -2,7 +2,7 @@
 
 ## Summary
 
-Deliver 46 single-agent PRs and activate the rewrite in one maintenance window. The release unit includes the Svelte bundle, Rust server, configuration generation and v4 writer. Production stays on its current release until admission. Each package is independently reviewable against its declared base. P4 packages prepare the exact deployable artifact before the window. Only the release operator touches production.
+Deliver 47 single-agent PRs and activate the rewrite in one maintenance window. The release unit includes the Svelte bundle, Rust server, configuration generation and v4 writer. Production stays on its current release until admission. Each package is independently reviewable against its declared base. P4 packages prepare the exact deployable artifact before the window. Only the release operator touches production.
 
 [Decisions](decisions.md) take precedence over earlier proposals in the [backend design](backend-architecture.md), [completion design](completion-balancing.md) and [inventory](inventory/00-index.md). In particular, completion scheduling applies to existing datasets at cutover, and the same window activates v4. No migration of egui browser drafts. Scope includes the explicit area exceptions to parity. A1 keeps independent scoring and pair progress as secondary measures.
 
@@ -12,7 +12,7 @@ Deliver 46 single-agent PRs and activate the rewrite in one maintenance window. 
 |---|---|---|
 | P0, establish baseline | Record common base, product decisions and test equipment | 01–02 produce capability/route/role ledger, Rust serialization, replay, renderer and journey fixtures, and reproducible defect witnesses. Capture old release latency/RSS, dataset shape and device results. Agree measurable 100k budgets on deployment hardware before optimizing. |
 | P1, prove the boundary | Baseline fixtures available | 03–05 run a real command end to end using the production router and generated client. Schema drift is fatal. Share tagged fixtures, lock order, private control versions and intended feature module registrations. 06–07 can fix verified backend defects concurrently on v3. |
-| P2, build feature tracks | Green P1 slice. Design choice recorded before 27. | Every retained feature has a real backend, generated operation and consumer test. Fixture-driven UI work may begin on contract examples while its server PR is open. Join both heads before live acceptance. 17 and 18 pass interrupted upgrades and conversion recovery on copies. No new historical facts written on production. |
+| P2, build feature tracks | Green P1 slice. 27 and 47 require the design pass specification. | Every retained feature has a real backend, generated operation and consumer test. Fixture-driven UI work may begin on contract examples while its server PR is open. Join both heads before live acceptance. 17 and 18 pass interrupted upgrades and conversion recovery on copies. No new historical facts written on production. |
 | P3, qualify the combined candidate | Feature tips independently verified and integrated | 41–44 close parity, capacity, accessibility, hardware, security and release-transaction evidence. Independent review and user testing identify exact SHAs. Any unresolved gate blocks release. |
 | P4, retire and switch | P3 gates passed and release owner available | Review 45–46 and rerun affected gates on the deletion candidate, rehearse the final artifact and restore, notify users, execute one transaction. Record admitted release identity or restored backup and previous release identity. |
 
@@ -48,7 +48,7 @@ The table assigns the accountable implementer. Dependencies are package IDs. In 
 | 24 | Prospective focus windows | 2c | Astra 6.2 High | 21 23 |
 | 25 | Atomic configuration and schema copy | 2e | Astra 6.2 High | 05 |
 | 26 | Enrollment, presence and tutorial media | 2e | Astra 6.2 High | 11 25 |
-| 27 | Design system and action catalog | frontend design | Opus 5.5 High + /frontend-design | 05 |
+| 27 | Design system and action catalog | frontend design | Opus 5.5 High + /frontend-design | 05, A3 and `design/design-system.md` |
 | 28 | Shell, routes and identity | frontend shell | Opus 5.5 High + /frontend-design | 27 |
 | 29 | Draft storage and browser command coordinator | frontend state | Opus 5.5 High + /frontend-design | 05 08 |
 | 30 | SVG viewport and box tool | frontend canvas | Opus 5.5 High + /frontend-design | 15 27 |
@@ -61,13 +61,14 @@ The table assigns the accountable implementer. Dependencies are package IDs. In 
 | 37 | New dataset and import panels | frontend import | Opus 5.5 High + /frontend-design | 13 25 28 |
 | 38 | Export and snapshot panels | frontend export | Opus 5.5 High + /frontend-design | 14 28 |
 | 39 | Predictions and Activity | frontend jobs | Opus 5.5 High + /frontend-design | 19 28 |
-| 40 | Administration, settings and tutorial | frontend admin | Opus 5.5 High + /frontend-design | 25 26 28 29 31 |
+| 40 | Administration, settings and tutorial | frontend admin | Opus 5.5 High + /frontend-design | 25 26 28 29 31 47 |
 | 41 | Integrated parity and security journeys | integration | Astra 6.2 High | 24 26 32 33 34 35 36 37 38 39 40 |
 | 42 | Capacity and latency qualification | integration perf | Astra 6.2 High | 20 22 23 30 32 35 36 |
 | 43 | Accessibility and physical input qualification | integration QA | Astra 6.2 High | 41 |
-| 44 | Release transaction and rehearsal tooling | release | Astra 6.2 High | 17 28 |
+| 44 | Release transaction and rehearsal tooling | release | Astra 6.2 High | 17 28 47 |
 | 45 | Retire old production entry points | cutover candidate | Astra 6.2 High | 41 42 43 44 |
 | 46 | Operator handoff and release documentation | cutover | Astra 6.2 High | 45 |
+| 47 | Class-color validation and cutover migration | 2e | Astra 6.2 High | 17 25, A3 and `design/design-system.md` |
 
 ### How to verify a package
 
@@ -301,7 +302,7 @@ Existing installations default to auto-enroll, invitation-only grants nothing. P
 
 **Scope** — web tokens, components, strings, dev gallery.
 
-Apply owner's chosen direction from design/directions.md. Dark semantic tokens and shared palette, English catalog, shadcn-svelte/Bits UI/Tailwind, one dialog/menu, focus restoration, live regions, compact drawer, long-content states and action search. Verify desktop/tablet/phone and 200% zoom.
+Implement A3’s Touchline direction from the design pass specification in `design/design-system.md`. Include B’s class shape glyphs and live pixel size, and C’s per-image completion grid with entry into Inspect. Dark semantic tokens and shared palette, English catalog, shadcn-svelte/Bits UI/Tailwind, one dialog/menu, focus restoration, live regions, compact drawer, long-content states and action search. Verify desktop/tablet/phone and 200% zoom.
 
 **Verify** W V · **Persistence** A · **High risk** no · **Trace** F1 F2 UX-01..45.
 
@@ -405,7 +406,7 @@ One Generate predictions action for bound box/pose workflows. Inline reuse, paus
 
 **Scope** — web admin sections, settings and tutorial overlay.
 
-Restore every staged field including membership/workflowQueue only on acceptance and reauthorization. Show diff, reapply/discard; source-changed copy requests new preview. Explain upload/People locks. Edit template mapping/order and dwell, global bindings; tutorial image missing individually. Images section links to Inspect.
+Restore every staged field including membership/workflowQueue only on acceptance and reauthorization. Show diff, reapply/discard; source-changed copy requests new preview. Explain upload/People locks. Edit template mapping/order and dwell, global bindings; tutorial image missing individually. Images section links to Inspect. Surface 47’s class-color validation in the schema editor and test a rejected color followed by a compliant save.
 
 **Verify** W L V · **Persistence** D · **High risk** yes · **Trace** D08 D16 A1 ADM-01..44 AUTH-29.
 
@@ -429,7 +430,7 @@ On target hardware run cold/warm 100k images × 10 workflows under concurrent cl
 
 **Scope** — browser test suite, synthetic fixtures and device evidence.
 
-Keyboard-only annotate, review, migration and all panels including error/recovery; verify names, roles, states, object list, focus, contrast, targets and reflow against WCAG 2.2 AA and product matrix. Named screen-reader/browser run. Physical iPad Safari/Pencil edits, held pen + pinch, mixed input, capture loss and 200% zoom, plus desktop mouse/trackpad.
+Keyboard-only annotate, review, migration and all panels including error/recovery; verify names, roles, states, object list, focus, contrast, targets and reflow against WCAG 2.2 AA and product matrix. Run the keyboard journeys with NVDA and Firefox. On physical hardware exercise iPadOS Safari with Apple Pencil for edits, held pen + pinch, mixed input, capture loss and 200% zoom, plus desktop mouse/trackpad.
 
 **Verify** L V · **Persistence** A · **High risk** yes · **Trace** T1 CNV-22..23 UX-01..45.
 
@@ -457,13 +458,25 @@ Reconcile normative pages to final tree, cross-check each disposition, publish o
 
 **Verify** G P L · **Persistence** D · **High risk** yes · **Trace** C1 F5 F10 A2 AUTH-32..39.
 
+#### 47 · Class-color validation and cutover migration
+
+**Scope** — domain class validation, storage configuration writes and v4 upgrade journal.
+
+Implement A3’s compliance predicate and nearest-compliant-color mapping from `design/design-system.md`. Enforce the predicate on new class-color writes. Read legacy dataset TOML before applying the stricter validator. During cutover, use the configuration writer from 25 and the resumable upgrade from 17 to replace each violating color. Record the class ID, original color and replacement in the migration record. Preserve class identities, compliant colors, unrelated configuration and annotation history.
+
+Test the specification’s boundary cases and deterministic nearest-color choices. Exercise historical v2 and v3 fixtures, an already compliant dataset, and interruption before and after configuration publication. A retry must produce the same TOML values and one recorded change per replacement. Document config compatibility, journal recovery and full-root rollback in the persistence and configuration guides.
+
+**Verify** R P · **Persistence** D · **High risk** yes · **Trace** A3.
+
 ## Dependency graph and parallel schedule
 
-The graph uses the package IDs above. Each arrow is a prerequisite for acceptance. The visual direction is an external input, and final production admission is an operator decision.
+The graph uses the package IDs above. Each arrow is a prerequisite for acceptance. A3 and the design pass specification are external inputs, and final production admission is an operator decision.
 
 ```mermaid
 flowchart TD
-  directionChoice["Chosen visual direction"] --> p27
+  design["A3 Touchline and design/design-system.md"] --> p27
+  p47["47 Class-color validation and cutover migration"]
+  design & p17 & p25 --> p47
   p01["01 Parity ledger and fixtures"]
   p02["02 Defect witnesses"]
   p01 --> p02
@@ -542,7 +555,7 @@ flowchart TD
   p39["39 Predictions and Activity"]
   p19 & p28 --> p39
   p40["40 Administration, settings and tutorial"]
-  p25 & p26 & p28 & p29 & p31 --> p40
+  p25 & p26 & p28 & p29 & p31 & p47 --> p40
   p41["41 Integrated parity and security journeys"]
   p24 & p26 & p32 & p33 & p34 & p35 & p36 & p37 & p38 & p39 & p40 --> p41
   p42["42 Capacity and latency qualification"]
@@ -550,7 +563,7 @@ flowchart TD
   p43["43 Accessibility and physical input qualification"]
   p41 --> p43
   p44["44 Release transaction and rehearsal tooling"]
-  p17 & p28 --> p44
+  p17 & p28 & p47 --> p44
   p45["45 Retire old production entry points"]
   p41 & p42 & p43 & p44 --> p45
   p46["46 Operator handoff and release documentation"]
@@ -558,9 +571,9 @@ flowchart TD
   p46 --> window["Maintenance window"]
 ```
 
-Start 01, then 02 and 03 together. Run 06 and 07 on separate v3 branches while 04/05 establish the contract. After 05, start 08, 11, 15, 25 and 27 in separate worktrees. After their respective prerequisites, release the 2b job adapters and 2c query modules to independent writers. Start shell and viewport in parallel after tokens are available. Start 29 against the lease slice. Workspace, Inspect, Stats and panel PRs own distinct feature directories. Use the table's dependencies to release individual PRs without waiting for a whole wave. Run 42 as soon as its browser and query inputs land, 44 against the v4 and shell tips, and 43 on the integrated journey build. Reserve the physical iPad before P3.
+Start 01, then 02 and 03 together. Run 06 and 07 on separate v3 branches while 04/05 establish the contract. After 05, start 08, 11, 15, 25 and 27 in separate worktrees. After their respective prerequisites, release the 2b job adapters and 2c query modules to independent writers. Start shell and viewport in parallel after tokens are available. Start 29 against the lease slice. Workspace, Inspect, Stats and panel PRs own distinct feature directories. Use the table's dependencies to release individual PRs without waiting for a whole wave. Run 42 as soon as its browser and query inputs land, 47 once 17, 25 and the design specification are ready, 44 after 47 and the shell, and 43 on the integrated journey build. Reserve the physical iPad before P3.
 
-With equal-sized PRs and available owners, one longest chain is **01 → 02 → 04 → 05 → 15 → 16 → 17 → 18 → 34 → 41 → 43 → 45 → 46 → window**. This is a dependency count, not a calendar estimate. Delay in hardware booking, directory access for the restore drill or owner approval can move the operational critical path.
+With equal-sized PRs and available owners, one longest chain is **01 → 02 → 04 → 05 → 15 → 16 → 17 → 18 → 34 → 41 → 43 → 45 → 46 → window**. The equally long branch through 17 → 47 → 40 rejoins at 41. Both chains count dependencies assuming the design specification is ready when needed. Delay in hardware booking, directory access for the restore drill or owner approval can move the operational critical path.
 
 | Shared file or interface | Single writer across tracks |
 |---|---|
@@ -579,9 +592,9 @@ For each group, create a fresh local integration branch in `.worktrees/<group>-i
 ## Cutover runbook
 
 1. Before booking the window, build the final 45/46 release with one tag/source SHA, verify archive inventory, release images, immutable compressed assets and configuration. Rehearse on an access-controlled copy of the complete production root. Exercise the existing v2→v3 path if needed, then interrupted and uninterrupted v3→v4. Compare replay at every event boundary, hashes, image IDs, imported annotations, template mappings, job and scoring history. Report ambiguous layouts as read-only. Time upgrade, checks and full restore. Run the previous release on restored data and reproduce the baseline. Keep evidence aggregate.
-2. Name the operator and go/no-go owner, agree the maximum outage, confirm disk capacity and backup destination. Notify users to submit or discard egui drafts before the deadline. Check running imports, exports, conversions and assignments for protected commits or recoverable checkpoints. Stop if time, space, identity, replay or restoration evidence falls short.
+2. Name the operator and go/no-go owner, confirm disk capacity and backup destination. Notify users to submit or discard egui drafts before the deadline. Check running imports, exports, conversions and assignments for protected commits or recoverable checkpoints. Stop if space, identity, replay or restoration evidence falls short.
 3. Use the journaled transaction in [deployment](../../../deployment.md). Take the host lock, enable maintenance 503, gracefully stop and confirm the single server exited. Inventory and copy the stopped **full root**, including images, dot-directories, empty directories, auth, private jobs and lease controls. Verify source and backup against pre-copy hashes, entry types and modes, sync the backup. Record previous release/config generations and backup identity.
-4. Publish candidate release/config without replacement. Flush `candidate_data_access_started` **before** any candidate opens the root. Run the rehearsed resumable upgrade under the single-writer guard. Verify journals, references, replay and per-dataset result before activating the new writer. Start candidate behind maintenance. Verify readiness reports exact tag/SHA and schema, asset inventory matches, protected representative reads work, and Caddy candidate routes distinguish history, missing assets and API failures. Verify unbuffered session SSE and coordinated reload using the candidate config on an isolated path. Use disposable data for mutations.
+4. Publish candidate release/config without replacement. Flush `candidate_data_access_started` **before** any candidate opens the root. Run the rehearsed resumable upgrade under the single-writer guard. Check 47’s recorded replacements against the rehearsed color mapping. Verify journals, references, replay and per-dataset result before activating the new writer. Start candidate behind maintenance. Verify readiness reports exact tag/SHA and schema, asset inventory matches, protected representative reads work, and Caddy candidate routes distinguish history, missing assets and API failures. Verify unbuffered session SSE and coordinated reload using the candidate config on an isolated path. Use disposable data for mutations.
 5. Confirm the operator's admission decision. Flush `admission_started`, switch Caddy to live and reload. Check login, representative deep link, image, scoped progress and Activity, static caching and SSE flush through production origin. Record terminal transaction status. Old UI, tools and retired routes are absent from this single release. Monitor safe error categories, queue and job lag, capacity and repair counts.
 6. Before candidate access, failure leaves data untouched and previous generations selected under maintenance. After candidate access but before admission, stop candidate, reverify and restore the **entire** backup, select the previous executable **and** configuration, restart and verify. At or after admission, return to maintenance and enter manual recovery. Preserve journal, failed release, backup and newer writes, assess and obtain authorization for loss/reconciliation since backup. Restore the verified full root with the previous release/config only under that recovery decision. Never serve migrated data with the old binary. Follow boot recovery and first-install exceptions in deployment.md. An annotation snapshot cannot restore the installation.
 
@@ -611,10 +624,10 @@ Feature owners update the relevant current guide with the change when the behavi
 | Browser automation misses Pencil or assistive-tech failures | Gate on a named device/OS/browser and reader pairing, save observed task results with candidate SHA. |
 | Cutover overruns or rollback destroys admitted work | Time restore on production copy, budget space/time, journal admission, fence traffic, explicitly account for post-backup writes before manual restore. |
 
-## Open questions
+## Decisions and remaining questions
 
-1. Which visual direction should 27 implement? Recommend the product owner record one selection in the separate design review before token and component work starts. This dependency need not delay the contract slice.
+1. A3 selects Touchline with the borrowings listed in 27. The design pass supplies `design/design-system.md` before 27 and 47 start.
 2. Which deployment hardware and measured latency/RSS ceilings define go/no-go? Recommend measuring the current release and candidate with identical workload, documenting cold and warm ceilings, and reserving headroom for jobs before accepting 42.
-3. Which physical test devices and assistive technology will the team maintain? Recommend a named supported iPadOS Safari/Apple Pencil combination and a named desktop reader/browser such as NVDA with Firefox. Record exact versions and operator availability at P0.
-4. What outage and rollback decision deadline can operations support? Recommend booking measured backup + upgrade + verification + full restore time with operator-approved margin, and naming the person authorized to admit traffic or accept post-admission data loss.
+3. A4 names NVDA with Firefox and iPadOS Safari with Apple Pencil for 43. Record exact versions and operator availability at P0.
+4. A4 allows a window at any time, including longer than a day, because Labello is essentially unused. Rehearse backup, upgrade, verification and full restore, and name the person authorized to admit traffic or approve post-admission data loss.
 5. What reconnect interval must private retry controls cover? Recommend setting it from operational disconnect and session/lease limits before 09. Keep submission receipts with history and preserve the per-kind artifact quotas.

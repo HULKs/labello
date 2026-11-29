@@ -140,7 +140,7 @@ Paths below are relative to the configured API base. All authenticated browser r
 | `GET /datasets/{dataset_id}/prelabel-management` | Data admin | No input → `PrelabelAdminState`  (`docs/api.md:132`) |
 | `POST /datasets/{dataset_id}/prelabel-management` | Data admin | Preflight/start/cancel/retry/reset/resume command → `PrelabelAdminState`  (`docs/api.md:133`) |
 | `GET /datasets/{dataset_id}/images/{image_id}` | Any role | No input → `ImageState`  (`docs/api.md:344`) |
-| `GET /datasets/{dataset_id}/images/{image_id}/reasons` | Any role | No input → `WorkflowReasonEntry[]`; see [saved reasons](#saved-workflow-reasons)  (`docs/api.md:346`) |
+| `GET /datasets/{dataset_id}/images/{image_id}/reasons` | Any role | No input → `WorkflowReasonEntry[]`; see [saved reasons](../../../../api.md#saved-workflow-reasons)  (`docs/api.md:346`) |
 | `POST /datasets/{dataset_id}/images/{image_id}/return-to-review` | Reviewer or data admin | `ReturnToReviewRequest` → `ImageState`; exact sequence, atomic selected workflows  (`docs/api.md:347`) |
 | `GET /datasets/{dataset_id}/images/{image_id}/record` | Any role | No input → `ImageRecord`  (`docs/api.md:348`) |
 | `GET /datasets/{dataset_id}/images/{image_id}/preview` | Any role | `max` query clamped to 256–4096 → raw RGBA bytes (`application/octet-stream`) plus `x-image-width` and `x-image-height`; bounded legacy fallback  (`docs/api.md:350`) |

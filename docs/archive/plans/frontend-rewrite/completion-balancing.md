@@ -39,7 +39,7 @@ For each remaining image let R be the set of enabled workflows lacking verified 
 
 ## Simulation
 
-[Python 3 simulator](/tmp/claude-1012/-home-ThagonDuarte--t3-worktrees-labello-t3-9fd69bd9-40fb63f72444b8ae/33dc4529-c9d4-4bf0-a703-aeaefb686cc9/scratchpad/completion-sim/sim.py). Run `python3 -I sim.py` from that directory. Five paired seeds (0–4), 240 images each, three imported workflows independently complete with probabilities .86, .72 and .55. A fourth workflow starts empty. Six annotators take 2–5 ticks per image/workflow, two independent reviewers take one tick. Workflows two and four require review for fresh submissions. Import completions stand. Each tick publishes finishes before sequentially admitting idle workers with exclusive pair leases. All variants see identical costs and initial states per seed.
+Run the [Python 3 simulator](completion-sim.py) from the repository root with `python3 -I docs/archive/plans/frontend-rewrite/completion-sim.py`. Five paired seeds (0–4), 240 images each, three imported workflows independently complete with probabilities .86, .72 and .55. A fourth workflow starts empty. Six annotators take 2–5 ticks per image/workflow, two independent reviewers take one tick. Workflows two and four require review for fresh submissions. Import completions stand. Each tick publishes finishes before sequentially admitting idle workers with exclusive pair leases. All variants see identical costs and initial states per seed.
 
 | Policy | Complete at 80 ticks | At 160 | At 240 | Ticks to finish all | Switches per worker over full run |
 |---|---:|---:|---:|---:|---:|
@@ -51,7 +51,7 @@ For each remaining image let R be the set of enabled workflows lacking verified 
 
 At tick 80 batching produced 51 more finished images than the window, with about five fewer switches per worker over the run. Reconsidering every item bought another 12.2 early images at the cost of 26.55 additional switches. Window off alone worked poorly with workers staying in their selected workflow. Completion time converged because every run finished the same work.
 
-Means are descriptive for this workload. The baseline models foreground admission, stable ID order and workers staying until empty/blocked, with initial/fallback choices rotating by worker ID. It does not model workers following the score badge. Each pair/pass is one item; no object queues, speculative leases, rejects, excluded coverage, switch-time cost or preference refusals. Suggested switches are accepted. Test continuous arrivals, correlated coverage, dense objects, slow or absent review, opt-out rates and heterogeneous skill before tuning defaults. The scratch script is local and ephemeral; retain a copy with experiment evidence if this proposal proceeds.
+Means are descriptive for this workload. The baseline models foreground admission, stable ID order and workers staying until empty/blocked, with initial/fallback choices rotating by worker ID. It does not model workers following the score badge. Each pair/pass is one item; no object queues, speculative leases, rejects, excluded coverage, switch-time cost or preference refusals. Suggested switches are accepted. Test continuous arrivals, correlated coverage, dense objects, slow or absent review, opt-out rates and heterogeneous skill before tuning defaults.
 
 ## Read model, API and SSE
 
