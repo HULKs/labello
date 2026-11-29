@@ -57,7 +57,10 @@ staging before sealing it.
 Browser-folder import registers each relative path, size, and BLAKE3 digest,
 then uploads bounded, idempotent chunks. It is resumable within the advertised
 limits, but the user must select the folder again after reload when the browser
-does not retain a directory handle.
+does not retain a directory handle. On reselection the browser hashes each file again.
+An exact path, size, and digest match resumes at the recorded offset. Only new
+paths consume additional file and byte capacity. A conflicting registration
+rejects the entire batch.
 
 Both transports enforce portable relative paths and reject traversal,
 collisions, symlinks, unsafe file types, source mutation, and configured byte,

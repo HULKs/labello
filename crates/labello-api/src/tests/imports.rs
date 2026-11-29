@@ -1294,7 +1294,6 @@ async fn server_directory_import_copies_selected_source_and_publishes() {
 }
 
 #[tokio::test]
-#[ignore = "package 07 reconciles registered files before counting new admissions"]
 async fn d03_reselect_folder_at_file_count_cap() {
     let temp = tempfile::tempdir().unwrap();
     let mut config = labello_storage::ImportConfig {
