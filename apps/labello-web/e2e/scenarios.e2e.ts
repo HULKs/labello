@@ -1,0 +1,119 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const workspace = '/datasets/ds/annotate?workflow=bounding_box:pixel';
+
+/** Counts the box-object commands this page sends, by endpoint. */
+function commands(page: Page) {
+	const sent = { acquire: 0, display: 0, confirm: 0 };
+	page.on('request', (request) => {
+		const match = /\/api\/work\/box-objects\/(acquire|display|confirm)$/.exec(request.url());
+		if (match && request.method() === 'POST') sent[match[1] as keyof typeof sent] += 1;
+	});
+	return sent;
+}
+
+/** Client-side navigation, as an in-app link would do it. */
+async function navigateInApp(page: Page, href: string) {
+	await page.evaluate((target) => {
+		const link = document.createElement('a');
+		link.href = target;
+		document.body.append(link);
+		link.click();
+		link.remove();
+	}, href);
+}
+
+const startLabeling = (page: Page) =>
+	page.getByRole('main').getByRole('button', { name: 'Start labeling' });
+
+test('confirms the recorded claimed object with the keyboard and reaches the empty state', async ({
+	page
+}) => {
+	await page.goto(`${workspace}&scenario=claimed`);
+	await startLabeling(page).click();
+	await expect(page.getByRole('heading', { name: 'Box drawn by an annotator' })).toBeVisible();
+	const confirm = page.getByRole('button', { name: 'Confirm & next' });
+	await expect(confirm).toHaveAttribute('aria-disabled', 'false');
+	await page.locator('body').press('Space');
+	await expect(page.getByRole('heading', { name: 'No objects need confirming' })).toBeVisible();
+	await expect(confirm).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('a work URL in a fresh tab reserves nothing until Start labeling', async ({ page }) => {
+	const sent = commands(page);
+	await page.goto(`${workspace}&scenario=claimed`);
+	await expect(page.getByRole('heading', { name: 'Nothing reserved for you yet' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Confirm & next' })).toHaveAttribute(
+		'aria-disabled',
+		'true'
+	);
+	await page.locator('body').press('Space');
+	await page.waitForTimeout(300);
+	expect(sent).toEqual({ acquire: 0, display: 0, confirm: 0 });
+	await startLabeling(page).click();
+	await expect(page.getByRole('heading', { name: 'Box drawn by an annotator' })).toBeVisible();
+	expect(sent.acquire).toBe(1);
+});
+
+test('the start form is the intent: it opens the workflow with its next object', async ({
+	page
+}) => {
+	const sent = commands(page);
+	await page.goto('/?scenario=claimed');
+	await page.getByLabel('Dataset ID').fill('ds');
+	await page.getByLabel('Workflow ID').fill('bounding_box:pixel');
+	await page.getByRole('button', { name: 'Start labeling' }).click();
+	await expect(page.getByRole('heading', { name: 'Box drawn by an annotator' })).toBeVisible();
+	expect(sent.acquire).toBe(1);
+});
+
+for (const via of ['Space', 'click'] as const) {
+	test(`leaving the workflow for the same route without one blocks confirm by ${via}`, async ({
+		page
+	}) => {
+		const sent = commands(page);
+		await page.goto(`${workspace}&scenario=claimed`);
+		await startLabeling(page).click();
+		const confirm = page.getByRole('button', { name: 'Confirm & next' });
+		await expect(confirm).toHaveAttribute('aria-disabled', 'false');
+
+		await navigateInApp(page, '/datasets/ds/annotate');
+		await expect(page).toHaveURL(/\/datasets\/ds\/annotate$/);
+		await expect(page.getByRole('heading', { name: 'Open a workflow' })).toBeVisible();
+		await expect(confirm).toHaveAttribute('aria-disabled', 'true');
+		if (via === 'Space') await page.locator('body').press('Space');
+		// aria-disabled keeps the button focusable; force the click as a pointer would.
+		else await confirm.click({ force: true });
+		await page.waitForTimeout(300);
+		expect(sent.confirm).toBe(0);
+
+		// Coming back is a fresh visit: it shows the workflow but claims nothing.
+		await page.goBack();
+		await expect(page.getByRole('heading', { name: 'Nothing reserved for you yet' })).toBeVisible();
+		expect(sent.acquire).toBe(1);
+	});
+}
+
+test('leaving during retryLater stops the automatic checks', async ({ page }) => {
+	const sent = commands(page);
+	await page.goto(`${workspace}&scenario=retryLater`);
+	await startLabeling(page).click();
+	await expect(page.getByRole('heading', { name: 'Objects are almost ready' })).toBeVisible();
+	expect(sent.acquire).toBe(1);
+	await page.getByRole('link', { name: 'Labello' }).click();
+	await expect(page.getByRole('heading', { name: 'Open a workflow' })).toBeVisible();
+	// The first automatic check would run after two seconds.
+	await page.waitForTimeout(3_000);
+	expect(sent.acquire).toBe(1);
+});
+
+test('signs in through local login, then starts labeling', async ({ page }) => {
+	const sent = commands(page);
+	await page.goto(`${workspace}&scenario=signedOut`);
+	await page.getByRole('button', { name: 'Sign in as local administrator' }).click();
+	await expect(page.getByText('Signed in as Scenario annotator')).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Nothing reserved for you yet' })).toBeVisible();
+	expect(sent.acquire).toBe(0);
+	await startLabeling(page).click();
+	await expect(page.getByRole('heading', { name: 'Box drawn by an annotator' })).toBeVisible();
+});

@@ -70,6 +70,9 @@ records document history. Preserve archived material as historical records.
   shutdown wiring, and the Tokio/Axum executable.
 - `apps/labello-wasm`: thin browser bootstrap, raw browser-folder import
   adapter, Trunk target, and deployment assets.
+- `apps/labello-web`: Svelte 5 and TypeScript web client under construction for
+  the frontend rewrite. It owns its npm lockfile and consumes the generated
+  contract through `src/lib/api/contract.ts`. It is not yet deployed.
 - `apps/egui-mcp-inspector`: standalone native inspection application with its
   own workspace, lockfile, target directory, deterministic presets, and
   opt-in live-server mode.
@@ -226,6 +229,8 @@ the task explicitly requires it. Preserve existing user data and configuration:
 - `target/`
 - `apps/egui-mcp-inspector/target/`
 - `apps/labello-wasm/dist/`
+- `apps/labello-web/node_modules/`, `build/`, `.svelte-kit/`, `test-results/`
+  and `playwright-report/`
 - `datasets/` and all managed `.labello-server/` or `.labello/` contents
 - `datasets/.labello-server/auth.json`
 - `labello.server.toml`
@@ -276,6 +281,11 @@ Run browser commands from `apps/labello-wasm`:
 trunk serve --locked --address 127.0.0.1 --port 8081
 trunk build --release --locked
 ```
+
+The rewrite's web client has its own commands, documented in
+[`apps/labello-web/README.md`](apps/labello-web/README.md) and run by the
+[web client profile](docs/verification.md#web-client). Install it only with
+`npm ci`; its `package-lock.json` changes only with its dependency graph.
 
 For a compiler-only WASM check from the root:
 

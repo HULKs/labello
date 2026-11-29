@@ -1,0 +1,111 @@
+# Labello web client
+
+The Svelte 5 and TypeScript client of the frontend rewrite. It is under
+construction and not deployed: the egui client in `apps/labello-wasm` remains
+the product until cutover. Today it implements the bounding-box Objects pass
+slice: acquire, display and confirm, with every acquisition outcome.
+
+## Stack
+
+- **SvelteKit in single-page mode** with `@sveltejs/adapter-static`
+  (`fallback: 'index.html'`, `ssr = false`). The output is a static bundle with
+  hashed immutable assets under `_app/immutable/`. At cutover, Caddy serves it
+  on the same origin as `/api` and falls back to `index.html` for history
+  routes (F4). That Caddy fallback and the immutable-asset cache headers are
+  cutover work (packages 28 and 44); the current deployment does not serve this
+  bundle. There is no Node server in production. SvelteKit was chosen over a plain
+  Vite router for typed route parameters, `beforeNavigate` for the shared
+  draft and lease decision path, and shallow routing for the query-state
+  Statistics and Settings overlays (area 15).
+- **Generated contract.** `crates/labello-contract/api.d.ts` is generated from
+  the Rust OpenAPI document. Only `src/lib/api/contract.ts` imports it and the
+  recorded fixtures. `src/lib/api/client.ts` wraps `openapi-fetch`, adds the
+  session CSRF header and maps failures once. `src/lib/api/decode.ts` checks
+  responses at the trust boundary; unknown union members fail the TypeScript
+  check until the client handles them.
+- **Server state** uses TanStack Query (session, sign-in options). Lease
+  commands go through one coordinator per tab,
+  `src/lib/work/box-objects.svelte.ts`; routes never claim on mount or release
+  on unmount. Opening a work URL reserves nothing: work starts only from
+  **Start labeling**. The shell reports the route to the coordinator, and
+  leaving the workflow cancels automatic checks and ignores late answers:
+  nothing a late answer would have changed, including the live-region
+  announcement, reaches the workspace the user moved to. The workspace shows,
+  and decides on, only the object of the workflow on the current route.
+- **Styling** is Tailwind v4 with shadcn-svelte (Bits UI) components wired to
+  the Touchline tokens in `src/app.css`. Dark only. Product strings live in
+  `src/lib/strings/en.ts`.
+
+## Content Security Policy
+
+`build/index.html` boots the app with an inline `<script>` that SvelteKit
+generates, and its content changes with each build. A policy with
+`script-src 'self'` blocks it and the page stays blank. Before Caddy sends a
+CSP for this bundle, the cutover must allow that script, for example with
+SvelteKit's `kit.csp` in `hash` mode or a header that carries the build's
+script hash. `'unsafe-inline'` is not an acceptable fix. No CSP is sent for the
+bundle today.
+
+## Commands
+
+Use the Node.js version in `.nvmrc` and npm, the pinned `packageManager`.
+Install only with `npm ci`; dependency changes go through the frontend package
+owner so the lockfile has one writer.
+
+```sh
+npm ci
+npm run dev            # http://127.0.0.1:8081, /api proxied to 127.0.0.1:8080
+npm run check          # strict TypeScript and Svelte
+npm run lint           # Prettier and ESLint
+npx playwright install chromium
+npm run test:unit      # Vitest: node unit tests and Chromium component tests
+npm run build && npm run check:bundle
+npm run test:e2e       # Playwright against MSW scenarios
+npm run test:e2e:live  # Playwright against a disposable real server
+```
+
+The dev server uses port 8081 so it matches the default `browserOrigins` in
+`labello.server.example.toml`; stop Trunk first. Start the API from the
+repository root with `cargo run --locked -p labello-server`. Set
+`LABELLO_API_ORIGIN` to proxy elsewhere.
+
+## Scenarios
+
+In development, `?scenario=<name>` replaces the server with a named MSW
+scenario for that tab, and `?scenario=live` returns to the proxy. The switcher
+below the page lists them. Scenario code, MSW and its worker never reach
+production builds, which `npm run check:bundle` enforces.
+
+| Scenario           | Behavior                                                                                                                 |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `claimed`          | One object to confirm, then the queue is empty                                                                           |
+| `empty`            | No objects need confirming                                                                                               |
+| `blocked`          | Recorded `imbalanceLimit` reason                                                                                         |
+| `retryLater`       | Objects still being prepared                                                                                             |
+| `conflict`         | The first confirmation has a stale revision; reload, then confirm                                                        |
+| `duplicateReceipt` | The first confirmation commits but its response is lost; the retry reuses the operation ID and gets the original receipt |
+| `errorEnvelope`    | Recorded `forbidden` error envelope                                                                                      |
+| `signedOut`        | Signed out with local sign-in offered                                                                                    |
+
+Every scenario starts from `crates/labello-contract/fixtures/box-object-responses.json`,
+which the `labello-api` box-object test records from the real server. Scenario
+sessions use a placeholder CSRF value; no fixture or test carries a credential.
+
+## Live mode
+
+`npm run test:e2e:live` expects `target/debug/labello-server`. Build it with
+`cargo build --locked -p labello-server` from the repository root, or set
+`LABELLO_SERVER_BIN`. The setup writes a configuration with a temporary
+datasets root, loopback development login and the preview origin, starts the
+server, and removes the root afterwards. `LABELLO_E2E_API_PORT` and
+`LABELLO_E2E_WEB_PORT` change the ports (18080 and 4175). The live journeys
+hold a real session, so they record no trace, video or HAR, which would capture
+the CSRF value and session cookie. A failure keeps a screenshot and the error
+context. Authenticated seeding runs inside the page, so the CSRF value never
+reaches Playwright's call logs. The journey signs in,
+seeds one box through the current administration routes, then acquires,
+displays and confirms it across a stale revision and replays the committed
+confirmation. Two more journeys hold the automatic acquire after a
+confirmation, leave through the Labello link and come back with Back or open a
+different workflow, then release it and check that the live region stays
+empty.

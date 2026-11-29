@@ -1,0 +1,252 @@
+/*
+ * Touchline tokens (docs/archive/plans/frontend-rewrite/design/design-system.md).
+ * Dark only (F1). Labello tokens first, then the shadcn-svelte slots that point
+ * at them, then both exposed to Tailwind through @theme inline. Package 27 owns
+ * the full component set; this file carries tokens and global rules only.
+ */
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn-svelte/tailwind.css';
+@import '@fontsource-variable/atkinson-hyperlegible-next';
+@import '@fontsource-variable/atkinson-hyperlegible-mono';
+
+:root {
+	color-scheme: dark;
+
+	/* Chrome */
+	--lb-ground: #16121b;
+	--lb-surface: #211b28;
+	--lb-raised: #2b2434;
+	--lb-sunken: #120e16;
+	--lb-rule: #3b3346;
+	--lb-edge: #7e7292;
+	--lb-ink: #efeaf3;
+	--lb-ink-muted: #a89fb4;
+	--lb-ink-faint: #8a7f9b;
+	--lb-signal: #c2aeff;
+	--lb-signal-hover: #d4c5ff;
+	--lb-signal-press: #ae96f5;
+	--lb-signal-ink: #1a1226;
+	--lb-focus: #c2aeff;
+	--lb-scrim: rgb(10 7 14 / 0.72);
+
+	/* States: each one also has a fixed shape and word */
+	--lb-state-complete: #efeaf3;
+	--lb-state-review: #c2aeff;
+	--lb-state-progress: #a89fb4;
+	--lb-state-pending: #a89fb4;
+	--lb-state-correction: #f2b84b;
+	--lb-state-warning: #f2b84b;
+	--lb-state-danger: #ff7a7c;
+	--lb-state-excluded: #a89fb4;
+	--lb-state-saved: #a89fb4;
+
+	/* Completeness ramp, brighter is closer to done */
+	--lb-done-0: #efeaf3;
+	--lb-done-1: #a89fb4;
+	--lb-done-2: #6e6380;
+	--lb-done-3: #463d52;
+
+	/* Annotation overlay ink and halo */
+	--lb-class-ink: #140e1a;
+	--lb-halo: #000000;
+
+	/* Type */
+	--lb-font-sans:
+		'Atkinson Hyperlegible Next Variable', 'Atkinson Hyperlegible Next', 'Atkinson Hyperlegible',
+		system-ui, sans-serif;
+	--lb-font-mono:
+		'Atkinson Hyperlegible Mono Variable', 'Atkinson Hyperlegible Mono', ui-monospace,
+		'SFMono-Regular', Menlo, monospace;
+
+	/* Space, 4 px base */
+	--lb-space-1: 4px;
+	--lb-space-2: 8px;
+	--lb-space-3: 12px;
+	--lb-space-4: 16px;
+	--lb-space-5: 24px;
+	--lb-space-6: 32px;
+	--lb-space-7: 48px;
+	--lb-space-8: 64px;
+
+	/* Radii grow with the object */
+	--lb-radius-mark: 3px;
+	--lb-radius-control: 6px;
+	--lb-radius-panel: 10px;
+	--lb-radius-sheet: 14px;
+	--lb-radius-pill: 999px;
+
+	/* Elevation, floating content only */
+	--lb-shadow-float: 0 8px 24px rgb(6 3 10 / 0.55), 0 0 0 1px var(--lb-rule);
+	--lb-shadow-sheet: 0 24px 64px rgb(6 3 10 / 0.7), 0 0 0 1px var(--lb-rule);
+
+	/* Motion answers actions only */
+	--lb-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+	--lb-dur-1: 100ms;
+	--lb-dur-2: 180ms;
+	--lb-dur-3: 240ms;
+	--lb-dur-rail: 600ms;
+
+	/* shadcn-svelte slots. Its `accent` is a hover surface; Labello lilac is `primary`. */
+	--background: var(--lb-ground);
+	--foreground: var(--lb-ink);
+	--card: var(--lb-surface);
+	--card-foreground: var(--lb-ink);
+	--popover: var(--lb-raised);
+	--popover-foreground: var(--lb-ink);
+	--primary: var(--lb-signal);
+	--primary-foreground: var(--lb-signal-ink);
+	--secondary: var(--lb-raised);
+	--secondary-foreground: var(--lb-ink);
+	--muted: var(--lb-surface);
+	--muted-foreground: var(--lb-ink-muted);
+	--accent: var(--lb-raised);
+	--accent-foreground: var(--lb-ink);
+	--destructive: var(--lb-state-danger);
+	--border: var(--lb-rule);
+	--input: var(--lb-edge);
+	--ring: var(--lb-focus);
+	--radius: 0.625rem;
+	--sidebar: var(--lb-surface);
+	--sidebar-foreground: var(--lb-ink);
+	--sidebar-primary: var(--lb-signal);
+	--sidebar-primary-foreground: var(--lb-signal-ink);
+	--sidebar-accent: var(--lb-raised);
+	--sidebar-accent-foreground: var(--lb-ink);
+	--sidebar-border: var(--lb-rule);
+	--sidebar-ring: var(--lb-focus);
+	/* Charts use the completeness ramp, never class colours */
+	--chart-1: var(--lb-done-0);
+	--chart-2: var(--lb-done-1);
+	--chart-3: var(--lb-done-2);
+	--chart-4: var(--lb-done-3);
+	--chart-5: var(--lb-state-review);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	:root {
+		--lb-dur-1: 0ms;
+		--lb-dur-2: 0ms;
+		--lb-dur-3: 0ms;
+		--lb-dur-rail: 0ms;
+	}
+}
+
+@theme inline {
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-accent: var(--accent);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-destructive: var(--destructive);
+	--color-border: var(--border);
+	--color-input: var(--input);
+	--color-ring: var(--ring);
+	--color-sidebar: var(--sidebar);
+	--color-sidebar-foreground: var(--sidebar-foreground);
+	--color-sidebar-primary: var(--sidebar-primary);
+	--color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+	--color-sidebar-accent: var(--sidebar-accent);
+	--color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+	--color-sidebar-border: var(--sidebar-border);
+	--color-sidebar-ring: var(--sidebar-ring);
+	--color-chart-1: var(--chart-1);
+	--color-chart-2: var(--chart-2);
+	--color-chart-3: var(--chart-3);
+	--color-chart-4: var(--chart-4);
+	--color-chart-5: var(--chart-5);
+
+	--color-lb-ground: var(--lb-ground);
+	--color-lb-surface: var(--lb-surface);
+	--color-lb-raised: var(--lb-raised);
+	--color-lb-sunken: var(--lb-sunken);
+	--color-lb-rule: var(--lb-rule);
+	--color-lb-edge: var(--lb-edge);
+	--color-lb-ink: var(--lb-ink);
+	--color-lb-muted: var(--lb-ink-muted);
+	--color-lb-faint: var(--lb-ink-faint);
+	--color-lb-signal: var(--lb-signal);
+	--color-lb-signal-hover: var(--lb-signal-hover);
+	--color-lb-signal-press: var(--lb-signal-press);
+	--color-lb-signal-ink: var(--lb-signal-ink);
+	--color-lb-complete: var(--lb-state-complete);
+	--color-lb-review: var(--lb-state-review);
+	--color-lb-progress: var(--lb-state-progress);
+	--color-lb-warning: var(--lb-state-warning);
+	--color-lb-danger: var(--lb-state-danger);
+	--color-lb-done-0: var(--lb-done-0);
+	--color-lb-done-1: var(--lb-done-1);
+	--color-lb-done-2: var(--lb-done-2);
+	--color-lb-done-3: var(--lb-done-3);
+
+	--radius-sm: calc(var(--radius) * 0.6);
+	--radius-md: calc(var(--radius) * 0.8);
+	--radius-lg: var(--radius);
+	--radius-xl: calc(var(--radius) * 1.4);
+	--radius-mark: 3px;
+	--radius-control: 6px;
+	--radius-panel: 10px;
+	--radius-sheet: 14px;
+
+	--font-sans: var(--lb-font-sans);
+	--font-mono: var(--lb-font-mono);
+
+	/* Minor third from a 15 px base, in rem so zoom and text enlargement work */
+	--text-xs: 0.781rem;
+	--text-xs--line-height: 1.35;
+	--text-sm: 0.844rem;
+	--text-sm--line-height: 1.4;
+	--text-base: 0.938rem;
+	--text-base--line-height: 1.5;
+	--text-lg: 1.125rem;
+	--text-lg--line-height: 1.35;
+	--text-xl: 1.344rem;
+	--text-xl--line-height: 1.25;
+	--text-2xl: 1.625rem;
+	--text-2xl--line-height: 1.2;
+	--text-3xl: 1.938rem;
+	--text-3xl--line-height: 1.1;
+	--text-display: 2.813rem;
+	--text-display--line-height: 1;
+
+	--ease-lb: var(--lb-ease);
+	--shadow-float: var(--lb-shadow-float);
+	--shadow-sheet: var(--lb-shadow-sheet);
+}
+
+@layer base {
+	* {
+		@apply border-border;
+	}
+	html {
+		@apply font-sans;
+		font-size: 100%;
+	}
+	body {
+		@apply bg-background text-base text-foreground;
+		min-height: 100dvh;
+		-webkit-font-smoothing: antialiased;
+	}
+	h1,
+	h2,
+	h3 {
+		text-wrap: balance;
+	}
+	/* A 2 px shape change on every interactive element, never colour alone */
+	:focus-visible {
+		outline: 2px solid var(--lb-focus);
+		outline-offset: 2px;
+	}
+	kbd {
+		font-family: var(--lb-font-sans);
+	}
+}
