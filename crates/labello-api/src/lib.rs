@@ -13,4 +13,4 @@ mod tests;
 
 pub use handlers::{production_service, serve};
 pub use oauth::GithubOAuthConfig;
-pub use state::ApiState;
+pub use state::{ApiState, EnrollmentPolicy};

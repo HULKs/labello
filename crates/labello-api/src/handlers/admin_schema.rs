@@ -77,7 +77,7 @@ pub(super) fn validate_annotation_schema(
             return Err(error("instructions.title", "required"));
         }
         for (j, path) in task.instructions.example_images.iter().enumerate() {
-            if !valid_relative_path(path) {
+            if labello_storage::tutorial::tutorial_content_type(path).is_none() {
                 return Err(error(
                     &format!("instructions.exampleImages[{j}]"),
                     "invalidPath",

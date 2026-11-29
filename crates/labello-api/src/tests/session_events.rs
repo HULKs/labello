@@ -128,14 +128,12 @@ async fn session_events_follow_commits_lag_revocation_logout_and_restart() {
     restarted
         .changes
         .publish(Change::DatasetJobs(dataset.clone()));
+    let repo = restarted.repo(&dataset).unwrap();
+    let (writer, mut config) = repo.config_writer().await.unwrap();
     config.role_assignments.clear();
-    restarted
-        .repo(&dataset)
-        .unwrap()
-        .save_dataset(&config)
-        .await
-        .unwrap();
+    writer.commit(&config).await.unwrap();
     restarted.changes.publish(Change::Imports(admin));
+    assert_eq!(next(&mut stream).await.1, resync);
     assert_eq!(next(&mut stream).await.1, json!({"type":"importsChanged"}));
     let logout = production_router(restarted)
         .oneshot(

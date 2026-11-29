@@ -8,16 +8,17 @@ pub struct CurrentUserActivity {
     pub counts: labello_domain::DailyActivityCounts,
 }
 
-/// Server-wide presence. Contains no assignment, image, or session identifiers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Presence in the viewer’s datasets. Contains no assignment, image, or session identifiers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerPresence {
     pub users: Vec<PresentUser>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PresentUser {
+    #[schemars(with = "String")]
     pub user_id: UserId,
     /// Presentation metadata only; identity and ownership use `user_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -28,9 +29,10 @@ pub struct PresentUser {
     pub datasets: Vec<PresenceDataset>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PresenceDataset {
+    #[schemars(with = "String")]
     pub dataset_id: DatasetId,
     pub name: String,
 }

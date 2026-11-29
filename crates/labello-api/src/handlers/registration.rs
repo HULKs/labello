@@ -19,6 +19,18 @@ fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
             .subschema_for::<labello_contract::ErrorEnvelope>()
     });
     ApiRouter::new()
+        .api_route(
+            "/presence",
+            get_with(presence::server_presence, |op| {
+                op.id("serverPresence")
+                    .security_requirement("session")
+                    .response::<200, Json<labello_client::ServerPresence>>()
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/tasks/{task_id}/tutorial-images/{index}",
+            get_with(tutorial::image, contract::tutorial_image),
+        )
         .api_route("/events", get_with(events::events, contract::events))
         .api_route(
             "/jobs",
@@ -248,7 +260,7 @@ fn mounted_routes(
 ) -> Router<ApiState> {
     let legacy = legacy_routes! {
         "/health" => get(health);
-        "/presence" => get(presence::server_presence);
+
         "/deployment/readiness" => get(deployment::readiness);
         "/me" => get(me);
         "/auth/local-admin" => post(local_admin_login);

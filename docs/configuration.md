@@ -554,3 +554,15 @@ Interactive requests have priority between batch items. Up to 64 wait for admiss
 for at most 30 seconds; saturation returns busy; managed preparation reports its pending or failed state.
 
 The revisioned configuration API accepts `switchDwell` from 1 through 32. Missing values in existing workflow queue settings default to 8. The API preserves the legacy imbalance policy.
+
+## First GitHub login
+
+The top-level `enrollment` setting accepts `"auto"` (default) or `"invitation"`.
+An existing configuration that omits it keeps automatic enrollment. On first
+GitHub login, automatic enrollment assigns Annotator on each readable dataset
+unless the account already has a nonempty grant there. Invitation mode creates
+the account and session with only the grants an administrator has assigned.
+
+To switch an installation, add `enrollment = "invitation"` above the first
+TOML section and restart the server. Review existing dataset memberships
+separately. Changing this setting affects future accounts only.

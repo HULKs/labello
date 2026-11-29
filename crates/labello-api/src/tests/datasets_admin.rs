@@ -1207,6 +1207,12 @@ async fn configuration_rejects_invalid_schema_at_the_edited_field() {
             "tasks[0].instructions.exampleImages[0]",
             "invalidPath",
         ),
+        (
+            "/tasks/0/instructions/exampleImages",
+            json!(["tutorial/a.svg"]),
+            "tasks[0].instructions.exampleImages[0]",
+            "invalidPath",
+        ),
     ] {
         let mut form = original.clone();
         *form.pointer_mut(pointer).unwrap() = value;

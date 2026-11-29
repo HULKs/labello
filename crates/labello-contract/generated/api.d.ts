@@ -4,6 +4,38 @@
  */
 
 export interface paths {
+    "/presence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["serverPresence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["serverPresenceHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/tasks/{task_id}/tutorial-images/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tutorialImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["tutorialImageHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/events": {
         parameters: {
             query?: never;
@@ -749,6 +781,18 @@ export interface components {
             kind: "migration";
             objectGroupId: string;
         };
+        PresenceDataset: {
+            datasetId: string;
+            name: string;
+        };
+        PresentUser: {
+            datasets: components["schemas"]["PresenceDataset"][];
+            /** @description Presentation metadata only; identity and ownership use `user_id`. */
+            githubLogin?: string | null;
+            /** @description Public avatar metadata; never used for identity or ownership. */
+            githubUserId?: string | null;
+            userId: string;
+        };
         Preview: {
             labelClasses: {
                 description?: string | null;
@@ -805,6 +849,10 @@ export interface components {
             /** @constant */
             status: "unsupported";
         };
+        /** @description Presence in the viewer’s datasets. Contains no assignment, image, or session identifiers. */
+        ServerPresence: {
+            users: components["schemas"]["PresentUser"][];
+        };
         /** @description JSON carried in the data field of an EventSource message. */
         SessionEvent: {
             /** @constant */
@@ -841,6 +889,12 @@ export interface components {
         TakeoverResult: {
             assignmentId: string;
             generation: components["schemas"]["DecimalU64"];
+        };
+        TutorialPath: {
+            dataset_id: string;
+            /** Format: uint32 */
+            index: number;
+            task_id: string;
         };
         /** @enum {string} */
         UnsupportedReason: "adapterUnavailable" | "unknownKind" | "unsupportedRevision";
@@ -924,6 +978,174 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    serverPresence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Presence in the viewer’s datasets. Contains no assignment, image, or session identifiers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerPresence"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    serverPresenceHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Presence in the viewer’s datasets. Contains no assignment, image, or session identifiers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tutorialImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                index: number;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Configured tutorial image */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    "X-Content-Type-Options": "nosniff";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    tutorialImageHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                index: number;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Configured tutorial image */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    "X-Content-Type-Options": "nosniff";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     sessionEvents: {
         parameters: {
             query?: never;

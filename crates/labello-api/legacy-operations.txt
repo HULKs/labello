@@ -38,7 +38,6 @@ GET /imports/{import_id}/plan
 GET /keybindings
 GET /keybindings/legacy
 GET /me
-GET /presence
 GET /stats
 HEAD /auth/github/login
 HEAD /datasets
@@ -80,7 +79,6 @@ HEAD /imports/{import_id}/plan
 HEAD /keybindings
 HEAD /keybindings/legacy
 HEAD /me
-HEAD /presence
 HEAD /stats
 POST /auth/local-admin
 POST /datasets

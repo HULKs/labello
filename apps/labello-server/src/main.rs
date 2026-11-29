@@ -24,6 +24,8 @@ struct ServerConfig {
     browser_origins: Vec<String>,
     session_cookie_secure: bool,
     development_auth: DevelopmentAuthConfig,
+    #[serde(default)]
+    enrollment: labello_api::EnrollmentPolicy,
     github_oauth: Option<GithubOAuthFileConfig>,
     #[serde(default)]
     import: Option<ImportFileConfig>,
@@ -63,6 +65,7 @@ impl Default for ServerConfig {
             development_auth: DevelopmentAuthConfig {
                 local_admin_login: true,
             },
+            enrollment: Default::default(),
             github_oauth: None,
             import: None,
             previews: Default::default(),
@@ -216,6 +219,7 @@ async fn build_state(config: ServerConfig, bind: SocketAddr) -> anyhow::Result<A
     let mut state = ApiState::new(&datasets_root)
         .with_browser_origins(config.browser_origins)
         .context("invalid browserOrigins")?
+        .with_enrollment(config.enrollment)
         .with_session_cookie_secure(config.session_cookie_secure)
         .with_bootstrap_admins(bootstrap_admins)
         .with_local_admin_login(local_admin_user_id)
@@ -289,6 +293,19 @@ sessionCookieSecure = true
 [developmentAuth]
 localAdminLogin = false
 "#;
+
+    #[test]
+    fn first_login_enrollment_defaults_to_auto() {
+        use labello_api::EnrollmentPolicy::{Auto, Invitation};
+        for (setting, expected) in [
+            ("", Auto),
+            ("enrollment = \"auto\"", Auto),
+            ("enrollment = \"invitation\"", Invitation),
+        ] {
+            let config: ServerConfig = toml::from_str(&format!("{setting}\n{CONFIG}")).unwrap();
+            assert_eq!(config.enrollment, expected);
+        }
+    }
 
     #[test]
     fn parses_required_server_schema() {

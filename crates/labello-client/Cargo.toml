@@ -11,6 +11,7 @@ labello-domain = { path = "../labello-domain" }
 reqwest = { workspace = true, features = ["cookies", "stream"] }
 futures.workspace = true
 image.workspace = true
+schemars = "0.9"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

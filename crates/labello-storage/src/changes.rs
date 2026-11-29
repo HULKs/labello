@@ -5,6 +5,7 @@ use tokio::sync::broadcast;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Change {
     Dataset(DatasetId),
+    MembershipRevoked(DatasetId, std::collections::BTreeSet<UserId>),
     DatasetJobs(DatasetId),
     JobProgress(
         DatasetId,

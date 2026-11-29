@@ -109,7 +109,8 @@ redacted logs. Clients must display the `x-request-id`, not raw internal state.
 | `GET /keybindings` | Session, own account | No input → global `KeybindingSet`, defaults when not saved; `Cache-Control: no-store` |
 | `PUT /keybindings` | Session, same user; CSRF | `KeybindingSet` → normalized global `KeybindingSet` |
 | `GET /keybindings/legacy` | Session, own account; any role in source dataset | No input → saved `LegacyKeybindings[]` for explicit migration; empty after a global save; `Cache-Control: no-store` |
-| `GET /presence` | Authenticated, server-wide | No input → active lease holders, optional GitHub logins/account IDs, and their dataset IDs/names; `ServerPresence`, `Cache-Control: no-store` |
+| `GET /datasets/{dataset_id}/tasks/{task_id}/tutorial-images/{index}` | Any dataset role | Zero-based example index → PNG, JPEG or WebP with `private, no-store` and `nosniff`. An unavailable example returns 404 individually. |
+| `GET /presence` | Session, member datasets | No input → active lease holders, optional GitHub logins/account IDs, and their dataset IDs/names; `ServerPresence`, `Cache-Control: no-store` |
 | `GET /health` | Public | No input → `{"ok":true,"service":"labello"}` |
 | `GET /capabilities` | Public | Build-time kind and conversion manifest with editor payload revisions, JSON Schemas and adapter availability |
 | `GET /build-information` | Public, no session or CSRF token | No input → compiled artifact `releaseTag` and `sourceCommit`, independently of readiness; `Cache-Control: no-store` |
@@ -293,12 +294,12 @@ under the same lease rules, even when they are the only active user. Users are
 deduplicated and sorted by internal ID, with datasets sorted by ID. Presentation
 metadata never changes identity or assignment ownership.
 
-This endpoint deliberately exposes active usernames and dataset names across
-server dataset-role boundaries to authenticated users. It grants no dataset
-access and returns no assignment IDs, image identities, geometry or session
-information. Query parameters cannot select a different requesting user.
-Unauthenticated requests fail. An unreadable registered dataset fails the
-request instead of reporting a potentially false empty presence list.
+The server checks the viewer’s current membership before reading each dataset’s
+lease holders. A signed-in viewer without grants receives an empty list.
+A `datasetChanged` stream event invalidates presence. A removed member receives
+a `resync` without the dataset ID and refetches their authorized reads.
+On session replacement or logout the old stream closes. Sibling tabs can read
+`GET /me` after a session-change broadcast to obtain the current account and CSRF token.
 
 Presence reads never claim, renew or release leases. Closing a browser does not
 release its leases automatically; the existing lease-expiry policy applies.

@@ -69,21 +69,23 @@ pub fn has_dataset_role(metadata: &DatasetMetadata, user_id: &UserId, role: &Dat
 }
 
 pub fn ensure_any_dataset_role(metadata: &DatasetMetadata, actor: &Actor) -> ApiResult<()> {
-    let allowed = metadata.role_assignments.iter().any(|assignment| {
-        assignment.dataset_id == metadata.dataset_id
-            && assignment.user_id == actor.user_id
-            && !assignment.roles.is_empty()
-    });
-    if allowed {
-        Ok(())
-    } else {
-        crate::logging::record_actor(actor);
-        crate::logging::record_dataset(&metadata.dataset_id);
-        Err(ApiError::RoleDenied(format!(
-            "user {} has no role for dataset {}",
-            actor.user_id, metadata.dataset_id
-        )))
+    if dataset_member(metadata, &actor.user_id) {
+        return Ok(());
     }
+    crate::logging::record_actor(actor);
+    crate::logging::record_dataset(&metadata.dataset_id);
+    Err(ApiError::RoleDenied(format!(
+        "user {} has no role for dataset {}",
+        actor.user_id, metadata.dataset_id
+    )))
+}
+
+pub fn dataset_member(metadata: &DatasetMetadata, user: &UserId) -> bool {
+    metadata.role_assignments.iter().any(|assignment| {
+        assignment.dataset_id == metadata.dataset_id
+            && &assignment.user_id == user
+            && !assignment.roles.is_empty()
+    })
 }
 
 pub fn ensure_bootstrap_admin(

@@ -59,7 +59,7 @@ Advanced connection on the login page permits an endpoint override.
 
 GitHub OAuth requires the server settings and callback described in
 [configuration](configuration.md#github-oauth). GitHub accounts use internal
-IDs such as `github_123456`. On first login they receive annotator access to
+IDs such as `github_123456`. With the default enrollment policy, on first login they receive annotator access to
 existing datasets without a role assignment; data admins can change that access.
 Dataset creation still requires inclusion in `bootstrapAdmins`.
 

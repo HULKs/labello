@@ -26,3 +26,4 @@ pub use preview::{EncodedPreview, PreviewCache, PreviewConfig, PreviewError, Pre
 pub use repository::*;
 
 pub use keybindings::UserPreferencesStore;
+pub mod tutorial;
