@@ -46,8 +46,20 @@ impl DatasetRepository {
         &self,
         image_id: &ImageId,
         actor: &Actor,
+        payloads: Vec<EventPayload>,
+        previous: Option<&Assignment>,
+    ) -> StorageResult<(Vec<EventLogEntry>, ImageState)> {
+        self.commit_payloads_unlocked(image_id, actor, payloads, previous, None)
+            .await
+    }
+
+    pub(super) async fn commit_payloads_unlocked(
+        &self,
+        image_id: &ImageId,
+        actor: &Actor,
         mut payloads: Vec<EventPayload>,
         previous: Option<&Assignment>,
+        confirmation_id: Option<&labello_domain::EventId>,
     ) -> StorageResult<(Vec<EventLogEntry>, ImageState)> {
         // 1. Load the replay-validated cache base from the authoritative event log.
         let mut next_state = self.load_image_state(image_id).await?;
@@ -86,6 +98,11 @@ impl DatasetRepository {
                 timestamp,
                 payload,
             );
+            if let Some(id) = confirmation_id
+                && matches!(&event.payload, EventPayload::Workflow { event } if matches!(event.as_ref(), labello_domain::WorkflowEvent::ItemConfirmed { .. }))
+            {
+                event.event_id = id.clone();
+            }
             event.bounding_box_visibility = next_state.bounding_box_visibility;
             next_state.apply_event(&event)?;
             events.push(event);

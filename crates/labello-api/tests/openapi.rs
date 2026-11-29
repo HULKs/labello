@@ -276,3 +276,14 @@ async fn capability_manifest_matches_bundled_client_fixture() {
     .unwrap();
     assert_eq!(value, expected);
 }
+
+#[test]
+fn oauth_callback_is_browser_navigation() {
+    let document = serde_json::to_value(labello_api::handlers::openapi_document()).unwrap();
+    let callback = &document["paths"]["/auth/github/callback"]["get"];
+    assert_eq!(callback["x-browser-navigation"], true);
+    let redirect = &callback["responses"]["303"];
+    assert_eq!(redirect["headers"]["Location"]["required"], true);
+    assert!(redirect.get("content").is_none());
+    assert_eq!(callback["operationId"], "githubCallback");
+}

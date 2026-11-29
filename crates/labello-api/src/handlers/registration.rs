@@ -9,7 +9,10 @@ use axum::routing::{get, post, put};
 use tracing::Instrument;
 
 fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
-    use aide::axum::{ApiRouter, routing::get_with};
+    use aide::axum::{
+        ApiRouter,
+        routing::{get_with, post_with},
+    };
     aide::generate::in_context(|ctx| {
         ctx.schema
             .subschema_for::<labello_contract::ErrorEnvelope>()
@@ -72,6 +75,24 @@ fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
         .api_route(
             "/auth/github/callback",
             get_with(oauth_routes::github_callback, contract::callback),
+        )
+        .api_route(
+            "/work/box-objects/acquire",
+            post_with(box_objects::acquire, |op| {
+                contract::work_command(op).id("acquireBoxObject")
+            }),
+        )
+        .api_route(
+            "/work/box-objects/display",
+            post_with(box_objects::display, |op| {
+                contract::work_command(op).id("displayBoxObject")
+            }),
+        )
+        .api_route(
+            "/work/box-objects/confirm",
+            post_with(box_objects::confirm, |op| {
+                contract::work_command(op).id("confirmBoxObject")
+            }),
         )
         .api_route(
             "/logout",

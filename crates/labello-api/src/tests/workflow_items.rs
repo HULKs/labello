@@ -84,51 +84,6 @@ async fn availability_reads_do_not_prepare_or_write_dataset_work() {
 }
 
 #[tokio::test]
-#[ignore = "package 08 distinguishes empty and balance-blocked work item claims"]
-async fn d05_item_prefetch_distinguishes_balance_denial_from_empty() {
-    let temp = tempfile::tempdir().unwrap();
-    let state = ApiState::new(temp.path());
-    let app = router(state.clone());
-    create_dataset(&app).await;
-    configure_pixel_task(&app).await;
-    let repo = state.repo(&"ds".into()).unwrap();
-    let mut config = repo.load_dataset_config().await.unwrap();
-    let mut peer = config.tasks[0].clone();
-    peer.task_id = "peer".into();
-    config.tasks.push(peer);
-    config.preload_queue_size = 2;
-    config.imbalance = Some(labello_domain::ImbalanceConfig {
-        enforce: true,
-        max_difference: 1,
-    });
-    repo.save_dataset(&config).await.unwrap();
-    let claim = json!({ "selection": {"taskId":"bounding_box:pixel","kind":"annotation","variant":"overview"}, "prefetch": true });
-    let path = "/datasets/ds/work-items/claim";
-    let (status, empty) =
-        import_json_request(&app, "POST", path, "admin", None, claim.clone()).await;
-    assert_eq!(status, StatusCode::OK);
-    upload_test_image(&app, "one.png", &png_bytes(2, 2)).await;
-    upload_test_image(&app, "two.png", &png_bytes(3, 2)).await;
-    let (status, first) =
-        import_json_request(&app, "POST", path, "admin", None, claim.clone()).await;
-    assert_eq!(status, StatusCode::OK);
-    let mut next = claim;
-    next["excluded"] =
-        json!([{"imageId":first["imageId"].as_str().unwrap(),"item":{"kind":"overview"}}]);
-    let (status, blocked) =
-        import_json_request(&app, "POST", path, "admin", None, next.clone()).await;
-    assert_eq!(status, StatusCode::OK);
-    config.imbalance = None;
-    repo.save_dataset(&config).await.unwrap();
-    let (status, available) = import_json_request(&app, "POST", path, "admin", None, next).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(available["assignmentId"].is_string());
-    assert_eq!(empty["outcome"], "empty");
-    assert_eq!(blocked["outcome"], "blocked");
-    assert_eq!(blocked["reason"], "imbalanceLimit");
-}
-
-#[tokio::test]
 #[ignore = "package 08 scopes an account's reservations to its workspace tabs"]
 async fn d06_leaving_unused_tab_preserves_own_other_tab_reservation() {
     let temp = tempfile::tempdir().unwrap();

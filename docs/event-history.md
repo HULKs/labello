@@ -283,3 +283,10 @@ Objects receipt and score owner. Older caches rebuild from unchanged events.
 Events at every committed boundary must replay to the same state. Snapshot and
 offline serialization preserve the new fields; offline mutation cannot author
 server-owned workflow events or bypass an online item lease.
+
+A bundled bounding-box Objects confirmation uses the existing
+`WorkflowEvent::ItemConfirmed` event. The transaction derives its event ID
+from the dataset, actor, assignment, image, task, operation ID and expected
+revision. A retry reauthorizes the annotator and checks the committed event log
+under the image lock. The receipt survives a process restart and state-cache
+rebuild. Other confirmation writers retain their existing event IDs.

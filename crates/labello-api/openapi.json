@@ -607,7 +607,8 @@
           {
             "oauthFlow": []
           }
-        ]
+        ],
+        "x-browser-navigation": true
       },
       "head": {
         "operationId": "githubCallbackHead",
@@ -673,6 +674,224 @@
         "security": [
           {
             "oauthFlow": []
+          }
+        ],
+        "x-browser-navigation": true
+      }
+    },
+    "/work/box-objects/acquire": {
+      "post": {
+        "operationId": "acquireBoxObject",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "description": "Acquire one bounding-box Objects-pass annotation item.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcquireBoxObject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcquireOutcome"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/work/box-objects/display": {
+      "post": {
+        "operationId": "displayBoxObject",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkItemTarget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoxObjectItem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/work/box-objects/confirm": {
+      "post": {
+        "operationId": "confirmBoxObject",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmBoxObject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmationReceipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
           }
         ]
       }
@@ -1076,6 +1295,111 @@
       }
     },
     "schemas": {
+      "AcquireBoxObject": {
+        "description": "Acquire one bounding-box Objects-pass annotation item.",
+        "type": "object",
+        "properties": {
+          "datasetId": {
+            "type": "string"
+          },
+          "excludedAssignmentIds": {
+            "description": "Active leases already queued by this worker.",
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string"
+            }
+          },
+          "prefetch": {
+            "type": "boolean",
+            "default": false
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "datasetId",
+          "taskId"
+        ]
+      },
+      "AcquireOutcome": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "assignmentId": {
+                "type": "string"
+              },
+              "imageId": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string",
+                "const": "claimed"
+              },
+              "revision": {
+                "type": "string"
+              },
+              "source": {
+                "$ref": "#/components/schemas/ObjectSource"
+              },
+              "taskId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "outcome",
+              "assignmentId",
+              "imageId",
+              "taskId",
+              "source",
+              "revision"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "const": "empty"
+              }
+            },
+            "required": [
+              "outcome"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "const": "blocked"
+              },
+              "reason": {
+                "$ref": "#/components/schemas/ClaimBlockReason"
+              }
+            },
+            "required": [
+              "outcome",
+              "reason"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "const": "retryLater"
+              }
+            },
+            "required": [
+              "outcome"
+            ]
+          }
+        ]
+      },
       "AdapterSlot": {
         "oneOf": [
           {
@@ -1130,6 +1454,33 @@
           "localAdminLogin"
         ]
       },
+      "BoxObjectItem": {
+        "type": "object",
+        "properties": {
+          "assignmentId": {
+            "type": "string"
+          },
+          "imageId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ObjectSource"
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "assignmentId",
+          "imageId",
+          "taskId",
+          "source",
+          "revision"
+        ]
+      },
       "BuildIdentity": {
         "type": "object",
         "properties": {
@@ -1171,6 +1522,16 @@
         "required": [
           "kinds",
           "conversions"
+        ]
+      },
+      "ClaimBlockReason": {
+        "type": "string",
+        "enum": [
+          "imbalanceLimit",
+          "reservationLimit",
+          "overviewLimit",
+          "preparationFailed",
+          "workflowDisabled"
         ]
       },
       "Configuration": {
@@ -1649,6 +2010,41 @@
           "tasks"
         ]
       },
+      "ConfirmBoxObject": {
+        "type": "object",
+        "properties": {
+          "expectedRevision": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/WorkItemTarget"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "target",
+          "expectedRevision",
+          "operationId"
+        ]
+      },
+      "ConfirmationReceipt": {
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "eventId"
+        ]
+      },
       "ConversionCapability": {
         "type": "object",
         "properties": {
@@ -1925,6 +2321,58 @@
           "state"
         ]
       },
+      "ObjectSource": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "annotationId": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "const": "annotation"
+              }
+            },
+            "required": [
+              "kind",
+              "annotationId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "prelabel"
+              },
+              "suggestionId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "suggestionId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "migration"
+              },
+              "objectGroupId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "objectGroupId"
+            ]
+          }
+        ]
+      },
       "Preview": {
         "type": "object",
         "properties": {
@@ -2173,6 +2621,30 @@
           "adapterUnavailable",
           "unknownKind",
           "unsupportedRevision"
+        ]
+      },
+      "WorkItemTarget": {
+        "type": "object",
+        "properties": {
+          "assignmentId": {
+            "type": "string"
+          },
+          "datasetId": {
+            "type": "string"
+          },
+          "imageId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "datasetId",
+          "assignmentId",
+          "imageId",
+          "taskId"
         ]
       }
     }

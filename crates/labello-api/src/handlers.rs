@@ -28,6 +28,7 @@ use crate::{
 
 mod admin_config;
 mod admin_schema;
+mod box_objects;
 mod capabilities;
 use admin_schema::validate_annotation_schema;
 mod contract;

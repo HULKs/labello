@@ -50,10 +50,19 @@ pub(super) fn callback(mut op: TransformOperation<'_>) -> TransformOperation<'_>
         }))
         .unwrap(),
     );
+    op.inner_mut()
+        .extensions
+        .insert("x-browser-navigation".into(), true.into());
     op.id("githubCallback")
         .security_requirement("oauthFlow")
         .response::<400, Json<ErrorEnvelope>>()
         .response::<401, Json<ErrorEnvelope>>()
+}
+
+pub(super) fn work_command(op: TransformOperation<'_>) -> TransformOperation<'_> {
+    csrf_header(op)
+        .security_requirement("session")
+        .response::<409, Json<ErrorEnvelope>>()
 }
 
 pub(super) fn csrf_header(mut op: TransformOperation<'_>) -> TransformOperation<'_> {
