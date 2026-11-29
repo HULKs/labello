@@ -176,7 +176,8 @@
 				</p>
 			{/if}
 		</div>
-		<p class="sr-only" role="status">{work.status}</p>
+		<!-- Announce only for the workflow this route shows and the coordinator holds. -->
+		<p class="sr-only" role="status" data-testid="work-status">{started ? work.status : ''}</p>
 		<span class="sr-only" id="confirm-shortcut">{copy.confirmShortcutHint}</span>
 		<Button
 			variant="primary"

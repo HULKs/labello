@@ -28,9 +28,10 @@ slice: acquire, display and confirm, with every acquisition outcome.
   `src/lib/work/box-objects.svelte.ts`; routes never claim on mount or release
   on unmount. Opening a work URL reserves nothing: work starts only from
   **Start labeling**. The shell reports the route to the coordinator, and
-  leaving the workflow cancels automatic checks and ignores late answers. The
-  workspace shows, and decides on, only the object of the workflow on the
-  current route.
+  leaving the workflow cancels automatic checks and ignores late answers:
+  nothing a late answer would have changed, including the live-region
+  announcement, reaches the workspace the user moved to. The workspace shows,
+  and decides on, only the object of the workflow on the current route.
 - **Styling** is Tailwind v4 with shadcn-svelte (Bits UI) components wired to
   the Touchline tokens in `src/app.css`. Dark only. Product strings live in
   `src/lib/strings/en.ts`.
@@ -104,4 +105,7 @@ context. Authenticated seeding runs inside the page, so the CSRF value never
 reaches Playwright's call logs. The journey signs in,
 seeds one box through the current administration routes, then acquires,
 displays and confirms it across a stale revision and replays the committed
-confirmation.
+confirmation. Two more journeys hold the automatic acquire after a
+confirmation, leave through the Labello link and come back with Back or open a
+different workflow, then release it and check that the live region stays
+empty.

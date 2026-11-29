@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
-import { createLabelloApi } from '#lib/api/client.js';
+import { createLabelloApi, type ApiResult } from '#lib/api/client.js';
+import type { AcquireOutcome } from '#lib/api/contract.js';
 import { recorded } from '#lib/dev/fixtures.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import { scenarioCsrfToken, scenarioSelection, type ScenarioName } from '#lib/dev/scenarios.js';
@@ -9,18 +10,27 @@ import { start, work as copy } from '#lib/strings/en.js';
 import { BoxObjectsWork } from '#lib/work/box-objects.svelte.js';
 import BoxObjectsWorkspace from './BoxObjectsWorkspace.svelte';
 
-async function mount(scenario: ScenarioName, options: { start?: boolean } = {}) {
+async function mount(
+	scenario: ScenarioName,
+	options: {
+		start?: boolean;
+		holdAcquire?: (call: number) => Promise<ApiResult<AcquireOutcome>> | undefined;
+	} = {}
+) {
 	const seen: string[] = [];
 	const fetch = scenarioFetch(scenario);
-	const work = new BoxObjectsWork(
-		createLabelloApi({
-			fetch: (request) => {
-				seen.push(new URL(request.url).pathname);
-				return fetch(request);
-			},
-			csrfToken: () => scenarioCsrfToken
-		})
-	);
+	const api = createLabelloApi({
+		fetch: (request) => {
+			seen.push(new URL(request.url).pathname);
+			return fetch(request);
+		},
+		csrfToken: () => scenarioCsrfToken
+	});
+	let acquires = 0;
+	const work = new BoxObjectsWork({
+		...api,
+		acquireBoxObject: (body) => options.holdAcquire?.(++acquires) ?? api.acquireBoxObject(body)
+	});
 	work.follow(scenarioSelection);
 	if (options.start ?? true) work.start(scenarioSelection);
 	const screen = await render(BoxObjectsWorkspace, { work, selection: scenarioSelection });
@@ -128,6 +138,42 @@ describe('box-object workspace', () => {
 			await confirmButton().click({ force: true });
 			await new Promise((done) => setTimeout(done, 50));
 			expect(sent('/confirm')).toBe(0);
+		}
+	);
+
+	it.each([
+		['goes Back to the same workflow', scenarioSelection],
+		['opens a different workflow', { datasetId: scenarioSelection.datasetId, taskId: 'elsewhere' }]
+	] as const)(
+		'keeps the live region quiet when a held next acquire answers after the visitor %s',
+		async (_where, destination) => {
+			let answer: (value: ApiResult<AcquireOutcome>) => void = () => {};
+			const held = new Promise<ApiResult<AcquireOutcome>>((resolve) => (answer = resolve));
+			const { work, screen } = await mount('claimed', {
+				holdAcquire: (call) => (call === 2 ? held : undefined)
+			});
+			const status = page.getByTestId('work-status');
+			await confirmButton().click();
+			await expect.element(status).toHaveTextContent(copy.confirmedNext);
+
+			// The Labello link leaves the workflow ...
+			await screen.rerender({ work, selection: undefined });
+			work.follow(undefined);
+			// ... and Back, or another workflow's link, shows an idle workspace.
+			await screen.rerender({ work, selection: { ...destination } });
+			work.follow({ ...destination });
+			await expect
+				.element(page.getByRole('heading', { name: copy.notStarted.title }))
+				.toBeVisible();
+			await expect.element(status).toHaveTextContent('');
+
+			answer({ ok: true, value: recorded.empty });
+			await new Promise((done) => setTimeout(done, 50));
+			await expect.element(status).toHaveTextContent('');
+			expect(work.status).toBe('');
+			await expect
+				.element(page.getByRole('heading', { name: copy.notStarted.title }))
+				.toBeVisible();
 		}
 	);
 });

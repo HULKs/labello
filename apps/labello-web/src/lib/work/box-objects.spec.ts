@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createLabelloApi, type ApiResult, type LabelloApi } from '#lib/api/client.js';
-import type { AcquireOutcome } from '#lib/api/contract.js';
+import type { AcquireOutcome, BoxObjectItem } from '#lib/api/contract.js';
 import { recorded } from '#lib/dev/fixtures.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import { scenarioCsrfToken, scenarioSelection, type ScenarioName } from '#lib/dev/scenarios.js';
@@ -254,6 +254,85 @@ describe('box-object work coordinator', () => {
 		expect(display).not.toHaveBeenCalled();
 		work.follow(scenarioSelection);
 		expect(work.viewFor(scenarioSelection).kind).toBe('idle');
+	});
+
+	it.each([
+		['returns to the same workflow', scenarioSelection],
+		['moves to a different workflow', { datasetId: 'ds', taskId: 'elsewhere' }]
+	] as const)(
+		'announces nothing when the next acquire answers after the visitor left and %s',
+		async (_where, destination) => {
+			let answer: (value: ApiResult<AcquireOutcome>) => void = () => {};
+			const fast = scenarioApi('claimed');
+			let calls = 0;
+			const work = new BoxObjectsWork({
+				...fast,
+				acquireBoxObject: (body) =>
+					++calls === 1 ? fast.acquireBoxObject(body) : new Promise((resolve) => (answer = resolve))
+			});
+			begin(work);
+			await displayed(work);
+			work.confirm(shown(work));
+			await vi.waitFor(() => expect(calls).toBe(2));
+			expect(work.status).toBe(copy.confirmedNext);
+
+			// Follow the Labello link home, then go Back or open another workflow.
+			work.follow(undefined);
+			work.follow({ ...destination });
+			expect(work.status).toBe('');
+			answer({ ok: true, value: recorded.empty });
+			await new Promise((done) => setTimeout(done, 20));
+			expect(work.status).toBe('');
+			expect(work.viewFor(destination).kind).toBe('idle');
+		}
+	);
+
+	it('announces the confirmation once the next acquire settles in the same visit', async () => {
+		let answer: (value: ApiResult<AcquireOutcome>) => void = () => {};
+		const fast = scenarioApi('claimed');
+		let calls = 0;
+		const work = new BoxObjectsWork({
+			...fast,
+			acquireBoxObject: (body) =>
+				++calls === 1 ? fast.acquireBoxObject(body) : new Promise((resolve) => (answer = resolve))
+		});
+		begin(work);
+		await displayed(work);
+		work.confirm(shown(work));
+		await vi.waitFor(() => expect(calls).toBe(2));
+		expect(work.status).toBe(copy.confirmedNext);
+		answer({ ok: true, value: recorded.empty });
+		await settled(work, 'empty');
+		expect(work.status).toBe(copy.confirmed);
+	});
+
+	it('keeps only the revision of the latest reload', async () => {
+		const answers: ((item: BoxObjectItem) => void)[] = [];
+		const fast = scenarioApi('conflict');
+		let displays = 0;
+		const work = new BoxObjectsWork({
+			...fast,
+			displayBoxObject: (body) =>
+				++displays === 1
+					? fast.displayBoxObject(body)
+					: new Promise((resolve) => answers.push((item) => resolve({ ok: true, value: item })))
+		});
+		begin(work);
+		await displayed(work);
+		work.confirm(shown(work));
+		await vi.waitFor(() =>
+			expect(work.view.kind === 'claimed' && work.view.confirmation.kind).toBe('conflict')
+		);
+		const target = shown(work);
+		if (!target || work.view.kind !== 'claimed') throw new Error('expected a claimed object');
+		const item = work.view.item;
+		work.reload(target);
+		work.reload(target);
+		expect(answers.length).toBe(2);
+		answers[1]?.({ ...item, revision: 'newer' });
+		answers[0]?.({ ...item, revision: 'older' });
+		await new Promise((done) => setTimeout(done, 20));
+		expect(work.view.kind === 'claimed' && work.view.item.revision).toBe('newer');
 	});
 
 	it('confirms only the displayed object of the workflow on the current route', async () => {

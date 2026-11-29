@@ -57,6 +57,9 @@ export interface ItemIdentity {
 
 const inactive: WorkView = { kind: 'idle' };
 
+/** An answer that arrived after the epoch it was requested in ended. */
+const obsolete: unique symbol = Symbol('obsolete');
+
 /**
  * Owns every lease-changing command for the bounding-box Objects pass:
  * acquire, display and confirm. Components render `viewFor(selection)` and
@@ -66,9 +69,12 @@ const inactive: WorkView = { kind: 'idle' };
  * tab's route with `follow`; leaving the active workflow deactivates it,
  * which cancels retries and makes every in-flight answer obsolete.
  *
- * Each activation and acquisition starts a new epoch. Responses from an
- * older epoch are ignored, so a slow answer can never replace newer work on
- * screen or act on a workflow the user left.
+ * Each activation, acquisition, reload and deactivation starts a new epoch.
+ * Every await goes through `#resume`, which turns an answer from an older
+ * epoch into `obsolete`; nothing after it may touch the view, the live
+ * status or the server. A slow answer can therefore never replace newer
+ * work on screen, announce anything in a workspace the user moved to, or act
+ * on a workflow the user left.
  */
 export class BoxObjectsWork {
 	view = $state<WorkView>(inactive);
@@ -150,7 +156,9 @@ export class BoxObjectsWork {
 	reload(target: ItemIdentity): void {
 		const view = this.view;
 		if (view.kind !== 'claimed' || !this.#holds(view.item, target)) return;
-		void this.#display(this.#epoch, view.item);
+		if (view.confirmation.kind !== 'conflict') return;
+		// A new epoch, so of two quick reloads only the later revision is kept.
+		void this.#display(++this.#epoch, view.item);
 	}
 
 	/**
@@ -177,6 +185,23 @@ export class BoxObjectsWork {
 		);
 	}
 
+	/**
+	 * Await `pending` on behalf of `epoch`. Resolves to `obsolete` when a newer
+	 * epoch began meanwhile, such as the user leaving the workflow. Every
+	 * await in this class goes through here, and callers return on `obsolete`
+	 * before writing anything.
+	 */
+	async #resume<T>(epoch: number, pending: Promise<T>): Promise<T | typeof obsolete> {
+		const value = await pending;
+		return epoch === this.#epoch ? value : obsolete;
+	}
+
+	/** Show the settled outcome of an epoch, announcing `announce` with it. */
+	#settle(view: WorkView, announce: string | undefined): void {
+		this.view = view;
+		if (announce !== undefined) this.status = announce;
+	}
+
 	#activate(selection: WorkflowSelection): void {
 		this.#active = { ...selection };
 		void this.#acquire(0);
@@ -192,20 +217,24 @@ export class BoxObjectsWork {
 		this.status = '';
 	}
 
-	async #acquire(attempt: number): Promise<void> {
+	/**
+	 * Ask for the next object. `announce` is spoken once this acquisition
+	 * settles in the same epoch, and never if the user has moved on.
+	 */
+	async #acquire(attempt: number, announce?: string): Promise<void> {
 		const selection = this.#active;
 		if (!selection) return;
 		this.#cancelRetry?.();
 		this.#cancelRetry = undefined;
 		const epoch = ++this.#epoch;
 		this.view = { kind: 'acquiring' };
-		const result = await this.#api.acquireBoxObject({
-			datasetId: selection.datasetId,
-			taskId: selection.taskId
-		});
-		if (epoch !== this.#epoch) return;
+		const result = await this.#resume(
+			epoch,
+			this.#api.acquireBoxObject({ datasetId: selection.datasetId, taskId: selection.taskId })
+		);
+		if (result === obsolete) return;
 		if (!result.ok) {
-			this.view = { kind: 'failed', failure: result.failure };
+			this.#settle({ kind: 'failed', failure: result.failure }, announce);
 			return;
 		}
 		const outcome = result.value;
@@ -213,17 +242,17 @@ export class BoxObjectsWork {
 			case 'claimed': {
 				const { outcome: _claimed, ...item } = outcome;
 				this.view = { kind: 'claimed', item, displayed: false, confirmation: { kind: 'idle' } };
-				await this.#display(epoch, item);
+				await this.#display(epoch, item, announce);
 				return;
 			}
 			case 'empty':
-				this.view = { kind: 'empty' };
+				this.#settle({ kind: 'empty' }, announce);
 				return;
 			case 'blocked':
-				this.view = { kind: 'blocked', reason: outcome.reason };
+				this.#settle({ kind: 'blocked', reason: outcome.reason }, announce);
 				return;
 			case 'retryLater':
-				this.view = { kind: 'retryLater', attempt };
+				this.#settle({ kind: 'retryLater', attempt }, announce);
 				this.#cancelRetry = this.#scheduler.after(retryDelay(attempt), () => {
 					if (epoch === this.#epoch) void this.#acquire(attempt + 1);
 				});
@@ -231,26 +260,27 @@ export class BoxObjectsWork {
 		}
 	}
 
-	async #display(epoch: number, item: BoxObjectItem): Promise<void> {
+	async #display(epoch: number, item: BoxObjectItem, announce?: string): Promise<void> {
 		const selection = this.#active;
 		if (!selection) return;
-		const result = await this.#api.displayBoxObject({
-			datasetId: selection.datasetId,
-			taskId: item.taskId,
-			imageId: item.imageId,
-			assignmentId: item.assignmentId
-		});
-		if (epoch !== this.#epoch) return;
+		const result = await this.#resume(
+			epoch,
+			this.#api.displayBoxObject({
+				datasetId: selection.datasetId,
+				taskId: item.taskId,
+				imageId: item.imageId,
+				assignmentId: item.assignmentId
+			})
+		);
+		if (result === obsolete) return;
 		if (!result.ok) {
-			this.view = { kind: 'failed', failure: result.failure };
+			this.#settle({ kind: 'failed', failure: result.failure }, announce);
 			return;
 		}
-		this.view = {
-			kind: 'claimed',
-			item: result.value,
-			displayed: true,
-			confirmation: { kind: 'idle' }
-		};
+		this.#settle(
+			{ kind: 'claimed', item: result.value, displayed: true, confirmation: { kind: 'idle' } },
+			announce
+		);
 	}
 
 	async #confirm(
@@ -260,22 +290,25 @@ export class BoxObjectsWork {
 		operationId: string
 	): Promise<void> {
 		this.#setConfirmation({ kind: 'sending', operationId });
-		const result = await this.#api.confirmBoxObject({
-			operationId,
-			expectedRevision: item.revision,
-			target: {
-				datasetId: selection.datasetId,
-				taskId: item.taskId,
-				imageId: item.imageId,
-				assignmentId: item.assignmentId
-			}
-		});
-		if (epoch !== this.#epoch) return;
+		const result = await this.#resume(
+			epoch,
+			this.#api.confirmBoxObject({
+				operationId,
+				expectedRevision: item.revision,
+				target: {
+					datasetId: selection.datasetId,
+					taskId: item.taskId,
+					imageId: item.imageId,
+					assignmentId: item.assignmentId
+				}
+			})
+		);
+		if (result === obsolete) return;
 		if (result.ok) {
-			// The receipt is final. Acquiring the next item never undoes it.
+			// The receipt is final. Acquiring the next item never undoes it, and
+			// "Confirmed." is spoken only if that acquisition is still current.
 			this.status = copy.confirmedNext;
-			await this.#acquire(0);
-			if (this.view.kind !== 'acquiring') this.status = copy.confirmed;
+			void this.#acquire(0, copy.confirmed);
 			return;
 		}
 		const { failure } = result;

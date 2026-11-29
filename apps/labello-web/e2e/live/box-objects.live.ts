@@ -1,7 +1,6 @@
 import { deflateSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 
-const datasetId = 'e2e';
 const taskId = 'bounding_box:ball';
 
 /** A small opaque RGBA PNG, generated so the test carries no binary fixture. */
@@ -85,7 +84,7 @@ async function ok(page: Page, method: string, path: string, body?: Body): Promis
 }
 
 /** Seed one bounding-box object through the current administration routes. */
-async function seedOneObject(page: Page) {
+async function seedOneObject(page: Page, datasetId: string) {
 	await ok(page, 'POST', '/datasets', {
 		json: { datasetId, name: 'Playwright', adminUserId: 'admin' }
 	});
@@ -163,7 +162,8 @@ test('acquires, displays and confirms a real box object across a stale revision'
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Sign in as local administrator' }).click();
 	await expect(page.getByRole('heading', { name: 'Open a workflow' })).toBeVisible();
-	await seedOneObject(page);
+	const datasetId = 'e2e';
+	await seedOneObject(page, datasetId);
 
 	const displayed = page.waitForResponse('**/api/work/box-objects/display');
 	await page.getByLabel('Dataset ID').fill(datasetId);
@@ -194,3 +194,66 @@ test('acquires, displays and confirms a real box object across a stale revision'
 	expect(replay.status).toBe(200);
 	expect(replay.body).toEqual(await first.json());
 });
+
+/** Client-side navigation, as an in-app link would do it. */
+async function navigateInApp(page: Page, href: string) {
+	await page.evaluate((target) => {
+		const link = document.createElement('a');
+		link.href = target;
+		document.body.append(link);
+		link.click();
+		link.remove();
+	}, href);
+}
+
+for (const leave of ['Back', 'a different workflow'] as const) {
+	test(`a held next acquire announces nothing after leaving for ${leave}`, async ({ page }) => {
+		await page.goto('/');
+		await page.getByRole('button', { name: 'Sign in as local administrator' }).click();
+		await expect(page.getByRole('heading', { name: 'Open a workflow' })).toBeVisible();
+		const datasetId = leave === 'Back' ? 'e2e-back' : 'e2e-elsewhere';
+		await seedOneObject(page, datasetId);
+
+		// Hold the response to the automatic acquire after the confirmation.
+		let acquires = 0;
+		let release: () => void = () => {};
+		const released = new Promise<void>((done) => (release = done));
+		const held = new Promise<void>((resolve) => {
+			void page.route('**/api/work/box-objects/acquire', async (route) => {
+				acquires += 1;
+				if (acquires !== 2) return route.continue();
+				const response = await route.fetch();
+				resolve();
+				await released;
+				await route.fulfill({ response });
+			});
+		});
+
+		await page.getByLabel('Dataset ID').fill(datasetId);
+		await page.getByLabel('Workflow ID').fill(taskId);
+		await page.getByRole('button', { name: 'Start labeling' }).click();
+		const confirm = page.getByRole('button', { name: 'Confirm & next' });
+		await expect(confirm).toHaveAttribute('aria-disabled', 'false');
+		const status = page.getByTestId('work-status');
+		await confirm.click();
+		await held;
+		await expect(status).toHaveText('Confirmed. Finding the next object.');
+
+		await page.getByRole('link', { name: 'Labello' }).click();
+		await expect(page.getByRole('heading', { name: 'Open a workflow' })).toBeVisible();
+		if (leave === 'Back') await page.goBack();
+		else await navigateInApp(page, `/datasets/${datasetId}/annotate?workflow=bounding_box:other`);
+		const idle = page.getByRole('heading', { name: 'Nothing reserved for you yet' });
+		await expect(idle).toBeVisible();
+		await expect(status).toHaveText('');
+
+		const answered = page.waitForResponse('**/api/work/box-objects/acquire');
+		release();
+		expect((await answered).ok()).toBe(true);
+		// Give the obsolete continuation every chance to run before checking.
+		await page.waitForTimeout(300);
+		await expect(status).toHaveText('');
+		await expect(idle).toBeVisible();
+		expect(acquires).toBe(2);
+	});
+}
