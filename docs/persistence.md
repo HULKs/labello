@@ -562,3 +562,23 @@ candidate task definition reproduces the recorded fingerprint. The reader
 derives the legacy template ID from the task ID and the revision digest from the
 proven layout. Without that evidence, preserve the old geometry and order for
 read-only display. Conversion needs an explicit mapping.
+
+## Background ingest controls
+
+Each background ingest has a private atomic JSON control at
+`.labello-server/jobs/v1/ingest/{uuid}.json`. The namespace versions this
+format independently of dataset artifacts. The control binds the creator,
+dataset, operation and configured image roots before scheduling. A scan
+checkpoints every 32 candidate files and enters a protected phase before
+saving the image index. The image index remains the reconciliation authority.
+The control retains aggregate counts and bounded details for legacy polling.
+
+Startup restarts queued and scanning jobs from the managed roots, checking the
+creator's grant and root configuration again. Rescanning starts at zero since
+directory contents can change. Changed root configuration requires starting a
+new scan. A pending cancellation becomes cancelled. A process loss during
+publication yields an interrupted outcome because the index may already have
+been replaced. Starting another scan safely reconciles the current files.
+Shutdown closes admission and joins workers. Terminal records expire after
+30 days. Listing, admission and startup reclaim expired records. Before resuming workers, startup removes unpublished staged ingest controls and recovers from the committed JSON files. Snapshots
+exclude these server-private controls.

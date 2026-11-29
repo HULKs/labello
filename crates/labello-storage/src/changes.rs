@@ -6,6 +6,12 @@ use tokio::sync::broadcast;
 pub enum Change {
     Dataset(DatasetId),
     DatasetJobs(DatasetId),
+    JobProgress(
+        DatasetId,
+        uuid::Uuid,
+        labello_contract::jobs::JobPhase,
+        labello_contract::jobs::JobProgress,
+    ),
     Imports(UserId),
     Preferences(UserId),
 }

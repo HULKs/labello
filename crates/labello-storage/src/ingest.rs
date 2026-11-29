@@ -18,6 +18,8 @@ use crate::{
 pub struct IngestReport {
     pub discovered_files: usize,
     pub new_images: usize,
+    pub detached_images: usize,
+    pub restored_images: usize,
     pub duplicate_files: Vec<DuplicateImage>,
     pub changed_paths: Vec<ChangedPath>,
     pub unreadable_files: Vec<String>,
@@ -48,6 +50,23 @@ impl DatasetRepository {
             self.load_dataset_config().await?,
             self.load_images_index().await?,
             IngestReport::default(),
+            None,
+        )
+        .await
+    }
+
+    pub async fn scan_for_job(
+        &self,
+        job: &crate::ingest_jobs::IngestRun,
+    ) -> StorageResult<IngestReport> {
+        let _guard = self.ingest_lock.lock().await;
+        let metadata = self.load_dataset_config().await?;
+        job.validate_inputs(&metadata).await?;
+        self.scan_images(
+            metadata,
+            self.load_images_index().await?,
+            Default::default(),
+            Some(job),
         )
         .await
     }
@@ -57,6 +76,7 @@ impl DatasetRepository {
         metadata: DatasetMetadata,
         mut index: ImagesIndex,
         mut report: IngestReport,
+        job: Option<&crate::ingest_jobs::IngestRun>,
     ) -> StorageResult<IngestReport> {
         let path_to_hash = path_to_hash(index.images_by_hash.values());
         let mut seen_by_hash: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -96,7 +116,13 @@ impl DatasetRepository {
             }
         }
 
-        for path in candidates {
+        let total = candidates.len();
+        for (position, path) in candidates.into_iter().enumerate() {
+            if position % 32 == 0
+                && let Some(job) = job
+            {
+                job.checkpoint(position, total, false).await?;
+            }
             let relative_path = self.relative_path(&path)?;
             if beneath_preserved_path(&relative_path, &preserve_paths) {
                 continue;
@@ -143,12 +169,15 @@ impl DatasetRepository {
         }
 
         for record in returning {
+            report.restored_images +=
+                usize::from(index.detached_by_hash.contains_key(&record.blake3));
             restore_observed_record(&mut index, &record.blake3, |path| {
                 seen_by_hash[&record.blake3].contains(path)
             });
             record_discovery(&mut index, record, &mut report);
         }
 
+        let before = index.detached_by_hash.len();
         retain_observed_paths(&mut index, |hash, path| {
             !path_in_roots(path, &reconciled_roots)
                 || seen_by_hash
@@ -157,6 +186,10 @@ impl DatasetRepository {
                 || beneath_preserved_path(path, &preserve_paths)
         });
 
+        report.detached_images = index.detached_by_hash.len() - before;
+        if let Some(job) = job {
+            job.checkpoint(total, total, true).await?;
+        }
         self.save_images_index(&index).await?;
         Ok(report)
     }
@@ -316,7 +349,7 @@ impl DatasetRepository {
         }
         if ingest {
             // The scan can still find a displaced digest at an unreported path.
-            return self.scan_images(metadata, index, report).await;
+            return self.scan_images(metadata, index, report, None).await;
         }
         if index_changed {
             self.save_images_index(&index).await?;
@@ -806,7 +839,7 @@ mod tests {
         repo.save_images_index(&index).await.unwrap();
         std::fs::remove_file(first).unwrap();
         std::fs::remove_file(temp.path().join("images/copy.png")).unwrap();
-        repo.ingest_images().await.unwrap();
+        assert_eq!(repo.ingest_images().await.unwrap().detached_images, 1);
         let repo = DatasetRepository::new(temp.path());
         let index = repo.load_images_index().await.unwrap();
         assert_eq!(index.image_count, 0);
@@ -821,7 +854,7 @@ mod tests {
         for path in &expected.known_paths {
             std::fs::write(temp.path().join(path), &bytes).unwrap();
         }
-        repo.ingest_images().await.unwrap();
+        assert_eq!(repo.ingest_images().await.unwrap().restored_images, 1);
         assert_eq!(
             repo.load_images_index().await.unwrap().images_by_hash[&expected.blake3],
             expected

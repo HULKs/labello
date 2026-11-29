@@ -9,6 +9,7 @@ pub mod fsjson;
 pub mod fstoml;
 pub mod import;
 pub mod ingest;
+pub mod ingest_jobs;
 pub mod keybindings;
 pub mod paths;
 pub mod prelabel;

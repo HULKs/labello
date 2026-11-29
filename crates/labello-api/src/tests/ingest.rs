@@ -411,3 +411,142 @@ async fn check_imported_multipart_swap(root: &std::path::Path, dataset: &str) {
         reopened.ingest_images().await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn restart_ingest_recovers_managed_inputs_and_filters_activity() {
+    use labello_contract::jobs::{JobOutcome, JobPhase};
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    create_dataset(&router(state.clone())).await;
+    let repo = state.repo(&DatasetId::from("ds")).unwrap();
+    let mut metadata = repo.load_dataset_config().await.unwrap();
+    let mut peer = metadata.role_assignments[0].clone();
+    peer.user_id = "peer".into();
+    metadata.role_assignments.push(peer);
+    repo.save_dataset(&metadata).await.unwrap();
+    let job = state
+        .ingest_jobs
+        .admit(&metadata, "admin".into(), None)
+        .await
+        .unwrap();
+    let filename = "private-capture.png";
+    std::fs::write(
+        repo.image_path(&format!("images/{filename}")).unwrap(),
+        b"unreadable",
+    )
+    .unwrap();
+    // Simulate the last synced scan checkpoint left by a killed process.
+    let control = temp
+        .path()
+        .join(format!(".labello-server/jobs/v1/ingest/{}.json", job.id));
+    let mut saved = serde_json::to_value(&job).unwrap();
+    saved["phase"] = json!("scanning");
+    saved["progress"] = json!({"processed":32,"total":64});
+    std::fs::write(control, serde_json::to_vec(&saved).unwrap()).unwrap();
+    drop(state);
+    let restarted = ApiState::new(temp.path());
+    restarted.recover_ingests().await.unwrap();
+    restarted.shutdown_ingests().await;
+    let terminal = restarted.ingest_jobs.get(job.id).await.unwrap();
+    assert_eq!(terminal.phase, JobPhase::Finished);
+    assert_eq!(terminal.outcome, Some(JobOutcome::Completed));
+    let app = router(restarted);
+    for (user, endpoint, expected) in [
+        ("admin", "/jobs".to_owned(), StatusCode::OK),
+        ("peer", format!("/jobs/{}", job.id), StatusCode::OK),
+        ("outsider", "/jobs".to_owned(), StatusCode::OK),
+        (
+            "outsider",
+            format!("/jobs/{}", job.id),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "admin",
+            format!("/jobs/{}/diagnostics", job.id),
+            StatusCode::OK,
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(endpoint)
+                    .header("x-test-user-id", user)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body = std::str::from_utf8(&bytes).unwrap();
+        assert!(!body.contains(filename));
+        if user == "admin" {
+            assert!(body.contains("\"unreadable\":1"))
+        }
+        if user == "outsider" && expected == StatusCode::OK {
+            assert_eq!(body, "[]")
+        }
+    }
+}
+
+#[tokio::test]
+async fn ingest_restart_acknowledges_pending_cancel_and_reports_uncertain_publication() {
+    use labello_contract::jobs::{JobOutcome, JobPhase};
+    for (phase, outcome) in [
+        (JobPhase::CancelPending, JobOutcome::Cancelled),
+        (JobPhase::Publishing, JobOutcome::Interrupted),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let state = ApiState::new(temp.path());
+        let app = router(state.clone());
+        create_dataset(&app).await;
+        let metadata = state
+            .repo(&"ds".into())
+            .unwrap()
+            .load_dataset_config()
+            .await
+            .unwrap();
+        let job = state
+            .ingest_jobs
+            .admit(&metadata, "admin".into(), None)
+            .await
+            .unwrap();
+        if phase == JobPhase::CancelPending {
+            for (user, expected) in [
+                ("outsider", StatusCode::NOT_FOUND),
+                ("admin", StatusCode::OK),
+            ] {
+                let response = app
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .method("POST")
+                            .uri(format!("/jobs/{}/cancel", job.id))
+                            .header("x-test-user-id", user)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), expected);
+            }
+        } else {
+            let mut persisted = serde_json::to_value(&job).unwrap();
+            persisted["phase"] = json!(phase);
+            std::fs::write(
+                temp.path()
+                    .join(format!(".labello-server/jobs/v1/ingest/{}.json", job.id)),
+                serde_json::to_vec(&persisted).unwrap(),
+            )
+            .unwrap();
+        }
+        for _ in 0..2 {
+            let restarted = ApiState::new(temp.path());
+            restarted.recover_ingests().await.unwrap();
+            let recovered = restarted.ingest_jobs.get(job.id).await.unwrap();
+            assert_eq!(recovered.phase, JobPhase::Finished);
+            assert_eq!(recovered.outcome, Some(outcome));
+        }
+    }
+}

@@ -79,6 +79,24 @@ async fn session_events_follow_commits_lag_revocation_logout_and_restart() {
         json!({"type":"datasetJobsChanged","datasetId":"ds"})
     );
 
+    let job_id = uuid::Uuid::new_v4();
+    for count in [0, 32] {
+        state.changes.publish(Change::JobProgress(
+            dataset.clone(),
+            job_id,
+            labello_contract::jobs::JobPhase::Scanning,
+            labello_contract::jobs::JobProgress {
+                processed: count,
+                total: Some(40),
+            },
+        ));
+    }
+    for count in [0, 32] {
+        assert_eq!(
+            next(&mut stream).await.1,
+            json!({"type":"jobProgress","phase":"scanning","datasetId":"ds","jobId":job_id,"progress":{"processed":count,"total":40}})
+        );
+    }
     for _ in 0..1024 {
         state.changes.publish(Change::Dataset(dataset.clone()));
     }

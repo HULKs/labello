@@ -55,79 +55,11 @@ pub(super) async fn start_ingest_job(
     let repo = state.repo(&dataset_id)?;
     let metadata = repo.load_dataset_config().await?;
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
-    let job = IngestJob {
-        job_id: uuid::Uuid::new_v4().to_string(),
-        dataset_id: dataset_id.clone(),
-        status: IngestJobStatus::Running,
-        report: None,
-        error: None,
-    };
-    state.put_ingest_job(job.clone()).await;
-    tracing::info!(
-        event = "ingest.started",
-        dataset_id = %dataset_id,
-        job_id = %job.job_id,
-        actor_user_id = %actor.user_id,
-        mode = "background",
-        "dataset ingest started"
-    );
-
-    let state_for_job = state.clone();
-    let job_for_task = job.clone();
-    let repo_for_job = repo.clone();
-    let started = std::time::Instant::now();
-    let ingest_task = tokio::spawn(async move { repo_for_job.ingest_images().await });
-    tokio::spawn(async move {
-        let mut finished = job_for_task;
-        match ingest_task.await {
-            Ok(Ok(report)) => {
-                finished.status = IngestJobStatus::Completed;
-                let report = storage_ingest_to_client(report);
-                tracing::info!(
-                    event = "ingest.completed",
-                    dataset_id = %finished.dataset_id,
-                    job_id = %finished.job_id,
-                    mode = "background",
-                    latency_ms = started.elapsed().as_millis() as u64,
-                    discovered_files = report.discovered_files,
-                    new_images = report.new_images,
-                    duplicate_files = report.duplicate_files.len(),
-                    unreadable_files = report.unreadable_files.len(),
-                    "dataset ingest completed"
-                );
-                finished.report = Some(report);
-            }
-            Ok(Err(error)) => {
-                finished.status = IngestJobStatus::Failed;
-                finished.error = Some("ingest failed".to_string());
-                tracing::error!(
-                    event = "ingest.failed",
-                    dataset_id = %finished.dataset_id,
-                    job_id = %finished.job_id,
-                    error_kind = error.kind(),
-                    latency_ms = started.elapsed().as_millis() as u64,
-                    "dataset ingest failed"
-                );
-            }
-            Err(error) => {
-                finished.status = IngestJobStatus::Failed;
-                finished.error = Some("ingest task failed".to_string());
-                tracing::error!(
-                    event = "ingest.failed",
-                    dataset_id = %finished.dataset_id,
-                    job_id = %finished.job_id,
-                    error_kind = "background_task",
-                    cancelled = error.is_cancelled(),
-                    panic = error.is_panic(),
-                    latency_ms = started.elapsed().as_millis() as u64,
-                    "dataset ingest task failed"
-                );
-            }
-        }
-        state_for_job.put_ingest_job(finished).await;
-    });
-
-    Ok(Json(job))
+    if metadata.dataset_id != dataset_id {
+        return Err(ApiError::NotFound("dataset".into()));
+    }
+    let job = state.start_ingest(metadata, actor.user_id, None).await?;
+    Ok(Json(legacy_job(job)))
 }
 
 pub(super) async fn get_ingest_job(
@@ -139,12 +71,31 @@ pub(super) async fn get_ingest_job(
     let repo = state.repo(&dataset_id)?;
     let metadata = repo.load_dataset_config().await?;
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
-    let job = state
-        .get_ingest_job(&job_id)
-        .await
-        .filter(|job| job.dataset_id == dataset_id)
-        .ok_or_else(|| ApiError::NotFound(format!("ingest job {job_id}")))?;
-    Ok(Json(job))
+    let id = super::jobs::parse_id(&job_id)?;
+    let job = state.ingest_jobs.get(id).await?;
+    if job.dataset != dataset_id {
+        return Err(ApiError::NotFound("job".into()));
+    }
+    Ok(Json(legacy_job(job)))
+}
+
+fn legacy_job(job: labello_storage::ingest_jobs::IngestControl) -> IngestJob {
+    use labello_contract::jobs::JobOutcome;
+    let status = match job.outcome {
+        Some(JobOutcome::Completed) => IngestJobStatus::Completed,
+        None => IngestJobStatus::Running,
+        Some(_) => IngestJobStatus::Failed,
+    };
+    IngestJob {
+        job_id: job.id.to_string(),
+        dataset_id: job.dataset,
+        status,
+        report: job.report.map(storage_ingest_to_client),
+        error: job
+            .outcome
+            .filter(|o| *o != JobOutcome::Completed)
+            .map(|_| "ingest stopped".into()),
+    }
 }
 
 #[derive(serde::Deserialize)]
