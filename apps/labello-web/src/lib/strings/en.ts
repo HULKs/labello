@@ -15,10 +15,195 @@ export interface Notice {
 	body: string;
 }
 
+interface ActionCopy {
+	label: string;
+	description: string;
+}
+
+/**
+ * Glossary names and plain descriptions for the action catalogue
+ * (`#lib/actions/catalog.ts`). A button and its result share the verb.
+ */
+export const actionCopy = {
+	confirmAndNext: {
+		label: 'Confirm & next',
+		description: 'Confirm the current object and open the next one.'
+	},
+	submitAndNext: {
+		label: 'Submit & next',
+		description: 'Submit this image for review and open the next one.'
+	},
+	confirmNoObjects: {
+		label: 'Confirm no objects',
+		description: 'Record that this image has no objects of this class, then open the next one.'
+	},
+	approve: { label: 'Approve', description: 'Approve this submission and open the next one.' },
+	submitCorrection: {
+		label: 'Submit correction',
+		description: 'Save your corrections to this submission and open the next one.'
+	},
+	previous: { label: 'Previous', description: 'Go back to the image you worked on before.' },
+	skip: {
+		label: 'Skip',
+		description: 'Keep your changes, hand this image back and continue with another.'
+	},
+	previousWorkflow: {
+		label: 'Previous workflow',
+		description: 'Switch to the previous workflow in the list.'
+	},
+	nextWorkflow: { label: 'Next workflow', description: 'Switch to the next workflow in the list.' },
+	toggleWorkflowPanel: {
+		label: 'Workflow panel',
+		description: 'Show or hide the list of classes and workflows.'
+	},
+	toggleInspectorPanel: {
+		label: 'Inspector panel',
+		description: 'Show or hide the object list and object fields.'
+	},
+	openTutorial: {
+		label: 'Instructions',
+		description: 'Show or hide this workflow’s instructions.'
+	},
+	openSettings: { label: 'Settings', description: 'Open your keyboard shortcuts and preferences.' },
+	undo: { label: 'Undo', description: 'Undo your last edit on this image.' },
+	redo: { label: 'Redo', description: 'Redo the edit you just undid.' },
+	save: { label: 'Save', description: 'Save your work on this image without leaving it.' },
+	deleteObject: { label: 'Delete', description: 'Delete the selected object.' },
+	previousObject: { label: 'Previous object', description: 'Select the previous object.' },
+	nextObject: { label: 'Next object', description: 'Select the next object.' },
+	addMissingObject: {
+		label: 'Add missing object',
+		description: 'Start a new object for something the list is missing.'
+	},
+	previousSuggestion: {
+		label: 'Previous suggestion',
+		description: 'Select the previous predicted object.'
+	},
+	nextSuggestion: { label: 'Next suggestion', description: 'Select the next predicted object.' },
+	acceptSuggestion: {
+		label: 'Accept suggestion',
+		description: 'Keep the selected predicted object with your edits.'
+	},
+	discardSuggestion: {
+		label: 'Discard suggestion',
+		description: 'Remove the selected predicted object.'
+	},
+	toggleOccluded: {
+		label: 'Occluded',
+		description: 'Mark the current point as hidden behind something, or visible again.'
+	},
+	markNotPresent: {
+		label: 'Not present',
+		description: 'Record that an optional point is not in the image.'
+	},
+	togglePan: { label: 'Pan', description: 'Drag to move around a zoomed image.' },
+	zoomIn: { label: 'Zoom in', description: 'Enlarge the image.' },
+	zoomOut: { label: 'Zoom out', description: 'Shrink the image.' },
+	fit: { label: 'Fit', description: 'Fit the whole image in view.' },
+	refocus: { label: 'Refocus', description: 'Center and zoom to the current object.' },
+	retryImage: { label: 'Retry', description: 'Try to open the next image again.' },
+	loadOriginalDetail: {
+		label: 'Load original detail',
+		description: 'Load the image at full resolution for this view.'
+	},
+	showSuppressed: {
+		label: 'Show suppressed',
+		description: 'Show predicted objects that a nearby object replaced.'
+	},
+	acceptReviewObject: { label: 'Accept object', description: 'Accept the selected object.' },
+	rejectReviewObject: { label: 'Reject object', description: 'Reject the selected object.' },
+	toggleOriginal: {
+		label: 'Show original',
+		description: 'Switch between the proposed objects and the submission before correction.'
+	},
+	reset: { label: 'Reset', description: 'Discard your changes to this image.' },
+	searchActions: {
+		label: 'Search actions',
+		description: 'Find any action you can take here and its shortcut.'
+	}
+} as const satisfies Record<string, ActionCopy>;
+
+/** Copy for the shared design-system components. */
+export const ui = {
+	shortcut: (keys: string) => `Shortcut: ${keys}`,
+	more: 'More',
+	moreActions: 'More actions',
+	close: 'Close',
+	cancel: 'Cancel',
+	dismiss: 'Dismiss',
+	notifications: 'Notifications',
+	searchPlaceholder: 'Search actions',
+	searchEmpty: 'No action matches. Try a shorter word.',
+	searchUnavailable: 'Not available here',
+	required: 'Required',
+	pixels: 'px',
+	sortAscending: 'sorted ascending',
+	sortDescending: 'sorted descending',
+	progress: {
+		label: (done: number, total: number) =>
+			`Dataset progress: ${formatCount(done)} of ${formatCount(total)} images fully labeled. Open details`,
+		heading: 'Dataset progress',
+		summary: (done: number, total: number) =>
+			`${formatCount(done)} of ${formatCount(total)} images fully labeled`,
+		updating: 'Updating image counts',
+		open: 'Open progress',
+		segments: {
+			done0: 'Fully labeled',
+			done1: 'One workflow left',
+			done2: 'Two workflows left',
+			done3: 'Three or more left',
+			out: 'Outside full coverage',
+			unknown: 'Needs repair'
+		}
+	},
+	grid: {
+		label: 'Images by workflows left',
+		legend: 'Legend',
+		review: 'All remaining work is review',
+		reviewClause: 'all remaining work is review',
+		image: (label: string) => `Image ${label}`,
+		bucket: (first: string, last: string) => `Images ${first} to ${last}`,
+		left: {
+			0: 'fully labeled',
+			1: 'one workflow left',
+			2: 'two workflows left',
+			3: 'three or more workflows left',
+			out: 'outside full coverage',
+			unknown: 'needs repair'
+		}
+	},
+	states: {
+		complete: 'Completed',
+		review: 'Awaiting review',
+		progress: 'In progress',
+		pending: 'Pending',
+		correction: 'Needs correction',
+		warning: 'Warning',
+		danger: 'Error',
+		excluded: 'Excluded',
+		saved: 'Saved'
+	}
+};
+
+const countFormat = new Intl.NumberFormat('en');
+
+/** Counts with thousands separators and no decimals. */
+export function formatCount(value: number): string {
+	return countFormat.format(Math.round(value));
+}
+
+/** Pixel sizes as `56 × 56`, never with decimals. */
+export function formatSize(width: number, height: number): string {
+	return `${formatCount(width)} × ${formatCount(height)}`;
+}
+
 export const shell = {
 	product: 'Labello',
 	skipToWork: 'Skip to work area',
+	searchActions: (keys: string) => `Search actions (${keys})`,
 	workArea: 'Work area',
+	datasetNav: 'Dataset',
+	annotate: 'Annotate',
 	signedInAs: (name: string) => `Signed in as ${name}`
 };
 
@@ -45,7 +230,7 @@ export const start = {
 export const work = {
 	pass: 'Objects',
 	workflowLabel: (taskId: string) => `Workflow ${taskId}`,
-	confirm: 'Confirm & next',
+	confirm: actionCopy.confirmAndNext.label,
 	confirmShortcut: 'Space',
 	confirmShortcutHint: 'Shortcut: Space',
 	confirming: 'Confirming',

@@ -8,6 +8,7 @@ import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import { scenarioCsrfToken, scenarioSelection, type ScenarioName } from '#lib/dev/scenarios.js';
 import { start, work as copy } from '#lib/strings/en.js';
 import { BoxObjectsWork } from '#lib/work/box-objects.svelte.js';
+import WithActions from '#lib/test/WithActions.svelte';
 import BoxObjectsWorkspace from './BoxObjectsWorkspace.svelte';
 
 async function mount(
@@ -33,7 +34,15 @@ async function mount(
 	});
 	work.follow(scenarioSelection);
 	if (options.start ?? true) work.start(scenarioSelection);
-	const screen = await render(BoxObjectsWorkspace, { work, selection: scenarioSelection });
+	const rendered = await render(WithActions, {
+		component: BoxObjectsWorkspace,
+		inner: { work, selection: scenarioSelection }
+	});
+	// The workspace renders inside an action scope, as in the shell.
+	const screen = {
+		rerender: (props: { work: BoxObjectsWork; selection: typeof scenarioSelection | undefined }) =>
+			rendered.rerender({ component: BoxObjectsWorkspace, inner: props })
+	};
 	const sent = (path: string) => seen.filter((seenPath) => seenPath.endsWith(path)).length;
 	return { work, screen, sent };
 }

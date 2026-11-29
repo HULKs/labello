@@ -67,7 +67,8 @@ export default defineConfig({
 						headless: true,
 						instances: [{ browser: 'chromium' }]
 					},
-					include: ['src/**/*.svelte.{test,spec}.{js,ts}']
+					include: ['src/**/*.svelte.{test,spec}.{js,ts}'],
+					setupFiles: ['src/lib/test/setup-component.ts']
 				}
 			},
 			{

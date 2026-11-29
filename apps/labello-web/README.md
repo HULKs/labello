@@ -36,6 +36,39 @@ slice: acquire, display and confirm, with every acquisition outcome.
   the Touchline tokens in `src/app.css`. Dark only. Product strings live in
   `src/lib/strings/en.ts`.
 
+## Design system and action catalog
+
+The Touchline tokens in `src/app.css` follow
+`docs/archive/plans/frontend-rewrite/design/design-system.md`: `--lb-` custom
+properties first, then the shadcn-svelte slots that point at them, then both
+exposed to Tailwind through `@theme inline`. Atkinson Hyperlegible Next and
+Mono are self-hosted from `@fontsource-variable` packages, so the bundle loads
+no third-party font and a future CSP needs no font origin.
+
+- `src/lib/components/ui/` holds the shared components on Bits UI: buttons,
+  segmented controls, the dropdown menu, dialogs and drawers, tooltips,
+  popovers, the table, form fields, toasts and live regions, the touchline,
+  the completion grid, class chips and state glyphs.
+- `src/lib/design/palette.ts` builds the renderer palette once per dataset
+  revision: class colours, glyphs, the black halo and the canvas stroke forms.
+  Class chips read the same object as the overlay will.
+- `src/lib/actions/catalog.ts` is the one action catalogue: ID, glossary name,
+  description, default shortcuts, context and overflow priority, keyed to the
+  server's persisted keybinding IDs. Screens offer actions through the
+  registry in `registry.svelte.ts`; buttons (`ActionButton`), the More menu
+  (`ActionMenu`), the overflowing bar (`ActionBar`), command search
+  (`CommandSearch`, Ctrl+K or ⌘K) and the keyboard all read it. Completion
+  actions fire once per fresh key press. Text fields, menus and dialogs
+  suppress workspace shortcuts; a drawer accepts only its own toggle.
+- Product strings, including action names, live in `src/lib/strings/en.ts`.
+
+In development, `/dev/gallery` shows every component with sample content and
+live sample actions. It renders without the session shell. Production builds
+answer 404 there and drop the gallery module, which `npm run check:bundle`
+verifies. `npm run test:e2e` captures the gallery at desktop, iPad, phone and
+200% zoom widths and checks that the page never scrolls horizontally; set
+`LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
+
 ## Content Security Policy
 
 `build/index.html` boots the app with an inline `<script>` that SvelteKit

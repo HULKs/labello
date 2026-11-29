@@ -11,7 +11,9 @@ const forbidden = [
 	'setupWorker',
 	'labello.dev.scenario',
 	'scenario-csrf-placeholder',
-	'Development scenarios'
+	'Development scenarios',
+	'Labello component gallery',
+	'Touchline components'
 ];
 
 /**
