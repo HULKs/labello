@@ -178,3 +178,117 @@ async fn ordered_inspection_roles_filters_and_pinned_timeline() {
     );
     assert_eq!(read(&timeline, member).await.0, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn inspection_timeline_preserves_mixed_historical_review_revision() {
+    let fixture = api_review_revision_fixture(Some("approved")).await;
+    let response =
+        post_assignment_action(&fixture.app, "reviewer_2", "reopen", &fixture.original).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut assignment: labello_domain::Assignment =
+        serde_json::from_value(response_json(response).await).unwrap();
+    let state = fixture
+        .repository
+        .load_image_state(&fixture.image_id)
+        .await
+        .unwrap();
+    let context = &state.review_assignment_contexts[&assignment.assignment_id];
+    let mut replacement = api_review_revision_replacement(&fixture.task_id, "approved");
+    replacement["reviews"][0]["comment"] = json!("Object verified");
+    replacement["reviews"][1]["comment"] = json!("Image needs correction");
+    replacement["reviews"][1]["decision"] = json!("rejected");
+    let mut task_state = state.task_states[&assignment.task_id].clone();
+    task_state.status = labello_domain::TaskStatus::NeedsCorrection;
+    task_state.outcome = None;
+    assignment.status = labello_domain::AssignmentStatus::Completed;
+    fixture
+        .repository
+        .append_payload(
+            &fixture.image_id,
+            &Actor {
+                user_id: "reviewer_2".into(),
+                role: DatasetRole::Reviewer,
+            },
+            EventPayload::ReviewRevisionCommitted {
+                assignment,
+                superseded_review_ids: context.superseded_review_ids.clone(),
+                replacement: serde_json::from_value(replacement).unwrap(),
+                task_state,
+            },
+        )
+        .await
+        .unwrap();
+
+    let get = async |uri: String| {
+        let response = activity_response(&fixture.app, &uri, Some("other_annotator")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        response_json(response).await
+    };
+    let timeline = get(format!(
+        "/datasets/ds/inspect/{}/timeline",
+        fixture.image_id
+    ))
+    .await;
+    let row = timeline["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["action"] == "review_revision_committed")
+        .unwrap();
+    assert!(row["decision"].is_null());
+    assert_eq!(
+        row["reviews"],
+        json!([
+            {"target":{"kind":"annotation_version","annotationId":"ann_1","version":1}, "decision":"approved","comment":"Object verified"},
+            {"target":{"kind":"task","taskId":fixture.task_id}, "decision":"rejected","comment":"Image needs correction"}
+        ])
+    );
+    let reasons = get(format!("/datasets/ds/images/{}/reasons", fixture.image_id)).await;
+    for (review, reason) in row["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(reasons.as_array().unwrap())
+    {
+        assert_eq!(review["comment"], reason["text"]);
+        assert_eq!(review["decision"], reason["reviewDecision"]);
+    }
+    assert_eq!(reasons.as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn inspection_timeline_event_inventory() {
+    // Changes to readable history need a corresponding member timeline projection.
+    let schema = domain_schema::schema_for!(labello_domain::EventType);
+    let schema = serde_json::to_value(schema).unwrap();
+    assert_eq!(
+        schema["enum"],
+        json!([
+            "workflow",
+            "work_returned_to_review",
+            "migration_companion_linked",
+            "annotation_version_created",
+            "annotation_deleted",
+            "task_state_changed",
+            "review_recorded",
+            "review_assignment_opened",
+            "review_assignment_finished",
+            "review_revision_committed",
+            "missing_object_evidence_recorded",
+            "review_correction_submitted",
+            "reviewer_correction_recorded",
+            "adjudication_recorded",
+            "assignment_updated",
+            "import_initialized",
+            "imported_task_reopened",
+            "import_coverage_included",
+            "migration_disposition_changed",
+            "migration_disposition_reopened",
+            "migration_dependency_marked",
+            "migration_dependency_cleared",
+            "migration_pass_started",
+            "migration_pass_item_recorded",
+            "migration_full_image_confirmed"
+        ])
+    );
+}

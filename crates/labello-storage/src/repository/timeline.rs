@@ -1,6 +1,9 @@
 use super::*;
 use labello_contract::{DecimalU64, inspection::*};
-use labello_domain::{ReviewDecision, WorkflowEvent};
+use labello_domain::{
+    LegacyAdjudicationDecision, MigrationDispositionStatus, MigrationExclusionReason,
+    ReviewDecision, ReviewRecord, ReviewTarget, WorkflowEvent, workflow_reason_text,
+};
 
 pub(super) fn action(event: &EventLogEntry) -> String {
     if let EventPayload::Workflow { event } = &event.payload {
@@ -18,31 +21,150 @@ pub(super) fn action(event: &EventLogEntry) -> String {
     }
 }
 
-fn summarize(state: &ImageState, event: &EventLogEntry) -> TimelineRow {
-    let review = match &event.payload {
-        EventPayload::ReviewRecorded { review }
-        | EventPayload::ReviewerCorrectionRecorded { review, .. }
-        | EventPayload::ReviewCorrectionSubmitted { review, .. } => Some(review),
-        EventPayload::Workflow { event } => match event.as_ref() {
-            WorkflowEvent::ItemConfirmed { confirmation } => confirmation.review.as_ref(),
-            _ => None,
+fn timeline_review(review: &ReviewRecord) -> TimelineReview {
+    let target = match &review.target {
+        ReviewTarget::AnnotationVersion {
+            annotation_id,
+            version,
+        } => TimelineTarget::AnnotationVersion {
+            annotation_id: annotation_id.to_string(),
+            version: *version,
         },
-        _ => None,
+        ReviewTarget::MigrationDisposition {
+            task_id,
+            object_group_id,
+            disposition_version,
+        } => TimelineTarget::MigrationDisposition {
+            task_id: task_id.to_string(),
+            object_group_id: object_group_id.to_string(),
+            disposition_version: *disposition_version,
+        },
+        ReviewTarget::MigrationConfirmation {
+            task_id,
+            confirmation_hash,
+        } => TimelineTarget::MigrationConfirmation {
+            task_id: task_id.to_string(),
+            confirmation_hash: confirmation_hash.as_str().into(),
+        },
+        ReviewTarget::Task { task_id } => TimelineTarget::Task {
+            task_id: task_id.to_string(),
+        },
+        ReviewTarget::Image { image_id } => TimelineTarget::Image {
+            image_id: image_id.to_string(),
+        },
     };
-    let reason = match &event.payload {
-        EventPayload::WorkReturnedToReview { request, .. } => Some(&request.reason),
-        EventPayload::ImportedTaskReopened { reason, .. }
-        | EventPayload::ImportCoverageIncluded { reason, .. } => Some(reason),
-        EventPayload::AnnotationVersionCreated { reason, .. }
-        | EventPayload::AnnotationDeleted { reason, .. } => reason.as_ref(),
-        EventPayload::ReviewerCorrectionRecorded { correction, .. } => correction.reason.as_ref(),
+    TimelineReview {
+        target,
+        decision: match review.decision {
+            ReviewDecision::Approved => "approved",
+            ReviewDecision::Rejected => "rejected",
+        }
+        .into(),
+        comment: workflow_reason_text(review.comment.as_deref()),
+    }
+}
+
+fn summarize(state: &ImageState, event: &EventLogEntry) -> TimelineRow {
+    let mut reviews = Vec::new();
+    let mut reason = None;
+    let mut decision = None;
+    let mut exclusion_category = None;
+    // Keep this match exhaustive: every persisted kind needs a member-visibility decision.
+    match &event.payload {
+        EventPayload::Workflow { event } => match event.as_ref() {
+            WorkflowEvent::ItemConfirmed { confirmation } => {
+                reviews.extend(confirmation.review.iter().map(timeline_review))
+            }
+            WorkflowEvent::Prepared { .. }
+            | WorkflowEvent::AssignmentOpened { .. }
+            | WorkflowEvent::ItemSeen { .. }
+            | WorkflowEvent::DraftSaved { .. }
+            | WorkflowEvent::EditsSaved { .. } => {}
+        },
+        EventPayload::ReviewRevisionCommitted { replacement, .. } => {
+            reviews.extend(replacement.reviews.iter().map(timeline_review))
+        }
+        EventPayload::ReviewRecorded { review } => reviews.push(timeline_review(review)),
+        EventPayload::MissingObjectEvidenceRecorded { submission, .. } => {
+            reviews.push(timeline_review(&submission.review))
+        }
+        EventPayload::ReviewerCorrectionRecorded {
+            correction, review, ..
+        } => {
+            reason = workflow_reason_text(correction.reason.as_deref());
+            reviews.push(timeline_review(review));
+        }
         EventPayload::ReviewCorrectionSubmitted {
             submission, review, ..
-        } => submission.reason.as_ref().or(review.comment.as_ref()),
-        EventPayload::LegacyAdjudicationRecorded { adjudication } => Some(&adjudication.resolution),
-        _ => review.and_then(|review| review.comment.as_ref()),
+        } => {
+            reason = workflow_reason_text(submission.reason.as_deref());
+            reviews.push(timeline_review(review));
+        }
+        EventPayload::WorkReturnedToReview { request, .. } => reason = Some(request.reason.clone()),
+        EventPayload::ImportedTaskReopened { reason: text, .. }
+        | EventPayload::ImportCoverageIncluded { reason: text, .. } => {
+            reason = workflow_reason_text(Some(text))
+        }
+        EventPayload::AnnotationVersionCreated { reason: text, .. }
+        | EventPayload::AnnotationDeleted { reason: text, .. } => {
+            reason = workflow_reason_text(text.as_deref())
+        }
+        EventPayload::MigrationDispositionChanged { disposition, .. }
+        | EventPayload::MigrationDispositionReopened { disposition, .. } => {
+            if let MigrationDispositionStatus::Excluded { exclusion } = &disposition.status {
+                exclusion_category = Some(
+                    match exclusion.reason {
+                        MigrationExclusionReason::NoValidSkeleton => "no_valid_skeleton",
+                        MigrationExclusionReason::InsufficientVisibleFeatures => {
+                            "insufficient_visible_features"
+                        }
+                        MigrationExclusionReason::InvalidSourceBox => "invalid_source_box",
+                        MigrationExclusionReason::DuplicateSourceObject => {
+                            "duplicate_source_object"
+                        }
+                        MigrationExclusionReason::ObjectNotPresent => "object_not_present",
+                        MigrationExclusionReason::Other => "other",
+                    }
+                    .into(),
+                );
+                reason = workflow_reason_text(exclusion.note.as_deref());
+            }
+        }
+        EventPayload::LegacyAdjudicationRecorded { adjudication } => {
+            reason = Some(adjudication.resolution.clone());
+            decision = Some(
+                match adjudication.decision {
+                    LegacyAdjudicationDecision::AcceptAnnotation => "accept_annotation",
+                    LegacyAdjudicationDecision::RejectAnnotation => "reject_annotation",
+                    LegacyAdjudicationDecision::MergeAnnotations => "merge_annotations",
+                    LegacyAdjudicationDecision::NeedsCorrection => "needs_correction",
+                }
+                .into(),
+            );
+        }
+        EventPayload::MigrationCompanionLinked { .. }
+        | EventPayload::TaskStateChanged { .. }
+        | EventPayload::ReviewAssignmentOpened { .. }
+        | EventPayload::ReviewAssignmentFinished { .. }
+        | EventPayload::AssignmentUpdated { .. }
+        | EventPayload::ImportInitialized { .. }
+        | EventPayload::MigrationDependencyMarked { .. }
+        | EventPayload::MigrationDependencyCleared { .. }
+        | EventPayload::MigrationPassStarted { .. }
+        | EventPayload::MigrationPassItemRecorded { .. }
+        | EventPayload::MigrationFullImageConfirmed { .. } => {}
     }
-    .cloned();
+    if let Some(first) = reviews.first() {
+        if reviews
+            .iter()
+            .all(|review| review.decision == first.decision)
+        {
+            decision = Some(first.decision.clone());
+        }
+        if reason.is_none() && reviews.len() == 1 {
+            reason.clone_from(&first.comment);
+        }
+    }
     let workflows = match &event.payload {
         EventPayload::WorkReturnedToReview { request, .. } => {
             request.task_ids.iter().map(ToString::to_string).collect()
@@ -80,13 +202,9 @@ fn summarize(state: &ImageState, event: &EventLogEntry) -> TimelineRow {
         timestamp: event.timestamp.to_rfc3339(),
         workflows,
         reason,
-        decision: review.map(|review| {
-            match review.decision {
-                ReviewDecision::Approved => "approved",
-                ReviewDecision::Rejected => "rejected",
-            }
-            .into()
-        }),
+        decision,
+        exclusion_category,
+        reviews,
     }
 }
 
@@ -138,5 +256,53 @@ impl DatasetRepository {
             next_before,
             items,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use labello_domain::{DatasetRole, MigrationDisposition, MigrationExclusion, workflow_reasons};
+
+    #[test]
+    fn inspection_timeline_exclusion_category_and_optional_note_match_reasons() {
+        for note in [None, Some("Object was outside the frame")] {
+            let state = ImageState::new("image".into());
+            let event = EventLogEntry::new(
+                1,
+                "image".into(),
+                "author".into(),
+                DatasetRole::Annotator,
+                labello_domain::now(),
+                EventPayload::MigrationDispositionChanged {
+                    task_id: "migration".into(),
+                    object_group_id: "group".into(),
+                    disposition: MigrationDisposition {
+                        disposition_version: 1,
+                        status: MigrationDispositionStatus::Excluded {
+                            exclusion: MigrationExclusion {
+                                reason: MigrationExclusionReason::ObjectNotPresent,
+                                event_id: "exclusion".into(),
+                                actor_user_id: "author".into(),
+                                timestamp: labello_domain::now(),
+                                note: note.map(String::from),
+                            },
+                        },
+                    },
+                },
+            );
+            let row = summarize(&state, &event);
+            let reasons = workflow_reasons(&state, &[event]);
+            assert_eq!(
+                row.exclusion_category.as_deref(),
+                Some("object_not_present")
+            );
+            assert_eq!(row.reason.as_deref(), note);
+            assert_eq!(row.reason, reasons[0].text);
+            assert_eq!(
+                serde_json::to_value(row.exclusion_category).unwrap(),
+                serde_json::to_value(reasons[0].category).unwrap()
+            );
+        }
     }
 }

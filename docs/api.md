@@ -535,9 +535,21 @@ Under the same inspect route, `GET /{image_id}/metadata` requires data-admin
 access and returns dimensions, byte size, paths and workflow status on demand.
 Members may read `GET /{image_id}/timeline` in descending sequence order.
 Continue with the returned `pinnedSequence` and `nextBefore` as `before`.
-Each row contains sequence, UTC timestamp, actor, action, workflow IDs and
-recorded decision or reason where available. The projection omits geometry,
-assignment secrets and raw event bodies. Counts and sequences travel as
+Every persisted event, including legacy events, has a row containing its sequence,
+UTC timestamp, actor, action and workflow IDs. Workflow actions
+identify the individual preparation, opening, seen, confirmation or draft/edit save.
+The ordered `reviews` list preserves each recorded target, decision and human
+comment, including replacements, confirmed reviews and historical missing-object
+rejections. A unanimous decision also appears in `decision`. Mixed revisions
+have a null scalar decision. Correction reasons and review comments can differ.
+Historical adjudications expose their decision and resolution. Migration exclusions
+carry `exclusionCategory` and an optional note in `reason`. A reopened disposition
+describes its recorded status even when it carries forward an earlier exclusion.
+Import, edit, deletion and return reasons appear on their originating events.
+Assignment, draft, task-state, import initialization, migration link, dependency,
+pass and confirmation events without a recorded review or public reason carry
+the action and workflow identities. Draft edit notes remain private to the draft.
+The projection omits geometry, assignment secrets and raw event bodies. Counts and sequences travel as
 decimal strings. Both reads exclude detached identities.
 
 Reviewers and data admins can `POST /{image_id}/return` under the inspect

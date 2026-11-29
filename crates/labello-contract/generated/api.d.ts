@@ -4,6 +4,70 @@
  */
 
 export interface paths {
+    "/datasets/{dataset_id}/inspect/{image_id}/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["returnInspectionWork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/inspect/{image_id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["inspectionTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["inspectionTimelineHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/inspect/{image_id}/metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["inspectionMetadata"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["inspectionMetadataHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["inspectDataset"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["inspectDatasetHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/presence": {
         parameters: {
             query?: never;
@@ -587,6 +651,9 @@ export interface components {
             conversions: components["schemas"]["ConversionCapability"][];
             kinds: components["schemas"]["KindCapability"][];
         };
+        CatalogPath: {
+            dataset_id: string;
+        };
         ChartQuery: {
             datasetId?: string | null;
             end: string;
@@ -739,7 +806,7 @@ export interface components {
         /** @description Full-width unsigned counters travel as decimal strings in the HTTP contract. */
         DecimalU64: string;
         /** @enum {string} */
-        ErrorCode: "validation" | "sessionExpired" | "csrfFailure" | "methodNotAllowed" | "payloadTooLarge" | "archiveTooLarge" | "busy" | "unauthenticated" | "forbidden" | "notFound" | "conflict" | "internalError";
+        ErrorCode: "validation" | "sessionExpired" | "csrfFailure" | "methodNotAllowed" | "payloadTooLarge" | "archiveTooLarge" | "staleInspectionCursor" | "staleInspectionSequence" | "busy" | "unauthenticated" | "forbidden" | "notFound" | "conflict" | "internalError";
         ErrorEnvelope: {
             code: components["schemas"]["ErrorCode"];
             fieldErrors: components["schemas"]["FieldError"][];
@@ -758,6 +825,10 @@ export interface components {
             };
             path: string;
         };
+        ImagePath: {
+            dataset_id: string;
+            image_id: string;
+        };
         IngestCounts: {
             /** Format: uint32 */
             changedPaths: number;
@@ -771,6 +842,69 @@ export interface components {
             restoredImages: number;
             /** Format: uint32 */
             unreadable: number;
+        };
+        InspectionMetadata: {
+            bytes: components["schemas"]["DecimalU64"];
+            canonicalPath: string;
+            duplicatePaths: string[];
+            /** Format: uint32 */
+            height: number;
+            knownPaths: string[];
+            /** Format: uint32 */
+            width: number;
+            workflowStatus: {
+                [key: string]: string;
+            };
+        };
+        InspectionPage: {
+            generation: string;
+            items: components["schemas"]["InspectionTile"][];
+            nextCursor?: string | null;
+            total: components["schemas"]["DecimalU64"];
+        };
+        InspectionQuery: {
+            /** @default null */
+            action?: string | null;
+            /** @default null */
+            actor?: string | null;
+            /** @default null */
+            class?: string | null;
+            /** @default null */
+            cursor?: string | null;
+            /** @default false */
+            descending?: boolean;
+            /** @default null */
+            from?: string | null;
+            /**
+             * Format: uint16
+             * @default null
+             */
+            limit?: number | null;
+            /** @default  */
+            search?: string;
+            /** @default path */
+            sort?: components["schemas"]["InspectionSort"];
+            /** @default null */
+            status?: string | null;
+            /** @default null */
+            until?: string | null;
+            /** @default null */
+            workflow?: string | null;
+        };
+        InspectionReturn: {
+            expectedSequence: components["schemas"]["DecimalU64"];
+            reason: string;
+            requestId: string;
+            taskIds: string[];
+        };
+        InspectionReturnResult: {
+            sequence: components["schemas"]["DecimalU64"];
+        };
+        /** @enum {string} */
+        InspectionSort: "path" | "lastChange" | "status";
+        InspectionTile: {
+            fileName: string;
+            imageId: string;
         };
         /** @enum {string} */
         JobKind: "import" | "export" | "ingest" | "prelabel" | "snapshot" | "conversion";
@@ -981,6 +1115,60 @@ export interface components {
             assignmentId: string;
             generation: components["schemas"]["DecimalU64"];
         };
+        TimelinePage: {
+            items: components["schemas"]["TimelineRow"][];
+            nextBefore?: components["schemas"]["DecimalU64"] | null;
+            pinnedSequence: components["schemas"]["DecimalU64"];
+        };
+        TimelineQuery: {
+            before?: components["schemas"]["DecimalU64"] | null;
+            /** Format: uint16 */
+            limit?: number | null;
+            pinnedSequence?: components["schemas"]["DecimalU64"] | null;
+        };
+        TimelineReview: {
+            comment?: string | null;
+            decision: string;
+            target: components["schemas"]["TimelineTarget"];
+        };
+        TimelineRow: {
+            action: string;
+            actor: string;
+            decision?: string | null;
+            exclusionCategory?: string | null;
+            reason?: string | null;
+            reviews: components["schemas"]["TimelineReview"][];
+            sequence: components["schemas"]["DecimalU64"];
+            timestamp: string;
+            workflows: string[];
+        };
+        TimelineTarget: {
+            annotationId: string;
+            /** @constant */
+            kind: "annotation_version";
+            /** Format: uint32 */
+            version: number;
+        } | {
+            /** Format: uint32 */
+            dispositionVersion: number;
+            /** @constant */
+            kind: "migration_disposition";
+            objectGroupId: string;
+            taskId: string;
+        } | {
+            confirmationHash: string;
+            /** @constant */
+            kind: "migration_confirmation";
+            taskId: string;
+        } | {
+            /** @constant */
+            kind: "task";
+            taskId: string;
+        } | {
+            imageId: string;
+            /** @constant */
+            kind: "image";
+        };
         TutorialPath: {
             dataset_id: string;
             /** Format: uint32 */
@@ -1069,6 +1257,279 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    returnInspectionWork: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                dataset_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionReturn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionReturnResult"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    inspectionTimeline: {
+        parameters: {
+            query?: {
+                before?: components["schemas"]["DecimalU64"] | null;
+                limit?: number | null;
+                pinnedSequence?: components["schemas"]["DecimalU64"] | null;
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelinePage"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    inspectionTimelineHead: {
+        parameters: {
+            query?: {
+                before?: components["schemas"]["DecimalU64"] | null;
+                limit?: number | null;
+                pinnedSequence?: components["schemas"]["DecimalU64"] | null;
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    inspectionMetadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionMetadata"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    inspectionMetadataHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    inspectDataset: {
+        parameters: {
+            query?: {
+                action?: string | null;
+                actor?: string | null;
+                class?: string | null;
+                cursor?: string | null;
+                descending?: boolean;
+                from?: string | null;
+                limit?: number | null;
+                search?: string;
+                sort?: components["schemas"]["InspectionSort"];
+                status?: string | null;
+                until?: string | null;
+                workflow?: string | null;
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionPage"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    inspectDatasetHead: {
+        parameters: {
+            query?: {
+                action?: string | null;
+                actor?: string | null;
+                class?: string | null;
+                cursor?: string | null;
+                descending?: boolean;
+                from?: string | null;
+                limit?: number | null;
+                search?: string;
+                sort?: components["schemas"]["InspectionSort"];
+                status?: string | null;
+                until?: string | null;
+                workflow?: string | null;
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     serverPresence: {
         parameters: {
             query?: never;

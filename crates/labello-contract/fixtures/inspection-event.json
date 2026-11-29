@@ -5,5 +5,7 @@
   "action": "task_state_changed",
   "workflows": ["bounding_box:pixel"],
   "decision": null,
-  "reason": null
+  "reason": null,
+  "reviews": [],
+  "exclusionCategory": null
 }

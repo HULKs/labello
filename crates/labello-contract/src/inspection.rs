@@ -68,6 +68,44 @@ pub struct TimelineRow {
     pub workflows: Vec<String>,
     pub decision: Option<String>,
     pub reason: Option<String>,
+    pub exclusion_category: Option<String>,
+    pub reviews: Vec<TimelineReview>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineReview {
+    pub target: TimelineTarget,
+    pub decision: String,
+    pub comment: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum TimelineTarget {
+    AnnotationVersion {
+        annotation_id: String,
+        version: u32,
+    },
+    MigrationDisposition {
+        task_id: String,
+        object_group_id: String,
+        disposition_version: u32,
+    },
+    MigrationConfirmation {
+        task_id: String,
+        confirmation_hash: String,
+    },
+    Task {
+        task_id: String,
+    },
+    Image {
+        image_id: String,
+    },
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
