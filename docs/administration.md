@@ -148,3 +148,13 @@ preview again before creating the destination.
 The egui account settings loader still fetches legacy shortcut candidates, and
 the browser mouse-binding check uses the dataset shortcut aliases. Their removal
 is deferred to client cutover. Saved legacy files remain available for migration.
+
+## Tutorial images
+
+List dataset-relative PNG, JPEG or WebP paths in each task’s
+`instructions.exampleImages`. Paths use forward slashes. Hidden components,
+absolute paths and traversal are rejected at save. A member can fetch each
+configured image by task and list index. The Linux server opens it beneath
+the dataset without following symlinks, checks its signature against the
+extension and limits the response to 8 MiB. Missing or unsupported files
+return 404 for that index. The current egui tutorial displays the text.

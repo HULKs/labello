@@ -67,10 +67,16 @@ pub(crate) async fn github_callback(
         &query.code,
     )
     .await?;
-    if state.server_store.user(&account.user_id)?.is_none() {
-        assign_initial_annotator_role(&state, &account.user_id).await?;
-    }
-    let account = state.server_store.upsert_user(account)?;
+    let account = if state.enrollment == crate::EnrollmentPolicy::Auto {
+        // Serialize the first-login check and account publication with dataset creation.
+        let _mutation = state.lock_datasets_root_mutation().await;
+        if state.server_store.user(&account.user_id)?.is_none() {
+            assign_initial_annotator_role(&state, &account.user_id).await?;
+        }
+        state.server_store.upsert_user(account)?
+    } else {
+        state.server_store.upsert_user(account)?
+    };
     if let Some(token) = session_token(&headers) {
         state.server_store.delete_session(&token)?;
     }
@@ -101,7 +107,6 @@ pub(crate) async fn github_callback(
 }
 
 async fn assign_initial_annotator_role(state: &ApiState, user_id: &UserId) -> ApiResult<()> {
-    let _mutation = state.lock_datasets_root_mutation().await;
     tokio::fs::create_dir_all(state.datasets_root())
         .await
         .map_err(|source| labello_storage::StorageError::Io {

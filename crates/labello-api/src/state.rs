@@ -12,6 +12,14 @@ use url::Url;
 
 use crate::{GithubOAuthConfig, error::ApiResult, session::ServerStore};
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EnrollmentPolicy {
+    #[default]
+    Auto,
+    Invitation,
+}
+
 #[derive(Clone)]
 pub struct ApiState {
     pub(crate) changes: labello_storage::changes::ChangeFeed,
@@ -34,6 +42,7 @@ pub struct ApiState {
     import_root_owners: Arc<BTreeMap<String, BTreeSet<UserId>>>,
     datasets_root_mutation: Arc<AsyncMutex<()>>,
     import_commands: Arc<AsyncMutex<()>>,
+    pub(crate) enrollment: EnrollmentPolicy,
     pub(crate) github_oauth: Option<GithubOAuthConfig>,
     pub(crate) github_oauth_endpoints: crate::oauth::GithubOAuthEndpoints,
     pub http: reqwest::Client,
@@ -171,6 +180,7 @@ impl ApiState {
             import_root_owners: Arc::new(BTreeMap::new()),
             datasets_root_mutation: Arc::new(AsyncMutex::new(())),
             import_commands: Arc::new(AsyncMutex::new(())),
+            enrollment: Default::default(),
             github_oauth: None,
             github_oauth_endpoints: crate::oauth::GithubOAuthEndpoints::default(),
             http: reqwest::Client::new(),
@@ -230,6 +240,11 @@ impl ApiState {
         user_id: UserId,
     ) -> ApiResult<crate::session::SessionTokens> {
         self.server_store.create_session(user_id)
+    }
+
+    pub fn with_enrollment(mut self, policy: EnrollmentPolicy) -> Self {
+        self.enrollment = policy;
+        self
     }
 
     pub fn with_github_oauth(mut self, config: GithubOAuthConfig) -> ApiResult<Self> {

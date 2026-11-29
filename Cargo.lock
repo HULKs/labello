@@ -2393,6 +2393,7 @@ dependencies = [
  "js-sys",
  "labello-domain",
  "reqwest",
+ "schemars 0.9.0",
  "serde",
  "serde_json",
  "thiserror 2.0.18",

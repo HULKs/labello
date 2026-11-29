@@ -107,7 +107,13 @@ impl Subscription {
 
     async fn authorize(&self, change: Change) -> ApiResult<Option<SessionEvent>> {
         let dataset = match &change {
-            Change::Dataset(id) | Change::DatasetJobs(id) | Change::JobProgress(id, ..) => id,
+            Change::MembershipRevoked(_, removed) if removed.contains(&self.user) => {
+                return Ok(Some(SessionEvent::Resync));
+            }
+            Change::MembershipRevoked(id, _)
+            | Change::Dataset(id)
+            | Change::DatasetJobs(id)
+            | Change::JobProgress(id, ..) => id,
             Change::Preferences(owner) => {
                 return Ok((owner == &self.user).then_some(SessionEvent::PreferencesChanged));
             }
@@ -125,12 +131,8 @@ impl Subscription {
         }
         let dataset_id = dataset.to_string();
         Ok(match change {
-            Change::Dataset(_)
-                if config.role_assignments.iter().any(|grant| {
-                    grant.dataset_id == *dataset
-                        && grant.user_id == self.user
-                        && !grant.roles.is_empty()
-                }) =>
+            Change::Dataset(_) | Change::MembershipRevoked(_, _)
+                if crate::auth::dataset_member(&config, &self.user) =>
             {
                 Some(SessionEvent::DatasetChanged { dataset_id })
             }

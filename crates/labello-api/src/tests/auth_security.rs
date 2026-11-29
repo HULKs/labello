@@ -561,12 +561,17 @@ async fn legacy_sessions_receive_a_persisted_csrf_token_on_load() {
 async fn oauth_flow_binds_state_to_browser_and_redirects_once_to_valid_return_target() {
     for prefix in ["", "/api", "/labello/api"] {
         for secure in [false, true] {
-            oauth_flow_with_browser_cookie_paths(prefix, secure).await;
+            oauth_flow_with_browser_cookie_paths(prefix, secure, crate::EnrollmentPolicy::Auto).await;
         }
     }
 }
 
-async fn oauth_flow_with_browser_cookie_paths(prefix: &str, secure: bool) {
+#[tokio::test]
+async fn invitation_login_creates_session_without_grants() {
+    oauth_flow_with_browser_cookie_paths("", false, crate::EnrollmentPolicy::Invitation).await;
+}
+
+async fn oauth_flow_with_browser_cookie_paths(prefix: &str, secure: bool, enrollment: crate::EnrollmentPolicy) {
     use reqwest::cookie::CookieStore;
 
     let callback_path = format!("{prefix}/auth/github/callback");
@@ -587,6 +592,7 @@ async fn oauth_flow_with_browser_cookie_paths(prefix: &str, secure: bool) {
     let state = ApiState::new(temp.path())
         .with_browser_origins(vec!["https://app.example.com".to_string()])
         .unwrap()
+        .with_enrollment(enrollment)
         .with_session_cookie_secure(secure)
         .with_github_oauth(crate::GithubOAuthConfig {
             client_id: "client".to_string(),
@@ -772,11 +778,10 @@ async fn oauth_flow_with_browser_cookie_paths(prefix: &str, secure: bool) {
     let oauth_assignment = metadata
         .role_assignments
         .iter()
-        .find(|assignment| assignment.user_id == labello_domain::UserId::from("github_42"))
-        .unwrap();
+        .find(|assignment| assignment.user_id == labello_domain::UserId::from("github_42"));
     assert_eq!(
-        oauth_assignment.roles,
-        std::collections::BTreeSet::from([labello_domain::DatasetRole::Annotator])
+        oauth_assignment.map(|grant| &grant.roles),
+        (enrollment == crate::EnrollmentPolicy::Auto).then_some(&std::collections::BTreeSet::from([labello_domain::DatasetRole::Annotator]))
     );
     let session_cookie = set_cookies
         .iter()

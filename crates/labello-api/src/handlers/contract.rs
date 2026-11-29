@@ -91,6 +91,19 @@ pub(super) fn logout(op: TransformOperation<'_>) -> TransformOperation<'_> {
         .response::<413, Json<ErrorEnvelope>>()
 }
 
+pub(super) fn tutorial_image(mut op: TransformOperation<'_>) -> TransformOperation<'_> {
+    let binary = json!({"schema":{"type":"string","format":"binary"}});
+    op.inner_mut().responses = Some(serde_json::from_value(json!({
+        "200":{"description":"Configured tutorial image","content":{"image/png":binary,"image/jpeg":binary,"image/webp":binary},
+        "headers":{"Cache-Control":{"required":true,"schema":{"type":"string","const":"private, no-store"}},"X-Content-Type-Options":{"required":true,"schema":{"type":"string","const":"nosniff"}}}}
+    })).unwrap());
+    op.id("tutorialImage")
+        .security_requirement("session")
+        .response::<401, Json<ErrorEnvelope>>()
+        .response::<400, Json<ErrorEnvelope>>()
+        .response::<404, Json<ErrorEnvelope>>()
+}
+
 fn archive(mut op: TransformOperation<'_>, head: bool) -> TransformOperation<'_> {
     let mut headers = json!({});
     for name in [

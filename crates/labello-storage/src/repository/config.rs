@@ -3,13 +3,38 @@ use super::*;
 /// Holds the dataset configuration write lock across reload, validation and publication.
 pub struct ConfigWriter<'a> {
     repository: &'a DatasetRepository,
+    previous_members: BTreeSet<UserId>,
     _guard: tokio::sync::RwLockWriteGuard<'a, ()>,
 }
 
 impl ConfigWriter<'_> {
     pub async fn commit(self, metadata: &DatasetMetadata) -> StorageResult<()> {
-        self.repository.write_config(metadata).await
+        let removed = self
+            .previous_members
+            .difference(&members(metadata))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        let notice = self.repository.notice().map(|(feed, change)| {
+            if removed.is_empty() {
+                (feed, change)
+            } else {
+                (
+                    feed,
+                    crate::changes::Change::MembershipRevoked(metadata.dataset_id.clone(), removed),
+                )
+            }
+        });
+        self.repository.write_config(metadata, notice).await
     }
+}
+
+fn members(config: &DatasetMetadata) -> BTreeSet<UserId> {
+    config
+        .role_assignments
+        .iter()
+        .filter(|grant| grant.dataset_id == config.dataset_id && !grant.roles.is_empty())
+        .map(|grant| grant.user_id.clone())
+        .collect()
 }
 
 impl DatasetRepository {
@@ -20,6 +45,7 @@ impl DatasetRepository {
         Ok((
             ConfigWriter {
                 repository: self,
+                previous_members: members(&metadata),
                 _guard: guard,
             },
             metadata,
@@ -120,10 +146,14 @@ impl DatasetRepository {
     pub async fn save_dataset(&self, metadata: &DatasetMetadata) -> StorageResult<()> {
         self.ensure_artifact_migration().await?;
         let _review_config_guard = self.review_config_lock.write().await;
-        self.write_config(metadata).await
+        self.write_config(metadata, self.notice()).await
     }
 
-    async fn write_config(&self, metadata: &DatasetMetadata) -> StorageResult<()> {
+    async fn write_config(
+        &self,
+        metadata: &DatasetMetadata,
+        notice: crate::fsjson::Notice,
+    ) -> StorageResult<()> {
         labello_domain::validate_schema_version(metadata.schema_version)?;
         validate_current_review_config(metadata)?;
         metadata.bounding_box_visibility.validate()?;
@@ -131,7 +161,7 @@ impl DatasetRepository {
         crate::fstoml::write_toml_with_notice(
             &self.dataset_path(),
             &DatasetConfig::from_metadata(metadata),
-            self.notice(),
+            notice,
         )
         .await?;
         self.stats_cache.invalidate();
