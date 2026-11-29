@@ -158,6 +158,7 @@ impl DatasetRepository {
         validate_current_review_config(metadata)?;
         metadata.bounding_box_visibility.validate()?;
         write_json_atomic(&self.schema_path(), &labello_schema_bundle()).await?;
+        self.ordered.invalidate(None);
         crate::fstoml::write_toml_with_notice(
             &self.dataset_path(),
             &DatasetConfig::from_metadata(metadata),
@@ -258,6 +259,7 @@ impl DatasetRepository {
             .retain(|id, _| next_image_ids.contains(id));
         self.stats_cache.retain_images(&next_image_ids);
         self.assignment_availability_cache.invalidate();
+        self.ordered.invalidate(None);
         *cached = None;
         crate::fsjson::write_json_with_notice(&self.images_index_path(), &index, self.notice())
             .await?;

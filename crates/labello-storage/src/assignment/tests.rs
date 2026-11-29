@@ -4670,7 +4670,7 @@ async fn inspector_returns_completed_work_with_durable_retry_and_fresh_review_ro
         stale.expected_sequence -= 1;
         assert!(matches!(
             repo.return_to_review(&reviewers[0], &image, stale).await,
-            Err(StorageError::AssignmentConflict(_))
+            Err(StorageError::StaleInspectionSequence)
         ));
         let after = repo
             .return_to_review(&reviewers[0], &image, request.clone())

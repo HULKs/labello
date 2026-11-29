@@ -1,6 +1,7 @@
 //! Wire types for the bundled client's documented HTTP operations.
 
 pub mod capabilities;
+pub mod inspection;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,8 @@ pub enum ErrorCode {
     MethodNotAllowed,
     PayloadTooLarge,
     ArchiveTooLarge,
+    StaleInspectionCursor,
+    StaleInspectionSequence,
     Busy,
     Unauthenticated,
     Forbidden,

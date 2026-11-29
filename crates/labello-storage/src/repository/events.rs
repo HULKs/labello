@@ -14,6 +14,7 @@ impl DatasetRepository {
         let _guard = lock.lock().await;
         let _history_membership = self.review_history_cache.membership.write().await;
         self.review_history_cache.invalidate();
+        self.ordered.invalidate(Some(image_id));
         self.explorer_cache.lock().remove(image_id);
         self.polling_images.lock().remove(image_id);
         self.stats_cache.invalidate_image(image_id);
@@ -158,6 +159,7 @@ impl DatasetRepository {
         drop(file);
         // Invalidate before publication, including cancellation after the rename.
         // Explorer readers share the image lock with mutation transactions.
+        self.ordered.invalidate(Some(image_id));
         self.explorer_cache.lock().remove(image_id);
         self.polling_images.lock().remove(image_id);
         if events.iter().any(stats_relevant_event) {

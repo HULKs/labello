@@ -146,6 +146,14 @@ export const work = {
 			title: 'This request is too large',
 			body: 'The server accepts less data at once. Reload the page. If it happens again, report it with the reference below.'
 		},
+		staleInspectionSequence: {
+			title: 'The image changed',
+			body: 'Refresh the image and confirm which workflows to return.'
+		},
+		staleInspectionCursor: {
+			title: 'The image list changed',
+			body: 'Reload the first page to continue browsing.'
+		},
 		archiveTooLarge: {
 			title: 'This export is too large to download',
 			body: 'The export is bigger than the server allows. Ask a server administrator to raise the export size limit.'

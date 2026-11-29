@@ -54,6 +54,8 @@ const errorCodes: Record<ErrorCode, true> = {
 	methodNotAllowed: true,
 	payloadTooLarge: true,
 	archiveTooLarge: true,
+	staleInspectionCursor: true,
+	staleInspectionSequence: true,
 	busy: true,
 	unauthenticated: true,
 	forbidden: true,

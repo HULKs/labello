@@ -989,6 +989,7 @@ fn multipart_body(file_name: &str, bytes: &[u8]) -> Vec<u8> {
 // Keep feature suites in this module so every test exercises the same assembled harness.
 include!("tests/auth_security.rs");
 include!("tests/datasets_admin.rs");
+include!("tests/inspection.rs");
 include!("tests/ingest.rs");
 include!("tests/imports.rs");
 include!("tests/snapshots.rs");

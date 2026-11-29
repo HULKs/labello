@@ -21,6 +21,33 @@ fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
     use labello_domain::reads::{CurrentUserActivity, RankedPage, StatisticsRead};
     ApiRouter::new()
         .api_route(
+            "/datasets/{dataset_id}/inspect/{image_id}/return",
+            post_with(inspection::return_work, |op| {
+                contract::work_command(op).id("returnInspectionWork")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/inspect/{image_id}/timeline",
+            get_with(inspection::timeline, |op| {
+                op.security_requirement("session").id("inspectionTimeline")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/inspect/{image_id}/metadata",
+            get_with(inspection::detail, |op| {
+                op.security_requirement("session").id("inspectionMetadata")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/inspect",
+            get_with(inspection::list, |op| {
+                op.security_requirement("session")
+                    .id("inspectDataset")
+                    .response::<409, Json<labello_contract::ErrorEnvelope>>()
+            }),
+        )
+        .layer(axum::middleware::map_response(inspection::private_response))
+        .api_route(
             "/presence",
             get_with(presence::server_presence, |op| {
                 op.id("serverPresence")

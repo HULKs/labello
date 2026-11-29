@@ -243,7 +243,14 @@ impl LabelloApp {
             });
             if refresh.on_hover_text("Refresh image").clicked() {
                 let record = self.inspection.requested_image().cloned().unwrap();
-                self.select_inspection_image(record);
+                if self.inspection.reason.is_empty() {
+                    self.select_inspection_image(record);
+                } else {
+                    self.inspection.return_tasks.clear();
+                    self.inspection.retry = None;
+                    self.inspection.state = None;
+                    self.inspect_request(InspectorAction::State(record.image_id));
+                }
             }
         });
     }
@@ -463,7 +470,6 @@ mod refresh_tests {
     use super::*;
     use egui_kittest::{Harness, kittest::Queryable};
     #[test]
-    #[ignore = "D13: refresh must request current eligibility with a staged reason"]
     fn d13_refresh_with_reason_requests_state() {
         for reason in ["", "Recheck this work"] {
             let mut app = crate::inspector_presets::build(

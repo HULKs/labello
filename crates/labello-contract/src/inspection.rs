@@ -1,0 +1,102 @@
+//! Ordered dataset inspection. Timeline rows intentionally omit event payloads.
+use crate::DecimalU64;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum InspectionSort {
+    #[default]
+    Path,
+    LastChange,
+    Status,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct InspectionQuery {
+    pub search: String,
+    pub workflow: Option<String>,
+    pub class: Option<String>,
+    pub status: Option<String>,
+    pub actor: Option<String>,
+    pub action: Option<String>,
+    pub from: Option<String>,
+    pub until: Option<String>,
+    pub sort: InspectionSort,
+    pub descending: bool,
+    pub cursor: Option<String>,
+    pub limit: Option<u16>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectionTile {
+    pub image_id: String,
+    pub file_name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectionPage {
+    pub generation: String,
+    pub total: DecimalU64,
+    pub items: Vec<InspectionTile>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectionMetadata {
+    pub width: u32,
+    pub height: u32,
+    pub bytes: DecimalU64,
+    pub canonical_path: String,
+    pub known_paths: Vec<String>,
+    pub duplicate_paths: Vec<String>,
+    pub workflow_status: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineRow {
+    pub sequence: DecimalU64,
+    pub actor: String,
+    pub action: String,
+    pub timestamp: String,
+    pub workflows: Vec<String>,
+    pub decision: Option<String>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TimelineQuery {
+    pub pinned_sequence: Option<DecimalU64>,
+    pub before: Option<DecimalU64>,
+    pub limit: Option<u16>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelinePage {
+    pub pinned_sequence: DecimalU64,
+    pub next_before: Option<DecimalU64>,
+    pub items: Vec<TimelineRow>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InspectionReturn {
+    pub request_id: String,
+    pub expected_sequence: DecimalU64,
+    pub task_ids: Vec<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectionReturnResult {
+    pub sequence: DecimalU64,
+}
