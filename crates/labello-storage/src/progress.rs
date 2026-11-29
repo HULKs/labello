@@ -1,0 +1,383 @@
+//! Discardable whole-image progress. Each published batch replaces one contribution.
+use crate::{DatasetRepository, StorageError, StorageResult};
+use futures::{StreamExt, stream};
+use labello_contract::{DecimalU64, progress::*};
+use labello_domain::*;
+use parking_lot::Mutex;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+#[derive(Debug, Clone)]
+pub(crate) enum Dirty {
+    Config,
+    Index,
+    Image(ImageId),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Invalidation(pub Arc<Mutex<Cache>>, pub Dirty);
+impl Invalidation {
+    pub fn publish(&self) {
+        let mut cache = self.0.lock();
+        cache.retry_after = None;
+        cache.revision += 1;
+        match &self.1 {
+            Dirty::Config => cache.pending.config = true,
+            Dirty::Index => cache.pending.index = true,
+            Dirty::Image(id) if cache.building || cache.model.is_some() => {
+                cache.pending.images.insert(id.clone());
+            }
+            Dirty::Image(_) => {}
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Pending {
+    config: bool,
+    index: bool,
+    images: BTreeSet<ImageId>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Cache {
+    revision: u64,
+    building: bool,
+    retry_after: Option<Instant>,
+    pending: Pending,
+    model: Option<Model>,
+    sample: Option<ProgressSample>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pair {
+    Complete,
+    Label,
+    Review,
+    Preparation,
+    Repair,
+    Excluded,
+}
+
+#[derive(Debug, PartialEq)]
+struct Workflow {
+    task: TaskDefinition,
+    digest: Option<String>,
+}
+
+impl Workflow {
+    fn classify(&self, state: &ImageState, events: &[EventLogEntry]) -> Pair {
+        let task = &self.task;
+        match (task.annotation_type.kind().evidence)(state, task, events) {
+            None => return Pair::Complete,
+            Some(ExportOmissionReason::ExcludedCoverage) => return Pair::Excluded,
+            Some(ExportOmissionReason::Unfinished) => (),
+            Some(_) => return Pair::Repair,
+        }
+        if task.review.workflow == ReviewWorkflow::LegacyIndependentAgreement {
+            return Pair::Repair;
+        }
+        match state.task_states.get(&task.task_id).map(|s| &s.status) {
+            Some(TaskStatus::Completed | TaskStatus::LegacyAdjudicationRequired) => {
+                return Pair::Repair;
+            }
+            Some(TaskStatus::Submitted) if task.review.workflow == ReviewWorkflow::Approval => {
+                return Pair::Review;
+            }
+            Some(TaskStatus::Submitted) => return Pair::Repair,
+            _ => (),
+        }
+        match state.workflow_preparations.get(&task.task_id) {
+            Some(p) if p.config_digest != self.digest => Pair::Preparation,
+            Some(p) => match p.status {
+                WorkflowPreparationStatus::Pending => Pair::Preparation,
+                WorkflowPreparationStatus::Failed => Pair::Repair,
+                WorkflowPreparationStatus::Ready => Pair::Label,
+            },
+            None if self.digest.is_some() => Pair::Preparation,
+            None => Pair::Label,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Model {
+    workflows: Arc<[Workflow]>,
+    rows: BTreeMap<ImageId, Option<Box<[Pair]>>>,
+    counts: ProgressSample,
+}
+
+impl Model {
+    fn new(config: &DatasetMetadata) -> Self {
+        let workflows: Vec<_> = config
+            .tasks
+            .iter()
+            .filter(|task| task.enabled)
+            .map(|task| Workflow {
+                task: task.clone(),
+                digest: workflow_prelabel_digest(config, task),
+            })
+            .collect();
+        let counts = ProgressSample {
+            revision: DecimalU64(0),
+            sampled_at: String::new(),
+            indexed_images: 0,
+            enabled_workflows: workflows.len().try_into().expect("workflow count fits u32"),
+            complete_images: 0,
+            outside_full_coverage: 0,
+            unknown_images: 0,
+            no_enabled_workflows: 0,
+            remaining_histogram: vec![0; workflows.len() + 1],
+            next_action_breakdown: Default::default(),
+            last_blockers: workflows
+                .iter()
+                .map(|w| (w.task.task_id.to_string(), Default::default()))
+                .collect(),
+        };
+        Self {
+            workflows: workflows.into(),
+            rows: Default::default(),
+            counts,
+        }
+    }
+
+    fn account(&mut self, row: Option<&[Pair]>, add: bool) {
+        let count = |n: &mut u32| if add { *n += 1 } else { *n -= 1 };
+        let c = &mut self.counts;
+        count(&mut c.indexed_images);
+        let Some(row) = row else {
+            count(&mut c.unknown_images);
+            return;
+        };
+        if row.is_empty() {
+            count(&mut c.no_enabled_workflows);
+            return;
+        }
+        if row.contains(&Pair::Excluded) {
+            count(&mut c.outside_full_coverage);
+            return;
+        }
+        let mut remaining = row
+            .iter()
+            .enumerate()
+            .filter(|(_, pair)| **pair != Pair::Complete);
+        let distance = remaining.clone().count();
+        count(&mut c.remaining_histogram[distance]);
+        let Some((ordinal, first)) = remaining.next() else {
+            count(&mut c.complete_images);
+            return;
+        };
+        if distance == 1 {
+            let actions = c
+                .last_blockers
+                .get_mut(self.workflows[ordinal].task.task_id.as_str())
+                .expect("enabled workflow");
+            count(match first {
+                Pair::Label => &mut actions.needs_labeling,
+                Pair::Review => &mut actions.needs_review,
+                Pair::Preparation => &mut actions.preparation,
+                Pair::Repair => &mut actions.repair,
+                _ => unreachable!(),
+            });
+        }
+        let actions = &mut c.next_action_breakdown;
+        count(if row.contains(&Pair::Repair) {
+            &mut actions.needs_repair
+        } else if row.contains(&Pair::Preparation) {
+            &mut actions.waiting_for_preparation
+        } else if remaining.any(|(_, pair)| pair != first) {
+            &mut actions.mixed
+        } else if *first == Pair::Review {
+            &mut actions.review_only
+        } else {
+            &mut actions.labeling_only
+        });
+    }
+
+    fn remove(&mut self, id: &ImageId) {
+        if let Some(old) = self.rows.remove(id) {
+            self.account(old.as_deref(), false);
+        }
+    }
+
+    fn replace(&mut self, id: ImageId, row: Option<Box<[Pair]>>) {
+        self.remove(&id);
+        self.account(row.as_deref(), true);
+        self.rows.insert(id, row);
+    }
+}
+
+/// Advisory input. Eligibility and locking still belong to assignment.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CandidateDistance {
+    pub remaining: usize,
+    pub outside_full_coverage: bool,
+    pub pair: Pair,
+}
+
+impl DatasetRepository {
+    pub fn candidate_distance(&self, image: &ImageId, task: &TaskId) -> Option<CandidateDistance> {
+        let mut cache = self.progress.lock();
+        if cache.retry_after.is_some_and(|when| Instant::now() < when) {
+            return None;
+        }
+        if cache.model.is_none()
+            || cache.pending.config
+            || cache.pending.index
+            || !cache.pending.images.is_empty()
+        {
+            self.start_progress_refresh(&mut cache);
+        }
+        if cache.pending.config || cache.pending.index || cache.pending.images.contains(image) {
+            return None;
+        }
+        let model = cache.model.as_ref()?;
+        let row = model.rows.get(image)?.as_ref()?;
+        let ordinal = model
+            .workflows
+            .iter()
+            .position(|w| &w.task.task_id == task)?;
+        Some(CandidateDistance {
+            remaining: row.iter().filter(|p| **p != Pair::Complete).count(),
+            outside_full_coverage: row.contains(&Pair::Excluded),
+            pair: row[ordinal],
+        })
+    }
+
+    pub fn dataset_progress(&self) -> DatasetProgress {
+        let mut cache = self.progress.lock();
+        if cache.retry_after.is_some_and(|when| Instant::now() < when) {
+            return DatasetProgress::Unavailable {
+                previous: cache.sample.clone(),
+            };
+        }
+        if !cache.building
+            && let Some(sample) = &cache.sample
+            && sample.revision.0 == cache.revision
+        {
+            return DatasetProgress::Ready {
+                sample: sample.clone(),
+            };
+        }
+        self.start_progress_refresh(&mut cache);
+        DatasetProgress::Building {
+            previous: cache.sample.clone(),
+        }
+    }
+
+    fn start_progress_refresh(&self, cache: &mut Cache) {
+        if !cache.building {
+            cache.building = true;
+            let repo = self.clone();
+            tokio::spawn(async move {
+                repo.refresh_progress().await;
+            });
+        }
+    }
+
+    async fn refresh_progress(&self) {
+        let mut model = self.progress.lock().model.take();
+        loop {
+            let (revision, pending) = {
+                let mut cache = self.progress.lock();
+                (cache.revision, std::mem::take(&mut cache.pending))
+            };
+            let result = self.update_progress(&mut model, pending).await;
+            let mut cache = self.progress.lock();
+            if result.is_err() {
+                model = None;
+            }
+            if cache.revision != revision {
+                continue;
+            }
+            if let Some(model) = &mut model {
+                model.counts.revision = DecimalU64(revision);
+                model.counts.sampled_at = now().to_rfc3339();
+                cache.sample = Some(model.counts.clone());
+            }
+            cache.retry_after = result
+                .is_err()
+                .then(|| Instant::now() + Duration::from_secs(2));
+            cache.model = model;
+            cache.building = false;
+            drop(cache);
+            if let Some((feed, change)) = self.notice() {
+                feed.publish(change);
+            }
+            return;
+        }
+    }
+
+    async fn update_progress(
+        &self,
+        model: &mut Option<Model>,
+        mut pending: Pending,
+    ) -> StorageResult<()> {
+        let mut rebuild = false;
+        if pending.config || model.is_none() {
+            let next = Model::new(&self.load_committed_config().await?);
+            if model
+                .as_ref()
+                .is_none_or(|previous| previous.workflows != next.workflows)
+            {
+                *model = Some(next);
+                rebuild = true;
+            }
+        }
+        let model = model.as_mut().expect("initialized model");
+        if rebuild || pending.index {
+            let index = self.load_images_index_shared().await?;
+            u32::try_from(index.images_by_hash.len()).map_err(|_| {
+                StorageError::BackgroundTask("progress image count exceeds wire range".into())
+            })?;
+            let ids: BTreeSet<_> = index.images_by_hash.values().map(|r| &r.image_id).collect();
+            let removed: Vec<_> = model
+                .rows
+                .keys()
+                .filter(|id| !ids.contains(*id))
+                .cloned()
+                .collect();
+            for id in removed {
+                model.remove(&id);
+            }
+            pending.images.retain(|id| ids.contains(id));
+            pending.images.extend(
+                ids.into_iter()
+                    .filter(|id| !model.rows.contains_key(*id))
+                    .cloned(),
+            );
+        } else {
+            pending.images.retain(|id| model.rows.contains_key(id));
+        }
+        let workflows = model.workflows.clone();
+        let mut rows = stream::iter(pending.images)
+            .map(|id| async {
+                let row = if workflows.is_empty() {
+                    Some(Box::default())
+                } else {
+                    self.load_events(&id)
+                        .await
+                        .and_then(|events| {
+                            let state = rebuild_state(id.clone(), &events)?;
+                            Ok(workflows
+                                .iter()
+                                .map(|w| w.classify(&state, &events))
+                                .collect())
+                        })
+                        .ok()
+                };
+                (id, row)
+            })
+            .buffer_unordered(8);
+        while let Some((id, row)) = rows.next().await {
+            model.replace(id, row);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

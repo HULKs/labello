@@ -1630,7 +1630,7 @@ pub(crate) async fn offline_sync(
 
 pub(crate) async fn current_user_activity(
     State(state): State<ApiState>,
-    Path(path): Path<super::admin_config::DatasetPath>,
+    Path(path): Path<super::DatasetPath>,
     headers: HeaderMap,
 ) -> ApiResult<axum::response::Response> {
     let dataset_id = DatasetId::from(path.dataset_id);

@@ -369,6 +369,18 @@ version-2 and version-3 representations. Missing values mean two; current storag
 reads and writes validate the supported range. Snapshots retain the configured
 value. This change adds no assignment or workflow event fields.
 
+## Whole-image progress projection
+
+The repository builds progress in memory from active `imagesByHash` records,
+enabled workflow definitions and replayed image histories. Each workflow uses
+its registered export evidence predicate. Historical rows in `detachedByHash`
+re-enter the denominator only when the index readmits the image. Configuration
+publication invalidates the workflow set, index publication reconciles image
+membership, and event publication marks the affected image for replay. These
+invalidations run at the same publication boundary as the session change feed.
+A single reader replaces old image contributions and applies changes received
+during the scan before publishing its sample. Restart discards the projection.
+
 ## Workflow history index
 
 The process-local review history cache also indexes displayed workflow visits by

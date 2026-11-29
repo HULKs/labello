@@ -565,6 +565,22 @@ submit latency. Keep fixtures out of commits; temporary data is removed when the
 test finishes. A smoke run with 100 images and two rounds checks the procedure,
 not the production-scale performance claim.
 
+## Whole-image progress benchmark
+
+Run `cargo test --locked -p labello-storage --lib benchmark_progress -- --ignored --nocapture`
+to measure the storage read model with 100,000 active image records and ten
+enabled workflows. The synthetic images start with empty histories. The test
+warms the assignment cache before issuing two overlapping Overview claims.
+
+On the development Linux host with Rust 1.98.0, an unoptimized build scanned
+the million pairs in 1.28 s. Warm sample reads averaged 1.37 µs over 10,000
+reads and candidate distance averaged 1.20 µs over 100,000 lookups. A terminal
+event write followed by a fresh sample took 39.9 ms. The two concurrent claims
+returned in 367 ms and 797 ms, with the subsequent progress refresh taking
+18.2 ms. Peak process RSS was 418 MiB including fixture construction, the image
+index and both assignment and progress caches. Dense histories add replay
+work. Deployment hardware and transport latency require separate measurements.
+
 ## Generated HTTP contract
 
 From the repository root, regenerate the bundled client's partial OpenAPI

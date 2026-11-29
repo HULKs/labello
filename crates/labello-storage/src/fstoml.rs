@@ -4,7 +4,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     error::{PathIo, PathTomlDecode, PathTomlEncode, StorageError, StorageResult},
-    fsjson::{Notice, write_bytes_with_notice},
+    fsjson::{Publication, write_bytes_with_notice},
 };
 
 pub async fn read_toml<T: DeserializeOwned>(path: &Path) -> StorageResult<T> {
@@ -33,7 +33,7 @@ pub async fn write_toml_atomic<T: Serialize>(path: &Path, value: &T) -> StorageR
 pub(crate) async fn write_toml_with_notice<T: Serialize>(
     path: &Path,
     value: &T,
-    notice: Notice,
+    notice: impl Into<Publication>,
 ) -> StorageResult<()> {
     let mut text = toml::to_string_pretty(value).with_toml_encode_path(path)?;
     if !text.ends_with('\n') {

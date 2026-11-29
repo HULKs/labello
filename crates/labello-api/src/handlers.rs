@@ -72,6 +72,27 @@ mod registration;
 pub(crate) use registration::fixtures;
 pub use registration::{openapi_document, production_service, serve};
 
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct DatasetPath {
+    dataset_id: String,
+}
+
+async fn dataset_progress(
+    State(state): State<ApiState>,
+    Path(path): Path<DatasetPath>,
+    headers: HeaderMap,
+) -> ApiResult<Json<labello_contract::progress::DatasetProgress>> {
+    let actor = actor_from_headers(&state, &headers)?;
+    let dataset_id = DatasetId::from(path.dataset_id);
+    let repo = state.repo(&dataset_id)?;
+    let (_guard, config) = repo.config_reader().await?;
+    if config.dataset_id != dataset_id {
+        return Err(ApiError::NotFound("dataset".into()));
+    }
+    ensure_any_dataset_role(&config, &actor)?;
+    Ok(Json(repo.dataset_progress()))
+}
+
 async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "ok": true, "service": "labello" }))
 }

@@ -317,7 +317,7 @@ contract_schema!(ExportPreview);
 
 pub(super) async fn dry_run(
     State(state): State<ApiState>,
-    Path(path): Path<super::admin_config::DatasetPath>,
+    Path(path): Path<super::DatasetPath>,
     headers: HeaderMap,
     Json(input): Json<ExportSelection>,
 ) -> ApiResult<Json<ExportPreview>> {

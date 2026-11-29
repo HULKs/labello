@@ -28,3 +28,5 @@ pub use repository::*;
 
 pub use keybindings::UserPreferencesStore;
 pub mod tutorial;
+
+pub mod progress;

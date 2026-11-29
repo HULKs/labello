@@ -11,11 +11,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 
-#[derive(Deserialize, schemars::JsonSchema)]
-pub(super) struct DatasetPath {
-    pub(super) dataset_id: String,
-}
-
 pub(super) fn revision(metadata: &DatasetMetadata) -> ApiResult<String> {
     Ok(DatasetConfig::revision(metadata)?)
 }
