@@ -854,3 +854,23 @@ authorization for listing, detail, diagnostics and cancellation. Import
 visibility requires the creator and bootstrap access. Dataset jobs require
 current dataset data-admin access. Per-kind controls own publication,
 cancellation acknowledgment, diagnostics and retention.
+
+## Tab-scoped work
+
+All workspace operations use POST with the session cookie and CSRF header.
+Open a fresh workspace at `/workspaces` for each document, including a duplicated
+tab, and each new visit after departure. Keep the returned opaque handle in memory.
+Reusing a live handle identifies both callers as the same workspace.
+
+| Route | Request and result |
+| --- | --- |
+| `/work/acquire` | Select a dataset, task, annotation or review, and Objects or Overview. Foreground and prefetch share the four acquisition outcomes. A claimed projection includes the source, revision, writable flag and decimal-string generation. Repeat a lost claim with the same selection and exclusions. |
+| `/work/display` | Acknowledge display of an exact writable generation and renew its lease. Acquire provides the read-only view for sibling tabs. |
+| `/work/takeover` | Submit the observed generation for an active assignment owned by the same user. Use the returned assignment ID and generation for subsequent commands. |
+| `/work/confirm` | Confirm a displayed bounding-box Objects annotation with its revision and operation ID. Keep the operation ID across retries, including after a lost response. |
+| `/work/skip`, `/work/release` | Release the exact generation. Skip retains persisted partial work. Include the skipped assignment ID in the next claim's exclusions to prefer a different item. |
+| `/work/leave` | Release this workspace's original reservations for the selection, including unacknowledged claims. Include the assignment IDs and generations obtained through takeover in the optional `transferred` map. Stale generations leave the successor's work active. |
+
+The transitional dataset work-item claim and leave routes also honor a supplied
+workspace token. Tokenless egui callers retain access to their legacy leases.
+Use the workspace routes for generation-aware commands and read-only claims.

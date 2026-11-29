@@ -1,0 +1,251 @@
+use super::*;
+use labello_contract::*;
+use labello_domain::{
+    AssignmentId, AssignmentKind, WorkflowItem, WorkflowObject, WorkflowSelection, WorkflowVariant,
+};
+use labello_storage::assignment::{
+    AssignmentContext, ClaimedItem, ItemClaim, Workspace, WorkspaceLease,
+};
+
+fn session_key(headers: &HeaderMap) -> ApiResult<blake3::Hash> {
+    let session = session_token(headers).ok_or(ApiError::SessionExpired)?;
+    Ok(blake3::hash(session.as_bytes()))
+}
+
+pub(super) async fn open(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<WorkspaceToken>> {
+    actor_from_headers(&state, &headers)?;
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let tag = blake3::keyed_hash(session_key(&headers)?.as_bytes(), nonce.as_bytes());
+    Ok(Json(WorkspaceToken {
+        workspace_token: format!("{nonce}.{}", tag.to_hex()),
+    }))
+}
+
+pub(super) fn workspace(headers: &HeaderMap, token: &str) -> ApiResult<Workspace> {
+    let invalid = || ApiError::Forbidden("invalid workspace".into());
+    let (nonce, tag) = token.split_once('.').ok_or_else(invalid)?;
+    let expected = blake3::keyed_hash(session_key(headers)?.as_bytes(), nonce.as_bytes());
+    if nonce.len() != 32 || blake3::Hash::from_hex(tag).ok() != Some(expected) {
+        return Err(invalid());
+    }
+    Ok(Workspace(
+        blake3::hash(token.as_bytes()).to_hex().to_string(),
+    ))
+}
+fn kind(k: WorkKind) -> AssignmentKind {
+    match k {
+        WorkKind::Annotation => AssignmentKind::Annotation,
+        WorkKind::Review => AssignmentKind::Review,
+    }
+}
+fn selection(s: WorkspaceSelection) -> ApiResult<WorkflowSelection> {
+    let selection = WorkflowSelection {
+        task_id: s.task_id.into(),
+        kind: kind(s.kind),
+        variant: match s.variant {
+            WorkPass::Objects => WorkflowVariant::Objects,
+            WorkPass::Overview => WorkflowVariant::Overview,
+        },
+    };
+    selection.task_id.validate_path_segment()?;
+    Ok(selection)
+}
+fn project(c: ClaimedItem) -> WorkspaceItem {
+    let source = match c.item {
+        WorkflowItem::Overview => None,
+        WorkflowItem::Object { object } => Some(match object {
+            WorkflowObject::Annotation { annotation_id } => ObjectSource::Annotation {
+                annotation_id: annotation_id.to_string(),
+            },
+            WorkflowObject::Migration { object_group_id } => ObjectSource::Migration {
+                object_group_id: object_group_id.to_string(),
+            },
+            WorkflowObject::Prelabel { suggestion_id } => ObjectSource::Prelabel { suggestion_id },
+        }),
+    };
+    WorkspaceItem {
+        assignment_id: c.assignment.assignment_id.to_string(),
+        image_id: c.assignment.image_id.to_string(),
+        task_id: c.assignment.task_id.to_string(),
+        variant: if source.is_some() {
+            WorkPass::Objects
+        } else {
+            WorkPass::Overview
+        },
+        source,
+        revision: c.revision,
+        writable: c.writable,
+        generation: DecimalU64(c.generation),
+    }
+}
+pub(super) async fn acquire(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Json(req): Json<AcquireWorkspaceItem>,
+) -> ApiResult<Json<WorkspaceOutcome>> {
+    let actor = actor_from_headers(&state, &headers)?;
+    let w = workspace(&headers, &req.selection.workspace_token)?;
+    let repo = state.repo(&req.selection.dataset_id.as_str().into())?;
+    let selection = selection(req.selection)?;
+    if req.excluded_assignment_ids.len()
+        > labello_domain::MAX_PRELOAD_QUEUE_SIZE + labello_domain::MAX_WORKFLOW_HISTORY_DEPTH + 1
+    {
+        return Err(ApiError::BadRequest("too many exclusions".into()));
+    }
+    let excluded = req
+        .excluded_assignment_ids
+        .into_iter()
+        .map(AssignmentId::from)
+        .collect::<Vec<_>>();
+    for id in &excluded {
+        id.validate_path_segment()?;
+    }
+    Ok(Json(
+        match repo
+            .acquire_workspace_item(&actor.user_id, &selection, &w, req.prefetch, &excluded)
+            .await?
+        {
+            ItemClaim::Claimed(c) => WorkspaceOutcome::Claimed { item: project(*c) },
+            ItemClaim::Empty => WorkspaceOutcome::Empty,
+            ItemClaim::RetryLater => WorkspaceOutcome::RetryLater,
+            other => WorkspaceOutcome::Blocked {
+                reason: match other {
+                    ItemClaim::PreparationFailed => ClaimBlockReason::PreparationFailed,
+                    ItemClaim::OverviewLimit => ClaimBlockReason::OverviewLimit,
+                    ItemClaim::ReservationLimit => ClaimBlockReason::ReservationLimit,
+                    ItemClaim::ImbalanceLimit => ClaimBlockReason::ImbalanceLimit,
+                    ItemClaim::Disabled => ClaimBlockReason::WorkflowDisabled,
+                    _ => unreachable!(),
+                },
+            },
+        },
+    ))
+}
+
+struct Command {
+    actor: labello_domain::Actor,
+    repo: std::sync::Arc<labello_storage::DatasetRepository>,
+    workspace: Workspace,
+    generation: u64,
+    assignment: AssignmentId,
+    image: labello_domain::ImageId,
+    task: labello_domain::TaskId,
+    kind: AssignmentKind,
+}
+impl Command {
+    fn new(state: &ApiState, headers: &HeaderMap, t: WorkspaceTarget) -> ApiResult<Self> {
+        let command = Self {
+            actor: actor_from_headers(state, headers)?,
+            repo: state.repo(&t.item.dataset_id.into())?,
+            workspace: workspace(headers, &t.workspace_token)?,
+            generation: t.generation.0,
+            assignment: t.item.assignment_id.into(),
+            image: t.item.image_id.into(),
+            task: t.item.task_id.into(),
+            kind: kind(t.kind),
+        };
+        command.assignment.validate_path_segment()?;
+        command.image.validate_path_segment()?;
+        command.task.validate_path_segment()?;
+        Ok(command)
+    }
+    fn context(&self) -> AssignmentContext<'_> {
+        AssignmentContext {
+            assignment_id: &self.assignment,
+            image_id: &self.image,
+            task_id: &self.task,
+            kind: self.kind.clone(),
+        }
+    }
+    fn lease(&self) -> WorkspaceLease<'_> {
+        WorkspaceLease {
+            workspace: &self.workspace,
+            generation: self.generation,
+        }
+    }
+}
+pub(super) async fn display(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Json(t): Json<WorkspaceTarget>,
+) -> ApiResult<Json<WorkspaceItem>> {
+    let c = Command::new(&state, &headers, t)?;
+    Ok(Json(project(
+        c.repo
+            .display_workspace_item(&c.actor.user_id, c.context(), &c.lease())
+            .await?,
+    )))
+}
+pub(super) async fn takeover(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Json(t): Json<WorkspaceTarget>,
+) -> ApiResult<Json<TakeoverResult>> {
+    let c = Command::new(&state, &headers, t)?;
+    let (id, generation) = c
+        .repo
+        .change_workspace_lease(&c.actor.user_id, c.context(), &c.lease(), true)
+        .await?;
+    Ok(Json(TakeoverResult {
+        assignment_id: id.to_string(),
+        generation: DecimalU64(generation),
+    }))
+}
+pub(super) async fn release(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Json(t): Json<WorkspaceTarget>,
+) -> ApiResult<Json<()>> {
+    let c = Command::new(&state, &headers, t)?;
+    c.repo
+        .change_workspace_lease(&c.actor.user_id, c.context(), &c.lease(), false)
+        .await?;
+    Ok(Json(()))
+}
+pub(super) async fn leave(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Json(departure): Json<WorkspaceDeparture>,
+) -> ApiResult<Json<()>> {
+    let actor = actor_from_headers(&state, &headers)?;
+    let s = departure.selection;
+    let mut transferred = std::collections::BTreeMap::new();
+    for (id, generation) in departure.transferred {
+        let id = AssignmentId::from(id);
+        id.validate_path_segment()?;
+        transferred.insert(id, generation.0);
+    }
+    let w = workspace(&headers, &s.workspace_token)?;
+    let repo = state.repo(&s.dataset_id.as_str().into())?;
+    repo.leave_workspace_selection(&actor.user_id, &selection(s)?, Some((&w, &transferred)))
+        .await?;
+    Ok(Json(()))
+}
+pub(super) async fn confirm(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Json(req): Json<WorkspaceConfirmation>,
+) -> ApiResult<Json<ConfirmationReceipt>> {
+    let c = Command::new(&state, &headers, req.target)?;
+    box_objects::validate_confirmation(&req.operation_id, &req.expected_revision)?;
+    if c.kind != AssignmentKind::Annotation {
+        return Err(ApiError::BadRequest("expected annotation work".into()));
+    }
+    let event = c
+        .repo
+        .confirm_box_object(
+            &c.actor.user_id,
+            c.context(),
+            &req.expected_revision,
+            &req.operation_id,
+            Some(&c.lease()),
+        )
+        .await?;
+    Ok(Json(ConfirmationReceipt {
+        operation_id: req.operation_id,
+        event_id: event.to_string(),
+    }))
+}

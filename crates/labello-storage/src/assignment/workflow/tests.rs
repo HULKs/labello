@@ -2169,3 +2169,227 @@ async fn repeated_workflow_polling_shares_the_visibility_adjusted_state() {
         .unwrap();
     assert!(std::sync::Arc::ptr_eq(&changed, &repeated));
 }
+
+#[tokio::test]
+async fn workspace_binding_recovery_requires_an_active_event_and_explicit_takeover() {
+    let (_tmp, repo, task, users) = crate::assignment::tests::annotation_repo(1, &["a"]).await;
+    let selection = WorkflowSelection {
+        task_id: task,
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    let user = &users[0];
+    let workspace = Workspace("example-verifier".into());
+    let directory = repo.root().join(".labello/workspaces");
+    std::fs::create_dir_all(directory.parent().unwrap()).unwrap();
+    std::fs::write(&directory, b"unwritable binding directory").unwrap();
+    assert!(
+        repo.acquire_workspace_item(user, &selection, &workspace, false, &[])
+            .await
+            .is_err()
+    );
+    std::fs::remove_file(&directory).unwrap();
+
+    let repo = DatasetRepository::new(repo.root());
+    let ItemClaim::Claimed(item) = repo
+        .acquire_workspace_item(user, &selection, &workspace, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected committed claim")
+    };
+    assert!(!item.writable);
+    let a = &item.assignment;
+    let missing = WorkspaceLease {
+        workspace: &workspace,
+        generation: 0,
+    };
+    assert!(
+        repo.display_workspace_item(user, context(a), &missing)
+            .await
+            .is_err()
+    );
+    let (_, generation) = repo
+        .change_workspace_lease(user, context(a), &missing, true)
+        .await
+        .unwrap();
+    let lease = WorkspaceLease {
+        workspace: &workspace,
+        generation,
+    };
+    repo.display_workspace_item(user, context(a), &lease)
+        .await
+        .unwrap();
+
+    // Recreate the opposite interruption boundary (legacy takeover writes its
+    // binding first). No command may manufacture the absent assignment event.
+    let mut unpublished = a.clone();
+    unpublished.assignment_id = "tab_unpublished".into();
+    repo.bind(
+        &a.image_id,
+        &unpublished.assignment_id,
+        &workspace,
+        generation,
+    )
+    .await
+    .unwrap();
+    let repo = DatasetRepository::new(repo.root());
+    for target in [&unpublished, a] {
+        if target.assignment_id == a.assignment_id {
+            let mut expired = a.clone();
+            expired.expires_at = Some(labello_domain::now() - std::time::Duration::from_secs(1));
+            repo.append_payload(
+                &a.image_id,
+                &Actor {
+                    user_id: user.clone(),
+                    role: DatasetRole::Annotator,
+                },
+                EventPayload::AssignmentUpdated {
+                    assignment: expired,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        let before = repo.load_events(&a.image_id).await.unwrap();
+        assert!(
+            repo.display_workspace_item(user, context(target), &lease)
+                .await
+                .is_err()
+        );
+        assert!(
+            repo.change_workspace_lease(user, context(target), &lease, true)
+                .await
+                .is_err()
+        );
+        assert!(
+            repo.change_workspace_lease(user, context(target), &lease, false)
+                .await
+                .is_err()
+        );
+        assert_eq!(repo.load_events(&a.image_id).await.unwrap(), before);
+    }
+}
+
+#[tokio::test]
+async fn workspace_prefetch_and_lost_response_cleanup_are_tab_scoped() {
+    let (_tmp, repo, task, users) = crate::assignment::tests::annotation_repo(2, &["a"]).await;
+    let user = &users[0];
+    let selection = WorkflowSelection {
+        task_id: task,
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    let first = Workspace("first".into());
+    let second = Workspace("second".into());
+    let ItemClaim::Claimed(a) = repo
+        .acquire_workspace_item(user, &selection, &first, true, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("first reservation")
+    };
+    let ItemClaim::Claimed(b) = repo
+        .acquire_workspace_item(user, &selection, &second, true, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("second reservation")
+    };
+    assert!(a.writable && b.writable);
+    assert_ne!(a.assignment.image_id, b.assignment.image_id);
+    // The second tab lost its claim reply and has no assignment IDs to send.
+    repo.leave_workspace_selection(user, &selection, Some((&second, &Default::default())))
+        .await
+        .unwrap();
+    for (item, status) in [
+        (a, AssignmentStatus::Active),
+        (b, AssignmentStatus::Cancelled),
+    ] {
+        let state = repo
+            .load_image_state(&item.assignment.image_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            state
+                .assignments
+                .iter()
+                .find(|a| a.assignment_id == item.assignment.assignment_id)
+                .unwrap()
+                .status,
+            status
+        );
+    }
+    assert!(
+        repo.acquire_workspace_item(user, &selection, &second, true, &[])
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn workspace_takeover_replaces_an_unbound_legacy_lease_and_keeps_visit_history() {
+    let (_temp, repo, task_id, users) =
+        crate::assignment::tests::annotation_repo(1, &["author"]).await;
+    let selection = WorkflowSelection {
+        task_id,
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    let user = &users[0];
+    let old = repo
+        .claim_workflow_item(user, &selection, &[])
+        .await
+        .unwrap()
+        .unwrap();
+    repo.display_workflow_item(user, context(&old))
+        .await
+        .unwrap();
+    let before = repo.workflow_history(user, &selection).await.unwrap();
+    let workspace = Workspace("tab".into());
+    let ItemClaim::Claimed(view) = repo
+        .acquire_workspace_item(user, &selection, &workspace, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected legacy lease")
+    };
+    assert!(!view.writable);
+    let lease = WorkspaceLease {
+        workspace: &workspace,
+        generation: view.generation,
+    };
+    let (id, generation) = repo
+        .change_workspace_lease(user, context(&old), &lease, true)
+        .await
+        .unwrap();
+    assert_ne!(old.assignment_id, id);
+    assert!(
+        repo.display_workflow_item(user, context(&old))
+            .await
+            .is_err()
+    );
+    let ItemClaim::Claimed(current) = repo
+        .acquire_workspace_item(user, &selection, &workspace, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected transferred lease")
+    };
+    assert_eq!(current.assignment.assignment_id, id);
+    assert_eq!(current.generation, generation);
+    assert!(current.writable);
+    repo.display_workspace_item(
+        user,
+        context(&current.assignment),
+        &WorkspaceLease {
+            workspace: &workspace,
+            generation,
+        },
+    )
+    .await
+    .unwrap();
+    let after = repo.workflow_history(user, &selection).await.unwrap();
+    assert_eq!(before.len(), after.len());
+    assert_eq!(before[0].assignment_id, after[0].assignment_id);
+}

@@ -83,8 +83,34 @@ async fn availability_reads_do_not_prepare_or_write_dataset_work() {
     assert_eq!(repo.load_events(image).await.unwrap(), before, "GET availability must not reconcile every image");
 }
 
+async fn workspace_post(
+    app: &axum::Router,
+    session: &crate::session::SessionTokens,
+    path: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(path)
+                .header(
+                    header::COOKIE,
+                    format!("labello_session={}", session.cookie),
+                )
+                .header(crate::csrf::HEADER, &session.csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    (status, response_json(response).await)
+}
+
 #[tokio::test]
-#[ignore = "package 08 scopes an account's reservations to its workspace tabs"]
 async fn d06_leaving_unused_tab_preserves_own_other_tab_reservation() {
     let temp = tempfile::tempdir().unwrap();
     let state = ApiState::new(temp.path());
@@ -92,39 +118,296 @@ async fn d06_leaving_unused_tab_preserves_own_other_tab_reservation() {
     create_dataset(&app).await;
     configure_pixel_task(&app).await;
     upload_test_image(&app, "one.png", &png_bytes(2, 2)).await;
-    let selection = json!({"taskId":"bounding_box:pixel","kind":"annotation","variant":"overview"});
-    let (status, lease) = import_json_request(
-        &app,
-        "POST",
-        "/datasets/ds/work-items/claim",
-        "admin",
-        None,
-        json!({"selection":selection,"prefetch":true,"workspaceToken":"tab-a"}),
-    )
-    .await;
+    let session = state.create_session("admin".into()).unwrap();
+    let mut selections = Vec::new();
+    for _ in 0..2 {
+        let (status, tab) = workspace_post(&app, &session, "/workspaces", Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        selections.push(json!({"datasetId":"ds","taskId":"bounding_box:pixel","kind":"annotation","variant":"overview","workspaceToken":tab["workspaceToken"]}));
+    }
+    let legacy_selection =
+        json!({"taskId":"bounding_box:pixel","kind":"annotation","variant":"overview"});
+    let (status,legacy)=workspace_post(&app,&session,"/datasets/ds/work-items/claim",json!({"selection":legacy_selection,"prefetch":true,"workspaceToken":selections[0]["workspaceToken"]})).await;
     assert_eq!(status, StatusCode::OK);
-    let id = lease["assignmentId"].as_str().unwrap();
-    let mut departure = selection;
-    departure["workspaceToken"] = json!("tab-b");
-    let (status, _) = import_json_request(
-        &app,
-        "POST",
-        "/datasets/ds/work-items/leave",
-        "admin",
-        None,
-        departure,
-    )
-    .await;
+    let claim = json!({"selection":selections[0],"prefetch":true});
+    let (status, first) = workspace_post(&app, &session, "/work/acquire", claim.clone()).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["item"]["assignmentId"], legacy["assignmentId"]);
+    assert_eq!(first["item"]["writable"], true);
+    assert_eq!(
+        workspace_post(&app, &session, "/work/acquire", claim.clone())
+            .await
+            .1,
+        first
+    );
+    let (status, _) = workspace_post(&app, &session, "/datasets/ds/work-items/leave", json!({"taskId":"bounding_box:pixel","kind":"annotation","variant":"overview","workspaceToken":selections[1]["workspaceToken"]})).await;
+    assert_eq!(status, StatusCode::OK);
+    let item = &first["item"];
+    let id = item["assignmentId"].as_str().unwrap();
+    let image = item["imageId"].as_str().unwrap();
     let repo = state.repo(&"ds".into()).unwrap();
-    let state = repo
-        .load_image_state(&lease["imageId"].as_str().unwrap().into())
+    let exact = repo.load_image_state(&image.into()).await.unwrap();
+    assert!(
+        exact
+            .assignments
+            .iter()
+            .any(|a| a.assignment_id.as_str() == id
+                && a.status == labello_domain::AssignmentStatus::Active)
+    );
+    assert_eq!(
+        workspace_post(
+            &app,
+            &session,
+            "/work/acquire",
+            json!({"selection":selections[1]})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    selections[1]["workspaceToken"] = workspace_post(&app, &session, "/workspaces", Value::Null)
+        .await
+        .1["workspaceToken"]
+        .clone();
+    let (_, second) = workspace_post(
+        &app,
+        &session,
+        "/work/acquire",
+        json!({"selection":selections[1]}),
+    )
+    .await;
+    assert_eq!(second["item"]["writable"], false);
+    let target = |selection: &Value, generation: &Value| json!({"workspaceToken":selection["workspaceToken"],"generation":generation,"kind":"annotation","item":{"datasetId":"ds","taskId":item["taskId"],"assignmentId":id,"imageId":image}});
+    let old = target(&selections[0], &item["generation"]);
+    let other = target(&selections[1], &item["generation"]);
+    let attempts = tokio::join!(
+        workspace_post(&app, &session, "/work/takeover", other.clone()),
+        workspace_post(&app, &session, "/work/takeover", other.clone())
+    );
+    let (winner, loser) = if attempts.0.0.is_success() {
+        attempts
+    } else {
+        (attempts.1, attempts.0)
+    };
+    assert_eq!(winner.0, StatusCode::OK);
+    assert_eq!(loser.0, StatusCode::CONFLICT);
+    for path in ["/work/display", "/work/skip", "/work/release"] {
+        assert_eq!(
+            workspace_post(&app, &session, path, old.clone()).await.0,
+            StatusCode::CONFLICT
+        );
+    }
+    assert_eq!(
+        workspace_post(&app, &session, "/work/leave", selections[0].clone())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let current = target(&selections[1], &winner.1["generation"]);
+    assert_eq!(
+        workspace_post(&app, &session, "/work/display", current.clone())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let another_session = state.create_session("admin".into()).unwrap();
+    assert_eq!(
+        workspace_post(&app, &another_session, "/work/display", current.clone())
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+
+    // Reopen the repository with the exact durable state left by an interrupted
+    // claim: the event exists, but its private binding was never published.
+    let binding = repo.root().join(".labello/workspaces").join(image).join(id);
+    std::fs::remove_file(&binding).unwrap();
+    let restarted = router(ApiState::new(temp.path()));
+    assert_eq!(
+        workspace_post(&restarted, &session, "/work/display", current)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    selections[0]["workspaceToken"] =
+        workspace_post(&restarted, &session, "/workspaces", Value::Null)
+            .await
+            .1["workspaceToken"]
+            .clone();
+    let (_, recovered) = workspace_post(
+        &restarted,
+        &session,
+        "/work/acquire",
+        json!({"selection":selections[0]}),
+    )
+    .await;
+    assert_eq!(recovered["item"]["writable"], false);
+    let missing = target(&selections[0], &recovered["item"]["generation"]);
+    let (status, generation) =
+        workspace_post(&restarted, &session, "/work/takeover", missing).await;
+    assert_eq!(status, StatusCode::OK);
+    let repaired = target(&selections[0], &generation["generation"]);
+    let mut departure = selections[0].clone();
+    departure["transferred"] = json!({id:item["generation"]});
+    assert_eq!(
+        workspace_post(&restarted, &session, "/work/leave", departure.clone())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        workspace_post(&restarted, &session, "/work/display", repaired.clone())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    departure["transferred"][id] = generation["generation"].clone();
+    assert_eq!(
+        workspace_post(&restarted, &session, "/work/leave", departure)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        workspace_post(&restarted, &session, "/work/display", repaired)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+}
+
+#[tokio::test]
+async fn workspace_confirmation_survives_restart_and_fences_a_connected_tab() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    configure_pixel_task(&app).await;
+    let repo = state.repo(&"ds".into()).unwrap();
+    seed_box_object(&app, &repo, 2).await;
+    let session = state.create_session("admin".into()).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        crate::serve(listener, state, std::future::pending())
+            .await
+            .unwrap()
+    });
+    let client = reqwest::Client::new();
+    let post = |path: &str, body: Value| {
+        client
+            .post(format!("{origin}{path}"))
+            .header(
+                header::COOKIE,
+                format!("labello_session={}", session.cookie),
+            )
+            .header(crate::csrf::HEADER, &session.csrf)
+            .json(&body)
+            .send()
+    };
+    let mut tokens = Vec::new();
+    for _ in 0..2 {
+        let response: Value = post("/workspaces", Value::Null)
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        tokens.push(response["workspaceToken"].clone());
+    }
+    let claim = |token: &Value| json!({"selection":{"datasetId":"ds","taskId":"bounding_box:pixel","kind":"annotation","variant":"objects","workspaceToken":token}});
+    let first: Value = post("/work/acquire", claim(&tokens[0]))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
         .await
         .unwrap();
-    let held = state
-        .assignments
-        .iter()
-        .find(|a| a.assignment_id.as_str() == id)
+    let item = &first["item"];
+    let mut target = json!({"kind":"annotation","item":{"datasetId":"ds","taskId":item["taskId"],"assignmentId":item["assignmentId"],"imageId":item["imageId"]},"workspaceToken":tokens[0],"generation":item["generation"]});
+    let old = target.clone();
+    let displayed: Value = post("/work/display", old.clone())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
         .unwrap();
-    assert_eq!(held.status, labello_domain::AssignmentStatus::Active);
+    let read_only: Value = post("/work/acquire", claim(&tokens[1]))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(read_only["item"]["writable"], false);
+    target["workspaceToken"] = tokens[1].clone();
+    let takeover: Value = post("/work/takeover", target.clone())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    target["generation"] = takeover["generation"].clone();
+    let confirm = |target: Value, revision: &Value| json!({"target":target,"operationId":"submit-once","expectedRevision":revision});
+    assert_eq!(
+        post("/work/confirm", confirm(old, &displayed["revision"]))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let displayed: Value = post("/work/display", target.clone())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let command = confirm(target, &displayed["revision"]);
+    drop(
+        post("/work/confirm", command.clone())
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap(),
+    );
+    let image: ImageId = item["imageId"].as_str().unwrap().into();
+    let committed = repo.load_events(&image).await.unwrap();
+    server.abort();
+    let restarted = production_router(ApiState::new(temp.path()));
+    let (status, receipt) = workspace_post(&restarted, &session, "/work/confirm", command).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(receipt["operationId"], "submit-once");
+    assert!(
+        committed
+            .iter()
+            .any(|e| Some(e.event_id.as_str()) == receipt["eventId"].as_str())
+    );
+    assert_eq!(committed, repo.load_events(&image).await.unwrap());
+
+    let mut samples =
+        json!({"claimed":first,"otherTab":read_only,"takeover":takeover,"receipt":receipt});
+    for key in ["claimed", "otherTab"] {
+        samples[key]["item"]["imageId"] = json!("image-1");
+        samples[key]["item"]["assignmentId"] = json!("assignment-1");
+        samples[key]["item"]["revision"] = json!("0".repeat(64));
+    }
+    samples["takeover"]["assignmentId"] = json!("assignment-1");
+    samples["receipt"]["eventId"] = json!("evt_example");
+    assert_eq!(
+        samples,
+        serde_json::from_str::<Value>(include_str!(
+            "../../../labello-contract/fixtures/workspace-responses.json"
+        ))
+        .unwrap()
+    );
 }

@@ -125,32 +125,34 @@ pub(super) async fn confirm(
     let actor = actor_from_headers(&state, &headers)?;
     let repo = state.repo(&request.target.dataset_id.as_str().into())?;
     let target = Target::validated(request.target)?;
-    if request.operation_id.is_empty()
-        || request.operation_id.len() > 128
-        || !request
-            .operation_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-        || request.expected_revision.len() != 64
-        || !request
-            .expected_revision
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit())
-    {
-        return Err(ApiError::BadRequest(
-            "invalid command identity or revision".into(),
-        ));
-    }
+    validate_confirmation(&request.operation_id, &request.expected_revision)?;
     let event = repo
         .confirm_box_object(
             &actor.user_id,
             target.context(),
             &request.expected_revision,
             &request.operation_id,
+            None,
         )
         .await?;
     Ok(Json(ConfirmationReceipt {
         operation_id: request.operation_id,
         event_id: event.to_string(),
     }))
+}
+
+pub(super) fn validate_confirmation(operation_id: &str, expected_revision: &str) -> ApiResult<()> {
+    if operation_id.is_empty()
+        || operation_id.len() > 128
+        || !operation_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        || expected_revision.len() != 64
+        || !expected_revision.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(ApiError::BadRequest(
+            "invalid command identity or revision".into(),
+        ));
+    }
+    Ok(())
 }

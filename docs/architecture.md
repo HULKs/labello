@@ -210,3 +210,8 @@ replacement, parent-directory sync and notification finish together even if the
 request is cancelled after publication starts. A directory-sync error still
 invalidates the visible replacement. The stream carries no durable workflow
 history. Reconnecting clients reconstruct state with authorized resource reads.
+
+The workspace command handlers authenticate a per-document handle against the
+current session. Storage owns claim eligibility and checks the exact assignment
+and private binding under the image lock. Its takeover transaction preserves
+actor history across tabs. See [workspace lease bindings](persistence.md#workspace-lease-bindings).
