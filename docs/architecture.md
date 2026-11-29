@@ -178,7 +178,10 @@ Register each new operation with `api_route` in that function using aide's
 method routers. Register explicit HEAD when its behavior differs from GET.
 The generator represents Axum's implicit HEAD with bodyless responses.
 Remove migrated method/path pairs from the [legacy inventory](../crates/labello-api/legacy-operations.txt).
-Only those pairs retain legacy error bodies. The workspace tests probe the
+Route registration receives no application state. Import upload registration takes
+only its body-limit layer. Keep configuration checks in handlers or middleware so
+the operation inventory is the same in every configuration.
+Only the legacy pairs retain legacy error bodies. The workspace tests probe the
 production router's allowed methods for every mounted path template.
 Use decimal strings for full-width integer counters. JSON integers must have
 a known safe width or explicit bounds within the JavaScript safe integer range.

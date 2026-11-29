@@ -98,7 +98,7 @@ export interface components {
             sourceCommit: string | null;
         };
         /** @enum {string} */
-        ErrorCode: "validation" | "sessionExpired" | "csrfFailure" | "methodNotAllowed" | "payloadTooLarge" | "busy" | "unauthenticated" | "forbidden" | "notFound" | "conflict" | "internalError";
+        ErrorCode: "validation" | "sessionExpired" | "csrfFailure" | "methodNotAllowed" | "payloadTooLarge" | "archiveTooLarge" | "busy" | "unauthenticated" | "forbidden" | "notFound" | "conflict" | "internalError";
         ErrorEnvelope: {
             code: components["schemas"]["ErrorCode"];
             fieldErrors: components["schemas"]["FieldError"][];
@@ -452,6 +452,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Stored export archive exceeds the configured size limit (archiveTooLarge) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Safe public error with the request ID from the response header */
             default: {
                 headers: {
@@ -519,6 +528,13 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Stored export archive exceeds the configured size limit (archiveTooLarge) */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

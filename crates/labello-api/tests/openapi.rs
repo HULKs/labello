@@ -64,7 +64,23 @@ fn wire_integers_must_fit_javascript() {
 #[tokio::test]
 async fn all_mounted_operations_have_a_contract_or_legacy_entry() {
     let dir = tempfile::tempdir().unwrap();
-    let app = labello_api::router(labello_api::ApiState::new(dir.path()));
+    for local_admin in [None, Some("admin".into())] {
+        for cors_enabled in [false, true] {
+            let state =
+                labello_api::ApiState::new(dir.path()).with_local_admin_login(local_admin.clone());
+            let state = if cors_enabled {
+                state
+                    .with_browser_origins(vec!["http://localhost:8081".to_owned()])
+                    .unwrap()
+            } else {
+                state
+            };
+            assert_operation_coverage(labello_api::router(state)).await;
+        }
+    }
+}
+
+async fn assert_operation_coverage(app: axum::Router) {
     let mut expected: BTreeSet<String> = include_str!("../legacy-operations.txt")
         .lines()
         .map(str::to_owned)

@@ -1,8 +1,4 @@
-pub(super) fn routes(state: &ApiState) -> Router<ApiState> {
-    let chunk_limit = state
-        .import_service()
-        .map(|service| service.capabilities().limits.upload_chunk_bytes)
-        .unwrap_or_else(|| storage::ImportLimits::default().upload_chunk_bytes);
+pub(super) fn routes(chunk_limit: DefaultBodyLimit) -> Router<ApiState> {
     let control = Router::new()
         .route("/import-capabilities", get(capabilities))
         .route("/import-roots/{root_id}/browse", post(browse_import_root))
@@ -34,7 +30,7 @@ pub(super) fn routes(state: &ApiState) -> Router<ApiState> {
             "/imports/{import_id}/files/{file_id}/chunks",
             post(upload_chunk),
         )
-        .layer(DefaultBodyLimit::max(chunk_limit));
+        .layer(chunk_limit);
     control.merge(registration).merge(chunks)
 }
 

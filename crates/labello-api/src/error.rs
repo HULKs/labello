@@ -36,6 +36,9 @@ pub enum ApiError {
     #[error("payload too large: {0}")]
     PayloadTooLarge(String),
 
+    #[error("stored export archive exceeds the configured size limit")]
+    ArchiveTooLarge,
+
     #[error("unprocessable entity: {0}")]
     Unprocessable(String),
 
@@ -96,6 +99,7 @@ impl IntoResponse for ApiError {
                 response.extensions_mut().insert(fields);
                 Some(ErrorCode::Validation)
             }
+            Self::ArchiveTooLarge => Some(ErrorCode::ArchiveTooLarge),
             Self::RoleDenied(_) => Some(ErrorCode::Forbidden),
             Self::SessionExpired => Some(ErrorCode::SessionExpired),
             Self::Csrf(_) => Some(ErrorCode::CsrfFailure),
@@ -122,7 +126,7 @@ impl ApiError {
             ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
-            ApiError::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::ArchiveTooLarge | ApiError::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             ApiError::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::Storage(labello_storage::StorageError::NotFound(_)) => StatusCode::NOT_FOUND,
             ApiError::Storage(labello_storage::StorageError::AlreadyExists(_)) => {
@@ -173,6 +177,7 @@ impl ApiError {
             Self::Forbidden(_) => "forbidden",
             Self::NotFound(_) => "not_found",
             Self::Conflict(_) => "conflict",
+            Self::ArchiveTooLarge => "archive_too_large",
             Self::PayloadTooLarge(_) => "payload_too_large",
             Self::Unprocessable(_) => "unprocessable_entity",
             Self::InvalidId(_) => "invalid_id",

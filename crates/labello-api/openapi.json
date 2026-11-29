@@ -528,6 +528,16 @@
                 }
               }
             }
+          },
+          "413": {
+            "description": "Stored export archive exceeds the configured size limit (archiveTooLarge)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -656,6 +666,9 @@
           },
           "409": {
             "description": ""
+          },
+          "413": {
+            "description": "Stored export archive exceeds the configured size limit (archiveTooLarge)"
           }
         },
         "security": [
@@ -725,6 +738,7 @@
           "csrfFailure",
           "methodNotAllowed",
           "payloadTooLarge",
+          "archiveTooLarge",
           "busy",
           "unauthenticated",
           "forbidden",

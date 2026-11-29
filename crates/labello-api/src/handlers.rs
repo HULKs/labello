@@ -180,14 +180,30 @@ pub fn router(state: ApiState) -> Router {
         .layer(PropagateRequestIdLayer::x_request_id())
         .option_layer(cors)
         .layer(axum::middleware::from_fn(contract::render_error));
-    let app = documented_routes(&mut Default::default())
+    let chunk_limit = state
+        .import_service()
+        .map(|service| service.capabilities().limits.upload_chunk_bytes)
+        .unwrap_or_else(|| labello_storage::ImportLimits::default().upload_chunk_bytes);
+    mounted_routes(DefaultBodyLimit::max(chunk_limit))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::csrf::enforce,
+        ))
+        .layer(DefaultBodyLimit::max(128 * 1024 * 1024))
+        .with_state(state)
+        .layer(middleware)
+}
+
+// Runtime state is bound after registration. The import layer controls only body size.
+fn mounted_routes(chunk_limit: DefaultBodyLimit) -> Router<ApiState> {
+    documented_routes(&mut Default::default())
         .route("/health", get(health))
         .route("/presence", get(presence::server_presence))
         .route("/deployment/readiness", get(deployment::readiness))
         .route("/me", get(me))
         .route("/auth/local-admin", post(local_admin_login))
         .route("/auth/github/login", get(oauth_routes::github_login))
-        .merge(imports::routes(&state))
+        .merge(imports::routes(chunk_limit))
         .merge(exports::routes())
         .route("/datasets", get(list_datasets).post(create_dataset))
         .route("/datasets/{dataset_id}", get(get_dataset))
@@ -433,13 +449,6 @@ pub fn router(state: ApiState) -> Router {
             "/datasets/{dataset_id}/prelabel-management",
             get(prelabels::admin_state).post(prelabels::admin_command),
         )
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            crate::csrf::enforce,
-        ))
-        .layer(DefaultBodyLimit::max(128 * 1024 * 1024))
-        .with_state(state);
-    app.layer(middleware)
 }
 
 async fn health() -> Json<serde_json::Value> {

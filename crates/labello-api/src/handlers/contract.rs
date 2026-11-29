@@ -112,6 +112,11 @@ fn archive(mut op: TransformOperation<'_>, head: bool) -> TransformOperation<'_>
         .response::<401, Json<ErrorEnvelope>>()
         .response::<404, Json<ErrorEnvelope>>()
         .response::<409, Json<ErrorEnvelope>>()
+        .response_with::<413, Json<ErrorEnvelope>, _>(|r| {
+            r.description(
+                "Stored export archive exceeds the configured size limit (archiveTooLarge)",
+            )
+        })
 }
 pub(super) fn download(op: TransformOperation<'_>) -> TransformOperation<'_> {
     archive(op, false).id("downloadExport")
@@ -174,6 +179,7 @@ pub(super) async fn render_error(request: Request, next: Next) -> Response {
         ErrorCode::NotFound => "Resource not found",
         ErrorCode::MethodNotAllowed => "Method not allowed",
         ErrorCode::PayloadTooLarge => "Request body too large",
+        ErrorCode::ArchiveTooLarge => "Stored export archive exceeds the configured size limit",
         ErrorCode::Busy => "Try again later",
         ErrorCode::InternalError => "Internal server error",
     };

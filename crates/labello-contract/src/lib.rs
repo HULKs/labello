@@ -38,6 +38,7 @@ pub enum ErrorCode {
     CsrfFailure,
     MethodNotAllowed,
     PayloadTooLarge,
+    ArchiveTooLarge,
     Busy,
     Unauthenticated,
     Forbidden,

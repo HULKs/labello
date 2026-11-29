@@ -530,5 +530,6 @@ Regenerate the TypeScript declarations with `./scripts/contract-types.sh generat
 Run `./scripts/contract-types.sh check` to regenerate in a temporary directory,
 compile with TypeScript 5.9.3 in strict mode and compare against the checked-in
 declarations. Both commands require Node and npm and use openapi-typescript
-7.10.1. The workspace test stage checks both generated artifacts and compares
+7.10.1. The script installs the locked dependency tree with `npm ci` in the
+temporary directory. The workspace test stage checks both generated artifacts and compares
 the mounted methods and paths against OpenAPI and the legacy inventory.

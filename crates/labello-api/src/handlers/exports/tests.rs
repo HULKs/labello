@@ -180,6 +180,55 @@ async fn settle(app: &Router, headers: &HeaderMap, path: &str) -> labello_client
 }
 
 #[tokio::test]
+async fn download_after_lowering_archive_limit_reports_stored_artifact_failure() {
+    let (root, state, app, admin, options) = fixture().await;
+    let path = "/datasets/export/exports";
+    let created = job(request(
+        &app,
+        "POST",
+        path,
+        &admin,
+        Some(serde_json::to_value(options).unwrap()),
+    )
+    .await)
+    .await;
+    let path = format!("{path}/{}", created.job_id);
+    assert_eq!(
+        settle(&app, &admin, &path).await.phase,
+        labello_client::ExportPhase::Ready
+    );
+    job(request(&app, "POST", &format!("{path}/start"), &admin, None).await).await;
+    let completed = settle(&app, &admin, &path).await;
+    assert_eq!(completed.phase, labello_client::ExportPhase::Succeeded);
+
+    drop(app);
+    drop(state);
+    let limits = labello_storage::export::ExportLimits {
+        max_archive_bytes: Some(completed.archive_bytes.unwrap() - 1),
+        ..Default::default()
+    };
+    let service = ExportService::new(root.path(), limits).await.unwrap();
+    let state = ApiState::new(root.path()).with_export_service(service);
+    let admin = credentials(&state, "admin");
+    let app = crate::router(state);
+    let response = request(&app, "GET", &format!("{path}/download"), &admin, None).await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let request_id = response.headers()["x-request-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "code":"archiveTooLarge","message":"Stored export archive exceeds the configured size limit",
+            "fieldErrors":[],"requestId":request_id,
+        })
+    );
+}
+
+#[tokio::test]
 async fn export_api_requires_current_admin_and_csrf_and_streams_verified_attachments() {
     let (_root, state, app, admin, options) = fixture().await;
     let path = "/datasets/export/exports";

@@ -138,10 +138,14 @@ pub(super) async fn download(
     let dataset = DatasetId::from(path.dataset_id);
     let job = path.job_id;
     authorize(&state, &headers, &dataset).await?;
-    let (file, job, permit) = service(&state)?
-        .download(&dataset, &job)
-        .await
-        .map_err(map_failure)?;
+    let (file, job, permit) =
+        service(&state)?
+            .download(&dataset, &job)
+            .await
+            .map_err(|failure| match failure {
+                ExportFailure::Limit => ApiError::ArchiveTooLarge,
+                other => map_failure(other),
+            })?;
     // Recheck after checksum I/O so a revoked role/session cannot gain a new stream.
     authorize(&state, &headers, &dataset).await?;
     let digest = job

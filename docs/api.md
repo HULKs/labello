@@ -686,7 +686,8 @@ jobs too. Transport DTOs live in `labello-client/src/export.rs`.
 Options include profile, task/class identities, a nonempty `splits` filter, a
 required fallback split, and optional per-image split choices. Omitting `splits`
 preserves the previous all-splits behavior. Capabilities advertise absent size
-quotas as `null`; explicitly configured numeric limits remain supported. Completed downloads send `application/zip`,
+quotas as `null`; explicitly configured numeric limits remain supported. A completed archive above the current archive byte limit returns 413 with code
+`archiveTooLarge` and no field errors. Completed downloads send `application/zip`,
 a safe generated filename, content length, `private, no-store`, and `nosniff`.
 GET and HEAD return a quoted archive digest as the ETag. A matching
 `If-None-Match` yields a bodyless 304 after integrity and authorization checks.
