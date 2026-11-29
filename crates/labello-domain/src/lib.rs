@@ -16,6 +16,7 @@ pub mod ids;
 pub mod import;
 mod inspection;
 pub mod keybindings;
+pub mod kinds;
 pub mod migration;
 pub mod offline;
 pub mod prelabel;

@@ -111,6 +111,7 @@ redacted logs. Clients must display the `x-request-id`, not raw internal state.
 | `GET /keybindings/legacy` | Session, own account; any role in source dataset | No input → saved `LegacyKeybindings[]` for explicit migration; empty after a global save; `Cache-Control: no-store` |
 | `GET /presence` | Authenticated, server-wide | No input → active lease holders, optional GitHub logins/account IDs, and their dataset IDs/names; `ServerPresence`, `Cache-Control: no-store` |
 | `GET /health` | Public | No input → `{"ok":true,"service":"labello"}` |
+| `GET /capabilities` | Public | Build-time kind and conversion manifest with editor payload revisions, JSON Schemas and adapter availability |
 | `GET /build-information` | Public, no session or CSRF token | No input → compiled artifact `releaseTag` and `sourceCommit`, independently of readiness; `Cache-Control: no-store` |
 | `GET /deployment/readiness` | Public; production API is loopback-bound | No input → bounded release identity, schema version, dataset-root traversal, and authentication-store load state; HTTP 503 when a probe fails |
 | `GET /auth/options` | Public | No input → `AuthOptions` |
@@ -231,6 +232,20 @@ keeps normal fresh-dataset identity, defaults, and initial administrator roles.
 The source and destination are independent after creation.
 
 ## Public build information
+
+`GET /capabilities` describes the compiled adapters. Dataset configuration, roles
+and leases determine whether an operation is available for a particular task.
+Match an editor by both kind ID and payload revision. Preserve the display name
+and show a read-only listing for an unfamiliar ID or revision. Config schemas
+describe kind-specific settings. Draft and final geometry use the same JSON
+shape in revision 1. Their validators distinguish a partial pose from a complete
+ordered set of slots. Schema revisions are independent of persisted dataset versions.
+
+Each kind declares its completion unit. Its `adapters.review` slot carries the
+review target when available or an unsupported reason. For box-to-skeleton
+conversion, `frozenSelection` selects objects in the mapped category with a
+direct box at import. Later boxes, including discovery companions, stay outside
+that set. The separate `sequence` policy orders the selected guides.
 
 `GET /build-information` returns only `releaseTag` and `sourceCommit`. Each is
 nullable: absent or invalid compiled metadata is `null`, never the shared Cargo

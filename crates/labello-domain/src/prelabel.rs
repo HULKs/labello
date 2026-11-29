@@ -176,16 +176,11 @@ impl PrelabelConfig {
                 .class_ids
                 .iter()
                 .all(|id| spec.mapped_classes().any(|mapped| mapped == id))
-            && match task.annotation_type {
-                crate::AnnotationType::BoundingBox => spec.keypoints.is_empty(),
-                crate::AnnotationType::Skeleton => task.skeleton.as_ref().is_some_and(|s| {
-                    !spec.keypoints.is_empty()
-                        && s.keypoints
-                            .iter()
-                            .map(|k| &k.name)
-                            .eq(spec.keypoints.iter())
-                }),
-            };
+            && task
+                .annotation_type
+                .kind()
+                .model_adapter
+                .is_some_and(|adapter| adapter.accepts(task, spec));
         if !compatible {
             return Err(DomainError::InvalidGeometry(
                 "prelabel model is incompatible with workflow".into(),

@@ -149,7 +149,7 @@ impl ExportOptions {
                 let task = dataset
                     .task(&selection.task_id)
                     .filter(|task| {
-                        task.annotation_type == self.profile.annotation_type()
+                        task.annotation_type.kind().export_profile == Some(self.profile)
                             && task.allows_class(&selection.class_id)
                     })
                     .ok_or(ExportPolicyError::IncompatibleSelection)?;

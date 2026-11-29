@@ -1,5 +1,7 @@
 //! Wire types for the bundled client's documented HTTP operations.
 
+pub mod capabilities;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

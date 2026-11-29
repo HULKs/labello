@@ -4,6 +4,22 @@
  */
 
 export interface paths {
+    "/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["kindCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["kindCapabilitiesHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/build-information": {
         parameters: {
             query?: never;
@@ -89,6 +105,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AdapterSlot: {
+            adapters: string[];
+            /** @constant */
+            status: "available";
+        } | {
+            reason: components["schemas"]["UnsupportedReason"];
+            /** @constant */
+            status: "unsupported";
+        };
         AuthOptions: {
             githubOauth: boolean;
             localAdminLogin: boolean;
@@ -96,6 +121,22 @@ export interface components {
         BuildIdentity: {
             releaseTag: string | null;
             sourceCommit: string | null;
+        };
+        CapabilityManifest: {
+            conversions: components["schemas"]["ConversionCapability"][];
+            kinds: components["schemas"]["KindCapability"][];
+        };
+        ConversionCapability: {
+            cardinality: string;
+            companion: string;
+            completion: string;
+            destination: components["schemas"]["KindKey"];
+            dispositions: string[];
+            frozenSelection: string;
+            /** Format: uint16 */
+            policyRevision: number;
+            sequence: string;
+            source: components["schemas"]["KindKey"];
         };
         /** @enum {string} */
         ErrorCode: "validation" | "sessionExpired" | "csrfFailure" | "methodNotAllowed" | "payloadTooLarge" | "archiveTooLarge" | "busy" | "unauthenticated" | "forbidden" | "notFound" | "conflict" | "internalError";
@@ -117,10 +158,46 @@ export interface components {
             };
             path: string;
         };
+        KindAdapters: {
+            batchInference: components["schemas"]["AdapterSlot"];
+            export: components["schemas"]["AdapterSlot"];
+            import: components["schemas"]["AdapterSlot"];
+            inference: components["schemas"]["AdapterSlot"];
+            review: components["schemas"]["ReviewSlot"];
+            statistics: components["schemas"]["AdapterSlot"];
+        };
+        KindCapability: {
+            adapters: components["schemas"]["KindAdapters"];
+            completionUnit: string;
+            configSchema: unknown;
+            displayName: string;
+            draftSchema: unknown;
+            finalSchema: unknown;
+            key: components["schemas"]["KindKey"];
+            scoreWeight?: string | null;
+            workflowVariants: string[];
+        };
+        /** @description Preserve unfamiliar identifiers and revisions for read-only client listings. */
+        KindKey: {
+            id: string;
+            /** Format: uint16 */
+            revision: number;
+        };
         OAuthCallback: {
             code: string;
             state: string;
         };
+        ReviewSlot: {
+            /** @constant */
+            status: "available";
+            target: string;
+        } | {
+            reason: components["schemas"]["UnsupportedReason"];
+            /** @constant */
+            status: "unsupported";
+        };
+        /** @enum {string} */
+        UnsupportedReason: "adapterUnavailable" | "unknownKind" | "unsupportedRevision";
     };
     responses: never;
     parameters: never;
@@ -130,6 +207,60 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    kindCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityManifest"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    kindCapabilitiesHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     buildInformation: {
         parameters: {
             query?: never;

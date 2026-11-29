@@ -18,6 +18,11 @@ fn mixed_version_events_round_trip_and_replay_at_each_boundary() {
         );
         history.push(event);
         let state = rebuild_state(ImageId::from("img_1"), &history).unwrap();
+        // The fixtures preserve the historical serializer's field order and float spelling.
+        assert_eq!(
+            blake3::hash(serde_json::to_string_pretty(&state).unwrap().as_bytes()),
+            blake3::hash(expected_state.trim_end().as_bytes()),
+        );
         assert_eq!(
             serde_json::from_slice::<Value>(&serde_json::to_vec(&state).unwrap()).unwrap(),
             serde_json::from_str::<Value>(expected_state).unwrap()

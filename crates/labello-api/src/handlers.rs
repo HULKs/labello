@@ -26,6 +26,7 @@ use crate::{
     error::{ApiError, ApiResult},
 };
 
+mod capabilities;
 mod contract;
 mod deployment;
 mod exports;

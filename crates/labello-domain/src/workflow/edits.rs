@@ -164,26 +164,5 @@ pub fn validate_workflow_partial_geometry(
     task: &TaskDefinition,
     geometry: &AnnotationGeometry,
 ) -> DomainResult<()> {
-    geometry.validate()?;
-    let invalid =
-        || DomainError::InvalidWorkflow("partial geometry does not match the workflow".into());
-    match (geometry, &task.annotation_type) {
-        (AnnotationGeometry::BoundingBox(_), AnnotationType::BoundingBox) => Ok(()),
-        (AnnotationGeometry::Skeleton(skeleton), AnnotationType::Skeleton) => {
-            let spec = task.skeleton.as_ref().ok_or_else(invalid)?;
-            let mut names = std::collections::BTreeSet::new();
-            if skeleton.keypoints.len() > spec.keypoints.len()
-                || skeleton.keypoints.iter().any(|keypoint| {
-                    !names.insert(&keypoint.name)
-                        || !spec.keypoints.iter().any(|k| k.name == keypoint.name)
-                        || (keypoint.state == KeypointState::Hidden && !spec.allow_hidden)
-                        || (keypoint.state == KeypointState::Absent && !spec.allow_absent)
-                })
-            {
-                return Err(invalid());
-            }
-            Ok(())
-        }
-        _ => Err(invalid()),
-    }
+    task.annotation_type.kind().validate_draft(task, geometry)
 }

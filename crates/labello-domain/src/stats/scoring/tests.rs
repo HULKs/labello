@@ -98,7 +98,7 @@ fn scores(events: &[EventLogEntry], focus: &[FocusWindow]) -> BTreeMap<UserId, C
 
 #[test]
 fn geometry_weights_and_daily_tiers_have_exact_boundaries() {
-    assert_eq!(base_value(&annotation("a").geometry), 2000);
+    assert_eq!(base_value(&annotation("a").geometry), Some(2000));
     for (count, expected) in [(1, 1000), (2, 1500), (3, 2000), (5, 3000)] {
         let geometry = AnnotationGeometry::Skeleton(crate::SkeletonGeometry {
             keypoints: (0..count)
@@ -109,7 +109,7 @@ fn geometry_weights_and_daily_tiers_have_exact_boundaries() {
                 })
                 .collect(),
         });
-        assert_eq!(base_value(&geometry), expected);
+        assert_eq!(base_value(&geometry), Some(expected));
     }
     for (count, expected) in [
         (0, 100),
