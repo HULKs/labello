@@ -52,34 +52,6 @@ async fn source_files(
         .collect())
 }
 
-async fn reconcile_registered_files(
-    state: &ApiState,
-    import_id: &ImportId,
-    owner: &UserId,
-    request: &client::RegisterImportFilesRequest,
-) -> ApiResult<Option<Vec<storage::RegisteredFile>>> {
-    let files = require_service(state)?
-        .registered_files(import_id, owner)
-        .await
-        .map_err(map_storage)?;
-    let mut result = Vec::with_capacity(request.files.len());
-    for requested in &request.files {
-        let Some(expected_digest) = requested.blake3.as_deref() else {
-            return Ok(None);
-        };
-        let expected_digest = parse_digest(expected_digest)?;
-        let Some(file) = files.iter().find(|file| {
-            file.relative_path == requested.relative_path
-                && file.byte_size == requested.byte_size
-                && file.blake3 == expected_digest
-        }) else {
-            return Ok(None);
-        };
-        result.push(file.clone());
-    }
-    Ok(Some(result))
-}
-
 async fn save_job_control(state: &ApiState, control: &JobControl) -> ApiResult<()> {
     require_service(state)?
         .control_store()

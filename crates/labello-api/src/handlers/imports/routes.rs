@@ -230,20 +230,10 @@ pub(super) async fn register_files(
             })
         })
         .collect::<ApiResult<Vec<_>>>()?;
-    let registered = match require_service(&state)?
+    let registered = require_service(&state)?
         .register_browser_files(&import_id, &actor.user_id, registrations)
         .await
-    {
-        Ok(registered) => registered,
-        Err(storage::StorageError::Import { ref code, .. }) if code == "source_path_collision" => {
-            reconcile_registered_files(&state, &import_id, &actor.user_id, &request)
-                .await?
-                .ok_or_else(|| {
-                    ApiError::Conflict("registered source paths already exist".to_string())
-                })?
-        }
-        Err(error) => return Err(map_storage(error)),
-    };
+        .map_err(map_storage)?;
     let mut control = load_job_control(&state, &import_id).await?;
     let files = request
         .files

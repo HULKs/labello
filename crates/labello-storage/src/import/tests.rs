@@ -465,6 +465,131 @@ async fn upload_recovers_bytes_beyond_journal_and_bad_final_digest() {
 }
 
 #[tokio::test]
+async fn browser_registration_counts_only_new_files_after_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut config = enabled_config();
+    config.limits.browser_source_files = 4;
+    config.limits.browser_source_bytes = 8;
+    let service = ImportService::new(temp.path(), config.clone())
+        .await
+        .unwrap();
+    let (owner, job) = browser_uploading_job(
+        &service,
+        ImportProfile::UltralyticsYoloDetectV1,
+        "resume",
+        BTreeMap::from([("a", b"ab".to_vec()), ("b", b"ab".to_vec())]),
+    )
+    .await;
+    let registration = |name: &str| BrowserFileRegistration {
+        relative_path: name.into(),
+        byte_size: 2,
+        blake3: blake3::hash(b"ab").to_hex().to_string(),
+    };
+    let a = registration("a");
+    let b = registration("b");
+    let c = registration("c");
+    let d = registration("d");
+    let half = service
+        .register_browser_files(&job.import_id, &owner, vec![a.clone(), b.clone()])
+        .await
+        .unwrap();
+    assert!(half.iter().all(|file| file.complete));
+    let three = service
+        .register_browser_files(
+            &job.import_id,
+            &owner,
+            vec![c.clone(), b.clone(), a.clone()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(three[1], half[1]);
+    assert_eq!(three[2], half[0]);
+    let partial = service
+        .upload_chunk(
+            &job.import_id,
+            &owner,
+            &three[0].file_id,
+            0,
+            b"a",
+            blake3::hash(b"a").to_hex().as_ref(),
+        )
+        .await
+        .unwrap();
+    drop(service);
+    let service = ImportService::new(temp.path(), config).await.unwrap();
+
+    for (files, expected) in [
+        (
+            vec![
+                b.clone(),
+                BrowserFileRegistration {
+                    byte_size: 3,
+                    ..d.clone()
+                },
+            ],
+            "source_byte_limit",
+        ),
+        (
+            vec![d.clone(), b.clone(), registration("e")],
+            "source_file_limit",
+        ),
+        (
+            vec![
+                d.clone(),
+                BrowserFileRegistration {
+                    blake3: blake3::hash(b"xy").to_hex().to_string(),
+                    ..c.clone()
+                },
+            ],
+            "source_path_collision",
+        ),
+        (
+            vec![BrowserFileRegistration {
+                byte_size: 1,
+                ..a.clone()
+            }],
+            "source_path_collision",
+        ),
+    ] {
+        let error = service
+            .register_browser_files(&job.import_id, &owner, files)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, StorageError::Import { ref code, .. } if code == expected));
+        assert_eq!(
+            service
+                .registered_files(&job.import_id, &owner)
+                .await
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+    let all = vec![d, a, c, b];
+    let mut over_cap = all.clone();
+    over_cap.push(registration("e"));
+    let error = service
+        .register_browser_files(&job.import_id, &owner, over_cap)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StorageError::Import { ref code, .. } if code == "source_file_limit"));
+    let full = service
+        .register_browser_files(&job.import_id, &owner, all.clone())
+        .await
+        .unwrap();
+    assert_eq!(full[1], half[0]);
+    assert_eq!(full[2], partial);
+    assert_eq!(full[3], half[1]);
+    assert_eq!(
+        service
+            .register_browser_files(&job.import_id, &owner, all)
+            .await
+            .unwrap(),
+        full
+    );
+}
+
+#[tokio::test]
 async fn registration_rejects_traversal_and_normalized_collisions() {
     let temp = tempfile::tempdir().unwrap();
     let service = service(temp.path()).await;
