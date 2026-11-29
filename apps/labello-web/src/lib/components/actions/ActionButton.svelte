@@ -69,30 +69,22 @@
 		chords[0] ? `${action.label} (${formatChord(chords[0], actions.apple)})` : action.label
 	);
 
-	// Whether the current pointer press (mouse, touch or pen) started while the
-	// action was enabled. A press that starts on a busy button and is released
-	// after it is enabled again is not an activation, as with Space below.
-	let pointerPressEnabled: boolean | undefined;
-
-	function pointerdown() {
-		pointerPressEnabled = enabled;
-	}
-
+	// One press, one activation, and only from a press that started while the
+	// action was available (the registry's activation gate). A mouse, touch or
+	// pen press is judged at its click, which the browser sends on release even
+	// to an `aria-disabled` button.
 	function activate(event: MouseEvent) {
-		const pressEnabled = pointerPressEnabled;
-		pointerPressEnabled = undefined;
-		// Keyboard and programmatic clicks have `detail` 0 and are guarded on keydown.
-		if (event.detail > 0 && pressEnabled === false) return;
-		if (enabled) actions.run(id);
+		if (actions.admitClick(event, id, enabled)) actions.run(id);
 	}
 
-	// A completion action fires once per fresh press, also through the button's
-	// own keyboard activation: a held Enter must not confirm the next item. A
-	// press only counts when it starts while the action is enabled; Space clicks
-	// on release, which may come after a busy action is enabled again.
+	// Keys are judged at keydown, the only point where a native click can be
+	// cancelled (Enter clicks on keydown, Space on release). A completion action
+	// takes one fresh press that starts while it is enabled, so neither a held
+	// key nor one pressed while busy confirms the next item. Other actions may
+	// repeat, but not from a press that finds them unavailable.
 	function keydown(event: KeyboardEvent) {
 		if (event.key !== 'Enter' && event.key !== ' ') return;
-		const admitted = action.completion ? actions.admitNativeActivation(event, enabled) : enabled;
+		const admitted = action.completion ? actions.admitNativeKey(event, enabled) : enabled;
 		if (!admitted) event.preventDefault();
 	}
 
@@ -107,7 +99,9 @@
 			chords.map((chord) => ariaChord(chord, actions.apple)).join(' ') || undefined,
 		'aria-describedby': describedby,
 		onclick: activate,
-		onpointerdown: pointerdown,
+		onpointerdown: (event: PointerEvent) => actions.pointerDown(event, id, enabled),
+		onpointerup: (event: PointerEvent) => actions.pointerUp(event),
+		onpointercancel: (event: PointerEvent) => actions.pointerCancel(event),
 		onkeydown: keydown
 	});
 </script>

@@ -8,6 +8,7 @@ import {
 	type ActionId,
 	type BindingOverrides
 } from './catalog.js';
+import { ActivationGate, type ClickSource } from './activation-gate.js';
 import { chordFromEvent, chordsEqual, isApplePlatform, type Chord } from './chords.js';
 
 /** What a mounted screen offers for one catalogue action. */
@@ -105,12 +106,10 @@ export class ActionRegistry {
 	#handlers = new SvelteMap<ActionId, ActionHandler[]>();
 	overrides = $state<BindingOverrides>({});
 	readonly apple: boolean;
-	/** Keys currently down, by physical code, to recognise held keys without `repeat`. */
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- keyboard bookkeeping, never rendered
-	#held = new Set<string>();
-	/** Completion keys that fired and wait for release before they can fire again. */
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- keyboard bookkeeping, never rendered
-	#spent = new Set<string>();
+	/** Which key and pointer presses may still activate an action. Never rendered. */
+	#gate = new ActivationGate();
+	/** The keydown the gate has seen last, so each event counts once. */
+	#observed: KeyboardEvent | undefined;
 
 	constructor(options: { overrides?: BindingOverrides; apple?: boolean } = {}) {
 		this.overrides = options.overrides ?? {};
@@ -176,55 +175,96 @@ export class ActionRegistry {
 		return undefined;
 	}
 
+	/**
+	 * Record a keydown with the gate once, whichever listener sees it first: the
+	 * window's capture listener, a focused control or the shortcut dispatcher.
+	 */
+	observeKeydown(event: KeyboardEvent): void {
+		if (this.#observed === event) return;
+		this.#observed = event;
+		this.#gate.keyDown(keyCode(event), event.repeat);
+	}
+
 	/** Window `keydown`. Returns whether the event was consumed. */
 	handleKeydown(event: KeyboardEvent): boolean {
-		const code = event.code || event.key;
-		const wasHeld = this.#held.has(code);
-		this.#held.add(code);
+		this.observeKeydown(event);
 		if (event.defaultPrevented || event.isComposing) return false;
 		const chord = chordFromEvent(event, this.apple);
 		if (!chord) return false;
 		const action = this.#match(chord);
 		if (!action || shortcutSuppression(event, action)) return false;
 		event.preventDefault();
-		if (action.completion && (event.repeat || wasHeld || this.#spent.has(code))) return true;
-		this.run(action.id);
-		// Spent even when the action was unavailable: holding the key until it is
-		// enabled again never confirms.
-		if (action.completion) this.#spent.add(code);
+		if (!action.completion) this.run(action.id);
+		else if (this.#gate.admitKey(keyCode(event), !!this.describe(action.id)?.enabled))
+			this.run(action.id);
 		return true;
 	}
 
 	/**
-	 * Keydown on a focused control that would activate a completion action
-	 * natively (Enter clicks on every auto-repeat; Space clicks on release).
-	 * The browser's activation never passes through `handleKeydown`, so the
-	 * control asks here first and cancels the keydown when the press is not
-	 * fresh: auto-repeat, a key still held from the previous decision, or one
-	 * already spent. A press that starts while the control is unavailable
-	 * (`enabled` false, for example busy) is spent too: Space activates on
-	 * release, and a release after the action is enabled again must not count.
-	 * Returns whether the activation may proceed.
+	 * Keydown of Enter or Space on a focused control of a completion action,
+	 * which would activate it natively (Enter clicks on keydown and every
+	 * auto-repeat; Space clicks on release). The browser's activation never
+	 * passes through `handleKeydown`, so the control asks here and cancels the
+	 * keydown unless the gate admits the press: fresh, and started while the
+	 * action is `enabled`. Returns whether the activation may proceed.
 	 */
-	admitNativeActivation(event: KeyboardEvent, enabled: boolean): boolean {
-		const code = event.code || event.key;
-		if (event.repeat || this.#held.has(code) || this.#spent.has(code)) return false;
-		this.#spent.add(code);
-		return enabled;
+	admitNativeKey(event: KeyboardEvent, enabled: boolean): boolean {
+		this.observeKeydown(event);
+		return this.#gate.admitKey(keyCode(event), enabled);
 	}
 
-	/** Window `keyup`: a released key is fresh again. */
+	/** Window `keyup`: the next keydown of this key is a new press. */
 	handleKeyup(event: KeyboardEvent): void {
-		const code = event.code || event.key;
-		this.#held.delete(code);
-		this.#spent.delete(code);
+		this.#gate.keyUp(keyCode(event));
 	}
 
-	/** Window `blur`: keys released elsewhere never arrive, so forget them. */
-	releaseAll(): void {
-		this.#held.clear();
-		this.#spent.clear();
+	/** `pointerdown` on the control of `id`, which is `enabled` now. */
+	pointerDown(event: PointerEvent, id: ActionId, enabled: boolean): void {
+		this.#gate.pointerDown(event.pointerId, id, enabled);
 	}
+
+	/** `pointerup` on an action control. */
+	pointerUp(event: PointerEvent): void {
+		this.#gate.pointerUp(event.pointerId);
+	}
+
+	/** `pointercancel` on an action control. */
+	pointerCancel(event: PointerEvent): void {
+		this.#gate.pointerCancel(event.pointerId);
+	}
+
+	/**
+	 * A click on the control of `id`, which is `enabled` now. Returns whether
+	 * it activates: a pointer click only for a press that started on this
+	 * action while it was enabled; keyboard and assistive-technology clicks
+	 * whenever the action is enabled (keys were admitted at keydown).
+	 */
+	admitClick(event: MouseEvent, id: ActionId, enabled: boolean): boolean {
+		return this.#gate.click(id, clickSource(event), enabled);
+	}
+
+	/** Window `blur` or a hidden page: releases may never arrive, so forget presses. */
+	releaseAll(): void {
+		this.#gate.releaseAll();
+		this.#observed = undefined;
+	}
+}
+
+function keyCode(event: KeyboardEvent): string {
+	return event.code || event.key;
+}
+
+/**
+ * Chromium dispatches `click` as a `PointerEvent` naming the pointer that
+ * pressed; keyboard and scripted clicks have `pointerId` -1 and no
+ * `pointerType`. A plain `MouseEvent` click with a click count, as older
+ * engines send, is a pointer click whose pointer the gate infers.
+ */
+function clickSource(event: MouseEvent): ClickSource {
+	if (typeof PointerEvent !== 'undefined' && event instanceof PointerEvent && event.pointerType)
+		return { kind: 'pointer', pointerId: event.pointerId };
+	if (event.detail > 0) return { kind: 'pointer', pointerId: undefined };
+	return { kind: 'other' };
 }
 
 const registryKey = Symbol('labello-actions');

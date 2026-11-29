@@ -59,9 +59,12 @@ no third-party font and a future CSP needs no font origin.
   (`ActionMenu`), the overflowing bar (`ActionBar`), command search
   (`CommandSearch`, Ctrl+K or ⌘K) and the keyboard all read it. Completion
   actions fire once per fresh key press, through a shortcut or a focused
-  button's own Enter or Space: a held key waits for release. Text fields,
-  menus and dialogs suppress workspace shortcuts; a drawer accepts only its
-  own toggle.
+  button's own Enter or Space: a held key waits for release. The activation
+  gate in `activation-gate.ts` tracks every key and pointer press on its own:
+  a press that starts while the action is unavailable (for example busy)
+  never activates it, even when released after it is available again. Text
+  fields, menus and dialogs suppress workspace shortcuts; a drawer accepts
+  only its own toggle.
 - Product strings, including action names, live in `src/lib/strings/en.ts`.
 
 In development, `/dev/gallery` shows every component with sample content and

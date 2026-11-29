@@ -135,12 +135,14 @@ describe('shortcut dispatch', () => {
 		const host = mount('<button>Confirm & next</button>');
 		const button = host.querySelector('button')!;
 		let enabled = true;
-		const enter = (init: KeyboardEventInit = {}) =>
-			new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ...init });
-		// The control asks first, then the window listener records the key.
+		// The control asks first, then the window listener sees the same event.
 		const keydown = (init: KeyboardEventInit = {}) => {
-			const event = enter(init);
-			const admitted = registry.admitNativeActivation(event, enabled);
+			let admitted: boolean | undefined;
+			button.addEventListener(
+				'keydown',
+				(event) => (admitted = registry.admitNativeKey(event, enabled)),
+				{ once: true }
+			);
 			press(registry, button, 'Enter', { code: 'Enter', ...init });
 			return admitted;
 		};
@@ -163,6 +165,42 @@ describe('shortcut dispatch', () => {
 		expect(keydown({ repeat: true })).toBe(false);
 		release(registry, 'Enter', 'Enter');
 		expect(keydown()).toBe(true);
+	});
+
+	it('judges a click by the press that made it', () => {
+		const registry = new ActionRegistry({ apple: false });
+		const pointer = (type: string, pointerId: number, init: PointerEventInit = {}) =>
+			new PointerEvent(type, { pointerId, pointerType: 'mouse', ...init });
+
+		// Mouse pressed while busy, Enter pressed once enabled, mouse released.
+		registry.pointerDown(pointer('pointerdown', 1), 'confirmAndNext', false);
+		const enter = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter' });
+		expect(registry.admitNativeKey(enter, true)).toBe(true);
+		// Chromium's keyboard click: pointerId -1, no pointer type.
+		const keyboardClick = new PointerEvent('click', { pointerId: -1, pointerType: '' });
+		expect(registry.admitClick(keyboardClick, 'confirmAndNext', true)).toBe(true);
+		registry.pointerUp(pointer('pointerup', 1));
+		const mouseClick = pointer('click', 1, { detail: 1 });
+		expect(registry.admitClick(mouseClick, 'confirmAndNext', true)).toBe(false);
+
+		// A fresh mouse press and a touch tap each confirm once.
+		registry.pointerDown(pointer('pointerdown', 1), 'confirmAndNext', true);
+		registry.pointerUp(pointer('pointerup', 1));
+		expect(registry.admitClick(mouseClick, 'confirmAndNext', true)).toBe(true);
+		const touch = { pointerType: 'touch', detail: 1 };
+		registry.pointerDown(pointer('pointerdown', 7, touch), 'confirmAndNext', true);
+		registry.pointerUp(pointer('pointerup', 7, touch));
+		expect(registry.admitClick(pointer('click', 7, touch), 'confirmAndNext', true)).toBe(true);
+		expect(registry.admitClick(pointer('click', 7, touch), 'confirmAndNext', true)).toBe(false);
+
+		// A plain MouseEvent click with a count is attributed to the last release.
+		registry.pointerDown(pointer('pointerdown', 2), 'confirmAndNext', false);
+		registry.pointerUp(pointer('pointerup', 2));
+		const legacy = new MouseEvent('click', { detail: 1 });
+		expect(registry.admitClick(legacy, 'confirmAndNext', true)).toBe(false);
+		// A scripted or assistive-technology click needs only availability.
+		expect(registry.admitClick(new MouseEvent('click'), 'confirmAndNext', true)).toBe(true);
+		expect(registry.admitClick(new MouseEvent('click'), 'confirmAndNext', false)).toBe(false);
 	});
 
 	it('leaves arrow keys to the composite widget that has focus', () => {

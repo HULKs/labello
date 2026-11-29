@@ -321,6 +321,42 @@ for (const pointer of ['mouse', 'touch', 'pen'] as const) {
 	});
 }
 
+test.describe('gallery mixed presses', () => {
+	test.use({ viewport: { width: 1440, height: 1000 } });
+
+	test('a mouse press from busy stays spent across an Enter decision made while it is held', async ({
+		page
+	}) => {
+		await page.goto('/dev/gallery');
+		const decision = page
+			.getByTestId('decision-sample')
+			.getByRole('button', { name: 'Confirm & next' });
+		const confirmed = page.getByRole('list', { name: 'Notifications' }).getByText('Confirmed.');
+		await expect(decision).toHaveAttribute('aria-keyshortcuts', 'Space');
+
+		await decision.click();
+		await expect(decision).toHaveAttribute('aria-busy', 'true');
+		// Hold the mouse on the busy decision.
+		await page.mouse.down();
+		await expect(decision).not.toHaveAttribute('aria-busy');
+		await expect(confirmed).toHaveCount(1);
+		// Enter is a fresh press that starts while enabled: a decision.
+		await page.keyboard.press('Enter');
+		await expect(decision).toHaveAttribute('aria-busy', 'true');
+		await expect(confirmed).toHaveCount(2);
+		await expect(decision).not.toHaveAttribute('aria-busy');
+		// Releasing the mouse that went down while busy is not.
+		await page.mouse.up();
+		await page.waitForTimeout(300);
+		await expect(decision).not.toHaveAttribute('aria-busy');
+		await expect(confirmed).toHaveCount(2);
+
+		await decision.click();
+		await expect(decision).toHaveAttribute('aria-busy', 'true');
+		await expect(confirmed).toHaveCount(3);
+	});
+});
+
 test.describe('reduced motion', () => {
 	test.use({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
 
