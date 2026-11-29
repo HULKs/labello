@@ -17,7 +17,36 @@ pub(super) struct Binding {
     pub(super) owner: String,
     pub(super) generation: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) prefetch_request: Option<String>,
+    prefetch_request: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    additional_requests: std::collections::BTreeSet<String>,
+}
+
+impl Binding {
+    pub(super) fn new(w: &Workspace, generation: u64) -> Self {
+        Self {
+            owner: w.0.clone(),
+            generation,
+            prefetch_request: None,
+            additional_requests: Default::default(),
+        }
+    }
+
+    pub(super) fn matches_request(&self, request: &str) -> bool {
+        self.prefetch_request.as_deref() == Some(request)
+            || self.additional_requests.contains(request)
+    }
+
+    pub(super) fn record_request(&mut self, request: String) -> bool {
+        match &self.prefetch_request {
+            None => {
+                self.prefetch_request = Some(request);
+                true
+            }
+            Some(first) if *first == request => false,
+            Some(_) => self.additional_requests.insert(request),
+        }
+    }
 }
 
 pub(in crate::assignment) fn scoped(id: &AssignmentId) -> bool {
@@ -98,17 +127,18 @@ impl DatasetRepository {
         id: &AssignmentId,
         w: &Workspace,
         generation: u64,
-        prefetch_request: Option<String>,
     ) -> StorageResult<()> {
-        write_private(
-            &self.binding_path(image, id),
-            &Binding {
-                owner: w.0.clone(),
-                generation,
-                prefetch_request,
-            },
-        )
-        .await
+        self.save_binding(image, id, &Binding::new(w, generation))
+            .await
+    }
+
+    pub(super) async fn save_binding(
+        &self,
+        image: &ImageId,
+        id: &AssignmentId,
+        binding: &Binding,
+    ) -> StorageResult<()> {
+        write_private(&self.binding_path(image, id), binding).await
     }
     pub(super) async fn verify_binding(
         &self,
@@ -226,7 +256,6 @@ impl DatasetRepository {
                 &replacement.assignment_id,
                 lease.workspace,
                 generation,
-                None,
             )
             .await?;
             let replacement_id = replacement.assignment_id.clone();
@@ -261,14 +290,8 @@ impl DatasetRepository {
             } else {
                 current.checked_add(1).ok_or_else(conflict)?
             };
-            self.bind(
-                target.image_id,
-                target.assignment_id,
-                lease.workspace,
-                next,
-                None,
-            )
-            .await?;
+            self.bind(target.image_id, target.assignment_id, lease.workspace, next)
+                .await?;
             Ok((target.assignment_id.clone(), next))
         } else {
             self.verify_binding(&target, lease).await?;

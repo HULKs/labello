@@ -588,3 +588,108 @@ async fn workspace_cold_takeover_of_displayed_legacy_item() {
     let (s, _) = workspace_post(&app, &session, "/work/takeover", takeover).await;
     assert_eq!(s, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn review_changed_shape_then_identical_retry() {
+    for sibling_action in ["leave", "skip", "expiry"] {
+        changed_shape_retry_after(sibling_action).await;
+    }
+}
+
+async fn changed_shape_retry_after(sibling_action: &str) {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let setup = router(state.clone());
+    create_dataset(&setup).await;
+    configure_pixel_task(&setup).await;
+    for i in 2..5 {
+        upload_test_image(&setup, &format!("{i}.png"), &png_bytes(i, 2)).await;
+    }
+    let repo = state.repo(&"ds".into()).unwrap();
+    let mut metadata = repo.load_dataset().await.unwrap();
+    metadata.preload_queue_size = 4;
+    repo.save_dataset(&metadata).await.unwrap();
+    let session = state.create_session("admin".into()).unwrap();
+    let app = production_router(state);
+    let (a, first) = prefetch_overview_in_new_tab(&app, &session).await;
+    let (b, second) = prefetch_overview_in_new_tab(&app, &session).await;
+    let acquire = |ids: Value| {
+        workspace_post(
+            &app,
+            &session,
+            "/work/acquire",
+            json!({"selection":b,"prefetch":true,"excludedAssignmentIds":ids}),
+        )
+    };
+    let (s, third) = acquire(json!([second["assignmentId"]])).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_ne!(third["item"]["assignmentId"], second["assignmentId"]);
+    let shape = json!([third["item"]["assignmentId"]]);
+    let (s, original) = acquire(shape.clone()).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(original["item"]["writable"], true);
+    assert_eq!(original["item"]["assignmentId"], second["assignmentId"]);
+
+    // Remember both earlier shapes even after another request also selects item two.
+    let other_shape = json!([first["assignmentId"], third["item"]["assignmentId"]]);
+    assert_eq!(
+        acquire(other_shape.clone()).await.1["item"]["assignmentId"],
+        second["assignmentId"]
+    );
+    match sibling_action {
+        "leave" => assert_eq!(
+            workspace_post(&app, &session, "/work/leave", a).await.0,
+            StatusCode::OK
+        ),
+        "skip" => {
+            let target = json!({
+                "workspaceToken": a["workspaceToken"], "generation": first["generation"], "kind": "annotation",
+                "item": {"datasetId":"ds", "imageId":first["imageId"], "taskId":first["taskId"], "assignmentId":first["assignmentId"]}
+            });
+            assert_eq!(
+                workspace_post(&app, &session, "/work/skip", target).await.0,
+                StatusCode::OK
+            );
+        }
+        "expiry" => {
+            let image = labello_domain::ImageId::from(first["imageId"].as_str().unwrap());
+            let mut assignment = repo
+                .load_image_state(&image)
+                .await
+                .unwrap()
+                .assignments
+                .into_iter()
+                .find(|a| a.assignment_id.as_str() == first["assignmentId"].as_str().unwrap())
+                .unwrap();
+            assignment.expires_at = Some(labello_domain::now() - std::time::Duration::from_secs(1));
+            repo.append_payload(
+                &image,
+                &labello_domain::Actor {
+                    user_id: "admin".into(),
+                    role: labello_domain::DatasetRole::Annotator,
+                },
+                labello_domain::EventPayload::AssignmentUpdated { assignment },
+            )
+            .await
+            .unwrap();
+        }
+        _ => unreachable!(),
+    }
+    for request in [shape, json!([]), other_shape] {
+        let (status, retry) = acquire(request).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(retry["item"]["writable"], true);
+        assert_eq!(
+            original["item"]["assignmentId"], retry["item"]["assignmentId"],
+            "retry after sibling {sibling_action}"
+        );
+    }
+    let (status, next) = acquire(json!([
+        second["assignmentId"],
+        third["item"]["assignmentId"]
+    ]))
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(next["item"]["imageId"], first["imageId"]);
+    assert_eq!(next["item"]["writable"], true);
+}

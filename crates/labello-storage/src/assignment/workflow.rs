@@ -785,7 +785,7 @@ impl DatasetRepository {
                     && let (Some(w), Some(request)) = (workspace, &prefetch_request)
                     && let Some(binding) = self.binding(image, &assignment.assignment_id).await?
                     && binding.owner == w.0
-                    && binding.prefetch_request.as_ref() == Some(request)
+                    && binding.matches_request(request)
                 {
                     retry = Some((
                         image.clone(),
@@ -971,119 +971,129 @@ impl DatasetRepository {
                     {
                         continue;
                     }
-                    if let Some(existing) = state.assignments.iter().find(|a| {
-                        a.task_id == task.task_id
-                            && a.kind == selection.kind
-                            && a.assigned_to == *user
-                            && a.status == AssignmentStatus::Active
-                            && !assignment_is_expired(a, now)
-                            && state
-                                .workflow_assignments
-                                .get(&a.assignment_id)
-                                .is_some_and(|c| {
-                                    c.item == context.item && matches_definition(c, &fingerprint)
-                                })
-                    }) {
+                    let (item, binding, newly_bound) = if let Some(existing) =
+                        state.assignments.iter().find(|a| {
+                            a.task_id == task.task_id
+                                && a.kind == selection.kind
+                                && a.assigned_to == *user
+                                && a.status == AssignmentStatus::Active
+                                && !assignment_is_expired(a, now)
+                                && state
+                                    .workflow_assignments
+                                    .get(&a.assignment_id)
+                                    .is_some_and(|c| {
+                                        c.item == context.item
+                                            && matches_definition(c, &fingerprint)
+                                    })
+                        }) {
                         let mut item = claimed_item(&state, existing.clone());
-                        if let Some(workspace) = workspace {
+                        let binding = if let Some(workspace) = workspace {
                             let binding = self.binding(image_id, &existing.assignment_id).await?;
                             item.generation = binding.as_ref().map_or(0, |b| b.generation);
-                            item.writable = binding.is_some_and(|b| b.owner == workspace.0);
+                            item.writable =
+                                binding.as_ref().is_some_and(|b| b.owner == workspace.0);
                             if prefetch && !item.writable {
                                 outcome = ItemClaim::RetryLater;
                                 continue;
                             }
+                            binding
                         } else if workspace::scoped(&existing.assignment_id) {
                             outcome = ItemClaim::RetryLater;
                             continue;
-                        }
-                        return Ok(ItemClaim::Claimed(Box::new(item)));
-                    }
-                    if !claimable(&state, selection, &context, now) {
-                        continue;
-                    }
-                    if unseen >= metadata.preload_queue_size + usize::from(!prefetch) {
-                        continue;
-                    }
-                    if prefetch
-                        && let Some(balance) = metadata.imbalance.as_ref().filter(|c| c.enforce)
-                        && let Some(minimum) = super::claim::minimum_peer_count(
-                            &metadata,
-                            &selection.task_id,
-                            &progress.counts,
-                        )
-                    {
-                        let reserved = progress
-                            .reservations
-                            .iter()
-                            .any(|a| a.task_id == selection.task_id && a.image_id == *image_id);
-                        let projected = progress
-                            .counts
-                            .get(&selection.task_id)
-                            .copied()
-                            .unwrap_or_default()
-                            .saturating_add(progress.outstanding(&selection.task_id))
-                            .saturating_add(usize::from(!reserved));
-                        if balance.blocks_count(projected, minimum) {
-                            outcome = ItemClaim::ImbalanceLimit;
-                            continue;
-                        }
-                    }
-                    if let Some(target) = &context.review_target {
-                        let independent =
-                            state.workflow_independent_reviewer(&context.item, target, user);
-                        if !independent && !exception {
-                            continue;
-                        }
-                        context.review_exception = !independent;
-                    }
-                    let assignment = Assignment {
-                        assignment_id: if workspace.is_some() {
-                            format!("tab_{}", AssignmentId::generate()).into()
                         } else {
-                            AssignmentId::generate()
-                        },
-                        image_id: image_id.clone(),
-                        task_id: task.task_id.clone(),
-                        assigned_to: user.clone(),
-                        kind: selection.kind.clone(),
-                        status: AssignmentStatus::Active,
-                        expires_at: Some(lease_expiration(now)),
-                        created_at: now,
-                        updated_at: now,
-                    };
-                    let mut payloads = vec![workflow_payload(WorkflowEvent::AssignmentOpened {
-                        assignment: assignment.clone(),
-                        context,
-                    })];
-                    if selection.kind == AssignmentKind::Annotation {
-                        payloads.push(EventPayload::TaskStateChanged {
-                            task_state: TaskState {
-                                task_id: task.task_id.clone(),
-                                status: TaskStatus::InProgress,
-                                outcome: None,
-                                assigned_to: None,
-                                completed_by: None,
-                                completed_at: None,
-                                updated_at: now,
+                            None
+                        };
+                        (item, binding, false)
+                    } else {
+                        if !claimable(&state, selection, &context, now) {
+                            continue;
+                        }
+                        if unseen >= metadata.preload_queue_size + usize::from(!prefetch) {
+                            continue;
+                        }
+                        if prefetch
+                            && let Some(balance) = metadata.imbalance.as_ref().filter(|c| c.enforce)
+                            && let Some(minimum) = super::claim::minimum_peer_count(
+                                &metadata,
+                                &selection.task_id,
+                                &progress.counts,
+                            )
+                        {
+                            let reserved = progress
+                                .reservations
+                                .iter()
+                                .any(|a| a.task_id == selection.task_id && a.image_id == *image_id);
+                            let projected = progress
+                                .counts
+                                .get(&selection.task_id)
+                                .copied()
+                                .unwrap_or_default()
+                                .saturating_add(progress.outstanding(&selection.task_id))
+                                .saturating_add(usize::from(!reserved));
+                            if balance.blocks_count(projected, minimum) {
+                                outcome = ItemClaim::ImbalanceLimit;
+                                continue;
+                            }
+                        }
+                        if let Some(target) = &context.review_target {
+                            let independent =
+                                state.workflow_independent_reviewer(&context.item, target, user);
+                            if !independent && !exception {
+                                continue;
+                            }
+                            context.review_exception = !independent;
+                        }
+                        let assignment = Assignment {
+                            assignment_id: if workspace.is_some() {
+                                format!("tab_{}", AssignmentId::generate()).into()
+                            } else {
+                                AssignmentId::generate()
                             },
-                        });
-                    }
-                    let (_, state) = self
-                        .append_payloads_with_state_unlocked(image_id, &actor, payloads)
-                        .await?;
-                    let mut item = claimed_item(&state, assignment);
-                    if let Some(workspace) = workspace {
-                        self.bind(
-                            image_id,
-                            &item.assignment.assignment_id,
-                            workspace,
-                            1,
-                            prefetch_request,
-                        )
-                        .await?;
-                        item.writable = true;
-                        item.generation = 1;
+                            image_id: image_id.clone(),
+                            task_id: task.task_id.clone(),
+                            assigned_to: user.clone(),
+                            kind: selection.kind.clone(),
+                            status: AssignmentStatus::Active,
+                            expires_at: Some(lease_expiration(now)),
+                            created_at: now,
+                            updated_at: now,
+                        };
+                        let mut payloads =
+                            vec![workflow_payload(WorkflowEvent::AssignmentOpened {
+                                assignment: assignment.clone(),
+                                context,
+                            })];
+                        if selection.kind == AssignmentKind::Annotation {
+                            payloads.push(EventPayload::TaskStateChanged {
+                                task_state: TaskState {
+                                    task_id: task.task_id.clone(),
+                                    status: TaskStatus::InProgress,
+                                    outcome: None,
+                                    assigned_to: None,
+                                    completed_by: None,
+                                    completed_at: None,
+                                    updated_at: now,
+                                },
+                            });
+                        }
+                        let (_, state) = self
+                            .append_payloads_with_state_unlocked(image_id, &actor, payloads)
+                            .await?;
+                        let mut item = claimed_item(&state, assignment);
+                        let binding = workspace.map(|w| workspace::Binding::new(w, 1));
+                        if binding.is_some() {
+                            item.writable = true;
+                            item.generation = 1;
+                        }
+                        (item, binding, true)
+                    };
+                    if let Some(mut binding) = binding {
+                        let recorded =
+                            prefetch_request.is_some_and(|request| binding.record_request(request));
+                        if newly_bound || recorded {
+                            self.save_binding(image_id, &item.assignment.assignment_id, &binding)
+                                .await?;
+                        }
                     }
                     return Ok(ItemClaim::Claimed(Box::new(item)));
                 }

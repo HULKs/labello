@@ -242,5 +242,6 @@ takeover changes its generation and fences requests already queued by the former
 writer. Leaving releases that workspace's reservations. Display history remains
 shared by actor across tabs. Redisplay retains the displayed lease even when a
 sibling has moved its visit outside the history window. Retrying a prefetch with
-the same exclusions returns its still-eligible unseen reservation. To reserve
+the same exclusions returns its still-eligible unseen reservation, even after
+intervening prefetches with different exclusions. To reserve
 another item, include the assignments already received in the exclusions. See [tab-scoped work](api.md#tab-scoped-work).
