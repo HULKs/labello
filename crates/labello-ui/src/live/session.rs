@@ -28,6 +28,7 @@ impl LabelloApp {
         self.datasets.admin_baseline = None;
         self.datasets.users.clear();
         self.datasets.users_baseline.clear();
+        self.datasets.personal_activity=None;
         self.datasets.stats = Default::default();
         self.datasets.active_stats_request = None;
         self.datasets.last_stats_attempt = None;

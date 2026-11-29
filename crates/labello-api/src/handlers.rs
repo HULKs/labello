@@ -44,6 +44,7 @@ mod oauth_routes;
 pub(crate) mod prelabels;
 mod presence;
 mod tutorial;
+mod statistics;
 mod workflow;
 
 mod registration;

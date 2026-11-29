@@ -2266,6 +2266,18 @@ impl StatsApi for SpyApi {
             dataset_id: dataset_id.clone(), user_id: UserId::from("admin"),
             window: labello_domain::UtcActivityWindow::containing(sampled_at), sampled_at,
             counts: Default::default(),
+            confirmed_annotation_items: None,
+            confirmed_review_items: None,
+            annotation_goal: None,
+            review_goal: None,
+            streak_days: None,
+            credited_objects: None,
+            multiplier_percent: None,
+            next_tier_at: None,
+            focus: None,
+            policy_version: None,
+            unit: None,
+            server_day: None,
         }))
     }
 

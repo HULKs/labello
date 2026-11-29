@@ -201,7 +201,7 @@ decisions count on commit and retain earlier activity. Clients
 calculate periods, ranks, and acceptance percentages. Existing response fields,
 authorization, and persisted formats remain unchanged.
 
-Clients derive streaks from contributor labeling and review history.
+The legacy leaderboard derives streaks from contributor history. The workspace header uses the server-sampled personal read.
 
 Role mutation retains bootstrap-administrator protections implemented by the
 handler; a data administrator cannot use this route to bypass those rules.
@@ -875,3 +875,35 @@ Reusing a live handle identifies both callers as the same workspace.
 The transitional dataset work-item claim and leave routes also honor a supplied
 workspace token. Tokenless egui callers retain access to their legacy leases.
 Use the workspace routes for generation-aware commands and read-only claims.
+
+## Statistics reads for the workspace and leaderboard
+
+`GET /datasets/{dataset_id}/stats/me` supplies the workspace header. Its
+`serverDay`, `sampledAt` and half-open UTC window apply to both the personal
+confirmed item counts and the separate final workflow counts. It includes both
+goals, streak days, credited objects, the next label's multiplier percent and
+the focus interval valid at sampling. A missing projection is unavailable.
+The day advances on reads even when no events arrive.
+
+The following reads take an optional `datasetId`. Omitting it combines the
+currently accessible datasets. Stable user IDs and UTC dates are combined
+before computing a streak across accessible datasets. Each read checks current
+membership, returns `Cache-Control: no-store`, and includes the scope, server
+day, sample time, unit and read policy version. Revalidate on statistics SSE
+invalidation, reconnect and UTC rollover.
+
+- `GET /statistics/summary` returns dataset and workflow completion over all
+  eligible pairs. Zero eligible pairs yields a null percent. Task and class
+  identities remain local. Contributor histories and throughput use separate reads.
+- `GET /statistics/rankings` accepts `metric` (score, labeled, reviewed,
+  acceptance or streak), `period` (today, week, month, quarter, year or overall)
+  or an inclusive UTC `start`, `offset` and `limit` (1–200, default 50).
+  `ascending` and `sortByName` select presentation order after rank assignment.
+  The podium has up to three slots and an additional tie count independent of
+  pagination. Acceptance carries the exact sample, with zero denominator for
+  unrated contributors. Score ranking uses signed hundredths.
+- `GET /statistics/chart` requires inclusive UTC `start` and `end` spanning up
+  to 366 days. An optional `userId` selects one contributor. The response
+  includes totals before the range, daily and cumulative components, compressed
+  score, activity intensity and dataset throughput. Missing dates have zero
+  daily activity and retain the preceding cumulative values.

@@ -1,5 +1,4 @@
 #[test]
-#[ignore = "D18: use the personal response's server UTC day for the header"]
 fn d18_header_counts_confirmed_items_on_server_day() {
     let api = Rc::new(SpyApi::new());
     api.state.borrow_mut().personal_activity = Some(serde_json::from_value(serde_json::json!({
@@ -1254,7 +1253,7 @@ fn statistics_score_chart_leads_and_mobile_controls_are_reachable() {
         assert!(harness.get_by_label("Highest score").rect().top()
             - harness.get_by_role_and_label(egui::accesskit::Role::Label, "Leaderboard").rect().top() < if size.x < 260.0 { 320.0 } else { 230.0 },
             "score chart must lead without expanding a disclosure at {size:?}");
-        let score_bar = harness.get_by_label("Score: rank 1, Taylor, 1627").rect();
+        let score_bar = harness.get_by_label("Score: rank 1, Taylor, 1627, 2648000 score hundredths").rect();
         assert!(score_bar.width() > (size.x.min(1050.0) - 100.0) / 4.0,
             "score chart must use the full content width at {size:?}: {score_bar:?}");
         let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, size);

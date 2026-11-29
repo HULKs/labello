@@ -18,6 +18,7 @@ fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
         ctx.schema
             .subschema_for::<labello_contract::ErrorEnvelope>()
     });
+    use labello_domain::reads::{CurrentUserActivity, RankedPage, StatisticsRead};
     ApiRouter::new()
         .api_route(
             "/presence",
@@ -30,6 +31,39 @@ fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
         .api_route(
             "/datasets/{dataset_id}/tasks/{task_id}/tutorial-images/{index}",
             get_with(tutorial::image, contract::tutorial_image),
+        )
+        .api_route(
+            "/statistics/summary",
+            get_with(statistics::summary, |op| {
+                statistics::operation::<StatisticsRead<statistics::SummaryRead>>(
+                    op,
+                    "statisticsSummary",
+                )
+            }),
+        )
+        .api_route(
+            "/statistics/rankings",
+            get_with(statistics::rankings, |op| {
+                statistics::operation::<StatisticsRead<Option<RankedPage>>>(
+                    op,
+                    "statisticsRankings",
+                )
+            }),
+        )
+        .api_route(
+            "/statistics/chart",
+            get_with(statistics::chart, |op| {
+                statistics::operation::<StatisticsRead<labello_domain::reads::StatisticsChart>>(
+                    op,
+                    "statisticsChart",
+                )
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/stats/me",
+            get_with(workflow::current_user_activity, |op| {
+                statistics::operation::<CurrentUserActivity>(op, "workspaceStatisticsHeader")
+            }),
         )
         .api_route("/events", get_with(events::events, contract::events))
         .api_route(
@@ -325,7 +359,6 @@ fn mounted_routes(
         "/datasets/{dataset_id}/offline-bundle" => get(workflow::offline_bundle);
         "/datasets/{dataset_id}/offline-sync" => post(workflow::offline_sync);
         "/datasets/{dataset_id}/stats" => get(workflow::stats);
-        "/datasets/{dataset_id}/stats/me" => get(workflow::current_user_activity);
         "/stats" => get(global::statistics);
         "/keybindings" => get(global::keybindings).put(global::save_keybindings);
         "/keybindings/legacy" => get(global::legacy_keybindings);

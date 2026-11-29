@@ -23,7 +23,6 @@ GET /datasets/{dataset_id}/prelabels
 GET /datasets/{dataset_id}/snapshots
 GET /datasets/{dataset_id}/snapshots/{snapshot_id}/files/{*file_path}
 GET /datasets/{dataset_id}/stats
-GET /datasets/{dataset_id}/stats/me
 GET /datasets/{dataset_id}/tasks
 GET /datasets/{dataset_id}/users
 GET /datasets/{dataset_id}/work-items/availability
@@ -64,7 +63,6 @@ HEAD /datasets/{dataset_id}/prelabels
 HEAD /datasets/{dataset_id}/snapshots
 HEAD /datasets/{dataset_id}/snapshots/{snapshot_id}/files/{*file_path}
 HEAD /datasets/{dataset_id}/stats
-HEAD /datasets/{dataset_id}/stats/me
 HEAD /datasets/{dataset_id}/tasks
 HEAD /datasets/{dataset_id}/users
 HEAD /datasets/{dataset_id}/work-items/availability

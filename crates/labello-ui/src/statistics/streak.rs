@@ -30,7 +30,7 @@ pub(super) fn badge(ui: &mut egui::Ui, streak: LabelStreak, name: &str) {
     if let Some(rect) = response.rect(flame_id) {
         paint(ui, rect, streak.lit(), 1.0);
     }
-    let details = description(streak, name);
+    let details = description(streak, name, DAILY_LABEL_GOAL, DAILY_REVIEW_GOAL);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &details));
     details_tooltip(response.response, &details);
 }
@@ -42,13 +42,22 @@ fn details_tooltip(response: egui::Response, details: &str) -> egui::Response {
     })
 }
 
-fn description(streak: LabelStreak, name: &str) -> String {
+fn description(
+    streak: LabelStreak,
+    name: &str,
+    annotation_goal: usize,
+    review_goal: usize,
+) -> String {
     format!(
-        "{name}: {} day streak · {}/{DAILY_LABEL_GOAL} annotation items today · {}/{DAILY_REVIEW_GOAL} review items today · Flame {}.",
+        "{name}: {} day streak · {}/{annotation_goal} annotation items today · {}/{review_goal} review items today · Flame {}.",
         streak.days,
         streak.labeled_today,
         streak.reviewed_today,
-        if streak.lit() { "lit" } else { "unlit" }
+        if streak.labeled_today >= annotation_goal || streak.reviewed_today >= review_goal {
+            "lit"
+        } else {
+            "unlit"
+        }
     )
 }
 
@@ -120,12 +129,37 @@ impl LabelloApp {
             .ctx()
             .data(|d| d.get_temp::<chrono::DateTime<chrono::Utc>>(egui::Id::new("browser-clock")))
             .map_or(today, |clock| clock.date_naive());
-        let streak = self.datasets.stats.contributors.as_ref().map(|people| {
-            people
-                .get(&self.config.user_id)
-                .map(|person| person.label_streak(today))
-                .unwrap_or_default()
+        let personal = self.datasets.personal_activity.as_ref().filter(|a| {
+            self.runtime.api.is_some()
+                && a.dataset_id == self.config.dataset_id
+                && a.user_id == self.config.user_id
         });
+        let today = personal.map_or(today, |a| a.sampled_at.date_naive());
+        let streak = match personal {
+            Some(activity) => {
+                activity
+                    .confirmed_annotation_items
+                    .map(|labeled_today| LabelStreak {
+                        days: activity.streak_days.unwrap_or_default(),
+                        labeled_today,
+                        reviewed_today: activity.confirmed_review_items.unwrap_or_default(),
+                    })
+            }
+            None => self.datasets.stats.contributors.as_ref().map(|people| {
+                people
+                    .get(&self.config.user_id)
+                    .map(|person| person.label_streak(today))
+                    .unwrap_or_default()
+            }),
+        };
+        let annotation_goal = personal
+            .and_then(|a| a.annotation_goal)
+            .unwrap_or(DAILY_LABEL_GOAL);
+        let review_goal = personal
+            .and_then(|a| a.review_goal)
+            .unwrap_or(DAILY_REVIEW_GOAL);
+        let lit = streak
+            .is_some_and(|s| s.labeled_today >= annotation_goal || s.reviewed_today >= review_goal);
         let reliable = self.datasets.stats_error.is_none() && streak.is_some();
         let identity = egui::Id::new((
             "daily-flame",
@@ -145,7 +179,6 @@ impl LabelloApp {
                 .get_temp::<(Option<bool>, Option<f64>)>(identity)
                 .unwrap_or((None, None));
             if reliable {
-                let lit = streak.is_some_and(LabelStreak::lit);
                 if lit && was_lit == Some(false) && !reduced {
                     started = Some(time);
                 }
@@ -160,7 +193,7 @@ impl LabelloApp {
         let details = match streak {
             Some(streak) => format!(
                 "{}{}",
-                description(streak, "Your streak"),
+                description(streak, "Your streak", annotation_goal, review_goal),
                 if self.datasets.stats_error.is_some() {
                     " Last refresh failed; progress may be stale."
                 } else {
@@ -182,12 +215,7 @@ impl LabelloApp {
         if let Some(rect) = response.rect(flame_id) {
             let scale =
                 1.0 + pulse.map_or(0.0, |phase| 0.25 * (phase * std::f32::consts::PI).sin());
-            paint(
-                ui,
-                rect,
-                reliable && streak.is_some_and(LabelStreak::lit),
-                scale,
-            );
+            paint(ui, rect, reliable && lit, scale);
         }
         let response = details_tooltip(response.response, &details);
         if self.navigation.statistics.restore_focus == Some(response.id)
