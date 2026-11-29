@@ -183,7 +183,7 @@ impl DatasetRepository {
     ) -> StorageResult<()> {
         write_private(&self.binding_path(image, id), binding).await
     }
-    pub(super) async fn verify_binding(
+    pub(in crate::assignment) async fn verify_binding(
         &self,
         target: &AssignmentContext<'_>,
         lease: &WorkspaceLease<'_>,

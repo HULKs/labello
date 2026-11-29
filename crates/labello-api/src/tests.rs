@@ -593,6 +593,7 @@ async fn load_test_image_state(app: &axum::Router, image_id: &ImageId) -> serde_
 }
 
 struct ApiMigrationFixture {
+    state: ApiState,
     _temp: tempfile::TempDir,
     app: axum::Router,
     repository: labello_storage::DatasetRepository,
@@ -603,6 +604,10 @@ struct ApiMigrationFixture {
 }
 
 async fn api_migration_fixture() -> ApiMigrationFixture {
+    migration_fixture_with_targets(2).await
+}
+
+async fn migration_fixture_with_targets(count: u64) -> ApiMigrationFixture {
     let temp = tempfile::tempdir().unwrap();
     let state = ApiState::new(temp.path());
     let repository = state.repo(&DatasetId::from("ds")).unwrap().as_ref().clone();
@@ -705,7 +710,7 @@ async fn api_migration_fixture() -> ApiMigrationFixture {
         .unwrap();
 
     let import_id = ImportId::from("import_migration");
-    let targets = (0..2)
+    let targets = (0..count)
         .map(|index| MigrationTarget {
             object_group_id: ObjectGroupId::from(format!("group_{index}")),
             guide_annotation_id: AnnotationId::from(format!("box_{index}")),
@@ -801,8 +806,9 @@ async fn api_migration_fixture() -> ApiMigrationFixture {
         )
         .await
         .unwrap();
-    let app = router(state);
+    let app = router(state.clone());
     ApiMigrationFixture {
+        state,
         _temp: temp,
         app,
         repository,

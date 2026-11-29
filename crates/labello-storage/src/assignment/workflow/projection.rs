@@ -189,19 +189,24 @@ impl DatasetRepository {
                     object: WorkflowObject::Annotation { .. } | WorkflowObject::Prelabel { .. }
                 }
             );
-        let reconfirm = migration_item
+        let overview_confirm = migration_item
             && item == &WorkflowItem::Overview
-            && captured.source_assignment_id.is_some()
-            && !state.assignment_eligible(&task.task_id)
-            && state
-                .migration_confirmations
-                .get(&task.task_id)
-                .is_some_and(|confirmation| {
-                    state
-                        .current_migration_state_hash(&task.task_id)
-                        .is_ok_and(|hash| hash == confirmation.state_hash)
-                });
-        if migration_item && !reconfirm {
+            && state.workflow_pending_objects(&task.task_id).is_empty()
+            && matches!(
+                state.migration_cursor(&task.task_id, None),
+                Ok(labello_domain::MigrationCursor::FullImage)
+            )
+            && (state.assignment_eligible(&task.task_id)
+                || (captured.source_assignment_id.is_some()
+                    && state
+                        .migration_confirmations
+                        .get(&task.task_id)
+                        .is_some_and(|confirmation| {
+                            state
+                                .current_migration_state_hash(&task.task_id)
+                                .is_ok_and(|hash| hash == confirmation.state_hash)
+                        })));
+        if migration_item && !overview_confirm {
             blocked.push(EditorBlock::MigrationCommandRequired);
         }
         let mut draft = if let Some(d) = state.pending_workflow_edits(&a.task_id, item, &a.kind) {
@@ -321,7 +326,7 @@ impl DatasetRepository {
                     AnnotationAction::ConfirmSuggestion,
                     AnnotationAction::ConfirmSuggestionDeletion,
                 ]);
-            } else if !migration_item || reconfirm {
+            } else if !migration_item || overview_confirm {
                 capabilities.push(AnnotationAction::Confirm);
             }
         }

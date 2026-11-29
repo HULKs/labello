@@ -1152,8 +1152,25 @@ pub(crate) async fn confirm_migration(
         DatasetRole::Annotator,
     )
     .await?;
+    let proof = request
+        .workspace
+        .as_ref()
+        .map(|proof| -> ApiResult<_> {
+            let workspace = super::workspace::workspace(&headers, &proof.workspace_token)?;
+            let generation = labello_contract::DecimalU64::try_from(proof.generation.clone())
+                .map_err(|_| ApiError::BadRequest("invalid workspace generation".into()))?;
+            Ok((workspace, generation.0))
+        })
+        .transpose()?;
+    let lease =
+        proof.as_ref().map(
+            |(workspace, generation)| labello_storage::assignment::WorkspaceLease {
+                workspace,
+                generation: *generation,
+            },
+        );
     let result = repo
-        .confirm_and_submit_migration(
+        .confirm_migration_with_lease(
             &actor.user_id,
             AssignmentContext {
                 assignment_id: &assignment.assignment_id,
@@ -1165,6 +1182,7 @@ pub(crate) async fn confirm_migration(
             &request.state_hash,
             &request.confirmation_hash,
             key,
+            lease.as_ref(),
         )
         .await?;
     Ok(Json(client_migration_result(result)))

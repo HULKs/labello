@@ -439,6 +439,37 @@ async fn skip_after_previous_prefers_another_image() {
 }
 
 #[tokio::test]
+async fn skip_returns_the_only_eligible_item() {
+    let (_tmp, repo, task_id, users) =
+        crate::assignment::tests::annotation_repo(1, &["worker"]).await;
+    let selection = WorkflowSelection {
+        task_id,
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    let tab = Workspace("skip-tab".into());
+    let item = acquire(&repo, &users[0], &selection, &tab, &[]).await;
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: item.generation,
+    };
+    repo.annotation_command(
+        None,
+        &users[0],
+        context(&item.assignment),
+        &lease,
+        &item.revision,
+        "skip",
+        &AnnotationIntent::Skip { draft: None },
+    )
+    .await
+    .unwrap();
+    let next = acquire(&repo, &users[0], &selection, &tab, &[]).await;
+    assert_eq!(next.assignment.image_id, item.assignment.image_id);
+    assert_ne!(next.assignment.assignment_id, item.assignment.assignment_id);
+}
+
+#[tokio::test]
 async fn overview_suppression_uses_boxes_in_other_tasks_and_rejects_writes() {
     let (_tmp, repo, task_id, users) =
         crate::assignment::tests::annotation_repo(1, &["worker"]).await;

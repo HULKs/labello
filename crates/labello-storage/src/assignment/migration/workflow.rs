@@ -136,7 +136,7 @@ impl DatasetRepository {
             .iter()
             .find(|a| a.assignment_id == *assignment_id)
             .expect("queue assignment");
-        exact_active_assignment(
+        super::super::active_assignment_for_target(
             &state.assignments,
             assignment_id,
             image,

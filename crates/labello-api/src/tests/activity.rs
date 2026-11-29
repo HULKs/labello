@@ -222,6 +222,7 @@ async fn current_user_activity_counts_guided_migration_with_and_without_review()
             .unwrap();
         let confirmation_hash = migration_confirmation_hash(&target_set_hash, &state_hash).unwrap();
         let confirm = labello_client::ConfirmMigrationRequest {
+            workspace: None,
             assignment_id: assignment.assignment_id.clone(),
             task_id: fixture.task_id.clone(),
             target_set_hash,

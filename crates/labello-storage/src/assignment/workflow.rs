@@ -706,7 +706,7 @@ impl DatasetRepository {
                 .has_independent_workflow_review(&metadata, user)
                 .await?;
         let mut excluded = excluded.to_vec();
-        let mut latest_visit = None;
+        let mut latest_workspace_visit = None;
         // Workspace, actor and selection are already bound by the lease. The
         // set of acknowledged assignments distinguishes successive prefetches.
         let prefetch_request = (prefetch && workspace.is_some()).then(|| {
@@ -769,18 +769,23 @@ impl DatasetRepository {
                 .into();
             }
             for assignment in &state.assignments {
-                if workspace.is_some()
+                if let Some(tab) = workspace
+                    && workspace::scoped(&assignment.assignment_id)
                     && assignment.assigned_to == *user
                     && assignment.task_id == selection.task_id
                     && assignment.kind == selection.kind
                     && let Some(context) = state.workflow_assignments.get(&assignment.assignment_id)
                     && context.item.variant() == selection.variant
                     && state.workflow_seen.contains_key(&assignment.assignment_id)
-                    && latest_visit
+                    && latest_workspace_visit
                         .as_ref()
                         .is_none_or(|(time, _, _, _)| assignment.updated_at > *time)
+                    && self
+                        .binding(image, &assignment.assignment_id)
+                        .await?
+                        .is_some_and(|binding| binding.owner == tab.0)
                 {
-                    latest_visit = Some((
+                    latest_workspace_visit = Some((
                         assignment.updated_at,
                         assignment.status.clone(),
                         assignment.assignment_id.clone(),
@@ -825,7 +830,7 @@ impl DatasetRepository {
                 }
             }
         }
-        if let Some((_, AssignmentStatus::Cancelled, id, item)) = latest_visit
+        if let Some((_, AssignmentStatus::Cancelled, id, item)) = latest_workspace_visit
             && self.load_events(&item.image_id).await?.iter().rev().any(|e| e.event_id.as_str().ends_with("_skip") && matches!(&e.payload, EventPayload::AssignmentUpdated { assignment } if assignment.assignment_id == id))
         {
             excluded.push(item);

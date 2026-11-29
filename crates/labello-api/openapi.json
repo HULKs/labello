@@ -5701,6 +5701,78 @@
         ]
       }
     },
+    "/work/command": {
+      "post": {
+        "operationId": "annotationCommand",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnotationCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnotationCommandOutcome"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/work/confirm": {
       "post": {
         "operationId": "confirmWorkspaceItem",
@@ -6629,6 +6701,405 @@
           }
         ]
       },
+      "AnnotationAction": {
+        "type": "string",
+        "enum": [
+          "confirmSuggestion",
+          "confirmSuggestionDeletion",
+          "saveDraft",
+          "confirm",
+          "skip",
+          "previous",
+          "forward",
+          "leave"
+        ]
+      },
+      "AnnotationBlockReason": {
+        "type": "string",
+        "enum": [
+          "requiresUpgradedDataset",
+          "historyBoundary"
+        ]
+      },
+      "AnnotationCommand": {
+        "type": "object",
+        "properties": {
+          "expectedRevision": {
+            "type": "string"
+          },
+          "intent": {
+            "$ref": "#/components/schemas/AnnotationIntent"
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/WorkspaceTarget"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "target",
+          "expectedRevision",
+          "operationId",
+          "intent"
+        ]
+      },
+      "AnnotationCommandOutcome": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "next": {
+                "$ref": "#/components/schemas/WorkspaceOutcome"
+              },
+              "outcome": {
+                "type": "string",
+                "const": "confirmed"
+              },
+              "receipt": {
+                "$ref": "#/components/schemas/ConfirmationReceipt"
+              }
+            },
+            "required": [
+              "outcome",
+              "receipt",
+              "next"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "const": "navigated"
+              },
+              "receipt": {
+                "$ref": "#/components/schemas/ConfirmationReceipt"
+              },
+              "target": {
+                "$ref": "#/components/schemas/WorkspaceTarget"
+              }
+            },
+            "required": [
+              "outcome",
+              "receipt",
+              "target"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "const": "committed"
+              },
+              "receipt": {
+                "$ref": "#/components/schemas/ConfirmationReceipt"
+              }
+            },
+            "required": [
+              "outcome",
+              "receipt"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "const": "blocked"
+              },
+              "reason": {
+                "$ref": "#/components/schemas/AnnotationBlockReason"
+              }
+            },
+            "required": [
+              "outcome",
+              "reason"
+            ]
+          }
+        ]
+      },
+      "AnnotationDraft": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "geometry": {
+                "$ref": "#/components/schemas/EditorGeometry"
+              },
+              "kind": {
+                "type": "string",
+                "const": "object"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "geometry"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "changes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/EditorChange"
+                }
+              },
+              "kind": {
+                "type": "string",
+                "const": "overview"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "changes"
+            ]
+          }
+        ]
+      },
+      "AnnotationEditor": {
+        "type": "object",
+        "properties": {
+          "annotations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EditorAnnotation"
+            }
+          },
+          "blocked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EditorBlock"
+            }
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnnotationAction"
+            }
+          },
+          "classIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnnotationDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "$ref": "#/components/schemas/HistoryCursor"
+          },
+          "kindId": {
+            "type": "string"
+          },
+          "kindRevision": {
+            "type": "integer",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0
+          },
+          "preview": {
+            "$ref": "#/components/schemas/PreviewReference"
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EditorSuggestion"
+            }
+          },
+          "suppressed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuppressedAnnotation"
+            }
+          },
+          "template": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EditorTemplate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kindId",
+          "kindRevision",
+          "capabilities",
+          "annotations",
+          "suppressed",
+          "suggestions",
+          "classIds",
+          "preview",
+          "history",
+          "blocked"
+        ]
+      },
+      "AnnotationIntent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "annotationId": {
+                "type": "string"
+              },
+              "geometry": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EditorGeometry"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "const": "confirmSuggestion"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "annotationId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "confirmSuggestionDeletion"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "previous"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "forward"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "leave"
+              },
+              "transferred": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/DecimalU64"
+                },
+                "default": {}
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "draft": {
+                "$ref": "#/components/schemas/AnnotationDraft"
+              },
+              "kind": {
+                "type": "string",
+                "const": "saveDraft"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "draft"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "draft": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AnnotationDraft"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "const": "skip"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "changes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/EditorChange"
+                }
+              },
+              "kind": {
+                "type": "string",
+                "const": "confirm"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "changes"
+            ]
+          }
+        ]
+      },
       "AuthOptions": {
         "type": "object",
         "properties": {
@@ -7367,6 +7838,319 @@
         "type": "string",
         "pattern": "^(0|[1-9][0-9]{0,19})$"
       },
+      "EditorAnnotation": {
+        "type": "object",
+        "properties": {
+          "annotationId": {
+            "type": "string"
+          },
+          "classId": {
+            "type": "string"
+          },
+          "geometry": {
+            "$ref": "#/components/schemas/EditorGeometry"
+          },
+          "version": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "annotationId",
+          "version",
+          "classId",
+          "geometry"
+        ]
+      },
+      "EditorBlock": {
+        "type": "string",
+        "enum": [
+          "displayRequired",
+          "ownedByAnotherWorkspace",
+          "migrationCommandRequired"
+        ]
+      },
+      "EditorChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "annotationId": {
+                "type": "string"
+              },
+              "classId": {
+                "type": "string"
+              },
+              "geometry": {
+                "$ref": "#/components/schemas/EditorGeometry"
+              },
+              "kind": {
+                "type": "string",
+                "const": "add"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "annotationId",
+              "classId",
+              "geometry"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "annotationId": {
+                "type": "string"
+              },
+              "expectedVersion": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "geometry": {
+                "$ref": "#/components/schemas/EditorGeometry"
+              },
+              "kind": {
+                "type": "string",
+                "const": "edit"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "annotationId",
+              "expectedVersion",
+              "geometry"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "annotationId": {
+                "type": "string"
+              },
+              "expectedVersion": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "const": "remove"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "annotationId",
+              "expectedVersion"
+            ]
+          }
+        ]
+      },
+      "EditorGeometry": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "height": {
+                "type": "number",
+                "format": "float"
+              },
+              "kind": {
+                "type": "string",
+                "const": "box"
+              },
+              "width": {
+                "type": "number",
+                "format": "float"
+              },
+              "x": {
+                "type": "number",
+                "format": "float"
+              },
+              "y": {
+                "type": "number",
+                "format": "float"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "x",
+              "y",
+              "width",
+              "height"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "pose"
+              },
+              "slots": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/EditorSlot"
+                }
+              },
+              "templateRevision": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "templateRevision",
+              "slots"
+            ]
+          }
+        ]
+      },
+      "EditorSlot": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "const": "positioned"
+              },
+              "x": {
+                "type": "number",
+                "format": "float"
+              },
+              "y": {
+                "type": "number",
+                "format": "float"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "state",
+              "x",
+              "y"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "const": "occluded"
+              },
+              "x": {
+                "type": "number",
+                "format": "float"
+              },
+              "y": {
+                "type": "number",
+                "format": "float"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "state",
+              "x",
+              "y"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "const": "absent"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "state"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "const": "unanswered"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "state"
+            ]
+          }
+        ]
+      },
+      "EditorSuggestion": {
+        "type": "object",
+        "properties": {
+          "classId": {
+            "type": "string"
+          },
+          "geometry": {
+            "$ref": "#/components/schemas/EditorGeometry"
+          },
+          "suggestionId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "suggestionId",
+          "classId",
+          "geometry"
+        ]
+      },
+      "EditorTemplate": {
+        "type": "object",
+        "properties": {
+          "allowAbsent": {
+            "type": "boolean"
+          },
+          "allowHidden": {
+            "type": "boolean"
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2
+            }
+          },
+          "keypoints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "required": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "allowHidden",
+          "allowAbsent",
+          "required",
+          "edges",
+          "revision",
+          "keypoints"
+        ]
+      },
       "ErrorCode": {
         "type": "string",
         "enum": [
@@ -7448,6 +8232,21 @@
           "path",
           "code",
           "params"
+        ]
+      },
+      "HistoryCursor": {
+        "type": "object",
+        "properties": {
+          "forward": {
+            "type": "boolean"
+          },
+          "previous": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "previous",
+          "forward"
         ]
       },
       "ImagePath": {
@@ -8320,6 +9119,21 @@
           "tasks"
         ]
       },
+      "PreviewReference": {
+        "type": "object",
+        "properties": {
+          "datasetId": {
+            "type": "string"
+          },
+          "imageId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "datasetId",
+          "imageId"
+        ]
+      },
       "RankQuery": {
         "type": "object",
         "properties": {
@@ -8587,6 +9401,21 @@
         "required": [
           "datasetId",
           "operationId"
+        ]
+      },
+      "SuppressedAnnotation": {
+        "type": "object",
+        "properties": {
+          "annotation": {
+            "$ref": "#/components/schemas/EditorAnnotation"
+          },
+          "retainedAnnotationId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "annotation",
+          "retainedAnnotationId"
         ]
       },
       "TakeoverResult": {
@@ -8974,6 +9803,16 @@
         "properties": {
           "assignmentId": {
             "type": "string"
+          },
+          "editor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnnotationEditor"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "generation": {
             "$ref": "#/components/schemas/DecimalU64"

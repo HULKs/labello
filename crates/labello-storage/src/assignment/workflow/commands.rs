@@ -585,9 +585,8 @@ impl DatasetRepository {
                 .await?;
             return Ok(CommandResult::Committed(event_id));
         }
-        let migration_reconfirm = task.manual_box_guide_migration.is_some()
+        let migration_confirm = task.manual_box_guide_migration.is_some()
             && context.item == WorkflowItem::Overview
-            && context.source_assignment_id.is_some()
             && matches!(intent, AnnotationIntent::Confirm { changes } if changes.is_empty());
         let migration_queue_action = matches!(intent, AnnotationIntent::Skip { draft: None })
             || (matches!(context.item, WorkflowItem::Object { .. })
@@ -595,7 +594,7 @@ impl DatasetRepository {
                     intent,
                     AnnotationIntent::SaveDraft { .. } | AnnotationIntent::Skip { .. }
                 ));
-        if !migration_reconfirm
+        if !migration_confirm
             && !migration_queue_action
             && task.manual_box_guide_migration.is_some()
             && !matches!(
@@ -625,9 +624,25 @@ impl DatasetRepository {
                 | AnnotationIntent::ConfirmSuggestion { .. }
                 | AnnotationIntent::ConfirmSuggestionDeletion
         ) {
-            if migration_reconfirm {
-                self.commit_history_reconfirmation(&state, task, &target, user, &event_id)
-                    .await?;
+            if migration_confirm {
+                let set = state
+                    .migration_target_sets
+                    .get(target.task_id)
+                    .ok_or_else(|| invalid("missing migration target set"))?;
+                let hash = state.current_migration_state_hash(target.task_id)?;
+                let confirmation =
+                    labello_domain::migration_confirmation_hash(&set.target_set_hash, &hash)?;
+                self.submit_migration_overview_unlocked(
+                    user,
+                    &target,
+                    task,
+                    &state,
+                    &set.target_set_hash,
+                    &hash,
+                    &confirmation,
+                    &event_id,
+                )
+                .await?;
             } else {
                 let payloads = match intent {
                     AnnotationIntent::Confirm { changes } => {
