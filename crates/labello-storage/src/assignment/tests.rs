@@ -5048,3 +5048,30 @@ async fn polling_reuses_image_facts_after_configuration_changes_and_prunes_remov
 }
 
 mod box_visibility;
+
+#[tokio::test]
+#[ignore = "package 10 projects inspection returns into workflow reasons"]
+async fn d15_return_reason_available_on_reopened_work() {
+    let (_temp, repo, image, task, _, reviewers) =
+        correction_repo(AnnotationType::BoundingBox, false).await;
+    let assigned = claim_review(&repo, &image, &task, &reviewers[0]).await;
+    let before = finalize_test_review(&repo, &assigned, ReviewDecision::Approved).await;
+    let request = labello_domain::ReturnToReviewRequest {
+        request_id: labello_domain::EventId::generate(),
+        expected_sequence: before.current_sequence,
+        task_ids: vec![task.clone()],
+        reason: "Check object count".into(),
+    };
+    let reopened = repo
+        .return_to_review(&reviewers[0], &image, request.clone())
+        .await
+        .unwrap();
+    let events = repo.load_events(&image).await.unwrap();
+    assert!(
+        labello_domain::workflow_reasons(&reopened, &events)
+            .iter()
+            .any(|reason| reason.task_id.as_ref() == Some(&task)
+                && reason.actor_user_id == reviewers[0]
+                && reason.text.as_ref() == Some(&request.reason))
+    );
+}

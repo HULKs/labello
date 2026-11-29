@@ -882,3 +882,22 @@ async fn copied_migration_schema_allows_fresh_skeleton_annotation_and_review() {
         assert_eq!(fixture.repository.load_events(&fixture.image_id).await.unwrap(), source_events);
     }
 }
+
+#[tokio::test]
+#[ignore = "package 25 rejects a stale configuration revision"]
+async fn d07_stale_admin_form_preserves_the_first_save() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = router(ApiState::new(temp.path()));
+    create_dataset(&app).await;
+    let path = "/datasets/ds/admin";
+    let (status, mut first) =
+        import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut second = first.clone();
+    first["name"] = json!("First save");
+    second["preloadQueueSize"] = json!(3);
+    let (status, _) = import_json_request(&app, "PUT", path, "admin", None, first).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = import_json_request(&app, "PUT", path, "admin", None, second).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}

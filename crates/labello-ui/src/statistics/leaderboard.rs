@@ -1331,6 +1331,35 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "package 36 discloses contributors tied beyond the third podium slot"]
+    fn d19_podium_announces_additional_tie() {
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        let ids = ["A", "B", "C", "D"].map(UserId::from);
+        let person = ContributorStats::default();
+        let mut harness = Harness::builder().build_ui(|ui| {
+            let rows = ids
+                .iter()
+                .zip([40, 30, 20, 20])
+                .map(|(id, labeled)| Row {
+                    id,
+                    name: id.as_str(),
+                    person: &person,
+                    total: ContributorDay {
+                        labeled,
+                        ..Default::default()
+                    },
+                    streak: LabelStreak::default(),
+                })
+                .collect::<Vec<_>>();
+            podium(ui, &rows, 0);
+        });
+        harness.step();
+        assert!(harness.query_by_label("C").is_some());
+        assert!(harness.query_by_label_contains("and 1 tied").is_some());
+    }
+
+    #[test]
     fn score_aggregation_ranks_exact_points_even_when_display_rounds_to_a_tie() {
         let mut first = ContributorDay::default();
         first.score.labeling = 10_000;

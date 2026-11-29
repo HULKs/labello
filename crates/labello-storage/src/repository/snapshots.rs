@@ -1,5 +1,10 @@
 use super::*;
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static EVENT_CUT: (Arc<Notify>, Arc<Notify>);
+}
+
 impl DatasetRepository {
     pub async fn create_snapshot(&self) -> StorageResult<DatasetSnapshot> {
         let config = self.load_dataset_config().await?;
@@ -34,6 +39,11 @@ impl DatasetRepository {
                 .await?;
             for image in index.images_by_hash.values() {
                 let events = self.load_events(&image.image_id).await?;
+                #[cfg(test)]
+                if let Ok((captured, resume)) = EVENT_CUT.try_with(Clone::clone) {
+                    captured.notify_one();
+                    resume.notified().await;
+                }
                 let events_path = self.events_path(&image.image_id);
                 let event_bytes = if tokio::fs::try_exists(&events_path)
                     .await

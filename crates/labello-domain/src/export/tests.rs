@@ -193,3 +193,33 @@ fn legacy_export_options_select_all_splits_and_empty_selection_is_invalid() {
         Err(ExportPolicyError::NoSplits)
     );
 }
+
+#[test]
+#[ignore = "package 06 rejects unnecessary overrides"]
+fn d01_reject_override_for_one_recognized_split() {
+    let image = ImageId::from("image");
+    let mut options = options(ExportProfile::UltralyticsYoloDetectV1);
+    options
+        .split_choices
+        .insert(image.clone(), ExportSplit::Val);
+    let resolved = options.image_split(&image, &["train".into()]);
+    assert!(resolved.is_err(), "unexpected split {resolved:?}");
+}
+
+#[test]
+fn d17_legacy_correction_flag_affects_historical_export() {
+    let events: Vec<crate::EventLogEntry> =
+        serde_json::from_str(include_str!("../../tests/fixtures/events-v2.json")).unwrap();
+    let state = crate::rebuild_state("img_1".into(), &events).unwrap();
+    let mut dataset = DatasetMetadata::new("dataset".into(), "Export", now());
+    add_class(&mut dataset, "bounding_box:person", "person", &[]);
+    let task = &mut dataset.tasks[0];
+    task.annotation_type = crate::AnnotationType::BoundingBox;
+    task.skeleton = None;
+    assert_eq!(
+        state.export_task_omission(task, &events),
+        Some(ExportOmissionReason::ChangedReviewPolicy)
+    );
+    task.review.allow_reviewer_corrections = true;
+    assert_eq!(state.export_task_omission(task, &events), None);
+}

@@ -3460,25 +3460,7 @@ fn working_previews_always_use_data_saver_without_larger_fallbacks() {
 
 #[test]
 fn continuing_a_skeleton_after_autosave_persists_later_keypoints() {
-    let api = Rc::new(SpyApi::new());
-    {
-        let mut state = api.state.borrow_mut();
-        let task = &mut state.metadata.tasks[0];
-        task.annotation_type = AnnotationType::Skeleton;
-        task.prelabel_config_ids.clear();
-        task.skeleton = Some(SkeletonSpec {
-            keypoints: ["first", "second", "third"]
-                .into_iter()
-                .map(|name| KeypointSpec {
-                    name: name.to_string(),
-                    required: false,
-                })
-                .collect(),
-            edges: Vec::new(),
-            allow_hidden: true,
-            allow_absent: true,
-        });
-    }
+    let api = three_optional_landmarks();
     let mut harness = loaded_work_harness(api);
     harness
         .state_mut()
@@ -4434,4 +4416,76 @@ fn annotation_workflows_omit_unconfigured_activities() {
     assert!(heading.rect().bottom() < boxes.rect().top());
     assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Person: Migration").is_none());
     assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Person: Add missing objects").is_none());
+}
+
+fn three_optional_landmarks() -> Rc<SpyApi> {
+    let api = Rc::new(SpyApi::new());
+    {
+        let mut state = api.state.borrow_mut();
+        let task = &mut state.metadata.tasks[0];
+        task.annotation_type = AnnotationType::Skeleton;
+        task.prelabel_config_ids.clear();
+        task.skeleton = Some(SkeletonSpec {
+            keypoints: ["first", "second", "third"]
+                .into_iter()
+                .map(|name| KeypointSpec {
+                    name: name.to_string(),
+                    required: false,
+                })
+                .collect(),
+            edges: Vec::new(),
+            allow_hidden: true,
+            allow_absent: true,
+        });
+    }
+    api
+}
+
+#[test]
+#[ignore = "package 31 allows an optional first landmark to be absent"]
+fn d10_skip_first_landmark_then_place_second() {
+    let mut harness = loaded_work_harness(three_optional_landmarks());
+    harness.state_mut().skip_keypoint();
+    harness
+        .state_mut()
+        .place_keypoint(labello_domain::NormalizedPoint { x: 0.5, y: 0.5 });
+    let AnnotationGeometry::Skeleton(pose) = &harness.state().work.annotations[0].geometry else {
+        panic!("expected pose");
+    };
+    assert!(pose.keypoints[0].point.is_none());
+    assert!(pose.keypoints[1].point.is_some());
+}
+
+#[test]
+#[ignore = "package 16 carries answered slots in the server draft"]
+fn d09_pose_geometry_distinguishes_skip_from_unanswered() {
+    let mut harness = loaded_work_harness(three_optional_landmarks());
+    let app = harness.state_mut();
+    let id = app.work.assignment.as_ref().unwrap().assignment_id.clone();
+    app.work
+        .current_state
+        .as_mut()
+        .unwrap()
+        .workflow_assignments
+        .insert(
+            id,
+            labello_domain::WorkflowAssignmentContext {
+                item: labello_domain::WorkflowItem::Overview,
+                task_fingerprint: String::new(),
+                overview_fingerprint: None,
+                review_target: None,
+                review_exception: false,
+                source_assignment_id: None,
+            },
+        );
+    harness
+        .state_mut()
+        .place_keypoint(labello_domain::NormalizedPoint { x: 0.5, y: 0.5 });
+    let unanswered = harness.state().current_workflow_draft().unwrap();
+    harness.state_mut().skip_keypoint();
+    let skipped = harness.state().current_workflow_draft().unwrap();
+    assert_ne!(
+        skipped.draft, unanswered.draft,
+        "the next worker must recover the skipped slot"
+    );
 }

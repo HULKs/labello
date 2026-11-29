@@ -261,3 +261,28 @@ async fn current_user_activity_counts_guided_migration_with_and_without_review()
         }
     }
 }
+
+#[tokio::test]
+#[ignore = "package 21 replaces the personal activity read with confirmed-item streak data"]
+async fn d18_personal_progress_matches_review_item_credit() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = router(ApiState::new(temp.path()));
+    create_dataset(&app).await;
+    let (image, _) = prepare_correction_task(&app, false, true, "item.png").await;
+    let reviewer = "reviewer_2";
+    let result = post_test_review(
+        &app,
+        &image,
+        reviewer,
+        "object-review",
+        json!({"targetType":"annotation_version","annotation_id":"ann_1","version":1}),
+        "approved",
+    ).await;
+    assert_eq!(result.status(), StatusCode::OK);
+    let stats: labello_domain::DatasetStats = serde_json::from_value(get_test_stats(&app).await).unwrap();
+    let person = &stats.contributors.as_ref().unwrap()[&UserId::from(reviewer)];
+    let credited: usize = person.history.iter().map(|day| day.reviewed).sum();
+    assert_eq!(credited, 1);
+    let personal = activity_counts(&app, reviewer).await;
+    assert_eq!(personal.counts.final_task_reviews as usize, credited);
+}
