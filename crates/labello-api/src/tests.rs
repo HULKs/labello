@@ -681,6 +681,7 @@ async fn api_migration_fixture() -> ApiMigrationFixture {
     repository.initialize(metadata).await.unwrap();
     repository
         .save_images_index(&ImagesIndex {
+            detached_by_hash: Default::default(),
             schema_version: SCHEMA_VERSION,
             image_count: 1,
             images_by_hash: BTreeMap::from([(
@@ -1012,3 +1013,5 @@ include!("tests/workflow_reasons.rs");
 mod polling_performance;
 
 include!("tests/global.rs");
+
+mod session_events;

@@ -18,6 +18,7 @@ const OAUTH_STATE_LIFETIME_MINUTES: i64 = 10;
 
 #[derive(Clone)]
 pub(crate) struct ServerStore {
+    pub(crate) logout: tokio::sync::watch::Sender<()>,
     path: Arc<PathBuf>,
     data: Arc<Mutex<StoreData>>,
     load_error: Arc<Option<String>>,
@@ -56,6 +57,14 @@ pub(crate) struct OAuthFlow {
 pub(crate) struct SessionTokens {
     pub cookie: String,
     pub csrf: String,
+}
+
+pub(crate) struct SessionBinding(String);
+
+impl SessionBinding {
+    pub(crate) fn new(token: &str) -> Self {
+        Self(token_hash(token))
+    }
 }
 
 pub(crate) struct AuthenticatedSession {
@@ -100,6 +109,7 @@ impl ServerStore {
             load_error = Some(error.to_string());
         }
         Self {
+            logout: tokio::sync::watch::channel(()).0,
             path: Arc::new(path),
             data: Arc::new(Mutex::new(data)),
             load_error: Arc::new(load_error),
@@ -161,6 +171,13 @@ impl ServerStore {
         Ok(SessionTokens { cookie, csrf })
     }
 
+    pub(crate) fn active(&self, binding: &SessionBinding, user: &UserId) -> bool {
+        let data = self.lock();
+        data.sessions
+            .get(&binding.0)
+            .is_some_and(|s| &s.user_id == user && s.expires_at > now())
+    }
+
     pub(crate) fn session(&self, token: &str) -> ApiResult<Option<AuthenticatedSession>> {
         self.ensure_loaded()?;
         let mut data = self.lock();
@@ -185,6 +202,7 @@ impl ServerStore {
         self.ensure_loaded()?;
         let mut data = self.lock();
         data.sessions.remove(&token_hash(token));
+        self.logout.send_replace(());
         self.save(&data)
     }
 

@@ -33,6 +33,7 @@ mod capabilities;
 use admin_schema::validate_annotation_schema;
 mod contract;
 mod deployment;
+mod events;
 mod exports;
 mod global;
 mod imports;

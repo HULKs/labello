@@ -1060,6 +1060,9 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             .unwrap();
         assert_eq!(dataset.status(), StatusCode::OK);
 
+        if case_index == 0 {
+            check_imported_multipart_swap(temp.path(), dataset_id).await;
+        }
         let collision = import_json_request(
             &app,
             "POST",

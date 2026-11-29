@@ -181,6 +181,12 @@ indexes, upload state, and API controls live below `.labello-server/imports`.
 [Persistence](persistence.md) defines their authority; [operations](operations.md#dataset-import)
 covers startup recovery and unscheduled terminal-job cleanup.
 
+Replacing a job record, its file registration/progress index, or its API job
+control invalidates the owner's import reads. A job-control replacement can
+already be visible when syncing its parent directory fails. Storage still
+sends the notice in that case, and the write returns the sync error. Request
+idempotency records are private replay state.
+
 ## Code ownership
 
 Import representations remain separate across domain, storage, wire, API, and

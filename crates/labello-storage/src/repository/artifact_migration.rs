@@ -317,7 +317,18 @@ impl DatasetRepository {
                     journal.generation
                 )));
             }
-            write_bytes_atomic(&self.root.join(&file.relative_path), &bytes).await?;
+            let notice = match kind {
+                ArtifactMigrationKind::DatasetConfig | ArtifactMigrationKind::ImagesIndex => {
+                    self.notice()
+                }
+                ArtifactMigrationKind::Schema | ArtifactMigrationKind::Keybindings => None,
+            };
+            crate::fsjson::write_bytes_with_notice(
+                &self.root.join(&file.relative_path),
+                &bytes,
+                notice,
+            )
+            .await?;
         }
         Ok(())
     }

@@ -88,7 +88,7 @@ fn pose(names: &[&str], points: &[Option<(f32, f32)>]) -> AnnotationGeometry {
 
 async fn source(root: &Path) -> (DatasetRepository, Vec<AnnotationVersion>) {
     let repository = DatasetRepository::new(root.join("native"));
-    let mut dataset = DatasetMetadata::new("native".into(), "Native", now());
+    let mut dataset = crate::ingest::upload_test_dataset("native", "Native");
     for id in ["class-a", "class-b"] {
         dataset.label_classes.push(LabelClass {
             class_id: id.into(),
@@ -416,6 +416,76 @@ fn geometry_matches(a: &AnnotationGeometry, b: &AnnotationGeometry) -> bool {
 }
 
 #[tokio::test]
+async fn missing_upload_root_detaches_and_restores_annotated_image() {
+    let root = tempfile::tempdir().unwrap();
+    let (repo, _) = source(root.path()).await;
+    let mut config = repo.load_dataset_config().await.unwrap();
+    config.image_roots.push("uploads".into());
+    config.role_assignments[0]
+        .roles
+        .insert(DatasetRole::Annotator);
+    config.tasks.push(task("extra", &["class-a"], None));
+    repo.save_dataset(&config).await.unwrap();
+    let uploads = repo.root().join("uploads");
+    std::fs::create_dir(&uploads).unwrap();
+    let path = uploads.join("objects.png");
+    std::fs::rename(repo.root().join("images/objects.png"), &path).unwrap();
+    repo.ingest_images().await.unwrap();
+    let id = ImageId::from("objects");
+    let record = repo.load_image_record(&id).await.unwrap();
+    let state = repo.load_image_state(&id).await.unwrap();
+    assert!(state.active_annotations().count() > 0);
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(repo.dataset_stats().await.unwrap().total_images, 4);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir(&uploads).unwrap();
+    repo.ingest_images().await.unwrap();
+    let index = repo.load_images_index().await.unwrap();
+    assert!(!index.images_by_hash.contains_key(&record.blake3));
+    assert_eq!(index.detached_by_hash[&record.blake3], record);
+    assert_eq!(repo.dataset_stats().await.unwrap().total_images, 3);
+    let excluded = ["empty", "pending", "test-empty"].map(ImageId::from);
+    let admin = UserId::from("admin");
+    let extra = TaskId::from("extra");
+    let claim =
+        || repo.assign_next_image_excluding(&admin, &extra, AssignmentKind::Annotation, &excluded);
+    assert!(claim().await.unwrap().is_none());
+    let export = ExportService::new(root.path(), ExportLimits::default())
+        .await
+        .unwrap();
+    let job = export
+        .preflight(
+            &config.dataset_id,
+            repo.clone(),
+            ExportOptions {
+                profile: ExportProfile::UltralyticsYoloDetectV1,
+                classes: [ExportClassSelection {
+                    task_id: "boxes-a".into(),
+                    class_id: "class-a".into(),
+                }]
+                .into(),
+                fallback_split: ExportSplit::Train,
+                splits: ExportSplit::all(),
+                split_choices: BTreeMap::new(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(settle(&export, &job.job_id).await.phase, ExportPhase::Ready);
+    export.start(&config.dataset_id, &job.job_id).await.unwrap();
+    assert_eq!(
+        settle(&export, &job.job_id).await.phase,
+        ExportPhase::Succeeded
+    );
+    std::fs::create_dir(&uploads).unwrap();
+    std::fs::write(path, bytes).unwrap();
+    repo.ingest_images().await.unwrap();
+    assert_eq!(repo.load_image_record(&id).await.unwrap(), record);
+    assert_eq!(repo.load_image_state(&id).await.unwrap(), state);
+    assert_eq!(claim().await.unwrap().unwrap().image_id, id);
+}
+
+#[tokio::test]
 async fn both_profiles_round_trip_through_production_import_with_explicit_losses() {
     let root = tempfile::tempdir().unwrap();
     let (source, annotations) = source(root.path()).await;
@@ -436,18 +506,42 @@ async fn both_profiles_round_trip_through_production_import_with_explicit_losses
     let export = ExportService::new(root.path(), ExportLimits::default())
         .await
         .unwrap();
-    for (profile, import_profile, name) in [
+    for (profile, import_profile, name, ingest) in [
         (
             ExportProfile::UltralyticsYoloDetectV1,
             importing::ImportProfile::UltralyticsYoloDetectV1,
             "detect",
+            false,
         ),
         (
             ExportProfile::UltralyticsYoloPoseV1,
             importing::ImportProfile::UltralyticsYoloPoseV1,
             "pose",
+            true,
         ),
     ] {
+        // Move the validation and training contents before exporting. Reimport below
+        // compares every split by digest against the original, pre-upload index.
+        let train = "images/objects.png";
+        let val = "images/empty.png";
+        let uploads = vec![
+            (
+                val.into(),
+                std::fs::read(source.root().join(train)).unwrap(),
+            ),
+            (
+                train.into(),
+                std::fs::read(source.root().join(val)).unwrap(),
+            ),
+        ];
+        // Model a restart after the first destination rename, followed by an
+        // operator scan before retry. Export must still see the original splits.
+        std::fs::copy(source.root().join(train), source.root().join(val)).unwrap();
+        source.ingest_images().await.unwrap();
+        source
+            .publish_uploads("admin".into(), "images".into(), uploads, ingest)
+            .await
+            .unwrap();
         let classes = if name == "detect" {
             vec![("boxes-a", "class-a"), ("boxes-b", "class-b")]
         } else {

@@ -804,6 +804,7 @@ mod tests {
         let image_id = ImageId::from("img");
         repository
             .save_images_index(&ImagesIndex {
+                detached_by_hash: Default::default(),
                 schema_version: SCHEMA_VERSION,
                 image_count: 1,
                 images_by_hash: BTreeMap::from([(

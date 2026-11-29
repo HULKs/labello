@@ -462,6 +462,9 @@ pub(crate) async fn get_image_file(
                 path: path.clone(),
                 source,
             })?;
+    if blake3::hash(&bytes).to_hex().as_str() != record.blake3 {
+        return Err(ApiError::NotFound("image bytes".into()));
+    }
     Ok((
         StatusCode::OK,
         [(header::CONTENT_TYPE, record.media_type.clone())],

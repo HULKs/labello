@@ -261,3 +261,12 @@ pub(super) fn render_error(mut response: Response, method: Method, request_id: S
     };
     response
 }
+
+pub(super) fn events(mut op: TransformOperation<'_>) -> TransformOperation<'_> {
+    op.inner_mut().responses = Some(serde_json::from_value(json!({
+        "200": {"description":"Server-sent events. Each data field contains SessionEvent JSON. Reconnect starts with resync.", "content":{"text/event-stream":{"schema":{"type":"string"},"x-event-data":{"$ref":"#/components/schemas/SessionEvent"}}}}
+    })).expect("valid event stream contract"));
+    op.id("sessionEvents")
+        .security_requirement("session")
+        .response::<401, Json<ErrorEnvelope>>()
+}

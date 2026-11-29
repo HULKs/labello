@@ -1,5 +1,4 @@
-pub(super) async fn register_browser_files(
-    job_dir: &Path,
+pub(super) fn register_browser_files(
     index: &mut SourceIndex,
     registrations: Vec<BrowserFileRegistration>,
     limits: &ImportLimits,
@@ -87,7 +86,6 @@ pub(super) async fn register_browser_files(
         index.files.insert(file.file_id.clone(), file.clone());
         registered.push(file);
     }
-    save_source_index(job_dir, index).await?;
     Ok(registered)
 }
 
@@ -200,7 +198,6 @@ pub(super) async fn upload_chunk(
         file.complete = true;
     }
     let result = file.clone();
-    save_source_index(job_dir, index).await?;
     Ok(result)
 }
 

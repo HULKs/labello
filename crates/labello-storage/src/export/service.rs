@@ -12,7 +12,7 @@ use std::{
 use labello_domain::{DatasetId, ExportOptions, now};
 use tokio::sync::{Mutex, Semaphore};
 
-use crate::{DatasetRepository, fsjson::write_json_atomic};
+use crate::DatasetRepository;
 
 use super::{
     ExportFailure, ExportJob, ExportLimits, ExportPhase, archive,
@@ -25,6 +25,7 @@ pub struct ExportService {
 }
 
 struct Inner {
+    feed: Arc<parking_lot::RwLock<Option<crate::changes::ChangeFeed>>>,
     // Keep the descriptor alive: every job path resolves beneath this pinned root.
     _root: File,
     path: PathBuf,
@@ -49,11 +50,17 @@ struct Entry {
 }
 
 impl ExportService {
+    pub fn with_change_feed(self, feed: crate::changes::ChangeFeed) -> Self {
+        *self.inner.feed.write() = Some(feed);
+        self
+    }
+
     pub async fn new(datasets_root: &Path, limits: ExportLimits) -> Result<Self, ExportFailure> {
         limits.validate()?;
         let (root, path) = private_root(datasets_root)?;
         let service = Self {
             inner: Arc::new(Inner {
+                feed: Default::default(),
                 _root: root,
                 path,
                 workers: Arc::new(Semaphore::new(limits.max_concurrent_jobs)),
@@ -319,9 +326,19 @@ impl ExportService {
     }
 
     async fn persist(&self, job: &ExportJob) -> Result<(), ExportFailure> {
-        write_json_atomic(&self.job_dir(&job.job_id)?.join("job.json"), job)
-            .await
-            .map_err(|_| ExportFailure::Storage)
+        let notice = self.inner.feed.read().clone().map(|feed| {
+            (
+                feed,
+                crate::changes::Change::DatasetJobs(job.dataset_id.clone()),
+            )
+        });
+        crate::fsjson::write_json_with_notice(
+            &self.job_dir(&job.job_id)?.join("job.json"),
+            job,
+            notice,
+        )
+        .await
+        .map_err(|_| ExportFailure::Storage)
     }
 
     async fn clean_payload(&self, job_id: &str) -> Result<(), ExportFailure> {
@@ -511,7 +528,13 @@ impl ExportService {
                 current.cancel.store(true, Ordering::Release);
                 continue;
             }
-            tokio::fs::remove_dir_all(self.job_dir(&id)?)
+            let notice = self.inner.feed.read().clone().map(|feed| {
+                (
+                    feed,
+                    crate::changes::Change::DatasetJobs(current.job.dataset_id.clone()),
+                )
+            });
+            crate::fsjson::remove_directory_with_notice(self.job_dir(&id)?, notice)
                 .await
                 .map_err(|_| ExportFailure::Storage)?;
             jobs.remove(&id);

@@ -22,6 +22,7 @@ async fn image_record_lookups_share_one_cold_index_load_and_follow_saves() {
     let first = image_record("img_first", "hash-first");
     writer
         .save_images_index(&ImagesIndex {
+            detached_by_hash: Default::default(),
             schema_version: SCHEMA_VERSION,
             image_count: 1,
             images_by_hash: BTreeMap::from([(first.blake3.clone(), first.clone())]),
@@ -44,6 +45,7 @@ async fn image_record_lookups_share_one_cold_index_load_and_follow_saves() {
     let second = image_record("img_second", "hash-second");
     repository
         .save_images_index(&ImagesIndex {
+            detached_by_hash: Default::default(),
             schema_version: SCHEMA_VERSION,
             image_count: 1,
             images_by_hash: BTreeMap::from([(second.blake3.clone(), second.clone())]),
@@ -107,7 +109,9 @@ async fn failed_image_index_save_clears_the_cached_value() {
 #[tokio::test]
 async fn appends_events_and_rebuilds_state() {
     let temp = tempfile::tempdir().unwrap();
-    let repo = DatasetRepository::new(temp.path());
+    let feed = crate::changes::ChangeFeed::default();
+    let dataset = DatasetId::from("ds");
+    let repo = DatasetRepository::new(temp.path()).with_change_feed(feed.clone(), dataset.clone());
     repo.initialize(DatasetMetadata::new(
         DatasetId::from("ds"),
         "Dataset",
@@ -116,6 +120,8 @@ async fn appends_events_and_rebuilds_state() {
     .await
     .unwrap();
     let image_id = ImageId::from("img_test");
+    let mut changes = feed.subscribe();
+    let expected = crate::changes::Change::Dataset(dataset);
     let actor = Actor {
         user_id: UserId::from("user_1"),
         role: DatasetRole::Annotator,
@@ -131,11 +137,25 @@ async fn appends_events_and_rebuilds_state() {
         .await
         .unwrap();
     assert_eq!(event.event_sequence, 1);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), changes.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        expected
+    );
 
     let events = repo.load_events(&image_id).await.unwrap();
     assert_eq!(events.len(), 1);
     let rebuilt = repo.rebuild_image_state(&image_id).await.unwrap();
     assert_eq!(rebuilt.current_sequence, 1);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), changes.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        expected
+    );
 }
 
 #[tokio::test]
@@ -382,6 +402,7 @@ async fn snapshot_replays_events_and_omits_images_auth_and_keybindings() {
     .unwrap();
     let image_id = ImageId::from("img_1");
     repo.save_images_index(&ImagesIndex {
+        detached_by_hash: Default::default(),
         schema_version: SCHEMA_VERSION,
         image_count: 1,
         images_by_hash: BTreeMap::from([(
@@ -516,6 +537,7 @@ async fn mixed_v2_v3_repository_rebuilds_current_state_and_preserves_event_bytes
     .unwrap();
     let image_id = ImageId::from("img_mixed");
     repo.save_images_index(&ImagesIndex {
+        detached_by_hash: Default::default(),
         schema_version: SCHEMA_VERSION,
         image_count: 1,
         images_by_hash: BTreeMap::from([(
@@ -655,6 +677,7 @@ async fn prepare_v2_artifact_migration_fixture(root: &Path) -> (ImageId, Vec<u8>
     .unwrap();
     let image_id = ImageId::from("img_migration");
     repo.save_images_index(&ImagesIndex {
+        detached_by_hash: Default::default(),
         schema_version: SCHEMA_VERSION,
         image_count: 1,
         images_by_hash: BTreeMap::from([(
@@ -1174,6 +1197,7 @@ async fn d02_snapshot_state_matches_copied_event_cut() {
     let image = image_record("img_1", "hash");
     let id = image.image_id.clone();
     repo.save_images_index(&ImagesIndex {
+        detached_by_hash: Default::default(),
         schema_version: SCHEMA_VERSION,
         image_count: 1,
         images_by_hash: BTreeMap::from([(image.blake3.clone(), image)]),

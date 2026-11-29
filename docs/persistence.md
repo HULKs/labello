@@ -44,6 +44,51 @@ Import job workspaces and API control records below
 storage-private and must not be consumed directly by API, UI, operator scripts,
 or external integrations.
 
+## Uploads to indexed paths
+
+Uploads reject managed configuration, annotation, user and private metadata paths
+and symlinked parent directories. An upload to an indexed path reconciles it immediately, including when
+`ingest=false` defers discovery of new paths. Identical content keeps its image
+ID. Changed bytes take the image ID derived from their BLAKE3 digest. Other
+paths for the old content retain its identity and history. If the new content
+already exists, the uploaded path becomes another path for that image.
+
+Storage serializes each multipart request with ingestion. The last field for a
+path supplies its final bytes. Storage checks indexed replacements before
+staging the files. It syncs all temporary files before the first destination
+rename and keeps the previous index until the file writes finish.
+It reconciles the final paths by digest, preserving the existing image record,
+display name, and imported split memberships when a digest moves. A deferred
+upload records every destination for a digest already indexed or retained,
+and for a digest replacing an indexed path in that batch. Discovery of other
+new images waits for ingestion.
+
+Each file rename is atomic. If a write fails or the server stops before index
+publication, retry the request or run ingestion to reconcile the files on disk
+against the previous index. Ingestion ignores temporary file suffixes and reports
+unreadable entries. It preserves the indexed locations beneath an unreadable
+directory after a permission or other I/O failure. A missing root or subtree
+counts as absent. A temporarily unmounted root can therefore detach records.
+Remount it and run ingestion to restore the records and their labeling progress.
+
+When the last indexed copy disappears from a successfully scanned root or is
+replaced by an upload, the index moves its complete record to `detachedByHash`.
+This includes the last known canonical and duplicate paths. A genuine deletion
+therefore removes the image from active counts, assignments and export selection.
+Its events and import provenance remain on disk. Snapshots include detached
+records and their event logs and replayed state. Rediscovering the same digest
+reactivates the record with its observed locations, original name, identity and
+split memberships. Schema v2 and v3 indexes without the optional detached map
+load with an empty map. Records already lost before this change require a
+backup to recover their original index metadata.
+Image file and preview reads verify the digest.
+A request that publishes dataset-visible changes emits one invalidation after
+its writes finish, including when a later step fails.
+
+Directory ingestion discovers files across all configured roots before removing
+stale paths. Server-folder ground-truth import groups source images by digest
+and builds a fresh index before publishing the new dataset.
+
 ## Artifact authority
 
 | Artifact | Classification | Recovery rule |

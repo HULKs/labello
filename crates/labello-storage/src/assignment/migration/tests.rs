@@ -2703,6 +2703,7 @@ async fn fixture_with_skeleton_spec(
     repository.initialize(metadata).await.unwrap();
     repository
         .save_images_index(&ImagesIndex {
+            detached_by_hash: Default::default(),
             schema_version: SCHEMA_VERSION,
             image_count: 1,
             images_by_hash: BTreeMap::from([(

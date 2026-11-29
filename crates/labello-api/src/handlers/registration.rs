@@ -14,10 +14,12 @@ fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
         routing::{get_with, post_with},
     };
     aide::generate::in_context(|ctx| {
+        ctx.schema.subschema_for::<labello_contract::SessionEvent>();
         ctx.schema
             .subschema_for::<labello_contract::ErrorEnvelope>()
     });
     ApiRouter::new()
+        .api_route("/events", get_with(events::events, contract::events))
         .api_route(
             "/capabilities",
             get_with(capabilities::manifest, |op| op.id("kindCapabilities")),
@@ -433,7 +435,11 @@ pub async fn serve(
     state: ApiState,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
+    let streams = state.shutdown.clone();
     axum::serve(listener, production_service(state))
-        .with_graceful_shutdown(shutdown)
+        .with_graceful_shutdown(async move {
+            shutdown.await;
+            streams.send_replace(true);
+        })
         .await
 }

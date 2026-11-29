@@ -207,6 +207,8 @@ pub struct ImagesIndex {
     pub schema_version: u32,
     #[serde(default)]
     pub image_count: usize,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub detached_by_hash: BTreeMap<String, ImageRecord>,
     pub images_by_hash: BTreeMap<String, ImageRecord>,
 }
 
@@ -215,6 +217,7 @@ impl Default for ImagesIndex {
         Self {
             schema_version: SCHEMA_VERSION,
             image_count: 0,
+            detached_by_hash: BTreeMap::new(),
             images_by_hash: BTreeMap::new(),
         }
     }

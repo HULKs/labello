@@ -42,12 +42,36 @@ pub async fn read_schema_version(path: &Path) -> StorageResult<u32> {
 }
 
 pub async fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> StorageResult<()> {
+    write_json_with_notice(path, value, None).await
+}
+
+pub(crate) type Notice = Option<(crate::changes::ChangeFeed, crate::changes::Change)>;
+
+pub(crate) async fn write_json_with_notice<T: Serialize>(
+    path: &Path,
+    value: &T,
+    notice: Notice,
+) -> StorageResult<()> {
     let mut bytes = serde_json::to_vec_pretty(value).with_json_path(path)?;
     bytes.push(b'\n');
-    write_bytes_atomic(path, &bytes).await
+    write_bytes_with_notice(path, &bytes, notice).await
 }
 
 pub async fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> StorageResult<()> {
+    write_bytes_with_notice(path, bytes, None).await
+}
+
+pub(crate) async fn write_bytes_with_notice(
+    path: &Path,
+    bytes: &[u8],
+    notice: Notice,
+) -> StorageResult<()> {
+    let staged = stage_bytes(path, bytes).await?;
+    publish_file(staged, path, notice).await
+}
+
+/// Prepare a synced sibling for atomic publication on the destination filesystem.
+pub(crate) async fn stage_bytes(path: &Path, bytes: &[u8]) -> StorageResult<std::path::PathBuf> {
     if let Some(parent) = path.parent() {
         create_dir_all_synced(parent).await?;
     }
@@ -55,12 +79,85 @@ pub async fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> StorageResult<()> 
     let mut file = tokio::fs::File::create(&tmp_path)
         .await
         .with_path(&tmp_path)?;
-    file.write_all(bytes).await.with_path(&tmp_path)?;
-    file.sync_all().await.with_path(&tmp_path)?;
+    let result = async {
+        file.write_all(bytes).await?;
+        file.sync_all().await
+    }
+    .await;
     drop(file);
-    tokio::fs::rename(&tmp_path, path).await.with_path(path)?;
-    sync_parent(path).await?;
-    Ok(())
+    if let Err(source) = result {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(StorageError::Io {
+            path: tmp_path,
+            source,
+        });
+    }
+    Ok(tmp_path)
+}
+
+pub(crate) async fn publish_file(
+    temporary: std::path::PathBuf,
+    path: &Path,
+    notice: Notice,
+) -> StorageResult<()> {
+    publish_file_with_sync(temporary, path, notice, sync_directory).await
+}
+
+pub(crate) fn sync_directory(path: &Path) -> StorageResult<()> {
+    std::fs::File::open(path)
+        .and_then(|dir| dir.sync_all())
+        .with_path(path)
+}
+
+pub(crate) async fn publish_file_with_sync(
+    temporary: std::path::PathBuf,
+    path: &Path,
+    notice: Notice,
+    sync: fn(&Path) -> StorageResult<()>,
+) -> StorageResult<()> {
+    // Once rename starts, cancellation cannot separate visibility from notification.
+    let target = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        std::fs::rename(temporary, &target).with_path(&target)?;
+        let result = target.parent().map_or(Ok(()), sync);
+        // Even a failed directory sync can leave the new file visible.
+        if let Some((feed, change)) = notice {
+            feed.publish(change);
+        }
+        result
+    })
+    .await
+    .map_err(|error| StorageError::Io {
+        path: path.to_owned(),
+        source: std::io::Error::other(error),
+    })?
+}
+
+pub(crate) async fn remove_directory_with_notice(
+    path: std::path::PathBuf,
+    notice: Notice,
+) -> StorageResult<()> {
+    let target = path.clone();
+    tokio::task::spawn_blocking(move || {
+        let result = match std::fs::remove_dir_all(&target) {
+            Ok(()) => target.parent().map_or(Ok(()), sync_directory),
+            // A cancelled caller may retry after the first worker finished.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(source) => Err(StorageError::Io {
+                path: target,
+                source,
+            }),
+        };
+        if let Some((feed, change)) = notice {
+            feed.publish(change);
+        }
+        result
+    })
+    .await
+    .map_err(|error| StorageError::Io {
+        path,
+        source: std::io::Error::other(error),
+    })?
 }
 
 pub async fn create_dir_all_synced(path: &Path) -> StorageResult<()> {

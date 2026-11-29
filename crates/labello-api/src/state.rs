@@ -15,6 +15,9 @@ use crate::{GithubOAuthConfig, error::ApiResult, session::ServerStore};
 
 #[derive(Clone)]
 pub struct ApiState {
+    pub(crate) changes: labello_storage::changes::ChangeFeed,
+    pub(crate) shutdown: tokio::sync::watch::Sender<bool>,
+    pub(crate) incarnation: uuid::Uuid,
     datasets_root: Arc<PathBuf>,
     bootstrap_admins: Arc<BTreeSet<UserId>>,
     local_admin_user_id: Option<Arc<UserId>>,
@@ -45,7 +48,7 @@ impl ApiState {
         mut self,
         service: labello_storage::prelabel::PrelabelService,
     ) -> Self {
-        self.prelabel_service = Some(Arc::new(service));
+        self.prelabel_service = Some(Arc::new(service.with_change_feed(self.changes.clone())));
         self
     }
 
@@ -138,9 +141,11 @@ impl ApiState {
     }
     pub fn new(datasets_root: impl Into<PathBuf>) -> Self {
         let datasets_root = datasets_root.into();
+        let changes = labello_storage::changes::ChangeFeed::default();
         Self {
             server_store: ServerStore::new(&datasets_root),
-            preferences: labello_storage::UserPreferencesStore::new(&datasets_root),
+            preferences: labello_storage::UserPreferencesStore::new(&datasets_root)
+                .with_change_feed(changes.clone()),
             previews: labello_storage::PreviewCache::new(
                 datasets_root.join(".labello-server/previews"),
                 Default::default(),
@@ -151,6 +156,9 @@ impl ApiState {
             local_admin_user_id: None,
             browser_origins: Arc::new(Vec::new()),
             session_cookie_secure: true,
+            changes,
+            shutdown: tokio::sync::watch::channel(false).0,
+            incarnation: uuid::Uuid::new_v4(),
             ingest_jobs: Arc::new(RwLock::new(BTreeMap::new())),
             repositories: Arc::new(Mutex::new(BTreeMap::new())),
             import_service: None,
@@ -232,12 +240,12 @@ impl ApiState {
     }
 
     pub fn with_import_service(mut self, service: ImportService) -> Self {
-        self.import_service = Some(Arc::new(service));
+        self.import_service = Some(Arc::new(service.with_change_feed(self.changes.clone())));
         self
     }
 
     pub fn with_export_service(mut self, service: labello_storage::export::ExportService) -> Self {
-        self.export_service = Some(Arc::new(service));
+        self.export_service = Some(Arc::new(service.with_change_feed(self.changes.clone())));
         self
     }
 
@@ -324,18 +332,22 @@ impl ApiState {
         Ok(repositories
             .entry(dataset_id.clone())
             .or_insert_with(|| {
-                Arc::new(DatasetRepository::new(
-                    self.datasets_root.join(dataset_id.as_str()),
-                ))
+                Arc::new(
+                    DatasetRepository::new(self.datasets_root.join(dataset_id.as_str()))
+                        .with_change_feed(self.changes.clone(), dataset_id.clone()),
+                )
             })
             .clone())
     }
 
     pub async fn put_ingest_job(&self, job: IngestJob) {
+        let dataset = job.dataset_id.clone();
         self.ingest_jobs
             .write()
             .await
             .insert(job.job_id.clone(), job);
+        self.changes
+            .publish(labello_storage::changes::Change::DatasetJobs(dataset));
     }
 
     pub async fn get_ingest_job(&self, job_id: &str) -> Option<IngestJob> {

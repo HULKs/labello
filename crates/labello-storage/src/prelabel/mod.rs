@@ -126,6 +126,7 @@ pub struct PrelabelService {
     inner: Arc<Inner>,
 }
 struct Inner {
+    feed: Arc<parking_lot::RwLock<Option<crate::changes::ChangeFeed>>>,
     _root: std::fs::File,
     path: PathBuf,
     models: std::fs::File,
@@ -198,6 +199,11 @@ struct WorkItem {
 }
 
 impl PrelabelService {
+    pub fn with_change_feed(self, feed: crate::changes::ChangeFeed) -> Self {
+        *self.inner.feed.write() = Some(feed);
+        self
+    }
+
     pub async fn new(
         root: &Path,
         models: &Path,
@@ -216,6 +222,7 @@ impl PrelabelService {
         }
         Ok(Self {
             inner: Arc::new(Inner {
+                feed: Default::default(),
                 _root: root,
                 path,
                 models,
@@ -269,9 +276,19 @@ impl PrelabelService {
     }
 
     async fn persist(&self, dataset: &DatasetId, control: &Control) -> Result<()> {
-        write_json_atomic(&self.directory(dataset)?.join("control.json"), control)
-            .await
-            .map_err(|_| PrelabelFailure::Storage)
+        let notice = self
+            .inner
+            .feed
+            .read()
+            .clone()
+            .map(|feed| (feed, crate::changes::Change::DatasetJobs(dataset.clone())));
+        crate::fsjson::write_json_with_notice(
+            &self.directory(dataset)?.join("control.json"),
+            control,
+            notice,
+        )
+        .await
+        .map_err(|_| PrelabelFailure::Storage)
     }
 
     async fn commit(&self, dataset: &DatasetId, guard: &mut Control, next: Control) -> Result<()> {

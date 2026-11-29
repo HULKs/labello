@@ -137,6 +137,7 @@ async fn assignment_availability_caches_single_pass_scans_and_invalidates_on_wri
         })
         .collect::<BTreeMap<_, _>>();
     repo.save_images_index(&ImagesIndex {
+        detached_by_hash: Default::default(),
         schema_version: SCHEMA_VERSION,
         image_count: images.len(),
         images_by_hash: images.clone(),
@@ -672,6 +673,7 @@ async fn retries_return_same_users_active_assignment() {
         source_memberships: None,
     };
     repo.save_images_index(&ImagesIndex {
+        detached_by_hash: Default::default(),
         schema_version: SCHEMA_VERSION,
         image_count: 2,
         images_by_hash: BTreeMap::from([
@@ -3159,6 +3161,7 @@ async fn correction_repo(
         }));
     repo.initialize(metadata).await.unwrap();
     repo.save_images_index(&ImagesIndex {
+        detached_by_hash: Default::default(),
         schema_version: SCHEMA_VERSION,
         image_count: 1,
         images_by_hash: BTreeMap::from([(
@@ -3779,6 +3782,7 @@ pub(super) async fn annotation_repo(
         }));
     repo.initialize(metadata).await.unwrap();
     repo.save_images_index(&ImagesIndex {
+        detached_by_hash: Default::default(),
         schema_version: SCHEMA_VERSION,
         image_count,
         images_by_hash: (0..image_count)

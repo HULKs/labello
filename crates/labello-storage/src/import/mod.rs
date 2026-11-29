@@ -97,6 +97,11 @@ impl Drop for ActiveBuildGuard {
 }
 
 impl ImportService {
+    pub fn with_change_feed(self, feed: crate::changes::ChangeFeed) -> Self {
+        *self.control_store.feed.write() = Some(feed);
+        self
+    }
+
     pub async fn new(
         datasets_root: impl Into<PathBuf>,
         config: ImportConfig,
@@ -245,7 +250,12 @@ impl ImportService {
     async fn save_job(&self, job: &ImportJob) -> StorageResult<()> {
         let mut job = job.clone();
         job.updated_at = now();
-        write_json_atomic(&self.job_dir(&job.import_id).join(JOB_FILE), &job).await
+        crate::fsjson::write_json_with_notice(
+            &self.job_dir(&job.import_id).join(JOB_FILE),
+            &job,
+            self.control_store.owner_notice(&job.owner_user_id),
+        )
+        .await
     }
 
     async fn load_artifacts(&self, job: &ImportJob) -> StorageResult<PreflightArtifacts> {
@@ -624,6 +634,7 @@ fn publish_no_replace(
     datasets_root: &Path,
     output: &Path,
     dataset_id: &DatasetId,
+    feed: Option<crate::changes::ChangeFeed>,
 ) -> StorageResult<()> {
     use rustix::fs::{RenameFlags, renameat_with};
     let relative = output.strip_prefix(datasets_root).map_err(|_| {
@@ -649,7 +660,11 @@ fn publish_no_replace(
             }
         }
     })?;
-    source::sync_directory(datasets_root)
+    let result = source::sync_directory(datasets_root);
+    if let Some(feed) = feed {
+        feed.publish(crate::changes::Change::Dataset(dataset_id.clone()));
+    }
+    result
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -658,6 +673,7 @@ fn publish_no_replace(
     _datasets_root: &Path,
     _output: &Path,
     _dataset_id: &DatasetId,
+    _feed: Option<crate::changes::ChangeFeed>,
 ) -> StorageResult<()> {
     Err(import_error(
         "publication_unsupported",

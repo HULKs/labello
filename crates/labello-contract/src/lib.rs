@@ -180,3 +180,24 @@ pub enum ObjectSource {
     Prelabel { suggestion_id: String },
     Migration { object_group_id: String },
 }
+
+/// JSON carried in the data field of an EventSource message.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SessionEvent {
+    Resync,
+    DatasetChanged {
+        dataset_id: String,
+    },
+    DatasetJobsChanged {
+        dataset_id: String,
+    },
+    ImportsChanged,
+    PreferencesChanged,
+    /// Revalidate leases, presence, and account identity projections.
+    Heartbeat,
+}

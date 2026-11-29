@@ -791,3 +791,36 @@ Temporary contention and pending model preparation can yield `retryLater`.
 Command failures include a public code, message, field errors and the same
 request ID as the response header. The OAuth callback is a browser navigation
 with a 303 Location response.
+
+## Session change stream
+
+Open an EventSource on `/api/events` through Caddy (`GET /events` on the
+server). The endpoint requires a session cookie. Each SSE message has an
+`id` consisting of the server incarnation and a connection-local sequence.
+Saving account keybindings sends `preferencesChanged` to each active session of that account. The frame contains only its type.
+
+The JSON in `data` follows the generated `SessionEvent` union. Example frames:
+
+```text
+id: 647089fb-e72e-4ad5-8f2b-39c053dd58f3:1
+data: {"type":"resync"}
+
+id: 647089fb-e72e-4ad5-8f2b-39c053dd58f3:2
+data: {"type":"datasetChanged","datasetId":"training"}
+```
+
+Subscribe before reading. On `resync`, refetch current authorized resources.
+Every connection starts with this message, including reconnects with
+`Last-Event-ID`. A slow consumer also gets a resync when the process-local
+256-notice buffer overruns. Within a burst, repeated changes to the same resource
+can produce one invalidation. A dataset change invalidates workflow availability,
+presence, statistics and dataset reads for current members. Data admins receive
+`datasetJobsChanged` for their dataset, and an import owner with bootstrap
+authority receives `importsChanged`. Fetch job details with the usual authorized
+read. The 15-second `heartbeat` also invalidates time-dependent lease reads and
+account identity projections (session profile, account directory, and names on
+peer activity). Refresh those projections on the fixed heartbeat cadence so
+account creation or an OAuth profile refresh cannot disclose login timing to
+other users.
+Logout closes the stream. Expiry is checked at delivery and on heartbeat.
+Keep polling as a fallback during disconnection.

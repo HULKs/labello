@@ -172,7 +172,7 @@ pub(super) async fn upload_images(
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
     let root = normalize_upload_root(&query.root)?;
     repo.safe_relative_root(&root)?;
-    let mut written_files = 0usize;
+    let mut uploads = Vec::new();
     while let Some(field) = multipart.next_field().await.map_err(multipart_error)? {
         if field.name() != Some("files") {
             continue;
@@ -181,43 +181,18 @@ pub(super) async fn upload_images(
             continue;
         };
         let relative_path = upload_relative_path(&root, &file_name)?;
-        let path = repo.image_path(&relative_path)?;
-        if let Some(parent) = path.parent() {
-            tokio::fs::create_dir_all(parent).await.map_err(|source| {
-                labello_storage::StorageError::Io {
-                    path: parent.to_path_buf(),
-                    source,
-                }
-            })?;
-        }
         let bytes = field.bytes().await.map_err(multipart_error)?;
-        tokio::fs::write(&path, bytes).await.map_err(|source| {
-            labello_storage::StorageError::Io {
-                path: path.clone(),
-                source,
-            }
-        })?;
-        written_files += 1;
+        uploads.push((relative_path, bytes));
     }
+    let written_files = uploads.len();
     if written_files == 0 {
         return Err(ApiError::BadRequest(
             "upload contained no files".to_string(),
         ));
     }
-    let (writer, mut metadata) = repo.config_writer().await?;
-    ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
-    if !metadata.image_roots.contains(&root) {
-        metadata.image_roots.push(root);
-        metadata.updated_at = labello_domain::now();
-        writer.commit(&metadata).await?;
-    } else {
-        drop(writer);
-    }
-    let report = if query.ingest {
-        repo.ingest_images().await?
-    } else {
-        labello_storage::IngestReport::default()
-    };
+    let report = repo
+        .publish_uploads(actor.user_id.clone(), root, uploads, query.ingest)
+        .await?;
     let report = storage_ingest_to_client(report);
     tracing::info!(
         event = "upload.completed",

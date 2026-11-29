@@ -70,6 +70,7 @@ impl DatasetRepository {
 /// Account preferences shared by all datasets in one server process.
 #[derive(Clone)]
 pub struct UserPreferencesStore {
+    feed: crate::changes::ChangeFeed,
     root: std::path::PathBuf,
     lock: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
@@ -77,9 +78,15 @@ pub struct UserPreferencesStore {
 impl UserPreferencesStore {
     pub fn new(datasets_root: impl AsRef<std::path::Path>) -> Self {
         Self {
+            feed: Default::default(),
             root: datasets_root.as_ref().join(".labello-server/users"),
             lock: Default::default(),
         }
+    }
+
+    pub fn with_change_feed(mut self, feed: crate::changes::ChangeFeed) -> Self {
+        self.feed = feed;
+        self
     }
 
     fn path(&self, user: &UserId) -> StorageResult<std::path::PathBuf> {
@@ -115,7 +122,15 @@ impl UserPreferencesStore {
         let mut value = value.clone();
         value.normalize();
         value.validate()?;
-        write_toml_atomic(&path, &value).await
+        crate::fstoml::write_toml_with_notice(
+            &path,
+            &value,
+            Some((
+                self.feed.clone(),
+                crate::changes::Change::Preferences(value.user_id.clone()),
+            )),
+        )
+        .await
     }
 }
 

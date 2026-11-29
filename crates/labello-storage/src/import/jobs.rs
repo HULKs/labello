@@ -108,13 +108,22 @@ impl ImportService {
                 .await
                 .with_path(&job_dir)?;
             set_private_permissions(&job_dir)?;
-            write_json_atomic(&job_dir.join(JOB_FILE), &job).await?;
             source::save_source_index(&job_dir, &SourceIndex::default()).await?;
+            crate::fsjson::write_json_with_notice(
+                &job_dir.join(JOB_FILE),
+                &job,
+                self.control_store.owner_notice(&job.owner_user_id),
+            )
+            .await?;
             Ok(job.clone())
         }
         .await;
         if create_result.is_err() {
-            let _ = remove_if_exists(&job_dir).await;
+            let _ = crate::fsjson::remove_directory_with_notice(
+                job_dir,
+                self.control_store.owner_notice(&job.owner_user_id),
+            )
+            .await;
             let _ = self.release_reservation(&destination_dataset_id).await;
         }
         create_result

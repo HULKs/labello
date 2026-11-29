@@ -109,6 +109,7 @@ mod tests {
         };
         repository
             .save_images_index(&ImagesIndex {
+                detached_by_hash: Default::default(),
                 schema_version: SCHEMA_VERSION,
                 image_count: 1,
                 images_by_hash: BTreeMap::from([("hash".to_string(), image)]),
@@ -263,6 +264,7 @@ mod tests {
         let image_id = ImageId::from("img_1");
         repository
             .save_images_index(&ImagesIndex {
+                detached_by_hash: Default::default(),
                 schema_version: SCHEMA_VERSION,
                 image_count: 1,
                 images_by_hash: BTreeMap::from([(
@@ -369,6 +371,7 @@ mod tests {
             .collect();
         repository
             .save_images_index(&ImagesIndex {
+                detached_by_hash: Default::default(),
                 schema_version: SCHEMA_VERSION,
                 image_count: 128,
                 images_by_hash,
@@ -419,6 +422,7 @@ mod tests {
         };
         repository
             .save_images_index(&ImagesIndex {
+                detached_by_hash: Default::default(),
                 schema_version: SCHEMA_VERSION,
                 image_count: 1,
                 images_by_hash: BTreeMap::from([("hash".to_string(), image)]),
