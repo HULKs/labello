@@ -168,7 +168,7 @@ pub(super) async fn upload_images(
 ) -> ApiResult<Json<labello_client::IngestReport>> {
     let actor = actor_from_headers(&state, &headers)?;
     let repo = state.repo(&dataset_id)?;
-    let mut metadata = repo.load_dataset_config().await?;
+    let metadata = repo.load_dataset_config().await?;
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
     let root = normalize_upload_root(&query.root)?;
     repo.safe_relative_root(&root)?;
@@ -204,10 +204,14 @@ pub(super) async fn upload_images(
             "upload contained no files".to_string(),
         ));
     }
+    let (writer, mut metadata) = repo.config_writer().await?;
+    ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
     if !metadata.image_roots.contains(&root) {
         metadata.image_roots.push(root);
         metadata.updated_at = labello_domain::now();
-        repo.save_dataset(&metadata).await?;
+        writer.commit(&metadata).await?;
+    } else {
+        drop(writer);
     }
     let report = if query.ingest {
         repo.ingest_images().await?

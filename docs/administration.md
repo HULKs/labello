@@ -134,3 +134,17 @@ for recovery.
 [Dataset export](export.md) produces verified archives with original images and
 complete labels. It has explicit completeness and round-trip boundaries and
 requires current DataAdmin access, including when downloading retained jobs.
+
+## Revisioned administration API
+
+Clients can stage edits to settings and membership together using the configuration
+endpoint. Save the revision returned when the form opened. On a 409, fetch the
+current form and reapply or discard the staged edits. Each `changed` field error
+identifies a path and supplies its current value as JSON text in `params.current`.
+The server rejects self-demotion and removal of the last data admin before commit.
+For schema copy, send the preview revision at creation. If the source changes,
+preview again before creating the destination.
+
+The egui account settings loader still fetches legacy shortcut candidates, and
+the browser mouse-binding check uses the dataset shortcut aliases. Their removal
+is deferred to client cutover. Saved legacy files remain available for migration.

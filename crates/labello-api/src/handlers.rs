@@ -26,6 +26,7 @@ use crate::{
     error::{ApiError, ApiResult},
 };
 
+mod admin_config;
 mod capabilities;
 mod contract;
 mod deployment;
@@ -206,7 +207,7 @@ async fn set_dataset_roles(
         return Err(ApiError::BadRequest("unsupported dataset role".into()));
     }
     let repo = state.repo(&dataset_id)?;
-    let mut metadata = repo.load_dataset_config().await?;
+    let (writer, mut metadata) = repo.config_writer().await?;
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
     let account = state
         .server_store
@@ -262,7 +263,7 @@ async fn set_dataset_roles(
         ));
     }
     metadata.updated_at = labello_domain::now();
-    repo.save_dataset(&metadata).await?;
+    writer.commit(&metadata).await?;
     tracing::info!(
         event = "dataset.roles.updated",
         dataset_id = %dataset_id,
@@ -282,8 +283,19 @@ async fn create_dataset(
     headers: HeaderMap,
     Json(request): Json<CreateDatasetRequest>,
 ) -> ApiResult<Json<DatasetMetadata>> {
-    let actor = actor_from_headers(&state, &headers)?;
-    ensure_bootstrap_admin(&state, &actor, "create datasets")?;
+    create_dataset_inner(&state, &headers, request, None)
+        .await
+        .map(Json)
+}
+
+async fn create_dataset_inner(
+    state: &ApiState,
+    headers: &HeaderMap,
+    request: CreateDatasetRequest,
+    source_revision: Option<&str>,
+) -> ApiResult<DatasetMetadata> {
+    let actor = actor_from_headers(state, headers)?;
+    ensure_bootstrap_admin(state, &actor, "create datasets")?;
     if actor.user_id != request.admin_user_id && !state.is_bootstrap_admin(&request.admin_user_id) {
         return Err(ApiError::Unauthorized(
             "bootstrap admins can only create datasets for themselves or another bootstrap admin"
@@ -322,9 +334,21 @@ async fn create_dataset(
         assigned_at: labello_domain::now(),
         assigned_by: None,
     });
+    let source_repo;
+    let _source_guard;
     if let Some(source_id) = request.schema_source_dataset_id {
-        let source = state.repo(&source_id)?.load_dataset_config().await?;
+        source_repo = state.repo(&source_id)?;
+        let (guard, source) = source_repo.config_reader().await?;
+        _source_guard = guard;
         ensure_dataset_role(&source, &actor, DatasetRole::DataAdmin)?;
+        if let Some(expected) = source_revision
+            && expected != admin_config::revision(&source)?
+        {
+            return Err(ApiError::ConfigConflict(vec![admin_config::field(
+                "sourceRevision",
+                "sourceChanged",
+            )]));
+        }
         metadata.copy_annotation_schema_from(&source);
         validate_annotation_schema(&metadata.label_classes, &metadata.tasks)?;
     }
@@ -335,7 +359,7 @@ async fn create_dataset(
         actor_user_id = %actor.user_id,
         "dataset created"
     );
-    Ok(Json(metadata))
+    Ok(metadata)
 }
 
 async fn list_datasets(
@@ -470,24 +494,11 @@ async fn update_dataset_config(
         DatasetRole::DataAdmin,
     )?;
     let _prelabel_guard = state.lock_prelabel_configuration(&dataset_id).await?;
-    let mut metadata = repo.load_dataset_config().await?;
+    let (writer, mut metadata) = repo.config_writer().await?;
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
     validate_config_update(&metadata, &request, &actor)?;
-    for root in &request.image_roots {
-        repo.safe_relative_root(root)?;
-    }
-    metadata.name = request.name;
-    metadata.image_roots = normalize_roots(request.image_roots);
-    metadata.label_classes = request.label_classes;
-    metadata.tasks = request.tasks;
-    metadata.role_assignments = request.role_assignments;
-    metadata.imbalance = request.imbalance;
-    metadata.preload_queue_size = request.preload_queue_size;
-    metadata.workflow_queue = request.workflow_queue;
-    metadata.bounding_box_visibility = request.bounding_box_visibility;
-    metadata.prelabel_configs = request.prelabel_configs;
-    metadata.updated_at = labello_domain::now();
-    repo.save_dataset(&metadata).await?;
+    apply_config(&repo, &mut metadata, request)?;
+    writer.commit(&metadata).await?;
     drop(_prelabel_guard);
     state
         .synchronize_workflow_prelabels(&dataset_id, &repo, true)
@@ -502,6 +513,29 @@ async fn update_dataset_config(
         "dataset configuration updated"
     );
     Ok(Json(config_response(metadata)))
+}
+
+fn apply_config(
+    repo: &labello_storage::DatasetRepository,
+    metadata: &mut DatasetMetadata,
+    request: UpdateDatasetConfigRequest,
+) -> ApiResult<()> {
+    for root in &request.image_roots {
+        repo.safe_relative_root(root)
+            .map_err(|_| admin_config::invalid("imageRoots", "invalidPath"))?;
+    }
+    metadata.name = request.name;
+    metadata.image_roots = normalize_roots(request.image_roots);
+    metadata.label_classes = request.label_classes;
+    metadata.tasks = request.tasks;
+    metadata.role_assignments = request.role_assignments;
+    metadata.imbalance = request.imbalance;
+    metadata.preload_queue_size = request.preload_queue_size;
+    metadata.workflow_queue = request.workflow_queue;
+    metadata.bounding_box_visibility = request.bounding_box_visibility;
+    metadata.prelabel_configs = request.prelabel_configs;
+    metadata.updated_at = labello_domain::now();
+    Ok(())
 }
 
 async fn create_snapshot(
@@ -723,7 +757,7 @@ async fn add_task(
         DatasetRole::DataAdmin,
     )?;
     let _prelabel_guard = state.lock_prelabel_configuration(&dataset_id).await?;
-    let mut metadata = repo.load_dataset_config().await?;
+    let (writer, mut metadata) = repo.config_writer().await?;
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
     validate_enabled_task(&task)?;
     validate_prelabel_selection(&task, None)?;
@@ -744,7 +778,7 @@ async fn add_task(
         .retain(|existing| existing.task_id != task.task_id);
     metadata.tasks.push(task.clone());
     metadata.updated_at = labello_domain::now();
-    repo.save_dataset(&metadata).await?;
+    writer.commit(&metadata).await?;
     drop(_prelabel_guard);
     state
         .synchronize_workflow_prelabels(&dataset_id, &repo, true)
@@ -778,7 +812,7 @@ async fn add_prelabel_config(
         DatasetRole::DataAdmin,
     )?;
     let _prelabel_guard = state.lock_prelabel_configuration(&dataset_id).await?;
-    let mut metadata = repo.load_dataset_config().await?;
+    let (writer, mut metadata) = repo.config_writer().await?;
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
     config
         .validate()
@@ -800,7 +834,7 @@ async fn add_prelabel_config(
         .retain(|existing| existing.config_id != config.config_id);
     metadata.prelabel_configs.push(config.clone());
     metadata.updated_at = labello_domain::now();
-    repo.save_dataset(&metadata).await?;
+    writer.commit(&metadata).await?;
     drop(_prelabel_guard);
     state
         .synchronize_workflow_prelabels(&dataset_id, &repo, true)
@@ -841,46 +875,48 @@ fn validate_config_update(
     request: &UpdateDatasetConfigRequest,
     actor: &Actor,
 ) -> ApiResult<()> {
+    use admin_config::invalid;
     request
         .bounding_box_visibility
         .validate()
-        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+        .map_err(|_| invalid("boundingBoxVisibility.iouThreshold", "outOfRange"))?;
     labello_domain::validate_preload_queue_size(request.preload_queue_size)
-        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+        .map_err(|_| invalid("preloadQueueSize", "outOfRange"))?;
+    if !(1..=32).contains(&request.workflow_queue.switch_dwell) {
+        return Err(invalid("switchDwell", "outOfRange"));
+    }
+    if request.workflow_queue.max_pending_overviews == Some(0) {
+        return Err(invalid("maxPendingOverviews", "outOfRange"));
+    }
     request
         .workflow_queue
         .validate()
-        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+        .map_err(|_| invalid("historyDepth", "outOfRange"))?;
     if request.name.trim().is_empty() {
-        return Err(ApiError::BadRequest(
-            "dataset name cannot be empty".to_string(),
-        ));
+        return Err(invalid("name", "required"));
     }
     if request
         .image_roots
         .iter()
         .all(|root| root.trim().is_empty())
     {
-        return Err(ApiError::BadRequest(
-            "at least one image root is required".to_string(),
-        ));
+        return Err(invalid("imageRoots", "required"));
     }
     validate_annotation_schema(&request.label_classes, &request.tasks)?;
     for task in &request.tasks {
-        validate_prelabel_selection(task, metadata.task(&task.task_id))?;
+        validate_prelabel_selection(task, metadata.task(&task.task_id))
+            .map_err(|_| invalid("tasks", "prelabelSelection"))?;
     }
     let mut prelabel_ids = BTreeSet::new();
     for config in &request.prelabel_configs {
         if !prelabel_ids.insert(&config.config_id) {
-            return Err(ApiError::BadRequest(
-                "duplicate prelabel configuration".into(),
-            ));
+            return Err(invalid("prelabelConfigs", "duplicate"));
         }
         // Historical scaffold configurations remain readable until explicitly edited.
         if !metadata.prelabel_configs.contains(config) {
             config
                 .validate()
-                .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+                .map_err(|_| invalid("prelabelConfigs", "invalidModel"))?;
         }
         if config.yolo.as_ref().is_some_and(|spec| {
             spec.mapped_classes().any(|id| {
@@ -890,18 +926,19 @@ fn validate_config_update(
                     .any(|class| &class.class_id == id)
             })
         }) {
-            return Err(ApiError::BadRequest(
-                "model mapping references an unknown class".into(),
-            ));
+            return Err(invalid("prelabelConfigs", "unknownClass"));
         }
     }
 
     let mut role_users = BTreeSet::new();
     for assignment in &request.role_assignments {
         if assignment.roles.contains(&DatasetRole::LegacyAdjudicator) {
-            return Err(ApiError::BadRequest("unsupported dataset role".into()));
+            return Err(invalid("members", "unsupportedRole"));
         }
-        assignment.user_id.validate_path_segment()?;
+        assignment
+            .user_id
+            .validate_path_segment()
+            .map_err(|_| invalid("members", "invalidUserId"))?;
         if assignment.dataset_id != metadata.dataset_id {
             return Err(ApiError::BadRequest(format!(
                 "role assignment for {} belongs to a different dataset",
@@ -909,10 +946,7 @@ fn validate_config_update(
             )));
         }
         if assignment.roles.is_empty() {
-            return Err(ApiError::BadRequest(format!(
-                "role assignment for {} must contain at least one role",
-                assignment.user_id
-            )));
+            return Err(invalid("members", "emptyRoles"));
         }
         if !role_users.insert(&assignment.user_id) {
             return Err(ApiError::BadRequest(format!(
@@ -926,9 +960,7 @@ fn validate_config_update(
             && assignment.roles.contains(&DatasetRole::DataAdmin)
     });
     if !has_admin {
-        return Err(ApiError::BadRequest(
-            "at least one data_admin role assignment is required".to_string(),
-        ));
+        return Err(invalid("members", "lastAdmin"));
     }
     let actor_still_admin = request.role_assignments.iter().any(|assignment| {
         assignment.dataset_id == metadata.dataset_id
@@ -936,9 +968,7 @@ fn validate_config_update(
             && assignment.roles.contains(&DatasetRole::DataAdmin)
     });
     if !actor_still_admin {
-        return Err(ApiError::BadRequest(
-            "cannot remove your own data_admin role through the API".to_string(),
-        ));
+        return Err(invalid("members", "selfDemotion"));
     }
     Ok(())
 }
@@ -947,37 +977,40 @@ fn validate_annotation_schema(
     classes: &[labello_domain::LabelClass],
     tasks: &[TaskDefinition],
 ) -> ApiResult<()> {
+    use admin_config::invalid;
     let class_ids: BTreeSet<_> = classes.iter().map(|class| class.class_id.clone()).collect();
     if class_ids.len() != classes.len() {
-        return Err(ApiError::BadRequest("duplicate class ids".to_string()));
+        return Err(invalid("labelClasses", "duplicateId"));
     }
     let task_ids: BTreeSet<_> = tasks.iter().map(|task| task.task_id.clone()).collect();
     if task_ids.len() != tasks.len() {
-        return Err(ApiError::BadRequest("duplicate task ids".to_string()));
+        return Err(invalid("tasks", "duplicateId"));
     }
     for task in tasks {
-        validate_enabled_task(task)?;
+        validate_enabled_task(task).map_err(|_| invalid("tasks", "invalidTask"))?;
         for class_id in &task.class_ids {
             if !class_ids.contains(class_id) {
-                return Err(ApiError::BadRequest(format!(
-                    "task {} references unknown class {class_id}",
-                    task.task_id
-                )));
+                return Err(invalid("tasks", "unknownClass"));
             }
         }
     }
     for class in classes {
-        class.class_id.validate_path_segment()?;
+        class
+            .class_id
+            .validate_path_segment()
+            .map_err(|_| invalid("labelClasses", "invalidId"))?;
     }
     for task in tasks {
-        task.task_id.validate_path_segment()?;
+        task.task_id
+            .validate_path_segment()
+            .map_err(|_| invalid("tasks", "invalidId"))?;
         if let Some(migration) = &task.manual_box_guide_migration {
             let guide = tasks
                 .iter()
                 .find(|guide| guide.task_id == migration.guide_task_id)
-                .ok_or_else(|| ApiError::BadRequest("unknown migration guide workflow".into()))?;
+                .ok_or_else(|| invalid("tasks", "unknownGuide"))?;
             task.validate_manual_migration(guide)
-                .map_err(|_| ApiError::BadRequest("invalid migration guide workflow".into()))?;
+                .map_err(|_| invalid("tasks", "invalidGuide"))?;
         }
     }
     Ok(())

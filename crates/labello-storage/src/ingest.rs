@@ -43,7 +43,7 @@ pub struct ChangedPath {
 impl DatasetRepository {
     pub async fn ingest_images(&self) -> StorageResult<IngestReport> {
         self.ensure_layout().await?;
-        let mut metadata = self.load_dataset().await?;
+        let metadata = self.load_dataset().await?;
         let mut index = self.load_images_index().await?;
         let mut report = IngestReport::default();
         let mut path_to_hash = path_to_hash(&metadata.images);
@@ -166,14 +166,7 @@ impl DatasetRepository {
             .images_by_hash
             .retain(|_, record| !record.known_paths.is_empty());
 
-        metadata.images = index
-            .images_by_hash
-            .values()
-            .map(|record| (record.image_id.clone(), record.clone()))
-            .collect();
-        metadata.updated_at = labello_domain::now();
         self.save_images_index(&index).await?;
-        self.save_dataset(&metadata).await?;
         path_to_hash.clear();
         Ok(report)
     }

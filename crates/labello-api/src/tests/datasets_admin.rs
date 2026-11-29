@@ -884,12 +884,11 @@ async fn copied_migration_schema_allows_fresh_skeleton_annotation_and_review() {
 }
 
 #[tokio::test]
-#[ignore = "package 25 rejects a stale configuration revision"]
 async fn d07_stale_admin_form_preserves_the_first_save() {
     let temp = tempfile::tempdir().unwrap();
     let app = router(ApiState::new(temp.path()));
     create_dataset(&app).await;
-    let path = "/datasets/ds/admin";
+    let path = "/datasets/ds/configuration";
     let (status, mut first) =
         import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
     assert_eq!(status, StatusCode::OK);
@@ -906,4 +905,145 @@ async fn d07_stale_admin_form_preserves_the_first_save() {
     let (status, after) = import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(after, saved);
+}
+
+#[tokio::test]
+async fn configuration_concurrent_admins_commit_one_complete_form() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = router(ApiState::new(dir.path()));
+    create_dataset(&app).await;
+    let path = "/datasets/ds/configuration";
+    let (_, mut form) = import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
+    form["members"]["second"] = json!(["data_admin"]);
+    let (status, mut first) = import_json_request(&app, "PUT", path, "admin", None, form).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut second = first.clone();
+    first["name"] = json!("First");
+    first["members"]["worker"] = json!(["annotator"]);
+    second["name"] = json!("Second");
+    second["members"]["worker"] = json!(["reviewer"]);
+    let (one, two) = tokio::join!(
+        import_json_request(&app, "PUT", path, "admin", None, first),
+        import_json_request(&app, "PUT", path, "second", None, second)
+    );
+    let (winner, loser) = if one.0 == StatusCode::OK {
+        (one, two)
+    } else {
+        (two, one)
+    };
+    assert_eq!(winner.0, StatusCode::OK);
+    assert_eq!(loser.0, StatusCode::CONFLICT);
+    assert!(
+        loser.1["fieldErrors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["path"] == "name" && e["code"] == "changed")
+    );
+    let (_, saved) = import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
+    assert_eq!(saved, winner.1);
+    assert_eq!(
+        saved["members"]["worker"],
+        if saved["name"] == "First" {
+            json!(["annotator"])
+        } else {
+            json!(["reviewer"])
+        }
+    );
+}
+
+#[tokio::test]
+async fn configuration_field_errors_leave_members_and_config_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = router(ApiState::new(dir.path()));
+    create_dataset(&app).await;
+    let path = "/datasets/ds/configuration";
+    let (_, original) = import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
+    for (key, value, code) in [
+        ("members", json!({"worker":["data_admin"]}), "selfDemotion"),
+        ("members", json!({}), "lastAdmin"),
+        ("switchDwell", json!(33), "outOfRange"),
+        ("switchDwell", json!("invalid"), "invalidValue"),
+    ] {
+        let mut form = original.clone();
+        form["name"] = json!("Staged");
+        form[key] = value;
+        let (status, error) = import_json_request(&app, "PUT", path, "admin", None, form).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            error["fieldErrors"][0],
+            json!({"path":key,"code":code,"params":{}})
+        );
+        let (_, saved) = import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
+        assert_eq!(saved, original);
+    }
+}
+
+#[tokio::test]
+async fn configuration_copy_requires_the_previewed_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = router(ApiState::new(dir.path()));
+    create_dataset(&app).await;
+    let preview = "/datasets/ds/schema-preview";
+    let (_, source) = import_json_request(&app, "GET", preview, "admin", None, json!(null)).await;
+    let path = "/datasets/ds/configuration";
+    let (_, mut form) = import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
+    form["name"] = json!("Changed");
+    assert_eq!(
+        import_json_request(&app, "PUT", path, "admin", None, form)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let mut copy = json!({"datasetId":"copy","sourceDatasetId":"ds","sourceRevision":source["sourceRevision"],"name":"Copy","adminUserId":"admin"});
+    let (status, error) = import_json_request(
+        &app,
+        "POST",
+        "/dataset-schema-copies",
+        "admin",
+        None,
+        copy.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error["fieldErrors"][0]["code"], "sourceChanged");
+    assert!(!dir.path().join("copy").exists());
+    let (_, source) = import_json_request(&app, "GET", preview, "admin", None, json!(null)).await;
+    copy["sourceRevision"] = source["sourceRevision"].clone();
+    assert_eq!(
+        import_json_request(&app, "POST", "/dataset-schema-copies", "admin", None, copy)
+            .await
+            .0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn configuration_save_preserves_retained_review_policy_on_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = ApiState::new(dir.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    configure_pixel_task(&app).await;
+    let repo = state.repo(&DatasetId::from("ds")).unwrap();
+    let (writer, mut metadata) = repo.config_writer().await.unwrap();
+    metadata.tasks[0].review.allow_reviewer_corrections = true;
+    writer.commit(&metadata).await.unwrap();
+    let path = "/datasets/ds/configuration";
+    let (_, mut form) = import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
+    assert!(!form.to_string().contains("allowReviewerCorrections"));
+    assert!(form.get("imbalance").is_none());
+    form["switchDwell"] = json!(32);
+    let (status, saved) = import_json_request(&app, "PUT", path, "admin", None, form).await;
+    assert_eq!(status, StatusCode::OK);
+    let fresh = ApiState::new(dir.path());
+    let metadata = fresh.repo(&DatasetId::from("ds")).unwrap().load_dataset_config().await.unwrap();
+    assert!(metadata.tasks[0].review.allow_reviewer_corrections);
+    assert_eq!(metadata.workflow_queue.switch_dwell, 32);
+    let app = router(fresh);
+    let (_, read_back) = import_json_request(&app, "GET", path, "admin", None, json!(null)).await;
+    assert_eq!(read_back, saved);
+    let (status, denied) = import_json_request(&app, "PUT", path, "stranger", None, saved).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(denied["fieldErrors"], json!([]));
 }

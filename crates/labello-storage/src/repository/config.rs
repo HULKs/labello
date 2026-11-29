@@ -1,6 +1,39 @@
 use super::*;
 
+/// Holds the dataset configuration write lock across reload, validation and publication.
+pub struct ConfigWriter<'a> {
+    repository: &'a DatasetRepository,
+    _guard: tokio::sync::RwLockWriteGuard<'a, ()>,
+}
+
+impl ConfigWriter<'_> {
+    pub async fn commit(self, metadata: &DatasetMetadata) -> StorageResult<()> {
+        self.repository.write_config(metadata).await
+    }
+}
+
 impl DatasetRepository {
+    pub async fn config_writer(&self) -> StorageResult<(ConfigWriter<'_>, DatasetMetadata)> {
+        self.ensure_artifact_migration().await?;
+        let guard = self.review_config_lock.write().await;
+        let metadata = self.load_dataset_config().await?;
+        Ok((
+            ConfigWriter {
+                repository: self,
+                _guard: guard,
+            },
+            metadata,
+        ))
+    }
+
+    pub async fn config_reader(
+        &self,
+    ) -> StorageResult<(tokio::sync::RwLockReadGuard<'_, ()>, DatasetMetadata)> {
+        self.ensure_artifact_migration().await?;
+        let guard = self.review_config_lock.read().await;
+        Ok((guard, self.load_dataset_config().await?))
+    }
+
     pub async fn initialize(&self, mut metadata: DatasetMetadata) -> StorageResult<()> {
         self.ensure_layout().await?;
         metadata.schema_version = SCHEMA_VERSION;
@@ -66,6 +99,10 @@ impl DatasetRepository {
     pub async fn save_dataset(&self, metadata: &DatasetMetadata) -> StorageResult<()> {
         self.ensure_artifact_migration().await?;
         let _review_config_guard = self.review_config_lock.write().await;
+        self.write_config(metadata).await
+    }
+
+    async fn write_config(&self, metadata: &DatasetMetadata) -> StorageResult<()> {
         labello_domain::validate_schema_version(metadata.schema_version)?;
         validate_current_review_config(metadata)?;
         metadata.bounding_box_visibility.validate()?;
@@ -388,5 +425,42 @@ impl DatasetRepository {
         self.task_completion_cache
             .invalidate("review_policy_upgrade");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod transaction_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn failed_config_publication_preserves_authoritative_toml() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("dataset");
+        let repository = DatasetRepository::new(&root);
+        let metadata = DatasetMetadata::new("ds".into(), "Original", now());
+        repository.initialize(metadata).await.unwrap();
+        let (writer, mut staged) = repository.config_writer().await.unwrap();
+        staged.name = "Edited".into();
+        staged
+            .role_assignments
+            .push(labello_domain::DatasetRoleAssignment {
+                dataset_id: staged.dataset_id.clone(),
+                user_id: "test".into(),
+                roles: BTreeSet::from([labello_domain::DatasetRole::DataAdmin]),
+                assigned_at: now(),
+                assigned_by: None,
+            });
+        let before = tokio::fs::read(repository.dataset_path()).await.unwrap();
+        // Make temporary-file creation fail after staging, including on privileged CI runners.
+        let offline = dir.path().join("offline");
+        tokio::fs::rename(&root, &offline).await.unwrap();
+        tokio::fs::write(&root, b"unavailable").await.unwrap();
+        assert!(writer.commit(&staged).await.is_err());
+        tokio::fs::remove_file(&root).await.unwrap();
+        tokio::fs::rename(offline, root).await.unwrap();
+        assert_eq!(
+            tokio::fs::read(repository.dataset_path()).await.unwrap(),
+            before
+        );
     }
 }
