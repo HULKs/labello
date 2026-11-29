@@ -83,7 +83,7 @@ profiles_for_path() {
         crates/labello-storage/*)
             printf '%s\n' storage
             ;;
-        crates/labello-api/*|apps/labello-server/*|labello.server.example.toml)
+        crates/labello-contract/*|crates/labello-api/*|apps/labello-server/*|labello.server.example.toml)
             printf '%s\n' api
             ;;
         crates/labello-client/*)
@@ -98,7 +98,7 @@ profiles_for_path() {
         apps/egui-mcp-inspector/*|opencode.json)
             printf '%s\n' ui
             ;;
-        Cargo.toml|Cargo.lock|rust-toolchain.toml|.gitignore|scripts/*|.github/workflows/*|deployment/*|tools/*)
+        clippy.toml|Cargo.toml|Cargo.lock|rust-toolchain.toml|.gitignore|scripts/*|.github/workflows/*|deployment/*|tools/*)
             printf '%s\n' infrastructure browser
             ;;
         *)
@@ -275,11 +275,13 @@ format_check() {
 }
 
 clippy_check() {
+    run python3 -B scripts/check-api-ownership.py
     run cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
     run cargo clippy --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml --all-targets --all-features -- -D warnings
 }
 
 workspace_tests() {
+    run ./scripts/contract-types.sh check
     case "$test_runner" in
         cargo)
             run cargo test --locked --workspace --all-features --exclude labello-ui

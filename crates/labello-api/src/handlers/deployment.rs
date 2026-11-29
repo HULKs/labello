@@ -76,12 +76,19 @@ const fn source_commit() -> &'static str {
 }
 
 /// Compiled identity remains available when deployment admission fails.
-pub(super) async fn build_information() -> impl IntoResponse {
+pub(super) async fn build_information() -> (
+    [(header::HeaderName, &'static str); 1],
+    Json<labello_contract::BuildIdentity>,
+) {
+    let identity = labello_client::BuildIdentity::from_metadata(
+        option_env!("LABELLO_RELEASE_TAG"),
+        option_env!("LABELLO_SOURCE_COMMIT"),
+    );
     (
         [(header::CACHE_CONTROL, "no-store")],
-        Json(labello_client::BuildIdentity::from_metadata(
-            option_env!("LABELLO_RELEASE_TAG"),
-            option_env!("LABELLO_SOURCE_COMMIT"),
-        )),
+        Json(labello_contract::BuildIdentity {
+            release_tag: identity.release_tag,
+            source_commit: identity.source_commit,
+        }),
     )
 }

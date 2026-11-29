@@ -1,5 +1,5 @@
 use super::*;
-use axum::{body::to_bytes, http::Request};
+use axum::{Router, body::to_bytes, http::Request};
 use labello_domain::{
     DatasetMetadata, DatasetRoleAssignment, EventLogEntry, EventPayload, ExportClassSelection,
     ExportProfile, ExportSplit, ImageId, ImageRecord, ImagesIndex, TaskOutcome, TaskState,
@@ -106,7 +106,7 @@ async fn fixture() -> (
         splits: labello_domain::ExportSplit::all(),
         split_choices: BTreeMap::new(),
     };
-    let app = crate::router(state.clone());
+    let app = crate::production_service(state.clone());
     (root, state, app, headers, options)
 }
 
@@ -180,6 +180,55 @@ async fn settle(app: &Router, headers: &HeaderMap, path: &str) -> labello_client
 }
 
 #[tokio::test]
+async fn download_after_lowering_archive_limit_reports_stored_artifact_failure() {
+    let (root, state, app, admin, options) = fixture().await;
+    let path = "/datasets/export/exports";
+    let created = job(request(
+        &app,
+        "POST",
+        path,
+        &admin,
+        Some(serde_json::to_value(options).unwrap()),
+    )
+    .await)
+    .await;
+    let path = format!("{path}/{}", created.job_id);
+    assert_eq!(
+        settle(&app, &admin, &path).await.phase,
+        labello_client::ExportPhase::Ready
+    );
+    job(request(&app, "POST", &format!("{path}/start"), &admin, None).await).await;
+    let completed = settle(&app, &admin, &path).await;
+    assert_eq!(completed.phase, labello_client::ExportPhase::Succeeded);
+
+    drop(app);
+    drop(state);
+    let limits = labello_storage::export::ExportLimits {
+        max_archive_bytes: Some(completed.archive_bytes.unwrap() - 1),
+        ..Default::default()
+    };
+    let service = ExportService::new(root.path(), limits).await.unwrap();
+    let state = ApiState::new(root.path()).with_export_service(service);
+    let admin = credentials(&state, "admin");
+    let app = crate::production_service(state);
+    let response = request(&app, "GET", &format!("{path}/download"), &admin, None).await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let request_id = response.headers()["x-request-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "code":"archiveTooLarge","message":"Stored export archive exceeds the configured size limit",
+            "fieldErrors":[],"requestId":request_id,
+        })
+    );
+}
+
+#[tokio::test]
 async fn export_api_requires_current_admin_and_csrf_and_streams_verified_attachments() {
     let (_root, state, app, admin, options) = fixture().await;
     let path = "/datasets/export/exports";
@@ -244,7 +293,15 @@ async fn export_api_requires_current_admin_and_csrf_and_streams_verified_attachm
     job(request(&app, "POST", &format!("{path}/start"), &admin, None).await).await;
     let completed = settle(&app, &admin, &path).await;
     assert_eq!(completed.phase, labello_client::ExportPhase::Succeeded);
+    let spec = serde_json::to_value(crate::handlers::openapi_document()).unwrap();
+    let operations = &spec["paths"]["/datasets/{dataset_id}/exports/{job_id}/download"];
     let response = request(&app, "HEAD", &format!("{path}/download"), &admin, None).await;
+    let head = &operations["head"]["responses"][response.status().as_str()];
+    assert!(head.get("content").is_none());
+    let etag = response.headers()[header::ETAG].clone();
+    for name in head["headers"].as_object().unwrap().keys() {
+        assert!(response.headers().contains_key(name));
+    }
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CONTENT_TYPE], "application/zip");
     assert!(to_bytes(response.into_body(), 1).await.unwrap().is_empty());
@@ -260,7 +317,30 @@ async fn export_api_requires_current_admin_and_csrf_and_streams_verified_attachm
             .unwrap()
             .starts_with("attachment; filename=\"labello-export-")
     );
+    let media_type = response.headers()[header::CONTENT_TYPE].to_str().unwrap();
+    assert_eq!(
+        operations["get"]["responses"][response.status().as_str()]["content"][media_type]["schema"]
+            ["format"],
+        "binary"
+    );
     let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let mut conditional = admin.clone();
+    conditional.insert(header::IF_NONE_MATCH, etag.clone());
+    for method in ["GET", "HEAD"] {
+        let response = request(
+            &app,
+            method,
+            &format!("{path}/download"),
+            &conditional,
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+        let contract = &operations[method.to_lowercase()]["responses"][response.status().as_str()];
+        assert!(contract.is_object() && contract.get("content").is_none());
+        assert_eq!(response.headers()[header::ETAG], etag);
+        assert!(to_bytes(response.into_body(), 1).await.unwrap().is_empty());
+    }
     assert_eq!(Some(bytes.len() as u64), completed.archive_bytes);
     assert_eq!(
         Some(blake3::hash(&bytes).to_hex().to_string()),
@@ -325,7 +405,7 @@ async fn export_api_validation_is_bounded_and_failures_do_not_include_source_con
         StatusCode::NOT_FOUND
     );
     // Disabled service advertises unavailability through the same closed client DTO.
-    let disabled = crate::router(ApiState::new(state.datasets_root()));
+    let disabled = crate::production_service(ApiState::new(state.datasets_root()));
     let response = request(
         &disabled,
         "GET",

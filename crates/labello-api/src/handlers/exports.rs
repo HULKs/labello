@@ -1,10 +1,9 @@
 use axum::{
-    Json, Router,
+    Json,
     body::{Body, Bytes},
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{Path, State},
     http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
 };
 use labello_domain::{DatasetId, DatasetRole, ExportOptions};
 use labello_storage::export::{ExportFailure, ExportService};
@@ -14,26 +13,6 @@ use crate::{
     auth::{actor_from_headers, ensure_dataset_role},
     error::{ApiError, ApiResult},
 };
-
-pub(super) fn routes() -> Router<ApiState> {
-    Router::new()
-        .route(
-            "/datasets/{dataset_id}/exports/capabilities",
-            get(capabilities),
-        )
-        .route("/datasets/{dataset_id}/exports", get(list).post(preflight))
-        .route("/datasets/{dataset_id}/exports/{job_id}", get(status))
-        .route("/datasets/{dataset_id}/exports/{job_id}/start", post(start))
-        .route(
-            "/datasets/{dataset_id}/exports/{job_id}/cancel",
-            post(cancel),
-        )
-        .route(
-            "/datasets/{dataset_id}/exports/{job_id}/download",
-            get(download),
-        )
-        .layer(DefaultBodyLimit::max(1024 * 1024))
-}
 
 async fn authorize(state: &ApiState, headers: &HeaderMap, dataset: &DatasetId) -> ApiResult<()> {
     let actor = actor_from_headers(state, headers)?;
@@ -48,7 +27,7 @@ fn service(state: &ApiState) -> ApiResult<&ExportService> {
         .ok_or_else(|| ApiError::Conflict("dataset export is unavailable on this server".into()))
 }
 
-async fn capabilities(
+pub(super) async fn capabilities(
     State(state): State<ApiState>,
     Path(dataset): Path<DatasetId>,
     headers: HeaderMap,
@@ -63,7 +42,7 @@ async fn capabilities(
     }))
 }
 
-async fn preflight(
+pub(super) async fn preflight(
     State(state): State<ApiState>,
     Path(dataset): Path<DatasetId>,
     headers: HeaderMap,
@@ -77,7 +56,7 @@ async fn preflight(
     convert_job(job)
 }
 
-async fn list(
+pub(super) async fn list(
     State(state): State<ApiState>,
     Path(dataset): Path<DatasetId>,
     headers: HeaderMap,
@@ -91,7 +70,7 @@ async fn list(
     ))
 }
 
-async fn status(
+pub(super) async fn status(
     State(state): State<ApiState>,
     Path((dataset, job)): Path<(DatasetId, String)>,
     headers: HeaderMap,
@@ -105,7 +84,7 @@ async fn status(
     )
 }
 
-async fn start(
+pub(super) async fn start(
     State(state): State<ApiState>,
     Path((dataset, job)): Path<(DatasetId, String)>,
     headers: HeaderMap,
@@ -119,7 +98,7 @@ async fn start(
     )
 }
 
-async fn cancel(
+pub(super) async fn cancel(
     State(state): State<ApiState>,
     Path((dataset, job)): Path<(DatasetId, String)>,
     headers: HeaderMap,
@@ -133,19 +112,47 @@ async fn cancel(
     )
 }
 
-async fn download(
+pub(super) async fn download(
     State(state): State<ApiState>,
-    Path((dataset, job)): Path<(DatasetId, String)>,
+    Path(path): Path<labello_contract::ExportPath>,
     headers: HeaderMap,
     method: Method,
 ) -> ApiResult<Response> {
+    let dataset = DatasetId::from(path.dataset_id);
+    let job = path.job_id;
     authorize(&state, &headers, &dataset).await?;
-    let (file, job, permit) = service(&state)?
-        .download(&dataset, &job)
-        .await
-        .map_err(map_failure)?;
+    let (file, job, permit) =
+        service(&state)?
+            .download(&dataset, &job)
+            .await
+            .map_err(|failure| match failure {
+                ExportFailure::Limit => ApiError::ArchiveTooLarge,
+                other => map_failure(other),
+            })?;
     // Recheck after checksum I/O so a revoked role/session cannot gain a new stream.
     authorize(&state, &headers, &dataset).await?;
+    let digest = job
+        .archive_blake3
+        .as_deref()
+        .ok_or_else(|| ApiError::Internal("missing archive digest".into()))?;
+    let etag = format!(r#""{digest}""#);
+    if headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .any(|tag| tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == etag)
+    {
+        return Ok((
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, etag),
+                (header::CACHE_CONTROL, "private, no-store".into()),
+            ],
+        )
+            .into_response());
+    }
     let body = if method == Method::HEAD {
         Body::empty()
     } else {
@@ -166,6 +173,7 @@ async fn download(
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "application/zip".to_owned()),
+            (header::ETAG, etag),
             (
                 header::CONTENT_DISPOSITION,
                 format!("attachment; filename=\"labello-export-{}.zip\"", job.job_id),
@@ -195,9 +203,8 @@ fn map_failure(failure: ExportFailure) -> ApiError {
     let message = failure.to_string();
     match failure {
         ExportFailure::NotFound => ApiError::NotFound(message),
-        ExportFailure::Busy | ExportFailure::NotReady | ExportFailure::SourceChanged => {
-            ApiError::Conflict(message)
-        }
+        ExportFailure::Busy => ApiError::ResourceLimit(Box::new(ApiError::Conflict(message))),
+        ExportFailure::NotReady | ExportFailure::SourceChanged => ApiError::Conflict(message),
         ExportFailure::Limit => ApiError::PayloadTooLarge(message),
         ExportFailure::Policy(_)
         | ExportFailure::InvalidInput

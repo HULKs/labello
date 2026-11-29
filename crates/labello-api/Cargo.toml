@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+aide = { version = "=0.15.1", features = ["axum-json", "axum-query"] }
+labello-contract = { path = "../labello-contract" }
 axum.workspace = true
 blake3.workspace = true
 chrono.workspace = true
@@ -30,6 +32,7 @@ urlencoding.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+schemars = "0.9"
 blake3.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true

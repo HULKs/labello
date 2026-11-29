@@ -49,7 +49,7 @@ syntax. Internal authentication route paths remain unchanged.
 
 CORS allows only configured origins, credentials, the implemented HTTP method
 set, and these non-simple request headers: `content-type`, `x-csrf-token`,
-`idempotency-key`, `upload-offset`, `upload-length`, and `digest`.
+`idempotency-key`, `upload-offset`, `upload-length`, `digest`, and `if-none-match`. The browser can read the returned ETag.
 
 ## Common limits and responses
 
@@ -65,7 +65,21 @@ logging and response propagation. Successful JSON responses use the status
 selected by the handler, normally 200. Logout returns 204. OAuth endpoints
 redirect. Binary endpoints return their media type instead of JSON.
 
-Errors have this JSON shape:
+For [documented operations](../crates/labello-api/openapi.json), errors include
+a stable `code`, a safe `message`, `fieldErrors` and the response header's
+`requestId`. Each field error supplies a code, path and parameters. Unknown
+paths and unsupported methods use this envelope too. A 405 retains `Allow`;
+HEAD responses have no body.
+
+The API registration module owns the 404 fallback and the 405 method handler.
+Configuration supplies services, request limits and middleware after the route
+table is fixed. Credentialed CORS preflight can answer OPTIONS for a registered
+path and requested method. Unknown paths return 404, including OPTIONS.
+Unsupported methods on known paths return 405 before CORS or CSRF can intercept
+them. The server serves this same application in every configuration.
+
+Handlers on the [legacy method/path list](../crates/labello-api/legacy-operations.txt)
+may return the existing error shape until each operation migrates:
 
 ```json
 {"error":"safe public message"}
@@ -104,7 +118,7 @@ redacted logs. Clients must display the `x-request-id`, not raw internal state.
 | `GET /auth/github/login` | Public, OAuth enabled | `OAuthLoginRequest` query → temporary provider redirect plus flow cookie |
 | `GET /auth/github/callback` | Public, valid OAuth state/flow cookie | `OAuthCallbackRequest` query → configured browser redirect plus session cookie |
 | `GET /me` | Session | No input → `SessionInfo`, `Cache-Control: no-store` |
-| `POST /logout` | Session optional; CSRF when cookie present | No body → 204 plus expired session cookie |
+| `POST /logout` | Session optional; CSRF when cookie present | No body needed (4 KiB limit) → 204 plus expired session cookie |
 | `GET /datasets` | Session | No input → `DatasetSummary[]` filtered to accessible datasets |
 | `POST /datasets` | Bootstrap admin | `CreateDatasetRequest` → `DatasetMetadata` |
 | `GET /datasets/{dataset_id}` | Any role | No input → role-sanitized `DatasetMetadata` |
@@ -679,8 +693,11 @@ jobs too. Transport DTOs live in `labello-client/src/export.rs`.
 Options include profile, task/class identities, a nonempty `splits` filter, a
 required fallback split, and optional per-image split choices. Omitting `splits`
 preserves the previous all-splits behavior. Capabilities advertise absent size
-quotas as `null`; explicitly configured numeric limits remain supported. Completed downloads send `application/zip`,
+quotas as `null`; explicitly configured numeric limits remain supported. A completed archive above the current archive byte limit returns 413 with code
+`archiveTooLarge` and no field errors. Completed downloads send `application/zip`,
 a safe generated filename, content length, `private, no-store`, and `nosniff`.
+GET and HEAD return a quoted archive digest as the ETag. A matching
+`If-None-Match` yields a bodyless 304 after integrity and authorization checks.
 Download checks authorization again after checksum I/O. The browser client
 uses HEAD before returning the attachment URL and does not buffer the archive.
 

@@ -167,3 +167,21 @@ no inference worker, model delivery or personal configuration. Pure IoU policy
 stays in the domain. API acceptance verifies signed evidence before the assignment
 transaction commits provenance. Historical browser-reported evidence remains
 readable without being treated as server execution.
+
+## Generated HTTP contract
+
+`labello-contract` owns wire DTOs for the bundled client. It depends on serde
+and schemars 0.9. The domain crate continues to own disk schemas with schemars
+0.8. The API's `handlers::registration::documented_routes` mounts the same aide registrations
+for production and for the [OpenAPI generator](../crates/labello-api/src/bin/generate-openapi.rs).
+Register each new operation with `api_route` in that function using aide's
+method routers. Register explicit HEAD when its behavior differs from GET.
+The generator represents Axum's implicit HEAD with bodyless responses.
+Remove migrated method/path pairs from the [legacy inventory](../crates/labello-api/legacy-operations.txt).
+Route registration receives no application state. Import upload registration takes
+only its body-limit layer. Keep configuration checks in handlers or middleware so
+the operation inventory is the same in every configuration.
+Only the legacy pairs retain legacy error bodies. The workspace tests probe the
+production router's allowed methods for every mounted path template.
+Use decimal strings for full-width integer counters. JSON integers must have
+a known safe width or explicit bounds within the JavaScript safe integer range.

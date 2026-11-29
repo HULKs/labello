@@ -1,7 +1,7 @@
 use std::{net::SocketAddr, path::PathBuf};
 
 use anyhow::{Context, bail};
-use labello_api::{ApiState, GithubOAuthConfig, router};
+use labello_api::{ApiState, GithubOAuthConfig};
 use labello_domain::UserId;
 use labello_storage::ImportService;
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,8 @@ mod import_config;
 mod logging;
 mod prelabel;
 mod preview_config;
+#[cfg(test)]
+mod router_tests;
 
 use import_config::{ImportFileConfig, import_root_owners, storage_import_config};
 
@@ -138,15 +140,14 @@ async fn serve() -> anyhow::Result<()> {
             }
         }
     });
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(async move {
-            shutdown_signal().await;
-            preparation.abort();
-            let _ = preparation.await;
-            shutdown_state.shutdown_exports().await;
-            shutdown_state.shutdown_prelabels().await;
-        })
-        .await?;
+    labello_api::serve(listener, state, async move {
+        shutdown_signal().await;
+        preparation.abort();
+        let _ = preparation.await;
+        shutdown_state.shutdown_exports().await;
+        shutdown_state.shutdown_prelabels().await;
+    })
+    .await?;
     tracing::info!(event = "server.stopped", "labello server stopped");
     Ok(())
 }

@@ -10,6 +10,6 @@ pub mod state;
 #[cfg(test)]
 mod tests;
 
-pub use handlers::router;
+pub use handlers::{production_service, serve};
 pub use oauth::GithubOAuthConfig;
 pub use state::ApiState;

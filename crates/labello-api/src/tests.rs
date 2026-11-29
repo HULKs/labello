@@ -24,50 +24,49 @@ use std::{
 };
 use tower::ServiceExt;
 
-use crate::{ApiState, router as production_router};
+use crate::{ApiState, production_service as production_router};
 
 fn router(state: ApiState) -> axum::Router {
-    let session_state = state.clone();
-    production_router(state).layer(axum::middleware::from_fn(
-        move |mut request: Request<Body>, next: Next| {
-            let state = session_state.clone();
-            async move {
-                let test_user = request
-                    .headers_mut()
-                    .remove("x-test-user-id")
-                    .and_then(|value| value.to_str().ok().map(str::to_string));
-                if request.headers().get(header::COOKIE).is_none()
-                    && let Some(user_id) = test_user.map(UserId::from)
-                {
-                    let timestamp = now();
-                    state
-                        .server_store
-                        .upsert_user(UserAccount {
-                            user_id: user_id.clone(),
-                            display_name: user_id.to_string(),
-                            github_user_id: None,
-                            github_login: None,
-                            created_at: timestamp,
-                            updated_at: timestamp,
-                        })
-                        .unwrap();
-                    let session = state.create_session(user_id).unwrap();
-                    request.headers_mut().insert(
-                        header::COOKIE,
-                        HeaderValue::from_str(&format!("labello_session={}", session.cookie))
-                            .unwrap(),
-                    );
-                    if request.headers().get(crate::csrf::HEADER).is_none() {
-                        request.headers_mut().insert(
-                            axum::http::HeaderName::from_static(crate::csrf::HEADER),
-                            HeaderValue::from_str(&session.csrf).unwrap(),
-                        );
-                    }
-                }
-                next.run(request).await
-            }
-        },
-    ))
+    crate::handlers::fixtures::authenticated_app(state)
+}
+
+pub(crate) async fn inject_session(
+    state: ApiState,
+    mut request: Request<Body>,
+    next: Next,
+) -> axum::response::Response {
+    let test_user = request
+        .headers_mut()
+        .remove("x-test-user-id")
+        .and_then(|value| value.to_str().ok().map(str::to_string));
+    if request.headers().get(header::COOKIE).is_none()
+        && let Some(user_id) = test_user.map(UserId::from)
+    {
+        let timestamp = now();
+        state
+            .server_store
+            .upsert_user(UserAccount {
+                user_id: user_id.clone(),
+                display_name: user_id.to_string(),
+                github_user_id: None,
+                github_login: None,
+                created_at: timestamp,
+                updated_at: timestamp,
+            })
+            .unwrap();
+        let session = state.create_session(user_id).unwrap();
+        request.headers_mut().insert(
+            header::COOKIE,
+            HeaderValue::from_str(&format!("labello_session={}", session.cookie)).unwrap(),
+        );
+        if request.headers().get(crate::csrf::HEADER).is_none() {
+            request.headers_mut().insert(
+                axum::http::HeaderName::from_static(crate::csrf::HEADER),
+                HeaderValue::from_str(&session.csrf).unwrap(),
+            );
+        }
+    }
+    next.run(request).await
 }
 
 const TEST_BOUNDARY: &str = "LABELLOBOUNDARY";

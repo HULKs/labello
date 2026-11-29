@@ -33,10 +33,11 @@ pub(crate) fn session_token(headers: &HeaderMap) -> Option<String> {
 
 fn session_account(state: &ApiState, headers: &HeaderMap) -> ApiResult<Option<UserAccount>> {
     match session_token(headers) {
-        Some(token) => Ok(state
+        Some(token) => state
             .server_store
             .session(&token)?
-            .map(|session| session.account)),
+            .map(|session| Some(session.account))
+            .ok_or(ApiError::SessionExpired),
         None => Ok(None),
     }
 }
@@ -55,7 +56,7 @@ pub fn ensure_dataset_role(
     .map_err(|error| {
         crate::logging::record_actor(actor);
         crate::logging::record_dataset(&metadata.dataset_id);
-        ApiError::Unauthorized(error.to_string())
+        ApiError::RoleDenied(error.to_string())
     })
 }
 
@@ -78,7 +79,7 @@ pub fn ensure_any_dataset_role(metadata: &DatasetMetadata, actor: &Actor) -> Api
     } else {
         crate::logging::record_actor(actor);
         crate::logging::record_dataset(&metadata.dataset_id);
-        Err(ApiError::Unauthorized(format!(
+        Err(ApiError::RoleDenied(format!(
             "user {} has no role for dataset {}",
             actor.user_id, metadata.dataset_id
         )))
@@ -94,7 +95,7 @@ pub fn ensure_bootstrap_admin(
         Ok(())
     } else {
         crate::logging::record_actor(actor);
-        Err(ApiError::Unauthorized(format!(
+        Err(ApiError::RoleDenied(format!(
             "user {} cannot {action}",
             actor.user_id
         )))
