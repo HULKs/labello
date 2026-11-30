@@ -39,6 +39,12 @@ impl ImageState {
         self.apply_event_payload(event)
     }
 
+    /// Preview legacy command payloads before the repository supplies a version,
+    /// lease pin and audit ID. The commit replays the fully bound event batch.
+    pub fn preview_command_payload(&mut self, event: &EventLogEntry) -> DomainResult<()> {
+        self.apply_event_payload(event)
+    }
+
     fn apply_event_payload(&mut self, event: &EventLogEntry) -> DomainResult<()> {
         if event.image_id != self.image_id {
             return Err(DomainError::ImageMismatch {

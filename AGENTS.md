@@ -133,8 +133,8 @@ claim:
   aggregate class-level balance across tasks.
 - Dataset configuration and keybindings are TOML. Do not rename them to the
   target design's JSON filenames without a complete compatibility migration.
-- Persisted schema version 3 is current; version 2 is the only supported legacy
-  version. Version 1 is rejected.
+- New datasets use v3. V2 goes through the resumable v3 migration. V4
+  requires the operator upgrade and separate writer admission. V1 is rejected.
 - Snapshots omit images, authentication state, user keybindings, and private
   import/export control state and have no native restore operation.
 - Import supports only the four documented explicit ground-truth profiles and

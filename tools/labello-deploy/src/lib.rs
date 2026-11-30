@@ -37,7 +37,13 @@ pub struct ReleaseManifest {
     pub schema_version: u32,
     pub release_tag: String,
     pub source_commit: String,
+    #[serde(default = "legacy_dataset_schema")]
+    pub max_dataset_schema: u32,
     pub files: Vec<ManifestFile>,
+}
+
+fn legacy_dataset_schema() -> u32 {
+    3
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
@@ -163,7 +169,12 @@ pub trait Platform {
     fn reload_caddy(&self) -> Result<()>;
     fn restart_server(&self) -> Result<()>;
     fn stop_server(&self) -> Result<()>;
-    fn wait_until_ready(&self, release_tag: &str, source_commit: &str) -> Result<()>;
+    fn wait_until_ready(
+        &self,
+        release_tag: &str,
+        source_commit: &str,
+        inventory_digest: blake3::Hash,
+    ) -> Result<()>;
     fn start_worker(&self, request_id: &str) -> Result<()>;
 }
 
@@ -199,13 +210,14 @@ impl RealPlatform {
         Ok(())
     }
 
-    fn readiness(&self) -> Result<ReadinessResponse> {
+    fn readiness(&self, inventory_digest: blake3::Hash) -> Result<ReadinessResponse> {
         let mut stream = TcpStream::connect_timeout(&self.api_address, Duration::from_secs(2))
             .context("readiness connection failed")?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-        stream.write_all(
-            b"GET /deployment/readiness HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        write!(
+            stream,
+            "GET /deployment/readiness HTTP/1.1\r\nHost: localhost\r\nX-Labello-Dataset-Inventory: {inventory_digest}\r\nConnection: close\r\n\r\n"
         )?;
         let mut response = Vec::new();
         stream.take(64 * 1024).read_to_end(&mut response)?;
@@ -238,9 +250,14 @@ impl Platform for RealPlatform {
         self.user_service("stop", "labello-server.service")
     }
 
-    fn wait_until_ready(&self, release_tag: &str, source_commit: &str) -> Result<()> {
+    fn wait_until_ready(
+        &self,
+        release_tag: &str,
+        source_commit: &str,
+        inventory_digest: blake3::Hash,
+    ) -> Result<()> {
         for _ in 0..self.readiness_attempts {
-            if let Ok(readiness) = self.readiness()
+            if let Ok(readiness) = self.readiness(inventory_digest)
                 && readiness.ok
                 && readiness.service == "labello"
                 && readiness.release_tag == release_tag
@@ -294,6 +311,7 @@ pub fn create_release_manifest(
         schema_version: MANIFEST_SCHEMA,
         release_tag: release_tag.to_string(),
         source_commit: source_commit.to_string(),
+        max_dataset_schema: 4,
         files: inventory(root)?,
     };
     write_json(&root.join(MANIFEST_NAME), &manifest)?;
@@ -599,9 +617,19 @@ impl<P: Platform> DeploymentManager<P> {
         journal.phase = Phase::CandidateDataAccessStarted;
         self.save_journal(journal)?;
         self.switch_release(&journal.release_tag)?;
+        let expected = dataset_inventory(&self.root.join("data"))?;
         self.platform.restart_server()?;
-        self.platform
-            .wait_until_ready(&journal.release_tag, &journal.source_commit)?;
+        self.platform.wait_until_ready(
+            &journal.release_tag,
+            &journal.source_commit,
+            blake3::hash(&serde_json::to_vec(&expected.keys().collect::<Vec<_>>())?),
+        )?;
+        ensure!(
+            dataset_inventory(&self.root.join("data"))?
+                .keys()
+                .eq(expected.keys()),
+            "dataset inventory changed during startup"
+        );
         journal.phase = Phase::CandidateReady;
         self.save_journal(journal)?;
 
@@ -772,6 +800,18 @@ impl<P: Platform> DeploymentManager<P> {
             self.root.join("configurations").join(release).is_dir(),
             "configuration generation is unavailable"
         );
+        let manifest_path = self.root.join("releases").join(release).join(MANIFEST_NAME);
+        let supported = match fs::read(manifest_path) {
+            Ok(bytes) => serde_json::from_slice::<ReleaseManifest>(&bytes)?.max_dataset_schema,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => legacy_dataset_schema(),
+            Err(err) => return Err(err.into()),
+        };
+        ensure!(
+            dataset_inventory(&self.root.join("data"))?
+                .values()
+                .all(|v| (2..=supported).contains(v)),
+            "release cannot open the dataset schema; restore a compatible full-root backup"
+        );
         replace_symlink(
             Path::new(release),
             &self.root.join("configurations/current"),
@@ -910,6 +950,39 @@ fn unpack_candidate_bounded(reader: impl Read, destination: &Path, max_bytes: u6
         "candidate archive exceeds its size limit"
     );
     Ok(())
+}
+
+fn dataset_inventory(root: &Path) -> Result<BTreeMap<String, u32>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Header {
+        schema_version: u32,
+        dataset_id: String,
+    }
+    let mut datasets = BTreeMap::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let config = entry.path().join("labello.dataset.toml");
+        if !entry.file_type()?.is_dir() || !config.try_exists()? {
+            continue;
+        }
+        let header: Header = toml::from_str(&fs::read_to_string(config)?)
+            .map_err(|_| anyhow::anyhow!("invalid dataset inventory header"))?;
+        ensure!(
+            entry.file_name() == OsStr::new(&header.dataset_id),
+            "dataset inventory identity mismatch"
+        );
+        let journal = entry
+            .path()
+            .join(".labello/migrations/schema-v3-to-v4/journal.json");
+        let required = if journal.try_exists()? {
+            header.schema_version.max(4)
+        } else {
+            header.schema_version
+        };
+        datasets.insert(header.dataset_id, required);
+    }
+    Ok(datasets)
 }
 
 fn validate_candidate(root: &Path) -> Result<ReleaseManifest> {

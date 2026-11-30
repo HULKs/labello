@@ -2421,6 +2421,7 @@ name = "labello-deploy"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "brotli",
  "flate2",
  "fs2",
@@ -2429,6 +2430,7 @@ dependencies = [
  "sha2",
  "tar",
  "tempfile",
+ "toml 0.8.23",
 ]
 
 [[package]]

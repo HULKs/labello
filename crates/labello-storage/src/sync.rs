@@ -154,7 +154,7 @@ impl DatasetRepository {
                     timestamp,
                     payload.clone(),
                 );
-                state.apply_event(&event)?;
+                state.preview_command_payload(&event)?;
                 payloads.push(payload);
             }
             result.merged_events += payloads.len();
@@ -334,6 +334,11 @@ impl DatasetRepository {
         events: &[EventLogEntry],
     ) -> StorageResult<usize> {
         let mut next_state = state.clone();
+        let v4_config = if self.artifact_version() == 4 {
+            Some(self.load_dataset_config().await?)
+        } else {
+            None
+        };
         let previous_completion = self.completion_observation(&next_state);
         let mut resequenced = Vec::with_capacity(events.len());
         for original in events {
@@ -341,6 +346,9 @@ impl DatasetRepository {
             event.event_sequence = next_state.current_sequence + 1;
             event.image_id = image_id.clone();
             event.bounding_box_visibility = next_state.bounding_box_visibility;
+            if let Some(config) = &v4_config {
+                event.prepare_v4(&next_state, config)?;
+            }
             next_state.apply_event(&event)?;
             resequenced.push(event);
         }

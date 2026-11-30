@@ -114,7 +114,7 @@ redacted logs. Clients must display the `x-request-id`, not raw internal state.
 | `GET /health` | Public | No input → `{"ok":true,"service":"labello"}` |
 | `GET /capabilities` | Public | Build-time kind and conversion manifest with editor payload revisions, JSON Schemas and adapter availability |
 | `GET /build-information` | Public, no session or CSRF token | No input → compiled artifact `releaseTag` and `sourceCommit`, independently of readiness; `Cache-Control: no-store` |
-| `GET /deployment/readiness` | Public; production API is loopback-bound | No input → bounded release identity, schema version, dataset-root traversal, and authentication-store load state; HTTP 503 when a probe fails |
+| `GET /deployment/readiness` | Public; production API is loopback-bound | Optional `X-Labello-Dataset-Inventory` digest → bounded release identity, schema version, dataset inventory readability and match, and authentication-store load state; HTTP 503 when a probe fails |
 | `GET /auth/options` | Public | No input → `AuthOptions` |
 | `POST /auth/local-admin` | Public, allowed origin, feature enabled | No body → `SessionInfo` plus session cookie |
 | `GET /auth/github/login` | Public, OAuth enabled | `OAuthLoginRequest` query → temporary provider redirect plus flow cookie |

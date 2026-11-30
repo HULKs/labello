@@ -155,6 +155,7 @@ pub(crate) fn finalize_review_transaction(
                 task_id,
             },
         );
+        event.schema_version = last.schema_version;
         event.bounding_box_visibility = after.bounding_box_visibility;
         after.apply_event(&event)?;
         events.push(event);

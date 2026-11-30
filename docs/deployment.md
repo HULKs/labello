@@ -299,7 +299,7 @@ the only network path. The response contains only:
 
 - service and compiled release identity;
 - current persistence schema version; and
-- `ok` or `failed` for dataset-root traversal and authentication-store load.
+- `ok` or `failed` for dataset inventory readability and authentication-store load.
 
 The probe does not create, rename, or write any data. It does not prove free
 space, write capacity, a representative dataset read, import filesystem
@@ -397,3 +397,61 @@ Runtime Web assets and does not download models. Trunk builds no longer fetch
 an ONNX Runtime Web archive. Publish the complete browser distribution
 atomically with the server and configure server model execution as described
 in [prelabels](prelabels.md).
+
+### Rehearse and admit a v4 dataset
+
+Keep the service stopped and hold the deployment's single-writer guard. Create
+and verify a full-root backup, including private controls, auth and image bytes.
+Run the migration with the candidate release. Build the operator binary with
+`cargo build --release --locked -p labello-storage --bin labello-upgrade`.
+
+1. Work on a disposable clone of the backup. Allow the existing release to
+   finish any v2-to-v3 and review-policy migration on that clone, then stop it.
+   Make two copies of that same stopped datasets root, keeping each dataset
+   beside its own copy of the private `.labello-server` tree.
+2. Run `labello-upgrade report DATASET` on the baseline. Retain its counts,
+   replay digest, ambiguous task/image pairs and target revision digests.
+3. Run `labello-upgrade upgrade CANDIDATE_DATASET`. Repeat the command after
+   interruption. It resumes the recorded generation and leaves admission closed.
+   For each entry in `ambiguous_images`, inspect the historical evidence and the
+   task's proposed layout in `labello.dataset.toml`. To select that revision
+   for future work on this image, run
+   `labello-upgrade map CANDIDATE_DATASET TASK_ID IMAGE_ID REVISION_DIGEST [SLOTS_JSON]`.
+   Copy the digest from `target_revisions` for that task. For history from a retired
+   pose task without a target revision, pass `historical-only` to preserve it
+   read-only. Saved pose edits alone can require a mapping, including on images outside the index. Map every reported slot to null for a historical-only target. Repeat the same command
+   after an interruption. If `historical_slots` lists names for the pair,
+   supply a JSON file mapping every listed name to a distinct target slot ID
+   or `null` to retire it, for example `{"nose":"snout","old-tip":null}`.
+   The journal retains the choices for future conversion. If the layout is unsuitable,
+   keep the dataset offline. To correct a sealed choice, restart on a fresh
+   clone of the verified backup. Historical geometry keeps its original encoding.
+4. Run `labello-upgrade verify BASELINE_DATASET CANDIDATE_DATASET` on the two
+   disposable copies. Verification applies the same mapping and artifact checks as activation. The verifier exercises the statistics reader, which may
+   persist a scoring window in each copy. It compares event prefixes, index
+   records, unchanged dataset and private server files by relative path and
+   content, snapshot member hashes, task counts, statistics and export capture
+   manifests for each
+   task/class selection. The export comparison includes payload hashes and
+   omissions. Pass an optional fourth argument naming a JSON array of
+   `ExportOptions` to compare production-specific split or multi-class selections.
+5. During cutover, close ingress and repeat the rehearsed upgrade for every
+   dataset after the deployment journal records candidate access to the root.
+   Repeat the approved mapping commands on that dataset and reconcile the reports.
+   After the release operator accepts the results, run
+   `labello-upgrade activate DATASET` for each dataset. Start the service
+   behind maintenance, verify release identity and perform the admission checks.
+
+Use the v4-aware deployment manager throughout cutover and recovery. Before
+switching either release symlink it checks the schema of every dataset against
+the selected release manifest. Legacy manifests support through v3. Readiness
+checks the dataset configurations and v4 admission records. The manager sends
+a BLAKE3 digest of the sorted dataset IDs captured before restart. Readiness
+fails if the server opens a different inventory. Compare the dataset
+list using an account with access to the expected datasets before opening ingress.
+
+After activation, close ingress, stop the writer and preserve a full copy of
+the upgraded root with all post-backup writes. Restore the verified pre-cutover
+full-root backup, select the previous compatible release and check its dataset
+inventory behind maintenance. Reconcile post-backup work from the preserved
+copy before reopening ingress. Keep existing snapshots.

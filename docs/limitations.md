@@ -46,8 +46,7 @@ for the supported workflows.
 - Current dataset configuration and keybindings are versioned TOML, while image
   indexes, state, events, schemas, snapshots, and import records use JSON or
   JSONL.
-- Persisted schema version 3 is current and version 2 is the only supported
-  legacy version. Version 1 artifacts are rejected; no `1 -> 2` migration is available.
+- Fresh datasets use v3. An operator can upgrade v2 through v3 and activate v4 during maintenance. Version 1 artifacts are rejected.
 - Snapshots are downloadable annotation/audit packages, not complete backups.
   They omit image bytes, authentication state, user keybindings, and private
   import/export/prelabel control state, and there is no native snapshot-restore operation.

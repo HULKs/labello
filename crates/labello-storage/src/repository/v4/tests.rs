@@ -1,0 +1,639 @@
+use super::*;
+
+const EVENTS: &str = include_str!("../../../../labello-domain/tests/fixtures/mixed-events.jsonl");
+
+async fn fixture(path: &Path, version: u32) -> DatasetRepository {
+    let repo = DatasetRepository::new(path);
+    repo.initialize(DatasetMetadata::new("rehearsal".into(), "Dataset", now()))
+        .await
+        .unwrap();
+    let mut config: DatasetConfig = read_toml(&repo.dataset_path()).await.unwrap();
+    config.created_at = "2026-01-02T03:04:05Z".parse().unwrap();
+    config.updated_at = config.created_at;
+    config.schema_version = version;
+    write_toml_atomic(&repo.dataset_path(), &config)
+        .await
+        .unwrap();
+    let image = ImageRecord {
+        image_id: "img_1".into(),
+        blake3: "a".repeat(64),
+        canonical_path: "images/legacy.png".into(),
+        known_paths: vec!["images/legacy.png".into()],
+        duplicate_paths: vec![],
+        file_name: "legacy.png".into(),
+        byte_size: 1,
+        width: 1,
+        height: 1,
+        media_type: "image/png".into(),
+        source_memberships: Some(vec!["train".into()]),
+    };
+    let index = ImagesIndex {
+        schema_version: version,
+        detached_by_hash: [(image.blake3.clone(), image)].into(),
+        ..Default::default()
+    };
+    write_json_atomic(&repo.images_index_path(), &index)
+        .await
+        .unwrap();
+    crate::fsjson::write_bytes_atomic(&repo.events_path(&"img_1".into()), EVENTS.as_bytes())
+        .await
+        .unwrap();
+    DatasetRepository::new(path)
+}
+
+#[tokio::test]
+async fn offline_upgrade_resumes_at_each_stage() {
+    for version in [2, 3] {
+        for phase in [
+            Phase::Prepared,
+            Phase::Config,
+            Phase::Schema,
+            Phase::Index,
+            Phase::States,
+            Phase::Verified,
+            Phase::Active,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let repo = fixture(dir.path(), version).await;
+            let expected = repo.v4_report().await.unwrap();
+            let result = CRASH
+                .scope(phase, async {
+                    repo.upgrade_v4().await?;
+                    repo.activate_v4().await
+                })
+                .await;
+            assert!(result.is_err(), "{version} {phase:?}");
+            let resumed = DatasetRepository::new(dir.path());
+            assert_eq!(resumed.v4_journal().await.unwrap().unwrap().phase, phase);
+            if phase != Phase::Active {
+                assert!(resumed.load_dataset().await.is_err());
+            }
+            assert_eq!(resumed.upgrade_v4().await.unwrap(), expected);
+            assert!(
+                read_current_toml::<DatasetConfig>(&repo.dataset_path())
+                    .await
+                    .is_err()
+            );
+            resumed.activate_v4().await.unwrap();
+            let active = DatasetRepository::new(dir.path());
+            let metadata = active.load_dataset().await.unwrap();
+            assert_eq!(metadata.schema_version, 4);
+            assert_eq!(
+                metadata
+                    .migration_history
+                    .iter()
+                    .filter(|r| r.to_version == 4)
+                    .count(),
+                1
+            );
+            assert_eq!(
+                active
+                    .load_images_index()
+                    .await
+                    .unwrap()
+                    .detached_by_hash
+                    .len(),
+                1
+            );
+            assert_eq!(
+                tokio::fs::read(active.events_path(&"img_1".into()))
+                    .await
+                    .unwrap(),
+                EVENTS.as_bytes()
+            );
+            let state: ImageState = read_json(&active.state_path(&"img_1".into()))
+                .await
+                .unwrap();
+            assert_eq!(state.current_sequence, expected.events);
+        }
+    }
+}
+
+#[tokio::test]
+async fn verifies_rehearsal_snapshots_and_rejects_changes_after_upgrade() {
+    let before = tempfile::tempdir().unwrap();
+    let after = tempfile::tempdir().unwrap();
+    let baseline = fixture(before.path(), 3).await;
+    let candidate = fixture(after.path(), 3).await;
+    let old = baseline.create_snapshot().await.unwrap();
+    for entry in walkdir::WalkDir::new(baseline.snapshots_dir()) {
+        let entry = entry.unwrap();
+        let path = candidate
+            .snapshots_dir()
+            .join(entry.path().strip_prefix(baseline.snapshots_dir()).unwrap());
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(path).unwrap();
+        } else {
+            std::fs::copy(entry.path(), path).unwrap();
+        }
+    }
+    candidate.upgrade_v4().await.unwrap();
+    candidate.activate_v4().await.unwrap();
+    let active = DatasetRepository::new(after.path());
+    baseline.verify_v4_copy(&active, &[]).await.unwrap();
+    let member = active
+        .snapshots_dir()
+        .join(&old.snapshot_id)
+        .join("annotations/img_1/events.jsonl");
+    std::fs::write(&member, []).unwrap();
+    assert!(baseline.verify_v4_copy(&active, &[]).await.is_err());
+    std::fs::write(member, EVENTS).unwrap();
+    let latest = active.create_snapshot().await.unwrap();
+    let id: ImageId = "img_1".into();
+    for snapshot in [old, latest] {
+        assert_eq!(
+            active
+                .snapshot_file(
+                    &snapshot.snapshot_id,
+                    &format!("annotations/{id}/events.jsonl")
+                )
+                .await
+                .unwrap(),
+            EVENTS.as_bytes()
+        );
+    }
+    crate::fsjson::write_bytes_atomic(&active.events_path(&id), b"")
+        .await
+        .unwrap();
+    assert!(baseline.verify_v4_copy(&active, &[]).await.is_err());
+}
+
+#[tokio::test]
+async fn activation_refuses_changed_published_config() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = fixture(temp.path(), 3).await;
+    assert!(repo.activate_v4().await.is_err());
+    repo.upgrade_v4().await.unwrap();
+    let mut config: DatasetConfig = read_toml(&repo.dataset_path()).await.unwrap();
+    config.name.push('!');
+    write_toml_atomic(&repo.dataset_path(), &config)
+        .await
+        .unwrap();
+    assert!(repo.activate_v4().await.is_err());
+}
+#[tokio::test]
+async fn legacy_fingerprint_controls_template_publication() {
+    for proven in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let repo = fixture(root.path(), 3).await;
+        let mut config: DatasetConfig =
+            toml::from_str(include_str!("../../../tests/fixtures/dataset-pose-v4.toml")).unwrap();
+        config.schema_version = 3;
+        config.pose_templates.clear();
+        let mut opening: EventLogEntry = serde_json::from_str(
+            include_str!("../../../../labello-domain/tests/fixtures/pose-v4.jsonl")
+                .lines()
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        opening.schema_version = 3;
+        opening.pose = None;
+        if let EventPayload::Workflow { event } = &mut opening.payload
+            && let labello_domain::WorkflowEvent::AssignmentOpened { context, .. } = event.as_mut()
+            && proven
+        {
+            context.task_fingerprint = labello_domain::workflow_task_fingerprint(&config.tasks[0]);
+        }
+        write_toml_atomic(&repo.dataset_path(), &config)
+            .await
+            .unwrap();
+        let log = format!(
+            "{}\n{}\n",
+            EVENTS.trim_end(),
+            serde_json::to_string(&opening).unwrap()
+        );
+        crate::fsjson::write_bytes_atomic(&repo.events_path(&"img_1".into()), log.as_bytes())
+            .await
+            .unwrap();
+        let report = repo.upgrade_v4().await.unwrap();
+        let upgraded: DatasetConfig = read_toml(&repo.dataset_path()).await.unwrap();
+        let id: TaskId = "pose".into();
+        assert!(upgraded.pose_templates.contains_key(&id));
+        if !proven {
+            assert!(repo.activate_v4().await.is_err());
+            assert!(
+                repo.map_v4(id.clone(), "img_1".into(), "wrong", Default::default())
+                    .await
+                    .is_err()
+            );
+            for _ in 0..2 {
+                repo.map_v4(
+                    id.clone(),
+                    "img_1".into(),
+                    &report.target_revisions[&id],
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+            }
+        }
+        repo.activate_v4().await.unwrap();
+        assert_eq!(report.ambiguous_tasks.contains(&id), !proven);
+    }
+}
+
+#[tokio::test]
+async fn ordinary_commits_cross_the_writer_gate_only_after_activation() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = fixture(root.path(), 3).await;
+    let actor = labello_domain::Actor {
+        user_id: "user".into(),
+        role: labello_domain::DatasetRole::Annotator,
+    };
+    let payload = EventPayload::TaskStateChanged {
+        task_state: labello_domain::TaskState::new("boxes".into(), now()),
+    };
+    let image: ImageId = "img_1".into();
+    assert_eq!(
+        repo.append_payload(&image, &actor, payload.clone())
+            .await
+            .unwrap()
+            .schema_version,
+        3
+    );
+    repo.upgrade_v4().await.unwrap();
+    assert!(
+        repo.append_payload(&image, &actor, payload.clone())
+            .await
+            .is_err()
+    );
+    repo.activate_v4().await.unwrap();
+    let active = DatasetRepository::new(root.path());
+    let event = active
+        .append_payload(&image, &actor, payload)
+        .await
+        .unwrap();
+    assert_eq!(event.schema_version, 4);
+    assert_eq!(
+        active
+            .rebuild_image_state(&image)
+            .await
+            .unwrap()
+            .schema_version,
+        4
+    );
+    let snapshot = active.create_snapshot().await.unwrap();
+    let bytes = active
+        .snapshot_file(&snapshot.snapshot_id, "annotations/img_1/events.jsonl")
+        .await
+        .unwrap();
+    assert_eq!(
+        std::str::from_utf8(&bytes).unwrap().lines().last().unwrap(),
+        serde_json::to_string(&event).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn interrupted_publication_rejects_replaced_sources_and_accepts_its_own_rename() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = fixture(root.path(), 3).await;
+    assert!(
+        CRASH
+            .scope(Phase::Prepared, repo.upgrade_v4())
+            .await
+            .is_err()
+    );
+    let original = tokio::fs::read(repo.dataset_path()).await.unwrap();
+    std::fs::write(
+        repo.dataset_path(),
+        [original.as_slice(), b"\n# intervening update\n"].concat(),
+    )
+    .unwrap();
+    assert!(repo.upgrade_v4().await.is_err());
+    let staged = repo.v4_directory().join(paths::DATASET_FILE);
+    std::fs::copy(staged, repo.dataset_path()).unwrap();
+    let staged_schema = repo.v4_directory().join(paths::SCHEMA_FILE);
+    let schema = std::fs::read(&staged_schema).unwrap();
+    std::fs::write(&staged_schema, b"{}").unwrap();
+    assert!(repo.upgrade_v4().await.is_err());
+    std::fs::write(staged_schema, schema).unwrap();
+    repo.upgrade_v4().await.unwrap();
+    repo.activate_v4().await.unwrap();
+}
+
+#[tokio::test]
+async fn detached_and_dot_prefixed_histories_are_both_replayed() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = fixture(temp.path(), 3).await;
+    let id = ImageId::from(".legacy");
+    crate::fsjson::write_bytes_atomic(
+        &repo.events_path(&id),
+        EVENTS.replace("img_1", ".legacy").as_bytes(),
+    )
+    .await
+    .unwrap();
+    let report = repo.v4_report().await.unwrap();
+    assert_eq!((report.images, report.events), (2, 4));
+    assert_eq!(repo.upgrade_v4().await.unwrap(), report);
+    assert_eq!(
+        read_json::<ImageState>(&repo.state_path(&id))
+            .await
+            .unwrap()
+            .current_sequence,
+        2
+    );
+}
+
+#[tokio::test]
+async fn rehearsal_checks_content_of_immutable_dataset_and_server_files() {
+    let root = tempfile::tempdir().unwrap();
+    let baseline = fixture(&root.path().join("before/rehearsal"), 3).await;
+    let candidate = fixture(&root.path().join("after/rehearsal"), 3).await;
+    let paths = [
+        "images/a.jpg",
+        "users/user/keybindings.toml",
+        ".labello/imports/test/manifest.json",
+        ".labello/imports/test/source-objects.jsonl",
+        ".labello/migrations/schema-v2-to-v3/generations/test",
+        ".labello/workspaces/test",
+        "../.labello-server/auth.json",
+        "../.labello-server/users/user/keybindings.toml",
+        "../.labello-server/imports/draft",
+        "../.labello-server/exports/job",
+        "../.labello-server/jobs/v1/snapshot/job",
+        "../.labello-server/jobs/v1/ingest/job",
+        "../.labello-server/prelabels/model",
+    ];
+    let manifest = super::super::tests::import_fixture_manifest("rehearsal".into(), "test".into());
+    for relative in paths {
+        for repo in [&baseline, &candidate] {
+            let file = repo.root().join(relative);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            if relative.ends_with("keybindings.toml") {
+                write_toml_atomic(&file, &KeybindingSet::defaults_for("user".into()))
+                    .await
+                    .unwrap();
+            } else if relative.ends_with("manifest.json") {
+                write_json_atomic(&file, &manifest).await.unwrap();
+            } else {
+                std::fs::write(file, b"original").unwrap();
+            }
+        }
+    }
+    candidate.upgrade_v4().await.unwrap();
+    baseline.verify_v4_copy(&candidate, &[]).await.unwrap();
+    for relative in paths.into_iter().chain([".labello/scoring/focus-v1.json"]) {
+        let file = candidate.root().join(relative);
+        let saved = std::fs::read(&file).unwrap();
+        std::fs::write(&file, []).unwrap();
+        assert!(
+            baseline.verify_v4_copy(&candidate, &[]).await.is_err(),
+            "{relative}"
+        );
+        std::fs::write(file, saved).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn displayed_legacy_edits_pin_only_a_live_assignment() {
+    use labello_domain::{AssignmentKind, DatasetRole, DatasetRoleAssignment, WorkflowEvent};
+    for (live, upgrade) in [(true, false), (true, true), (false, true)] {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = fixture(temp.path(), 3).await;
+        let mut config: DatasetConfig =
+            toml::from_str(include_str!("../../../tests/fixtures/dataset-pose-v4.toml")).unwrap();
+        config.schema_version = 3;
+        config.pose_templates.clear();
+        let spec = config.tasks[0].skeleton.as_mut().unwrap();
+        let first = spec.keypoints[0].clone();
+        spec.keypoints = ["left", "right", "slot-1", "tail"]
+            .map(|name| {
+                let mut slot = first.clone();
+                slot.name = name.into();
+                slot
+            })
+            .into();
+        let user: labello_domain::UserId = "alice".into();
+        config.role_assignments.push(DatasetRoleAssignment {
+            dataset_id: config.dataset_id.clone(),
+            user_id: user.clone(),
+            roles: [DatasetRole::Annotator].into(),
+            assigned_at: now(),
+            assigned_by: None,
+        });
+        write_toml_atomic(&repo.dataset_path(), &config)
+            .await
+            .unwrap();
+        let mut index: ImagesIndex = read_json(&repo.images_index_path()).await.unwrap();
+        index.images_by_hash = std::mem::take(&mut index.detached_by_hash);
+        write_json_atomic(&repo.images_index_path(), &index)
+            .await
+            .unwrap();
+        let mut log = EVENTS.to_owned();
+        let mut next_edits = None;
+        for line in include_str!("../../../../labello-domain/tests/fixtures/pose-v4.jsonl")
+            .lines()
+            .take(3)
+        {
+            let mut event: EventLogEntry = serde_json::from_str(line).unwrap();
+            event.schema_version = 3;
+            event.pose = None;
+            if let EventPayload::Workflow { event } = &mut event.payload {
+                match event.as_mut() {
+                    WorkflowEvent::AssignmentOpened {
+                        assignment,
+                        context,
+                    } => {
+                        if live {
+                            assignment.expires_at =
+                                Some(now() + std::time::Duration::from_secs(3600));
+                        }
+                        context.task_fingerprint =
+                            labello_domain::workflow_task_fingerprint(&config.tasks[0]);
+                    }
+                    WorkflowEvent::EditsSaved { edits, .. } => {
+                        let labello_domain::ReviewCorrectionChange::Add {
+                            class_id,
+                            geometry: labello_domain::AnnotationGeometry::Skeleton(pose),
+                            ..
+                        } = &mut edits.changes[0]
+                        else {
+                            panic!()
+                        };
+                        *class_id = "animal".into();
+                        pose.keypoints[2].name = "slot-1".into();
+                        pose.keypoints.swap(0, 1);
+                        next_edits = Some(edits.clone());
+                    }
+                    _ => {}
+                }
+            }
+            log.push_str(&serde_json::to_string(&event).unwrap());
+            log.push('\n');
+        }
+        let image = "img_1".into();
+        crate::fsjson::write_bytes_atomic(&repo.events_path(&image), log.as_bytes())
+            .await
+            .unwrap();
+        if upgrade {
+            assert!(repo.upgrade_v4().await.unwrap().ambiguous_images.is_empty());
+            repo.activate_v4().await.unwrap();
+        }
+        let active = DatasetRepository::new(temp.path());
+        let id = "a".into();
+        let result = active
+            .save_workflow_edits(
+                &user,
+                crate::assignment::AssignmentContext {
+                    assignment_id: &id,
+                    image_id: &image,
+                    task_id: &"pose".into(),
+                    kind: AssignmentKind::Annotation,
+                },
+                next_edits.unwrap(),
+                5,
+            )
+            .await;
+        if !upgrade {
+            assert!(result.unwrap().pose_history.is_none());
+            continue;
+        }
+        if live {
+            let state = result.unwrap();
+            use labello_domain::PoseSlot;
+            let history = state.pose_history.as_ref().unwrap();
+            let revision = &history.assignments[&id];
+            let draft = &history.drafts[&state.current_sequence][0];
+            assert_eq!(draft.pin, revision.pin().unwrap());
+            assert!(matches!(
+                draft.slots[..],
+                [
+                    PoseSlot::Positioned(_),
+                    PoseSlot::Occluded(_),
+                    PoseSlot::Absent,
+                    PoseSlot::Unanswered
+                ]
+            ));
+            let events = active.load_events(&image).await.unwrap();
+            let legacy: Vec<EventLogEntry> = log
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            for end in 1..=legacy.len() {
+                assert_eq!(
+                    labello_domain::rebuild_state(image.clone(), &legacy[..end]).unwrap(),
+                    labello_domain::rebuild_state(image.clone(), &events[..end]).unwrap()
+                );
+            }
+            let renewal = labello_domain::rebuild_state(image.clone(), &events[..6]).unwrap();
+            assert_eq!(&renewal.pose_history.unwrap().assignments[&id], revision);
+            assert_eq!(state, active.rebuild_image_state(&image).await.unwrap());
+        } else {
+            assert!(result.is_err());
+            assert_eq!(active.load_events(&image).await.unwrap().len(), 5);
+        }
+    }
+}
+
+#[tokio::test]
+async fn saved_pose_edits_require_sealed_mappings_even_after_retirement() {
+    for retired in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let baseline = fixture(&root.path().join("before/dataset"), 3).await;
+        let candidate = fixture(&root.path().join("after/dataset"), 3).await;
+        let mut config: DatasetConfig =
+            toml::from_str(include_str!("../../../tests/fixtures/dataset-pose-v4.toml")).unwrap();
+        config.schema_version = 3;
+        config.pose_templates.clear();
+        config.label_classes.push(labello_domain::LabelClass {
+            class_id: "animal".into(),
+            name: "Animal".into(),
+            color: "#ffffff".into(),
+            description: None,
+        });
+        if retired {
+            config.tasks.clear();
+        }
+        let task = TaskId::from("pose");
+        let images = [ImageId::from("img_1"), ImageId::from("unindexed")];
+        let mut history = EVENTS.to_string();
+        for line in include_str!("../../../../labello-domain/tests/fixtures/pose-v4.jsonl")
+            .lines()
+            .take(3)
+        {
+            let mut event: EventLogEntry = serde_json::from_str(line).unwrap();
+            event.schema_version = 3;
+            event.pose = None;
+            history.push_str(&serde_json::to_string(&event).unwrap());
+            history.push('\n');
+        }
+        for repo in [&baseline, &candidate] {
+            write_toml_atomic(&repo.dataset_path(), &config)
+                .await
+                .unwrap();
+            for image in &images {
+                crate::fsjson::write_bytes_atomic(
+                    &repo.events_path(image),
+                    history.replace("img_1", image.as_str()).as_bytes(),
+                )
+                .await
+                .unwrap();
+            }
+        }
+        let report = candidate.upgrade_v4().await.unwrap();
+        assert_eq!(report.ambiguous_images[&task], images.clone().into());
+        let revision = report
+            .target_revisions
+            .get(&task)
+            .map_or("historical-only", String::as_str);
+        let staged =
+            crate::fsjson::stage_bytes(&candidate.v4_directory().join(JOURNAL), b"incomplete")
+                .await
+                .unwrap();
+        assert_eq!(candidate.upgrade_v4().await.unwrap(), report);
+        for image in &images {
+            assert!(candidate.activate_v4().await.is_err());
+            let names = &report.historical_slots[&task][image];
+            assert_eq!(*names, ["left", "right", "nose"].map(String::from).into());
+            let slots = names
+                .iter()
+                .map(|name| {
+                    (
+                        name.clone(),
+                        (!retired && name == "left").then(|| "slot-1".into()),
+                    )
+                })
+                .collect();
+            candidate
+                .map_v4(task.clone(), image.clone(), revision, slots)
+                .await
+                .unwrap();
+        }
+        assert!(!staged.exists());
+        let journal_path = candidate.v4_directory().join(JOURNAL);
+        let original = std::fs::read(&journal_path).unwrap();
+        let staged = crate::fsjson::stage_bytes(&journal_path, b"partial")
+            .await
+            .unwrap();
+        baseline.verify_v4_copy(&candidate, &[]).await.unwrap();
+        assert!(staged.exists());
+        for tamper in ["missing", "nonexistent", "duplicate"] {
+            let mut journal = candidate.v4_journal().await.unwrap().unwrap();
+            let choices = journal.mappings.get_mut(&task).unwrap();
+            if tamper == "missing" {
+                choices.remove(&images[0]);
+            } else {
+                let name = if tamper == "duplicate" {
+                    "slot-1"
+                } else {
+                    "no-such-slot"
+                };
+                choices
+                    .get_mut(&images[0])
+                    .unwrap()
+                    .slots
+                    .insert("right".into(), Some(name.into()));
+            }
+            write_json_atomic(&journal_path, &journal).await.unwrap();
+            assert!(candidate.activate_v4().await.is_err(), "{tamper}");
+            assert!(
+                baseline.verify_v4_copy(&candidate, &[]).await.is_err(),
+                "{tamper}"
+            );
+            std::fs::write(&journal_path, &original).unwrap();
+        }
+        candidate.activate_v4().await.unwrap();
+        assert!(!staged.exists());
+    }
+}

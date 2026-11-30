@@ -1,0 +1,905 @@
+use super::*;
+use labello_domain::{AnnotationType, TemplateHistory, TemplateRevision};
+use serde::{Deserialize, Serialize};
+
+const DIRECTORY: &str = ".labello/migrations/schema-v3-to-v4";
+const JOURNAL: &str = "journal.json";
+
+fn invalid(message: &str) -> StorageError {
+    StorageError::BackgroundTask(message.into())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+enum Phase {
+    Prepared,
+    Config,
+    Schema,
+    Index,
+    States,
+    Verified,
+    Active,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Journal {
+    version: u32,
+    dataset: labello_domain::DatasetId,
+    phase: Phase,
+    source_config: String,
+    source_index: Option<String>,
+    source_schema: Option<String>,
+    config: String,
+    schema: String,
+    index: String,
+    #[serde(default)]
+    mappings: BTreeMap<TaskId, BTreeMap<ImageId, OperatorMapping>>,
+    report: ReplayReport,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct OperatorMapping {
+    target: Option<labello_domain::TemplatePin>,
+    slots: BTreeMap<String, Option<String>>,
+}
+
+impl Journal {
+    fn validate_mapping(
+        &self,
+        config: &DatasetConfig,
+        task: &TaskId,
+        image: &ImageId,
+        choice: &OperatorMapping,
+    ) -> StorageResult<()> {
+        if !self
+            .report
+            .ambiguous_images
+            .get(task)
+            .is_some_and(|images| images.contains(image))
+        {
+            return Err(invalid("unexpected mapping for task and image"));
+        }
+        let revision = config
+            .pose_templates
+            .get(task)
+            .and_then(|history| history.revisions.first());
+        if choice.target != revision.map(TemplateRevision::pin).transpose()?
+            || choice.target.as_ref().map(|pin| &pin.revision)
+                != self.report.target_revisions.get(task)
+            || (revision.is_none()
+                && config
+                    .tasks
+                    .iter()
+                    .any(|t| &t.task_id == task && t.annotation_type == AnnotationType::Skeleton))
+        {
+            return Err(invalid("mapping target differs from the selected layout"));
+        }
+        let source = self
+            .report
+            .historical_slots
+            .get(task)
+            .and_then(|images| images.get(image));
+        if !choice.slots.keys().eq(source.into_iter().flatten()) {
+            return Err(invalid("account for each historical slot"));
+        }
+        let mut targets = BTreeSet::new();
+        for name in choice.slots.values().flatten() {
+            if !revision.is_some_and(|r| r.layout.keypoints.iter().any(|k| &k.name == name))
+                || !targets.insert(name)
+            {
+                return Err(invalid(
+                    "expected a distinct slot in the selected pose layout",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_mappings(&self, config: &DatasetConfig) -> StorageResult<()> {
+        for (task, images) in &self.mappings {
+            for (image, choice) in images {
+                self.validate_mapping(config, task, image, choice)?;
+            }
+        }
+        for (task, images) in &self.report.ambiguous_images {
+            for image in images {
+                if !self
+                    .mappings
+                    .get(task)
+                    .is_some_and(|choices| choices.contains_key(image))
+                {
+                    return Err(invalid(
+                        "unresolved pose mappings; run map for each reported task/image",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Digests cover active, detached and historical images, including empty histories.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayReport {
+    pub images: usize,
+    pub events: u64,
+    pub replay_digest: String,
+    #[serde(default)]
+    pub target_revisions: BTreeMap<TaskId, String>,
+    #[serde(default)]
+    pub historical_slots: BTreeMap<TaskId, BTreeMap<ImageId, BTreeSet<String>>>,
+    pub ambiguous_tasks: BTreeSet<TaskId>,
+    pub ambiguous_images: BTreeMap<TaskId, BTreeSet<ImageId>>,
+}
+
+fn change_pose(
+    change: &labello_domain::ReviewCorrectionChange,
+) -> Option<&labello_domain::SkeletonGeometry> {
+    use labello_domain::{MigrationReviewCorrection, ReviewCorrectionChange};
+    match change {
+        ReviewCorrectionChange::Add { geometry, .. }
+        | ReviewCorrectionChange::Edit { geometry, .. } => geometry.as_skeleton(),
+        ReviewCorrectionChange::MigrationObject {
+            replacement: MigrationReviewCorrection::Skeleton { skeleton },
+            ..
+        } => Some(skeleton),
+        _ => None,
+    }
+}
+
+fn observe_pose_geometry(
+    payload: &EventPayload,
+    config: &DatasetConfig,
+    state: &ImageState,
+    mut observe: impl FnMut(&TaskId, &labello_domain::SkeletonGeometry, bool),
+) {
+    use labello_domain::{AnnotationOrigin, AnnotationVersion, WorkflowEvent};
+    let mut observe_annotation = |annotation: &AnnotationVersion| {
+        if let Some(pose) = annotation.geometry.as_skeleton() {
+            observe(&annotation.task_id, pose, false);
+        }
+        if let AnnotationOrigin::Prelabel { prelabel } = &annotation.origin
+            && let Some(pose) = prelabel.predicted_geometry.as_skeleton()
+        {
+            observe(&annotation.task_id, pose, false);
+        }
+    };
+    match payload {
+        EventPayload::Workflow { event } => {
+            let task = event.task_id();
+            let proven = |assignment| {
+                config
+                    .tasks
+                    .iter()
+                    .find(|t| &t.task_id == task)
+                    .zip(state.workflow_assignments.get(assignment))
+                    .and_then(|(definition, context)| TemplateRevision::legacy(definition, context))
+                    .is_some()
+            };
+            match event.as_ref() {
+                WorkflowEvent::DraftSaved {
+                    assignment_id,
+                    geometry,
+                    ..
+                } => {
+                    if let Some(pose) = geometry.as_skeleton() {
+                        observe(task, pose, proven(assignment_id));
+                    }
+                }
+                WorkflowEvent::EditsSaved {
+                    assignment_id,
+                    edits,
+                    ..
+                } => {
+                    let proven = proven(assignment_id);
+                    for pose in edits.changes.iter().filter_map(change_pose) {
+                        observe(task, pose, proven);
+                    }
+                }
+                WorkflowEvent::Prepared { preparation, .. } => {
+                    for hint in &preparation.prelabels {
+                        if let Some(pose) = hint.geometry.as_skeleton() {
+                            observe(task, pose, false);
+                        }
+                        if let Some(pose) = hint
+                            .evidence
+                            .as_ref()
+                            .and_then(|e| e.predicted_geometry.as_skeleton())
+                        {
+                            observe(task, pose, false);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        EventPayload::ReviewCorrectionSubmitted {
+            assignment,
+            submission,
+            ..
+        } => {
+            for pose in submission.changes.iter().filter_map(change_pose) {
+                observe(&assignment.task_id, pose, false);
+            }
+        }
+        EventPayload::AnnotationVersionCreated { annotation, .. } => observe_annotation(annotation),
+        EventPayload::ReviewerCorrectionRecorded { annotation, .. } => {
+            observe_annotation(annotation)
+        }
+        EventPayload::ImportInitialized { annotations, .. } => {
+            for annotation in annotations {
+                observe_annotation(annotation);
+            }
+        }
+        _ => {}
+    }
+}
+
+impl DatasetRepository {
+    fn v4_directory(&self) -> PathBuf {
+        self.root.join(DIRECTORY)
+    }
+
+    async fn v4_journal(&self) -> StorageResult<Option<Journal>> {
+        let path = self.v4_directory().join(JOURNAL);
+        if !tokio::fs::try_exists(&path).await.with_path(&path)? {
+            return Ok(None);
+        }
+        let journal: Journal = read_json(&path).await?;
+        if journal.version != 1 {
+            return Err(invalid("unsupported v4 migration journal"));
+        }
+        Ok(Some(journal))
+    }
+
+    pub(super) async fn admit_v4(&self) -> StorageResult<bool> {
+        let Some(journal) = self.v4_journal().await? else {
+            return Ok(false);
+        };
+        if journal.phase != Phase::Active {
+            return Err(invalid(
+                "v4 maintenance pending; resume upgrade or activate verified dataset",
+            ));
+        }
+        self.validate_admission(&journal).await?;
+        *self.images_index_cache.write().await = None;
+        self.v4_active.store(true, Ordering::Release);
+        Ok(true)
+    }
+
+    async fn validate_admission(&self, journal: &Journal) -> StorageResult<()> {
+        let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
+        if config.schema_version != 4 || config.dataset_id != journal.dataset {
+            return Err(invalid("v4 journal does not match dataset"));
+        }
+        config.validate_pose_templates()?;
+        journal.validate_mappings(&config)
+    }
+
+    /// Deployment readiness must never initiate migration on the live root.
+    pub async fn check_deployment_inventory(
+        &self,
+        id: &labello_domain::DatasetId,
+    ) -> StorageResult<()> {
+        let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
+        if config.dataset_id != *id {
+            return Err(invalid("dataset inventory identity mismatch"));
+        }
+        config.validate_pose_templates()?;
+        if self.v4_journal().await?.is_some() || config.schema_version == 4 {
+            let reader = DatasetRepository::new(self.root());
+            if !reader.admit_v4().await? {
+                return Err(invalid("v4 dataset is not active"));
+            }
+            reader.read_index(&reader.images_index_path()).await?;
+        } else {
+            labello_domain::validate_supported_schema_version(config.schema_version)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn artifact_version(&self) -> u32 {
+        if self.v4_active.load(Ordering::Acquire) {
+            4
+        } else {
+            SCHEMA_VERSION
+        }
+    }
+
+    pub(crate) fn schema_bundle(&self) -> serde_json::Value {
+        if self.artifact_version() == 4 {
+            labello_domain::v4_schema_bundle()
+        } else {
+            labello_schema_bundle()
+        }
+    }
+
+    async fn scan_upgrade(
+        &self,
+        config: &DatasetConfig,
+        index: &ImagesIndex,
+        rebuild: bool,
+    ) -> StorageResult<(ReplayReport, BTreeMap<TaskId, TemplateHistory>)> {
+        let mut ids: BTreeSet<_> = index
+            .images_by_hash
+            .values()
+            .chain(index.detached_by_hash.values())
+            .map(|image| image.image_id.clone())
+            .collect();
+        let dir = self.root.join(paths::ANNOTATIONS_DIR);
+        if tokio::fs::try_exists(&dir).await.with_path(&dir)? {
+            let mut entries = tokio::fs::read_dir(&dir).await.with_path(&dir)?;
+            while let Some(entry) = entries.next_entry().await.with_path(&dir)? {
+                let kind = entry.file_type().await.with_path(entry.path())?;
+                if kind.is_symlink() {
+                    return Err(StorageError::OutsideDatasetRoot(entry.path()));
+                }
+                if !kind.is_dir() {
+                    continue;
+                }
+                let name = entry
+                    .file_name()
+                    .into_string()
+                    .map_err(|_| invalid("invalid annotation directory"))?;
+                if tokio::fs::try_exists(entry.path().join(paths::EVENTS_FILE))
+                    .await
+                    .with_path(entry.path())?
+                {
+                    ids.insert(ImageId::from(name));
+                }
+            }
+        }
+        let mut historical_slots = BTreeMap::<TaskId, BTreeMap<ImageId, BTreeSet<String>>>::new();
+        let mut histories = BTreeMap::new();
+        let mut ambiguous_images: BTreeMap<TaskId, BTreeSet<ImageId>> = BTreeMap::new();
+        let mut digest = blake3::Hasher::new();
+        let mut events = 0;
+        for id in &ids {
+            id.validate_path_segment()
+                .map_err(|_| invalid("invalid image ID in v4 migration"))?;
+            let mut state = ImageState::new(id.clone());
+            let path = self.events_path(id);
+            let text = events::read_event_log(&path).await?;
+            digest.update(blake3::hash(text.as_bytes()).as_bytes());
+            for event in events::parse_event_log(&path, &text)? {
+                if event.schema_version == 4 && config.schema_version != 4 {
+                    return Err(invalid("legacy dataset already contains v4 history"));
+                }
+                state.apply_event(&event)?;
+                let mut observe =
+                    |task: &TaskId, pose: &labello_domain::SkeletonGeometry, proven: bool| {
+                        historical_slots
+                            .entry(task.clone())
+                            .or_default()
+                            .entry(id.clone())
+                            .or_default()
+                            .extend(pose.keypoints.iter().map(|point| point.name.clone()));
+                        if !proven {
+                            ambiguous_images
+                                .entry(task.clone())
+                                .or_default()
+                                .insert(id.clone());
+                        }
+                    };
+                observe_pose_geometry(&event.payload, config, &state, &mut observe);
+                let bytes = serde_json::to_vec(&state).with_json_path(&path)?;
+                digest.update(blake3::hash(&bytes).as_bytes());
+                events += 1;
+            }
+            digest.update(blake3::hash(id.as_str().as_bytes()).as_bytes());
+            for task in config
+                .tasks
+                .iter()
+                .filter(|t| t.annotation_type == AnnotationType::Skeleton)
+            {
+                for assignment in state
+                    .assignments
+                    .iter()
+                    .filter(|a| a.task_id == task.task_id)
+                {
+                    if state
+                        .workflow_assignments
+                        .get(&assignment.assignment_id)
+                        .and_then(|context| TemplateRevision::legacy(task, context))
+                        .is_none()
+                    {
+                        ambiguous_images
+                            .entry(task.task_id.clone())
+                            .or_default()
+                            .insert(id.clone());
+                    }
+                }
+            }
+            if rebuild {
+                write_json_atomic(&self.state_path(id), &state).await?;
+            }
+            if config.schema_version == 4
+                && read_json::<ImageState>(&self.state_path(id)).await? != state
+            {
+                return Err(invalid("v4 image cache differs from authoritative replay"));
+            }
+        }
+        for task in config
+            .tasks
+            .iter()
+            .filter(|t| t.annotation_type == AnnotationType::Skeleton)
+        {
+            if let Some(revision) = TemplateRevision::from_task(task) {
+                histories
+                    .entry(task.task_id.clone())
+                    .or_insert_with(|| TemplateHistory {
+                        revisions: vec![revision],
+                        mappings: vec![],
+                        presentation: BTreeMap::new(),
+                    });
+            }
+        }
+        historical_slots.retain(|task, images| {
+            images.retain(|image, _| {
+                ambiguous_images
+                    .get(task)
+                    .is_some_and(|ids| ids.contains(image))
+            });
+            !images.is_empty()
+        });
+        Ok((
+            ReplayReport {
+                historical_slots,
+                images: ids.len(),
+                events,
+                replay_digest: digest.finalize().to_hex().to_string(),
+                target_revisions: histories
+                    .iter()
+                    .filter(|(task, _)| ambiguous_images.contains_key(*task))
+                    .map(|(task, history)| Ok((task.clone(), history.revisions[0].pin()?.revision)))
+                    .collect::<StorageResult<_>>()?,
+                ambiguous_tasks: ambiguous_images.keys().cloned().collect(),
+                ambiguous_images,
+            },
+            histories,
+        ))
+    }
+
+    /// Read-only inventory. Never opens the automatic legacy migration path.
+    pub async fn v4_report(&self) -> StorageResult<ReplayReport> {
+        let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
+        labello_domain::validate_event_schema_version(config.schema_version)?;
+        let path = self.images_index_path();
+        let index: ImagesIndex = if tokio::fs::try_exists(&path).await.with_path(&path)? {
+            read_json(&path).await?
+        } else {
+            ImagesIndex::default()
+        };
+        labello_domain::validate_event_schema_version(index.schema_version)?;
+        Ok(self.scan_upgrade(&config, &index, false).await?.0)
+    }
+
+    /// Offline only. The supervising operator holds exclusive access to the root.
+    pub async fn upgrade_v4(&self) -> StorageResult<ReplayReport> {
+        let directory = self.v4_directory();
+        let journal_path = directory.join(JOURNAL);
+        let mut journal = if let Some(journal) = self.v4_journal().await? {
+            journal
+        } else {
+            self.ensure_artifact_migration().await?;
+            let mut config: DatasetConfig = read_toml(&self.dataset_path()).await?;
+            let mut index = self.load_images_index().await?;
+            if config.schema_version != 3 {
+                return Err(invalid("expected a v3 source dataset"));
+            }
+            let (report, templates) = self.scan_upgrade(&config, &index, false).await?;
+            config.pose_templates = templates;
+            config.schema_version = 4;
+            config.migration_history.push(MigrationRecord {
+                from_version: 3,
+                to_version: 4,
+                name: "schema-v3-to-v4".into(),
+                applied_at: now(),
+            });
+            config.validate_pose_templates()?;
+            index.schema_version = 4;
+            // Preserve unrecognized fields in source artifacts. Only migration-owned keys change.
+            let mut document: toml::Table = read_toml(&self.dataset_path()).await?;
+            let converted =
+                toml::Table::try_from(&config).with_toml_encode_path(self.dataset_path())?;
+            for key in ["schemaVersion", "poseTemplates", "migrationHistory"] {
+                if let Some(value) = converted.get(key) {
+                    document.insert(key.into(), value.clone());
+                }
+            }
+            write_toml_atomic(&directory.join(paths::DATASET_FILE), &document).await?;
+            write_json_atomic(
+                &directory.join(paths::SCHEMA_FILE),
+                &labello_domain::v4_schema_bundle(),
+            )
+            .await?;
+            let path = self.images_index_path();
+            let mut index_document = if tokio::fs::try_exists(&path).await.with_path(&path)? {
+                read_json::<serde_json::Value>(&path).await?
+            } else {
+                serde_json::to_value(&index).with_json_path(&path)?
+            };
+            index_document["schemaVersion"] = 4.into();
+            write_json_atomic(&directory.join(paths::IMAGES_INDEX_FILE), &index_document).await?;
+            let journal = Journal {
+                version: 1,
+                dataset: config.dataset_id,
+                phase: Phase::Prepared,
+                mappings: BTreeMap::new(),
+                report,
+                source_config: file_hash(&self.dataset_path()).await?,
+                source_index: optional_hash(&self.images_index_path()).await?,
+                source_schema: optional_hash(&self.schema_path()).await?,
+                config: file_hash(&directory.join(paths::DATASET_FILE)).await?,
+                schema: file_hash(&directory.join(paths::SCHEMA_FILE)).await?,
+                index: file_hash(&directory.join(paths::IMAGES_INDEX_FILE)).await?,
+            };
+            self.migration_complete.store(false, Ordering::Release);
+            record_phase(&journal_path, &journal).await?;
+            journal
+        };
+        if journal.phase >= Phase::Verified {
+            return Ok(journal.report);
+        }
+        let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
+        if config.dataset_id != journal.dataset {
+            return Err(invalid("migration dataset mismatch"));
+        }
+        for (phase, file, hash, source) in [
+            (
+                Phase::Config,
+                paths::DATASET_FILE,
+                journal.config.clone(),
+                Some(&journal.source_config),
+            ),
+            (
+                Phase::Schema,
+                paths::SCHEMA_FILE,
+                journal.schema.clone(),
+                journal.source_schema.as_ref(),
+            ),
+            (
+                Phase::Index,
+                paths::IMAGES_INDEX_FILE,
+                journal.index.clone(),
+                journal.source_index.as_ref(),
+            ),
+        ] {
+            let target = self.root.join(file);
+            if journal.phase < phase {
+                let staged = directory.join(file);
+                let bytes = tokio::fs::read(&staged).await.with_path(&staged)?;
+                if blake3::hash(&bytes).to_hex().as_str() != hash {
+                    return Err(invalid("v4 staged artifact hash mismatch"));
+                }
+                let current = optional_hash(&target).await?;
+                if current.as_ref() != Some(&hash) {
+                    if current.as_ref() != source {
+                        return Err(invalid("source changed after v4 staging"));
+                    }
+                    crate::fsjson::write_bytes_atomic(&target, &bytes).await?;
+                }
+                journal.phase = phase;
+                record_phase(&journal_path, &journal).await?;
+            }
+            if file_hash(&target).await? != hash {
+                return Err(invalid("v4 published artifact hash mismatch"));
+            }
+        }
+        let config = read_toml(&self.dataset_path()).await?;
+        let index = read_json(&self.images_index_path()).await?;
+        let (report, _) = self
+            .scan_upgrade(&config, &index, journal.phase < Phase::States)
+            .await?;
+        if report != journal.report {
+            return Err(invalid("v4 replay verification failed"));
+        }
+        journal.phase = Phase::States;
+        record_phase(&journal_path, &journal).await?;
+        journal.phase = Phase::Verified;
+        record_phase(&journal_path, &journal).await?;
+        Ok(report)
+    }
+
+    /// Bind this image's ambiguous history to the named layout for future work.
+    /// Positional historical geometry remains immutable.
+    pub async fn map_v4(
+        &self,
+        task: TaskId,
+        image: ImageId,
+        revision: &str,
+        slots: BTreeMap<String, Option<String>>,
+    ) -> StorageResult<()> {
+        let mut journal = self
+            .v4_journal()
+            .await?
+            .ok_or_else(|| invalid("upgrade required"))?;
+        if journal.phase < Phase::Verified
+            || !journal
+                .report
+                .ambiguous_images
+                .get(&task)
+                .is_some_and(|images| images.contains(&image))
+        {
+            return Err(invalid("expected a verified ambiguous task and image"));
+        }
+        let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
+        let pin = config
+            .pose_templates
+            .get(&task)
+            .and_then(|h| h.revisions.first())
+            .map(TemplateRevision::pin)
+            .transpose()?;
+        if pin
+            .as_ref()
+            .map_or("historical-only", |p| p.revision.as_str())
+            != revision
+        {
+            return Err(invalid("target differs from the selected layout"));
+        }
+        let mapping = OperatorMapping { target: pin, slots };
+        journal.validate_mapping(&config, &task, &image, &mapping)?;
+        let choices = journal.mappings.entry(task).or_default();
+        if choices.get(&image) == Some(&mapping) {
+            return Ok(());
+        }
+        if journal.phase == Phase::Active || choices.contains_key(&image) {
+            return Err(invalid("mapping already sealed"));
+        }
+        choices.insert(image, mapping);
+        record_phase(&self.v4_directory().join(JOURNAL), &journal).await
+    }
+
+    pub async fn activate_v4(&self) -> StorageResult<()> {
+        let mut journal = self
+            .v4_journal()
+            .await?
+            .ok_or_else(|| invalid("upgrade required"))?;
+        if journal.phase == Phase::Active {
+            self.admit_v4().await?;
+            return Ok(());
+        }
+        self.validate_activation(&journal).await?;
+        journal.phase = Phase::Active;
+        record_phase(&self.v4_directory().join(JOURNAL), &journal).await
+    }
+
+    async fn validate_activation(&self, journal: &Journal) -> StorageResult<()> {
+        if journal.phase < Phase::Verified || self.v4_report().await? != journal.report {
+            return Err(invalid("verified v4 generation required"));
+        }
+        for (path, hash) in [
+            (self.dataset_path(), journal.config.as_str()),
+            (self.schema_path(), &journal.schema),
+            (self.images_index_path(), &journal.index),
+        ] {
+            if file_hash(&path).await? != hash {
+                return Err(invalid("verified v4 artifact changed"));
+            }
+        }
+        self.validate_admission(journal).await
+    }
+}
+
+#[cfg(test)]
+tokio::task_local! { static CRASH: Phase; }
+
+async fn record_phase(path: &Path, journal: &Journal) -> StorageResult<()> {
+    // Only the offline migration writer owns staging files in this directory.
+    let directory = path.parent().expect("journal directory");
+    let mut entries = tokio::fs::read_dir(directory).await.with_path(directory)?;
+    while let Some(entry) = entries.next_entry().await.with_path(directory)? {
+        if entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix("journal.tmp-"))
+            .is_some_and(|id| id.len() == 32 && uuid::Uuid::parse_str(id).is_ok())
+            && entry.file_type().await.with_path(entry.path())?.is_file()
+        {
+            tokio::fs::remove_file(entry.path())
+                .await
+                .with_path(entry.path())?;
+        }
+    }
+    write_json_atomic(path, journal).await?;
+    #[cfg(test)]
+    if CRASH
+        .try_with(|phase| *phase == journal.phase)
+        .unwrap_or(false)
+    {
+        return Err(invalid("injected crash after v4 journal commit"));
+    }
+    Ok(())
+}
+
+async fn optional_hash(path: &Path) -> StorageResult<Option<String>> {
+    if tokio::fs::try_exists(path).await.with_path(path)? {
+        Ok(Some(file_hash(path).await?))
+    } else {
+        Ok(None)
+    }
+}
+
+async fn file_hash(path: &Path) -> StorageResult<String> {
+    Ok(blake3::hash(&tokio::fs::read(path).await.with_path(path)?)
+        .to_hex()
+        .to_string())
+}
+
+// Hash immutable files at their relative paths. Skip only the migration output
+// and live state projections. Snapshot members with those names remain covered.
+fn inventory(root: &Path, dataset: bool) -> StorageResult<BTreeMap<PathBuf, blake3::Hash>> {
+    let mut files = BTreeMap::new();
+    if !root.try_exists().with_path(root)? {
+        return Ok(files);
+    }
+    for entry in walkdir::WalkDir::new(root)
+        .into_iter()
+        .filter_entry(|entry| {
+            !dataset || entry.path().strip_prefix(root).ok() != Some(Path::new(DIRECTORY))
+        })
+    {
+        let entry = entry.map_err(|_| invalid("cannot enumerate rehearsal files"))?;
+        let relative = entry.path().strip_prefix(root).expect("inventory root");
+        if dataset
+            && (matches!(
+                relative.to_str(),
+                Some(paths::DATASET_FILE | paths::IMAGES_INDEX_FILE | paths::SCHEMA_FILE)
+            ) || (relative.starts_with(paths::ANNOTATIONS_DIR)
+                && relative.components().count() == 3
+                && relative.file_name() == Some(paths::STATE_FILE.as_ref())))
+        {
+            continue;
+        }
+        if entry.file_type().is_dir() {
+            // Atomic publication can create annotation/cache and migration ancestor directories.
+            continue;
+        }
+        if !entry.file_type().is_file() {
+            return Err(invalid("unsupported rehearsal file type"));
+        }
+        let file = std::fs::File::open(entry.path()).with_path(entry.path())?;
+        let digest = blake3::Hasher::new()
+            .update_reader(file)
+            .with_path(entry.path())?
+            .finalize();
+        files.insert(relative.to_owned(), digest);
+    }
+    Ok(files)
+}
+
+impl DatasetRepository {
+    /// Compare two disposable copies through the production readers and exporters.
+    pub async fn verify_v4_copy(
+        &self,
+        upgraded: &DatasetRepository,
+        additional_exports: &[labello_domain::ExportOptions],
+    ) -> StorageResult<()> {
+        let before = self.load_dataset_config().await?;
+        let upgraded = DatasetRepository::new(upgraded.root());
+        let journal = upgraded
+            .v4_journal()
+            .await?
+            .ok_or_else(|| invalid("missing v4 generation"))?;
+        upgraded.validate_activation(&journal).await?;
+        if file_hash(&self.dataset_path()).await? != journal.source_config
+            || optional_hash(&self.images_index_path()).await? != journal.source_index
+            || optional_hash(&self.schema_path()).await? != journal.source_schema
+        {
+            return Err(invalid(
+                "rehearsal artifacts differ from migration generation",
+            ));
+        }
+        if inventory(self.root(), true)? != inventory(upgraded.root(), true)? {
+            return Err(invalid("dataset files changed across upgrade"));
+        }
+        let controls = |root: &Path| {
+            root.parent()
+                .map(|p| p.join(".labello-server"))
+                .ok_or_else(|| invalid("missing datasets root"))
+        };
+        if inventory(&controls(self.root())?, false)?
+            != inventory(&controls(upgraded.root())?, false)?
+        {
+            return Err(invalid("private server controls changed across upgrade"));
+        }
+        for snapshot in upgraded.list_snapshots().await? {
+            if snapshot.dataset_id != before.dataset_id {
+                return Err(invalid("snapshot dataset identity differs"));
+            }
+            for record in &snapshot.imports {
+                let root = format!("{}/{}", paths::IMPORTS_DIR, record.import_id);
+                if record.manifest_path != format!("{root}/{}", paths::IMPORT_MANIFEST_FILE)
+                    || record.source_objects_path
+                        != format!("{root}/{}", paths::IMPORT_SOURCE_OBJECTS_FILE)
+                    || ![&record.manifest_path, &record.source_objects_path]
+                        .iter()
+                        .all(|path| snapshot.files.iter().any(|file| &file.path == *path))
+                {
+                    return Err(invalid("snapshot import references differ"));
+                }
+            }
+            upgraded
+                .write_snapshot_archive(&snapshot.snapshot_id, &snapshot, std::io::sink())
+                .with_path(upgraded.snapshots_dir())?;
+        }
+        // Admit only this private rehearsal reader. No admission marker is written.
+        upgraded.v4_active.store(true, Ordering::Release);
+        upgraded.migration_complete.store(true, Ordering::Release);
+        let after = upgraded.load_dataset_config().await?;
+        if before.schema_version != 3
+            || after.schema_version != 4
+            || before.dataset_id != after.dataset_id
+        {
+            return Err(invalid(
+                "expected matching legacy and upgraded rehearsal copies",
+            ));
+        }
+        if self.load_import_manifests().await? != upgraded.load_import_manifests().await? {
+            return Err(invalid("committed import manifests differ"));
+        }
+        let original = DatasetConfig::from_metadata(&before);
+        let mut next = DatasetConfig::from_metadata(&after);
+        let record = next
+            .migration_history
+            .pop()
+            .ok_or_else(|| invalid("missing upgrade record"))?;
+        if (record.from_version, record.to_version) != (3, 4) {
+            return Err(invalid("unexpected migration record"));
+        }
+        next.schema_version = original.schema_version;
+        next.pose_templates.clear();
+        if original != next {
+            return Err(invalid("dataset configuration changed across upgrade"));
+        }
+        let cut = now();
+        if self.v4_report().await? != journal.report
+            || self.compute_dataset_stats_at(cut).await?
+                != upgraded.compute_dataset_stats_at(cut).await?
+            || self.task_completion_counts().await? != upgraded.task_completion_counts().await?
+            || self.task_annotation_counts().await? != upgraded.task_annotation_counts().await?
+        {
+            return Err(invalid(
+                "replay, statistics or completeness differ on rehearsal copy",
+            ));
+        }
+        let mut next_index = upgraded.load_images_index().await?;
+        next_index.schema_version = 3;
+        if next_index != self.load_images_index().await? {
+            return Err(invalid("index membership changed"));
+        }
+        use labello_domain::{ExportClassSelection, ExportOptions, ExportProfile, ExportSplit};
+        let mut selections = additional_exports.to_vec();
+        for task in &before.tasks {
+            for class_id in &task.class_ids {
+                let options = ExportOptions {
+                    profile: match task.annotation_type {
+                        AnnotationType::BoundingBox => ExportProfile::UltralyticsYoloDetectV1,
+                        AnnotationType::Skeleton => ExportProfile::UltralyticsYoloPoseV1,
+                    },
+                    class_order: Default::default(),
+                    classes: [ExportClassSelection {
+                        task_id: task.task_id.clone(),
+                        class_id: class_id.clone(),
+                    }]
+                    .into(),
+                    splits: ExportSplit::all(),
+                    fallback_split: ExportSplit::Train,
+                    split_choices: Default::default(),
+                };
+                selections.push(options);
+            }
+        }
+        for options in selections {
+            let previous = crate::export::rehearsal_manifest(self, options.clone()).await?;
+            let next = crate::export::rehearsal_manifest(&upgraded, options).await?;
+            if previous != next {
+                return Err(invalid("export content or eligibility changed"));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

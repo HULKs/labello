@@ -1,6 +1,6 @@
 # Event history and compatibility
 
-Current writes use schema version 3. These rules preserve historical replay,
+Datasets write schema version 3 until the operator activates version 4. These rules preserve historical replay,
 server-owned commands, and exact retries. Read [persistence](persistence.md) for
 the shared transaction and recovery rules and [assignment](assignment.md) for
 current workflow behavior.
@@ -295,10 +295,10 @@ renewal, migration full-image confirmation, or item confirmation. See [annotatio
 drafts](persistence.md#annotation-command-receipts-and-pose-drafts) for retry
 and recovery behavior.
 
-## Staged v4 pose events
+## V4 pose events
 
 A v4 event can carry a top-level `pose` field. On a pose workflow assignment
-opening it captures the structural revision. On an annotation creation,
+opening it captures the structural revision. The first draft on a fingerprint-proven legacy assignment records the pin on its lease renewal before recording the draft in the same transaction. On an annotation creation,
 correction or compact import it associates each pose annotation ID with its
 revision in that event. Authored versions and corrections must cite an active authoring
 assignment whose lease expires after the event timestamp and use its pinned
@@ -310,15 +310,16 @@ On `DraftSaved` or `EditsSaved`, the field holds one pinned draft per skeleton
 in payload order. Each draft records a slot array in the pinned order.
 `positioned` and `occluded` carry normalized coordinates. `absent` records a
 deliberate answer and `unanswered` leaves the slot open. Replay checks the
-redundant geometry against these values before applying the event. A draft
+redundant geometry against these values by slot name before applying the event.
+Draft points may appear in any order. Duplicate and unknown names are invalid. A draft
 saved in Overview can contain several objects. The existing task, item, kind
 and draft sequence resolve the latest edits after release and reacquisition.
 Replay rejects a claim with a missing or mismatched pin when that claim would
 resume a pinned draft.
 
-V2 and v3 retain their historical encodings and digest inputs. The staged
+V2 and v3 retain their historical encodings and digest inputs. The
 reader rejects v4 pose metadata on those versions. An omitted legacy draft slot
 or a legacy partial slot marked absent yields unanswered when projected onto a
 proven baseline. The original event bytes retain the evidence. This rule
-applies only to partial drafts. An absent slot on a final annotation retains
+applies only when reading historical partial drafts. When a live assignment saves again after activation, its pin makes each supplied absent slot explicit. Omitted slots remain unanswered. A required slot can be absent in a partial draft when the layout allows absence, but must be positioned or occluded before final submission. An absent slot on a final annotation retains
 its recorded state.

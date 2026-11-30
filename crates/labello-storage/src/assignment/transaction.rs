@@ -64,6 +64,11 @@ impl DatasetRepository {
         // 1. Load the replay-validated cache base from the authoritative event log.
         let mut next_state = self.load_image_state(image_id).await?;
         let previous_state = next_state.clone();
+        let v4_config = if self.artifact_version() == 4 {
+            Some(self.load_dataset_config().await?)
+        } else {
+            None
+        };
         let previous_completion = self.completion_observation(&next_state);
         let timestamp = labello_domain::now();
         let item_confirmation = payloads.iter().any(|payload| matches!(payload,
@@ -129,6 +134,9 @@ impl DatasetRepository {
                 }
             }
             event.bounding_box_visibility = next_state.bounding_box_visibility;
+            if let Some(config) = &v4_config {
+                event.prepare_v4(&next_state, config)?;
+            }
             next_state.apply_event(&event)?;
             events.push(event);
         }

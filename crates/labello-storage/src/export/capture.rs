@@ -268,6 +268,14 @@ pub(super) async fn prepare(
             .await
             .map_err(|_| ExportFailure::Storage)??,
     );
+    if source.metadata.schema_version == labello_domain::POSE_SCHEMA_VERSION
+        && repository.artifact_version() != source.metadata.schema_version
+    {
+        repository
+            .ensure_artifact_migration()
+            .await
+            .map_err(|_| ExportFailure::InvalidInput)?;
+    }
     let mapping = options
         .class_mapping(&source.metadata)
         .map_err(ExportFailure::Policy)?;
@@ -409,9 +417,7 @@ pub(super) async fn prepare(
                         .pose_templates
                         .get(&annotation.task_id)
                         .and_then(|history| history.revisions.last());
-                    if !layout_matches
-                        || (state.pose_history.is_some() && (pinned.is_none() || pinned != current))
-                    {
+                    if !layout_matches || (pinned.is_some() && pinned != current) {
                         // labels() sorts by class index and then stable annotation ID.
                         let key = (class.index, &annotation.annotation_id);
                         let before = selected

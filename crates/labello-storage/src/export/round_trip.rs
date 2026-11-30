@@ -862,3 +862,48 @@ async fn reordered_template_reports_the_incompatible_export_row() {
         ExportFailure::Policy(ExportPolicyError::IncompatiblePoseRow { row: 1 })
     )));
 }
+
+#[tokio::test]
+async fn v4_rehearsal_preserves_detection_and_pose_payloads() {
+    let root = tempfile::tempdir().unwrap();
+    let (before, _) = source(root.path()).await;
+    let copy = root.path().join("upgraded");
+    for entry in walkdir::WalkDir::new(before.root()) {
+        let entry = entry.unwrap();
+        let destination = copy.join(entry.path().strip_prefix(before.root()).unwrap());
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(destination).unwrap();
+        } else {
+            std::fs::copy(entry.path(), destination).unwrap();
+        }
+    }
+    let after = DatasetRepository::new(copy);
+    let report = after.upgrade_v4().await.unwrap();
+    assert_eq!(report.ambiguous_tasks.len(), 2);
+    assert!(before.verify_v4_copy(&after, &[]).await.is_err());
+    assert!(after.load_dataset().await.is_err());
+    assert!(after.activate_v4().await.is_err());
+    for (task, images) in &report.ambiguous_images {
+        for image in images {
+            let revision = &report.target_revisions[task];
+            let names = &report.historical_slots[task][image];
+            assert!(!names.is_empty());
+            assert!(
+                after
+                    .map_v4(task.clone(), image.clone(), revision, Default::default())
+                    .await
+                    .is_err()
+            );
+            let slots = names
+                .iter()
+                .map(|name| (name.clone(), Some(name.clone())))
+                .collect();
+            after
+                .map_v4(task.clone(), image.clone(), revision, slots)
+                .await
+                .unwrap();
+        }
+    }
+    after.activate_v4().await.unwrap();
+    before.verify_v4_copy(&after, &[]).await.unwrap();
+}

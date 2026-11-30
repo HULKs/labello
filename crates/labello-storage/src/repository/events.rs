@@ -10,6 +10,7 @@ impl DatasetRepository {
     }
 
     pub async fn rebuild_image_state(&self, image_id: &ImageId) -> StorageResult<ImageState> {
+        self.ensure_artifact_migration().await?;
         let lock = self.image_lock(image_id);
         let _guard = lock.lock().await;
         let _history_membership = self.review_history_cache.membership.write().await;
@@ -22,7 +23,7 @@ impl DatasetRepository {
         let events = self.load_events(image_id).await?;
         let state = rebuild_state(image_id.clone(), &events)?;
         self.observe_authoritative_completion(&state);
-        if state.schema_version == SCHEMA_VERSION {
+        if state.schema_version == SCHEMA_VERSION || self.artifact_version() == 4 {
             crate::fsjson::write_json_with_notice(
                 &self.state_path(image_id),
                 &state,
@@ -55,7 +56,9 @@ impl DatasetRepository {
         let cache_exists = tokio::fs::try_exists(&path).await.with_path(&path)?;
         let cached = if cache_exists {
             let schema_version = read_schema_version(&path).await?;
-            labello_domain::validate_supported_schema_version(schema_version)?;
+            if schema_version != self.artifact_version() {
+                labello_domain::validate_supported_schema_version(schema_version)?;
+            }
             if schema_version == SCHEMA_VERSION {
                 Some(read_current_json::<ImageState>(&path).await?)
             } else {
@@ -81,7 +84,9 @@ impl DatasetRepository {
             return Ok((state.clone(), events));
         }
         let state = rebuild_state(image_id.clone(), &events)?;
-        if state.schema_version == SCHEMA_VERSION && (cache_exists || !events.is_empty()) {
+        if (state.schema_version == SCHEMA_VERSION || self.artifact_version() == 4)
+            && (cache_exists || !events.is_empty())
+        {
             tracing::warn!(
                 event = "image_state.cache.rebuilt",
                 image_id = %image_id,
@@ -123,12 +128,17 @@ impl DatasetRepository {
             return Ok(());
         }
         for event in events {
+            if event.schema_version == 4 && self.artifact_version() != 4 {
+                return Err(StorageError::InvalidAssignment(
+                    "v4 writer is inactive".into(),
+                ));
+            }
             event.validate_write_version()?;
         }
         // Publish the current optional wire fields before any new event uses them.
         // Concurrent first writes are harmless; each schema publication is atomic.
         if !self.current_schema_published.load(Ordering::Acquire) {
-            write_json_atomic(&self.schema_path(), &labello_schema_bundle()).await?;
+            write_json_atomic(&self.schema_path(), &self.schema_bundle()).await?;
             self.current_schema_published.store(true, Ordering::Release);
         }
         let path = self.events_path(image_id);

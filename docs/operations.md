@@ -176,7 +176,8 @@ unsupported.
 
 ## Upgrades and rollback
 
-The current persistence schema is version 3. The code accepts supported version
+New datasets use version 3. For a v4 cutover, follow the
+[rehearsal and admission procedure](deployment.md#rehearse-and-admit-a-v4-dataset). The code accepts supported version
 2 artifacts and migrates dataset configuration, image indexes, generated
 schema, keybindings, and state caches through a durable migration journal.
 Event logs remain authoritative and are upcast during replay.

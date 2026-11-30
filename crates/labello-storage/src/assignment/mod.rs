@@ -817,7 +817,7 @@ fn validate_annotation_batch(
             labello_domain::now(),
             payload.clone(),
         );
-        next_state.apply_event(&event)?;
+        next_state.preview_command_payload(&event)?;
         validated.push(payload);
     }
     Ok(validated)
