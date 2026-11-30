@@ -468,6 +468,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/work/command": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["annotationCommand"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/work/confirm": {
         parameters: {
             query?: never;
@@ -631,6 +647,93 @@ export interface components {
             reason: components["schemas"]["UnsupportedReason"];
             /** @constant */
             status: "unsupported";
+        };
+        /** @enum {string} */
+        AnnotationAction: "confirmSuggestion" | "confirmSuggestionDeletion" | "saveDraft" | "confirm" | "skip" | "previous" | "forward" | "leave";
+        /** @enum {string} */
+        AnnotationBlockReason: "requiresUpgradedDataset" | "historyBoundary";
+        AnnotationCommand: {
+            expectedRevision: string;
+            intent: components["schemas"]["AnnotationIntent"];
+            operationId: string;
+            target: components["schemas"]["WorkspaceTarget"];
+        };
+        AnnotationCommandOutcome: {
+            next: components["schemas"]["WorkspaceOutcome"];
+            /** @constant */
+            outcome: "confirmed";
+            receipt: components["schemas"]["ConfirmationReceipt"];
+        } | {
+            /** @constant */
+            outcome: "navigated";
+            receipt: components["schemas"]["ConfirmationReceipt"];
+            target: components["schemas"]["WorkspaceTarget"];
+        } | {
+            /** @constant */
+            outcome: "committed";
+            receipt: components["schemas"]["ConfirmationReceipt"];
+        } | {
+            /** @constant */
+            outcome: "blocked";
+            reason: components["schemas"]["AnnotationBlockReason"];
+        };
+        AnnotationDraft: {
+            geometry: components["schemas"]["EditorGeometry"];
+            /** @constant */
+            kind: "object";
+        } | {
+            changes: components["schemas"]["EditorChange"][];
+            /** @constant */
+            kind: "overview";
+        };
+        AnnotationEditor: {
+            annotations: components["schemas"]["EditorAnnotation"][];
+            blocked: components["schemas"]["EditorBlock"][];
+            capabilities: components["schemas"]["AnnotationAction"][];
+            classIds: string[];
+            draft?: components["schemas"]["AnnotationDraft"] | null;
+            history: components["schemas"]["HistoryCursor"];
+            kindId: string;
+            /** Format: uint16 */
+            kindRevision: number;
+            preview: components["schemas"]["PreviewReference"];
+            suggestions: components["schemas"]["EditorSuggestion"][];
+            suppressed: components["schemas"]["SuppressedAnnotation"][];
+            template?: components["schemas"]["EditorTemplate"] | null;
+        };
+        AnnotationIntent: {
+            annotationId: string;
+            geometry?: components["schemas"]["EditorGeometry"] | null;
+            /** @constant */
+            kind: "confirmSuggestion";
+        } | {
+            /** @constant */
+            kind: "confirmSuggestionDeletion";
+        } | {
+            /** @constant */
+            kind: "previous";
+        } | {
+            /** @constant */
+            kind: "forward";
+        } | {
+            /** @constant */
+            kind: "leave";
+            /** @default {} */
+            transferred?: {
+                [key: string]: components["schemas"]["DecimalU64"];
+            };
+        } | {
+            draft: components["schemas"]["AnnotationDraft"];
+            /** @constant */
+            kind: "saveDraft";
+        } | {
+            draft?: components["schemas"]["AnnotationDraft"] | null;
+            /** @constant */
+            kind: "skip";
+        } | {
+            changes: components["schemas"]["EditorChange"][];
+            /** @constant */
+            kind: "confirm";
         };
         AuthOptions: {
             githubOauth: boolean;
@@ -805,6 +908,86 @@ export interface components {
         };
         /** @description Full-width unsigned counters travel as decimal strings in the HTTP contract. */
         DecimalU64: string;
+        EditorAnnotation: {
+            annotationId: string;
+            classId: string;
+            geometry: components["schemas"]["EditorGeometry"];
+            /** Format: uint32 */
+            version: number;
+        };
+        /** @enum {string} */
+        EditorBlock: "displayRequired" | "ownedByAnotherWorkspace" | "migrationCommandRequired";
+        EditorChange: {
+            annotationId: string;
+            classId: string;
+            geometry: components["schemas"]["EditorGeometry"];
+            /** @constant */
+            kind: "add";
+        } | {
+            annotationId: string;
+            /** Format: uint32 */
+            expectedVersion: number;
+            geometry: components["schemas"]["EditorGeometry"];
+            /** @constant */
+            kind: "edit";
+        } | {
+            annotationId: string;
+            /** Format: uint32 */
+            expectedVersion: number;
+            /** @constant */
+            kind: "remove";
+        };
+        EditorGeometry: {
+            /** Format: float */
+            height: number;
+            /** @constant */
+            kind: "box";
+            /** Format: float */
+            width: number;
+            /** Format: float */
+            x: number;
+            /** Format: float */
+            y: number;
+        } | {
+            /** @constant */
+            kind: "pose";
+            slots: components["schemas"]["EditorSlot"][];
+            templateRevision: string;
+        };
+        EditorSlot: {
+            /** @constant */
+            state: "positioned";
+            /** Format: float */
+            x: number;
+            /** Format: float */
+            y: number;
+        } | {
+            /** @constant */
+            state: "occluded";
+            /** Format: float */
+            x: number;
+            /** Format: float */
+            y: number;
+        } | {
+            /** @constant */
+            state: "absent";
+        } | {
+            /** @constant */
+            state: "unanswered";
+        };
+        EditorSuggestion: {
+            classId: string;
+            geometry: components["schemas"]["EditorGeometry"];
+            suggestionId: string;
+        };
+        EditorTemplate: {
+            allowAbsent: boolean;
+            allowHidden: boolean;
+            edges: string[][];
+            keypoints: string[];
+            required: string[];
+            revision: string;
+        };
         /** @enum {string} */
         ErrorCode: "validation" | "sessionExpired" | "csrfFailure" | "methodNotAllowed" | "payloadTooLarge" | "archiveTooLarge" | "staleInspectionCursor" | "staleInspectionSequence" | "busy" | "unauthenticated" | "forbidden" | "notFound" | "conflict" | "internalError";
         ErrorEnvelope: {
@@ -824,6 +1007,10 @@ export interface components {
                 [key: string]: string;
             };
             path: string;
+        };
+        HistoryCursor: {
+            forward: boolean;
+            previous: boolean;
         };
         ImagePath: {
             dataset_id: string;
@@ -1044,6 +1231,10 @@ export interface components {
                 taskId: string;
             }[];
         };
+        PreviewReference: {
+            datasetId: string;
+            imageId: string;
+        };
         RankQuery: {
             ascending?: boolean | null;
             datasetId?: string | null;
@@ -1110,6 +1301,10 @@ export interface components {
         Start: {
             datasetId: string;
             operationId: string;
+        };
+        SuppressedAnnotation: {
+            annotation: components["schemas"]["EditorAnnotation"];
+            retainedAnnotationId: string;
         };
         TakeoverResult: {
             assignmentId: string;
@@ -1209,6 +1404,7 @@ export interface components {
         };
         WorkspaceItem: {
             assignmentId: string;
+            editor?: components["schemas"]["AnnotationEditor"] | null;
             generation: components["schemas"]["DecimalU64"];
             imageId: string;
             revision: string;
@@ -3794,6 +3990,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": null;
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    annotationCommand: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnotationCommand"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnotationCommandOutcome"];
                 };
             };
             409: {

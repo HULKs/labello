@@ -53,6 +53,30 @@ impl DatasetRepository {
             && self
                 .has_independent_workflow_review(&metadata, user)
                 .await?;
+        self.reopen_history_locked(
+            user,
+            requested,
+            task,
+            &metadata,
+            independent_available,
+            None,
+        )
+        .await
+    }
+
+    pub(super) async fn reopen_history_locked(
+        &self,
+        user: &UserId,
+        requested: AssignmentContext<'_>,
+        task: &TaskDefinition,
+        metadata: &DatasetMetadata,
+        independent_available: bool,
+        mut navigation: Option<(
+            &Workspace,
+            &mut commands::NavigationIntent,
+            &std::path::Path,
+        )>,
+    ) -> StorageResult<Assignment> {
         let lock = self.image_lock(requested.image_id);
         let _image = lock.lock().await;
         let mut state = self.load_image_state(requested.image_id).await?;
@@ -115,7 +139,21 @@ impl DatasetRepository {
                     .get(&a.assignment_id)
                     .is_some_and(|c| c.item == captured.item)
         }) {
-            workspace::require_legacy(&existing.assignment_id)?;
+            let binding = if let Some((w, _, _)) = &navigation {
+                Some(
+                    self.binding(requested.image_id, &existing.assignment_id)
+                        .await?
+                        .filter(|b| b.owner == w.0)
+                        .ok_or_else(|| {
+                            StorageError::AssignmentConflict(
+                                "history lease belongs to another workspace".into(),
+                            )
+                        })?,
+                )
+            } else {
+                workspace::require_legacy(&existing.assignment_id)?;
+                None
+            };
             let held = &state.workflow_assignments[&existing.assignment_id];
             if held
                 .source_assignment_id
@@ -123,6 +161,25 @@ impl DatasetRepository {
                 .unwrap_or(&existing.assignment_id)
                 == &root
             {
+                if let Some((_, intent, path)) = &mut navigation {
+                    intent
+                        .record(path, binding.expect("verified workspace").generation)
+                        .await?;
+                    renew_assignment(existing, now);
+                    self.commit_payloads_unlocked(
+                        requested.image_id,
+                        &Actor {
+                            user_id: user.clone(),
+                            role: role_for_kind(&requested.kind),
+                        },
+                        vec![EventPayload::AssignmentUpdated {
+                            assignment: existing.clone(),
+                        }],
+                        None,
+                        Some(&intent.event_id),
+                    )
+                    .await?;
+                }
                 return Ok(existing.clone());
             }
             // A fresh prefetch is not the historical visit being requested.
@@ -201,7 +258,11 @@ impl DatasetRepository {
             ));
         }
         let assignment = Assignment {
-            assignment_id: AssignmentId::generate(),
+            assignment_id: if navigation.is_some() {
+                format!("tab_{}", AssignmentId::generate()).into()
+            } else {
+                AssignmentId::generate()
+            },
             image_id: requested.image_id.clone(),
             task_id: task.task_id.clone(),
             assigned_to: user.clone(),
@@ -215,13 +276,20 @@ impl DatasetRepository {
             assignment: assignment.clone(),
             context: captured,
         }));
-        self.append_payloads_unlocked(
+        if let Some((w, intent, path)) = &mut navigation {
+            intent.record(path, 1).await?;
+            self.bind(requested.image_id, &assignment.assignment_id, w, 1)
+                .await?;
+        }
+        self.commit_payloads_unlocked(
             requested.image_id,
             &Actor {
                 user_id: user.clone(),
                 role: role_for_kind(&requested.kind),
             },
             payloads,
+            None,
+            navigation.map(|(_, intent, _)| &intent.event_id),
         )
         .await?;
         Ok(assignment)

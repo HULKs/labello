@@ -3241,6 +3241,7 @@ impl LabelloApp {
         };
         self.queue_migration_action(MigrationAction::Confirm(
             labello_client::ConfirmMigrationRequest {
+                workspace: None,
                 assignment_id: assignment.assignment_id,
                 task_id,
                 target_set_hash: target_hash,

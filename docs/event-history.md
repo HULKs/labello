@@ -289,7 +289,11 @@ A bundled bounding-box Objects confirmation uses the existing
 from the dataset, actor, assignment, image, task, operation ID and expected
 revision. A retry reauthorizes the annotator and checks the committed event log
 under the image lock. The receipt survives a process restart and state-cache
-rebuild. Other confirmation writers retain their existing event IDs.
+rebuild. The annotation workspace also uses existing event kinds for its commands.
+Its receipt identifies the committed draft, cancellation, visit opening or
+renewal, migration full-image confirmation, or item confirmation. See [annotation command receipts and pose
+drafts](persistence.md#annotation-command-receipts-and-pose-drafts) for retry
+and recovery behavior.
 
 ## Staged v4 pose events
 

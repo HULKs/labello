@@ -23,6 +23,7 @@ mod review;
 mod revision;
 mod transaction;
 mod workflow;
+pub use workflow::commands::CommandResult;
 pub use workflow::workspace::{Workspace, WorkspaceLease};
 
 pub(crate) use migration::append_guide_invalidation_payloads;
@@ -42,6 +43,7 @@ pub struct AssignmentContext<'a> {
 }
 
 pub struct ClaimedItem {
+    pub editor: Option<labello_contract::annotation_work::AnnotationEditor>,
     pub assignment: Assignment,
     pub item: labello_domain::WorkflowItem,
     pub revision: String,

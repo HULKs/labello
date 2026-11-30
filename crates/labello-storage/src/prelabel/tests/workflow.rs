@@ -603,3 +603,362 @@ async fn managed_restart_reuses_retained_pending_results_across_publication_boun
         }
     }
 }
+
+async fn prepared_queue(pose: bool) -> Fixture {
+    let f = queue_fixture(Runner::default()).await;
+    let mut metadata = f.repo.load_dataset_config().await.unwrap();
+    if pose {
+        metadata.tasks[0].annotation_type = AnnotationType::Skeleton;
+        metadata.tasks[0].skeleton = Some(SkeletonSpec {
+            keypoints: vec![KeypointSpec {
+                name: "nose".into(),
+                required: true,
+            }],
+            edges: vec![],
+            allow_hidden: false,
+            allow_absent: false,
+        });
+        metadata.prelabel_configs[0]
+            .yolo
+            .as_mut()
+            .unwrap()
+            .keypoints = vec!["nose".into()];
+        f.repo.save_dataset(&metadata).await.unwrap();
+    }
+    f.service
+        .synchronize_workflows(&f.dataset, f.repo.clone(), true)
+        .await
+        .unwrap();
+    f.finish().await;
+    f
+}
+
+pub(crate) async fn prepared_command_dataset(
+    pose: bool,
+) -> (tempfile::TempDir, DatasetRepository, TaskId, Vec<UserId>) {
+    let f = prepared_queue(pose).await;
+    (f.temp, f.repo, "boxes".into(), vec!["worker".into()])
+}
+
+#[tokio::test]
+async fn leased_prediction_decisions_match_annotation_batches() {
+    use crate::assignment::{CommandResult, ItemClaim, Workspace, WorkspaceLease};
+    use labello_contract::annotation_work::{AnnotationIntent, EditorGeometry, EditorSlot};
+
+    for pose in [false, true] {
+        for decision in ["unchanged", "edited", "delete"] {
+            let f = prepared_queue(pose).await;
+            let metadata = f.repo.load_dataset_config().await.unwrap();
+            let user = UserId::from("worker");
+            let selection = WorkflowSelection {
+                task_id: "boxes".into(),
+                kind: AssignmentKind::Annotation,
+                variant: WorkflowVariant::Objects,
+            };
+            let tab = Workspace("test".into());
+            let mut observations = Vec::new();
+            for coordinator in [false, true] {
+                let assignment = if coordinator {
+                    let ItemClaim::Claimed(item) = f
+                        .repo
+                        .acquire_workspace_item(&user, &selection, &tab, false, &[])
+                        .await
+                        .unwrap()
+                    else {
+                        panic!("expected prepared work");
+                    };
+                    item.assignment
+                } else {
+                    f.repo
+                        .claim_workflow_item(&user, &selection, &[])
+                        .await
+                        .unwrap()
+                        .unwrap()
+                };
+                let lease = WorkspaceLease {
+                    workspace: &tab,
+                    generation: 1,
+                };
+                let displayed = if coordinator {
+                    Some(
+                        f.repo
+                            .display_workspace_item(&user, context(&assignment), &lease)
+                            .await
+                            .unwrap(),
+                    )
+                } else {
+                    f.repo
+                        .display_workflow_item(&user, context(&assignment))
+                        .await
+                        .unwrap();
+                    None
+                };
+                let state = f.repo.load_image_state(&assignment.image_id).await.unwrap();
+                let hint = &state.workflow_preparations[&selection.task_id].prelabels[0];
+                let proof = hint.evidence.as_deref().unwrap();
+                let mut geometry = hint.geometry.clone();
+                if decision == "edited" {
+                    match &mut geometry {
+                        AnnotationGeometry::BoundingBox(b) => b.x = 0.05,
+                        AnnotationGeometry::Skeleton(s) => {
+                            s.keypoints[0].point.as_mut().unwrap().x = 0.05
+                        }
+                    }
+                }
+                if let Some(displayed) = displayed {
+                    let revision = &displayed.revision;
+                    assert!(
+                        f.repo
+                            .annotation_command(
+                                None,
+                                &user,
+                                context(&assignment),
+                                &lease,
+                                revision,
+                                "ambiguous",
+                                &AnnotationIntent::Confirm { changes: vec![] }
+                            )
+                            .await
+                            .is_err()
+                    );
+                    if !pose {
+                        assert!(
+                            f.repo
+                                .confirm_box_object(
+                                    &user,
+                                    context(&assignment),
+                                    revision,
+                                    "shortcut",
+                                    Some(&lease)
+                                )
+                                .await
+                                .is_err()
+                        );
+                    }
+                    let edited = match &geometry {
+                        AnnotationGeometry::BoundingBox(b) => EditorGeometry::Box {
+                            x: b.x,
+                            y: b.y,
+                            width: b.width,
+                            height: b.height,
+                        },
+                        AnnotationGeometry::Skeleton(s) => {
+                            let p = s.keypoints[0].point.unwrap();
+                            EditorGeometry::Pose {
+                                template_revision: displayed
+                                    .editor
+                                    .unwrap()
+                                    .template
+                                    .unwrap()
+                                    .revision,
+                                slots: vec![EditorSlot::Positioned { x: p.x, y: p.y }],
+                            }
+                        }
+                    };
+                    f.repo
+                        .annotation_command(
+                            None,
+                            &user,
+                            context(&assignment),
+                            &lease,
+                            revision,
+                            "draft",
+                            &AnnotationIntent::SaveDraft {
+                                draft: labello_contract::annotation_work::AnnotationDraft::Object {
+                                    geometry: edited.clone(),
+                                },
+                            },
+                        )
+                        .await
+                        .unwrap();
+                    let refreshed = f
+                        .repo
+                        .display_workspace_item(&user, context(&assignment), &lease)
+                        .await
+                        .unwrap();
+                    let revision = &refreshed.revision;
+                    let intent = if decision == "delete" {
+                        AnnotationIntent::ConfirmSuggestionDeletion
+                    } else {
+                        AnnotationIntent::ConfirmSuggestion {
+                            annotation_id: "accepted".into(),
+                            geometry: (decision == "edited").then_some(edited),
+                        }
+                    };
+                    if decision != "delete" {
+                        assert!(
+                            f.repo
+                                .annotation_command(
+                                    None,
+                                    &user,
+                                    context(&assignment),
+                                    &lease,
+                                    revision,
+                                    "unsigned",
+                                    &intent
+                                )
+                                .await
+                                .is_err()
+                        );
+                    }
+                    let guard = f.service.configuration_guard(&f.dataset).await.unwrap();
+                    for _ in 0..2 {
+                        assert!(matches!(
+                            f.repo
+                                .annotation_command(
+                                    Some(&guard),
+                                    &user,
+                                    context(&assignment),
+                                    &lease,
+                                    revision,
+                                    "decide",
+                                    &intent
+                                )
+                                .await
+                                .unwrap(),
+                            CommandResult::Confirmed(..)
+                        ));
+                    }
+                } else {
+                    f.repo
+                        .save_workflow_draft(&user, context(&assignment), geometry.clone(), 0)
+                        .await
+                        .unwrap();
+                    f.repo
+                        .display_workflow_item(&user, context(&assignment))
+                        .await
+                        .unwrap();
+                    let mut payloads = Vec::new();
+                    if decision != "delete" {
+                        let mut annotation = AnnotationVersion::native(
+                            "accepted".into(),
+                            selection.task_id.clone(),
+                            hint.class_id.clone(),
+                            metadata.tasks[0].annotation_type.clone(),
+                            geometry.clone(),
+                            user.clone(),
+                            now(),
+                        );
+                        annotation.accept_prediction(proof);
+                        payloads.push(EventPayload::AnnotationVersionCreated {
+                            annotation,
+                            previous_version: None,
+                            reason: None,
+                        });
+                    }
+                    f.repo
+                        .apply_annotation_batch(&user, context(&assignment), payloads, true)
+                        .await
+                        .unwrap();
+                }
+                let after = f.repo.load_image_state(&assignment.image_id).await.unwrap();
+                let events = f.repo.load_events(&assignment.image_id).await.unwrap();
+                let batch: Vec<_> = events
+                    .iter()
+                    .skip(state.current_sequence as usize)
+                    .map(|e| std::mem::discriminant(&e.payload))
+                    .collect();
+                let current = after.active_annotations().next();
+                assert_eq!(current.is_some(), decision != "delete");
+                if let Some(annotation) = current {
+                    assert_eq!(annotation.geometry, geometry);
+                    assert!(
+                        matches!(&annotation.origin, AnnotationOrigin::Prelabel {prelabel} if prelabel.provenance == proof.provenance && prelabel.predicted_geometry == proof.predicted_geometry)
+                    );
+                }
+                let mut scoring = ScoringProjection::default();
+                scoring.record_image(&after, &events);
+                let mut scores = Default::default();
+                scoring.finish(&mut scores, &[]);
+                observations.push((
+                    batch,
+                    current.map(|a| a.revision_source.clone()),
+                    after
+                        .task_states
+                        .get(&selection.task_id)
+                        .map(|s| s.status.clone()),
+                    scores,
+                ));
+                if coordinator && decision == "edited" {
+                    // The accepted prediction is now a versioned annotation.
+                    // Previous must let the worker revise that exact version.
+                    let ItemClaim::Claimed(next) = f
+                        .repo
+                        .acquire_workspace_item(&user, &selection, &tab, false, &[])
+                        .await
+                        .unwrap()
+                    else {
+                        panic!("expected next prediction");
+                    };
+                    let next = f
+                        .repo
+                        .display_workspace_item(&user, context(&next.assignment), &lease)
+                        .await
+                        .unwrap();
+                    let CommandResult::Navigated(_, image_id, id, generation) = f
+                        .repo
+                        .annotation_command(
+                            None,
+                            &user,
+                            context(&next.assignment),
+                            &lease,
+                            &next.revision,
+                            "previous",
+                            &AnnotationIntent::Previous,
+                        )
+                        .await
+                        .unwrap()
+                    else {
+                        panic!("expected previous prediction");
+                    };
+                    assert_eq!(image_id, assignment.image_id);
+                    let lease = WorkspaceLease {
+                        workspace: &tab,
+                        generation,
+                    };
+                    let previous = f
+                        .repo
+                        .display_workspace_item(
+                            &user,
+                            AssignmentContext {
+                                assignment_id: &id,
+                                image_id: &image_id,
+                                task_id: &selection.task_id,
+                                kind: AssignmentKind::Annotation,
+                            },
+                            &lease,
+                        )
+                        .await
+                        .unwrap();
+                    let editor = previous.editor.unwrap();
+                    assert!(editor.suggestions.is_empty());
+                    let source = &editor.annotations[0];
+                    let change = labello_contract::annotation_work::EditorChange::Edit {
+                        annotation_id: source.annotation_id.clone(),
+                        expected_version: source.version,
+                        geometry: source.geometry.clone(),
+                    };
+                    f.repo
+                        .annotation_command(
+                            None,
+                            &user,
+                            context(&previous.assignment),
+                            &lease,
+                            &previous.revision,
+                            "revise",
+                            &AnnotationIntent::Confirm {
+                                changes: vec![change],
+                            },
+                        )
+                        .await
+                        .unwrap();
+                    let revised = f.repo.load_image_state(&image_id).await.unwrap();
+                    let revised = revised.current_annotation(&"accepted".into()).unwrap();
+                    assert_eq!(revised.version, 2);
+                    assert_eq!(revised.origin, current.unwrap().origin);
+                }
+            }
+            assert_eq!(observations[0], observations[1], "{pose} {decision}");
+        }
+    }
+}

@@ -2257,6 +2257,7 @@ async fn assembled_manual_migration_routes_enforce_contract_and_replay_end_to_en
         .unwrap();
     let confirmation_hash = migration_confirmation_hash(&target_hash, &state_hash).unwrap();
     let mut stale_confirm = serde_json::to_value(labello_client::ConfirmMigrationRequest {
+            workspace: None,
         assignment_id: assignment.assignment_id.clone(),
         task_id: fixture.task_id.clone(),
         target_set_hash: target_hash.clone(),
@@ -2277,6 +2278,7 @@ async fn assembled_manual_migration_routes_enforce_contract_and_replay_end_to_en
     assert_eq!(stale_confirm.0, StatusCode::CONFLICT);
 
     let confirm = labello_client::ConfirmMigrationRequest {
+            workspace: None,
         assignment_id: assignment.assignment_id.clone(),
         task_id: fixture.task_id.clone(),
         target_set_hash: target_hash,

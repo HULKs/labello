@@ -925,6 +925,44 @@ The transitional dataset work-item claim and leave routes also honor a supplied
 workspace token. Tokenless egui callers retain access to their legacy leases.
 Use the workspace routes for generation-aware commands and read-only claims.
 
+### Annotation workspace commands
+
+`POST /work/command` requires an authenticated annotator, CSRF, a workspace
+target with lease generation, an operation ID, an expected revision and a typed
+intent. The supported intents are `saveDraft`, `confirm`, `confirmSuggestion`,
+`confirmSuggestionDeletion`, `skip`, `previous`,
+`forward` and `leave`. Objects drafts carry partial geometry. Overview drafts
+and confirmations carry item-scoped changes. Skip accepts the current draft
+and releases the lease in one transaction. A committed response includes the
+operation and event IDs. Confirmation returns a completion receipt and an independent next-claim
+outcome. Advance follows retained forward history before trying a fresh claim.
+If acquisition fails, the outcome is `retryLater` and the completion stands.
+Replaying the confirmation returns the original receipt with `retryLater` so a
+lost response cannot allocate a second lease. Reconcile via `/work/acquire`.
+
+Acquire and display include the annotation editor, source versions, preview
+reference, capabilities, blocked reasons and Previous/forward availability.
+Navigation returns the destination lease target. A separate display acknowledges
+that the worker actually viewed it. Reaching the history boundary returns
+`blocked` with `historyBoundary`. A gated four-state pose save returns
+`blocked` with `requiresUpgradedDataset`. A changed revision or reused
+operation ID with different inputs returns HTTP 409.
+
+A displayed, unaccepted Objects prediction requires an explicit decision.
+`confirmSuggestion` takes the new annotation ID and optional edited geometry.
+Storage verifies the signed source retained at display and records the original
+prediction with the human revision. `confirmSuggestionDeletion` confirms a
+pending deletion without creating an annotation. Skip and draft save preserve
+the source for a later decision. The editor lists suppressed boxes separately
+with the retained annotation ID. They are read-only.
+
+A displayed migration Overview accepts an empty `confirm` when it reaches the
+full-image phase. The coordinator checks the current migration digests under the
+image lock. Clients calling the dedicated migration confirmation route with a
+workspace assignment supply `workspace: { workspaceToken, generation }` with the
+decimal-string generation returned by acquisition. Legacy assignments omit
+`workspace`.
+
 ## Statistics reads for the workspace and leaderboard
 
 `GET /datasets/{dataset_id}/stats/me` supplies the workspace header. Its

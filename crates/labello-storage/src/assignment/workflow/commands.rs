@@ -1,0 +1,884 @@
+use super::*;
+use labello_contract::annotation_work::*;
+use labello_domain::{
+    AnnotationVersion, BoundingBox, NormalizedPoint, PoseDraft, PoseSlot,
+    ReviewCorrectionChange as Change, TemplateRevision, WorkflowEdits,
+};
+
+pub enum CommandResult {
+    Confirmed(labello_domain::EventId, ItemClaim),
+    Committed(labello_domain::EventId),
+    Navigated(labello_domain::EventId, ImageId, AssignmentId, u64),
+    HistoryBoundary,
+    RequiresUpgradedDataset,
+}
+
+fn invalid(message: &str) -> StorageError {
+    StorageError::InvalidAssignment(message.into())
+}
+
+struct Editor<'a> {
+    task: &'a TaskDefinition,
+    context: &'a WorkflowAssignmentContext,
+    pinned: Option<&'a TemplateRevision>,
+}
+
+impl Editor<'_> {
+    fn geometry(&self, geometry: &EditorGeometry) -> StorageResult<AnnotationGeometry> {
+        let result = match geometry {
+            EditorGeometry::Box {
+                x,
+                y,
+                width,
+                height,
+            } => AnnotationGeometry::BoundingBox(BoundingBox {
+                x: *x,
+                y: *y,
+                width: *width,
+                height: *height,
+            }),
+            EditorGeometry::Pose {
+                template_revision,
+                slots,
+            } => {
+                let revision = self
+                    .pinned
+                    .cloned()
+                    .or_else(|| TemplateRevision::legacy(self.task, self.context))
+                    .ok_or_else(|| invalid("pose template unavailable"))?;
+                let pin = revision.pin()?;
+                if pin.revision != *template_revision {
+                    return Err(StorageError::AssignmentConflict(
+                        "pose template changed".into(),
+                    ));
+                }
+                let slots = slots
+                    .iter()
+                    .map(|s| match s {
+                        EditorSlot::Positioned { x, y } => {
+                            PoseSlot::Positioned(NormalizedPoint { x: *x, y: *y })
+                        }
+                        EditorSlot::Occluded { x, y } => {
+                            PoseSlot::Occluded(NormalizedPoint { x: *x, y: *y })
+                        }
+                        EditorSlot::Absent => PoseSlot::Absent,
+                        EditorSlot::Unanswered => PoseSlot::Unanswered,
+                    })
+                    .collect();
+                AnnotationGeometry::Skeleton(PoseDraft { pin, slots }.geometry(&revision)?)
+            }
+        };
+        labello_domain::validate_workflow_partial_geometry(self.task, &result)?;
+        Ok(result)
+    }
+
+    fn changes(
+        &self,
+        state: &ImageState,
+        changes: &[EditorChange],
+    ) -> StorageResult<WorkflowEdits> {
+        let excluded = state.bounding_box_exclusions();
+        for change in changes {
+            if let EditorChange::Edit { annotation_id, .. }
+            | EditorChange::Remove { annotation_id, .. } = change
+                && excluded.contains_key(&AnnotationId::new(annotation_id))
+            {
+                return Err(invalid("suppressed annotation is read-only"));
+            }
+        }
+        let changes = changes
+            .iter()
+            .map(|change| {
+                Ok(match change {
+                    EditorChange::Add {
+                        annotation_id,
+                        class_id,
+                        geometry,
+                    } => {
+                        if !self.task.class_ids.iter().any(|id| id.as_str() == class_id) {
+                            return Err(invalid("class outside assignment task"));
+                        }
+                        Change::Add {
+                            annotation_id: annotation_id.as_str().into(),
+                            class_id: class_id.as_str().into(),
+                            geometry: self.geometry(geometry)?,
+                        }
+                    }
+                    EditorChange::Edit {
+                        annotation_id,
+                        expected_version,
+                        geometry,
+                    } => Change::Edit {
+                        annotation_id: annotation_id.as_str().into(),
+                        expected_version: *expected_version,
+                        geometry: self.geometry(geometry)?,
+                    },
+                    EditorChange::Remove {
+                        annotation_id,
+                        expected_version,
+                    } => Change::Remove {
+                        annotation_id: annotation_id.as_str().into(),
+                        expected_version: *expected_version,
+                    },
+                })
+            })
+            .collect::<StorageResult<_>>()?;
+        let edits = WorkflowEdits {
+            changes,
+            reason: None,
+        };
+        // Once a suggestion has been accepted, history edits address its saved
+        // annotation by ID and version, just like a native Objects visit.
+        let accepted = if matches!(
+            self.context.item,
+            WorkflowItem::Object {
+                object: WorkflowObject::Prelabel { .. }
+            }
+        ) {
+            state
+                .active_annotations()
+                .find(|a| {
+                    a.task_id == self.task.task_id
+                        && state.workflow_object_matches_annotation(&self.context.item, a)
+                })
+                .map(|a| WorkflowItem::Object {
+                    object: WorkflowObject::Annotation {
+                        annotation_id: a.annotation_id.clone(),
+                    },
+                })
+        } else {
+            None
+        };
+        state.validate_workflow_edits(
+            &self.task.task_id,
+            accepted.as_ref().unwrap_or(&self.context.item),
+            &edits,
+        )?;
+        Ok(edits)
+    }
+
+    fn suggestion_decision(
+        &self,
+        state: &ImageState,
+        dataset: &labello_domain::DatasetId,
+        user: &UserId,
+        proof_guard: Option<&crate::prelabel::AcceptanceGuard>,
+        intent: &AnnotationIntent,
+    ) -> StorageResult<Vec<EventPayload>> {
+        let WorkflowItem::Object {
+            object: WorkflowObject::Prelabel { suggestion_id },
+        } = &self.context.item
+        else {
+            return Err(invalid("expected a leased suggestion"));
+        };
+        if state
+            .active_annotations()
+            .any(|a| state.workflow_object_matches_annotation(&self.context.item, a))
+        {
+            return Err(invalid("suggestion already has an annotation"));
+        }
+        let suggestion = state
+            .workflow_preparations
+            .get(&self.task.task_id)
+            .and_then(|p| {
+                p.prelabels
+                    .iter()
+                    .find(|s| &s.suggestion_id == suggestion_id)
+            })
+            .ok_or_else(|| invalid("leased suggestion missing"))?;
+        if let AnnotationIntent::ConfirmSuggestion {
+            annotation_id,
+            geometry,
+        } = intent
+        {
+            let proof = suggestion
+                .evidence
+                .as_deref()
+                .ok_or_else(|| invalid("missing prediction evidence"))?;
+            if !proof_guard.is_some_and(|g| g.verify_displayed(dataset, &state.image_id, proof))
+                || proof.provenance.suggestion_id != *suggestion_id
+                || proof.provenance.task_id != self.task.task_id
+                || proof.provenance.class_id != suggestion.class_id
+                || proof.predicted_geometry != suggestion.geometry
+            {
+                return Err(invalid("invalid prediction evidence"));
+            }
+            let id = AnnotationId::new(annotation_id);
+            id.validate_path_segment()
+                .map_err(|_| invalid("invalid annotation ID"))?;
+            let geometry = geometry
+                .as_ref()
+                .map(|g| self.geometry(g))
+                .transpose()?
+                .unwrap_or_else(|| suggestion.geometry.clone());
+            let mut annotation = AnnotationVersion::native(
+                id,
+                self.task.task_id.clone(),
+                suggestion.class_id.clone(),
+                self.task.annotation_type.clone(),
+                geometry,
+                user.clone(),
+                labello_domain::now(),
+            );
+            annotation.accept_prediction(proof);
+            Ok(vec![EventPayload::AnnotationVersionCreated {
+                annotation,
+                previous_version: None,
+                reason: None,
+            }])
+        } else {
+            Ok(vec![])
+        }
+    }
+
+    fn draft(
+        &self,
+        state: &ImageState,
+        assignment: &AssignmentId,
+        draft: &AnnotationDraft,
+    ) -> StorageResult<WorkflowEvent> {
+        let task_id = self.task.task_id.clone();
+        let assignment_id = assignment.clone();
+        let item = &self.context.item;
+        match draft {
+            AnnotationDraft::Object { geometry } if item != &WorkflowItem::Overview => {
+                Ok(WorkflowEvent::DraftSaved {
+                    expected_sequence: state
+                        .workflow_object_draft(&task_id, item)
+                        .map_or(0, |d| d.sequence),
+                    geometry: self.geometry(geometry)?,
+                    task_id,
+                    assignment_id,
+                })
+            }
+            AnnotationDraft::Overview { changes } if item == &WorkflowItem::Overview => {
+                Ok(WorkflowEvent::EditsSaved {
+                    expected_sequence: state
+                        .workflow_edit_draft(&task_id, item, &AssignmentKind::Annotation)
+                        .map_or(0, |d| d.sequence),
+                    edits: self.changes(state, changes)?,
+                    task_id,
+                    assignment_id,
+                })
+            }
+            _ => Err(invalid("draft does not match item pass")),
+        }
+    }
+}
+
+fn explicit_absence(draft: &AnnotationDraft) -> bool {
+    let absent = |g: &EditorGeometry| matches!(g,EditorGeometry::Pose { slots,.. } if slots.iter().any(|s|matches!(s,EditorSlot::Absent)));
+    match draft {
+        AnnotationDraft::Object { geometry } => absent(geometry),
+        AnnotationDraft::Overview { changes } => changes.iter().any(|c| match c {
+            EditorChange::Edit { geometry, .. } | EditorChange::Add { geometry, .. } => {
+                absent(geometry)
+            }
+            EditorChange::Remove { .. } => false,
+        }),
+    }
+}
+
+fn mutations(
+    edits: WorkflowEdits,
+    state: &ImageState,
+    task: &TaskDefinition,
+    user: &UserId,
+) -> StorageResult<Vec<EventPayload>> {
+    let now = labello_domain::now();
+    edits
+        .changes
+        .into_iter()
+        .map(|change| {
+            Ok(match change {
+                Change::Add {
+                    annotation_id,
+                    class_id,
+                    geometry,
+                } => EventPayload::AnnotationVersionCreated {
+                    annotation: AnnotationVersion::native(
+                        annotation_id,
+                        task.task_id.clone(),
+                        class_id,
+                        task.annotation_type.clone(),
+                        geometry,
+                        user.clone(),
+                        now,
+                    ),
+                    previous_version: None,
+                    reason: None,
+                },
+                Change::Edit {
+                    annotation_id,
+                    expected_version,
+                    geometry,
+                } => {
+                    let mut annotation = state
+                        .current_annotation(&annotation_id)
+                        .ok_or_else(|| invalid("annotation missing"))?
+                        .clone();
+                    annotation.version = expected_version
+                        .checked_add(1)
+                        .ok_or_else(|| invalid("version overflow"))?;
+                    annotation.revision_source = labello_domain::RevisionSource::Human {
+                        action: if annotation.geometry == geometry {
+                            labello_domain::HumanRevisionKind::AcceptedUnchanged
+                        } else {
+                            labello_domain::HumanRevisionKind::Edited
+                        },
+                    };
+                    annotation.geometry = geometry;
+                    annotation.author_user_id = user.clone();
+                    annotation.updated_at = now;
+                    EventPayload::AnnotationVersionCreated {
+                        annotation,
+                        previous_version: Some(expected_version),
+                        reason: None,
+                    }
+                }
+                Change::Remove {
+                    annotation_id,
+                    expected_version,
+                } => EventPayload::AnnotationDeleted {
+                    annotation_id,
+                    version: expected_version,
+                    reason: None,
+                },
+                Change::MigrationObject { .. } => {
+                    return Err(invalid("migration command required"));
+                }
+            })
+        })
+        .collect()
+}
+
+impl DatasetRepository {
+    #[allow(clippy::too_many_arguments)]
+    pub async fn annotation_command(
+        &self,
+        proof_guard: Option<&crate::prelabel::AcceptanceGuard>,
+        user: &UserId,
+        target: AssignmentContext<'_>,
+        lease: &WorkspaceLease<'_>,
+        revision: &str,
+        operation: &str,
+        intent: &AnnotationIntent,
+    ) -> StorageResult<CommandResult> {
+        self.ensure_artifact_migration().await?;
+        let _config = self.review_config_lock.read().await;
+        let _admission = self.assignment_claim_lock.lock().await;
+        let metadata = self.load_dataset().await?;
+        require_role(
+            &metadata.role_assignments,
+            &metadata.dataset_id,
+            user,
+            DatasetRole::Annotator,
+        )?;
+        ensure_assignment_target_exists(&metadata, target.image_id, target.task_id)?;
+        if target.kind != AssignmentKind::Annotation {
+            return Err(invalid("expected annotation work"));
+        }
+        self.prepare_review_history().await?;
+        let lock = self.image_lock(target.image_id);
+        let _image = lock.lock().await;
+        let state = self.load_image_state(target.image_id).await?;
+        let a = state
+            .assignments
+            .iter()
+            .find(|a| {
+                a.assignment_id == *target.assignment_id
+                    && a.task_id == *target.task_id
+                    && a.kind == target.kind
+                    && a.assigned_to == *user
+            })
+            .ok_or_else(|| StorageError::Unauthorized("assignment owner changed".into()))?;
+        self.verify_binding(&target, lease).await?;
+        let now = labello_domain::now();
+        if a.status != AssignmentStatus::Active
+            && a.updated_at + DEFAULT_ASSIGNMENT_LEASE_DURATION <= now
+        {
+            return Err(StorageError::AssignmentConflict(
+                "command retry window expired".into(),
+            ));
+        }
+        let identity = serde_json::to_vec(&(
+            &metadata.dataset_id,
+            user,
+            target.image_id,
+            target.task_id,
+            target.assignment_id,
+            operation,
+        ))
+        .expect("serializable command identity");
+        let prefix = format!("cmd_{}_", blake3::hash(&identity).to_hex());
+        let fingerprint =
+            serde_json::to_vec(&(revision, lease.generation, &lease.workspace.0, intent))
+                .expect("serializable annotation command");
+        let suffix = if matches!(intent, AnnotationIntent::Skip { .. }) {
+            "_skip"
+        } else {
+            ""
+        };
+        let event_id = labello_domain::EventId::new(format!(
+            "{prefix}{}{suffix}",
+            blake3::hash(&fingerprint).to_hex()
+        ));
+        let selection = WorkflowSelection {
+            task_id: a.task_id.clone(),
+            kind: a.kind.clone(),
+            variant: state
+                .workflow_assignments
+                .get(&a.assignment_id)
+                .ok_or_else(|| invalid("missing workflow item"))?
+                .item
+                .variant(),
+        };
+        let path = self.root().join(".labello/command-intents").join(&prefix);
+        let navigation = match crate::fsjson::read_json::<NavigationIntent>(&path).await {
+            Ok(intent)
+                if intent.event_id == event_id
+                    && intent.source_image == *target.image_id
+                    && intent.source_assignment == *target.assignment_id
+                    && metadata.images.contains_key(&intent.image_id) =>
+            {
+                Some(intent)
+            }
+            Ok(_) => {
+                return Err(StorageError::AssignmentConflict(
+                    "operation already used with other inputs".into(),
+                ));
+            }
+            Err(StorageError::NotFound(_)) => None,
+            Err(e) => return Err(e),
+        };
+        if let Some(saved) = &navigation
+            && let Some(result) = self
+                .navigation_receipt(saved, lease.workspace, user)
+                .await?
+        {
+            return Ok(result);
+        }
+        if let Some(event) = self
+            .load_events(target.image_id)
+            .await?
+            .iter()
+            .find(|e| e.event_id.as_str().starts_with(&prefix))
+        {
+            if event.event_id == event_id && event.actor_user_id == *user {
+                if let AnnotationIntent::Leave { transferred } = intent {
+                    drop(_image);
+                    self.finish_command_leave(
+                        &metadata,
+                        user,
+                        &selection,
+                        lease.workspace,
+                        transferred,
+                    )
+                    .await?;
+                }
+                if matches!(
+                    intent,
+                    AnnotationIntent::Confirm { .. }
+                        | AnnotationIntent::ConfirmSuggestion { .. }
+                        | AnnotationIntent::ConfirmSuggestionDeletion
+                ) {
+                    // The original advance may already have been displayed. A
+                    // lost completion response must never allocate a second lease.
+                    return Ok(CommandResult::Confirmed(event_id, ItemClaim::RetryLater));
+                }
+                return Ok(CommandResult::Committed(event_id));
+            }
+            return Err(StorageError::AssignmentConflict(
+                "operation already used with other inputs".into(),
+            ));
+        }
+        let task = metadata.task(target.task_id).expect("validated task");
+        let context = state
+            .workflow_assignments
+            .get(target.assignment_id)
+            .ok_or_else(|| invalid("missing workflow item"))?;
+        validate_definition(context, task)?;
+        if !task.enabled
+            || a.status != AssignmentStatus::Active
+            || assignment_is_expired(a, now)
+            || !state.workflow_seen.contains_key(target.assignment_id)
+            || self.workspace_revision(&metadata, &state, a, lease.generation)? != revision
+        {
+            return Err(StorageError::AssignmentConflict(
+                "work item revision changed".into(),
+            ));
+        }
+        if matches!(
+            intent,
+            AnnotationIntent::Previous | AnnotationIntent::Forward
+        ) {
+            drop(_image);
+            self.require_open_selection(&selection, lease.workspace)
+                .await?;
+            self.prepare_review_history().await?;
+            let history = self.review_history_cache.workflow_history(
+                user,
+                &selection,
+                metadata.workflow_queue.history_depth,
+            )?;
+            let Some(index) = projection::history_index(&history, &state, &a.assignment_id) else {
+                return Ok(CommandResult::HistoryBoundary);
+            };
+            let next = if matches!(intent, AnnotationIntent::Previous) {
+                index.checked_add(1)
+            } else {
+                index.checked_sub(1)
+            };
+            let Some(entry) = next.and_then(|idx| history.get(idx)) else {
+                return Ok(CommandResult::HistoryBoundary);
+            };
+            let mut saved = NavigationIntent {
+                generation: 0,
+                event_id: event_id.clone(),
+                image_id: entry.image_id.clone(),
+                root: entry.assignment_id.clone(),
+                source_image: target.image_id.clone(),
+                source_assignment: target.assignment_id.clone(),
+            };
+            if let Some(prior) = navigation {
+                if prior.root != saved.root || prior.image_id != saved.image_id {
+                    return Err(StorageError::AssignmentConflict(
+                        "history destination changed".into(),
+                    ));
+                }
+                saved.generation = prior.generation;
+            }
+            self.reopen_history_locked(
+                user,
+                AssignmentContext {
+                    assignment_id: &entry.assignment_id,
+                    image_id: &entry.image_id,
+                    task_id: target.task_id,
+                    kind: target.kind,
+                },
+                task,
+                &metadata,
+                false,
+                Some((lease.workspace, &mut saved, &path)),
+            )
+            .await?;
+            return self
+                .navigation_receipt(&saved, lease.workspace, user)
+                .await?
+                .ok_or_else(|| invalid("missing navigation receipt"));
+        }
+        if let AnnotationIntent::Leave { transferred } = intent {
+            let actor = Actor {
+                user_id: user.clone(),
+                role: DatasetRole::Annotator,
+            };
+            self.commit_payloads_unlocked(
+                target.image_id,
+                &actor,
+                vec![release_item_payload(a, now)],
+                None,
+                Some(&event_id),
+            )
+            .await?;
+            drop(_image);
+            self.finish_command_leave(&metadata, user, &selection, lease.workspace, transferred)
+                .await?;
+            return Ok(CommandResult::Committed(event_id));
+        }
+        let migration_confirm = task.manual_box_guide_migration.is_some()
+            && context.item == WorkflowItem::Overview
+            && matches!(intent, AnnotationIntent::Confirm { changes } if changes.is_empty());
+        let migration_queue_action = matches!(intent, AnnotationIntent::Skip { draft: None })
+            || (matches!(context.item, WorkflowItem::Object { .. })
+                && matches!(
+                    intent,
+                    AnnotationIntent::SaveDraft { .. } | AnnotationIntent::Skip { .. }
+                ));
+        if !migration_confirm
+            && !migration_queue_action
+            && task.manual_box_guide_migration.is_some()
+            && !matches!(
+                context.item,
+                WorkflowItem::Object {
+                    object: WorkflowObject::Annotation { .. } | WorkflowObject::Prelabel { .. }
+                }
+            )
+        {
+            return Err(invalid("migration command required"));
+        }
+        let editor = Editor {
+            task,
+            context,
+            pinned: state
+                .pose_history
+                .as_ref()
+                .and_then(|h| h.assignments.get(target.assignment_id)),
+        };
+        let actor = Actor {
+            user_id: user.clone(),
+            role: DatasetRole::Annotator,
+        };
+        if matches!(
+            intent,
+            AnnotationIntent::Confirm { .. }
+                | AnnotationIntent::ConfirmSuggestion { .. }
+                | AnnotationIntent::ConfirmSuggestionDeletion
+        ) {
+            if migration_confirm {
+                let set = state
+                    .migration_target_sets
+                    .get(target.task_id)
+                    .ok_or_else(|| invalid("missing migration target set"))?;
+                let hash = state.current_migration_state_hash(target.task_id)?;
+                let confirmation =
+                    labello_domain::migration_confirmation_hash(&set.target_set_hash, &hash)?;
+                self.submit_migration_overview_unlocked(
+                    user,
+                    &target,
+                    task,
+                    &state,
+                    &set.target_set_hash,
+                    &hash,
+                    &confirmation,
+                    &event_id,
+                )
+                .await?;
+            } else {
+                let payloads = match intent {
+                    AnnotationIntent::Confirm { changes } => {
+                        if requires_suggestion_decision(&state, target.task_id, &context.item) {
+                            return Err(invalid(
+                                "confirm acceptance or deletion of the displayed suggestion",
+                            ));
+                        }
+                        mutations(editor.changes(&state, changes)?, &state, task, user)?
+                    }
+                    AnnotationIntent::ConfirmSuggestion { .. }
+                    | AnnotationIntent::ConfirmSuggestionDeletion => editor.suggestion_decision(
+                        &state,
+                        &metadata.dataset_id,
+                        user,
+                        proof_guard,
+                        intent,
+                    )?,
+                    _ => unreachable!(),
+                };
+                let payloads = validate_annotation_batch(
+                    &state,
+                    task,
+                    metadata.images[target.image_id].dimensions(),
+                    &actor,
+                    payloads,
+                )?;
+                self.apply_workflow_annotation_unlocked(
+                    &state,
+                    task,
+                    &actor,
+                    target.assignment_id,
+                    payloads,
+                    ItemSave::Confirm(Some(&event_id)),
+                )
+                .await?;
+            }
+            drop(_image);
+            let history = self.review_history_cache.workflow_history(
+                user,
+                &selection,
+                metadata.workflow_queue.history_depth,
+            );
+            let forward = match history {
+                Ok(history) => projection::history_index(&history, &state, &a.assignment_id)
+                    .and_then(|i| i.checked_sub(1))
+                    .and_then(|i| history.get(i).cloned()),
+                Err(_) => return Ok(CommandResult::Confirmed(event_id, ItemClaim::RetryLater)),
+            };
+            let next = if let Some(entry) = forward {
+                self.advance_history_after_confirm(
+                    &metadata, user, task, lease, &entry, &event_id, a,
+                )
+                .await
+            } else {
+                drop(_admission);
+                drop(_config);
+                self.acquire_workspace_item(
+                    user,
+                    &selection,
+                    lease.workspace,
+                    false,
+                    std::slice::from_ref(target.assignment_id),
+                )
+                .await
+            };
+            return Ok(CommandResult::Confirmed(
+                event_id,
+                next.unwrap_or(ItemClaim::RetryLater),
+            ));
+        } else {
+            let mut payloads = Vec::new();
+            let draft = match intent {
+                AnnotationIntent::SaveDraft { draft }
+                | AnnotationIntent::Skip { draft: Some(draft) } => Some(draft),
+                _ => None,
+            };
+            if let Some(draft) = draft {
+                let event = editor.draft(&state, target.assignment_id, draft)?;
+                if explicit_absence(draft)
+                    && !labello_domain::pose_writes_enabled(metadata.schema_version)
+                {
+                    return Ok(CommandResult::RequiresUpgradedDataset);
+                }
+                payloads.push(workflow_payload(event));
+                payloads.extend(reopen_annotation_payload(&state, target.task_id, now));
+            }
+            if matches!(intent, AnnotationIntent::Skip { .. }) {
+                payloads.push(release_item_payload(a, now));
+            } else {
+                let mut renewed = a.clone();
+                renew_assignment(&mut renewed, now);
+                payloads.push(EventPayload::AssignmentUpdated {
+                    assignment: renewed,
+                });
+            }
+            self.commit_payloads_unlocked(target.image_id, &actor, payloads, None, Some(&event_id))
+                .await?;
+        }
+        Ok(CommandResult::Committed(event_id))
+    }
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(super) struct NavigationIntent {
+    generation: u64,
+    source_image: ImageId,
+    source_assignment: AssignmentId,
+    pub(super) event_id: labello_domain::EventId,
+    image_id: ImageId,
+    root: AssignmentId,
+}
+
+impl NavigationIntent {
+    pub(super) async fn record(
+        &mut self,
+        path: &std::path::Path,
+        generation: u64,
+    ) -> StorageResult<()> {
+        if self.generation != 0 && self.generation != generation {
+            return Err(StorageError::AssignmentConflict(
+                "history destination changed".into(),
+            ));
+        }
+        self.generation = generation;
+        workspace::write_private(path, self).await
+    }
+}
+
+impl DatasetRepository {
+    #[allow(clippy::too_many_arguments)]
+    async fn advance_history_after_confirm(
+        &self,
+        metadata: &DatasetMetadata,
+        user: &UserId,
+        task: &TaskDefinition,
+        lease: &WorkspaceLease<'_>,
+        entry: &labello_domain::WorkflowHistoryEntry,
+        receipt: &labello_domain::EventId,
+        source: &Assignment,
+    ) -> StorageResult<ItemClaim> {
+        let id = labello_domain::EventId::new(format!(
+            "advance_{}",
+            blake3::hash(receipt.as_str().as_bytes()).to_hex()
+        ));
+        let path = self
+            .root()
+            .join(".labello/command-intents")
+            .join(id.as_str());
+        let mut intent = NavigationIntent {
+            generation: 0,
+            event_id: id,
+            image_id: entry.image_id.clone(),
+            root: entry.assignment_id.clone(),
+            source_image: source.image_id.clone(),
+            source_assignment: source.assignment_id.clone(),
+        };
+        let assignment = self
+            .reopen_history_locked(
+                user,
+                AssignmentContext {
+                    assignment_id: &entry.assignment_id,
+                    image_id: &entry.image_id,
+                    task_id: &task.task_id,
+                    kind: AssignmentKind::Annotation,
+                },
+                task,
+                metadata,
+                false,
+                Some((lease.workspace, &mut intent, &path)),
+            )
+            .await?;
+        let state = self.load_image_state(&assignment.image_id).await?;
+        let mut next = claimed_item(&state, assignment);
+        next.generation = intent.generation;
+        next.writable = true;
+        self.project_workspace(metadata, &state, &mut next)?;
+        Ok(ItemClaim::Claimed(Box::new(next)))
+    }
+
+    async fn navigation_receipt(
+        &self,
+        saved: &NavigationIntent,
+        w: &Workspace,
+        user: &UserId,
+    ) -> StorageResult<Option<CommandResult>> {
+        let events = self.load_events(&saved.image_id).await?;
+        let Some(event) = events
+            .iter()
+            .find(|e| e.event_id == saved.event_id && e.actor_user_id == *user)
+        else {
+            return Ok(None);
+        };
+        let assignment = match &event.payload {
+            EventPayload::AssignmentUpdated { assignment } => assignment,
+            EventPayload::Workflow { event } => match event.as_ref() {
+                WorkflowEvent::AssignmentOpened { assignment, .. } => assignment,
+                _ => return Err(invalid("invalid navigation receipt")),
+            },
+            _ => return Err(invalid("invalid navigation receipt")),
+        };
+        let binding = self
+            .binding(&saved.image_id, &assignment.assignment_id)
+            .await?
+            .filter(|b| b.owner == w.0 && b.generation == saved.generation)
+            .ok_or_else(|| StorageError::AssignmentConflict("history lease changed".into()))?;
+        Ok(Some(CommandResult::Navigated(
+            saved.event_id.clone(),
+            saved.image_id.clone(),
+            assignment.assignment_id.clone(),
+            binding.generation,
+        )))
+    }
+
+    async fn finish_command_leave(
+        &self,
+        metadata: &DatasetMetadata,
+        user: &UserId,
+        selection: &WorkflowSelection,
+        w: &Workspace,
+        transferred: &std::collections::BTreeMap<String, labello_contract::DecimalU64>,
+    ) -> StorageResult<()> {
+        let generations = transferred
+            .iter()
+            .map(|(id, generation)| (id.as_str().into(), generation.0))
+            .collect();
+        self.close_selection(selection, w).await?;
+        self.release_workflow_reservations(
+            metadata,
+            user,
+            selection,
+            &[],
+            true,
+            Some(w),
+            Some(&generations),
+        )
+        .await
+    }
+}

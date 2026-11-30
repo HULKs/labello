@@ -3,7 +3,22 @@ use super::*;
 /// Keeps reset/config changes serialized with the caller's annotation transaction.
 /// Dropping it after the event commit is essential: validation alone is insufficient.
 pub struct AcceptanceGuard {
-    _control: OwnedMutexGuard<Control>,
+    control: OwnedMutexGuard<Control>,
+}
+
+impl AcceptanceGuard {
+    pub(crate) fn verify_displayed(
+        &self,
+        dataset: &DatasetId,
+        image: &ImageId,
+        evidence: &PrelabelEvidence,
+    ) -> bool {
+        let mut unsigned = evidence.clone();
+        let signature = std::mem::take(&mut unsigned.signature);
+        unsigned.provenance.dataset_id == *dataset
+            && unsigned.provenance.image_id == *image
+            && valid_signature(&self.control.key, &unsigned, &signature).unwrap_or(false)
+    }
 }
 
 impl PrelabelService {
@@ -19,7 +34,7 @@ impl PrelabelService {
 
     pub async fn configuration_guard(&self, dataset: &DatasetId) -> Result<AcceptanceGuard> {
         Ok(AcceptanceGuard {
-            _control: self.lock(dataset).await?,
+            control: self.lock(dataset).await?,
         })
     }
 
@@ -360,7 +375,7 @@ impl PrelabelService {
             };
             self.revalidate(repo, &control, &item).await?;
         }
-        Ok(AcceptanceGuard { _control: control })
+        Ok(AcceptanceGuard { control })
     }
 
     pub(super) async fn revalidate(

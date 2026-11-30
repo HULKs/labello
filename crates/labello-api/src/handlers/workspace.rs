@@ -67,6 +67,7 @@ fn project(c: ClaimedItem) -> WorkspaceItem {
         }),
     };
     WorkspaceItem {
+        editor: c.editor.map(Box::new),
         assignment_id: c.assignment.assignment_id.to_string(),
         image_id: c.assignment.image_id.to_string(),
         task_id: c.assignment.task_id.to_string(),
@@ -103,26 +104,28 @@ pub(super) async fn acquire(
     for id in &excluded {
         id.validate_path_segment()?;
     }
-    Ok(Json(
-        match repo
-            .acquire_workspace_item(&actor.user_id, &selection, &w, req.prefetch, &excluded)
-            .await?
-        {
-            ItemClaim::Claimed(c) => WorkspaceOutcome::Claimed { item: project(*c) },
-            ItemClaim::Empty => WorkspaceOutcome::Empty,
-            ItemClaim::RetryLater => WorkspaceOutcome::RetryLater,
-            other => WorkspaceOutcome::Blocked {
-                reason: match other {
-                    ItemClaim::PreparationFailed => ClaimBlockReason::PreparationFailed,
-                    ItemClaim::OverviewLimit => ClaimBlockReason::OverviewLimit,
-                    ItemClaim::ReservationLimit => ClaimBlockReason::ReservationLimit,
-                    ItemClaim::ImbalanceLimit => ClaimBlockReason::ImbalanceLimit,
-                    ItemClaim::Disabled => ClaimBlockReason::WorkflowDisabled,
-                    _ => unreachable!(),
-                },
+    Ok(Json(claim_outcome(
+        repo.acquire_workspace_item(&actor.user_id, &selection, &w, req.prefetch, &excluded)
+            .await?,
+    )))
+}
+
+fn claim_outcome(claim: ItemClaim) -> WorkspaceOutcome {
+    match claim {
+        ItemClaim::Claimed(c) => WorkspaceOutcome::Claimed { item: project(*c) },
+        ItemClaim::Empty => WorkspaceOutcome::Empty,
+        ItemClaim::RetryLater => WorkspaceOutcome::RetryLater,
+        other => WorkspaceOutcome::Blocked {
+            reason: match other {
+                ItemClaim::PreparationFailed => ClaimBlockReason::PreparationFailed,
+                ItemClaim::OverviewLimit => ClaimBlockReason::OverviewLimit,
+                ItemClaim::ReservationLimit => ClaimBlockReason::ReservationLimit,
+                ItemClaim::ImbalanceLimit => ClaimBlockReason::ImbalanceLimit,
+                ItemClaim::Disabled => ClaimBlockReason::WorkflowDisabled,
+                _ => unreachable!(),
             },
         },
-    ))
+    }
 }
 
 struct Command {
@@ -248,4 +251,79 @@ pub(super) async fn confirm(
         operation_id: req.operation_id,
         event_id: event.to_string(),
     }))
+}
+
+pub(super) async fn command(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Json(request): Json<annotation_work::AnnotationCommand>,
+) -> ApiResult<Json<annotation_work::AnnotationCommandOutcome>> {
+    use annotation_work::{AnnotationBlockReason, AnnotationCommandOutcome as Outcome};
+    use labello_storage::assignment::CommandResult;
+    let mut target = request.target;
+    let c = Command::new(&state, &headers, target.clone())?;
+    box_objects::validate_confirmation(&request.operation_id, &request.expected_revision)?;
+    let guard = if matches!(
+        request.intent,
+        annotation_work::AnnotationIntent::ConfirmSuggestion { .. }
+    ) {
+        let metadata = c.repo.load_dataset_config().await?;
+        ensure_dataset_role(&metadata, &c.actor, DatasetRole::Annotator)?;
+        Some(
+            state
+                .prelabel_service()?
+                .configuration_guard(&metadata.dataset_id)
+                .await
+                .map_err(super::prelabels::failure)?,
+        )
+    } else {
+        None
+    };
+    Ok(Json(
+        match c
+            .repo
+            .annotation_command(
+                guard.as_ref(),
+                &c.actor.user_id,
+                c.context(),
+                &c.lease(),
+                &request.expected_revision,
+                &request.operation_id,
+                &request.intent,
+            )
+            .await?
+        {
+            CommandResult::Confirmed(id, next) => Outcome::Confirmed {
+                receipt: ConfirmationReceipt {
+                    operation_id: request.operation_id,
+                    event_id: id.to_string(),
+                },
+                next: Box::new(claim_outcome(next)),
+            },
+            CommandResult::Committed(id) => Outcome::Committed {
+                receipt: ConfirmationReceipt {
+                    operation_id: request.operation_id,
+                    event_id: id.to_string(),
+                },
+            },
+            CommandResult::Navigated(id, image, assignment, generation) => {
+                target.item.image_id = image.to_string();
+                target.item.assignment_id = assignment.to_string();
+                target.generation = DecimalU64(generation);
+                Outcome::Navigated {
+                    receipt: ConfirmationReceipt {
+                        operation_id: request.operation_id,
+                        event_id: id.to_string(),
+                    },
+                    target,
+                }
+            }
+            CommandResult::HistoryBoundary => Outcome::Blocked {
+                reason: AnnotationBlockReason::HistoryBoundary,
+            },
+            CommandResult::RequiresUpgradedDataset => Outcome::Blocked {
+                reason: AnnotationBlockReason::RequiresUpgradedDataset,
+            },
+        },
+    ))
 }

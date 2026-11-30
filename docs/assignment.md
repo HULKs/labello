@@ -245,3 +245,16 @@ sibling has moved its visit outside the history window. Retrying a prefetch with
 the same exclusions returns its still-eligible unseen reservation, even after
 intervening prefetches within the [eight-digest retry window](persistence.md#workspace-lease-bindings). To reserve
 another item, include the assignments already received in the exclusions. See [tab-scoped work](api.md#tab-scoped-work).
+
+The bundled annotation workspace receives its source geometry, draft, visit
+cursor and available actions from storage on both acquire and display.
+Previous and forward follow the displayed assignment's original visit.
+A navigation receipt identifies the destination lease, including its generation.
+Display that lease before editing a newly reopened visit. Skip saves the supplied
+partial work and releases the current lease atomically. A subsequent acquire in the same workspace
+prefers another eligible item, or returns the skipped item if it is the only one.
+Displays in another tab preserve this preference.
+A migration Overview at the full-image phase uses the migration submission transaction.
+An unchanged migration Overview reopened through history can be confirmed again.
+Storage checks the original migration digests and appends one visit receipt.
+The original submission, migration confirmation and contribution credit persist.

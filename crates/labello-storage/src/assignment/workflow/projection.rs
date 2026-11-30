@@ -1,0 +1,351 @@
+use super::*;
+use labello_contract::annotation_work::*;
+use labello_domain::{KeypointState, ReviewCorrectionChange as Change, TemplateRevision};
+
+pub(super) fn history_index(
+    history: &[labello_domain::WorkflowHistoryEntry],
+    state: &ImageState,
+    id: &AssignmentId,
+) -> Option<usize> {
+    let root = state.workflow_assignments[id]
+        .source_assignment_id
+        .as_ref()
+        .unwrap_or(id);
+    history
+        .iter()
+        .position(|entry| entry.assignment_id == *root && entry.image_id == state.image_id)
+}
+
+impl DatasetRepository {
+    pub(super) fn project_workspace(
+        &self,
+        metadata: &DatasetMetadata,
+        state: &ImageState,
+        item: &mut ClaimedItem,
+    ) -> StorageResult<()> {
+        item.revision =
+            self.workspace_revision(metadata, state, &item.assignment, item.generation)?;
+        item.editor = self.editor_projection(metadata, state, &item.assignment, item.writable)?;
+        Ok(())
+    }
+
+    pub(super) fn workspace_revision(
+        &self,
+        metadata: &DatasetMetadata,
+        state: &ImageState,
+        a: &Assignment,
+        generation: u64,
+    ) -> StorageResult<String> {
+        let history = self.review_history_cache.workflow_history(
+            &a.assigned_to,
+            &WorkflowSelection {
+                task_id: a.task_id.clone(),
+                kind: a.kind.clone(),
+                variant: state.workflow_assignments[&a.assignment_id].item.variant(),
+            },
+            metadata.workflow_queue.history_depth,
+        )?;
+        let bytes =
+            serde_json::to_vec(&(box_revision(state, &a.assignment_id), generation, history))
+                .expect("serializable work revision");
+        Ok(blake3::hash(&bytes).to_hex().to_string())
+    }
+
+    fn editor_projection(
+        &self,
+        metadata: &DatasetMetadata,
+        state: &ImageState,
+        a: &Assignment,
+        writable: bool,
+    ) -> StorageResult<Option<AnnotationEditor>> {
+        if a.kind != AssignmentKind::Annotation {
+            return Ok(None);
+        }
+        let task = metadata.task(&a.task_id).expect("validated task");
+        let captured = &state.workflow_assignments[&a.assignment_id];
+        let item = &captured.item;
+        let revision = state
+            .pose_history
+            .as_ref()
+            .and_then(|h| h.assignments.get(&a.assignment_id))
+            .cloned()
+            .or_else(|| TemplateRevision::legacy(task, captured));
+        let template = revision
+            .as_ref()
+            .map(|r| {
+                Ok::<_, StorageError>(EditorTemplate {
+                    revision: r.pin()?.revision,
+                    allow_hidden: r.layout.allow_hidden,
+                    allow_absent: r.layout.allow_absent,
+                    required: r
+                        .layout
+                        .keypoints
+                        .iter()
+                        .filter(|k| k.required)
+                        .map(|k| k.name.clone())
+                        .collect(),
+                    edges: r
+                        .layout
+                        .edges
+                        .iter()
+                        .map(|e| [e.from.clone(), e.to.clone()])
+                        .collect(),
+                    keypoints: r.layout.keypoints.iter().map(|k| k.name.clone()).collect(),
+                })
+            })
+            .transpose()?;
+        let geometry = |g: &AnnotationGeometry, partial: bool| -> StorageResult<EditorGeometry> {
+            Ok(match g {
+                AnnotationGeometry::BoundingBox(b) => EditorGeometry::Box {
+                    x: b.x,
+                    y: b.y,
+                    width: b.width,
+                    height: b.height,
+                },
+                AnnotationGeometry::Skeleton(s) => {
+                    let t = template.as_ref().ok_or_else(|| {
+                        StorageError::AssignmentConflict("pose template unavailable".into())
+                    })?;
+                    let slots = t
+                        .keypoints
+                        .iter()
+                        .map(|name| {
+                            match s
+                                .keypoints
+                                .iter()
+                                .find(|p| &p.name == name)
+                                .map(|k| (&k.state, k.point))
+                            {
+                                Some((KeypointState::Visible, Some(p))) => {
+                                    EditorSlot::Positioned { x: p.x, y: p.y }
+                                }
+                                Some((KeypointState::Hidden, Some(p))) => {
+                                    EditorSlot::Occluded { x: p.x, y: p.y }
+                                }
+                                Some((KeypointState::Absent, _)) if !partial => EditorSlot::Absent,
+                                _ => EditorSlot::Unanswered,
+                            }
+                        })
+                        .collect();
+                    EditorGeometry::Pose {
+                        template_revision: t.revision.clone(),
+                        slots,
+                    }
+                }
+            })
+        };
+        let exclusions = state.bounding_box_exclusions();
+        let mut annotations = Vec::new();
+        let mut suppressed = Vec::new();
+        for v in state
+            .active_annotations()
+            .filter(|v| v.task_id == a.task_id && state.workflow_object_matches_annotation(item, v))
+        {
+            let annotation = EditorAnnotation {
+                annotation_id: v.annotation_id.to_string(),
+                version: v.version,
+                class_id: v.class_id.to_string(),
+                geometry: geometry(&v.geometry, false)?,
+            };
+            if let Some(retained) = exclusions.get(&v.annotation_id) {
+                suppressed.push(SuppressedAnnotation {
+                    annotation,
+                    retained_annotation_id: retained.to_string(),
+                });
+            } else {
+                annotations.push(annotation);
+            }
+        }
+        let mut suggestions = Vec::new();
+        if let Some(preparation) = state.workflow_preparations.get(&a.task_id) {
+            for suggestion in &preparation.prelabels {
+                let in_scope = match item {
+                    WorkflowItem::Overview => false,
+                    WorkflowItem::Object {
+                        object: WorkflowObject::Prelabel { suggestion_id },
+                    } => suggestion_id == &suggestion.suggestion_id,
+                    _ => false,
+                };
+                if in_scope && annotations.is_empty() && suppressed.is_empty() {
+                    suggestions.push(EditorSuggestion {
+                        suggestion_id: suggestion.suggestion_id.clone(),
+                        class_id: suggestion.class_id.to_string(),
+                        geometry: geometry(&suggestion.geometry, false)?,
+                    });
+                }
+            }
+        }
+        let mut blocked = Vec::new();
+        if !writable {
+            blocked.push(EditorBlock::OwnedByAnotherWorkspace);
+        }
+        if !state.workflow_seen.contains_key(&a.assignment_id) {
+            blocked.push(EditorBlock::DisplayRequired);
+        }
+        let migration_item = task.manual_box_guide_migration.is_some()
+            && !matches!(
+                item,
+                WorkflowItem::Object {
+                    object: WorkflowObject::Annotation { .. } | WorkflowObject::Prelabel { .. }
+                }
+            );
+        let overview_confirm = migration_item
+            && item == &WorkflowItem::Overview
+            && state.workflow_pending_objects(&task.task_id).is_empty()
+            && matches!(
+                state.migration_cursor(&task.task_id, None),
+                Ok(labello_domain::MigrationCursor::FullImage)
+            )
+            && (state.assignment_eligible(&task.task_id)
+                || (captured.source_assignment_id.is_some()
+                    && state
+                        .migration_confirmations
+                        .get(&task.task_id)
+                        .is_some_and(|confirmation| {
+                            state
+                                .current_migration_state_hash(&task.task_id)
+                                .is_ok_and(|hash| hash == confirmation.state_hash)
+                        })));
+        if migration_item && !overview_confirm {
+            blocked.push(EditorBlock::MigrationCommandRequired);
+        }
+        let mut draft = if let Some(d) = state.pending_workflow_edits(&a.task_id, item, &a.kind) {
+            let mut changes = Vec::new();
+            for c in &d.edits.changes {
+                changes.push(match c {
+                    Change::Add {
+                        annotation_id,
+                        class_id,
+                        geometry: g,
+                    } => EditorChange::Add {
+                        annotation_id: annotation_id.to_string(),
+                        class_id: class_id.to_string(),
+                        geometry: geometry(g, true)?,
+                    },
+                    Change::Edit {
+                        annotation_id,
+                        expected_version,
+                        geometry: g,
+                    } => EditorChange::Edit {
+                        annotation_id: annotation_id.to_string(),
+                        expected_version: *expected_version,
+                        geometry: geometry(g, true)?,
+                    },
+                    Change::Remove {
+                        annotation_id,
+                        expected_version,
+                    } => EditorChange::Remove {
+                        annotation_id: annotation_id.to_string(),
+                        expected_version: *expected_version,
+                    },
+                    Change::MigrationObject { .. } => continue,
+                });
+            }
+            Some(AnnotationDraft::Overview { changes })
+        } else if let WorkflowItem::Object { object } = item
+            && !state.workflow_annotation_confirmed(&a.task_id, object)
+            && let Some(d) = state.workflow_object_draft(&a.task_id, item)
+        {
+            Some(AnnotationDraft::Object {
+                geometry: geometry(&d.geometry, true)?,
+            })
+        } else {
+            None
+        };
+        if let Some(pinned) = state.resumed_pose_drafts(&a.assignment_id)?
+            && let Some(draft) = &mut draft
+        {
+            let mut pins = pinned.iter();
+            let mut restore = |geometry: &mut EditorGeometry| -> StorageResult<()> {
+                if matches!(geometry, EditorGeometry::Pose { .. }) {
+                    let d = pins.next().ok_or_else(|| {
+                        StorageError::AssignmentConflict("missing pinned draft".into())
+                    })?;
+                    *geometry = EditorGeometry::Pose {
+                        template_revision: d.pin.revision.clone(),
+                        slots: d
+                            .slots
+                            .iter()
+                            .map(|s| match s {
+                                labello_domain::PoseSlot::Positioned(p) => {
+                                    EditorSlot::Positioned { x: p.x, y: p.y }
+                                }
+                                labello_domain::PoseSlot::Occluded(p) => {
+                                    EditorSlot::Occluded { x: p.x, y: p.y }
+                                }
+                                labello_domain::PoseSlot::Absent => EditorSlot::Absent,
+                                labello_domain::PoseSlot::Unanswered => EditorSlot::Unanswered,
+                            })
+                            .collect(),
+                    };
+                }
+                Ok(())
+            };
+            match draft {
+                AnnotationDraft::Object { geometry } => restore(geometry)?,
+                AnnotationDraft::Overview { changes } => {
+                    for c in changes {
+                        if let EditorChange::Edit { geometry, .. }
+                        | EditorChange::Add { geometry, .. } = c
+                        {
+                            restore(geometry)?;
+                        }
+                    }
+                }
+            }
+        }
+        let history = self.review_history_cache.workflow_history(
+            &a.assigned_to,
+            &WorkflowSelection {
+                task_id: a.task_id.clone(),
+                kind: a.kind.clone(),
+                variant: item.variant(),
+            },
+            metadata.workflow_queue.history_depth,
+        )?;
+        let index = history_index(&history, state, &a.assignment_id);
+        let history = HistoryCursor {
+            previous: index.is_some_and(|i| i + 1 < history.len()),
+            forward: index.is_some_and(|i| i > 0),
+        };
+        let mut capabilities = Vec::new();
+        if writable && state.workflow_seen.contains_key(&a.assignment_id) {
+            capabilities.push(AnnotationAction::Leave);
+            if history.previous {
+                capabilities.push(AnnotationAction::Previous);
+            }
+            if history.forward {
+                capabilities.push(AnnotationAction::Forward);
+            }
+            if !migration_item || matches!(item, WorkflowItem::Object { .. }) {
+                capabilities.push(AnnotationAction::SaveDraft);
+            }
+            capabilities.push(AnnotationAction::Skip);
+            if !suggestions.is_empty() {
+                capabilities.extend([
+                    AnnotationAction::ConfirmSuggestion,
+                    AnnotationAction::ConfirmSuggestionDeletion,
+                ]);
+            } else if !migration_item || overview_confirm {
+                capabilities.push(AnnotationAction::Confirm);
+            }
+        }
+        Ok(Some(AnnotationEditor {
+            kind_id: task.annotation_type.kind().id.into(),
+            kind_revision: task.annotation_type.kind().revision,
+            capabilities,
+            annotations,
+            suggestions,
+            suppressed,
+            draft,
+            template,
+            class_ids: task.class_ids.iter().map(ToString::to_string).collect(),
+            preview: PreviewReference {
+                dataset_id: metadata.dataset_id.to_string(),
+                image_id: state.image_id.to_string(),
+            },
+            history,
+            blocked,
+        }))
+    }
+}

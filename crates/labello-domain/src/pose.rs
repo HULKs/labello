@@ -10,9 +10,20 @@ pub const POSE_SCHEMA_VERSION: u32 = 4;
 
 /// Package 17 owns activation after successful dataset upgrade. No production
 /// caller can enable v4 serialization in this release.
+pub fn pose_writes_enabled(version: u32) -> bool {
+    #[cfg(test)]
+    if FIXTURE_WRITER.get() {
+        return version == POSE_SCHEMA_VERSION;
+    }
+    let _ = version;
+    false
+}
+
+#[cfg(test)]
+thread_local! { static FIXTURE_WRITER:std::cell::Cell<bool>=const {std::cell::Cell::new(false)}; }
+
 pub(crate) fn validate_pose_write(version: u32) -> DomainResult<()> {
-    const V4_WRITES_ENABLED: bool = false;
-    if version == POSE_SCHEMA_VERSION && V4_WRITES_ENABLED {
+    if pose_writes_enabled(version) {
         Ok(())
     } else {
         Err(invalid("pose writes require the v4 dataset upgrade"))
@@ -325,4 +336,111 @@ pub(crate) fn serialize_artifact_version<S: serde::Serializer>(
         validate_pose_write(*version).map_err(serde::ser::Error::custom)?;
     }
     serializer.serialize_u32(*version)
+}
+
+impl EventLogEntry {
+    /// Attach the four-state draft evidence to a staged annotation command.
+    /// The command codec omits unanswered points and emits explicit absent points.
+    pub fn bind_pose_command_drafts(&mut self, history: &PoseHistory) -> DomainResult<()> {
+        let EventPayload::Workflow { event } = &self.payload else {
+            return Ok(());
+        };
+        let (id, geometries) = match event.as_ref() {
+            WorkflowEvent::DraftSaved {
+                assignment_id,
+                geometry,
+                ..
+            } => (assignment_id, vec![geometry]),
+            WorkflowEvent::EditsSaved {
+                assignment_id,
+                edits,
+                ..
+            } => (
+                assignment_id,
+                edits
+                    .changes
+                    .iter()
+                    .filter_map(|c| match c {
+                        ReviewCorrectionChange::Add { geometry, .. }
+                        | ReviewCorrectionChange::Edit { geometry, .. } => Some(geometry),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            _ => return Ok(()),
+        };
+        let mut drafts = Vec::new();
+        for g in geometries
+            .into_iter()
+            .filter_map(AnnotationGeometry::as_skeleton)
+        {
+            let revision = history
+                .assignments
+                .get(id)
+                .ok_or_else(|| invalid("pose draft needs a pinned assignment"))?;
+            let slots = revision
+                .layout
+                .keypoints
+                .iter()
+                .map(|k| match g.keypoints.iter().find(|p| p.name == k.name) {
+                    None => Ok(PoseSlot::Unanswered),
+                    Some(p) => match (&p.state, p.point) {
+                        (KeypointState::Visible, Some(p)) => Ok(PoseSlot::Positioned(p)),
+                        (KeypointState::Hidden, Some(p)) => Ok(PoseSlot::Occluded(p)),
+                        (KeypointState::Absent, None) => Ok(PoseSlot::Absent),
+                        _ => Err(invalid("invalid draft point")),
+                    },
+                })
+                .collect::<DomainResult<_>>()?;
+            let draft = PoseDraft {
+                pin: revision.pin()?,
+                slots,
+            };
+            if draft.geometry(revision)? != *g {
+                return Err(invalid("draft differs from pinned geometry"));
+            }
+            drafts.push(draft);
+        }
+        if !drafts.is_empty() {
+            self.pose = Some(PoseFacts::Drafts { drafts });
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod writer_tests {
+    use super::*;
+    #[test]
+    fn activated_writer_replays_skipped_four_state_drafts_for_the_next_worker() {
+        let mut state = ImageState::new("img_1".into());
+        let lines = include_str!("../tests/fixtures/mixed-events.jsonl")
+            .lines()
+            .chain(include_str!("../tests/fixtures/pose-v4.jsonl").lines());
+        FIXTURE_WRITER.set(true);
+        for line in lines {
+            let mut event: EventLogEntry = serde_json::from_str(line).unwrap();
+            if matches!(event.pose, Some(PoseFacts::Drafts { .. })) {
+                let expected = event.pose.take();
+                event
+                    .bind_pose_command_drafts(state.pose_history.as_ref().unwrap())
+                    .unwrap();
+                assert_eq!(event.pose, expected);
+            }
+            let bytes = serde_json::to_vec(&event).unwrap();
+            state
+                .apply_event(&serde_json::from_slice(&bytes).unwrap())
+                .unwrap();
+        }
+        FIXTURE_WRITER.set(false);
+        assert!(matches!(
+            &state.resumed_pose_drafts(&"b".into()).unwrap().unwrap()[0].slots[..],
+            [
+                PoseSlot::Positioned(_),
+                PoseSlot::Occluded(_),
+                PoseSlot::Absent,
+                PoseSlot::Unanswered
+            ]
+        ));
+    }
 }

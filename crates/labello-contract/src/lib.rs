@@ -138,7 +138,7 @@ pub enum ClaimBlockReason {
     WorkflowDisabled,
 }
 
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkItemTarget {
     pub dataset_id: String,
@@ -218,7 +218,7 @@ pub struct WorkspaceToken {
     pub workspace_token: String,
 }
 
-#[derive(Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkKind {
     Annotation,
@@ -252,7 +252,7 @@ pub struct AcquireWorkspaceItem {
     pub excluded_assignment_ids: Vec<String>,
 }
 
-#[derive(Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkspaceTarget {
     pub workspace_token: String,
@@ -272,6 +272,8 @@ pub struct WorkspaceConfirmation {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub editor: Option<Box<annotation_work::AnnotationEditor>>,
     pub assignment_id: String,
     pub image_id: String,
     pub task_id: String,
@@ -308,3 +310,4 @@ pub struct TakeoverResult {
     pub assignment_id: String,
     pub generation: DecimalU64,
 }
+pub mod annotation_work;

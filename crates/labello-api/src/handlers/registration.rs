@@ -218,6 +218,12 @@ fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
             }),
         )
         .api_route(
+            "/work/command",
+            post_with(workspace::command, |op| {
+                contract::work_command(op).id("annotationCommand")
+            }),
+        )
+        .api_route(
             "/work/confirm",
             post_with(workspace::confirm, |op| {
                 contract::work_command(op).id("confirmWorkspaceItem")

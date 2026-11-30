@@ -6,9 +6,11 @@ use labello_domain::{
 };
 
 mod availability;
+pub(super) mod commands;
 mod edits;
 mod history;
 mod preparation;
+mod projection;
 pub(super) mod workspace;
 use workspace::{Workspace, WorkspaceLease};
 #[cfg(test)]
@@ -683,6 +685,7 @@ impl DatasetRepository {
             .ok_or_else(|| StorageError::InvalidAssignment("workflow does not exist".into()))?;
         if let Some(w) = workspace {
             self.require_open_selection(selection, w).await?;
+            self.prepare_review_history().await?;
         }
         if box_claim && task.annotation_type != labello_domain::AnnotationType::BoundingBox {
             return Err(StorageError::InvalidAssignment(
@@ -703,6 +706,7 @@ impl DatasetRepository {
                 .has_independent_workflow_review(&metadata, user)
                 .await?;
         let mut excluded = excluded.to_vec();
+        let mut latest_workspace_visit = None;
         // Workspace, actor and selection are already bound by the lease. The
         // set of acknowledged assignments distinguishes successive prefetches.
         let prefetch_request = (prefetch && workspace.is_some()).then(|| {
@@ -765,6 +769,32 @@ impl DatasetRepository {
                 .into();
             }
             for assignment in &state.assignments {
+                if let Some(tab) = workspace
+                    && workspace::scoped(&assignment.assignment_id)
+                    && assignment.assigned_to == *user
+                    && assignment.task_id == selection.task_id
+                    && assignment.kind == selection.kind
+                    && let Some(context) = state.workflow_assignments.get(&assignment.assignment_id)
+                    && context.item.variant() == selection.variant
+                    && state.workflow_seen.contains_key(&assignment.assignment_id)
+                    && latest_workspace_visit
+                        .as_ref()
+                        .is_none_or(|(time, _, _, _)| assignment.updated_at > *time)
+                    && self
+                        .binding(image, &assignment.assignment_id)
+                        .await?
+                        .is_some_and(|binding| binding.owner == tab.0)
+                {
+                    latest_workspace_visit = Some((
+                        assignment.updated_at,
+                        assignment.status.clone(),
+                        assignment.assignment_id.clone(),
+                        WorkflowItemRef {
+                            image_id: image.clone(),
+                            item: context.item.clone(),
+                        },
+                    ));
+                }
                 if excluded_ids.contains(&assignment.assignment_id)
                     && assignment.assigned_to == *user
                     && assignment.task_id == selection.task_id
@@ -799,6 +829,11 @@ impl DatasetRepository {
                     reusable.push(item);
                 }
             }
+        }
+        if let Some((_, AssignmentStatus::Cancelled, id, item)) = latest_workspace_visit
+            && self.load_events(&item.image_id).await?.iter().rev().any(|e| e.event_id.as_str().ends_with("_skip") && matches!(&e.payload, EventPayload::AssignmentUpdated { assignment } if assignment.assignment_id == id))
+        {
+            excluded.push(item);
         }
         // An evicted request may still have an unseen lease. Prefer eligible work
         // already held by this tab before allocating another reservation.
@@ -1013,6 +1048,9 @@ impl DatasetRepository {
                         } else {
                             None
                         };
+                        if workspace.is_some() {
+                            self.project_workspace(&metadata, &state, &mut item)?;
+                        }
                         (item, binding, false)
                     } else {
                         if !claimable(&state, selection, &context, now) {
@@ -1094,6 +1132,9 @@ impl DatasetRepository {
                         if binding.is_some() {
                             item.writable = true;
                             item.generation = 1;
+                        }
+                        if workspace.is_some() {
+                            self.project_workspace(&metadata, &state, &mut item)?;
                         }
                         (item, binding, true)
                     };
@@ -1254,6 +1295,7 @@ impl DatasetRepository {
     ) -> StorageResult<ImageState> {
         self.refresh_item(user, context, mark_seen, false, None)
             .await
+            .map(|(state, _)| state)
     }
 
     pub async fn display_box_object(
@@ -1262,7 +1304,7 @@ impl DatasetRepository {
         context: AssignmentContext<'_>,
     ) -> StorageResult<ClaimedItem> {
         let assignment_id = context.assignment_id.clone();
-        let state = self.refresh_item(user, context, true, true, None).await?;
+        let (state, _) = self.refresh_item(user, context, true, true, None).await?;
         let assignment = state
             .assignments
             .iter()
@@ -1278,7 +1320,7 @@ impl DatasetRepository {
         mark_seen: bool,
         box_only: bool,
         workspace: Option<&WorkspaceLease<'_>>,
-    ) -> StorageResult<ImageState> {
+    ) -> StorageResult<(ImageState, Option<ClaimedItem>)> {
         self.ensure_artifact_migration().await?;
         let _config = self.review_config_lock.read().await;
         let _admission = self.assignment_claim_lock.lock().await;
@@ -1423,7 +1465,7 @@ impl DatasetRepository {
             .1;
         drop(_image);
         if !mark_seen {
-            return Ok(state);
+            return Ok((state, None));
         }
         self.prepare_review_history().await?;
         let mut keep = self
@@ -1451,10 +1493,31 @@ impl DatasetRepository {
         .await?;
         if box_only || workspace.is_some() {
             // History cleanup can release an older lease on this same image.
-            return self.load_image_state(context.image_id).await;
+            let state = self.load_image_state(context.image_id).await?;
+            let assignment = state
+                .assignments
+                .iter()
+                .find(|a| &a.assignment_id == context.assignment_id)
+                .expect("displayed assignment");
+            let projected = if let Some(lease) = workspace {
+                let mut item = claimed_item(&state, assignment.clone());
+                item.generation = lease.generation;
+                item.writable = true;
+                self.project_workspace(&metadata, &state, &mut item)?;
+                Some(item)
+            } else {
+                None
+            };
+            return Ok((state, projected));
         }
-        Ok(state)
+        Ok((state, None))
     }
+}
+
+fn requires_suggestion_decision(state: &ImageState, task: &TaskId, item: &WorkflowItem) -> bool {
+    matches!(item, WorkflowItem::Object { object: object @ WorkflowObject::Prelabel { .. } }
+        if !state.workflow_annotation_confirmed(task, object)
+        && !state.active_annotations().any(|a| &a.task_id == task && state.workflow_object_matches_annotation(item, a)))
 }
 
 fn require_box_object(
@@ -1477,6 +1540,7 @@ fn require_box_object(
 
 fn claimed_item(state: &ImageState, assignment: Assignment) -> ClaimedItem {
     ClaimedItem {
+        editor: None,
         generation: 0,
         writable: false,
         revision: box_revision(state, &assignment.assignment_id),
@@ -1523,6 +1587,9 @@ impl DatasetRepository {
         )?;
         ensure_assignment_target_exists(&metadata, context.image_id, context.task_id)?;
         let task = metadata.task(context.task_id).expect("validated task");
+        if workspace.is_some() {
+            self.prepare_review_history().await?;
+        }
         let lock = self.image_lock(context.image_id);
         let _guard = lock.lock().await;
         let state = self.load_image_state(context.image_id).await?;
@@ -1582,9 +1649,23 @@ impl DatasetRepository {
                 "item already confirmed".into(),
             ));
         }
-        if !task.enabled || box_revision(&state, context.assignment_id) != revision {
+        let expected = if let Some(lease) = workspace {
+            self.workspace_revision(&metadata, &state, assignment, lease.generation)?
+        } else {
+            box_revision(&state, context.assignment_id)
+        };
+        if !task.enabled || expected != revision {
             return Err(StorageError::AssignmentConflict(
                 "work item revision changed".into(),
+            ));
+        }
+        if requires_suggestion_decision(
+            &state,
+            context.task_id,
+            &state.workflow_assignments[context.assignment_id].item,
+        ) {
+            return Err(StorageError::InvalidAssignment(
+                "confirm acceptance or deletion of the displayed suggestion".into(),
             ));
         }
         let actor = Actor {

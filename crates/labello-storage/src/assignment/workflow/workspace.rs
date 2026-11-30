@@ -76,7 +76,10 @@ fn conflict() -> StorageError {
 }
 
 /// Create the image or departure directory before publishing verifier files.
-async fn write_private<T: Serialize>(path: &std::path::Path, value: &T) -> StorageResult<()> {
+pub(super) async fn write_private<T: Serialize>(
+    path: &std::path::Path,
+    value: &T,
+) -> StorageResult<()> {
     use crate::error::PathIo;
     let directory = path.parent().expect("workspace record has a directory");
     crate::fsjson::create_dir_all_synced(directory).await?;
@@ -180,7 +183,7 @@ impl DatasetRepository {
     ) -> StorageResult<()> {
         write_private(&self.binding_path(image, id), binding).await
     }
-    pub(super) async fn verify_binding(
+    pub(in crate::assignment) async fn verify_binding(
         &self,
         target: &AssignmentContext<'_>,
         lease: &WorkspaceLease<'_>,
@@ -201,23 +204,10 @@ impl DatasetRepository {
         target: AssignmentContext<'_>,
         lease: &WorkspaceLease<'_>,
     ) -> StorageResult<ClaimedItem> {
-        let id = target.assignment_id.clone();
-        let state = self
-            .refresh_item(user, target, true, false, Some(lease))
-            .await?;
-        let assignment = state
-            .assignments
-            .iter()
-            .find(|a| {
-                a.assignment_id == id
-                    && a.status == AssignmentStatus::Active
-                    && !assignment_is_expired(a, labello_domain::now())
-            })
-            .ok_or_else(conflict)?;
-        let mut item = claimed_item(&state, assignment.clone());
-        item.writable = true;
-        item.generation = lease.generation;
-        Ok(item)
+        self.refresh_item(user, target, true, false, Some(lease))
+            .await?
+            .1
+            .ok_or_else(conflict)
     }
 
     pub async fn change_workspace_lease(
