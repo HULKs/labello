@@ -309,6 +309,12 @@ fn documented_routes(
             }),
         )
         .api_route(
+            "/work/queue-choices",
+            post_with(workspace::queue_choices, |op| {
+                contract::work_command(op).id("workspaceQueueChoices")
+            }),
+        )
+        .api_route(
             "/work/acquire",
             post_with(workspace::acquire, |op| {
                 contract::work_command(op).id("acquireWorkspaceItem")

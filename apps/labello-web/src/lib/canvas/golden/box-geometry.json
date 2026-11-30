@@ -1,0 +1,862 @@
+{
+	"$comment": "Golden vectors for the box canvas (decision 04). Every expected value is computed by hand from the contract, not from the code under test. Image coordinates are original-image pixels with a top-left origin; screen coordinates are CSS pixels relative to the viewport's top-left corner. Gestures are given in screen pixels so Playwright can replay them with real pointer events at any device pixel ratio. The wire section mirrors labello_domain::geometry::BoundingBox::validate, so a Rust test can consume it unchanged.",
+	"version": 1,
+	"tolerance": 1e-6,
+	"transform": [
+		{
+			"name": "a 4:3 image fills a 4:3 viewport",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"ops": [],
+			"expect": { "zoom": 1, "scale": 0.5, "offsetX": 0, "offsetY": 0 },
+			"points": [
+				{ "screen": { "x": 400, "y": 300 }, "image": { "x": 800, "y": 600 } },
+				{ "screen": { "x": 0, "y": 0 }, "image": { "x": 0, "y": 0 } }
+			]
+		},
+		{
+			"name": "a square image is letterboxed and centred",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1000, "height": 1000 },
+			"ops": [],
+			"expect": { "zoom": 1, "scale": 0.6, "offsetX": 100, "offsetY": 0 },
+			"points": [
+				{ "screen": { "x": 100, "y": 0 }, "image": { "x": 0, "y": 0 } },
+				{ "screen": { "x": 400, "y": 300 }, "image": { "x": 500, "y": 500 } }
+			]
+		},
+		{
+			"name": "a portrait image is pillarboxed",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 600, "height": 1200 },
+			"ops": [],
+			"expect": { "zoom": 1, "scale": 0.5, "offsetX": 250, "offsetY": 0 },
+			"points": [{ "screen": { "x": 550, "y": 600 }, "image": { "x": 600, "y": 1200 } }]
+		},
+		{
+			"name": "zooming at the centre keeps the centre",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"ops": [{ "zoomAt": { "anchor": { "x": 400, "y": 300 }, "factor": 2 } }],
+			"expect": { "zoom": 2, "scale": 1, "offsetX": -400, "offsetY": -300 },
+			"points": [{ "screen": { "x": 400, "y": 300 }, "image": { "x": 800, "y": 600 } }]
+		},
+		{
+			"name": "zooming at the top-left corner pins the corner",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"ops": [{ "zoomAt": { "anchor": { "x": 0, "y": 0 }, "factor": 2 } }],
+			"expect": { "zoom": 2, "scale": 1, "offsetX": 0, "offsetY": 0 },
+			"points": []
+		},
+		{
+			"name": "zooming out below fit stops at fit",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"ops": [{ "zoomAt": { "anchor": { "x": 100, "y": 100 }, "factor": 0.5 } }],
+			"expect": { "zoom": 1, "scale": 0.5, "offsetX": 0, "offsetY": 0 },
+			"points": []
+		},
+		{
+			"name": "zoom stops at 48x",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"ops": [{ "zoomAt": { "anchor": { "x": 400, "y": 300 }, "factor": 100 } }],
+			"expect": { "zoom": 48, "scale": 24, "offsetX": -18800, "offsetY": -14100 },
+			"points": [{ "screen": { "x": 400, "y": 300 }, "image": { "x": 800, "y": 600 } }]
+		},
+		{
+			"name": "panning stops at the fitted footprint",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"ops": [
+				{ "zoomAt": { "anchor": { "x": 400, "y": 300 }, "factor": 2 } },
+				{ "pan": { "dx": 1000, "dy": 1000 } }
+			],
+			"expect": { "zoom": 2, "scale": 1, "offsetX": 0, "offsetY": 0 },
+			"points": []
+		},
+		{
+			"name": "a letterboxed image cannot be panned at fit",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1000, "height": 1000 },
+			"ops": [{ "pan": { "dx": 50, "dy": -20 } }],
+			"expect": { "zoom": 1, "scale": 0.6, "offsetX": 100, "offsetY": 0 },
+			"points": []
+		},
+		{
+			"name": "a letterboxed axis pans only within its footprint when zoomed",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1000, "height": 1000 },
+			"ops": [
+				{ "zoomAt": { "anchor": { "x": 400, "y": 300 }, "factor": 1.5 } },
+				{ "pan": { "dx": 500, "dy": 0 } }
+			],
+			"expect": { "zoom": 1.5, "scale": 0.9, "offsetX": 100, "offsetY": -150 },
+			"points": []
+		},
+		{
+			"name": "refocus frames an object with margin",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"ops": [{ "focus": { "x": 700, "y": 500, "width": 100, "height": 100 } }],
+			"expect": {
+				"zoom": 8.888888888888889,
+				"scale": 4.444444444444445,
+				"offsetX": -2933.3333333333335,
+				"offsetY": -2144.4444444444443
+			},
+			"points": [{ "screen": { "x": 400, "y": 300 }, "image": { "x": 750, "y": 550 } }]
+		},
+		{
+			"name": "refocus on a tiny object shows the minimum span",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"ops": [{ "focus": { "x": 800, "y": 600, "width": 2, "height": 2 } }],
+			"expect": { "zoom": 25, "scale": 12.5, "offsetX": -9612.5, "offsetY": -7212.5 },
+			"points": []
+		},
+		{
+			"name": "an unzoomed view stays fitted when the viewport resizes",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"ops": [{ "resize": { "width": 400, "height": 400 } }],
+			"expect": { "zoom": 1, "scale": 0.25, "offsetX": 0, "offsetY": 50 },
+			"points": []
+		}
+	],
+	"wheel": [
+		{
+			"name": "scrolling down zooms out",
+			"deltaX": 0,
+			"deltaY": 100,
+			"factor": 0.6065306597126334
+		},
+		{ "name": "scrolling up zooms in", "deltaX": 0, "deltaY": -100, "factor": 1.6487212707001282 },
+		{
+			"name": "the horizontal axis wins when it dominates",
+			"deltaX": 300,
+			"deltaY": 10,
+			"factor": 0.22313016014842982
+		},
+		{
+			"name": "a delta is limited to 500",
+			"deltaX": -1000,
+			"deltaY": 0,
+			"factor": 12.182493960703473
+		},
+		{
+			"name": "the vertical axis wins ties",
+			"deltaX": 50,
+			"deltaY": -50,
+			"factor": 1.2840254166877414
+		}
+	],
+	"hits": {
+		"image": { "width": 1600, "height": 1200 },
+		"scale": 0.5,
+		"objects": [
+			{
+				"id": "a",
+				"classId": "robot",
+				"role": "editable",
+				"rect": { "x": 100, "y": 100, "width": 400, "height": 300 }
+			},
+			{
+				"id": "b",
+				"classId": "robot",
+				"role": "editable",
+				"rect": { "x": 300, "y": 200, "width": 400, "height": 300 }
+			},
+			{
+				"id": "c",
+				"classId": "ball",
+				"role": "context",
+				"rect": { "x": 900, "y": 100, "width": 200, "height": 200 }
+			},
+			{
+				"id": "d",
+				"classId": "robot",
+				"role": "locked",
+				"rect": { "x": 900, "y": 700, "width": 200, "height": 200 }
+			},
+			{
+				"id": "s",
+				"classId": "robot",
+				"role": "suggested",
+				"rect": { "x": 1200, "y": 700, "width": 200, "height": 200 }
+			},
+			{
+				"id": "t",
+				"classId": "robot",
+				"role": "editable",
+				"rect": { "x": 500, "y": 800, "width": 10, "height": 10 }
+			}
+		],
+		"cases": [
+			{
+				"name": "blank space starts a box",
+				"selected": null,
+				"point": { "x": 1500, "y": 1100 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"expect": { "kind": "create" }
+			},
+			{
+				"name": "blank space does nothing in Objects",
+				"selected": null,
+				"point": { "x": 1500, "y": 1100 },
+				"pointer": "mouse",
+				"canCreate": false,
+				"expect": { "kind": "none" }
+			},
+			{
+				"name": "the top box wins an overlap",
+				"selected": null,
+				"point": { "x": 350, "y": 250 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"expect": { "kind": "select", "id": "b" }
+			},
+			{
+				"name": "the selected box's interior wins an overlap",
+				"selected": "a",
+				"point": { "x": 350, "y": 250 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"expect": { "kind": "move", "id": "a" }
+			},
+			{
+				"name": "a corner handle at its centre",
+				"selected": "a",
+				"point": { "x": 100, "y": 100 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"expect": { "kind": "handle", "id": "a", "handle": "nw" }
+			},
+			{
+				"name": "a handle within 12 CSS pixels from outside",
+				"selected": "a",
+				"point": { "x": 80, "y": 100 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"expect": { "kind": "handle", "id": "a", "handle": "nw" }
+			},
+			{
+				"name": "beyond 12 CSS pixels the handle is missed",
+				"selected": "a",
+				"point": { "x": 74, "y": 100 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"expect": { "kind": "create" }
+			},
+			{
+				"name": "touch reaches a handle 20 CSS pixels away",
+				"selected": "a",
+				"point": { "x": 60, "y": 100 },
+				"pointer": "touch",
+				"canCreate": true,
+				"expect": { "kind": "handle", "id": "a", "handle": "nw" }
+			},
+			{
+				"name": "a mouse misses the same handle",
+				"selected": "a",
+				"point": { "x": 60, "y": 100 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"expect": { "kind": "create" }
+			},
+			{
+				"name": "the middle of a tiny box moves it",
+				"selected": "t",
+				"point": { "x": 505, "y": 805 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"expect": { "kind": "move", "id": "t" }
+			},
+			{
+				"name": "the nearest handle wins outside a tiny box",
+				"selected": "t",
+				"point": { "x": 500, "y": 790 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"expect": { "kind": "handle", "id": "t", "handle": "nw" }
+			},
+			{
+				"name": "an edge handle beats the interior",
+				"selected": "a",
+				"point": { "x": 300, "y": 105 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"expect": { "kind": "handle", "id": "a", "handle": "n" }
+			},
+			{
+				"name": "another workflow's box is never hit",
+				"selected": null,
+				"point": { "x": 1000, "y": 200 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"expect": { "kind": "create" }
+			},
+			{
+				"name": "a locked box selects but never moves",
+				"selected": "d",
+				"point": { "x": 900, "y": 700 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"expect": { "kind": "select", "id": "d" }
+			},
+			{
+				"name": "a selected suggestion moves",
+				"selected": "s",
+				"point": { "x": 1300, "y": 800 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"expect": { "kind": "move", "id": "s" }
+			},
+			{
+				"name": "the outline counts within 3 CSS pixels",
+				"selected": null,
+				"point": { "x": 96, "y": 150 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"expect": { "kind": "select", "id": "a" }
+			},
+			{
+				"name": "read-only selects instead of resizing",
+				"selected": "a",
+				"point": { "x": 100, "y": 100 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"readOnly": true,
+				"expect": { "kind": "select", "id": "a" }
+			},
+			{
+				"name": "the letterbox is not image space",
+				"selected": null,
+				"point": { "x": -10, "y": 500 },
+				"pointer": "mouse",
+				"canCreate": true,
+				"expect": { "kind": "none" }
+			}
+		]
+	},
+	"gestures": [
+		{
+			"name": "draw toward the bottom right",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [],
+			"selected": null,
+			"canCreate": true,
+			"path": [
+				{ "x": 100, "y": 100 },
+				{ "x": 150, "y": 140 },
+				{ "x": 300, "y": 250 }
+			],
+			"expect": {
+				"edit": { "kind": "add", "rect": { "x": 200, "y": 200, "width": 400, "height": 300 } },
+				"selected": "new-1"
+			}
+		},
+		{
+			"name": "draw toward the top left",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [],
+			"selected": null,
+			"canCreate": true,
+			"path": [
+				{ "x": 300, "y": 250 },
+				{ "x": 200, "y": 200 },
+				{ "x": 100, "y": 100 }
+			],
+			"expect": {
+				"edit": { "kind": "add", "rect": { "x": 200, "y": 200, "width": 400, "height": 300 } },
+				"selected": "new-1"
+			}
+		},
+		{
+			"name": "draw toward the top right",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [],
+			"selected": null,
+			"canCreate": true,
+			"path": [
+				{ "x": 100, "y": 250 },
+				{ "x": 300, "y": 100 }
+			],
+			"expect": {
+				"edit": { "kind": "add", "rect": { "x": 200, "y": 200, "width": 400, "height": 300 } },
+				"selected": "new-1"
+			}
+		},
+		{
+			"name": "a drag narrower than 3 screen pixels makes no box",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [],
+			"selected": null,
+			"canCreate": true,
+			"path": [
+				{ "x": 100, "y": 100 },
+				{ "x": 102, "y": 150 }
+			],
+			"expect": { "edit": null, "selected": null }
+		},
+		{
+			"name": "a click makes no box",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [],
+			"selected": null,
+			"canCreate": true,
+			"path": [
+				{ "x": 100, "y": 100 },
+				{ "x": 100, "y": 100 }
+			],
+			"expect": { "edit": null, "selected": null }
+		},
+		{
+			"name": "drawing past the edge clamps to the image",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [],
+			"selected": null,
+			"canCreate": true,
+			"path": [
+				{ "x": 700, "y": 500 },
+				{ "x": 900, "y": 700 }
+			],
+			"expect": {
+				"edit": { "kind": "add", "rect": { "x": 1400, "y": 1000, "width": 200, "height": 200 } },
+				"selected": "new-1"
+			}
+		},
+		{
+			"name": "Objects never draws",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [],
+			"selected": null,
+			"canCreate": false,
+			"path": [
+				{ "x": 100, "y": 100 },
+				{ "x": 300, "y": 250 }
+			],
+			"expect": { "edit": null, "selected": null }
+		},
+		{
+			"name": "a move keeps both extents",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [
+				{
+					"id": "a",
+					"classId": "robot",
+					"role": "editable",
+					"rect": { "x": 100, "y": 100, "width": 400, "height": 300 }
+				}
+			],
+			"selected": "a",
+			"canCreate": true,
+			"path": [
+				{ "x": 150, "y": 150 },
+				{ "x": 180, "y": 160 },
+				{ "x": 200, "y": 175 }
+			],
+			"expect": {
+				"edit": {
+					"kind": "change",
+					"id": "a",
+					"rect": { "x": 200, "y": 150, "width": 400, "height": 300 }
+				},
+				"selected": "a"
+			}
+		},
+		{
+			"name": "a move clamps each axis to the image",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [
+				{
+					"id": "a",
+					"classId": "robot",
+					"role": "editable",
+					"rect": { "x": 100, "y": 100, "width": 400, "height": 300 }
+				}
+			],
+			"selected": "a",
+			"canCreate": true,
+			"path": [
+				{ "x": 150, "y": 150 },
+				{ "x": -200, "y": 175 }
+			],
+			"expect": {
+				"edit": {
+					"kind": "change",
+					"id": "a",
+					"rect": { "x": 0, "y": 150, "width": 400, "height": 300 }
+				},
+				"selected": "a"
+			}
+		},
+		{
+			"name": "the south-east handle keeps the north-west corner",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [
+				{
+					"id": "a",
+					"classId": "robot",
+					"role": "editable",
+					"rect": { "x": 100, "y": 100, "width": 400, "height": 300 }
+				}
+			],
+			"selected": "a",
+			"canCreate": true,
+			"path": [
+				{ "x": 250, "y": 200 },
+				{ "x": 300, "y": 260 }
+			],
+			"expect": {
+				"edit": {
+					"kind": "change",
+					"id": "a",
+					"rect": { "x": 100, "y": 100, "width": 500, "height": 420 }
+				},
+				"selected": "a"
+			}
+		},
+		{
+			"name": "a side handle changes one axis",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [
+				{
+					"id": "a",
+					"classId": "robot",
+					"role": "editable",
+					"rect": { "x": 100, "y": 100, "width": 400, "height": 300 }
+				}
+			],
+			"selected": "a",
+			"canCreate": true,
+			"path": [
+				{ "x": 250, "y": 125 },
+				{ "x": 200, "y": 300 }
+			],
+			"expect": {
+				"edit": {
+					"kind": "change",
+					"id": "a",
+					"rect": { "x": 100, "y": 100, "width": 300, "height": 300 }
+				},
+				"selected": "a"
+			}
+		},
+		{
+			"name": "a resize cannot cross the fixed edge",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [
+				{
+					"id": "a",
+					"classId": "robot",
+					"role": "editable",
+					"rect": { "x": 100, "y": 100, "width": 400, "height": 300 }
+				}
+			],
+			"selected": "a",
+			"canCreate": true,
+			"path": [
+				{ "x": 50, "y": 125 },
+				{ "x": 400, "y": 125 }
+			],
+			"expect": {
+				"edit": {
+					"kind": "change",
+					"id": "a",
+					"rect": { "x": 499.9984, "y": 100, "width": 0.0016, "height": 300 }
+				},
+				"selected": "a"
+			}
+		},
+		{
+			"name": "a corner dragged off the image stops at the edge",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [
+				{
+					"id": "a",
+					"classId": "robot",
+					"role": "editable",
+					"rect": { "x": 100, "y": 100, "width": 400, "height": 300 }
+				}
+			],
+			"selected": "a",
+			"canCreate": true,
+			"path": [
+				{ "x": 50, "y": 50 },
+				{ "x": -100, "y": -100 }
+			],
+			"expect": {
+				"edit": {
+					"kind": "change",
+					"id": "a",
+					"rect": { "x": 0, "y": 0, "width": 500, "height": 400 }
+				},
+				"selected": "a"
+			}
+		},
+		{
+			"name": "a press on another box selects it without moving it",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [
+				{
+					"id": "a",
+					"classId": "robot",
+					"role": "editable",
+					"rect": { "x": 100, "y": 100, "width": 400, "height": 300 }
+				},
+				{
+					"id": "b",
+					"classId": "robot",
+					"role": "editable",
+					"rect": { "x": 300, "y": 200, "width": 400, "height": 300 }
+				}
+			],
+			"selected": "a",
+			"canCreate": true,
+			"path": [
+				{ "x": 300, "y": 225 },
+				{ "x": 350, "y": 260 }
+			],
+			"expect": { "edit": null, "selected": "b" }
+		},
+		{
+			"name": "a click on the selected box changes nothing",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [
+				{
+					"id": "a",
+					"classId": "robot",
+					"role": "editable",
+					"rect": { "x": 100, "y": 100, "width": 400, "height": 300 }
+				}
+			],
+			"selected": "a",
+			"canCreate": true,
+			"path": [
+				{ "x": 150, "y": 150 },
+				{ "x": 150, "y": 150 }
+			],
+			"expect": { "edit": null, "selected": "a" }
+		},
+		{
+			"name": "a sub-epsilon move is no edit",
+			"replay": false,
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [
+				{
+					"id": "a",
+					"classId": "robot",
+					"role": "editable",
+					"rect": { "x": 100, "y": 100, "width": 400, "height": 300 }
+				}
+			],
+			"selected": "a",
+			"canCreate": true,
+			"path": [
+				{ "x": 150, "y": 150 },
+				{ "x": 150.00001, "y": 150 }
+			],
+			"expect": { "edit": null, "selected": "a" }
+		},
+		{
+			"name": "drawing at 2x zoom",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"view": { "zoom": 2, "offsetX": -400, "offsetY": -300 },
+			"objects": [],
+			"selected": null,
+			"canCreate": true,
+			"path": [
+				{ "x": 400, "y": 300 },
+				{ "x": 410, "y": 310 }
+			],
+			"expect": {
+				"edit": { "kind": "add", "rect": { "x": 800, "y": 600, "width": 10, "height": 10 } },
+				"selected": "new-1"
+			}
+		},
+		{
+			"name": "the creation floor is in screen pixels at 48x",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"view": { "zoom": 48, "offsetX": -18800, "offsetY": -14100 },
+			"objects": [],
+			"selected": null,
+			"canCreate": true,
+			"path": [
+				{ "x": 400, "y": 300 },
+				{ "x": 403, "y": 303 }
+			],
+			"expect": {
+				"edit": { "kind": "add", "rect": { "x": 800, "y": 600, "width": 0.125, "height": 0.125 } },
+				"selected": "new-1"
+			}
+		},
+		{
+			"name": "drawing in a letterboxed image",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1000, "height": 1000 },
+			"objects": [],
+			"selected": null,
+			"canCreate": true,
+			"path": [
+				{ "x": 100, "y": 0 },
+				{ "x": 160, "y": 60 }
+			],
+			"expect": {
+				"edit": { "kind": "add", "rect": { "x": 0, "y": 0, "width": 100, "height": 100 } },
+				"selected": "new-1"
+			}
+		},
+		{
+			"name": "Escape before release abandons the box",
+			"container": { "width": 800, "height": 600 },
+			"image": { "width": 1600, "height": 1200 },
+			"objects": [],
+			"selected": null,
+			"canCreate": true,
+			"path": [
+				{ "x": 100, "y": 100 },
+				{ "x": 300, "y": 250 }
+			],
+			"cancel": true,
+			"expect": { "edit": null, "selected": null }
+		}
+	],
+	"keyboard": {
+		"image": { "width": 1600, "height": 1200 },
+		"cases": [
+			{
+				"name": "an arrow moves 1 pixel",
+				"rect": { "x": 100, "y": 100, "width": 400, "height": 300 },
+				"key": "ArrowRight",
+				"expect": { "x": 101, "y": 100, "width": 400, "height": 300 }
+			},
+			{
+				"name": "Shift moves 10 pixels",
+				"rect": { "x": 100, "y": 100, "width": 400, "height": 300 },
+				"key": "ArrowDown",
+				"shiftKey": true,
+				"expect": { "x": 100, "y": 110, "width": 400, "height": 300 }
+			},
+			{
+				"name": "Alt with Right widens by 1",
+				"rect": { "x": 100, "y": 100, "width": 400, "height": 300 },
+				"key": "ArrowRight",
+				"altKey": true,
+				"expect": { "x": 100, "y": 100, "width": 401, "height": 300 }
+			},
+			{
+				"name": "Alt with Left narrows by 1",
+				"rect": { "x": 100, "y": 100, "width": 400, "height": 300 },
+				"key": "ArrowLeft",
+				"altKey": true,
+				"expect": { "x": 100, "y": 100, "width": 399, "height": 300 }
+			},
+			{
+				"name": "Alt and Shift with Up lowers the height by 10",
+				"rect": { "x": 100, "y": 100, "width": 400, "height": 300 },
+				"key": "ArrowUp",
+				"altKey": true,
+				"shiftKey": true,
+				"expect": { "x": 100, "y": 100, "width": 400, "height": 290 }
+			},
+			{
+				"name": "a move stops at the image edge",
+				"rect": { "x": 0, "y": 100, "width": 400, "height": 300 },
+				"key": "ArrowLeft",
+				"expect": { "x": 0, "y": 100, "width": 400, "height": 300 }
+			},
+			{
+				"name": "a resize stops at the image edge",
+				"rect": { "x": 1200, "y": 100, "width": 400, "height": 300 },
+				"key": "ArrowRight",
+				"altKey": true,
+				"expect": { "x": 1200, "y": 100, "width": 400, "height": 300 }
+			},
+			{
+				"name": "a resize never inverts the box",
+				"rect": { "x": 100, "y": 100, "width": 1, "height": 1 },
+				"key": "ArrowLeft",
+				"altKey": true,
+				"shiftKey": true,
+				"expect": { "x": 100, "y": 100, "width": 0.0016, "height": 1 }
+			}
+		],
+		"create": [
+			{
+				"name": "Enter at fit adds a quarter-size box in the middle",
+				"visible": { "x": 0, "y": 0, "width": 1600, "height": 1200 },
+				"expect": { "x": 600, "y": 450, "width": 400, "height": 300 }
+			},
+			{
+				"name": "Enter when zoomed adds the box in the visible part",
+				"visible": { "x": 400, "y": 300, "width": 800, "height": 600 },
+				"expect": { "x": 700, "y": 525, "width": 200, "height": 150 }
+			}
+		]
+	},
+	"wire": [
+		{
+			"name": "a box normalizes against the original size",
+			"original": { "width": 1600, "height": 1200 },
+			"rect": { "x": 200, "y": 200, "width": 400, "height": 300 },
+			"expect": { "x": 0.125, "y": 0.16666666666666666, "width": 0.25, "height": 0.25 }
+		},
+		{
+			"name": "the whole image",
+			"original": { "width": 1600, "height": 1200 },
+			"rect": { "x": 0, "y": 0, "width": 1600, "height": 1200 },
+			"expect": { "x": 0, "y": 0, "width": 1, "height": 1 }
+		},
+		{
+			"name": "a zero width is rejected",
+			"original": { "width": 1600, "height": 1200 },
+			"rect": { "x": 200, "y": 200, "width": 0, "height": 300 },
+			"expect": null
+		},
+		{
+			"name": "a box past the right edge is rejected",
+			"original": { "width": 1600, "height": 1200 },
+			"rect": { "x": 1500, "y": 0, "width": 200, "height": 100 },
+			"expect": null
+		},
+		{
+			"name": "the edge tolerance is accepted",
+			"original": { "width": 1000, "height": 1000 },
+			"rect": { "x": 500, "y": 0, "width": 500.0005, "height": 10 },
+			"expect": { "x": 0.5, "y": 0, "width": 0.5000005, "height": 0.01 }
+		},
+		{
+			"name": "a negative origin is rejected",
+			"original": { "width": 1000, "height": 1000 },
+			"rect": { "x": -10, "y": 0, "width": 100, "height": 100 },
+			"expect": null
+		},
+		{
+			"name": "a zero image size is rejected",
+			"original": { "width": 0, "height": 1000 },
+			"rect": { "x": 0, "y": 0, "width": 10, "height": 10 },
+			"expect": null
+		}
+	]
+}

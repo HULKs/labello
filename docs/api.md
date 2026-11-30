@@ -210,8 +210,7 @@ handler; a data administrator cannot use this route to bypass those rules.
 direct `maxDifference` representation documented in
 [Server configuration](configuration.md#dataset-assignment-balance). The
 administration update route rejects ratio and tagged-policy shapes. Assignment
-statistics include the current annotation and review counts plus the task IDs
-blocked by the enforced window.
+statistics include the current annotation and review counts and empty legacy blocked-task sets.
 
 `DatasetMetadata.preloadQueueSize` and the administration update field of the
 same name are integers from 1 through 200. Missing values default to two. The
@@ -451,24 +450,12 @@ The assignment ID, image ID, task ID, actor, kind, current sequence, and live
 state are validated at the transaction boundary. Possessing an ID is not
 authorization.
 
-Availability and direct claims apply the current-count completion-balance
-decision. `AssignNextRequest.prefetch`, default false, adds prospective balance
-admission for upcoming work. It cannot be combined with `assignmentId` reclaim.
-`excludedImageIds` accepts at most 202 distinct validated IDs, covering the
-maximum queue, current image, and one skipped image. An imbalance-limited
-prefetch returns `{"reason":"imbalance_limit"}` with status 200 before the client
-fetches image resources. Other unavailable work still returns null; a successful
-claim retains the assignment-object response. The reason comes from the claim's
-admission decision, without another balance request.
-
-Availability responses include `queue.size` and `queue.eligibleAssignments`.
-The latter contains the caller's live, eligible reservation IDs for the requested
-kind, filtered by projected balance when enforcement is enabled. Clients also
-accept null from older or demonstration adapters as an omitted reservation filter.
-It is advisory and never renews leases. Clients must not apply an older response
-to reservations created after that request. The complete count, denominator, disabled-peer,
-zero-count, and exact-boundary contract is maintained in
-[Assignment](assignment.md#completion-balance).
+Claims use completion order for both foreground work and prefetch.
+`AssignNextRequest.prefetch` defaults to false and cannot be combined with
+`assignmentId` reclaim. `excludedImageIds` accepts up to 202 distinct IDs.
+An unavailable legacy image claim returns null. Availability includes
+`queue.size` and `queue.eligibleAssignments`, the caller's current eligible
+reservation IDs. See [Assignment](assignment.md#completion-balance).
 
 Review reopening and replacement follow the strict
 [queue history contract](assignment.md#previous-skip-and-partial-work).
@@ -525,7 +512,7 @@ generic unavailable explanation. The codes are `balance_limit`, `review_disabled
 `claimed_by_others`, `review_revision`, `import_excluded`, `review_finalized`,
 and `unavailable`.
 
-Task-level configuration and balance restrictions take precedence. Otherwise,
+Task-level configuration restrictions take precedence. The legacy balance code is reserved. Otherwise,
 any eligible image makes the task available. A specific image-level reason is
 reported only when all images have the same first restriction under the claim
 policy; mixed results use `unavailable`. Submitted and completed work needs no
@@ -893,6 +880,8 @@ with a 303 Location response.
 Open an EventSource on `/api/events` through Caddy (`GET /events` on the
 server). The endpoint requires a session cookie. Each SSE message has an
 `id` consisting of the server incarnation and a connection-local sequence.
+The global keybinding set includes the account preference `continueWithOtherWorkflows`. It defaults to false when absent. A queue-choices response repeats the preference for use at exhaustion.
+
 Saving account keybindings sends `preferencesChanged` to each active session of that account. The frame contains only its type.
 
 The JSON in `data` follows the generated `SessionEvent` union. Example frames:
@@ -980,6 +969,7 @@ Reusing a live handle identifies both callers as the same workspace.
 
 | Route | Request and result |
 | --- | --- |
+| `/work/queue-choices` | Submit the workspace selection for annotation or review. Returns ranked workflows, leading pass, unreserved image and last-workflow counts, downstream review demand, estimated yield, an optional switch, exhaustion and the account continuation preference. Set `stayHere` to dismiss at an item boundary. This command never claims. |
 | `/work/acquire` | Select a dataset, task, annotation or review, and Objects or Overview. Foreground and prefetch share the four acquisition outcomes. A claimed projection includes the source, revision, writable flag and decimal-string generation. Repeat a lost claim with the same selection and exclusions. |
 | `/work/display` | Acknowledge display of an exact writable generation and renew its lease. Acquire provides the read-only view for sibling tabs. |
 | `/work/takeover` | Submit the observed generation for an active assignment owned by the same user. Use the returned assignment ID and generation for subsequent commands. |

@@ -158,7 +158,6 @@ impl TaskCompletionProjection {
 }
 
 pub(crate) struct AssignmentProgress {
-    pub counts: BTreeMap<TaskId, usize>,
     pub reservations: Vec<Assignment>,
 }
 
@@ -181,6 +180,7 @@ impl Drop for CompletionPublication<'_> {
     }
 }
 
+#[cfg(test)]
 impl AssignmentProgress {
     pub(crate) fn outstanding(&self, task_id: &TaskId) -> usize {
         self.reservations
@@ -260,11 +260,6 @@ impl TaskCompletionCache {
         projection
             .reservations
             .retain(|_, assignment| !crate::assignment::assignment_is_expired(assignment, now));
-        let counts = if *kind == AssignmentKind::Annotation {
-            &projection.per_annotation_task
-        } else {
-            &projection.per_task
-        };
         let mut reservations = projection
             .reservations
             .values()
@@ -285,10 +280,7 @@ impl TaskCompletionCache {
         reservations.sort_by(|a, b| {
             (a.created_at, &a.assignment_id).cmp(&(b.created_at, &b.assignment_id))
         });
-        Some(AssignmentProgress {
-            counts: counts.clone(),
-            reservations,
-        })
+        Some(AssignmentProgress { reservations })
     }
 
     fn counts(&self, include_submitted: bool) -> Option<BTreeMap<TaskId, usize>> {
@@ -732,7 +724,6 @@ mod tests {
         duplicate.assignment_id = AssignmentId::from("duplicate");
         assert_eq!(
             AssignmentProgress {
-                counts: BTreeMap::new(),
                 reservations: vec![assignment, duplicate]
             }
             .outstanding(&task),

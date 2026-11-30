@@ -14,6 +14,16 @@ use labello_domain::RevisionSource;
 pub type TaskAssignmentAvailability =
     std::collections::BTreeMap<TaskId, Option<WorkflowUnavailableReason>>;
 
+#[derive(Clone, Debug, Default)]
+pub struct RoleQueues {
+    pub switch_dwell: u8,
+    pub passes: Vec<labello_domain::WorkflowAvailability>,
+    pub opportunities: Vec<(
+        labello_domain::QueueYield,
+        labello_contract::WorkflowOpportunity,
+    )>,
+}
+
 mod claim;
 mod inspection;
 mod migration;
@@ -24,7 +34,8 @@ mod revision;
 mod transaction;
 mod workflow;
 pub use workflow::commands::CommandResult;
-pub use workflow::workspace::{Workspace, WorkspaceLease};
+pub(crate) use workflow::workspace::DisplayFocuses;
+pub use workflow::workspace::{DisplayFocus, Workspace, WorkspaceLease};
 
 pub(crate) use migration::append_guide_invalidation_payloads;
 pub use migration::*;
@@ -43,6 +54,7 @@ pub struct AssignmentContext<'a> {
 }
 
 pub struct ClaimedItem {
+    pub display_focus: Option<DisplayFocus>,
     pub editor: Option<labello_contract::annotation_work::AnnotationEditor>,
     pub assignment: Assignment,
     pub item: labello_domain::WorkflowItem,

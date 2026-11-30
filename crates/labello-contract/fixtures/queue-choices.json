@@ -1,0 +1,16 @@
+{
+  "workflows": [
+    {
+      "taskId": "pose",
+      "name": "Pose",
+      "leadingPass": "overview",
+      "availableImages": 12,
+      "lastWorkflowImages": 12,
+      "needsReviewNext": 12,
+      "estimatedYield": 4.0
+    }
+  ],
+  "suggestedTaskId": "pose",
+  "exhausted": true,
+  "continueWithOtherWorkflows": false
+}

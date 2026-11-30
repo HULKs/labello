@@ -442,33 +442,10 @@ after entries are removed. Workspace navigation releases unused reservations
 with at most eight release requests in flight. Closing the tab instead leaves
 server reservations to expire under the normal lease policy.
 
-Assignment balance belongs to each versioned `labello.dataset.toml`, not the
-server configuration above. Data administrators edit it through the
-Administration Automation view or the dataset administration API.
-
-This example enforces an absolute window of five completed images:
-
-```toml
-[imbalance]
-enforce = true
-maxDifference = 5
-```
-
-`maxDifference` is a non-negative 64-bit integer; zero is valid. Ratio-based
-configuration is not supported. Legacy ratio settings must be replaced before startup. For example, replace:
-
-```toml
-[imbalance]
-maxRatio = 2.0
-enforce = true
-```
-
-with an explicitly chosen `maxDifference`. Labello rejects `maxRatio`, tagged
-`policy` objects, negative values, and values larger than an unsigned 64-bit
-integer rather than guessing an absolute window. Omitting `imbalance`, or
-setting `enforce = false`, disables assignment blocking. See
-[Assignment](assignment.md#completion-balance) for count, denominator, peer,
-zero-count, and exact-boundary semantics.
+Existing dataset configuration may retain an `imbalance` table with `enforce`
+and a non-negative integer `maxDifference` for rollback. Both new and existing
+datasets use [completion order](assignment.md#completion-balance).
+The configuration reader continues to reject ratio-based settings.
 
 ## Item queue history and Overview backlog
 
@@ -486,7 +463,7 @@ forward reservation window, in addition to the current item. `maxPendingOverview
 is optional. Configuration saves accept values from 1 through 100000. It counts distinct images awaiting
 Overview, reserving capacity for active object work on new images. Already started
 images can finish their prerequisite objects even at the limit. Omission disables
-the limit. Objects and Overview share one task's image-based completion balance.
+the limit. Items before suggesting a switch uses `switchDwell`, default 8, range 1 through 32.
 
 ## Reviewer corrections
 

@@ -150,7 +150,7 @@ async fn reasons_share_review_configuration_role_and_balance_gates() {
     .unwrap();
     assert_eq!(
         reason(&repo, &users[0], &task, AssignmentKind::Annotation).await,
-        Some(R::BalanceLimit)
+        Some(R::AnnotationFinished)
     );
     assert_eq!(
         reason(&repo, &users[0], &task, AssignmentKind::Review).await,

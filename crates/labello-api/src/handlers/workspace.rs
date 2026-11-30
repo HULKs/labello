@@ -110,6 +110,70 @@ pub(super) async fn acquire(
     )))
 }
 
+pub(super) async fn queue_choices(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Json(req): Json<QueueBoundary>,
+) -> ApiResult<Json<QueueChoices>> {
+    let actor = actor_from_headers(&state, &headers)?;
+    let tab = workspace(&headers, &req.selection.workspace_token)?;
+    let dataset = req.selection.dataset_id.clone();
+    let repo = state.repo(&dataset.as_str().into())?;
+    let selected = selection(req.selection)?;
+    let mut queues = repo
+        .role_queues(&actor.user_id, selected.kind.clone())
+        .await?;
+    let task = selected.task_id.as_str();
+    if !queues
+        .passes
+        .iter()
+        .any(|p| p.selection.task_id == selected.task_id)
+    {
+        return Err(ApiError::BadRequest("unknown workflow".into()));
+    }
+    queues.opportunities.sort_by(|(a_score, a), (b_score, b)| {
+        b_score
+            .cmp(a_score)
+            .then_with(|| (b.task_id == task).cmp(&(a.task_id == task)))
+            .then_with(|| a.task_id.cmp(&b.task_id))
+    });
+    let ready = state.server_store.with_queue(
+        &session_token(&headers).ok_or(ApiError::SessionExpired)?,
+        &dataset,
+        selected.kind == AssignmentKind::Review,
+        &tab.0,
+        |q| q.consider(task, queues.switch_dwell, req.stay_here),
+    )?;
+    let zero = labello_domain::QueueYield::default();
+    let current = queues
+        .opportunities
+        .iter()
+        .find(|(_, q)| q.task_id == task)
+        .map_or(&zero, |(score, _)| score);
+    let exhausted = !queues
+        .passes
+        .iter()
+        .any(|p| p.available && p.selection.task_id == selected.task_id);
+    let continue_with_other_workflows = state
+        .preferences
+        .load(&actor.user_id)
+        .await?
+        .is_some_and(|p| p.continue_with_other_workflows);
+    let suggested_task_id = queues
+        .opportunities
+        .first()
+        .filter(|(score, best)| {
+            best.task_id != task && (exhausted || (ready && current.warrants_switch_to(score)))
+        })
+        .map(|(_, q)| q.task_id.clone());
+    Ok(Json(QueueChoices {
+        workflows: queues.opportunities.into_iter().map(|(_, q)| q).collect(),
+        suggested_task_id,
+        exhausted,
+        continue_with_other_workflows,
+    }))
+}
+
 fn claim_outcome(claim: ItemClaim) -> WorkspaceOutcome {
     match claim {
         ItemClaim::Claimed(c) => WorkspaceOutcome::Claimed { item: project(*c) },
@@ -132,6 +196,7 @@ fn claim_outcome(claim: ItemClaim) -> WorkspaceOutcome {
 }
 
 struct Command {
+    dataset: String,
     actor: labello_domain::Actor,
     repo: std::sync::Arc<labello_storage::DatasetRepository>,
     workspace: Workspace,
@@ -144,6 +209,7 @@ struct Command {
 impl Command {
     fn new(state: &ApiState, headers: &HeaderMap, t: WorkspaceTarget) -> ApiResult<Self> {
         let command = Self {
+            dataset: t.item.dataset_id.clone(),
             actor: actor_from_headers(state, headers)?,
             repo: state.repo(&t.item.dataset_id.into())?,
             workspace: workspace(headers, &t.workspace_token)?,
@@ -157,6 +223,20 @@ impl Command {
         command.image.validate_path_segment()?;
         command.task.validate_path_segment()?;
         Ok(command)
+    }
+    fn update_dwell(
+        &self,
+        state: &ApiState,
+        headers: &HeaderMap,
+        action: impl FnOnce(&mut crate::session::QueueDwell, &str, &str),
+    ) -> ApiResult<()> {
+        state.server_store.with_queue(
+            &session_token(headers).ok_or(ApiError::SessionExpired)?,
+            &self.dataset,
+            self.kind == AssignmentKind::Review,
+            &self.workspace.0,
+            |q| action(q, self.task.as_str(), self.assignment.as_str()),
+        )
     }
     fn context(&self) -> AssignmentContext<'_> {
         AssignmentContext {
@@ -179,11 +259,15 @@ pub(super) async fn display(
     Json(t): Json<WorkspaceTarget>,
 ) -> ApiResult<Json<WorkspaceItem>> {
     let c = Command::new(&state, &headers, t)?;
-    Ok(Json(project(
-        c.repo
-            .display_workspace_item(&c.actor.user_id, c.context(), &c.lease())
-            .await?,
-    )))
+    let mut item = c
+        .repo
+        .display_workspace_item(&c.actor.user_id, c.context(), &c.lease())
+        .await?;
+    c.update_dwell(&state, &headers, |q, task, id| {
+        q.display(task, id);
+        q.focus = item.display_focus.take();
+    })?;
+    Ok(Json(project(item)))
 }
 pub(super) async fn takeover(
     State(state): State<ApiState>,
@@ -209,6 +293,7 @@ pub(super) async fn release(
     c.repo
         .change_workspace_lease(&c.actor.user_id, c.context(), &c.lease(), false)
         .await?;
+    c.update_dwell(&state, &headers, |q, task, id| q.release(task, Some(id)))?;
     Ok(Json(()))
 }
 pub(super) async fn leave(
@@ -226,8 +311,17 @@ pub(super) async fn leave(
     }
     let w = workspace(&headers, &s.workspace_token)?;
     let repo = state.repo(&s.dataset_id.as_str().into())?;
-    repo.leave_workspace_selection(&actor.user_id, &selection(s)?, Some((&w, &transferred)))
+    let dataset = s.dataset_id.clone();
+    let selected = selection(s)?;
+    repo.leave_workspace_selection(&actor.user_id, &selected, Some((&w, &transferred)))
         .await?;
+    state.server_store.with_queue(
+        &session_token(&headers).ok_or(ApiError::SessionExpired)?,
+        &dataset,
+        selected.kind == AssignmentKind::Review,
+        &w.0,
+        |q| q.release(selected.task_id.as_str(), None),
+    )?;
     Ok(Json(()))
 }
 pub(super) async fn confirm(
@@ -250,6 +344,7 @@ pub(super) async fn confirm(
             Some(&c.lease()),
         )
         .await?;
+    c.update_dwell(&state, &headers, crate::session::QueueDwell::confirm)?;
     Ok(Json(ConfirmationReceipt {
         operation_id: req.operation_id,
         event_id: event.to_string(),
@@ -282,56 +377,72 @@ pub(super) async fn command(
     } else {
         None
     };
-    Ok(Json(
-        match c
-            .repo
-            .annotation_command(
-                guard.as_ref(),
-                &c.actor.user_id,
-                c.context(),
-                &c.lease(),
-                &request.expected_revision,
-                &request.operation_id,
-                &request.intent,
-            )
-            .await?
-        {
-            CommandResult::Confirmed(id, next) => Outcome::Confirmed {
-                receipt: ConfirmationReceipt {
-                    operation_id: request.operation_id,
-                    event_id: id.to_string(),
-                },
-                next: Box::new(claim_outcome(next)),
-            },
-            CommandResult::Reviewed(id, required_next_pass) => Outcome::Reviewed {
-                receipt: ConfirmationReceipt {
-                    operation_id: request.operation_id,
-                    event_id: id.to_string(),
-                },
-                required_next_pass,
-            },
-            CommandResult::Committed(id) => Outcome::Committed {
-                receipt: ConfirmationReceipt {
-                    operation_id: request.operation_id,
-                    event_id: id.to_string(),
-                },
-            },
-            CommandResult::Navigated(id, image, assignment, generation) => {
-                target.item.image_id = image.to_string();
-                target.item.assignment_id = assignment.to_string();
-                target.generation = DecimalU64(generation);
-                Outcome::Navigated {
-                    receipt: ConfirmationReceipt {
-                        operation_id: request.operation_id,
-                        event_id: id.to_string(),
-                    },
-                    target,
-                }
+    let result = c
+        .repo
+        .annotation_command(
+            guard.as_ref(),
+            &c.actor.user_id,
+            c.context(),
+            &c.lease(),
+            &request.expected_revision,
+            &request.operation_id,
+            &request.intent,
+        )
+        .await?;
+    if matches!(
+        &result,
+        CommandResult::Confirmed(..) | CommandResult::Reviewed(..)
+    ) {
+        c.update_dwell(&state, &headers, crate::session::QueueDwell::confirm)?;
+    }
+    if matches!(&result, CommandResult::Committed(_)) {
+        use annotation_work::AnnotationIntent;
+        c.update_dwell(&state, &headers, |queue, task, id| match request.intent {
+            AnnotationIntent::Leave { .. } | AnnotationIntent::Skip { .. } => {
+                queue.release(task, Some(id))
             }
-            CommandResult::Blocked(reason) => Outcome::Blocked { reason },
-            CommandResult::HistoryBoundary => Outcome::Blocked {
-                reason: AnnotationBlockReason::HistoryBoundary,
+            AnnotationIntent::SaveDraft { .. }
+            | AnnotationIntent::SaveReviewDraft { .. }
+            | AnnotationIntent::ResetItem => queue.renew_display(task, id),
+            _ => {}
+        })?;
+    }
+    Ok(Json(match result {
+        CommandResult::Confirmed(id, next) => Outcome::Confirmed {
+            receipt: ConfirmationReceipt {
+                operation_id: request.operation_id,
+                event_id: id.to_string(),
+            },
+            next: Box::new(claim_outcome(next)),
+        },
+        CommandResult::Reviewed(id, required_next_pass) => Outcome::Reviewed {
+            receipt: ConfirmationReceipt {
+                operation_id: request.operation_id,
+                event_id: id.to_string(),
+            },
+            required_next_pass,
+        },
+        CommandResult::Committed(id) => Outcome::Committed {
+            receipt: ConfirmationReceipt {
+                operation_id: request.operation_id,
+                event_id: id.to_string(),
             },
         },
-    ))
+        CommandResult::Navigated(id, image, assignment, generation) => {
+            target.item.image_id = image.to_string();
+            target.item.assignment_id = assignment.to_string();
+            target.generation = DecimalU64(generation);
+            Outcome::Navigated {
+                receipt: ConfirmationReceipt {
+                    operation_id: request.operation_id,
+                    event_id: id.to_string(),
+                },
+                target,
+            }
+        }
+        CommandResult::Blocked(reason) => Outcome::Blocked { reason },
+        CommandResult::HistoryBoundary => Outcome::Blocked {
+            reason: AnnotationBlockReason::HistoryBoundary,
+        },
+    }))
 }

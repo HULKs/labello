@@ -50,9 +50,10 @@ submission completes the task. The legacy `allowReviewerCorrections` setting
 remains readable but no longer disables corrections. Instructions display title
 and text; configured example images are not rendered.
 
-Assignment balance uses an absolute `maxDifference` between enabled tasks.
-Disabled tasks are excluded, and there is no independent class-level balance.
-See [assignment](assignment.md#completion-balance) for count and boundary rules.
+**Items before suggesting a switch** sets the number of confirmed items before a
+worker can receive a switch suggestion. The revisioned configuration form accepts
+1 through 32 and defaults to 8. The legacy balance window stays readable for
+rollback. See [assignment](assignment.md#completion-balance).
 
 ## Add images
 

@@ -406,3 +406,95 @@ export const work = {
 	} satisfies Notice,
 	reference: (requestId: string) => `Reference ${requestId}`
 };
+
+export const queueChoices = {
+	dwell: 'Items before suggesting a switch',
+	continue: 'Continue with other workflows',
+	reviewNext: 'Needs review next',
+	stay: 'Stay here',
+	switchTo: (workflow: string) => `Switch to ${workflow}`,
+	lastWorkflow: (images: number) =>
+		images === 1
+			? 'On one available image, this is the last workflow.'
+			: `On ${formatCount(images)} available images, this is the last workflow.`,
+	downstream: 'These images will need review after labeling.'
+};
+
+/** The annotation canvas, its object list and geometry fields (decision 04). */
+export const canvas = {
+	label: 'Annotation canvas',
+	roleDescription: 'annotation canvas',
+	viewTools: 'Image view',
+	loading: 'Opening image',
+	unavailable: 'Image preview unavailable',
+	unavailableBody: 'The image did not load. Your objects are unchanged.',
+	retry: 'Try again',
+	objectName: (className: string, ordinal: number) => `${className} ${ordinal}`,
+	/** The live size in original pixels on the active tag and in the list. */
+	size: (width: number, height: number) => `${width} × ${height}`,
+	spokenSize: (width: number, height: number) => `${width} by ${height} pixels`,
+	suggested: (className: string) => `${className}, suggested`,
+	roles: {
+		editable: 'Saved',
+		locked: 'Read only',
+		suggested: 'Suggested, not confirmed',
+		context: 'Other workflow',
+		guide: 'Guide',
+		suppressed: 'Suppressed'
+	},
+	editingState: 'Editing',
+	suppressedBy: (name: string) => `Hidden behind ${name}`,
+	objectCount: (count: number) =>
+		count === 0 ? 'No objects' : count === 1 ? '1 object' : `${count} objects`,
+	selected: (name: string, ordinal: number, total: number, size: string) =>
+		`${name} selected, ${ordinal} of ${total}, ${size}.`,
+	nothingSelected: 'Nothing selected.',
+	keysEditable:
+		'Arrow keys move the selected box, Shift with an arrow moves it 10 pixels, Alt with an arrow resizes it.',
+	keysCreate: 'Enter adds a box in the middle of the view.',
+	readOnly: 'View only.',
+	/** The selected box's resize handles, named for screen readers and voice control. */
+	handles: (name: string) =>
+		`Resize handles for ${name}. Drag a handle, or press Alt with an arrow key.`,
+	handleNames: {
+		nw: 'Top left corner',
+		n: 'Top edge',
+		ne: 'Top right corner',
+		e: 'Right edge',
+		se: 'Bottom right corner',
+		s: 'Bottom edge',
+		sw: 'Bottom left corner',
+		w: 'Left edge'
+	},
+	unknownClass: 'Unknown class',
+	objectList: 'Objects',
+	noObjects: 'No objects on this image yet.',
+	fields: {
+		legend: (name: string) => `Position and size of ${name}`,
+		x: 'Left',
+		y: 'Top',
+		width: 'Width',
+		height: 'Height',
+		none: 'Select an object to see its position and size.'
+	},
+	quality: {
+		preview: 'Data Saver preview',
+		original: 'Original pixels'
+	},
+	detail: {
+		loading: 'Loading original detail',
+		loaded: 'Showing original pixels',
+		tooLarge: 'The original is too large to load here. The preview stays on screen.',
+		failed: 'Original detail did not load. The preview stays on screen.',
+		unavailable: 'Original detail is not available for this image.'
+	}
+} as const;
+
+/** Kinds the server lists that this client cannot edit (F9: unknown kinds are read-only). */
+export const editors = {
+	unknownKind: (name: string) => `${name} can be viewed but not edited in this version of Labello.`,
+	unsupportedRevision: (name: string) =>
+		`${name} uses a newer format than this version of Labello can edit.`,
+	schemaMismatch: (name: string) =>
+		`${name} changed format on the server. Reload Labello to edit it.`
+} as const;

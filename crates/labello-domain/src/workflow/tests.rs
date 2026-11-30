@@ -318,3 +318,61 @@ fn revising_a_confirmed_object_outside_overview_requires_confirmation() {
     assert_eq!(f.state.workflow_pending_objects(&f.task), vec![f.object()]);
     assert!(f.state.workflow_overview_versions.is_empty());
 }
+
+fn rank(depth: usize, items: usize) -> ClaimRank {
+    ClaimRank {
+        remaining_workflows: depth,
+        remaining_items: items,
+        outside_full_coverage: false,
+        nonterminal_item: true,
+    }
+}
+
+#[test]
+fn six_image_switch_threshold_is_strict_even_below_display_precision() {
+    let mut current = QueueYield::default();
+    let mut alternative = QueueYield::default();
+    for _ in 0..6 {
+        current.add_image(rank(2, 3), false);
+        alternative.add_image(rank(2, 2), false);
+    }
+    assert_eq!(current.display_value(), 0.5);
+    assert_eq!(alternative.display_value(), 0.75);
+    assert!(!current.warrants_switch_to(&alternative));
+    alternative.add_image(
+        ClaimRank {
+            outside_full_coverage: true,
+            ..rank(1, 1)
+        },
+        false,
+    );
+    assert!(!current.warrants_switch_to(&alternative));
+    alternative.add_image(rank(1025, 1), true);
+    assert_eq!(alternative.display_value(), 0.75);
+    assert!(current.warrants_switch_to(&alternative));
+}
+
+#[test]
+fn sampled_yields_match_common_denominator_reference() {
+    // For depths 1..=4 and counts 1..=6 the denominator below is divisible
+    // by every term's denominator, including the downstream approval factor.
+    let mut samples = Vec::new();
+    const DEN: usize = 64 * 2 * 60;
+    for seed in 0..192 {
+        let mut score = QueueYield::default();
+        let mut units = 0;
+        for i in 0..(seed % 8 + 1) {
+            let depth = (seed / 6 + i) % 4;
+            let items = (seed + i) % 6 + 1;
+            let approval = seed % 2 == 0;
+            score.add_image(rank(depth + 1, items), approval);
+            units += DEN / (4usize.pow(depth as u32) * items * if approval { 2 } else { 1 });
+        }
+        samples.push((score, units));
+    }
+    for (current, a) in &samples {
+        for (alternative, b) in &samples {
+            assert_eq!(current.warrants_switch_to(alternative), 2 * b > 3 * a);
+        }
+    }
+}

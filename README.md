@@ -18,7 +18,7 @@ images, annotations, reviews, and audit history on the filesystem.
   enforced per object and image, with a recorded dataset-wide fallback.
 - Browse datasets without claiming work, inspect overlays, and return completed
   workflows to review with an audited reason.
-- Manage classes, workflows, instructions, roles, images, and assignment balance.
+- Manage classes, workflows, instructions, roles, images, and workflow queue settings.
   Copy an existing dataset's schema when creating another dataset.
 - Import explicit YOLO/COCO ground-truth profiles into new datasets. Export
   complete detection or pose datasets with original images and documented
@@ -126,8 +126,7 @@ Labello is under active development. These boundaries matter when choosing it:
 - Dataset configuration and keybindings use TOML. New datasets use schema v3. An operator can upgrade v2 through v3 and explicitly activate v4 during maintenance.
 - Snapshots omit images, authentication, keybindings, and private job state.
   They have no native restore operation. Back up the complete data root.
-- One server process must own each data root. Assignment balance compares
-  enabled tasks, with no separate class-level aggregation. Large-scale imports
+- One server process must own each data root. Claim order uses remaining workflows per image. Large-scale imports
   require capacity validation, and retained import cleanup is not scheduled.
 
 See [all current limitations](docs/limitations.md) for operational, browser,

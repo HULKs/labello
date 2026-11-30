@@ -3,7 +3,8 @@
 The Svelte 5 and TypeScript client of the frontend rewrite. It is under
 construction and not deployed: the egui client in `apps/labello-wasm` remains
 the product until cutover. Today it implements the bounding-box Objects pass
-slice: acquire, display and confirm, with every acquisition outcome.
+slice: acquire, display and confirm, with every acquisition outcome. The
+claimed object's image shows in the shared canvas viewport, view only.
 
 ## Stack
 
@@ -97,6 +98,69 @@ verifies. `npm run test:e2e` captures the gallery at desktop, iPad, phone,
 200% zoom, 320×568 and 320×320, and checks that the page never scrolls
 horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
 
+## Canvas and the box editor
+
+`src/lib/canvas/` is the annotation canvas (decision 04). It is a pure editor
+over a draft model: it persists nothing and sends no command. The workspace
+loads a draft into an editor and receives every committed edit through
+`onChange`; draft storage and command coordination stay with their owners.
+
+- **Editor registry.** `editors/registry.ts` resolves the server's kind
+  descriptors (`GET /capabilities`) against the editors bundled with this
+  build, keyed by kind ID and payload revision. A kind without an editor, at
+  another revision, or whose draft schema lacks the editor's fields is listed
+  read-only with a reason. The core names no kind: an `EditorModule`
+  (`editors/module.ts`) supplies its kind key, geometry name and a factory for
+  its editor, overlay, object list and optional inspector, and
+  `defineEditorModule` erases its types once on registration. Hosts such as
+  `editors/EditorCanvas.svelte` render whatever the module returns. The box
+  tool (`tools/box/`) is the first editor; a new task type adds one module to
+  `bundledEditors`. A test-only polyline module (`src/lib/test/polyline/`)
+  proves a kind registers without a core change.
+- **One transform.** Geometry is stored and edited in original-image pixels.
+  `transform.ts` maps them to CSS pixels of the viewport (`screen = image ×
+scale + offset`); the image, the overlay and hit testing all use it, so
+  swapping the Data Saver preview for original detail changes neither zoom,
+  pan nor geometry. `tools/box/codec.ts` normalizes to the wire format and
+  builds `EditorChange` lists.
+- **Viewport.** `Viewport.svelte` owns navigation (wheel, pinch, middle or
+  Ctrl drag, pan mode, Fit, Refocus), pointer capture and cancellation
+  (Escape, `pointercancel`, lost capture, a resize, and every navigation
+  request: Fit, wheel, zoom steps, panning or Refocus discard an unfinished
+  gesture even when the view is already at its zoom limit).
+  Switching an editor to read-only also discards it, and undo, redo and
+  edits are no-ops while read-only. Hit tolerance is 24 CSS pixels for
+  mouse and pen and 44 for touch, at any zoom and device pixel ratio. A held
+  pen keeps its gesture while two fingers navigate; after the first pen hover
+  or press, fingers never draw.
+- **Box tool.** A pure begin/update/commit/cancel reducer with the CNV
+  gesture contract, keyboard geometry on the focused canvas (arrows move 1
+  original pixel, Shift 10, Alt resizes the right or bottom edge, Enter adds a
+  box where drawing is allowed), and grouped, bounded undo (`history.ts`: edits
+  to one box within 600 ms are one step). `BoxOverlay` draws the Touchline
+  stroke forms in screen pixels; `BoxObjectList` is the accessible listbox
+  that mirrors selection and shows list focus as a dotted ring on the image;
+  `BoxGeometryFields` edits x, y, width and height in original pixels.
+- **Image loading.** `image-source.svelte.ts` fetches the Data Saver preview
+  (`encoded-preview?profile=data_saver_v1`) and, on the explicit Load original
+  detail action (`L`), the original (`detail`). Both are legacy routes outside
+  the generated contract; the cutover must keep them. Sizes are bounded (16 MiB
+  preview, 64 MiB and 32 megapixels original), decoded dimensions are checked
+  against the server's headers, the previous picture stays until the next one
+  has decoded, and every object URL is revoked.
+- **Golden vectors.** `golden/box-geometry.json` holds hand-computed vectors
+  for the transform, wheel, hit priority, gestures, keyboard steps and the wire
+  codec. Vitest runs them through the reducer and the renderer; Playwright
+  replays the gestures with real pointer events at device pixel ratios 1, 2 and 3. The wire cases mirror `BoundingBox::validate`, so a Rust test can read
+  the same file.
+- **Harness.** In development, `/dev/canvas` hosts the editor with a drawn
+  frame (`?scene=sample|dense|empty`, `count`, `mode=overview|objects|readonly`,
+  `vector=<gesture index>`, `size=WxH`). Production builds answer 404 there.
+  `e2e/canvas-perf.e2e.ts` measures dense scenes there: hit-test time, input
+  to next frame, dropped frames and heap over repeated claims
+  (`LABELLO_CANVAS_PERF_COUNTS`, `LABELLO_CANVAS_PERF_CLAIMS`,
+  `LABELLO_CANVAS_PERF_OUT`). Package 42 qualifies the numbers.
+
 ## Content Security Policy
 
 `build/index.html` boots the app with an inline `<script>` that SvelteKit
@@ -141,7 +205,7 @@ production builds, which `npm run check:bundle` enforces.
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
 | `claimed`          | One object to confirm, then the queue is empty                                                                           |
 | `empty`            | No objects need confirming                                                                                               |
-| `blocked`          | Recorded `imbalanceLimit` reason                                                                                         |
+| `blocked`          | Recorded `workflowDisabled` reason                                                                                       |
 | `retryLater`       | Objects still being prepared                                                                                             |
 | `conflict`         | The first confirmation has a stale revision; reload, then confirm                                                        |
 | `duplicateReceipt` | The first confirmation commits but its response is lost; the retry reuses the operation ID and gets the original receipt |

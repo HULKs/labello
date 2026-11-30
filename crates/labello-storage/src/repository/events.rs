@@ -181,7 +181,13 @@ impl DatasetRepository {
             &path,
             self.progress_notice(crate::progress::Dirty::Image(image_id.clone())),
         )
-        .await
+        .await?;
+        for event in events {
+            if let EventPayload::AssignmentUpdated { assignment } = &event.payload {
+                self.display_focuses.observe(assignment);
+            }
+        }
+        Ok(())
     }
 }
 

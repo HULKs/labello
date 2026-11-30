@@ -30,7 +30,7 @@ struct CachedWorkflowAvailability {
     generation: u64,
     cached_at: Instant,
     expires_at: Option<labello_domain::Timestamp>,
-    workflows: Vec<labello_domain::WorkflowAvailability>,
+    workflows: crate::assignment::RoleQueues,
 }
 
 #[cfg(test)]
@@ -45,7 +45,7 @@ impl AssignmentAvailabilityCache {
         &self,
         key: &AssignmentAvailabilityCacheKey,
         generation: u64,
-    ) -> Option<Vec<labello_domain::WorkflowAvailability>> {
+    ) -> Option<crate::assignment::RoleQueues> {
         let values = self.workflow_values.lock().await;
         let cached = values.get(key)?;
         if cached.generation != generation
@@ -77,7 +77,7 @@ impl AssignmentAvailabilityCache {
         key: AssignmentAvailabilityCacheKey,
         generation: u64,
         expires_at: Option<labello_domain::Timestamp>,
-        workflows: Vec<labello_domain::WorkflowAvailability>,
+        workflows: crate::assignment::RoleQueues,
     ) {
         let mut values = self.workflow_values.lock().await;
         if self.generation() != generation {
@@ -319,7 +319,7 @@ mod tests {
         let generation = cache.generation();
         cache.invalidate();
         cache
-            .workflow_store(key("annotation"), generation, None, vec![])
+            .workflow_store(key("annotation"), generation, None, Default::default())
             .await;
         assert!(
             cache
@@ -329,7 +329,7 @@ mod tests {
         );
         let generation = cache.generation();
         cache
-            .workflow_store(key("annotation"), generation, None, vec![])
+            .workflow_store(key("annotation"), generation, None, Default::default())
             .await;
         let hook = LookupBatchTestHook {
             reached: Arc::new(tokio::sync::Barrier::new(2)),
