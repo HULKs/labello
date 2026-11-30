@@ -287,3 +287,26 @@ fn oauth_callback_is_browser_navigation() {
     assert!(redirect.get("content").is_none());
     assert_eq!(callback["operationId"], "githubCallback");
 }
+
+#[test]
+fn d17_prediction_routes_describe_server_generation_and_omit_browser_evidence_ingress() {
+    let spec = serde_json::to_value(labello_api::handlers::openapi_document()).unwrap();
+    let paths = spec["paths"].as_object().unwrap();
+    let base = "/datasets/{dataset_id}/predictions";
+    assert_eq!(paths[base]["get"]["operationId"], "listPredictions");
+    assert_eq!(
+        paths[&format!("{base}/dry-run")]["post"]["operationId"],
+        "predictionDryRun"
+    );
+    let generate = &paths[&format!("{base}/generate")]["post"];
+    assert!(generate["responses"]["409"].is_object());
+    for path in [
+        "/datasets/{dataset_id}/prelabel-browser-result",
+        "/datasets/{dataset_id}/prelabels/{config_id}/model",
+    ] {
+        assert!(!paths.contains_key(path));
+    }
+    for schema in ["BrowserPrelabelGrant", "BrowserPrelabelResult"] {
+        assert!(spec["components"]["schemas"].get(schema).is_none());
+    }
+}

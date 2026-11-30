@@ -149,11 +149,26 @@ pub fn workflow_prelabel_digest(
     metadata: &crate::DatasetMetadata,
     task: &crate::TaskDefinition,
 ) -> Option<String> {
-    workflow_prelabel_config(metadata, task).map(|config| {
-        blake3::hash(&serde_json::to_vec(&(task, config)).expect("serializable workflow model"))
-            .to_hex()
-            .to_string()
-    })
+    workflow_prelabel_config(metadata, task)
+        .map(|config| prediction_configuration_digest(metadata, task, config))
+}
+
+pub fn prediction_configuration_digest(
+    metadata: &crate::DatasetMetadata,
+    task: &crate::TaskDefinition,
+    config: &crate::PrelabelConfig,
+) -> String {
+    // Preserve the digest of existing datasets without versioned templates.
+    let bytes = match metadata
+        .pose_templates
+        .get(&task.task_id)
+        .and_then(|history| history.revisions.last())
+    {
+        Some(template) => serde_json::to_vec(&(task, config, template)),
+        None => serde_json::to_vec(&(task, config)),
+    }
+    .expect("serializable workflow model");
+    blake3::hash(&bytes).to_hex().to_string()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

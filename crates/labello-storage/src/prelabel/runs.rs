@@ -107,6 +107,8 @@ impl PrelabelService {
                         .any(|s| s.task_id == task.task_id && &s.config_id == config_id)
                 {
                     next.scopes.push(ScopeControl {
+                        updated_at: None,
+                        run_id: None,
                         task_id: task.task_id.clone(),
                         config_id: config_id.clone(),
                         generation: 0,
@@ -122,6 +124,17 @@ impl PrelabelService {
             .filter(|s| scope.matches(&s.task_id, &s.config_id))
         {
             if entry.paused != reset {
+                entry.updated_at = Some(now());
+                entry.run_id = next
+                    .runs
+                    .iter()
+                    .rev()
+                    .find(|run| {
+                        run.items
+                            .iter()
+                            .any(|i| i.task_id == entry.task_id && i.config_id == entry.config_id)
+                    })
+                    .map(|run| run.summary.run_id.clone());
                 entry.paused = reset;
                 entry.generation = entry
                     .generation
@@ -242,7 +255,7 @@ impl PrelabelService {
                         task.task_id.clone(),
                         (
                             config,
-                            digest(&(*task, config))?,
+                            prediction_configuration_digest(&metadata, task, config),
                             blake3::hash(&model).to_hex().to_string(),
                         ),
                     );
@@ -291,6 +304,7 @@ impl PrelabelService {
         let timestamp = now();
         let mut next = control.clone();
         next.runs.push(Run {
+            creator: None,
             managed: false,
             summary: PrelabelRunSummary {
                 run_id: uuid::Uuid::new_v4().to_string(),
@@ -321,6 +335,20 @@ impl PrelabelService {
     ) -> Result<()> {
         let mut control = self.lock(dataset).await?;
         self.prune(dataset, &mut control).await?;
+        self.start_locked(dataset, repo, run_id, retry, control, None)
+            .await
+            .map(|_| ())
+    }
+
+    pub(super) async fn start_locked(
+        &self,
+        dataset: &DatasetId,
+        repo: DatasetRepository,
+        run_id: &str,
+        retry: bool,
+        mut control: OwnedMutexGuard<Control>,
+        new_run: Option<Run>,
+    ) -> Result<labello_contract::jobs::JobResource> {
         if control
             .runs
             .iter()
@@ -329,6 +357,7 @@ impl PrelabelService {
             return Err(PrelabelFailure::Busy);
         }
         let mut next = control.clone();
+        next.runs.extend(new_run);
         let index = next
             .runs
             .iter()
@@ -379,6 +408,7 @@ impl PrelabelService {
                 .find(|s| s.task_id == item.task_id && s.config_id == item.config_id)
             {
                 scope.paused = false;
+                scope.updated_at = Some(now());
             }
         }
         let generations: Vec<_> = next.runs[index]
@@ -396,38 +426,9 @@ impl PrelabelService {
             }
             item.generation = generation;
         }
-        for item_index in 0..next.runs[index].items.len() {
-            let item = next.runs[index].items[item_index].clone();
-            if item.outcome == PrelabelItemOutcome::Pending
-                && let Some(cached) = self.retained_response(dataset, &next, &item).await?
-            {
-                let valid = self.revalidate(&repo, &next, &item).await.is_ok()
-                    && (!next.runs[index].managed
-                        || self.revalidate_managed(&repo, &item).await.is_ok());
-                let outcome = if !valid {
-                    PrelabelItemOutcome::Skipped
-                } else {
-                    if next.runs[index].managed {
-                        self.publish_managed(
-                            &repo,
-                            &item,
-                            WorkflowPreparationStatus::Ready,
-                            cached.suggestions.clone(),
-                        )
-                        .await?;
-                    }
-                    if cached.suggestions.is_empty() {
-                        PrelabelItemOutcome::Empty
-                    } else {
-                        PrelabelItemOutcome::Generated
-                    }
-                };
-                next.runs[index].items[item_index].outcome = outcome;
-            }
-        }
-        let run = &mut next.runs[index];
         run.summary.phase = PrelabelRunPhase::Running;
         update_counts(run);
+        let resource = run.resource(dataset);
         self.commit(dataset, &mut control, next).await?;
         let (cancel, receiver) = watch::channel(false);
         self.inner
@@ -459,7 +460,7 @@ impl PrelabelService {
             }
             service.inner.running.lock().await.remove(&run_id);
         });
-        Ok(())
+        Ok(resource)
     }
 
     async fn execute_run(
@@ -496,7 +497,46 @@ impl PrelabelService {
                     .iter()
                     .position(|i| i.outcome == PrelabelItemOutcome::Pending)
                 {
-                    Some(index) => ((index, run.items[index].clone()), run.managed),
+                    Some(index) => {
+                        let item = run.items[index].clone();
+                        let managed = run.managed;
+                        if let Some(cached) =
+                            self.retained_response(dataset, &control, &item).await?
+                        {
+                            let valid = self.revalidate(repo, &control, &item).await.is_ok()
+                                && (!managed || self.revalidate_managed(repo, &item).await.is_ok());
+                            let outcome = if valid {
+                                let empty = cached.suggestions.is_empty();
+                                if managed {
+                                    self.publish_managed(
+                                        repo,
+                                        &item,
+                                        WorkflowPreparationStatus::Ready,
+                                        cached.suggestions,
+                                    )
+                                    .await?;
+                                }
+                                if empty {
+                                    PrelabelItemOutcome::Empty
+                                } else {
+                                    PrelabelItemOutcome::Generated
+                                }
+                            } else {
+                                PrelabelItemOutcome::Skipped
+                            };
+                            let mut next = control.clone();
+                            let run = next
+                                .runs
+                                .iter_mut()
+                                .find(|r| r.summary.run_id == run_id)
+                                .ok_or(PrelabelFailure::NotFound)?;
+                            run.items[index].outcome = outcome;
+                            update_counts(run);
+                            self.commit(dataset, &mut control, next).await?;
+                            continue;
+                        }
+                        ((index, item), managed)
+                    }
                     None => {
                         let mut next = control.clone();
                         let run = next
@@ -530,6 +570,12 @@ impl PrelabelService {
                     .get(&item.1.image_id)
                     .ok_or(PrelabelFailure::Stale)?;
                 let model = self.model(config).await?;
+                if blake3::hash(&model).to_hex().as_str() != item.1.model_digest
+                    || prediction_configuration_digest(&metadata, task, config)
+                        != item.1.config_digest
+                {
+                    return Err(PrelabelFailure::Stale);
+                }
                 let image = files::image(repo, record)?;
                 let candidates = self
                     .inner
@@ -553,10 +599,19 @@ impl PrelabelService {
             {
                 return Ok(());
             }
-            let mut result = match result {
-                Ok((candidates, config, task, dimensions)) => {
-                    match self.revalidate(repo, &control, &item.1).await {
-                        Ok(()) => certify(
+            // An execution failure from an obsolete run must not mark a newer
+            // configuration failed. Check the same identities for both outcomes.
+            let current = self.revalidate(repo, &control, &item.1).await;
+            let current = if current.is_ok() && managed {
+                self.revalidate_managed(repo, &item.1).await
+            } else {
+                current
+            };
+            let mut result =
+                current
+                    .and(result)
+                    .and_then(|(candidates, config, task, dimensions)| {
+                        certify(
                             dataset,
                             &control,
                             &item.1,
@@ -566,19 +621,16 @@ impl PrelabelService {
                             candidates.suggestions,
                             candidates.execution.clone(),
                         )
-                        .map(|suggestions| (suggestions, candidates.execution)),
-                        Err(error) => Err(error),
-                    }
-                }
-                Err(error) => Err(error),
-            };
+                        .map(|suggestions| (suggestions, candidates.execution))
+                    });
             let mut next = control.clone();
             if let Ok((suggestions, execution)) = &result {
                 self.check_result_size(suggestions)?;
                 let key = result_key(&item.1)?;
-                if next.results.len() >= self.inner.limits.max_retained_results
-                    && !next.results.contains_key(&key)
-                {
+                if self.inner.limits.result_count_exceeded(
+                    next.results.len(),
+                    usize::from(!next.results.contains_key(&key)),
+                ) {
                     return Err(PrelabelFailure::Limit);
                 }
                 let bytes = serde_json::to_vec_pretty(&suggestions)

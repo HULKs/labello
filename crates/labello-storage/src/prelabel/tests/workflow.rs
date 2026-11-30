@@ -1,3 +1,4 @@
+mod selection;
 use super::*;
 use crate::assignment::AssignmentContext;
 
@@ -14,6 +15,13 @@ async fn queue_fixture(runner: Runner) -> Fixture {
     let fixture = Fixture::new(runner).await;
     let mut metadata = fixture.repo.load_dataset_config().await.unwrap();
     metadata.tasks[1].enabled = false;
+    metadata.role_assignments.push(DatasetRoleAssignment {
+        user_id: "admin".into(),
+        roles: [DatasetRole::DataAdmin].into(),
+        dataset_id: fixture.dataset.clone(),
+        assigned_at: now(),
+        assigned_by: None,
+    });
     metadata.role_assignments.push(DatasetRoleAssignment {
         user_id: UserId::from("worker"),
         roles: [DatasetRole::Annotator].into(),
@@ -242,7 +250,11 @@ async fn managed_predictions_refresh_unseen_claims_and_preserve_seen_partial_sou
 
 #[tokio::test]
 async fn managed_pose_predictions_execute_on_the_server_and_split_skeleton_objects() {
-    let f = queue_fixture(Runner::default()).await;
+    let f = queue_fixture(Runner {
+        keypoints: 1,
+        ..Default::default()
+    })
+    .await;
     let mut metadata = f.repo.load_dataset_config().await.unwrap();
     metadata.tasks[0].annotation_type = AnnotationType::Skeleton;
     metadata.tasks[0].skeleton = Some(SkeletonSpec {
@@ -265,6 +277,31 @@ async fn managed_pose_predictions_execute_on_the_server_and_split_skeleton_objec
         .await
         .unwrap();
     assert_eq!(f.finish().await.runs[0].generated, 3);
+    let selection = labello_contract::predictions::PredictionSelection {
+        workflow_ids: ["boxes".to_owned()].into(),
+    };
+    let dry_run = f
+        .service
+        .prediction_dry_run(&f.dataset, &f.repo, &selection)
+        .await
+        .unwrap();
+    assert_eq!(dry_run.workflows[0].reusable, 3);
+    let job = f
+        .service
+        .generate_predictions(
+            &f.dataset,
+            f.repo.clone(),
+            "admin".into(),
+            labello_contract::predictions::GeneratePredictions {
+                selection,
+                revision: dry_run.revision,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(job.progress.total, Some(3));
+    assert_eq!(f.finish().await.runs[0].generated, 3);
+    assert_eq!(f.runner.calls.load(Ordering::SeqCst), 3);
     let item = f
         .repo
         .claim_workflow_item(
@@ -972,4 +1009,37 @@ async fn leased_prediction_decisions_match_annotation_batches() {
             assert_eq!(observations[0], observations[1], "{pose} {decision}");
         }
     }
+}
+
+#[tokio::test]
+async fn failed_predictions_leave_untouched_overview_claimable() {
+    let f = queue_fixture(Runner {
+        failures: 3.into(),
+        ..Default::default()
+    })
+    .await;
+    f.service
+        .synchronize_workflows(&f.dataset, f.repo.clone(), true)
+        .await
+        .unwrap();
+    assert_eq!(f.finish().await.runs[0].failed, 3);
+    let assignment = f
+        .repo
+        .claim_workflow_item(
+            &"worker".into(),
+            &WorkflowSelection {
+                task_id: "boxes".into(),
+                kind: AssignmentKind::Annotation,
+                variant: WorkflowVariant::Overview,
+            },
+            &[],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let state = f.repo.load_image_state(&assignment.image_id).await.unwrap();
+    assert_eq!(
+        state.workflow_preparations[&TaskId::from("boxes")].status,
+        WorkflowPreparationStatus::Failed
+    );
 }

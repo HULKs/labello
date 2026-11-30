@@ -532,6 +532,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/datasets/{dataset_id}/predictions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listPredictions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["listPredictionsHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/predictions/dry-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["predictionDryRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/predictions/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["generatePredictions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/capabilities": {
         parameters: {
             query?: never;
@@ -1544,6 +1592,10 @@ export interface components {
             };
             path: string;
         };
+        GeneratePredictions: {
+            revision: string;
+            selection: components["schemas"]["PredictionSelection"];
+        };
         /** @enum {string} */
         GeometryBoundsPolicy: "reject" | "clip";
         HistoryCursor: {
@@ -1871,6 +1923,17 @@ export interface components {
         JobPayload: {
             ingest: components["schemas"]["IngestCounts"];
         } | {
+            prelabel: {
+                /** Format: uint32 */
+                empty: number;
+                /** Format: uint32 */
+                failed: number;
+                /** Format: uint32 */
+                generated: number;
+                /** Format: uint32 */
+                skipped: number;
+            };
+        } | {
             export: {
                 expiresAt: string;
                 /** Format: uint32 */
@@ -1973,6 +2036,64 @@ export interface components {
         };
         /** @enum {string} */
         Period: "today" | "week" | "month" | "quarter" | "year" | "overall";
+        PredictionBlocker: ("disabled" | "modelUnavailable" | "modelIncompatible" | "resultBytesLimit" | "generationFailed" | "paused" | "jobActive" | "noEligibleImages" | "capacityReached") | {
+            imagesUnavailable: {
+                /** Format: uint32 */
+                count: number;
+            };
+        } | {
+            resultLimit: {
+                /** Format: uint32 */
+                limit: number;
+                /** Format: uint32 */
+                projected: number;
+            };
+        };
+        PredictionDryRun: {
+            revision: string;
+            workflows: components["schemas"]["PredictionEstimate"][];
+        };
+        PredictionEstimate: {
+            blockers: components["schemas"]["PredictionBlocker"][];
+            pausedScope?: components["schemas"]["PredictionScope"] | null;
+            /** Format: uint32 */
+            reusable: number;
+            runId?: string | null;
+            /** Format: uint32 */
+            total: number;
+            workflowId: string;
+        };
+        PredictionScope: {
+            configId: string;
+            workflowId: string;
+        };
+        PredictionSelection: {
+            workflowIds: string[];
+        };
+        PredictionWorkflow: {
+            configId: string;
+            kind: string;
+            name: string;
+            preparation: components["schemas"]["Preparation"];
+            runId?: string | null;
+            updatedAt?: string | null;
+            workflowId: string;
+        };
+        Preparation: {
+            /** @constant */
+            status: "prepared";
+        } | {
+            /** @constant */
+            status: "pending";
+        } | {
+            reason: components["schemas"]["PredictionBlocker"];
+            /** @constant */
+            status: "failed";
+        } | {
+            scope: components["schemas"]["PredictionScope"];
+            /** @constant */
+            status: "paused";
+        };
         PresenceDataset: {
             datasetId: string;
             name: string;
@@ -5320,6 +5441,156 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobResource"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listPredictions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PredictionWorkflow"][];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listPredictionsHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    predictionDryRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PredictionSelection"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PredictionDryRun"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    generatePredictions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GeneratePredictions"];
+            };
+        };
         responses: {
             200: {
                 headers: {

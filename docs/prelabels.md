@@ -46,8 +46,7 @@ Add this section to `labello.server.toml` or the file selected by `LABELLO_CONFI
 Create the model directory before starting the server. Restart the server and
 reload the web app after changing this configuration. Without the section,
 administrative model controls show a server-configuration notice. Existing model
-settings remain stored. Work requiring preparation reports unavailable; annotators
-cannot bypass a configured model.
+settings remain stored. Failed preparation allows manual Overview work on untouched images.
 
 There is no model upload endpoint. Dataset administrators select a managed
 basename such as `people.onnx` in **Admin > Automation**. Paths, symlinks, URLs,
@@ -236,10 +235,17 @@ and publication against image, task/configuration, model and reset identities.
 Obsolete results cannot publish into unused work. Compatible retained results are
 reused without rerunning inference.
 
-**Admin > Automation > Dataset prelabels** shows job state and administrative
-preflight, start, retry, cancellation and removal controls. Explicit preflight
-continues to support box batches. Automatic workflow preparation also supports
-poses. Pending and failed preparation are visible as unavailable reasons to users.
+The Predictions API lists bound box and pose workflows. A selection dry run
+checks the selected model output against the workflow's input size, classes and
+keypoints. It counts unavailable image sources and readable retained results,
+projects the retained result count, and checks whether even empty results would
+exceed the byte limits. It reports blockers and pause scopes per workflow.
+Generate repeats these checks under the dataset guard. Changes in source availability
+or result reuse invalidate the revision. A rejected request creates no job.
+Image decoding and the actual result sizes are checked during execution. The session SSE feed delivers job progress after durable checkpoints. Reconnect
+reads the job resource for the current counts. A failed prediction leaves manual Overview
+available on untouched images. The legacy Automation panel still exposes its
+original box selection and administrative reset, resume and retry controls.
 Jobs continue after the browser disconnects. Interrupted or cancelled work remains
 administrative retry work; polling does not silently retry a failed generation.
 Cancellation preserves completed results and marks unfinished managed items failed.

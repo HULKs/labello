@@ -6524,6 +6524,259 @@
         ]
       }
     },
+    "/datasets/{dataset_id}/predictions": {
+      "get": {
+        "operationId": "listPredictions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PredictionWorkflow"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "listPredictionsHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/predictions/dry-run": {
+      "post": {
+        "operationId": "predictionDryRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PredictionSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PredictionDryRun"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/predictions/generate": {
+      "post": {
+        "operationId": "generatePredictions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GeneratePredictions"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobResource"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/capabilities": {
       "get": {
         "operationId": "kindCapabilities",
@@ -11276,6 +11529,22 @@
           "params"
         ]
       },
+      "GeneratePredictions": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/PredictionSelection"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "selection",
+          "revision"
+        ]
+      },
       "GeometryBoundsPolicy": {
         "type": "string",
         "enum": [
@@ -12589,6 +12858,46 @@
           {
             "type": "object",
             "properties": {
+              "prelabel": {
+                "type": "object",
+                "properties": {
+                  "empty": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "failed": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "generated": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "skipped": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "generated",
+                  "empty",
+                  "failed",
+                  "skipped"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "prelabel"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
               "export": {
                 "type": "object",
                 "properties": {
@@ -13001,6 +13310,268 @@
           "quarter",
           "year",
           "overall"
+        ]
+      },
+      "PredictionBlocker": {
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "modelUnavailable",
+              "modelIncompatible",
+              "resultBytesLimit",
+              "generationFailed",
+              "paused",
+              "jobActive",
+              "noEligibleImages",
+              "capacityReached"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "imagesUnavailable": {
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "count"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "imagesUnavailable"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "resultLimit": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "projected": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "projected",
+                  "limit"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "resultLimit"
+            ]
+          }
+        ]
+      },
+      "PredictionDryRun": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "workflows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PredictionEstimate"
+            }
+          }
+        },
+        "required": [
+          "workflows",
+          "revision"
+        ]
+      },
+      "PredictionEstimate": {
+        "type": "object",
+        "properties": {
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PredictionBlocker"
+            }
+          },
+          "pausedScope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reusable": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "workflowId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workflowId",
+          "total",
+          "reusable",
+          "blockers"
+        ]
+      },
+      "PredictionScope": {
+        "type": "object",
+        "properties": {
+          "configId": {
+            "type": "string"
+          },
+          "workflowId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workflowId",
+          "configId"
+        ]
+      },
+      "PredictionSelection": {
+        "type": "object",
+        "properties": {
+          "workflowIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workflowIds"
+        ]
+      },
+      "PredictionWorkflow": {
+        "type": "object",
+        "properties": {
+          "configId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "preparation": {
+            "$ref": "#/components/schemas/Preparation"
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workflowId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workflowId",
+          "name",
+          "kind",
+          "configId",
+          "preparation"
+        ]
+      },
+      "Preparation": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "const": "prepared"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "const": "pending"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "$ref": "#/components/schemas/PredictionBlocker"
+              },
+              "status": {
+                "type": "string",
+                "const": "failed"
+              }
+            },
+            "required": [
+              "status",
+              "reason"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "$ref": "#/components/schemas/PredictionScope"
+              },
+              "status": {
+                "type": "string",
+                "const": "paused"
+              }
+            },
+            "required": [
+              "status",
+              "scope"
+            ]
+          }
         ]
       },
       "PresenceDataset": {

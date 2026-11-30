@@ -7,6 +7,7 @@ struct Runner {
     execution: Option<PrelabelExecutionKind>,
     failures: AtomicUsize,
     empty: bool,
+    keypoints: u32,
     pause: Option<Arc<tokio::sync::Notify>>,
     started: tokio::sync::Notify,
     owners: std::sync::Mutex<Vec<InferenceOwner>>,
@@ -18,12 +19,25 @@ impl PrelabelRunner for Arc<Runner> {
     }
 
     fn inspect(&self, _model: Vec<u8>) -> crate::prelabel::ModelInspectionFuture {
-        Box::pin(async {
+        let keypoints = self.keypoints;
+        Box::pin(async move {
             Ok(PrelabelModelInspection {
                 model_digest: "a".repeat(64),
                 inputs: vec![],
                 input_size: Some(320),
-                outputs: vec![],
+                outputs: vec![PrelabelModelOutput {
+                    tensor: PrelabelTensor {
+                        name: "output0".into(),
+                        data_type: "float32".into(),
+                        shape: vec![],
+                    },
+                    profile: Some(YoloOutputProfile {
+                        class_count: 2,
+                        class_names: vec![],
+                        keypoint_count: keypoints,
+                    }),
+                    problem: None,
+                }],
                 problem: None,
             })
         })
@@ -703,83 +717,6 @@ async fn in_flight_interactive_generation_cannot_publish_after_reset() {
         .await
         .retained_results,
         0
-    );
-}
-
-#[tokio::test]
-async fn browser_claims_are_bound_and_disclosed_and_tampered_acceptance_is_rejected() {
-    let f = Fixture::new(Runner::default()).await;
-    let mut metadata = f.repo.load_dataset_config().await.unwrap();
-    metadata.prelabel_configs[0].execution = PrelabelExecution::BrowserLocal {
-        acceleration: BrowserAcceleration::WebGpuPreferred,
-    };
-    f.repo.save_dataset(&metadata).await.unwrap();
-    let grant = f.hints().await.browser_grant.unwrap();
-    let config = metadata.prelabel_configs[0].clone();
-    let task = metadata.tasks[0].clone();
-    let candidates = f
-        .runner
-        .infer(
-            InferenceOwner::Interactive {
-                dataset: "test".into(),
-                user: "test".into(),
-            },
-            vec![],
-            vec![],
-            config,
-            task,
-        )
-        .await
-        .unwrap();
-    let request = BrowserPrelabelResult {
-        grant: grant.clone(),
-        execution: PrelabelExecutionKind::BrowserCpu,
-        suggestions: candidates.suggestions,
-    };
-    let response = f
-        .service
-        .certify_browser(&f.dataset, &f.repo, request.clone())
-        .await
-        .unwrap();
-    let mut proof = response.suggestions[0].evidence.clone().unwrap();
-    assert_eq!(proof.provenance.trust, PredictionTrust::BrowserReported);
-    proof.provenance.confidence = 0.5;
-    assert!(matches!(
-        f.service
-            .authorize_acceptance(
-                &f.dataset,
-                &f.repo,
-                &"fresh".into(),
-                &BTreeMap::from([("new".into(), proof)])
-            )
-            .await,
-        Err(PrelabelFailure::Invalid)
-    ));
-    for execution in [
-        PrelabelExecutionKind::ServerCpu,
-        PrelabelExecutionKind::ServerCuda,
-        PrelabelExecutionKind::ServerWebGpu,
-    ] {
-        let mut forged = request.clone();
-        forged.execution = execution;
-        assert_eq!(
-            f.service
-                .certify_browser(&f.dataset, &f.repo, forged)
-                .await
-                .unwrap_err(),
-            PrelabelFailure::Invalid
-        );
-    }
-    f.command(PrelabelAdminCommand::Reset {
-        scope: Default::default(),
-    })
-    .await;
-    assert_eq!(
-        f.service
-            .certify_browser(&f.dataset, &f.repo, request)
-            .await
-            .unwrap_err(),
-        PrelabelFailure::Stale
     );
 }
 

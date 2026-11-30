@@ -831,16 +831,21 @@ blockers and omissions are recorded in the job summary; see [export](export.md).
 
 `SessionInfo` from `GET /me` and `POST /auth/local-admin` includes
 `prelabelAvailable`, true only when the server has a configured prelabel service.
-This capability applies to server and browser execution. The UI reads it before
-showing prelabel controls or making hint requests; `false` is a normal disabled
-state. Clients default an absent field to false. Session responses remain
-`no-store`; reload the web app after changing server configuration. Dataset-role
-and CSRF checks still apply to prelabel operations.
+The server runs the configured model and signs its original geometry and execution
+evidence. Display records the source identity. The server accepts that captured
+evidence after edits or a reset. Historical evidence retains its execution
+provider and its browser-reported or server-generated trust classification.
 
-All unsafe prelabel requests use the normal session/CSRF/origin checks.
-`PrelabelResponse` includes generation, raw validated candidates, execution mode,
-prepared-result status, and an optional signed browser grant. The shared client
-filters candidates against its current annotation draft before display.
+Data admins read bound workflows at `GET /datasets/{dataset_id}/predictions`.
+Each row identifies the workflow, annotation kind, model configuration, preparation
+status and latest run. A paused workflow identifies its scope and update time.
+On selection changes, post `{workflowIds}` to `/datasets/{dataset_id}/predictions/dry-run`
+for per-workflow counts, reusable predictions, pause scopes, blockers and a revision.
+Post `{selection, revision}` to `/datasets/{dataset_id}/predictions/generate`.
+A changed selection revision returns HTTP 409 with field error `revision.staleRevision`
+before job admission. Successful generation returns a job resource. The session SSE feed delivers job progress and dataset job changes for authorized Activity reads.
+Both POST operations require normal CSRF protection.
+
 `AnnotationBatchRequest.prelabelAcceptances` maps new annotation IDs to exact
 signed evidence. The server verifies it, constructs immutable prelabel origin,
 and writes a human accepted/edited revision through the existing assignment

@@ -51,3 +51,6 @@ export type WorkspaceHeader =
 export type ExportPreview = Schemas['ExportPreview'];
 export type SnapshotRow = Schemas['SnapshotRow'];
 export { default as recordedDeliveryActivity } from '../../../../../crates/labello-contract/fixtures/export-snapshot-activity.json';
+
+export type PredictionDryRun = Schemas['PredictionDryRun'];
+export { default as predictionSelectionFixture } from '../../../../../crates/labello-contract/fixtures/prediction-selection.json';

@@ -53,7 +53,7 @@ pub(super) fn private_root(_: &Path) -> Result<(File, PathBuf)> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn read_beneath(root: &File, path: &Path, limit: usize) -> Result<Vec<u8>> {
+fn open_beneath(root: &File, path: &Path, limit: usize) -> Result<(File, u64)> {
     use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
     let file = File::from(
         openat2(
@@ -66,9 +66,19 @@ pub(super) fn read_beneath(root: &File, path: &Path, limit: usize) -> Result<Vec
         .map_err(|_| PrelabelFailure::Invalid)?,
     );
     let metadata = file.metadata().map_err(|_| PrelabelFailure::Storage)?;
-    if !metadata.is_file() || metadata.len() > limit as u64 {
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > limit as u64 {
         return Err(PrelabelFailure::Limit);
     }
+    Ok((file, metadata.len()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_beneath(_: &File, _: &Path, _: usize) -> Result<(File, u64)> {
+    Err(PrelabelFailure::Invalid)
+}
+
+pub(super) fn read_beneath(root: &File, path: &Path, limit: usize) -> Result<Vec<u8>> {
+    let (file, _) = open_beneath(root, path, limit)?;
     let mut bytes = Vec::new();
     file.take(limit as u64 + 1)
         .read_to_end(&mut bytes)
@@ -78,14 +88,18 @@ pub(super) fn read_beneath(root: &File, path: &Path, limit: usize) -> Result<Vec
     }
     Ok(bytes)
 }
-#[cfg(not(target_os = "linux"))]
-pub(super) fn read_beneath(_: &File, _: &Path, _: usize) -> Result<Vec<u8>> {
-    Err(PrelabelFailure::Invalid)
+const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+
+pub(super) fn image_available(repo: &DatasetRepository, record: &ImageRecord) -> bool {
+    File::open(repo.root()).is_ok_and(|root| {
+        open_beneath(&root, Path::new(&record.canonical_path), MAX_IMAGE_BYTES)
+            .is_ok_and(|(_, size)| size == record.byte_size)
+    })
 }
 
 pub(super) fn image(repo: &DatasetRepository, record: &ImageRecord) -> Result<Vec<u8>> {
     let root = File::open(repo.root()).map_err(|_| PrelabelFailure::Storage)?;
-    let bytes = read_beneath(&root, Path::new(&record.canonical_path), 32 * 1024 * 1024)?;
+    let bytes = read_beneath(&root, Path::new(&record.canonical_path), MAX_IMAGE_BYTES)?;
     if blake3::hash(&bytes).to_hex().as_str() != record.blake3 {
         return Err(PrelabelFailure::Stale);
     }
