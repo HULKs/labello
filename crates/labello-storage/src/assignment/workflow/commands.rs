@@ -13,7 +13,6 @@ pub enum CommandResult {
     Navigated(labello_domain::EventId, ImageId, AssignmentId, u64),
     Blocked(AnnotationBlockReason),
     HistoryBoundary,
-    RequiresUpgradedDataset,
 }
 
 fn invalid(message: &str) -> StorageError {
@@ -255,11 +254,15 @@ impl Editor<'_> {
                 })
             }
             AnnotationDraft::Overview { changes } if item == &WorkflowItem::Overview => {
+                let mut edits = self.changes(state, changes)?;
+                edits
+                    .changes
+                    .retain(|change| !state.unchanged_review_change(&task_id, change));
                 Ok(WorkflowEvent::EditsSaved {
                     expected_sequence: state
                         .workflow_edit_draft(&task_id, item, &AssignmentKind::Annotation)
                         .map_or(0, |d| d.sequence),
-                    edits: self.changes(state, changes)?,
+                    edits,
                     task_id,
                     assignment_id,
                 })
@@ -269,17 +272,28 @@ impl Editor<'_> {
     }
 }
 
-fn explicit_absence(draft: &AnnotationDraft) -> bool {
-    let absent = |g: &EditorGeometry| matches!(g,EditorGeometry::Pose { slots,.. } if slots.iter().any(|s|matches!(s,EditorSlot::Absent)));
-    match draft {
-        AnnotationDraft::Object { geometry } => absent(geometry),
-        AnnotationDraft::Overview { changes } => changes.iter().any(|c| match c {
-            EditorChange::Edit { geometry, .. } | EditorChange::Add { geometry, .. } => {
-                absent(geometry)
-            }
-            EditorChange::Remove { .. } => false,
-        }),
-    }
+fn skeleton_has_absence(skeleton: &labello_domain::SkeletonGeometry) -> bool {
+    skeleton
+        .keypoints
+        .iter()
+        .any(|point| point.state == labello_domain::KeypointState::Absent)
+}
+
+fn geometry_has_absence(geometry: &AnnotationGeometry) -> bool {
+    matches!(geometry, AnnotationGeometry::Skeleton(skeleton) if skeleton_has_absence(skeleton))
+}
+
+fn edits_have_absence(edits: &WorkflowEdits) -> bool {
+    edits.changes.iter().any(|change| match change {
+        Change::Add { geometry, .. } | Change::Edit { geometry, .. } => {
+            geometry_has_absence(geometry)
+        }
+        Change::MigrationObject {
+            replacement: labello_domain::MigrationReviewCorrection::Skeleton { skeleton },
+            ..
+        } => skeleton_has_absence(skeleton),
+        _ => false,
+    })
 }
 
 fn mutations(
@@ -644,12 +658,6 @@ impl DatasetRepository {
                 .and_then(|h| h.assignments.get(target.assignment_id)),
         };
         if review {
-            if let AnnotationIntent::SaveReviewDraft { changes, .. } = intent
-                && !labello_domain::pose_writes_enabled(metadata.schema_version)
-                && changes.iter().any(review::has_explicit_absence)
-            {
-                return Ok(CommandResult::RequiresUpgradedDataset);
-            }
             if matches!(intent, AnnotationIntent::Skip { draft: None }) {
                 self.commit_payloads_unlocked(
                     target.image_id,
@@ -662,25 +670,23 @@ impl DatasetRepository {
                     Some(&event_id),
                 )
                 .await?;
-            } else {
-                if let Some(reason) = self
-                    .apply_review_intent(
-                        user,
-                        AssignmentContext {
-                            kind: target.kind.clone(),
-                            ..target
-                        },
-                        &metadata,
-                        &state,
-                        &editor,
-                        independent_available,
-                        intent,
-                        &event_id,
-                    )
-                    .await?
-                {
-                    return Ok(CommandResult::Blocked(reason));
-                }
+            } else if let Some(reason) = self
+                .apply_review_intent(
+                    user,
+                    AssignmentContext {
+                        kind: target.kind.clone(),
+                        ..target
+                    },
+                    &metadata,
+                    &state,
+                    &editor,
+                    independent_available,
+                    intent,
+                    &event_id,
+                )
+                .await?
+            {
+                return Ok(CommandResult::Blocked(reason));
             }
             if matches!(
                 intent,
@@ -821,10 +827,18 @@ impl DatasetRepository {
             };
             if let Some(draft) = draft {
                 let event = editor.draft(&state, target.assignment_id, draft)?;
-                if explicit_absence(draft)
-                    && !labello_domain::pose_writes_enabled(metadata.schema_version)
+                if !labello_domain::pose_writes_enabled(metadata.schema_version)
+                    && match &event {
+                        WorkflowEvent::DraftSaved { geometry, .. } => {
+                            geometry_has_absence(geometry)
+                        }
+                        WorkflowEvent::EditsSaved { edits, .. } => edits_have_absence(edits),
+                        _ => false,
+                    }
                 {
-                    return Ok(CommandResult::RequiresUpgradedDataset);
+                    return Ok(CommandResult::Blocked(
+                        AnnotationBlockReason::RequiresUpgradedDataset,
+                    ));
                 }
                 payloads.push(workflow_payload(event));
                 payloads.extend(reopen_annotation_payload(&state, target.task_id, now));

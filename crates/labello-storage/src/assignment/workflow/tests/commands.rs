@@ -223,7 +223,7 @@ async fn skip_gates_absence_and_replays_partial_pose_for_another_worker() {
     let gated = skip(EditorSlot::Absent);
     assert!(matches!(
         command(&gated).await.unwrap(),
-        CommandResult::RequiresUpgradedDataset
+        CommandResult::Blocked(AnnotationBlockReason::RequiresUpgradedDataset)
     ));
     assert_eq!(
         before,
@@ -1333,4 +1333,186 @@ async fn identical_objects_drafts_approve_and_overview_has_both_version_receipts
         wire,
         serde_json::from_str::<serde_json::Value>(fixture).unwrap()
     );
+}
+
+#[tokio::test]
+async fn v3_draft_revert_clears_edit_with_original_absent_slot() {
+    use labello_contract::review_work::{ReviewAction, ReviewChange};
+    use labello_domain::{
+        KeypointAnnotation, KeypointSpec, KeypointState, NormalizedPoint, SkeletonGeometry,
+        SkeletonSpec,
+    };
+    let (_tmp, repo, task, users) =
+        crate::assignment::tests::annotation_repo(1, &["author", "reviewer"]).await;
+    let mut metadata = repo.load_dataset().await.unwrap();
+    assert_eq!(metadata.schema_version, 3);
+    for role in &mut metadata.role_assignments {
+        role.roles.insert(DatasetRole::Reviewer);
+    }
+    metadata.tasks[0].annotation_type = AnnotationType::Skeleton;
+    metadata.tasks[0].skeleton = Some(SkeletonSpec {
+        keypoints: vec![
+            KeypointSpec {
+                name: "nose".into(),
+                required: true,
+            },
+            KeypointSpec {
+                name: "tail".into(),
+                required: false,
+            },
+        ],
+        edges: vec![],
+        allow_hidden: false,
+        allow_absent: true,
+    });
+    repo.save_dataset(&metadata).await.unwrap();
+    let image = ImageId::from("img_0");
+    repo.append_payload(
+        &image,
+        &Actor {
+            user_id: users[0].clone(),
+            role: DatasetRole::Annotator,
+        },
+        EventPayload::AnnotationVersionCreated {
+            annotation: AnnotationVersion::native(
+                "pose".into(),
+                task.clone(),
+                "person".into(),
+                AnnotationType::Skeleton,
+                AnnotationGeometry::Skeleton(SkeletonGeometry {
+                    keypoints: vec![
+                        KeypointAnnotation {
+                            name: "nose".into(),
+                            state: KeypointState::Visible,
+                            point: Some(NormalizedPoint { x: 0.1, y: 0.2 }),
+                        },
+                        KeypointAnnotation {
+                            name: "tail".into(),
+                            state: KeypointState::Absent,
+                            point: None,
+                        },
+                    ],
+                }),
+                users[0].clone(),
+                labello_domain::now(),
+            ),
+            previous_version: None,
+            reason: None,
+        },
+    )
+    .await
+    .unwrap();
+    let mut selection = WorkflowSelection {
+        task_id: task,
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Objects,
+    };
+    submit_annotation_item(&repo, &users[0], &selection).await;
+    selection.variant = WorkflowVariant::Overview;
+    for (review, user) in [(false, &users[0]), (true, &users[1])] {
+        if review {
+            selection.kind = AssignmentKind::Review;
+            selection.variant = WorkflowVariant::Objects;
+        }
+        let tab = Workspace("tab".into());
+        let item = acquire(&repo, user, &selection, &tab, &[]).await;
+        let lease = WorkspaceLease {
+            workspace: &tab,
+            generation: item.generation,
+        };
+        let source = &item.editor.as_ref().unwrap().annotations[0];
+        let save = |geometry| {
+            let edit = EditorChange::Edit {
+                annotation_id: source.annotation_id.clone(),
+                expected_version: source.version,
+                geometry,
+            };
+            if review {
+                AnnotationIntent::SaveReviewDraft {
+                    changes: vec![ReviewChange::Annotation { change: edit }],
+                    comment: None,
+                }
+            } else {
+                AnnotationIntent::SaveDraft {
+                    draft: AnnotationDraft::Overview {
+                        changes: vec![edit],
+                    },
+                }
+            }
+        };
+        let command = async |revision: &str, id: &str, intent: AnnotationIntent| {
+            repo.annotation_command(
+                None,
+                user,
+                context(&item.assignment),
+                &lease,
+                revision,
+                id,
+                &intent,
+            )
+            .await
+            .unwrap()
+        };
+        let display = || repo.display_workspace_item(user, context(&item.assignment), &lease);
+        let mut geometry = source.geometry.clone();
+        let EditorGeometry::Pose { slots, .. } = &mut geometry else {
+            panic!("expected pose")
+        };
+        assert!(matches!(slots[1], EditorSlot::Absent));
+        slots[0] = EditorSlot::Positioned { x: 0.3, y: 0.4 };
+        let before = repo.load_events(&image).await.unwrap();
+        assert!(matches!(
+            command(&item.revision, "gated", save(geometry.clone())).await,
+            CommandResult::Blocked(AnnotationBlockReason::RequiresUpgradedDataset)
+        ));
+        assert_eq!(before, repo.load_events(&image).await.unwrap());
+        let EditorGeometry::Pose { slots, .. } = &mut geometry else {
+            unreachable!()
+        };
+        slots[1] = EditorSlot::Positioned { x: 0.5, y: 0.6 };
+        assert!(matches!(
+            command(&item.revision, "edit", save(geometry)).await,
+            CommandResult::Committed(_)
+        ));
+        let edited = display().await.unwrap();
+        assert!(matches!(
+            command(&edited.revision, "revert", save(source.geometry.clone())).await,
+            CommandResult::Committed(_)
+        ));
+        let reverted = display().await.unwrap();
+        let editor = reverted.editor.unwrap();
+        if review {
+            let review = editor.review.unwrap();
+            assert!(review.changes.is_empty());
+            assert!(
+                review
+                    .operations
+                    .iter()
+                    .any(|o| matches!(o.action, ReviewAction::ApproveUnchanged)
+                        && o.blocked.is_none())
+            );
+            assert!(matches!(
+                command(
+                    &reverted.revision,
+                    "approve",
+                    AnnotationIntent::ApproveUnchanged
+                )
+                .await,
+                CommandResult::Reviewed(..)
+            ));
+        } else {
+            assert!(
+                matches!(editor.draft, Some(AnnotationDraft::Overview { changes }) if changes.is_empty())
+            );
+            assert!(matches!(
+                command(
+                    &reverted.revision,
+                    "confirm",
+                    AnnotationIntent::Confirm { changes: vec![] }
+                )
+                .await,
+                CommandResult::Confirmed(..)
+            ));
+        }
+    }
 }

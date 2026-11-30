@@ -332,9 +332,6 @@ pub(super) async fn command(
             CommandResult::HistoryBoundary => Outcome::Blocked {
                 reason: AnnotationBlockReason::HistoryBoundary,
             },
-            CommandResult::RequiresUpgradedDataset => Outcome::Blocked {
-                reason: AnnotationBlockReason::RequiresUpgradedDataset,
-            },
         },
     ))
 }

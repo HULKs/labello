@@ -1045,7 +1045,12 @@ return reasons. The `versionReceipts` list binds decisions to displayed annotati
 Reviewers can save changes with `saveReviewDraft`, discard the pending proposal
 with `resetItem`, or publish substantive changes with `submitCorrection`.
 Overview accepts missing objects as additions. Approval with `approveUnchanged`
-requires a clear proposal. Edits identical to the original version leave the proposal clear. Submitting only unchanged edits returns `noSubstantiveChanges`. Terminal commands return a `reviewed` receipt with
+requires a clear proposal. Review drafts and annotation Overview drafts discard
+edits identical to the original version before checking schema compatibility.
+A schema v3 draft can therefore restore an original pose with an absent keypoint.
+Saving a changed pose with an explicit absent slot requires a dataset upgrade.
+Submitting only unchanged edits returns `noSubstantiveChanges`.
+Terminal commands return a `reviewed` receipt with
 the next required pass, or null after final approval. Repeating the operation
 with the same inputs returns its original receipt. Review visits share the
 workspace previous, forward, skip and leave commands. Returning to a self-review exception while independent work is available returns `independentReviewerRequired` before reacquiring the destination. Acquisition reports

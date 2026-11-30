@@ -17,20 +17,6 @@ pub(in crate::assignment::workflow) fn exclusion(
     }
 }
 
-pub(super) fn has_explicit_absence(change: &ReviewChange) -> bool {
-    let geometry = match change {
-        ReviewChange::Annotation {
-            change: EditorChange::Add { geometry, .. } | EditorChange::Edit { geometry, .. },
-        }
-        | ReviewChange::Disposition {
-            replacement: DispositionProposal::Skeleton { geometry },
-            ..
-        } => geometry,
-        _ => return false,
-    };
-    matches!(geometry, EditorGeometry::Pose { slots, .. } if slots.iter().any(|s| matches!(s, EditorSlot::Absent)))
-}
-
 impl Editor<'_> {
     fn review_edits(
         &self,
@@ -232,6 +218,11 @@ impl DatasetRepository {
             AnnotationIntent::ResetItem => WorkflowEdits::default(),
             _ => return Err(invalid("expected review intent")),
         };
+        if !labello_domain::pose_writes_enabled(metadata.schema_version)
+            && edits_have_absence(&edits)
+        {
+            return Ok(Some(AnnotationBlockReason::RequiresUpgradedDataset));
+        }
         let expected_sequence = state
             .workflow_edit_draft(target.task_id, &captured.item, &target.kind)
             .map_or(0, |d| d.sequence);
