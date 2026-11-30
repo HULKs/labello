@@ -7,6 +7,7 @@
 pub mod annotation;
 pub mod assignment;
 pub mod box_visibility;
+pub mod class_palette;
 pub mod dataset;
 pub mod error;
 pub mod event;

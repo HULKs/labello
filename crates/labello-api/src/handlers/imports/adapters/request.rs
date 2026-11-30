@@ -3,15 +3,23 @@ fn convert_preflight(
     control: &JobControl,
     seal: &client::SealImportRequest,
 ) -> ApiResult<storage::PreflightRequest> {
+    if seal.attestations != control.create_request.attestations {
+        return Err(ApiError::Unprocessable(
+            "seal attestations must match the import creation attestations".to_string(),
+        ));
+    }
+    source_request(job, control, seal)
+}
+
+fn source_request(
+    job: &storage::ImportJob,
+    control: &JobControl,
+    seal: &client::SealImportRequest,
+) -> ApiResult<storage::PreflightRequest> {
     if !seal.source.selected_category_keys.is_empty() {
         return Err(ApiError::Unprocessable(
             "selectedCategoryKeys is not supported; select categories in the import plan"
                 .to_string(),
-        ));
-    }
-    if seal.attestations != control.create_request.attestations {
-        return Err(ApiError::Unprocessable(
-            "seal attestations must match the import creation attestations".to_string(),
         ));
     }
     validate_identity_component(&seal.source.source_namespace, "source namespace")?;
@@ -332,7 +340,7 @@ fn convert_plan_update(
             source_category_id: mapping.source_category_id.clone(),
             class_id: mapping.class_id.clone(),
             class_name: mapping.class_name.clone(),
-            color: mapping.color.clone(),
+            color: mapping.color.to_ascii_lowercase(),
             selected: mapping.selected,
         })
         .collect();
@@ -559,54 +567,7 @@ fn convert_plan_update(
         box_to_skeleton,
     };
     current.geometry_mappings = geometry_mappings;
-    current.policies = storage::CompatibilityPolicies {
-        yolo_zero_keypoints: match request.compatibility.yolo_zero_keypoints {
-            client::YoloZeroKeypointPolicy::Incomplete => {
-                storage::YoloZeroKeypointPolicy::Incomplete
-            }
-            client::YoloZeroKeypointPolicy::PreserveAbsent => {
-                storage::YoloZeroKeypointPolicy::PreserveAbsent
-            }
-        },
-        yolo_missing_labels: match request.compatibility.yolo_missing_labels {
-            client::YoloMissingLabelPolicy::Block => storage::YoloMissingLabelPolicy::Block,
-            client::YoloMissingLabelPolicy::Incomplete => {
-                storage::YoloMissingLabelPolicy::RetainIncomplete
-            }
-            client::YoloMissingLabelPolicy::MissingIsBackground => {
-                storage::YoloMissingLabelPolicy::MissingIsBackground
-            }
-        },
-        yolo_duplicate_rows: match request.compatibility.yolo_duplicate_rows {
-            client::YoloDuplicateRowPolicy::Block => storage::DuplicateRowPolicy::Block,
-            client::YoloDuplicateRowPolicy::Deduplicate => storage::DuplicateRowPolicy::Deduplicate,
-        },
-        coco_crowds: match request.compatibility.coco_crowds {
-            client::CocoCrowdPolicy::Block => storage::CocoCrowdPolicy::Block,
-            client::CocoCrowdPolicy::Incomplete => storage::CocoCrowdPolicy::Incomplete,
-            client::CocoCrowdPolicy::ExcludeImageTask => storage::CocoCrowdPolicy::ExcludeImageTask,
-        },
-        coco_bbox_only: request.compatibility.coco_structure
-            == client::CocoStructurePolicy::BboxCompatibility,
-        geometry_bounds: match request.compatibility.geometry_bounds {
-            client::GeometryBoundsPolicy::Reject => storage::GeometryBoundsPolicy::Block,
-            client::GeometryBoundsPolicy::Clip => storage::GeometryBoundsPolicy::ClipDerived,
-        },
-        cross_split_duplicates: match request.compatibility.cross_split_duplicates {
-            client::CrossSplitDuplicatePolicy::Block => storage::CrossSplitDuplicatePolicy::Block,
-            client::CrossSplitDuplicatePolicy::MergeMemberships => {
-                storage::CrossSplitDuplicatePolicy::MultipleMemberships
-            }
-        },
-        yolo_keypoint_names: match request.compatibility.missing_keypoint_names {
-            client::MissingKeypointNamesPolicy::Block => {
-                storage::YoloKeypointNamePolicy::RequireSourceNames
-            }
-            client::MissingKeypointNamesPolicy::GenerateIndexed => {
-                storage::YoloKeypointNamePolicy::GenerateIndexed
-            }
-        },
-    };
+    current.policies = storage_compatibility(&request.compatibility);
     current.acknowledged_warning_codes = request
         .acknowledgements
         .into_iter()
@@ -622,26 +583,69 @@ fn validate_plan_update_against_current(
     current: &storage::ImportPlan,
     request: &client::UpdateImportPlanRequest,
 ) -> ApiResult<()> {
-    let known_categories = if current.request.category_mappings.is_empty() {
-        current.class_ids.keys().collect::<BTreeSet<_>>()
-    } else {
-        current
-            .request
-            .category_mappings
-            .iter()
-            .map(|mapping| &mapping.source_category_key)
-            .collect()
-    };
-    if request.category_mappings.iter().any(|mapping| {
-        !known_categories.contains(&mapping.source_category_key)
-            || current
-                .source_categories
-                .get(&mapping.source_category_key)
-                .is_none_or(|source| source.source_category_id != mapping.source_category_id)
-    }) {
-        return Err(ApiError::Unprocessable(
-            "category mappings must preserve discovered source category keys and IDs".to_string(),
-        ));
+    let previous = current
+        .request
+        .category_mappings
+        .iter()
+        .map(|row| (row.source_category_key.as_str(), row))
+        .collect::<BTreeMap<_, _>>();
+    for (index, mapping) in request.category_mappings.iter().enumerate() {
+        let path = |field: &str| format!("mappings.categoryMappings[{index}].{field}");
+        let key = mapping.source_category_key.as_str();
+        let known = if previous.is_empty() {
+            current.class_ids.contains_key(key)
+        } else {
+            previous.contains_key(key)
+        };
+        if !known {
+            return Err(draft_field(&path("sourceCategoryKey"), "unknownCategory"));
+        }
+        if current
+            .source_categories
+            .get(&mapping.source_category_key)
+            .is_none_or(|source| source.source_category_id != mapping.source_category_id)
+        {
+            return Err(draft_field(&path("sourceCategoryId"), "invalidValue"));
+        }
+        if !mapping.selected && !valid_color(&mapping.color) {
+            return Err(draft_field(&path("color"), "classColor.syntax"));
+        }
+        let changed = match previous.get(key) {
+            Some(row) => !row.selected || !row.color.eq_ignore_ascii_case(&mapping.color),
+            None => !current
+                .default_color(key, mapping.class_id.as_str())
+                .eq_ignore_ascii_case(&mapping.color),
+        };
+        if mapping.selected && changed {
+            let others = request
+                .category_mappings
+                .iter()
+                .enumerate()
+                .filter(|(i, m)| *i != index && m.selected)
+                .map(|(_, m)| (m.class_id.as_str(), m.color.as_str()));
+            if let Err(correction) =
+                labello_domain::class_palette::validate_class_colour(&mapping.color, others)
+            {
+                return Err(ApiError::Validation(
+                    correction
+                        .errors
+                        .into_iter()
+                        .map(|error| {
+                            let mut params =
+                                BTreeMap::from([("nearest".into(), correction.nearest.clone())]);
+                            if let Some(id) = error.other_class {
+                                params.insert("classId".into(), id.into());
+                            }
+                            labello_contract::FieldError {
+                                path: path("color"),
+                                code: error.code.into(),
+                                params,
+                            }
+                        })
+                        .collect(),
+                ));
+            }
+        }
     }
 
     let mut acknowledged = BTreeSet::new();
@@ -881,4 +885,56 @@ fn resolve_source_reference(control: &JobControl, reference: &str) -> ApiResult<
         .ok_or_else(|| {
             ApiError::Unprocessable("descriptor source reference was not registered".to_string())
         })
+}
+
+fn storage_compatibility(
+    policies: &client::ImportCompatibilityPolicies,
+) -> storage::CompatibilityPolicies {
+    storage::CompatibilityPolicies {
+        yolo_zero_keypoints: match policies.yolo_zero_keypoints {
+            client::YoloZeroKeypointPolicy::Incomplete => {
+                storage::YoloZeroKeypointPolicy::Incomplete
+            }
+            client::YoloZeroKeypointPolicy::PreserveAbsent => {
+                storage::YoloZeroKeypointPolicy::PreserveAbsent
+            }
+        },
+        yolo_missing_labels: match policies.yolo_missing_labels {
+            client::YoloMissingLabelPolicy::Block => storage::YoloMissingLabelPolicy::Block,
+            client::YoloMissingLabelPolicy::Incomplete => {
+                storage::YoloMissingLabelPolicy::RetainIncomplete
+            }
+            client::YoloMissingLabelPolicy::MissingIsBackground => {
+                storage::YoloMissingLabelPolicy::MissingIsBackground
+            }
+        },
+        yolo_duplicate_rows: match policies.yolo_duplicate_rows {
+            client::YoloDuplicateRowPolicy::Block => storage::DuplicateRowPolicy::Block,
+            client::YoloDuplicateRowPolicy::Deduplicate => storage::DuplicateRowPolicy::Deduplicate,
+        },
+        coco_crowds: match policies.coco_crowds {
+            client::CocoCrowdPolicy::Block => storage::CocoCrowdPolicy::Block,
+            client::CocoCrowdPolicy::Incomplete => storage::CocoCrowdPolicy::Incomplete,
+            client::CocoCrowdPolicy::ExcludeImageTask => storage::CocoCrowdPolicy::ExcludeImageTask,
+        },
+        coco_bbox_only: policies.coco_structure == client::CocoStructurePolicy::BboxCompatibility,
+        geometry_bounds: match policies.geometry_bounds {
+            client::GeometryBoundsPolicy::Reject => storage::GeometryBoundsPolicy::Block,
+            client::GeometryBoundsPolicy::Clip => storage::GeometryBoundsPolicy::ClipDerived,
+        },
+        cross_split_duplicates: match policies.cross_split_duplicates {
+            client::CrossSplitDuplicatePolicy::Block => storage::CrossSplitDuplicatePolicy::Block,
+            client::CrossSplitDuplicatePolicy::MergeMemberships => {
+                storage::CrossSplitDuplicatePolicy::MultipleMemberships
+            }
+        },
+        yolo_keypoint_names: match policies.missing_keypoint_names {
+            client::MissingKeypointNamesPolicy::Block => {
+                storage::YoloKeypointNamePolicy::RequireSourceNames
+            }
+            client::MissingKeypointNamesPolicy::GenerateIndexed => {
+                storage::YoloKeypointNamePolicy::GenerateIndexed
+            }
+        },
+    }
 }

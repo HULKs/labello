@@ -35,12 +35,12 @@ async fn authorized(
     state: &ApiState,
     headers: &HeaderMap,
     path: &JobPath,
-) -> ApiResult<(adapters::Adapter, JobResource)> {
+) -> ApiResult<(adapters::Adapter, JobResource, UserId)> {
     let actor = actor_from_headers(state, headers)?;
     for &adapter in adapters::REGISTERED {
-        if let Some(job) = adapter.lookup(state, &path.id).await? {
+        if let Some(job) = adapter.lookup(state, &path.id, &actor.user_id).await? {
             if visible(state, &actor.user_id, &job).await? {
-                return Ok((adapter, job));
+                return Ok((adapter, job, actor.user_id));
             }
             break;
         }
@@ -66,12 +66,13 @@ pub(super) async fn cancel(
     headers: HeaderMap,
     Path(path): Path<JobPath>,
 ) -> ApiResult<Json<JobResource>> {
-    let (adapter, job) = authorized(&state, &headers, &path).await?;
-    Ok(Json(adapter.cancel(&state, &job.id).await?))
+    let (adapter, job, user) = authorized(&state, &headers, &path).await?;
+    Ok(Json(adapter.cancel(&state, &job.id, &user).await?))
 }
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 pub(super) struct JobQuery {
     before: Option<String>,
+    kind: Option<JobKind>,
     limit: Option<u32>,
 }
 pub(super) async fn list(
@@ -86,7 +87,7 @@ pub(super) async fn list(
     }
     let mut jobs = Vec::new();
     for adapter in adapters::REGISTERED {
-        jobs.extend(adapter.list(&state).await?);
+        jobs.extend(adapter.list(&state, &actor.user_id).await?);
     }
     jobs.sort_unstable_by(|a, b| b.id.cmp(&a.id));
     let mut page = Vec::new();
@@ -94,7 +95,9 @@ pub(super) async fn list(
         .into_iter()
         .filter(|job| query.before.as_ref().is_none_or(|cursor| job.id < *cursor))
     {
-        if visible(&state, &actor.user_id, &resource).await? {
+        if query.kind.is_none_or(|kind| kind == resource.kind)
+            && visible(&state, &actor.user_id, &resource).await?
+        {
             page.push(resource);
             if page.len() == limit as usize {
                 break;

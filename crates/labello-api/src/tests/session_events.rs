@@ -79,6 +79,19 @@ async fn session_events_follow_commits_lag_revocation_logout_and_restart() {
         json!({"type":"datasetJobsChanged","datasetId":"ds"})
     );
 
+    for owner in ["other", "admin"] {
+        state.changes.publish(Change::ImportProgress(
+            owner.into(),
+            format!("imp_{owner}"),
+            labello_contract::jobs::JobPhase::Queued,
+            1,
+            37,
+        ));
+    }
+    assert_eq!(
+        next(&mut stream).await.1,
+        json!({"type":"importProgress","jobId":"imp_admin","phase":"queued","acceptedFiles":1,"acceptedBytes":"37"})
+    );
     let job_id = uuid::Uuid::new_v4();
     for count in [0, 32] {
         state.changes.publish(Change::JobProgress(

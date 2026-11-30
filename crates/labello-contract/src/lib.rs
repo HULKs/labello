@@ -205,6 +205,12 @@ pub enum SessionEvent {
         phase: jobs::JobPhase,
         progress: jobs::JobProgress,
     },
+    ImportProgress {
+        job_id: String,
+        phase: jobs::JobPhase,
+        accepted_files: u32,
+        accepted_bytes: DecimalU64,
+    },
     ImportsChanged,
     PreferencesChanged,
     /// Revalidate leases, presence, and account identity projections.

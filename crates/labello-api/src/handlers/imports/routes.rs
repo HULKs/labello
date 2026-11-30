@@ -33,6 +33,7 @@ pub(super) async fn list_imports(
 ) -> ApiResult<Json<Vec<client::ImportJob>>> {
     let actor = import_actor(&state, &headers)?;
     ensure_import_admin(&state, &actor.user_id)?;
+    let _guard = state.lock_import_commands().await;
     let service = require_service(&state)?;
     let mut jobs = Vec::new();
     for control in list_job_controls(&state).await? {
@@ -59,6 +60,7 @@ pub(super) async fn get_import(
 ) -> ApiResult<Json<client::ImportJob>> {
     let actor = import_actor(&state, &headers)?;
     ensure_import_admin(&state, &actor.user_id)?;
+    let _guard = state.lock_import_commands().await;
     let job = require_service(&state)?
         .job(&import_id, &actor.user_id)
         .await
@@ -174,6 +176,7 @@ pub(super) async fn create_import(
         plan: None,
         accepted_plan_request: None,
         pending_plan_request: None,
+        pending_draft: None,
     };
     if transport == storage::ImportTransport::ServerDirectory {
         control.files = source_files(&state, &job.import_id, &actor.user_id).await?;
@@ -287,6 +290,13 @@ struct ChunkIdentity<'a> {
     body_blake3: String,
 }
 
+fn validate_chunk_progress(offset: u64, length: u64, accepted: u64) -> ApiResult<()> {
+    if length > 0 && accepted <= offset {
+        return Err(draft_field("acceptedOffset", "noProgress"));
+    }
+    Ok(())
+}
+
 pub(super) async fn upload_chunk(
     State(state): State<ApiState>,
     AxumPath((import_id, file_id)): AxumPath<(ImportId, String)>,
@@ -317,6 +327,8 @@ pub(super) async fn upload_chunk(
     if let Idempotency::Replay(response) =
         begin_idempotency(&state, &actor.user_id, key, &operation, &identity).await?
     {
+        let response: client::ImportChunkResult = response;
+        validate_chunk_progress(offset, length, response.accepted_offset)?;
         return Ok(Json(response));
     }
     require_owned_job(&state, &import_id, &actor.user_id).await?;
@@ -325,6 +337,7 @@ pub(super) async fn upload_chunk(
         .await
         .map_err(map_storage)?;
     let mut control = load_job_control(&state, &import_id).await?;
+    validate_chunk_progress(offset, length, file.accepted_bytes)?;
     if let Some(stored) = control.files.get_mut(&file_id) {
         stored.accepted_bytes = file.accepted_bytes;
         stored.complete = file.complete;
@@ -518,6 +531,7 @@ pub(super) async fn get_import_plan(
 ) -> ApiResult<Json<client::ImportPlan>> {
     let actor = import_actor(&state, &headers)?;
     ensure_import_admin(&state, &actor.user_id)?;
+    let _guard = state.lock_import_commands().await;
     let plan = require_service(&state)?
         .plan(&import_id, &actor.user_id)
         .await

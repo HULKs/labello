@@ -11,6 +11,16 @@ struct JobControl {
     accepted_plan_request: Option<client::UpdateImportPlanRequest>,
     #[serde(default)]
     pending_plan_request: Option<client::UpdateImportPlanRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_draft: Option<PendingDraft>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingDraft {
+    revision: String,
+    selection: client::SealImportRequest,
+    mappings: Option<client::UpdateImportPlanRequest>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -84,7 +94,18 @@ async fn reconcile_job_control(
         .plan
         .as_ref()
         .is_none_or(|stored| stored.plan_hash != plan.plan_hash);
-    if plan_changed {
+    if control
+        .pending_draft
+        .as_ref()
+        .is_some_and(|draft| Some(&draft.revision) == job.preflight_generation.as_ref())
+    {
+        let draft = control.pending_draft.take().expect("matching draft");
+        control.seal_request = Some(draft.selection);
+        control.accepted_plan_request = draft.mappings;
+        control.pending_plan_request = None;
+        control.plan = Some(plan);
+        save_job_control(state, &control).await?;
+    } else if plan_changed {
         control.plan = Some(plan.clone());
         if let Some(pending) = control.pending_plan_request.clone()
             && convert_plan_update(plan.request.clone(), pending.clone())? == plan.request

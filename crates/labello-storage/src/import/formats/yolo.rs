@@ -240,6 +240,12 @@ fn parse_yolo(
                     if trimmed.is_empty() {
                         return Ok(());
                     }
+                    if ir.objects.len() + ir.discarded_objects >= limits.annotations_total {
+                        return Err(import_error(
+                            "annotation_limit",
+                            "source objects exceed the configured limit",
+                        ));
+                    }
                     row_ordinal += 1;
                     any_rows = true;
                     let columns = trimmed.split_ascii_whitespace().collect::<Vec<_>>();
@@ -269,6 +275,7 @@ fn parse_yolo(
                             true,
                             Some(example_line(&label_path, line_index)),
                         );
+                        ir.discarded_objects += 1;
                         return Ok(());
                     }
                     let class_index = parse_integer_token(columns[0], "yolo_class_invalid")?;
@@ -282,6 +289,7 @@ fn parse_yolo(
                             true,
                             Some(example_line(&label_path, line_index)),
                         );
+                        ir.discarded_objects += 1;
                         return Ok(());
                     }
                     let numbers = columns[1..]
@@ -337,13 +345,8 @@ fn parse_yolo(
                                     .push(format!("{}:{}", label_path, row_ordinal));
                             }
                         }
+                        ir.discarded_objects += 1;
                         return Ok(());
-                    }
-                    if ir.objects.len() >= limits.annotations_total {
-                        return Err(import_error(
-                            "annotation_limit",
-                            "source objects exceed the configured limit",
-                        ));
                     }
                     let object_key = format!(
                         "{}:{}:{}:{}",

@@ -307,6 +307,197 @@ async fn imports_all_four_profiles_and_replays_exact_state() {
 }
 
 #[tokio::test]
+async fn compatibility_summary_matches_published_events() {
+    for profile in [
+        ImportProfile::UltralyticsYoloDetectV1,
+        ImportProfile::UltralyticsYoloPoseV1,
+        ImportProfile::CocoInstancesGtV1,
+        ImportProfile::CocoKeypointsGtV1,
+    ] {
+        for alternative in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let service = service(temp.path()).await;
+            let mut req = request(profile);
+            let yolo = matches!(
+                profile,
+                ImportProfile::UltralyticsYoloDetectV1 | ImportProfile::UltralyticsYoloPoseV1
+            );
+            let pose = matches!(
+                profile,
+                ImportProfile::UltralyticsYoloPoseV1 | ImportProfile::CocoKeypointsGtV1
+            );
+            let files = if yolo {
+                req.policies.yolo_missing_labels = if alternative {
+                    YoloMissingLabelPolicy::RetainIncomplete
+                } else {
+                    YoloMissingLabelPolicy::MissingIsBackground
+                };
+                req.policies.cross_split_duplicates =
+                    CrossSplitDuplicatePolicy::MultipleMemberships;
+                req.selected_splits.push("val".into());
+                req.policies.geometry_bounds = GeometryBoundsPolicy::ClipDerived;
+                req.policies.yolo_duplicate_rows = DuplicateRowPolicy::Deduplicate;
+                req.policies.yolo_keypoint_names = YoloKeypointNamePolicy::GenerateIndexed;
+                req.policies.yolo_zero_keypoints = if alternative {
+                    YoloZeroKeypointPolicy::PreserveAbsent
+                } else {
+                    YoloZeroKeypointPolicy::Incomplete
+                };
+                let mut files = yolo_detect_files();
+                let shape = if pose { "kpt_shape: [2, 3]\n" } else { "" };
+                files.insert(
+                    "dataset.yaml",
+                    format!("train: images/train\nval: images/train\nnames: [person]\n{shape}")
+                        .into_bytes(),
+                );
+                files.insert("images/train/b.png", png_with_color([4, 5, 6, 255]));
+                let row = if pose {
+                    "0 0.1 0.5 0.5 0.5 0 0 0 0 0 0\n"
+                } else {
+                    "0 0.1 0.5 0.5 0.5\n"
+                };
+                files.insert("labels/train/a.txt", row.repeat(2).into_bytes());
+                files
+            } else {
+                req.policies.coco_crowds = if alternative {
+                    CocoCrowdPolicy::ExcludeImageTask
+                } else {
+                    CocoCrowdPolicy::Incomplete
+                };
+                req.policies.coco_bbox_only = true;
+                let mut files = coco_files(pose);
+                let mut json: serde_json::Value =
+                    serde_json::from_slice(&files["annotations.json"]).unwrap();
+                let objects = json["annotations"].as_array_mut().unwrap();
+                objects[0].as_object_mut().unwrap().remove("segmentation");
+                objects
+                    .push(serde_json::json!({"id":100,"image_id":42,"category_id":7,"iscrowd":1,"bbox":[0,0,2,2]}));
+                files.insert("annotations.json", serde_json::to_vec(&json).unwrap());
+                files
+            };
+            let (owner, job) = browser_job(&service, profile, "summary", files).await;
+            let plan = service
+                .preflight(&job.import_id, &owner, req.clone())
+                .await
+                .unwrap();
+            req.acknowledged_warning_codes = plan
+                .diagnostics
+                .iter()
+                .filter(|d| d.requires_acknowledgement)
+                .map(|d| d.code.clone())
+                .collect();
+            let plan = service
+                .preflight(&job.import_id, &owner, req)
+                .await
+                .unwrap();
+            assert!(plan.committable(), "{:?}", plan.diagnostics);
+            let result = service
+                .commit(&job.import_id, &owner, &plan.plan_hash)
+                .await
+                .unwrap();
+            let repo = DatasetRepository::new(result.dataset_path);
+            let images = repo.load_images_index().await.unwrap().images_by_hash;
+            assert_eq!(plan.totals.images, images.len());
+            let mut annotations = 0;
+            let mut clipped = 0;
+            let mut objects = BTreeSet::new();
+            let mut tasks = BTreeSet::new();
+            for image in images.values() {
+                let events = repo.load_events(&image.image_id).await.unwrap();
+                let state = rebuild_state(image.image_id.clone(), &events).unwrap();
+                tasks.extend(state.task_states.keys().cloned());
+                for a in state.active_annotations() {
+                    annotations += 1;
+                    let labello_domain::AnnotationOrigin::Imported { imported } = &a.origin else {
+                        panic!("expected imported annotation")
+                    };
+                    objects.insert(imported.source_object_key.clone());
+                    if let labello_domain::ImportGeometryProvenance::Derived { transform } =
+                        &imported.geometry_provenance
+                    {
+                        clipped += usize::from(
+                            transform
+                                .parameters
+                                .get("clipped")
+                                .is_some_and(|v| v == "true"),
+                        );
+                    }
+                }
+            }
+            assert_eq!(plan.totals.source_objects, 2);
+            assert_eq!(plan.totals.skipped_objects, 2 - objects.len());
+            assert_eq!(plan.totals.output_tasks, tasks.len());
+            assert_eq!(plan.totals.output_annotations, annotations);
+            assert_eq!(plan.totals.clipped_geometry, clipped);
+        }
+    }
+}
+
+#[tokio::test]
+async fn destination_edit_retains_upload_and_invalidates_accepted_plan() {
+    let temp = tempfile::tempdir().unwrap();
+    let service = service(temp.path()).await;
+    let profile = ImportProfile::UltralyticsYoloDetectV1;
+    let (owner, job) = browser_job(&service, profile, "old", yolo_detect_files()).await;
+    let prior = service
+        .preflight(&job.import_id, &owner, request(profile))
+        .await
+        .unwrap();
+    let (_, other) = browser_job(&service, profile, "occupied", yolo_detect_files()).await;
+    assert!(
+        service
+            .edit_destination(
+                &job.import_id,
+                &owner,
+                other.destination_dataset_id,
+                "Edited".into()
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        service
+            .plan(&job.import_id, &owner)
+            .await
+            .unwrap()
+            .plan_hash,
+        prior.plan_hash
+    );
+    service
+        .edit_destination(&job.import_id, &owner, "new".into(), "Edited".into())
+        .await
+        .unwrap();
+    assert!(!service.reservation_path(&"old".into()).exists());
+    assert!(
+        service
+            .commit(&job.import_id, &owner, &prior.plan_hash)
+            .await
+            .is_err()
+    );
+    // Simulate both interrupted reservation boundaries around the job write.
+    let orphan = service.reservation_path(&"partial".into());
+    std::fs::write(&orphan, b"{").unwrap();
+    service
+        .create_reservation(&"old".into(), &owner)
+        .await
+        .unwrap();
+    service.recover().await.unwrap();
+    assert!(!orphan.exists());
+    assert!(!service.reservation_path(&"old".into()).exists());
+    let plan = service
+        .preflight(&job.import_id, &owner, request(profile))
+        .await
+        .unwrap();
+    assert_eq!(plan.source_fingerprint, prior.source_fingerprint);
+    assert_ne!(plan.plan_hash, prior.plan_hash);
+    let result = service
+        .commit(&job.import_id, &owner, &plan.plan_hash)
+        .await
+        .unwrap();
+    assert_eq!(result.dataset_id.as_str(), "new");
+}
+
+#[tokio::test]
 async fn upload_chunks_are_sequential_digest_checked_and_idempotent() {
     let temp = tempfile::tempdir().unwrap();
     let service = service(temp.path()).await;
@@ -1362,6 +1553,10 @@ async fn keypoint_envelope_policy_commits_versioned_parameters_as_pending() {
     assert_eq!(transform.parameters["minimum_pixels"], "1");
     assert_eq!(transform.parameters["include_hidden"], "true");
     assert_eq!(transform.parameters["clipped"], "true");
+    assert_eq!(
+        plan.totals.clipped_geometry,
+        usize::from(transform.parameters["clipped"] == "true")
+    );
     assert_eq!(
         state.task_states[&TaskId::from("person-envelope")].status,
         labello_domain::TaskStatus::Pending
@@ -3567,4 +3762,45 @@ async fn reordered_direct_pose_mapping_identifies_the_source_object() {
         .unwrap();
     assert_eq!(diagnostic.count, 1);
     assert!(diagnostic.examples[0].source_object_key.is_some());
+}
+
+#[tokio::test]
+async fn interrupted_profile_choice_recovers_either_fingerprint() {
+    for index_written in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let service = service(temp.path()).await;
+        let original = ImportProfile::UltralyticsYoloDetectV1;
+        let selected = ImportProfile::UltralyticsYoloPoseV1;
+        let (owner, mut job) =
+            browser_job(&service, original, "profile-choice", yolo_detect_files()).await;
+        job.pending_profile = Some(selected);
+        service.save_job(&job).await.unwrap();
+        if index_written {
+            let mut completed = job.clone();
+            service
+                .finish_profile_selection(&mut completed)
+                .await
+                .unwrap();
+            service.save_job(&job).await.unwrap();
+        }
+        drop(service);
+        let restarted = ImportService::new(temp.path(), enabled_config())
+            .await
+            .unwrap();
+        restarted.recover().await.unwrap();
+        let recovered = restarted.job(&job.import_id, &owner).await.unwrap();
+        assert_eq!(recovered.profile, selected);
+        assert_eq!(recovered.phase, ImportJobPhase::Sealed);
+        assert!(recovered.pending_profile.is_none());
+        assert_ne!(recovered.source_fingerprint, job.source_fingerprint);
+        restarted
+            .select_profile(&job.import_id, &owner, original)
+            .await
+            .unwrap();
+        let plan = restarted
+            .preflight(&job.import_id, &owner, request(original))
+            .await
+            .unwrap();
+        assert!(plan.committable());
+    }
 }

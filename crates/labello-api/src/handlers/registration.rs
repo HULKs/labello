@@ -8,7 +8,10 @@ pub(crate) mod fixtures;
 use axum::routing::{get, post, put};
 use tracing::Instrument;
 
-fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
+fn documented_routes(
+    api: &mut aide::openapi::OpenApi,
+    chunk_limit: DefaultBodyLimit,
+) -> Router<ApiState> {
     use aide::axum::{
         ApiRouter,
         routing::{get_with, post_with},
@@ -138,6 +141,52 @@ fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
             "/datasets/{dataset_id}/exports/{job_id}/diagnostics",
             get_with(exports::diagnostics, |op| {
                 op.id("exportDiagnostics").security_requirement("session")
+            }),
+        )
+        .api_route(
+            "/jobs/import",
+            post_with(imports::start_job, |op| {
+                contract::import_idempotency(op).id("startImport")
+            }),
+        )
+        .api_route(
+            "/jobs/import/{id}/detection",
+            get_with(imports::detection, |op| {
+                op.security_requirement("session").id("detectImport")
+            }),
+        )
+        .api_route(
+            "/jobs/import/{id}/files/resume",
+            post_with(imports::resume_files, |op| {
+                contract::work_command(op).id("resumeImportFiles")
+            }),
+        )
+        .api_route(
+            "/jobs/import/{id}/files/register",
+            post_with(imports::register_batch, |op| {
+                contract::import_idempotency(op).id("registerImportBatch")
+            }),
+        )
+        .api_route(
+            "/jobs/import/{id}/files/{file_id}/chunks",
+            post_with(imports::chunk, contract::import_chunk).layer(chunk_limit),
+        )
+        .api_route(
+            "/jobs/import/{id}/dry-run",
+            post_with(imports::dry_run, |op| {
+                contract::work_command(op).id("dryRunImport")
+            }),
+        )
+        .api_route(
+            "/jobs/import/{id}/draft",
+            get_with(imports::draft, |op| {
+                op.security_requirement("session").id("importDraft")
+            }),
+        )
+        .api_route(
+            "/jobs/import/{id}/commit",
+            post_with(imports::publish, |op| {
+                contract::work_command(op).id("publishImportRevision")
             }),
         )
         .api_route("/events", get_with(events::events, contract::events))
@@ -318,7 +367,7 @@ pub fn openapi_document() -> aide::openapi::OpenApi {
     let mut api = aide::openapi::OpenApi::default();
     api.info.title = "Labello bundled client".into();
     api.info.version = env!("CARGO_PKG_VERSION").into();
-    let _router = documented_routes(&mut api);
+    let _router = documented_routes(&mut api, DefaultBodyLimit::disable());
     // OpenAPI template variables use the extractor name, without Axum's catch-all marker.
     if let Some(paths) = &mut api.paths {
         paths.paths = std::mem::take(&mut paths.paths)
@@ -454,7 +503,7 @@ fn mounted_routes(
             DefaultBodyLimit::max(4096);
         "/datasets/{dataset_id}/prelabel-management" => get(prelabels::admin_state).post(prelabels::admin_command);
     };
-    let router = documented_routes(&mut Default::default())
+    let router = documented_routes(&mut Default::default(), chunk_limit)
         .merge(legacy)
         .merge(imports_routes(chunk_limit))
         .merge(exports_routes())

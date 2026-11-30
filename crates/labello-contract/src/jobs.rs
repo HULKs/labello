@@ -66,6 +66,15 @@ pub enum JobPayload {
         #[serde(rename = "snapshotId")]
         snapshot_id: String,
     },
+    Import(ImportProgress),
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportProgress {
+    pub accepted_files: u32,
+    pub accepted_bytes: crate::DecimalU64,
+    pub detail_url: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -89,4 +98,6 @@ pub struct JobResource {
 #[serde(rename_all = "camelCase")]
 pub enum RecoveryAction {
     StartNewScan,
+    ReselectFolder,
+    EditImport,
 }

@@ -5141,6 +5141,749 @@
         ]
       }
     },
+    "/jobs/import": {
+      "post": {
+        "operationId": "startImport",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobResource"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/jobs/import/{id}/detection": {
+      "get": {
+        "operationId": "detectImport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportDetection"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "detectImportHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/jobs/import/{id}/files/resume": {
+      "post": {
+        "operationId": "resumeImportFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterImportFilesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/RegisteredImportFile"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/jobs/import/{id}/files/register": {
+      "post": {
+        "operationId": "registerImportBatch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterImportFilesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterImportFilesResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/jobs/import/{id}/files/{file_id}/chunks": {
+      "post": {
+        "operationId": "uploadImportChunk",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "upload-offset",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "upload-length",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "digest",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChunkProgress"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/jobs/import/{id}/dry-run": {
+      "post": {
+        "operationId": "dryRunImport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportDraft"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/jobs/import/{id}/draft": {
+      "get": {
+        "operationId": "importDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportDraft"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "importDraftHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/jobs/import/{id}/commit": {
+      "post": {
+        "operationId": "publishImportRevision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedImport"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/events": {
       "get": {
         "operationId": "sessionEvents",
@@ -5240,6 +5983,21 @@
           },
           {
             "in": "query",
+            "name": "kind",
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/JobKind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
             "name": "limit",
             "schema": {
               "type": [
@@ -5302,6 +6060,21 @@
               "type": [
                 "string",
                 "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/JobKind"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "style": "form"
@@ -8173,6 +8946,13 @@
           "localAdminLogin"
         ]
       },
+      "Authority": {
+        "type": "string",
+        "enum": [
+          "final",
+          "needsReview"
+        ]
+      },
       "BoxObjectItem": {
         "type": "object",
         "properties": {
@@ -8282,6 +9062,40 @@
           "end"
         ]
       },
+      "ChunkPath": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "file_id"
+        ]
+      },
+      "ChunkProgress": {
+        "type": "object",
+        "properties": {
+          "acceptedOffset": {
+            "$ref": "#/components/schemas/DecimalU64"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "fileId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fileId",
+          "acceptedOffset",
+          "complete"
+        ]
+      },
       "ClaimBlockReason": {
         "type": "string",
         "enum": [
@@ -8290,6 +9104,177 @@
           "overviewLimit",
           "preparationFailed",
           "workflowDisabled"
+        ]
+      },
+      "CocoCrowdPolicy": {
+        "type": "string",
+        "enum": [
+          "block",
+          "incomplete",
+          "exclude_image_task"
+        ]
+      },
+      "CocoStructurePolicy": {
+        "type": "string",
+        "enum": [
+          "canonical",
+          "bbox_compatibility"
+        ]
+      },
+      "CompatibilityOption": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "choices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/YoloMissingLabelPolicy"
+                }
+              },
+              "field": {
+                "type": "string",
+                "const": "yoloMissingLabels"
+              }
+            },
+            "required": [
+              "field",
+              "choices"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "choices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/YoloDuplicateRowPolicy"
+                }
+              },
+              "field": {
+                "type": "string",
+                "const": "yoloDuplicateRows"
+              }
+            },
+            "required": [
+              "field",
+              "choices"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "choices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/GeometryBoundsPolicy"
+                }
+              },
+              "field": {
+                "type": "string",
+                "const": "geometryBounds"
+              }
+            },
+            "required": [
+              "field",
+              "choices"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "choices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CocoCrowdPolicy"
+                }
+              },
+              "field": {
+                "type": "string",
+                "const": "cocoCrowds"
+              }
+            },
+            "required": [
+              "field",
+              "choices"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "choices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MissingKeypointNamesPolicy"
+                }
+              },
+              "field": {
+                "type": "string",
+                "const": "missingKeypointNames"
+              }
+            },
+            "required": [
+              "field",
+              "choices"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "choices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CocoStructurePolicy"
+                }
+              },
+              "field": {
+                "type": "string",
+                "const": "cocoStructure"
+              }
+            },
+            "required": [
+              "field",
+              "choices"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "choices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CrossSplitDuplicatePolicy"
+                }
+              },
+              "field": {
+                "type": "string",
+                "const": "crossSplitDuplicates"
+              }
+            },
+            "required": [
+              "field",
+              "choices"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "choices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/YoloZeroKeypointPolicy"
+                }
+              },
+              "field": {
+                "type": "string",
+                "const": "yoloZeroKeypoints"
+              }
+            },
+            "required": [
+              "field",
+              "choices"
+            ]
+          }
         ]
       },
       "Configuration": {
@@ -8896,6 +9881,13 @@
           "idempotencyKey"
         ]
       },
+      "CrossSplitDuplicatePolicy": {
+        "type": "string",
+        "enum": [
+          "block",
+          "merge_memberships"
+        ]
+      },
       "DatasetPath": {
         "type": "object",
         "properties": {
@@ -8911,6 +9903,114 @@
         "description": "Full-width unsigned counters travel as decimal strings in the HTTP contract.",
         "type": "string",
         "pattern": "^(0|[1-9][0-9]{0,19})$"
+      },
+      "DescriptorSuggestion": {
+        "type": "object",
+        "properties": {
+          "fileId": {
+            "type": "string"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ImportProfile"
+          },
+          "splits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "fileId",
+          "profile",
+          "splits"
+        ]
+      },
+      "DraftDiagnostic": {
+        "type": "object",
+        "properties": {
+          "acknowledged": {
+            "type": "boolean"
+          },
+          "blocking": {
+            "type": "boolean"
+          },
+          "consequence": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string"
+          },
+          "option": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompatibilityOption"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requiresAcknowledgement": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "count",
+          "consequence",
+          "blocking",
+          "requiresAcknowledgement",
+          "acknowledged"
+        ]
+      },
+      "DryRunSummary": {
+        "type": "object",
+        "properties": {
+          "annotations": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "clipped": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "images": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "objects": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "tasks": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "images",
+          "objects",
+          "annotations",
+          "tasks",
+          "clipped",
+          "skipped"
+        ]
       },
       "EditorAnnotation": {
         "type": "object",
@@ -9754,6 +10854,13 @@
           "params"
         ]
       },
+      "GeometryBoundsPolicy": {
+        "type": "string",
+        "enum": [
+          "reject",
+          "clip"
+        ]
+      },
       "HistoryCursor": {
         "type": "object",
         "properties": {
@@ -9782,6 +10889,928 @@
         "required": [
           "dataset_id",
           "image_id"
+        ]
+      },
+      "ImportAcknowledgementRequest": {
+        "type": "object",
+        "properties": {
+          "acknowledged": {
+            "type": "boolean"
+          },
+          "affectedCount": {
+            "type": "integer",
+            "format": "uint64",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "diagnosticCode": {
+            "type": "string"
+          },
+          "policy": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "diagnosticCode",
+          "policy",
+          "affectedCount",
+          "acknowledged"
+        ]
+      },
+      "ImportAttestations": {
+        "type": "object",
+        "properties": {
+          "coverageScope": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "exhaustive": {
+            "type": "boolean"
+          },
+          "groundTruth": {
+            "type": "boolean"
+          },
+          "provenance": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "groundTruth",
+          "exhaustive",
+          "coverageScope",
+          "provenance"
+        ]
+      },
+      "ImportCategoryMappingRequest": {
+        "type": "object",
+        "properties": {
+          "classId": {
+            "type": "string"
+          },
+          "className": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "selected": {
+            "type": "boolean"
+          },
+          "sourceCategoryId": {
+            "type": "string"
+          },
+          "sourceCategoryKey": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "sourceCategoryKey",
+          "sourceCategoryId",
+          "classId",
+          "className",
+          "color",
+          "selected"
+        ]
+      },
+      "ImportCompatibilityPolicies": {
+        "type": "object",
+        "properties": {
+          "cocoCrowds": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CocoCrowdPolicy"
+              }
+            ],
+            "default": "block"
+          },
+          "cocoStructure": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CocoStructurePolicy"
+              }
+            ],
+            "default": "canonical"
+          },
+          "crossSplitDuplicates": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CrossSplitDuplicatePolicy"
+              }
+            ],
+            "default": "block"
+          },
+          "geometryBounds": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GeometryBoundsPolicy"
+              }
+            ],
+            "default": "reject"
+          },
+          "missingKeypointNames": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MissingKeypointNamesPolicy"
+              }
+            ],
+            "default": "block"
+          },
+          "yoloDuplicateRows": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/YoloDuplicateRowPolicy"
+              }
+            ],
+            "default": "block"
+          },
+          "yoloMissingLabels": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/YoloMissingLabelPolicy"
+              }
+            ],
+            "default": "block"
+          },
+          "yoloZeroKeypoints": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/YoloZeroKeypointPolicy"
+              }
+            ],
+            "default": "incomplete"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ImportDescriptorKind": {
+        "type": "string",
+        "enum": [
+          "yolo_dataset",
+          "coco_instances",
+          "coco_keypoints"
+        ]
+      },
+      "ImportDescriptorSelection": {
+        "type": "object",
+        "properties": {
+          "descriptorFileId": {
+            "type": "string"
+          },
+          "imageRootFileId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ImportDescriptorKind"
+          },
+          "pairingGroup": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "release": {
+            "type": "string"
+          },
+          "split": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "descriptorFileId",
+          "kind",
+          "release",
+          "split"
+        ]
+      },
+      "ImportDetection": {
+        "type": "object",
+        "properties": {
+          "descriptors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DescriptorSuggestion"
+            }
+          },
+          "suggestedDatasetId": {
+            "type": "string"
+          },
+          "suggestedName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "suggestedName",
+          "suggestedDatasetId",
+          "descriptors"
+        ]
+      },
+      "ImportDraft": {
+        "type": "object",
+        "properties": {
+          "acceptedHash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attestations": {
+            "$ref": "#/components/schemas/ImportAttestations"
+          },
+          "authority": {
+            "$ref": "#/components/schemas/Authority"
+          },
+          "classAuthority": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Authority"
+            }
+          },
+          "datasetId": {
+            "type": "string"
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftDiagnostic"
+            }
+          },
+          "mappings": {
+            "$ref": "#/components/schemas/UpdateImportPlanRequest"
+          },
+          "name": {
+            "type": "string"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ImportProfile"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportSourceConfiguration"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary": {
+            "$ref": "#/components/schemas/DryRunSummary"
+          },
+          "transformations": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/Transformation"
+              }
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "version",
+          "datasetId",
+          "name",
+          "revision",
+          "profile",
+          "attestations",
+          "authority",
+          "classAuthority",
+          "transformations",
+          "mappings",
+          "summary",
+          "diagnostics"
+        ]
+      },
+      "ImportEdit": {
+        "type": "object",
+        "properties": {
+          "attestations": {
+            "$ref": "#/components/schemas/ImportAttestations"
+          },
+          "authority": {
+            "$ref": "#/components/schemas/Authority"
+          },
+          "classAuthority": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Authority"
+            },
+            "default": {}
+          },
+          "compatibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportCompatibilityPolicies"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "datasetId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mappings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UpdateImportPlanRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportProfile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/ImportSourceConfiguration"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "attestations",
+          "authority"
+        ]
+      },
+      "ImportFileRegistration": {
+        "type": "object",
+        "properties": {
+          "blake3": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "byteSize": {
+            "type": "integer",
+            "format": "uint64",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "clientFileId": {
+            "type": "string"
+          },
+          "relativePath": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "clientFileId",
+          "relativePath",
+          "byteSize"
+        ]
+      },
+      "ImportGeometryKind": {
+        "type": "string",
+        "enum": [
+          "bounding_box",
+          "skeleton"
+        ]
+      },
+      "ImportGeometryMappingRequest": {
+        "type": "object",
+        "properties": {
+          "parameters": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ImportMappingParameter"
+            }
+          },
+          "policy": {
+            "$ref": "#/components/schemas/ImportGeometryPolicy"
+          },
+          "sourceCategoryKey": {
+            "type": "string"
+          },
+          "sourceGeometry": {
+            "$ref": "#/components/schemas/ImportGeometryKind"
+          },
+          "targetGeometry": {
+            "$ref": "#/components/schemas/ImportGeometryKind"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "sourceCategoryKey",
+          "sourceGeometry",
+          "targetGeometry",
+          "policy"
+        ]
+      },
+      "ImportGeometryPolicy": {
+        "type": "string",
+        "enum": [
+          "direct",
+          "keypoint_envelope_v1",
+          "manual_box_guide_v1",
+          "box_relative_template_v1",
+          "omit"
+        ]
+      },
+      "ImportMappingParameter": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "value"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "value"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "visible",
+                  "hidden",
+                  "absent"
+                ]
+              },
+              "x": {
+                "type": "number",
+                "format": "double"
+              },
+              "y": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "x",
+              "y",
+              "state"
+            ]
+          }
+        ]
+      },
+      "ImportPath": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "ImportProfile": {
+        "type": "string",
+        "enum": [
+          "ultralytics_yolo_detect_v1",
+          "ultralytics_yolo_pose_v1",
+          "coco_instances_gt_v1",
+          "coco_keypoints_gt_v1",
+          "unknown"
+        ]
+      },
+      "ImportProgress": {
+        "type": "object",
+        "properties": {
+          "acceptedBytes": {
+            "$ref": "#/components/schemas/DecimalU64"
+          },
+          "acceptedFiles": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "detailUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "acceptedFiles",
+          "acceptedBytes",
+          "detailUrl"
+        ]
+      },
+      "ImportSkeletonMappingRequest": {
+        "type": "object",
+        "properties": {
+          "namesConfirmed": {
+            "type": "boolean"
+          },
+          "skeleton": {
+            "type": "object",
+            "properties": {
+              "allowAbsent": {
+                "type": "boolean"
+              },
+              "allowHidden": {
+                "type": "boolean"
+              },
+              "edges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "to"
+                  ]
+                }
+              },
+              "keypoints": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "required": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "required"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "allowAbsent",
+              "allowHidden",
+              "edges",
+              "keypoints"
+            ]
+          },
+          "sourceCategoryKey": {
+            "type": "string"
+          },
+          "sourceKeypointNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "targetTaskId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "sourceCategoryKey",
+          "targetTaskId",
+          "skeleton",
+          "sourceKeypointNames",
+          "namesConfirmed"
+        ]
+      },
+      "ImportSourceConfiguration": {
+        "type": "object",
+        "properties": {
+          "descriptors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportDescriptorSelection"
+            }
+          },
+          "selectedCategoryKeys": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string"
+            }
+          },
+          "selectedSplits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sourceNamespace": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "sourceNamespace",
+          "descriptors",
+          "selectedSplits"
+        ]
+      },
+      "ImportSourceSelection": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "transport": {
+                "type": "string",
+                "const": "browser_folder"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "transport"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "importRootId": {
+                "type": "string"
+              },
+              "relativePath": {
+                "type": "string"
+              },
+              "transport": {
+                "type": "string",
+                "const": "server_directory"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "transport",
+              "importRootId",
+              "relativePath"
+            ]
+          }
+        ]
+      },
+      "ImportTaskMappingRequest": {
+        "type": "object",
+        "properties": {
+          "sourceCategoryKey": {
+            "type": "string"
+          },
+          "task": {
+            "type": "object",
+            "properties": {
+              "annotationType": {
+                "type": "string",
+                "enum": [
+                  "bounding_box",
+                  "skeleton"
+                ]
+              },
+              "classIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "instructions": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "exampleImages": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "exampleText": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "exampleImages",
+                  "exampleText",
+                  "title"
+                ]
+              },
+              "manualBoxGuideMigration": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "allowExclusion": {
+                    "type": "boolean"
+                  },
+                  "cardinality": {
+                    "type": "string",
+                    "enum": [
+                      "exactly_one"
+                    ]
+                  },
+                  "guideTaskId": {
+                    "type": "string"
+                  },
+                  "sequence": {
+                    "type": "string",
+                    "enum": [
+                      "imported_spatial_order_v1"
+                    ]
+                  }
+                },
+                "required": [
+                  "allowExclusion",
+                  "cardinality",
+                  "guideTaskId",
+                  "sequence"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "prelabelConfigIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "review": {
+                "type": "object",
+                "properties": {
+                  "allowReviewerCorrections": {
+                    "type": "boolean"
+                  },
+                  "workflow": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "approval",
+                      "independent_agreement"
+                    ]
+                  }
+                },
+                "required": [
+                  "allowReviewerCorrections",
+                  "workflow"
+                ]
+              },
+              "skeleton": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "allowAbsent": {
+                    "type": "boolean"
+                  },
+                  "allowHidden": {
+                    "type": "boolean"
+                  },
+                  "edges": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string"
+                        },
+                        "to": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ]
+                    }
+                  },
+                  "keypoints": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "required": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "required"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "allowAbsent",
+                  "allowHidden",
+                  "edges",
+                  "keypoints"
+                ]
+              },
+              "taskId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "annotationType",
+              "classIds",
+              "enabled",
+              "instructions",
+              "name",
+              "prelabelConfigIds",
+              "review",
+              "taskId"
+            ]
+          },
+          "workflowIntent": {
+            "$ref": "#/components/schemas/ImportWorkflowIntent"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "sourceCategoryKey",
+          "task",
+          "workflowIntent"
+        ]
+      },
+      "ImportWorkflowIntent": {
+        "type": "string",
+        "enum": [
+          "authoritative_ground_truth",
+          "require_approval",
+          "seed_future_annotation"
         ]
       },
       "IngestCounts": {
@@ -10155,6 +12184,18 @@
             "required": [
               "snapshot"
             ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "import": {
+                "$ref": "#/components/schemas/ImportProgress"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "import"
+            ]
           }
         ]
       },
@@ -10196,6 +12237,16 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobKind"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "limit": {
@@ -10364,6 +12415,13 @@
         "required": [
           "id",
           "revision"
+        ]
+      },
+      "MissingKeypointNamesPolicy": {
+        "type": "string",
+        "enum": [
+          "block",
+          "generate_indexed"
         ]
       },
       "OAuthCallback": {
@@ -10733,6 +12791,49 @@
           "imageId"
         ]
       },
+      "PublishImport": {
+        "type": "object",
+        "properties": {
+          "acceptedHash": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "acceptedHash"
+        ]
+      },
+      "PublishedImport": {
+        "type": "object",
+        "properties": {
+          "acceptedHash": {
+            "type": "string"
+          },
+          "datasetId": {
+            "type": "string"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "recovered": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "datasetId",
+          "jobId",
+          "revision",
+          "acceptedHash",
+          "recovered"
+        ]
+      },
       "RankQuery": {
         "type": "object",
         "properties": {
@@ -10806,7 +12907,83 @@
       "RecoveryAction": {
         "type": "string",
         "enum": [
-          "startNewScan"
+          "startNewScan",
+          "reselectFolder",
+          "editImport"
+        ]
+      },
+      "RegisterImportFilesRequest": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportFileRegistration"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "files"
+        ]
+      },
+      "RegisterImportFilesResult": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RegisteredImportFile"
+            }
+          },
+          "registeredBytes": {
+            "type": "integer",
+            "format": "uint64",
+            "default": 0,
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "registeredFiles": {
+            "type": "integer",
+            "format": "uint64",
+            "default": 0,
+            "maximum": 9007199254740991,
+            "minimum": 0
+          }
+        }
+      },
+      "RegisteredImportFile": {
+        "type": "object",
+        "properties": {
+          "acceptedBytes": {
+            "type": "integer",
+            "format": "uint64",
+            "default": 0,
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "byteSize": {
+            "type": "integer",
+            "format": "uint64",
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "clientFileId": {
+            "type": "string"
+          },
+          "complete": {
+            "type": "boolean",
+            "default": false
+          },
+          "fileId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientFileId",
+          "fileId",
+          "byteSize"
         ]
       },
       "ReviewSlot": {
@@ -10945,6 +13122,36 @@
               "jobId",
               "phase",
               "progress"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "importProgress"
+              },
+              "acceptedBytes": {
+                "$ref": "#/components/schemas/DecimalU64"
+              },
+              "acceptedFiles": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "jobId": {
+                "type": "string"
+              },
+              "phase": {
+                "$ref": "#/components/schemas/JobPhase"
+              }
+            },
+            "required": [
+              "type",
+              "jobId",
+              "phase",
+              "acceptedFiles",
+              "acceptedBytes"
             ]
           },
           {
@@ -11092,6 +13299,44 @@
         "required": [
           "datasetId",
           "operationId"
+        ]
+      },
+      "StartImport": {
+        "type": "object",
+        "properties": {
+          "datasetId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "folderName": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportProfile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/ImportSourceSelection"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "folderName",
+          "source"
         ]
       },
       "SubmitExport": {
@@ -11481,6 +13726,100 @@
           }
         ]
       },
+      "Transformation": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "geometry": {
+                "$ref": "#/components/schemas/ImportGeometryKind"
+              },
+              "policy": {
+                "type": "string",
+                "const": "direct"
+              }
+            },
+            "required": [
+              "policy",
+              "geometry"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "geometry": {
+                "$ref": "#/components/schemas/ImportGeometryKind"
+              },
+              "policy": {
+                "type": "string",
+                "const": "omit"
+              }
+            },
+            "required": [
+              "policy",
+              "geometry"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "includeHidden": {
+                "type": "boolean"
+              },
+              "minimumPixels": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "paddingRatio": {
+                "type": "number",
+                "format": "double"
+              },
+              "policy": {
+                "type": "string",
+                "const": "keypointEnvelope"
+              }
+            },
+            "required": [
+              "policy",
+              "paddingRatio",
+              "minimumPixels",
+              "includeHidden"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "policy": {
+                "type": "string",
+                "const": "manualBoxGuide"
+              }
+            },
+            "required": [
+              "policy"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "points": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ImportMappingParameter"
+                }
+              },
+              "policy": {
+                "type": "string",
+                "const": "boxRelativeTemplate"
+              }
+            },
+            "required": [
+              "policy",
+              "points"
+            ]
+          }
+        ]
+      },
       "TutorialPath": {
         "type": "object",
         "properties": {
@@ -11508,6 +13847,66 @@
           "adapterUnavailable",
           "unknownKind",
           "unsupportedRevision"
+        ]
+      },
+      "UpdateImportPlanRequest": {
+        "type": "object",
+        "properties": {
+          "acknowledgements": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ImportAcknowledgementRequest"
+            }
+          },
+          "categoryMappings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportCategoryMappingRequest"
+            }
+          },
+          "compatibility": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ImportCompatibilityPolicies"
+              }
+            ],
+            "default": {
+              "cocoCrowds": "block",
+              "cocoStructure": "canonical",
+              "crossSplitDuplicates": "block",
+              "geometryBounds": "reject",
+              "missingKeypointNames": "block",
+              "yoloDuplicateRows": "block",
+              "yoloMissingLabels": "block",
+              "yoloZeroKeypoints": "incomplete"
+            }
+          },
+          "geometryMappings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportGeometryMappingRequest"
+            }
+          },
+          "skeletonMappings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportSkeletonMappingRequest"
+            }
+          },
+          "taskMappings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportTaskMappingRequest"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "categoryMappings",
+          "geometryMappings",
+          "taskMappings",
+          "skeletonMappings"
         ]
       },
       "WorkItemTarget": {
@@ -11779,6 +14178,28 @@
         },
         "required": [
           "workspaceToken"
+        ]
+      },
+      "YoloDuplicateRowPolicy": {
+        "type": "string",
+        "enum": [
+          "block",
+          "deduplicate"
+        ]
+      },
+      "YoloMissingLabelPolicy": {
+        "type": "string",
+        "enum": [
+          "block",
+          "incomplete",
+          "missing_is_background"
+        ]
+      },
+      "YoloZeroKeypointPolicy": {
+        "type": "string",
+        "enum": [
+          "incomplete",
+          "preserve_absent"
         ]
       }
     }

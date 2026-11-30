@@ -89,8 +89,77 @@ pub(super) fn preflight(
     let plan_assembly_started = Instant::now();
     let (class_ids, task_ids) = planned_ids(&ir, &request);
     let output_tasks = task_ids.values().map(Vec::len).sum();
-    let output_annotations = estimated_annotations(&ir, &request, &class_ids);
-    let coverage = coverage_totals(&ir, &request, &task_ids, cancelled)?;
+    let canonical = super::builder::canonical_images(&ir)?;
+    let canonical_keys = canonical
+        .values()
+        .map(|keys| keys[0].as_str())
+        .collect::<BTreeSet<_>>();
+    let source_objects = ir.objects.len() + ir.discarded_objects;
+    let mut skipped_objects = source_objects;
+    let mut output_annotations = 0;
+    let mut clipped_geometry = 0;
+    let mut envelope_derived = 0;
+    let mut template_derived = 0;
+    let mut derived_geometry = 0;
+    for object in &ir.objects {
+        check_cancelled(cancelled)?;
+        let Some(class) = class_ids.get(&object.source_category_key) else {
+            continue;
+        };
+        if !canonical_keys.contains(object.source_image_key.as_str()) {
+            continue;
+        }
+        let image = &ir.images[&object.source_image_key];
+        let Some(tasks) = task_ids.get(&object.source_category_key) else {
+            continue;
+        };
+        match super::builder::object_geometry(
+            &request,
+            object,
+            &class.as_str().into(),
+            tasks,
+            image.width,
+            image.height,
+        ) {
+            Ok(outputs) => {
+                skipped_objects -= usize::from(!outputs.is_empty());
+                output_annotations += outputs.len();
+                for transform in outputs.into_iter().filter_map(|output| output.transform) {
+                    derived_geometry += 1;
+                    clipped_geometry += usize::from(
+                        transform
+                            .parameters
+                            .get("clipped")
+                            .is_some_and(|value| value == "true"),
+                    );
+                    envelope_derived += usize::from(transform.transform_id == "keypoint_envelope");
+                    template_derived +=
+                        usize::from(transform.transform_id == "box_relative_template");
+                }
+            }
+            Err(_) => diagnostics.add(
+                "output_geometry_invalid",
+                DiagnosticSeverity::Error,
+                "mapped geometry cannot be represented",
+                true,
+                false,
+                false,
+                None,
+            ),
+        }
+    }
+    if output_annotations > limits.annotations_total {
+        diagnostics.add(
+            "annotation_limit",
+            DiagnosticSeverity::Error,
+            "output annotations exceed the configured limit",
+            true,
+            false,
+            false,
+            None,
+        );
+    }
+    let coverage = coverage_totals(&ir, &request, &task_ids, canonical_keys, cancelled)?;
     let mut direct_geometry_by_category = BTreeMap::<&str, (bool, bool)>::new();
     for object in &ir.objects {
         let direct = direct_geometry_by_category
@@ -123,8 +192,6 @@ pub(super) fn preflight(
             )
         })
         .collect::<BTreeMap<_, _>>();
-    let (clipped_geometry, envelope_derived, template_derived) =
-        estimated_derived_geometry(&ir, &request, &class_ids);
     let totals = ImportTotals {
         source_files: index.files.len(),
         source_bytes: index.files.values().map(|file| file.byte_size).sum(),
@@ -132,14 +199,10 @@ pub(super) fn preflight(
             .descriptor_paths
             .len()
             .max(request.coco_descriptors.len()),
-        images: ir
-            .images
-            .values()
-            .map(|image| &image.blake3)
-            .collect::<BTreeSet<_>>()
-            .len(),
+        images: canonical.len(),
         categories: ir.categories.len(),
-        source_objects: ir.objects.len(),
+        source_objects,
+        skipped_objects,
         keypoints: ir
             .objects
             .iter()
@@ -156,7 +219,7 @@ pub(super) fn preflight(
             .iter()
             .filter(|object| object.direct_skeleton.is_some())
             .count(),
-        derived_geometry: clipped_geometry + envelope_derived + template_derived,
+        derived_geometry,
         clipped_geometry,
         envelope_derived,
         template_derived,
@@ -216,10 +279,22 @@ pub(super) fn preflight(
     let source_fingerprint = job.source_fingerprint.clone().expect("validated above");
     let diagnostics = diagnostics.finish();
     check_cancelled(cancelled)?;
+    let default_colors = ir
+        .categories
+        .keys()
+        .enumerate()
+        .map(|(index, key)| {
+            (
+                key.clone(),
+                labello_domain::class_palette::default_class_colour(index),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
     let hash_input = serde_json::json!({
         "domain": "labello:import-plan:v1",
         "importId": job.import_id,
         "destinationDatasetId": job.destination_dataset_id,
+        "destinationName": job.destination_name,
         "profile": job.profile,
         "sourceFingerprint": source_fingerprint,
         "parserVersion": IMPORT_PARSER_VERSION,
@@ -228,6 +303,7 @@ pub(super) fn preflight(
         "coverage": coverage,
         "sourceCategories": source_categories,
         "classIds": class_ids,
+        "defaultColors":default_colors,
         "taskIds": task_ids,
         "diagnostics": diagnostics,
     });
@@ -250,6 +326,7 @@ pub(super) fn preflight(
         coverage,
         diagnostics,
         source_categories,
+        default_colors,
         class_ids,
         task_ids,
     };

@@ -255,7 +255,18 @@ impl ImportService {
             &job,
             self.control_store.owner_notice(&job.owner_user_id),
         )
-        .await
+        .await?;
+        if let Some(feed) = self.control_store.feed.read().as_ref() {
+            let resource = job.resource();
+            feed.publish(crate::changes::Change::ImportProgress(
+                job.owner_user_id,
+                resource.id,
+                resource.phase,
+                resource.progress.processed,
+                job.accepted_bytes,
+            ));
+        }
+        Ok(())
     }
 
     async fn load_artifacts(&self, job: &ImportJob) -> StorageResult<PreflightArtifacts> {

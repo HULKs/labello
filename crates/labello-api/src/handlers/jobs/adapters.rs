@@ -7,12 +7,13 @@ pub(super) enum Adapter {
     Ingest,
     Export,
     Snapshot,
+    Import,
 }
 
-pub(super) const REGISTERED: &[Adapter] = &[Adapter::Ingest, Adapter::Export, Adapter::Snapshot];
+pub(super) const REGISTERED: &[Adapter] = &[Adapter::Ingest, Adapter::Export, Adapter::Snapshot, Adapter::Import];
 
 impl Adapter {
-    pub(super) async fn list(self, state: &ApiState) -> ApiResult<Vec<JobResource>> {
+    pub(super) async fn list(self, state: &ApiState, user: &UserId) -> ApiResult<Vec<JobResource>> {
         match self {
             Self::Snapshot => Ok(state
                 .snapshot_jobs
@@ -25,6 +26,20 @@ impl Adapter {
                 Some(service) => service.activity().await.map_err(exports::map_failure),
                 None => Ok(vec![]),
             },
+            Self::Import => {
+                let Some(service) = state
+                    .import_service()
+                    .filter(|_| state.is_bootstrap_admin(user))
+                else {
+                    return Ok(vec![]);
+                };
+                Ok(service
+                    .owned_jobs(user)
+                    .await?
+                    .iter()
+                    .map(labello_storage::ImportJob::resource)
+                    .collect())
+            }
             Self::Ingest => Ok(state
                 .ingest_jobs
                 .list()
@@ -35,7 +50,12 @@ impl Adapter {
         }
     }
 
-    pub(super) async fn lookup(self, state: &ApiState, id: &str) -> ApiResult<Option<JobResource>> {
+    pub(super) async fn lookup(
+        self,
+        state: &ApiState,
+        id: &str,
+        user: &UserId,
+    ) -> ApiResult<Option<JobResource>> {
         match self {
             Self::Export => match state.export_service() {
                 Some(service) => service.resource(id).await.map_err(exports::map_failure),
@@ -51,6 +71,27 @@ impl Adapter {
                     Err(e) => Err(e.into()),
                 }
             }
+            Self::Import => {
+                let Some(service) = state
+                    .import_service()
+                    .filter(|_| state.is_bootstrap_admin(user) && id.starts_with("imp_"))
+                else {
+                    return Ok(None);
+                };
+                match service.job(&id.into(), user).await {
+                    Ok(job) => Ok(Some(job.resource())),
+                    Err(labello_storage::StorageError::NotFound(_)) => Ok(None),
+                    Err(labello_storage::StorageError::Import { code, .. })
+                        if matches!(
+                            code.as_str(),
+                            "import_owner_mismatch" | "import_id_invalid"
+                        ) =>
+                    {
+                        Ok(None)
+                    }
+                    Err(error) => Err(error.into()),
+                }
+            }
             Self::Ingest => {
                 let Ok(id) = Uuid::parse_str(id) else {
                     return Ok(None);
@@ -64,12 +105,17 @@ impl Adapter {
         }
     }
 
-    pub(super) async fn cancel(self, state: &ApiState, id: &str) -> ApiResult<JobResource> {
+    pub(super) async fn cancel(
+        self,
+        state: &ApiState,
+        id: &str,
+        user: &UserId,
+    ) -> ApiResult<JobResource> {
         match self {
             Self::Snapshot => Ok(state.snapshot_jobs.cancel(parse_id(id)?).await?.resource),
             Self::Export => {
                 let resource = self
-                    .lookup(state, id)
+                    .lookup(state, id, user)
                     .await?
                     .ok_or_else(|| ApiError::NotFound("job".into()))?;
                 let dataset = DatasetId::from(
@@ -84,6 +130,21 @@ impl Adapter {
                     .await
                     .map_err(exports::map_failure)?
                     .resource())
+            }
+            Self::Import => {
+                let _guard = state.lock_import_commands().await;
+                let service = state
+                    .import_service()
+                    .ok_or_else(|| ApiError::NotFound("job".into()))?;
+                let id = id.into();
+                let resource = service.job(&id, user).await?.resource();
+                if resource.outcome == Some(JobOutcome::Cancelled) {
+                    return Ok(resource);
+                }
+                if !resource.cancelable {
+                    return Err(ApiError::Conflict("import cannot be cancelled".into()));
+                }
+                Ok(service.cancel(&id, user).await?.resource())
             }
             Self::Ingest => Ok(state.ingest_jobs.cancel(parse_id(id)?).await?.resource()),
         }

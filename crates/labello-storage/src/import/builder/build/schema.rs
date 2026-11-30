@@ -1,13 +1,14 @@
 fn build_classes(
     ir: &ImportIr,
     class_ids: &BTreeMap<String, String>,
-    request: &PreflightRequest,
+    plan: &ImportPlan,
 ) -> Vec<LabelClass> {
     ir.categories
         .iter()
         .filter_map(|(key, category)| {
             let id = class_ids.get(key)?;
-            if let Some(mapping) = request
+            if let Some(mapping) = plan
+                .request
                 .category_mappings
                 .iter()
                 .find(|mapping| mapping.selected && mapping.source_category_key == *key)
@@ -19,11 +20,10 @@ fn build_classes(
                     description: category.supercategory.clone(),
                 });
             }
-            let digest = blake3::hash(id.as_bytes()).to_hex().to_string();
             Some(LabelClass {
                 class_id: ClassId::from(id.clone()),
                 name: category.name.clone(),
-                color: format!("#{}", &digest[..6]),
+                color: plan.default_color(key, id),
                 description: category.supercategory.clone(),
             })
         })
@@ -138,7 +138,6 @@ fn normalize_manual_migration_review(mut task: TaskDefinition) -> TaskDefinition
 
 fn manual_migration_review_config() -> ReviewConfig {
     ReviewConfig {
-
         workflow: ReviewWorkflow::Approval,
         allow_reviewer_corrections: false,
         legacy: None,
@@ -148,7 +147,6 @@ fn manual_migration_review_config() -> ReviewConfig {
 fn review_config(intent: ImportIntent) -> ReviewConfig {
     match intent {
         ImportIntent::AuthoritativeGroundTruth => ReviewConfig {
-
             workflow: ReviewWorkflow::None,
             allow_reviewer_corrections: false,
             legacy: None,

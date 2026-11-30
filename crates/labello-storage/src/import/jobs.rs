@@ -1,6 +1,65 @@
 use super::*;
 
 impl ImportService {
+    pub async fn edit_destination(
+        &self,
+        id: &ImportId,
+        owner: &UserId,
+        dataset_id: DatasetId,
+        name: String,
+    ) -> StorageResult<()> {
+        validate_destination_id(&dataset_id)?;
+        if name.trim().is_empty() || name.len() > 512 {
+            return Err(import_error(
+                "destination_name_invalid",
+                "destination name is invalid",
+            ));
+        }
+        let _guard = self.mutation_lock.lock().await;
+        let mut job = self.load_owned_job(id, owner).await?;
+        if !matches!(
+            job.phase,
+            ImportJobPhase::Uploading
+                | ImportJobPhase::Registering
+                | ImportJobPhase::Sealed
+                | ImportJobPhase::AwaitingDecision
+        ) {
+            return Err(import_error(
+                "job_phase_invalid",
+                "destination cannot be edited in this phase",
+            ));
+        }
+        let old_id = job.destination_dataset_id.clone();
+        if old_id == dataset_id && job.destination_name == name {
+            return Ok(());
+        }
+        if dataset_id != old_id {
+            if tokio::fs::try_exists(self.datasets_root.join(dataset_id.as_str()))
+                .await
+                .with_path(&*self.datasets_root)?
+            {
+                return Err(import_error(
+                    "destination_exists",
+                    "destination dataset already exists",
+                ));
+            }
+            self.create_reservation(&dataset_id, owner).await?;
+        }
+        job.destination_dataset_id = dataset_id.clone();
+        job.destination_name = name;
+        job.plan_hash = None;
+        job.preflight_generation = None;
+        if job.phase == ImportJobPhase::AwaitingDecision {
+            job.phase = ImportJobPhase::Sealed;
+        }
+        // Recovery removes reservations unreferenced by the durable job after either crash boundary.
+        self.save_job(&job).await?;
+        if old_id != dataset_id {
+            self.release_reservation(&old_id).await?;
+        }
+        Ok(())
+    }
+
     pub async fn create_job(
         &self,
         owner: UserId,
@@ -90,6 +149,7 @@ impl ImportService {
             source_fingerprint: None,
             plan_hash: None,
             preflight_generation: None,
+            pending_profile: None,
             accepted_files: 0,
             accepted_bytes: 0,
             created_at: timestamp,
@@ -148,6 +208,15 @@ impl ImportService {
             .collect())
     }
 
+    pub async fn owned_jobs(&self, owner: &UserId) -> StorageResult<Vec<ImportJob>> {
+        Ok(self
+            .list_jobs_internal()
+            .await?
+            .into_iter()
+            .filter(|job| &job.owner_user_id == owner)
+            .collect())
+    }
+
     pub async fn find_matching_job(
         &self,
         owner: &UserId,
@@ -164,5 +233,48 @@ impl ImportService {
                     ImportJobPhase::Failed | ImportJobPhase::Cancelled | ImportJobPhase::Expired
                 )
         }))
+    }
+}
+
+impl ImportJob {
+    pub fn resource(&self) -> labello_contract::jobs::JobResource {
+        use ImportJobPhase::*;
+        use labello_contract::jobs::*;
+        let (phase, outcome) = match self.phase {
+            Registering | Uploading | AwaitingDecision | Sealed => (JobPhase::Queued, None),
+            Preflighting => (JobPhase::Scanning, None),
+            Building | Verifying | Committing => (JobPhase::Publishing, None),
+            Succeeded => (JobPhase::Finished, Some(JobOutcome::Completed)),
+            Cancelled => (JobPhase::Finished, Some(JobOutcome::Cancelled)),
+            Expired => (JobPhase::Finished, Some(JobOutcome::Interrupted)),
+            Failed => (JobPhase::Finished, Some(JobOutcome::Failed)),
+        };
+        let processed = u32::try_from(self.accepted_files).unwrap_or(u32::MAX);
+        JobResource {
+            id: self.import_id.to_string(),
+            kind: JobKind::Import,
+            dataset: None,
+            creator: self.owner_user_id.to_string(),
+            phase,
+            outcome,
+            progress: JobProgress {
+                processed,
+                total: None,
+            },
+            cancelable: outcome.is_none() && phase != JobPhase::Publishing,
+            diagnostics_link: format!("jobs/{}/diagnostics", self.import_id),
+            recoverable_action: match self.phase {
+                Registering | Uploading if self.transport == ImportTransport::Browser => {
+                    Some(RecoveryAction::ReselectFolder)
+                }
+                Sealed | AwaitingDecision => Some(RecoveryAction::EditImport),
+                _ => None,
+            },
+            payload: JobPayload::Import(ImportProgress {
+                accepted_files: processed,
+                accepted_bytes: labello_contract::DecimalU64(self.accepted_bytes),
+                detail_url: format!("/imports/{}", self.import_id),
+            }),
+        }
     }
 }

@@ -67,6 +67,16 @@ collisions, symlinks, unsafe file types, source mutation, and configured byte,
 file, depth, and resource ceilings. Archive and URL transports are not
 supported.
 
+## Editable import drafts
+
+The import job API can start uploading before the administrator chooses the final profile. Descriptor inspection reads staged bytes. A YOLO mapping supplies split names and its keypoint shape distinguishes pose from detection. COCO inspection looks for ground-truth arrays and category keypoints. The first dry run seals the source. Changing profiles on a later revision rechecks the same file manifest and invalidates the old mappings.
+
+A draft destination edit keeps the registered upload and pins the current revision. The server reserves the new ID before switching the job and releasing the old ID. A collision preserves the existing draft. The summary counts source objects before policy skips, including COCO crowds and duplicate YOLO rows. Skipped objects have no published annotation. The clipped count includes clipped keypoint envelopes. Edited class colours must pass the class-colour rule against the other selected classes.
+
+Each successful dry run records a new revision, including when the content hash matches the previous run. Source category mappings, keypoint mappings and task definitions go through the same parser and builder used at publication. A dataset-level choice of final ground truth requires exhaustive-label attestation. A class override changes the workflow for its mapped tasks. Generated classes receive the shared default colours in source-category order. Explicit mapping colours carry through to the dataset.
+
+The common job list exposes the creator's imports and their last durable progress. Browser registration and status requests accept 256 files per batch. Clients resume using the offset returned for the selected file identity. Commit requires both the accepted hash and the revision returned by the dry run.
+
 ## Import workflow
 
 1. The client loads capabilities, enabled profiles, transports, authorized

@@ -231,6 +231,10 @@ files must not be substituted into its generation.
 
 ### Import
 
+An editable import draft uses the generation in the private job record as its revision. The matching preflight artifacts contain the normalized request, report and accepted content hash. New plans include the destination ID, display name and resolved class colours in the accepted content hash. Older accepted plans retain their class-ID-derived colours through publication. A new evaluation replaces the generation even when the content hash stays the same. The common activity list and progress events project these import records. A pending profile selection records which profile should fingerprint the sealed files next. Recovery verifies the old manifest identity and the staged bytes before completing that change. A pending draft links its source and mappings to the evaluation revision so recovery can finish a control write after the artifacts become durable.
+
+A destination edit reserves the new ID, replaces the job record, then releases the old ID. The durable job determines which reservation survives an interruption. Recovery can remove an orphan by its reservation filename even if the write was interrupted.
+
 Startup import recovery can:
 
 - recognize a destination published before the job reached `succeeded`;

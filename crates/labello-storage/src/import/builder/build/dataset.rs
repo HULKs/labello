@@ -28,7 +28,7 @@ pub(super) async fn build(
         ));
     }
     let timestamp = job.created_at;
-    let classes = build_classes(ir, &class_ids, &plan.request);
+    let classes = build_classes(ir, &class_ids, plan);
     let tasks = build_tasks(ir, plan, &class_ids, &task_ids)?;
     if tasks.len() > limits.selected_tasks {
         return Err(import_error(
@@ -170,114 +170,30 @@ pub(super) async fn build(
                     object_group_id: Some(group_id.clone()),
                     annotation_ids: Vec::new(),
                 });
-            if let Some(policy) = geometry_policy(
+            for output in object_geometry(
                 &plan.request,
-                &object.source_category_key,
-                ImportGeometryKind::BoundingBox,
-            ) && let Some(task_id) = planned_task_id(
-                &plan.request,
-                &object.source_category_key,
-                AnnotationType::BoundingBox,
+                object,
                 &class_id,
-            ) && task_map.contains_key(&task_id)
-            {
-                let (bbox, transform) = match policy {
-                    ResolvedGeometryPolicy::Direct => {
-                        let Some(bbox) = object.direct_bbox else {
-                            continue;
-                        };
-                        let transform = object.clipped.then(clipping_transform);
-                        (bbox, transform)
-                    }
-                    ResolvedGeometryPolicy::KeypointEnvelopeV1 {
-                        padding_ratio,
-                        minimum_pixels,
-                        include_hidden,
-                    } => {
-                        let Some(points) = object.direct_skeleton.as_deref() else {
-                            continue;
-                        };
-                        let (bbox, clipped) = keypoint_envelope(
-                            points,
-                            record.width,
-                            record.height,
-                            padding_ratio,
-                            minimum_pixels,
-                            include_hidden,
-                        )?;
-                        (
-                            bbox,
-                            Some(envelope_transform(
-                                padding_ratio,
-                                minimum_pixels,
-                                include_hidden,
-                                clipped,
-                            )),
-                        )
-                    }
-                    _ => continue,
+                &task_ids[&object.source_category_key],
+                record.width,
+                record.height,
+            )? {
+                let kind = match output.geometry {
+                    AnnotationGeometry::BoundingBox(_) => "bounding_box",
+                    AnnotationGeometry::Skeleton(_) => "skeleton",
                 };
+                let task = task_map[&output.task_id];
                 let annotation = imported_annotation(
                     job,
                     object,
                     group_id.clone(),
-                    task_id.clone(),
+                    output.task_id,
                     class_id.clone(),
-                    AnnotationGeometry::BoundingBox(to_native_box(bbox)?),
-                    transform,
+                    output.geometry,
+                    output.transform,
                     owner,
                     timestamp,
-                    "bounding_box",
-                );
-                annotation.validate_for_task(task_map[&task_id], record.dimensions())?;
-                mapping
-                    .annotation_ids
-                    .push(annotation.annotation_id.clone());
-                annotations.push(annotation);
-            }
-            if let Some(policy) = geometry_policy(
-                &plan.request,
-                &object.source_category_key,
-                ImportGeometryKind::Skeleton,
-            ) && let Some(task_id) = planned_task_id(
-                &plan.request,
-                &object.source_category_key,
-                AnnotationType::Skeleton,
-                &class_id,
-            ) && let Some(task) = task_map.get(&task_id)
-            {
-                let (geometry, transform) = match policy {
-                    ResolvedGeometryPolicy::Direct => {
-                        let Some(points) = object.direct_skeleton.as_ref() else {
-                            continue;
-                        };
-                        (
-                            AnnotationGeometry::Skeleton(to_native_skeleton(points)?),
-                            None,
-                        )
-                    }
-                    ResolvedGeometryPolicy::BoxRelativeTemplateV1 { keypoints } => {
-                        let Some(bbox) = object.direct_bbox else {
-                            continue;
-                        };
-                        (
-                            AnnotationGeometry::Skeleton(template_skeleton(bbox, keypoints)?),
-                            Some(template_transform(keypoints, object.clipped)),
-                        )
-                    }
-                    _ => continue,
-                };
-                let annotation = imported_annotation(
-                    job,
-                    object,
-                    group_id.clone(),
-                    task_id.clone(),
-                    class_id,
-                    geometry,
-                    transform,
-                    owner,
-                    timestamp,
-                    "skeleton",
+                    kind,
                 );
                 annotation.validate_for_task(task, record.dimensions())?;
                 mapping
