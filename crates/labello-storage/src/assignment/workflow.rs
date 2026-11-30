@@ -1557,6 +1557,14 @@ impl DatasetRepository {
             )
             .await?
             .1;
+        let display_focus = workspace.map(|_| {
+            let assignment = state
+                .assignments
+                .iter()
+                .find(|a| &a.assignment_id == context.assignment_id)
+                .expect("renewed assignment");
+            self.display_focuses.display(assignment)
+        });
         drop(_image);
         if !mark_seen {
             return Ok((state, None));
@@ -1595,6 +1603,7 @@ impl DatasetRepository {
                 .expect("displayed assignment");
             let projected = if let Some(lease) = workspace {
                 let mut item = claimed_item(&state, assignment.clone());
+                item.display_focus = display_focus;
                 item.generation = lease.generation;
                 item.writable = true;
                 self.project_workspace(&metadata, &state, &mut item, independent_available)
@@ -1635,6 +1644,7 @@ fn require_box_object(
 
 fn claimed_item(state: &ImageState, assignment: Assignment) -> ClaimedItem {
     ClaimedItem {
+        display_focus: None,
         editor: None,
         generation: 0,
         writable: false,

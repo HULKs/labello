@@ -34,7 +34,8 @@ mod revision;
 mod transaction;
 mod workflow;
 pub use workflow::commands::CommandResult;
-pub use workflow::workspace::{Workspace, WorkspaceLease};
+pub(crate) use workflow::workspace::DisplayFocuses;
+pub use workflow::workspace::{DisplayFocus, Workspace, WorkspaceLease};
 
 pub(crate) use migration::append_guide_invalidation_payloads;
 pub use migration::*;
@@ -53,6 +54,7 @@ pub struct AssignmentContext<'a> {
 }
 
 pub struct ClaimedItem {
+    pub display_focus: Option<DisplayFocus>,
     pub editor: Option<labello_contract::annotation_work::AnnotationEditor>,
     pub assignment: Assignment,
     pub item: labello_domain::WorkflowItem,

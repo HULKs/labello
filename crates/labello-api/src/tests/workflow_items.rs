@@ -1130,3 +1130,93 @@ async fn queue_choices_reports_unreserved_opportunities_and_rechecks_grants() {
     repo.save_dataset(&config).await.unwrap();
     assert_eq!(workspace_post(&app, &session, "/work/queue-choices", body).await.0, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn workspace_dwell_restarts_after_losing_the_displayed_lease() {
+    for loss in ["takeover", "expiry", "revocation"] {
+        let temp = tempfile::tempdir().unwrap();
+        let state = ApiState::new(temp.path());
+        let app = router(state.clone());
+        create_dataset(&app).await;
+        configure_pixel_task(&app).await;
+        let repo = state.repo(&"ds".into()).unwrap();
+        let mut config = repo.load_dataset_config().await.unwrap();
+        config.workflow_queue.switch_dwell = 2;
+        config.tasks[0].review.workflow = labello_domain::ReviewWorkflow::Approval;
+        let mut peer = config.tasks[0].clone();
+        peer.task_id = "peer".into();
+        peer.review.workflow = labello_domain::ReviewWorkflow::None;
+        config.tasks.push(peer);
+        repo.save_dataset(&config).await.unwrap();
+        for width in 2..8 {
+            seed_box_object(&app, &repo, width).await;
+        }
+        let app = production_router(state.clone());
+        let session = state.create_session("admin".into()).unwrap();
+        let post = async |path: &str, body: Value| {
+            let (status, value) = workspace_post(&app, &session, path, body).await;
+            assert_eq!(status, StatusCode::OK, "{loss} {path} {value}");
+            value
+        };
+        let tab = post("/workspaces", Value::Null).await["workspaceToken"].clone();
+        let selection = json!({"selection":{"datasetId":"ds","taskId":"bounding_box:pixel",
+            "kind":"annotation","variant":"objects","workspaceToken":tab}});
+        for step in 0..4 {
+            let claim = post("/work/acquire", selection.clone()).await;
+            let item = &claim["item"];
+            let mut target = json!({"kind":"annotation","item":{"datasetId":"ds",
+                "taskId":item["taskId"],"imageId":item["imageId"],"assignmentId":item["assignmentId"]},
+                "generation":item["generation"],"workspaceToken":tab});
+            let display = post("/work/display", target.clone()).await;
+            if step == 1 {
+                if loss == "takeover" {
+                    target["workspaceToken"] =
+                        post("/workspaces", Value::Null).await["workspaceToken"].clone();
+                    let takeover = post("/work/takeover", target.clone()).await;
+                    target["generation"] = takeover["generation"].clone();
+                    post("/work/display", target.clone()).await;
+                    post("/work/release", target).await;
+                } else {
+                    let image: ImageId = item["imageId"].as_str().unwrap().into();
+                    let mut assignment = repo
+                        .load_image_state(&image)
+                        .await
+                        .unwrap()
+                        .assignments
+                        .into_iter()
+                        .find(|a| a.assignment_id.as_str() == item["assignmentId"])
+                        .unwrap();
+                    if loss == "expiry" {
+                        assignment.expires_at = Some(now() - std::time::Duration::from_secs(1));
+                    } else {
+                        assignment.status = labello_domain::AssignmentStatus::Cancelled;
+                    }
+                    repo.append_payload(
+                        &image,
+                        &Actor {
+                            user_id: "admin".into(),
+                            role: DatasetRole::Annotator,
+                        },
+                        EventPayload::AssignmentUpdated { assignment },
+                    )
+                    .await
+                    .unwrap();
+                }
+                continue;
+            }
+            post(
+                "/work/confirm",
+                json!({"target":target,"operationId":format!("confirm-{step}"),
+                "expectedRevision":display["revision"]}),
+            )
+            .await;
+            let choices = post("/work/queue-choices", selection.clone()).await;
+            assert_eq!(choices["exhausted"], false);
+            assert_eq!(
+                choices["suggestedTaskId"].as_str(),
+                (step == 3).then_some("peer"),
+                "{loss} step {step}: {choices}"
+            );
+        }
+    }
+}

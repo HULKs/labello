@@ -12,6 +12,55 @@ pub struct WorkspaceLease<'a> {
     pub generation: u64,
 }
 
+/// A display observes lease loss even when a different session takes over.
+#[derive(Clone)]
+pub struct DisplayFocus(tokio::sync::watch::Receiver<Option<labello_domain::Timestamp>>);
+
+impl DisplayFocus {
+    pub fn is_live(&self) -> bool {
+        self.0.has_changed().is_ok()
+            && self
+                .0
+                .borrow()
+                .is_none_or(|end| end > labello_domain::now())
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct DisplayFocuses(
+    parking_lot::Mutex<
+        std::collections::BTreeMap<
+            AssignmentId,
+            tokio::sync::watch::Sender<Option<labello_domain::Timestamp>>,
+        >,
+    >,
+);
+
+impl DisplayFocuses {
+    pub(super) fn display(&self, assignment: &Assignment) -> DisplayFocus {
+        let mut leases = self.0.lock();
+        leases.retain(|_, lease| lease.receiver_count() > 0);
+        let sender = leases
+            .entry(assignment.assignment_id.clone())
+            .or_insert_with(|| tokio::sync::watch::channel(assignment.expires_at).0);
+        DisplayFocus(sender.subscribe())
+    }
+
+    fn release(&self, assignment: &AssignmentId) {
+        self.0.lock().remove(assignment);
+    }
+
+    pub(crate) fn observe(&self, assignment: &Assignment) {
+        if assignment.status == AssignmentStatus::Cancelled {
+            self.release(&assignment.assignment_id);
+        } else if assignment.status == AssignmentStatus::Active
+            && let Some(lease) = self.0.lock().get(&assignment.assignment_id)
+        {
+            lease.send_replace(assignment.expires_at);
+        }
+    }
+}
+
 const ADDITIONAL_REQUEST_LIMIT: usize = 7;
 
 #[derive(Serialize, Deserialize)]
@@ -172,7 +221,9 @@ impl DatasetRepository {
         generation: u64,
     ) -> StorageResult<()> {
         self.save_binding(image, id, &Binding::new(w, generation))
-            .await
+            .await?;
+        self.display_focuses.release(id);
+        Ok(())
     }
 
     pub(super) async fn save_binding(

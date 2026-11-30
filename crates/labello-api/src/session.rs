@@ -38,6 +38,7 @@ pub(crate) struct QueueDwell {
     confirmed: u8,
     // Only a receipt for this tab's last displayed assignment can open a boundary.
     displayed: Option<String>,
+    pub(crate) focus: Option<labello_storage::assignment::DisplayFocus>,
     boundary: bool,
     expires: Option<std::time::Instant>,
 }
@@ -75,6 +76,7 @@ impl QueueDwell {
     pub(crate) fn confirm(&mut self, task: &str, assignment: &str) {
         if self.task == task && self.displayed.as_deref() == Some(assignment) {
             self.displayed = None;
+            self.focus = None;
             self.renew();
             self.confirmed = self.confirmed.saturating_add(1);
             self.boundary = true;
@@ -249,9 +251,10 @@ impl ServerStore {
             .get_mut(&token_hash(token))
             .ok_or(ApiError::SessionExpired)?;
         let now = std::time::Instant::now();
-        record
-            .queues
-            .retain(|_, queue| queue.expires.is_some_and(|end| end > now));
+        record.queues.retain(|_, queue| {
+            queue.expires.is_some_and(|end| end > now)
+                && queue.focus.as_ref().is_none_or(|lease| lease.is_live())
+        });
         let key = (dataset.into(), review, workspace.into());
         let mut queue = record.queues.remove(&key).unwrap_or_default();
         let result = action(&mut queue);

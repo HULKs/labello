@@ -534,12 +534,10 @@ impl DatasetRepository {
         }
     }
 
-    #[cfg(test)]
     pub(crate) async fn task_completion_counts(&self) -> StorageResult<BTreeMap<TaskId, usize>> {
         self.task_progress_counts(false).await
     }
 
-    #[cfg(test)]
     pub(crate) async fn task_annotation_counts(&self) -> StorageResult<BTreeMap<TaskId, usize>> {
         self.task_progress_counts(true).await
     }

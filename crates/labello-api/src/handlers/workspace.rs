@@ -259,11 +259,14 @@ pub(super) async fn display(
     Json(t): Json<WorkspaceTarget>,
 ) -> ApiResult<Json<WorkspaceItem>> {
     let c = Command::new(&state, &headers, t)?;
-    let item = c
+    let mut item = c
         .repo
         .display_workspace_item(&c.actor.user_id, c.context(), &c.lease())
         .await?;
-    c.update_dwell(&state, &headers, crate::session::QueueDwell::display)?;
+    c.update_dwell(&state, &headers, |q, task, id| {
+        q.display(task, id);
+        q.focus = item.display_focus.take();
+    })?;
     Ok(Json(project(item)))
 }
 pub(super) async fn takeover(
