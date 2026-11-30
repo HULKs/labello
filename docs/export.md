@@ -100,7 +100,7 @@ package.
 
 ## Capture and job lifecycle
 
-The dry-run endpoint previews the selection without creating a job or writing payloads. Its revision binds the options, configuration, image index, selected event cuts and projected content. Submission checks the revision against the actual capture before building the ZIP. A stale revision requires a fresh preview.
+The dry-run endpoint previews the selection without creating a job or writing payloads. Its revision binds the options, configuration, image index, selected event cuts and projected content. Submission validates the actual capture before publishing a job to Activity. A stale revision requires a fresh preview.
 
 Preflight reloads configuration and the image index from disk. Each image's
 state and event sequence are captured together under the existing image lock.
@@ -131,7 +131,10 @@ link but before durable success removes that still-unavailable artifact.
 
 Export has no default image-count, file-count, source-size, single-file, decoded
 image, metadata, or archive-size quota. Operators may explicitly configure these
-limits. Disk space and memory remain finite: image validation decodes one original
+limits. The dry run checks the complete member list against the archive limit, including
+the ZIP builder’s allowance for headers and directory records. An archive quota blocker
+reports the projected bytes and configured limit. Missing or unsupported originals
+produce image-specific blockers. Disk space and memory remain finite: image validation decodes one original
 at a time, while the index, captured row provenance, and ZIP directory still grow
 with the dataset. Original and archive I/O use fixed-size buffers; manifest and
 checksum JSON stream directly to disk. Export does not reserve disk capacity. It verifies ZIP entry paths, sizes, CRCs, and hashes before atomic

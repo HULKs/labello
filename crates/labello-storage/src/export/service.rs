@@ -32,6 +32,7 @@ struct Inner {
     limits: ExportLimits,
     jobs: Mutex<BTreeMap<String, Entry>>,
     workers: Arc<Semaphore>,
+    shutdown: Arc<AtomicBool>,
     downloads: Arc<Semaphore>,
     #[cfg(test)]
     publication_pause: std::sync::Mutex<Option<Arc<PublicationPause>>>,
@@ -63,6 +64,7 @@ impl ExportService {
                 feed: Default::default(),
                 _root: root,
                 path,
+                shutdown: Default::default(),
                 workers: Arc::new(Semaphore::new(limits.max_concurrent_jobs)),
                 downloads: Arc::new(Semaphore::new(limits.max_concurrent_downloads)),
                 limits,
@@ -149,7 +151,7 @@ impl ExportService {
             uuid::Uuid::nil().to_string(),
             options,
             self.inner.limits.clone(),
-            Default::default(),
+            Arc::clone(&self.inner.shutdown),
             None,
         )
         .await?;
@@ -174,19 +176,18 @@ impl ExportService {
             || options.classes.len() > 256
             || options.split_choices.len() > self.inner.limits.max_images.unwrap_or(usize::MAX)
         {
-            return Err(ExportFailure::InvalidInput);
+            return Err(if revision.is_some() {
+                ExportFailure::SourceChanged
+            } else {
+                ExportFailure::InvalidInput
+            });
         }
         let permit = Arc::clone(&self.inner.workers)
             .try_acquire_owned()
             .map_err(|_| ExportFailure::Busy)?;
-        let mut jobs = self.inner.jobs.lock().await;
-        self.prune(&mut jobs).await?;
-        if jobs.len() >= self.inner.limits.max_retained_jobs {
-            return Err(ExportFailure::Limit);
-        }
         let timestamp = now();
         let job_id = uuid::Uuid::now_v7().to_string();
-        let job = ExportJob {
+        let mut job = ExportJob {
             job_id: job_id.clone(),
             dataset_id: dataset_id.clone(),
             creator,
@@ -206,44 +207,91 @@ impl ExportService {
         let directory = self.job_dir(&job_id)?;
         create_private_directory(&directory)?;
         let spool = directory.join("spool");
-        let setup = async {
-            create_private_directory(&spool)?;
-            self.persist(&job).await
-        }
-        .await;
-        if let Err(error) = setup {
-            tokio::fs::remove_dir_all(&directory)
-                .await
-                .map_err(|_| ExportFailure::Storage)?;
-            return Err(error);
-        }
         let cancel = Arc::new(AtomicBool::new(false));
-        jobs.insert(
-            job_id.clone(),
-            Entry {
-                job: job.clone(),
-                capture: None,
-                cancel: Arc::clone(&cancel),
-            },
-        );
         let service = self.clone();
-        let limits = self.inner.limits.clone();
-        let automatic = revision.is_some();
-        let (ack, response) = tokio::sync::oneshot::channel();
         let dataset = dataset_id.clone();
-        drop(jobs);
+        let (ack, response) = tokio::sync::oneshot::channel();
+        // Finish admission and cleanup even if the requesting client disconnects.
         tokio::spawn(async move {
-            let result = tokio::spawn(capture::prepare(
-                repository,
-                Some(spool),
-                job_id.clone(),
-                options,
-                limits,
-                cancel,
-                Some(service.clone()),
-            ))
-            .await
-            .unwrap_or(Err(ExportFailure::Storage));
+            let setup = async {
+                create_private_directory(&spool)?;
+                let prepared = if let Some(expected) = &revision {
+                    let captured = capture::prepare(
+                        repository.clone(),
+                        Some(spool.clone()),
+                        job_id.clone(),
+                        options.clone(),
+                        service.inner.limits.clone(),
+                        Arc::clone(&service.inner.shutdown),
+                        None,
+                    )
+                    .await
+                    .map_err(|error| match error {
+                        ExportFailure::Policy(_) | ExportFailure::InvalidInput => {
+                            ExportFailure::SourceChanged
+                        }
+                        other => other,
+                    })?;
+                    if captured.dataset_id() != &dataset || &captured.revision != expected {
+                        return Err(ExportFailure::SourceChanged);
+                    }
+                    if !captured.summary.can_start() {
+                        return Err(ExportFailure::NotReady);
+                    }
+                    let total = captured.image_count().try_into().unwrap_or(u32::MAX);
+                    job.progress.total = Some(total);
+                    Some(captured)
+                } else {
+                    None
+                };
+                let mut jobs = service.inner.jobs.lock().await;
+                if service.inner.shutdown.load(Ordering::Acquire) {
+                    return Err(ExportFailure::Cancelled);
+                }
+                service.prune(&mut jobs).await?;
+                if jobs.len() >= service.inner.limits.max_retained_jobs {
+                    return Err(ExportFailure::Limit);
+                }
+                service.persist(&job).await?;
+                jobs.insert(
+                    job_id.clone(),
+                    Entry {
+                        job: job.clone(),
+                        capture: None,
+                        cancel: Arc::clone(&cancel),
+                    },
+                );
+                Ok(prepared)
+            }
+            .await;
+            let prepared = match setup {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    let result = tokio::fs::remove_dir_all(directory)
+                        .await
+                        .map_err(|_| ExportFailure::Storage)
+                        .and(Err(error));
+                    let _ = ack.send(result);
+                    return;
+                }
+            };
+            let (result, automatic_ack) = if let Some(capture) = prepared {
+                (Ok(capture), Some(ack))
+            } else {
+                let _ = ack.send(Ok(job));
+                let result = tokio::spawn(capture::prepare(
+                    repository,
+                    Some(spool),
+                    job_id.clone(),
+                    options,
+                    service.inner.limits.clone(),
+                    cancel,
+                    Some(service.clone()),
+                ))
+                .await
+                .unwrap_or(Err(ExportFailure::Storage));
+                (result, None)
+            };
             let result = result.and_then(|capture| {
                 let dir = service.job_dir(&job_id)?;
                 std::fs::rename(
@@ -252,49 +300,14 @@ impl ExportService {
                 )
                 .map_err(|_| ExportFailure::Storage)?;
 
-                if revision.as_ref().is_some_and(|r| r != &capture.revision) {
-                    Err(ExportFailure::SourceChanged)
-                } else if automatic && !capture.summary.can_start() {
-                    Err(ExportFailure::NotReady)
-                } else {
-                    Ok(capture)
-                }
+                Ok(capture)
             });
-            if automatic
-                && matches!(
-                    result,
-                    Err(ExportFailure::SourceChanged | ExportFailure::NotReady)
-                )
-            {
-                let mut jobs = service.inner.jobs.lock().await;
-                let error = result.err().expect("rejected export");
-                let notice = service
-                    .inner
-                    .feed
-                    .read()
-                    .clone()
-                    .map(|feed| (feed, crate::changes::Change::DatasetJobs(dataset.clone())));
-                let removed = crate::fsjson::remove_directory_with_notice(
-                    service.job_dir(&job_id).expect("new job ID"),
-                    notice,
-                )
-                .await;
-                if removed.is_ok() {
-                    jobs.remove(&job_id);
-                }
-                let _ = ack.send(Err(if removed.is_ok() {
-                    error
-                } else {
-                    ExportFailure::Storage
-                }));
-                return;
-            }
             let failure = result.as_ref().err().copied();
             if service.finish_capture(&job_id, result).await.is_err() {
                 tracing::warn!(event = "export_status_write_failed", job_id = %job_id);
             }
 
-            if automatic {
+            if let Some(ack) = automatic_ack {
                 let admitted = match failure {
                     Some(error) => Err(error),
                     None => {
@@ -306,11 +319,7 @@ impl ExportService {
                 let _ = ack.send(admitted);
             }
         });
-        if automatic {
-            response.await.map_err(|_| ExportFailure::Storage)?
-        } else {
-            Ok(job)
-        }
+        response.await.map_err(|_| ExportFailure::Storage)?
     }
 
     pub async fn job(
@@ -514,6 +523,7 @@ impl ExportService {
     }
 
     pub async fn shutdown(&self) {
+        self.inner.shutdown.store(true, Ordering::Release);
         for current in self.inner.jobs.lock().await.values() {
             if current.job.phase.is_active() {
                 current.cancel.store(true, Ordering::Release);

@@ -11,7 +11,7 @@ use std::{
 
 use labello_domain::{
     AnnotationGeometry, AnnotationId, AnnotationOrigin, DatasetId, ExportOptions, ExportSplit,
-    ImageId, ImageRecord, ObjectGroupId, RevisionSource, Timestamp,
+    ImageId, ImageRecord, ObjectGroupId, RevisionSource,
 };
 use serde::Serialize;
 
@@ -35,6 +35,10 @@ pub(super) struct Capture {
 }
 
 impl Capture {
+    pub fn image_count(&self) -> usize {
+        self.source.metadata.images.len()
+    }
+
     pub fn dataset_id(&self) -> &DatasetId {
         &self.source.metadata.dataset_id
     }
@@ -56,7 +60,7 @@ impl Capture {
 struct Manifest {
     format_version: u32,
     job_id: String,
-    captured_at: Timestamp,
+    captured_at: String,
     dataset_id: DatasetId,
     configuration_blake3: String,
     index_blake3: String,
@@ -504,16 +508,20 @@ pub(super) async fn prepare(
             .map(|root| root.join(format!("original-{}.tmp", record.blake3)));
         let extension = match validated {
             Ok(extension) => extension,
-            Err(ExportFailure::UnsupportedImage) => {
+            Err(
+                reason @ (ExportFailure::UnsupportedImage
+                | ExportFailure::InvalidInput
+                | ExportFailure::SourceChanged),
+            ) => {
                 if let Some(path) = temporary {
                     std::fs::remove_file(path).map_err(|_| ExportFailure::Storage)?;
                 }
-                block(
-                    &mut summary,
-                    &mut diagnostics,
-                    record,
-                    ExportFailure::UnsupportedImage,
-                );
+                let reason = if reason == ExportFailure::InvalidInput {
+                    ExportFailure::UnavailableOriginal
+                } else {
+                    reason
+                };
+                block(&mut summary, &mut diagnostics, record, reason);
                 continue;
             }
             Err(reason) => return Err(reason),
@@ -582,7 +590,10 @@ pub(super) async fn prepare(
     let manifest = Manifest {
         format_version: 1,
         job_id,
-        captured_at: labello_domain::now(),
+        // Fixed-width fractional seconds keep preview and capture member sizes identical.
+        captured_at: labello_domain::now()
+            .format("%Y-%m-%dT%H:%M:%S%.9fZ")
+            .to_string(),
         dataset_id: source.metadata.dataset_id.clone(),
         configuration_blake3: source.configuration_digest.clone(),
         index_blake3: source.index_digest.clone(),
@@ -595,6 +606,12 @@ pub(super) async fn prepare(
     writer.json("labello-export.json", &manifest, &limits, &cancel)?;
     let files = writer.files.clone();
     writer.json("checksums.json", &files, &limits, &cancel)?;
+    if let Some(limit) = limits.max_archive_bytes {
+        let projected = archive::projected_bytes(&writer.files)?;
+        if projected > limit {
+            summary.archive_quota = Some(super::ArchiveQuota { projected, limit });
+        }
+    }
     if let Some(root) = &writer.root {
         let mut file = BufWriter::new(private_file(root, "diagnostics.jsonl")?);
         for row in diagnostics {

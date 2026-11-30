@@ -37,6 +37,8 @@ pub enum ExportFailure {
     AmbiguousObjects,
     #[error("selected mappings omit known objects from an included task")]
     UnmappedObjects,
+    #[error("the indexed original image is unavailable")]
+    UnavailableOriginal,
     #[error("an original image is incompatible with the selected export profile")]
     UnsupportedImage,
     #[error("export source changed during capture")]

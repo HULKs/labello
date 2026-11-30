@@ -430,3 +430,38 @@ async fn preview_matches_the_retained_cut_and_stale_inputs_leave_no_job() {
         ExportFailure::Verification
     );
 }
+
+#[tokio::test]
+async fn shutdown_during_revision_validation_discards_the_unpublished_capture() {
+    let (source, repo, options) = fixture().await;
+    let service = ExportService::new(source.path(), ExportLimits::default())
+        .await
+        .unwrap();
+    let dataset = DatasetId::from("export");
+    let (revision, _) = service
+        .dry_run(&dataset, repo.clone(), options.clone())
+        .await
+        .unwrap();
+    let lock = repo.image_lock(&"empty".into());
+    let guard = lock.lock().await;
+    let submission = service.admit(&dataset, repo, options, None, Some(revision));
+    tokio::pin!(submission);
+    tokio::select! {
+        result = &mut submission => panic!("capture bypassed the locked image: {result:?}"),
+        () = async {
+            while std::fs::read_dir(&service.inner.path).unwrap().next().is_none() {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
+    assert!(service.activity().await.unwrap().is_empty());
+    service.shutdown().await;
+    drop(guard);
+    assert_eq!(submission.await.unwrap_err(), ExportFailure::Cancelled);
+    assert!(
+        std::fs::read_dir(&service.inner.path)
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}

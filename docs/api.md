@@ -913,8 +913,8 @@ stream. The creator is recorded on admission. Older export controls display
 
 | Method and path | Request and response |
 | --- | --- |
-| `POST /datasets/{dataset_id}/exports/dry-run` | Takes `{options}` and returns a revision, counts, omission reasons and blocker examples. Split conflicts carry the image ID and recognized memberships. |
-| `POST /jobs/export` | Takes `{datasetId, options, revision}`. Returns the uniform job after validating the selected revision. A changed selection or dataset returns 409 with field code `staleRevision`. |
+| `POST /datasets/{dataset_id}/exports/dry-run` | Takes `{options}` and returns a revision, counts, omission reasons and blocker examples. Split conflicts carry the image ID and recognized memberships. An archive-wide blocker has reason `archiveQuota` and decimal strings `projectedBytes` and `limitBytes`. |
+| `POST /jobs/export` | Takes `{datasetId, options, revision}`. Returns the uniform job after validating the selected revision. A changed selection or dataset returns 409 with field code `staleRevision` before any job enters Activity. |
 | `GET /datasets/{dataset_id}/exports/{job_id}/diagnostics` | Ordered omission and blocker rows. Pass `offset` and `limit` (1–100, default 50). Continue at `nextOffset` until null. Older controls supply their retained samples. |
 | `POST /jobs/snapshot` | Takes `{datasetId, idempotencyKey}`. A UUID key is scoped to the dataset and creator. Concurrent submissions and later retries return the same job. |
 | `GET /datasets/{dataset_id}/snapshots/catalog` | Returns the copy's label, included and omitted asset categories, and summary rows. Byte sizes are decimal strings. |

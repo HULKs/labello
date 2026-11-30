@@ -38,6 +38,7 @@
     },
     "recoverableAction": null
   },
+  "memberPath": "annotations/image/events.jsonl",
   "preview": {
     "blockers": [],
     "blockingImages": 0,

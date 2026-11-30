@@ -228,6 +228,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/datasets/{dataset_id}/snapshots/{snapshot_id}/files/{file_path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["snapshotMember"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["snapshotMemberHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/datasets/{dataset_id}/snapshots/{snapshot_id}/manifest": {
         parameters: {
             query?: never;
@@ -1124,8 +1140,10 @@ export interface components {
                 };
             } | {
                 blocked: {
-                    imageId: string;
+                    imageId?: string | null;
+                    limitBytes?: string | null;
                     memberships: string[];
+                    projectedBytes?: string | null;
                     reason: string;
                     /** Format: uint32 */
                     row?: number | null;
@@ -1139,8 +1157,10 @@ export interface components {
         };
         ExportPreview: {
             blockers: {
-                imageId: string;
+                imageId?: string | null;
+                limitBytes?: string | null;
                 memberships: string[];
+                projectedBytes?: string | null;
                 reason: string;
                 /** Format: uint32 */
                 row?: number | null;
@@ -1542,6 +1562,12 @@ export interface components {
             label: string;
             omitted: string[];
             snapshots: components["schemas"]["SnapshotRow"][];
+        };
+        SnapshotMemberPath: {
+            dataset_id: string;
+            /** @description Manifest-relative path, including any nested directories. */
+            file_path: string;
+            snapshot_id: string;
         };
         SnapshotPath: {
             dataset_id: string;
@@ -3438,6 +3464,108 @@ export interface operations {
             };
         };
     };
+    snapshotMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                /** @description Manifest-relative path, including any nested directories. */
+                file_path: string;
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private snapshot attachment */
+            200: {
+                headers: {
+                    "Cache-Control": string;
+                    "Content-Disposition": string;
+                    "Content-Length": string;
+                    "Content-Type": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    snapshotMemberHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                /** @description Manifest-relative path, including any nested directories. */
+                file_path: string;
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private snapshot attachment */
+            200: {
+                headers: {
+                    "Cache-Control": string;
+                    "Content-Disposition": string;
+                    "Content-Length": string;
+                    "Content-Type": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     snapshotManifest: {
         parameters: {
             query?: never;
@@ -3455,6 +3583,7 @@ export interface operations {
                 headers: {
                     "Cache-Control": string;
                     "Content-Disposition": string;
+                    "Content-Length": string;
                     "Content-Type": string;
                     [name: string]: unknown;
                 };
@@ -3507,6 +3636,7 @@ export interface operations {
                 headers: {
                     "Cache-Control": string;
                     "Content-Disposition": string;
+                    "Content-Length": string;
                     "Content-Type": string;
                     [name: string]: unknown;
                 };

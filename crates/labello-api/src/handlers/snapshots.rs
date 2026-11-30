@@ -97,6 +97,26 @@ pub(super) struct SnapshotPath {
     dataset_id: String,
     snapshot_id: String,
 }
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub(super) struct SnapshotMemberPath {
+    dataset_id: String,
+    snapshot_id: String,
+    /// Manifest-relative path, including any nested directories.
+    file_path: String,
+}
+pub(super) async fn member(
+    state: State<ApiState>,
+    Path(path): Path<SnapshotMemberPath>,
+    headers: HeaderMap,
+) -> ApiResult<axum::response::Response> {
+    super::download_snapshot_file(
+        state,
+        Path((path.dataset_id.into(), path.snapshot_id, path.file_path)),
+        headers,
+    )
+    .await
+    .map(IntoResponse::into_response)
+}
 pub(super) async fn manifest(
     state: State<ApiState>,
     Path(path): Path<SnapshotPath>,

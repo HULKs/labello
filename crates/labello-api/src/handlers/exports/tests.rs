@@ -427,6 +427,126 @@ async fn json_body(response: Response) -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn stale_task_or_incompatible_profile_leaves_no_activity() {
+    use serde_json::json;
+    let (_root, state, app, headers, options) = fixture().await;
+    let repo = state.repo(&"export".into()).unwrap();
+    for rename in [false, true] {
+        let preview = json_body(
+            request(
+                &app,
+                "POST",
+                "/datasets/export/exports/dry-run",
+                &headers,
+                Some(json!({"options":options})),
+            )
+            .await,
+        )
+        .await;
+        let mut submitted = options.clone();
+        if rename {
+            let mut metadata = repo.load_dataset().await.unwrap();
+            metadata.tasks[0].task_id = "renamed".into();
+            repo.save_dataset(&metadata).await.unwrap();
+        } else {
+            submitted.profile = ExportProfile::UltralyticsYoloPoseV1;
+        }
+        let response = request(
+            &app,
+            "POST",
+            "/jobs/export",
+            &headers,
+            Some(json!({"datasetId":"export","options":submitted,"revision":preview["revision"]})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let error: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(error["fieldErrors"][0]["path"], "revision");
+        assert_eq!(error["fieldErrors"][0]["code"], "staleRevision");
+        assert!(
+            state
+                .export_service()
+                .unwrap()
+                .activity()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[tokio::test]
+async fn preview_reports_archive_quota_and_missing_original() {
+    use serde_json::json;
+    let (root, state, _, headers, options) = fixture().await;
+    let service = ExportService::new(
+        root.path(),
+        labello_storage::export::ExportLimits {
+            max_archive_bytes: Some(1024),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let state = state.with_export_service(service);
+    let app = crate::production_service(state.clone());
+    let preview = || {
+        request(
+            &app,
+            "POST",
+            "/datasets/export/exports/dry-run",
+            &headers,
+            Some(json!({"options":options})),
+        )
+    };
+    let summary = json_body(preview().await).await;
+    let blocker = &summary["blockers"][0];
+    assert_eq!(blocker["reason"], "archiveQuota");
+    assert_eq!(blocker["limitBytes"], "1024");
+    assert!(
+        blocker["projectedBytes"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+            > 1024
+    );
+    let response = request(
+        &app,
+        "POST",
+        "/jobs/export",
+        &headers,
+        Some(json!({
+            "datasetId":"export","options":options,"revision":summary["revision"]
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert!(
+        state
+            .export_service()
+            .unwrap()
+            .activity()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    std::fs::remove_file(
+        state
+            .repo(&"export".into())
+            .unwrap()
+            .root()
+            .join("images/original.png"),
+    )
+    .unwrap();
+    let missing = json_body(preview().await).await;
+    assert_eq!(missing["blockingImages"], 1);
+    assert_eq!(missing["blockers"][0]["reason"], "unavailable_original");
+    assert_eq!(missing["blockers"][0]["imageId"], "image");
+}
+
+#[tokio::test]
 async fn preview_pins_selection_and_shared_jobs_deliver_only_to_dataset_admins() {
     use serde_json::json;
     let (_root, state, app, headers, options) = fixture().await;
@@ -559,6 +679,28 @@ async fn preview_pins_selection_and_shared_jobs_deliver_only_to_dataset_admins()
 
     // Crash after the directory rename but before the terminal control is committed.
     let snapshot_id = first["id"].as_str().unwrap();
+    let member_path = "annotations/image/events.jsonl";
+    let member = request(
+        &app,
+        "GET",
+        &format!("/datasets/export/snapshots/{snapshot_id}/files/{member_path}"),
+        &peer,
+        None,
+    )
+    .await;
+    assert_eq!(member.status(), StatusCode::OK);
+    let expected = std::fs::read(repo.events_path(&"image".into())).unwrap();
+    assert_eq!(
+        member.headers()[header::CONTENT_LENGTH],
+        expected.len().to_string()
+    );
+    assert_eq!(
+        to_bytes(member.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .as_ref(),
+        expected
+    );
     let control = state
         .datasets_root()
         .join(".labello-server/jobs/v1/snapshot")
@@ -597,7 +739,7 @@ async fn preview_pins_selection_and_shared_jobs_deliver_only_to_dataset_admins()
         phase: labello_contract::jobs::JobPhase::Finished,
         progress: serde_json::from_value(job["progress"].clone()).unwrap(),
     };
-    let sample = json!({"preview":summary,"job":job,"event":event,"catalogRow":row});
+    let sample = json!({"preview":summary,"job":job,"event":event,"catalogRow":row,"memberPath":member_path});
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../labello-contract/fixtures/export-snapshot-activity.json"
     ))

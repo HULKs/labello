@@ -218,6 +218,7 @@ pub(super) fn map_failure(failure: ExportFailure) -> ApiError {
         | ExportFailure::InvalidInput
         | ExportFailure::AmbiguousObjects
         | ExportFailure::UnmappedObjects
+        | ExportFailure::UnavailableOriginal
         | ExportFailure::UnsupportedImage => ApiError::Unprocessable(message),
         ExportFailure::Cancelled | ExportFailure::Interrupted => ApiError::Conflict(message),
         ExportFailure::Storage | ExportFailure::Verification => ApiError::Internal(message),
@@ -261,7 +262,12 @@ pub(super) struct ExportPreview {
 #[schemars(crate = "domain_schema")]
 #[serde(rename_all = "camelCase")]
 struct Blocker {
-    image_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    projected_bytes: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit_bytes: Option<String>,
     reason: String,
     row: Option<u32>,
     target: String,
@@ -292,7 +298,9 @@ impl From<labello_storage::export::ExportBlocker> for Blocker {
             ),
         };
         Self {
-            image_id: b.image_id.to_string(),
+            image_id: Some(b.image_id.to_string()),
+            projected_bytes: None,
+            limit_bytes: None,
             reason,
             row,
             target: b.target,
@@ -337,6 +345,18 @@ pub(super) async fn dry_run(
             }
             other => map_failure(other),
         })?;
+    let mut blockers: Vec<_> = summary.blockers.into_iter().map(Blocker::from).collect();
+    if let Some(quota) = summary.archive_quota {
+        blockers.push(Blocker {
+            image_id: None,
+            reason: "archiveQuota".into(),
+            row: None,
+            target: "selection".into(),
+            projected_bytes: Some(quota.projected.to_string()),
+            limit_bytes: Some(quota.limit.to_string()),
+            memberships: vec![],
+        });
+    }
     Ok(Json(ExportPreview {
         revision,
         classes: summary.classes,
@@ -352,7 +372,7 @@ pub(super) async fn dry_run(
             .collect(),
         omitted_samples: summary.omitted_samples,
         blocking_images: count(summary.blocking_images),
-        blockers: summary.blockers.into_iter().map(Into::into).collect(),
+        blockers,
     }))
 }
 
