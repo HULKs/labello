@@ -36,6 +36,9 @@ pub(super) async fn acquire(
             ItemClaim::ImbalanceLimit => AcquireOutcome::Blocked {
                 reason: ClaimBlockReason::ImbalanceLimit,
             },
+            ItemClaim::LegacyPassRequiresMigration => AcquireOutcome::Blocked {
+                reason: ClaimBlockReason::LegacyPassRequiresMigration,
+            },
             ItemClaim::Disabled => AcquireOutcome::Blocked {
                 reason: ClaimBlockReason::WorkflowDisabled,
             },

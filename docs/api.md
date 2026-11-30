@@ -351,6 +351,7 @@ image, event sequence/ID, actor, timestamp, action, optional workflow and object
 identities, optional text and structured exclusion category. Optional
 `reviewDecision` preserves the recorded decision for review and revised-review
 comments; absent values remain neutral comments rather than inferred rejections.
+An inspection return produces a `work_returned_to_review` entry for each selected workflow, with the original actor, timestamp and reason.
 The existing reason fields remain at the top level. Each entry additionally has
 an optional `author` with `githubLogin` and `githubUserId`, resolved from current
 server account data for that event's actor. Missing accounts produce `null`;
@@ -961,9 +962,9 @@ Use the workspace routes for generation-aware commands and read-only claims.
 
 ### Annotation workspace commands
 
-`POST /work/command` requires an authenticated annotator, CSRF, a workspace
+`POST /work/command` requires the assignment role (annotator or reviewer), CSRF, a workspace
 target with lease generation, an operation ID, an expected revision and a typed
-intent. The supported intents are `saveDraft`, `confirm`, `confirmSuggestion`,
+intent. The annotation intents are `saveDraft`, `confirm`, `confirmSuggestion`,
 `confirmSuggestionDeletion`, `skip`, `previous`,
 `forward` and `leave`. Objects drafts carry partial geometry. Overview drafts
 and confirmations carry item-scoped changes. Skip accepts the current draft
@@ -1031,3 +1032,21 @@ scores, daily tiers and focus are unavailable. Activity counts remain readable.
   includes totals and the displayed opening score before the range, daily and cumulative components, compressed
   score, activity intensity and dataset throughput. Missing dates have zero
   daily activity and retain the preceding cumulative values.
+
+### Review workspace commands
+
+For a review selection, acquire and display return the registered geometry kind,
+versioned originals and a review projection. Its target token is the expected
+revision for `/work/command`. Operations include their blocked reason, and the
+visit identifies the self-review exception. The projection includes the current
+decision, draft sequence, proposed changes, migration dispositions and inspection
+return reasons. Each return identifies its actor, timestamp and originating action.
+
+Reviewers can save changes with `saveReviewDraft`, discard the pending proposal
+with `resetItem`, or publish substantive changes with `submitCorrection`.
+Overview accepts missing objects as additions. Approval with `approveUnchanged`
+requires a clear proposal. Terminal commands return a `reviewed` receipt with
+the next required pass, or null after final approval. Repeating the operation
+with the same inputs returns its original receipt. Review visits share the
+workspace previous, forward, skip and leave commands. Acquisition reports
+`legacyPassRequiresMigration` for an outstanding legacy pass.

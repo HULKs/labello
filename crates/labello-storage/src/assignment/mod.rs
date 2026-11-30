@@ -52,6 +52,7 @@ pub struct ClaimedItem {
 }
 
 pub enum ItemClaim {
+    LegacyPassRequiresMigration,
     Claimed(Box<ClaimedItem>),
     Empty,
     Disabled,

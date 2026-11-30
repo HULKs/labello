@@ -116,6 +116,12 @@ impl DatasetRepository {
         let mut next = state.clone();
         let mut payloads = Vec::new();
         let mut seen = BTreeSet::new();
+        let primary = command_event_id(
+            user_id,
+            context.assignment_id,
+            submission.correction_id.as_str(),
+            None,
+        );
         for change in &submission.changes {
             let identity = match change {
                 ReviewCorrectionChange::Edit { annotation_id, .. }
@@ -138,7 +144,7 @@ impl DatasetRepository {
                 &image,
                 user_id,
                 &submission,
-                context.assignment_id,
+                &primary,
                 change,
                 now,
             )?;
@@ -238,7 +244,7 @@ fn plan_review_change(
     image: &ImageRecord,
     user: &UserId,
     submission: &ReviewCorrectionSubmission,
-    assignment_id: &AssignmentId,
+    primary: &EventId,
     change: &ReviewCorrectionChange,
     now: Timestamp,
 ) -> StorageResult<()> {
@@ -346,12 +352,7 @@ fn plan_review_change(
                         note: note.clone(),
                         actor_user_id: user.clone(),
                         timestamp: now,
-                        event_id: command_event_id(
-                            user,
-                            assignment_id,
-                            submission.correction_id.as_str(),
-                            Some(payloads.len() as u32),
-                        ),
+                        event_id: EventId::new(format!("{primary}_{}", payloads.len())),
                     },
                 };
                 let disposition = next_disposition(state, &task.task_id, object_group_id, status)?;

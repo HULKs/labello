@@ -31,6 +31,35 @@ impl DatasetRepository {
         let lock = self.image_lock(context.image_id);
         let _image = lock.lock().await;
         let state = self.load_image_state(context.image_id).await?;
+        super::super::super::workflow::workspace::require_legacy(context.assignment_id)?;
+        self.correct_workflow_unlocked(
+            user,
+            context,
+            &metadata,
+            &image,
+            task,
+            &state,
+            submission,
+            independent_available,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::assignment) async fn correct_workflow_unlocked(
+        &self,
+        user: &UserId,
+        context: AssignmentContext<'_>,
+        metadata: &DatasetMetadata,
+        image: &ImageRecord,
+        task: &TaskDefinition,
+        state: &ImageState,
+        submission: ReviewCorrectionSubmission,
+        independent_available: bool,
+        receipt: Option<&EventId>,
+    ) -> StorageResult<ImageState> {
+        submission.validate()?;
         let stored = state
             .assignments
             .iter()
@@ -49,13 +78,13 @@ impl DatasetRepository {
             .get(context.assignment_id)
         {
             return if *previous == submission {
-                Ok(state)
+                Ok(state.clone())
             } else {
                 Err(conflict("changed correction retry"))
             };
         }
         let now = labello_domain::now();
-        let mut assignment = exact_active_assignment(
+        let mut assignment = crate::assignment::active_assignment_for_target(
             &state.assignments,
             context.assignment_id,
             context.image_id,
@@ -105,6 +134,14 @@ impl DatasetRepository {
         {
             return Err(conflict("independent review work is available"));
         }
+        let primary = receipt.cloned().unwrap_or_else(|| {
+            command_event_id(
+                user,
+                context.assignment_id,
+                submission.correction_id.as_str(),
+                None,
+            )
+        });
         let mut next = state.clone();
         let mut payloads = Vec::new();
         for change in &submission.changes {
@@ -112,11 +149,11 @@ impl DatasetRepository {
                 &mut next,
                 &mut payloads,
                 task,
-                &metadata,
-                &image,
+                metadata,
+                image,
                 user,
                 &submission,
-                context.assignment_id,
+                &primary,
                 change,
                 now,
             )?;
@@ -142,7 +179,7 @@ impl DatasetRepository {
                 EventPayload::MigrationFullImageConfirmed { confirmation },
             )?;
         } else {
-            append_guide_invalidation_payloads(&state, &mut payloads, now);
+            append_guide_invalidation_payloads(state, &mut payloads, now);
         }
         // Existing exact-version object approvals survive. Any overview lease is
         // stale after a correction; newly added objects enter Objects first.
@@ -184,7 +221,6 @@ impl DatasetRepository {
         };
         assignment.status = AssignmentStatus::Completed;
         assignment.updated_at = now;
-        let key = submission.correction_id.to_string();
         let primary_index = payloads.len();
         payloads.push(EventPayload::ReviewCorrectionSubmitted {
             assignment,
@@ -200,14 +236,13 @@ impl DatasetRepository {
                 updated_at: now,
             },
         });
-        self.append_migration_command_unlocked(
+        self.append_prepared_migration_command(
             context.image_id,
             user,
             DatasetRole::Reviewer,
-            &key,
-            context.assignment_id,
             payloads,
             primary_index,
+            &primary,
             now,
         )
         .await

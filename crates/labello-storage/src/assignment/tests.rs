@@ -5054,11 +5054,27 @@ async fn polling_reuses_image_facts_after_configuration_changes_and_prunes_remov
 mod box_visibility;
 
 #[tokio::test]
-#[ignore = "package 10 projects inspection returns into workflow reasons"]
 async fn d15_return_reason_available_on_reopened_work() {
     let (_temp, repo, image, task, _, reviewers) =
         correction_repo(AnnotationType::BoundingBox, false).await;
     let assigned = claim_review(&repo, &image, &task, &reviewers[0]).await;
+    let selection = labello_domain::WorkflowSelection {
+        task_id: task.clone(),
+        kind: AssignmentKind::Review,
+        variant: labello_domain::WorkflowVariant::Overview,
+    };
+    assert!(matches!(
+        repo.acquire_workspace_item(
+            &reviewers[0],
+            &selection,
+            &Workspace("review".into()),
+            false,
+            &[]
+        )
+        .await
+        .unwrap(),
+        ItemClaim::LegacyPassRequiresMigration
+    ));
     let before = finalize_test_review(&repo, &assigned, ReviewDecision::Approved).await;
     let request = labello_domain::ReturnToReviewRequest {
         request_id: labello_domain::EventId::generate(),
@@ -5076,6 +5092,8 @@ async fn d15_return_reason_available_on_reopened_work() {
             .iter()
             .any(|reason| reason.task_id.as_ref() == Some(&task)
                 && reason.actor_user_id == reviewers[0]
+                && reason.action == labello_domain::WorkflowReasonAction::WorkReturnedToReview
+                && reason.timestamp == events.last().unwrap().timestamp
                 && reason.text.as_ref() == Some(&request.reason))
     );
 }

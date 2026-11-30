@@ -156,8 +156,8 @@ Unknown author; **Additional info** reveals object identity and UTC time. Earlie
 and superseded feedback stays labeled as history. Dismissal lasts for the opened
 context; reloading or reopening can show the feedback again. Historical
 missing-object locations are read-only; create the missing annotation to correct
-current work. Inspector return-to-review reasons are recorded but are not yet
-shown in these notices.
+current work. When inspection returns work to review, each reopened workflow shows the
+recorded reason in its saved feedback.
 
 The header shows active lease holders and dataset names only for datasets where you have a role.
 Presence does not grant dataset access or renew work. Every authenticated view

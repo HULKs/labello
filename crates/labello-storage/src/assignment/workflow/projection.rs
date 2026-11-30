@@ -1,5 +1,6 @@
 use super::*;
 use labello_contract::annotation_work::*;
+use labello_contract::review_work::*;
 use labello_domain::{KeypointState, ReviewCorrectionChange as Change, TemplateRevision};
 
 pub(super) fn history_index(
@@ -17,15 +18,25 @@ pub(super) fn history_index(
 }
 
 impl DatasetRepository {
-    pub(super) fn project_workspace(
+    pub(super) async fn project_workspace(
         &self,
         metadata: &DatasetMetadata,
         state: &ImageState,
         item: &mut ClaimedItem,
+        independent_available: bool,
     ) -> StorageResult<()> {
         item.revision =
             self.workspace_revision(metadata, state, &item.assignment, item.generation)?;
-        item.editor = self.editor_projection(metadata, state, &item.assignment, item.writable)?;
+        item.editor = self
+            .editor_projection(
+                metadata,
+                state,
+                &item.assignment,
+                item.writable,
+                &item.revision,
+                independent_available,
+            )
+            .await?;
         Ok(())
     }
 
@@ -51,14 +62,16 @@ impl DatasetRepository {
         Ok(blake3::hash(&bytes).to_hex().to_string())
     }
 
-    fn editor_projection(
+    async fn editor_projection(
         &self,
         metadata: &DatasetMetadata,
         state: &ImageState,
         a: &Assignment,
         writable: bool,
+        target_token: &str,
+        independent_available: bool,
     ) -> StorageResult<Option<AnnotationEditor>> {
-        if a.kind != AssignmentKind::Annotation {
+        if !matches!(a.kind, AssignmentKind::Annotation | AssignmentKind::Review) {
             return Ok(None);
         }
         let task = metadata.task(&a.task_id).expect("validated task");
@@ -206,7 +219,7 @@ impl DatasetRepository {
                                 .current_migration_state_hash(&task.task_id)
                                 .is_ok_and(|hash| hash == confirmation.state_hash)
                         })));
-        if migration_item && !overview_confirm {
+        if a.kind == AssignmentKind::Annotation && migration_item && !overview_confirm {
             blocked.push(EditorBlock::MigrationCommandRequired);
         }
         let mut draft = if let Some(d) = state.pending_workflow_edits(&a.task_id, item, &a.kind) {
@@ -242,7 +255,8 @@ impl DatasetRepository {
                 });
             }
             Some(AnnotationDraft::Overview { changes })
-        } else if let WorkflowItem::Object { object } = item
+        } else if a.kind == AssignmentKind::Annotation
+            && let WorkflowItem::Object { object } = item
             && !state.workflow_annotation_confirmed(&a.task_id, object)
             && let Some(d) = state.workflow_object_draft(&a.task_id, item)
         {
@@ -309,7 +323,10 @@ impl DatasetRepository {
             forward: index.is_some_and(|i| i > 0),
         };
         let mut capabilities = Vec::new();
-        if writable && state.workflow_seen.contains_key(&a.assignment_id) {
+        if a.kind == AssignmentKind::Annotation
+            && writable
+            && state.workflow_seen.contains_key(&a.assignment_id)
+        {
             capabilities.push(AnnotationAction::Leave);
             if history.previous {
                 capabilities.push(AnnotationAction::Previous);
@@ -330,7 +347,177 @@ impl DatasetRepository {
                 capabilities.push(AnnotationAction::Confirm);
             }
         }
+        let review = if a.kind == AssignmentKind::Review {
+            let target = captured
+                .review_target
+                .as_ref()
+                .ok_or_else(|| StorageError::InvalidAssignment("missing review target".into()))?;
+            let pending = state.pending_workflow_edits(&a.task_id, item, &a.kind);
+            let mut changes = Vec::new();
+            let annotation_changes = match draft.take() {
+                Some(AnnotationDraft::Overview { changes }) => changes,
+                _ => vec![],
+            };
+            let mut annotations_iter = annotation_changes.into_iter();
+            for change in pending.into_iter().flat_map(|d| &d.edits.changes) {
+                changes.push(match change {
+                    Change::MigrationObject {
+                        object_group_id,
+                        expected_disposition_version,
+                        replacement,
+                    } => ReviewChange::Disposition {
+                        object_group_id: object_group_id.to_string(),
+                        expected_version: *expected_disposition_version,
+                        replacement: match replacement {
+                            labello_domain::MigrationReviewCorrection::Skeleton { skeleton } => {
+                                DispositionProposal::Skeleton {
+                                    geometry: geometry(
+                                        &AnnotationGeometry::Skeleton(skeleton.clone()),
+                                        !labello_domain::pose_writes_enabled(
+                                            metadata.schema_version,
+                                        ),
+                                    )?,
+                                }
+                            }
+                            labello_domain::MigrationReviewCorrection::Exclude { reason, note } => {
+                                DispositionProposal::Exclude {
+                                    reason: commands::review::exclusion(*reason),
+                                    note: note.clone(),
+                                }
+                            }
+                        },
+                    },
+                    _ => ReviewChange::Annotation {
+                        change: annotations_iter
+                            .next()
+                            .expect("one editor change per annotation proposal"),
+                    },
+                });
+            }
+            let review_blocked = !state
+                .workflow_assignment_independent_reviewer(captured, &a.assigned_to)
+                && (!captured.review_exception || independent_available);
+            use ReviewAction::*;
+            let operations = [
+                ApproveUnchanged,
+                SubmitCorrection,
+                AddMissingObject,
+                SaveReviewDraft,
+                ResetItem,
+                Previous,
+                Forward,
+                Skip,
+                Leave,
+            ]
+            .into_iter()
+            .map(|action| {
+                let blocked = if !writable {
+                    Some(ReviewBlock::OwnedByAnotherWorkspace)
+                } else if !state.workflow_seen.contains_key(&a.assignment_id) {
+                    Some(ReviewBlock::DisplayRequired)
+                } else {
+                    match action {
+                        ApproveUnchanged | SubmitCorrection | AddMissingObject
+                        | SaveReviewDraft | ResetItem
+                            if review_blocked =>
+                        {
+                            Some(ReviewBlock::IndependentReviewerRequired)
+                        }
+                        AddMissingObject if *item != WorkflowItem::Overview => {
+                            Some(ReviewBlock::OverviewRequired)
+                        }
+                        Previous if !history.previous => Some(ReviewBlock::HistoryBoundary),
+                        Forward if !history.forward => Some(ReviewBlock::HistoryBoundary),
+                        SubmitCorrection if changes.is_empty() => {
+                            Some(ReviewBlock::NoSubstantiveChanges)
+                        }
+                        ApproveUnchanged if !changes.is_empty() => {
+                            Some(ReviewBlock::PendingChanges)
+                        }
+                        _ => None,
+                    }
+                };
+                ReviewOperation { action, blocked }
+            })
+            .collect();
+            let dispositions = state
+                .migration_dispositions
+                .get(&a.task_id)
+                .into_iter()
+                .flatten()
+                .filter(|(id, disposition)| match item {
+                    WorkflowItem::Overview => true,
+                    WorkflowItem::Object {
+                        object: WorkflowObject::Migration { object_group_id },
+                    } => object_group_id == *id,
+                    WorkflowItem::Object { object: WorkflowObject::Annotation { annotation_id } } => matches!(&disposition.status, labello_domain::MigrationDispositionStatus::Annotated { skeleton_annotation_id, .. } if skeleton_annotation_id == annotation_id),
+                    _ => false,
+                })
+                .map(|(id, disposition)| OriginalDisposition {
+                    object_group_id: id.to_string(),
+                    version: disposition.disposition_version,
+                    status: match &disposition.status {
+                        labello_domain::MigrationDispositionStatus::Pending => {
+                            DispositionState::Pending
+                        }
+                        labello_domain::MigrationDispositionStatus::Annotated {
+                            skeleton_annotation_id,
+                            skeleton_version,
+                        } => DispositionState::Annotated {
+                            annotation_id: skeleton_annotation_id.to_string(),
+                            version: *skeleton_version,
+                        },
+                        labello_domain::MigrationDispositionStatus::Excluded { exclusion } => {
+                            DispositionState::Excluded {
+                                reason: commands::review::exclusion(exclusion.reason),
+                                note: exclusion.note.clone(),
+                            }
+                        }
+                    },
+                })
+                .collect();
+            let events = self.load_events(&a.image_id).await?;
+            let return_reasons = labello_domain::workflow_reasons(state, &events)
+                .into_iter()
+                .filter(|r| {
+                    r.action == labello_domain::WorkflowReasonAction::WorkReturnedToReview
+                        && r.task_id.as_ref() == Some(&a.task_id)
+                })
+                .map(|r| ReviewReturnReason {
+                    action: ReturnAction::InspectionReturn,
+                    actor_user_id: r.actor_user_id.to_string(),
+                    timestamp: r.timestamp.to_rfc3339(),
+                    reason: r.text.unwrap_or_default(),
+                })
+                .collect();
+            Some(ReviewWorkspace {
+                target_token: target_token.into(),
+                self_review_exception: captured.review_exception,
+                effective_decision: state
+                    .effective_reviews_for_task(&a.task_id)
+                    .filter(|r| &r.target == target)
+                    .last()
+                    .map(|r| match r.decision {
+                        ReviewDecision::Approved => EffectiveDecision::Approved,
+                        ReviewDecision::Rejected => EffectiveDecision::Rejected,
+                    }),
+                draft_sequence: labello_contract::DecimalU64(
+                    state
+                        .workflow_edit_draft(&a.task_id, item, &a.kind)
+                        .map_or(0, |d| d.sequence),
+                ),
+                proposal: proposed_annotations(&annotations, &changes, state, task)?,
+                changes,
+                comment: pending.and_then(|d| d.edits.reason.clone()),
+                operations,
+                dispositions,
+                return_reasons,
+            })
+        } else {
+            None
+        };
         Ok(Some(AnnotationEditor {
+            review,
             kind_id: task.annotation_type.kind().id.into(),
             kind_revision: task.annotation_type.kind().revision,
             capabilities,
@@ -348,4 +535,96 @@ impl DatasetRepository {
             blocked,
         }))
     }
+}
+
+fn proposed_annotations(
+    originals: &[EditorAnnotation],
+    changes: &[ReviewChange],
+    state: &ImageState,
+    task: &TaskDefinition,
+) -> StorageResult<Vec<ProposedAnnotation>> {
+    let mut objects: std::collections::BTreeMap<_, _> = originals
+        .iter()
+        .map(|a| {
+            (
+                a.annotation_id.clone(),
+                ProposedAnnotation {
+                    annotation_id: a.annotation_id.clone(),
+                    class_id: a.class_id.clone(),
+                    geometry: a.geometry.clone(),
+                },
+            )
+        })
+        .collect();
+    for change in changes {
+        if let ReviewChange::Annotation { change } = change {
+            match change {
+                EditorChange::Add {
+                    annotation_id,
+                    class_id,
+                    geometry,
+                } => {
+                    objects.insert(
+                        annotation_id.clone(),
+                        ProposedAnnotation {
+                            annotation_id: annotation_id.clone(),
+                            class_id: class_id.clone(),
+                            geometry: geometry.clone(),
+                        },
+                    );
+                }
+                EditorChange::Edit {
+                    annotation_id,
+                    geometry,
+                    ..
+                } => {
+                    if let Some(a) = objects.get_mut(annotation_id) {
+                        a.geometry = geometry.clone();
+                    }
+                }
+                EditorChange::Remove { annotation_id, .. } => {
+                    objects.remove(annotation_id);
+                }
+            }
+        } else if let ReviewChange::Disposition {
+            object_group_id,
+            replacement,
+            ..
+        } = change
+        {
+            let target = state
+                .migration_target_sets
+                .get(&task.task_id)
+                .and_then(|set| {
+                    set.targets
+                        .iter()
+                        .find(|target| target.object_group_id.as_str() == object_group_id)
+                })
+                .ok_or_else(|| {
+                    StorageError::AssignmentConflict("migration target changed".into())
+                })?;
+            let id = target.reserved_skeleton_annotation_id.to_string();
+            match replacement {
+                DispositionProposal::Exclude { .. } => {
+                    objects.remove(&id);
+                }
+                DispositionProposal::Skeleton { geometry } => {
+                    let [class] = task.class_ids.as_slice() else {
+                        return Err(StorageError::InvalidAssignment(
+                            "migration requires a single class".into(),
+                        ));
+                    };
+                    objects.insert(
+                        id.clone(),
+                        ProposedAnnotation {
+                            annotation_id: id,
+                            class_id: class.to_string(),
+                            geometry: geometry.clone(),
+                        },
+                    );
+                }
+            }
+        }
+    }
+    Ok(objects.into_values().collect())
 }

@@ -910,11 +910,205 @@ pub(super) async fn assert_review_commands_rejected(
         },
     ] {
         assert!(
-            matches!(repo.annotation_command(None,user,context(assignment),&lease,"revision","denied",&intent).await, Err(StorageError::InvalidAssignment(reason)) if reason == "expected annotation work")
+            repo.annotation_command(
+                None,
+                user,
+                context(assignment),
+                &lease,
+                "revision",
+                "denied",
+                &intent
+            )
+            .await
+            .is_err()
         );
     }
     assert_eq!(
         repo.load_events(&assignment.image_id).await.unwrap(),
         before
     );
+}
+
+#[tokio::test]
+async fn review_workspace_matches_legacy_transactions_and_credits() {
+    for correction in [false, true] {
+        let mut observations = Vec::new();
+        for scoped in [false, true] {
+            let (_temp, repo, task, users) =
+                crate::assignment::tests::annotation_repo(1, &["author", "reviewer"]).await;
+            let mut metadata = repo.load_dataset().await.unwrap();
+            for role in &mut metadata.role_assignments {
+                role.roles.insert(DatasetRole::Reviewer);
+            }
+            repo.save_dataset(&metadata).await.unwrap();
+            seed(&repo, &task, &users[0], "img_0", "box").await;
+            for variant in [WorkflowVariant::Objects, WorkflowVariant::Overview] {
+                let selection = WorkflowSelection {
+                    task_id: task.clone(),
+                    kind: AssignmentKind::Annotation,
+                    variant,
+                };
+                let item = repo
+                    .claim_workflow_item(&users[0], &selection, &[])
+                    .await
+                    .unwrap()
+                    .unwrap();
+                repo.display_workflow_item(&users[0], context(&item))
+                    .await
+                    .unwrap();
+                repo.apply_annotation_batch(&users[0], context(&item), vec![], true)
+                    .await
+                    .unwrap();
+            }
+            let selection = WorkflowSelection {
+                task_id: task.clone(),
+                kind: AssignmentKind::Review,
+                variant: WorkflowVariant::Objects,
+            };
+            let tab = Workspace("review-tab".into());
+            let user = &users[1];
+            let geometry = BoundingBox {
+                x: 0.35,
+                y: 0.3,
+                width: 0.2,
+                height: 0.2,
+            };
+            let image = ImageId::new("img_0");
+            let before;
+            if scoped {
+                let displayed = acquire(&repo, user, &selection, &tab, &[]).await;
+                let editor = displayed.editor.as_ref().unwrap();
+                let review = editor.review.as_ref().unwrap();
+                assert_eq!(review.target_token, displayed.revision);
+                assert!(!review.self_review_exception);
+                let source = &editor.annotations[0];
+                let lease = WorkspaceLease {
+                    workspace: &tab,
+                    generation: displayed.generation,
+                };
+                before = repo.load_events(&image).await.unwrap().len();
+                assert!(
+                    repo.annotation_command(
+                        None,
+                        user,
+                        context(&displayed.assignment),
+                        &lease,
+                        &review.target_token,
+                        "comment",
+                        &AnnotationIntent::SubmitCorrection {
+                            changes: vec![],
+                            comment: Some("check".into())
+                        }
+                    )
+                    .await
+                    .is_err()
+                );
+                let intent = if correction {
+                    AnnotationIntent::SubmitCorrection {
+                        changes: vec![labello_contract::review_work::ReviewChange::Annotation {
+                            change: EditorChange::Edit {
+                                annotation_id: source.annotation_id.clone(),
+                                expected_version: source.version,
+                                geometry: EditorGeometry::Box {
+                                    x: geometry.x,
+                                    y: geometry.y,
+                                    width: geometry.width,
+                                    height: geometry.height,
+                                },
+                            },
+                        }],
+                        comment: None,
+                    }
+                } else {
+                    AnnotationIntent::ApproveUnchanged
+                };
+                let mut receipt = None;
+                for _ in 0..2 {
+                    let CommandResult::Reviewed(id, Some(labello_contract::WorkPass::Overview)) =
+                        repo.annotation_command(
+                            None,
+                            user,
+                            context(&displayed.assignment),
+                            &lease,
+                            &review.target_token,
+                            "review",
+                            &intent,
+                        )
+                        .await
+                        .unwrap()
+                    else {
+                        panic!("expected review receipt")
+                    };
+                    if let Some(previous) = receipt {
+                        assert_eq!(previous, id);
+                    }
+                    receipt = Some(id);
+                }
+            } else {
+                let item = repo
+                    .claim_workflow_item(user, &selection, &[])
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let state = repo
+                    .display_workflow_item(user, context(&item))
+                    .await
+                    .unwrap();
+                before = repo.load_events(&image).await.unwrap().len();
+                if correction {
+                    let source = state.current_annotation(&"box".into()).unwrap();
+                    repo.submit_review_corrections(
+                        user,
+                        context(&item),
+                        labello_domain::ReviewCorrectionSubmission {
+                            correction_id: CorrectionId::generate(),
+                            round: state.review_round(&task).unwrap().clone(),
+                            target_fingerprint: state.review_target_fingerprint(&metadata.tasks[0]),
+                            changes: vec![labello_domain::ReviewCorrectionChange::Edit {
+                                annotation_id: source.annotation_id.clone(),
+                                expected_version: source.version,
+                                geometry: AnnotationGeometry::BoundingBox(geometry),
+                            }],
+                            reason: None,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                } else {
+                    repo.confirm_workflow_review(
+                        user,
+                        context(&item),
+                        ReviewRecord {
+                            review_id: ReviewId::generate(),
+                            target: state.workflow_assignments[&item.assignment_id]
+                                .review_target
+                                .clone()
+                                .unwrap(),
+                            reviewer_user_id: user.clone(),
+                            decision: ReviewDecision::Approved,
+                            timestamp: labello_domain::now(),
+                            comment: None,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                }
+            }
+            let events = repo.load_events(&image).await.unwrap();
+            let state = repo.load_image_state(&image).await.unwrap();
+            let stats = repo.dataset_stats().await.unwrap().contributors.unwrap();
+            observations.push((
+                events[before..]
+                    .iter()
+                    .map(|e| e.payload.event_type())
+                    .collect::<Vec<_>>(),
+                state.task_states[&task].status.clone(),
+                state.current_annotation(&"box".into()).unwrap().version,
+                stats
+                    .get(user)
+                    .map_or(0, |s| s.history.iter().map(|d| d.reviewed).sum::<usize>()),
+            ));
+        }
+        assert_eq!(observations[0], observations[1]);
+    }
 }

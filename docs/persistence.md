@@ -649,7 +649,7 @@ Markers older than the 30-day session lifetime can be discarded.
 
 ### Annotation command receipts and pose drafts
 
-Annotation commands reauthorize the actor and verify the workspace binding before
+Annotation and review commands reauthorize the actor and verify the workspace binding before
 looking up a receipt. The command event ID binds the dataset, image, task,
 assignment, actor and operation ID to a fingerprint of the revision, generation,
 workspace verifier and typed intent. Identical retries return the event ID from
@@ -671,3 +671,11 @@ A save or Skip which needs to preserve a deliberate absence returns
 A completed pose can contain a deliberate absence under the existing final
 geometry rules. With the v4 writer active, draft events carry the pinned slot
 array described in [event history](event-history.md#staged-v4-pose-events).
+
+
+A review approval places the operation receipt on the item confirmation. A
+correction places it on the submitted correction event and gives companion
+events distinct IDs. Both use the existing review transaction and event kinds.
+The server reads the committed event cut to report the required next pass on
+retry. An inspection return's feedback entries derive from its recorded task
+list, actor, timestamp and reason.

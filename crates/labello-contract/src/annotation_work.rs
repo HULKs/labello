@@ -63,6 +63,16 @@ pub enum AnnotationDraft {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AnnotationIntent {
+    ApproveUnchanged,
+    SaveReviewDraft {
+        changes: Vec<review_work::ReviewChange>,
+        comment: Option<String>,
+    },
+    ResetItem,
+    SubmitCorrection {
+        changes: Vec<review_work::ReviewChange>,
+        comment: Option<String>,
+    },
     #[serde(rename_all = "camelCase")]
     ConfirmSuggestion {
         annotation_id: String,
@@ -98,6 +108,11 @@ pub struct AnnotationCommand {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "outcome", rename_all = "camelCase")]
 pub enum AnnotationCommandOutcome {
+    #[serde(rename_all = "camelCase")]
+    Reviewed {
+        receipt: ConfirmationReceipt,
+        required_next_pass: Option<WorkPass>,
+    },
     Confirmed {
         receipt: ConfirmationReceipt,
         next: Box<WorkspaceOutcome>,
@@ -124,6 +139,8 @@ pub enum AnnotationBlockReason {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AnnotationEditor {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<review_work::ReviewWorkspace>,
     pub kind_id: String,
     pub kind_revision: u16,
     pub capabilities: Vec<AnnotationAction>,

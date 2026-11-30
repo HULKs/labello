@@ -6025,3 +6025,131 @@ async fn skipping_a_migration_guide_preserves_partial_geometry_and_disposition()
         AssignmentStatus::Cancelled
     );
 }
+
+#[tokio::test]
+async fn workspace_review_migration_exclusion_projects_source_and_proposal() {
+    use crate::assignment::{CommandResult, ItemClaim, Workspace, WorkspaceLease};
+    use labello_contract::annotation_work::AnnotationIntent;
+    use labello_contract::review_work::{DispositionProposal, ExclusionCategory, ReviewChange};
+    let f = fixture(ReviewWorkflow::Approval, 1).await;
+    let legacy = prepare_submitted_migration(&f).await;
+    let repo = &f.repository;
+    repo.release_assignment(
+        &f.reviewers[0],
+        &legacy.assignment_id,
+        &f.image_id,
+        &f.task_id,
+        AssignmentKind::Review,
+    )
+    .await
+    .unwrap();
+    let tab = Workspace("review".into());
+    let selection = labello_domain::WorkflowSelection {
+        task_id: f.task_id.clone(),
+        kind: AssignmentKind::Review,
+        variant: labello_domain::WorkflowVariant::Overview,
+    };
+    let user = &f.reviewers[1];
+    let ItemClaim::Claimed(item) = repo
+        .acquire_workspace_item(user, &selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected current Overview")
+    };
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: item.generation,
+    };
+    let display = async || {
+        repo.display_workspace_item(user, context(&item.assignment), &lease)
+            .await
+            .unwrap()
+    };
+    let visit = display().await;
+    let editor = visit.editor.unwrap();
+    let review = editor.review.unwrap();
+    assert_eq!(editor.annotations.len(), 1);
+    let original = &review.dispositions[0];
+    let changes = vec![ReviewChange::Disposition {
+        object_group_id: original.object_group_id.clone(),
+        expected_version: original.version,
+        replacement: DispositionProposal::Exclude {
+            reason: ExclusionCategory::InvalidSourceBox,
+            note: None,
+        },
+    }];
+    repo.annotation_command(
+        None,
+        user,
+        context(&item.assignment),
+        &lease,
+        &visit.revision,
+        "draft",
+        &AnnotationIntent::SaveReviewDraft {
+            changes: changes.clone(),
+            comment: None,
+        },
+    )
+    .await
+    .unwrap();
+    // Saving a substantive Overview draft makes its author a contributor.
+    // The next independent reviewer resumes that proposal on their own lease.
+    repo.change_workspace_lease(user, context(&item.assignment), &lease, false)
+        .await
+        .unwrap();
+    let user = &UserId::from("finishing-reviewer");
+    let mut metadata = repo.load_dataset().await.unwrap();
+    let mut role = metadata
+        .role_assignments
+        .iter()
+        .find(|role| role.user_id == f.reviewers[1])
+        .unwrap()
+        .clone();
+    role.user_id = user.clone();
+    metadata.role_assignments.push(role);
+    repo.save_dataset(&metadata).await.unwrap();
+    let tab = Workspace("finishing-review".into());
+    let ItemClaim::Claimed(item) = repo
+        .acquire_workspace_item(user, &selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected reassigned Overview")
+    };
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: item.generation,
+    };
+    let edited = repo
+        .display_workspace_item(user, context(&item.assignment), &lease)
+        .await
+        .unwrap();
+    let editor = edited.editor.unwrap();
+    assert_eq!(editor.annotations.len(), 1);
+    let review = editor.review.unwrap();
+    assert!(review.proposal.is_empty());
+    assert!(matches!(
+        &review.changes[..],
+        [ReviewChange::Disposition { .. }]
+    ));
+    let result = repo
+        .annotation_command(
+            None,
+            user,
+            context(&item.assignment),
+            &lease,
+            &edited.revision,
+            "submit",
+            &AnnotationIntent::SubmitCorrection {
+                changes,
+                comment: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        result,
+        CommandResult::Reviewed(_, Some(labello_contract::WorkPass::Overview))
+    ));
+}

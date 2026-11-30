@@ -1,3 +1,4 @@
+pub(super) mod review;
 use super::*;
 use labello_contract::annotation_work::*;
 use labello_domain::{
@@ -8,6 +9,7 @@ use labello_domain::{
 pub enum CommandResult {
     Confirmed(labello_domain::EventId, ItemClaim),
     Committed(labello_domain::EventId),
+    Reviewed(labello_domain::EventId, Option<labello_contract::WorkPass>),
     Navigated(labello_domain::EventId, ImageId, AssignmentId, u64),
     HistoryBoundary,
     RequiresUpgradedDataset,
@@ -368,16 +370,41 @@ impl DatasetRepository {
         let _config = self.review_config_lock.read().await;
         let _admission = self.assignment_claim_lock.lock().await;
         let metadata = self.load_dataset().await?;
+        let role = role_for_kind(&target.kind);
         require_role(
             &metadata.role_assignments,
             &metadata.dataset_id,
             user,
-            DatasetRole::Annotator,
+            role.clone(),
         )?;
         ensure_assignment_target_exists(&metadata, target.image_id, target.task_id)?;
-        if target.kind != AssignmentKind::Annotation {
-            return Err(invalid("expected annotation work"));
+        let review = target.kind == AssignmentKind::Review;
+        let common = matches!(
+            intent,
+            AnnotationIntent::Previous
+                | AnnotationIntent::Forward
+                | AnnotationIntent::Leave { .. }
+                | AnnotationIntent::Skip { draft: None }
+        );
+        let review_intent = matches!(
+            intent,
+            AnnotationIntent::ApproveUnchanged
+                | AnnotationIntent::SubmitCorrection { .. }
+                | AnnotationIntent::SaveReviewDraft { .. }
+                | AnnotationIntent::ResetItem
+        );
+        if !common && review != review_intent
+            || !matches!(
+                target.kind,
+                AssignmentKind::Review | AssignmentKind::Annotation
+            )
+        {
+            return Err(invalid("intent differs from assignment kind"));
         }
+        let independent_available = review
+            && self
+                .has_independent_workflow_review(&metadata, user)
+                .await?;
         self.prepare_review_history().await?;
         let lock = self.image_lock(target.image_id);
         let _image = lock.lock().await;
@@ -458,12 +485,14 @@ impl DatasetRepository {
         {
             return Ok(result);
         }
-        if let Some(event) = self
-            .load_events(target.image_id)
-            .await?
-            .iter()
-            .find(|e| e.event_id.as_str().starts_with(&prefix))
-        {
+        if let Some(event) = self.load_events(target.image_id).await?.iter().find(|e| {
+            // Migration transactions give companion events the primary ID plus
+            // an ordinal suffix. Only the primary event identifies the command.
+            e.event_id
+                .as_str()
+                .strip_prefix(&prefix)
+                .is_some_and(|hash| hash.len() == 64 || hash.ends_with("_skip"))
+        }) {
             if event.event_id == event_id && event.actor_user_id == *user {
                 if let AnnotationIntent::Leave { transferred } = intent {
                     drop(_image);
@@ -485,6 +514,19 @@ impl DatasetRepository {
                     // The original advance may already have been displayed. A
                     // lost completion response must never allocate a second lease.
                     return Ok(CommandResult::Confirmed(event_id, ItemClaim::RetryLater));
+                }
+                if matches!(
+                    intent,
+                    AnnotationIntent::ApproveUnchanged | AnnotationIntent::SubmitCorrection { .. }
+                ) {
+                    return self
+                        .review_receipt(
+                            target.image_id,
+                            metadata.task(target.task_id).expect("validated task"),
+                            &selection,
+                            event_id,
+                        )
+                        .await;
                 }
                 return Ok(CommandResult::Committed(event_id));
             }
@@ -570,7 +612,7 @@ impl DatasetRepository {
         if let AnnotationIntent::Leave { transferred } = intent {
             let actor = Actor {
                 user_id: user.clone(),
-                role: DatasetRole::Annotator,
+                role: role.clone(),
             };
             self.commit_payloads_unlocked(
                 target.image_id,
@@ -583,6 +625,59 @@ impl DatasetRepository {
             drop(_image);
             self.finish_command_leave(&metadata, user, &selection, lease.workspace, transferred)
                 .await?;
+            return Ok(CommandResult::Committed(event_id));
+        }
+        let editor = Editor {
+            task,
+            context,
+            pinned: state
+                .pose_history
+                .as_ref()
+                .and_then(|h| h.assignments.get(target.assignment_id)),
+        };
+        if review {
+            if let AnnotationIntent::SaveReviewDraft { changes, .. } = intent
+                && !labello_domain::pose_writes_enabled(metadata.schema_version)
+                && changes.iter().any(review::has_explicit_absence)
+            {
+                return Ok(CommandResult::RequiresUpgradedDataset);
+            }
+            if matches!(intent, AnnotationIntent::Skip { draft: None }) {
+                self.commit_payloads_unlocked(
+                    target.image_id,
+                    &Actor {
+                        user_id: user.clone(),
+                        role,
+                    },
+                    vec![release_item_payload(a, now)],
+                    None,
+                    Some(&event_id),
+                )
+                .await?;
+            } else {
+                self.apply_review_intent(
+                    user,
+                    AssignmentContext {
+                        kind: target.kind.clone(),
+                        ..target
+                    },
+                    &metadata,
+                    &state,
+                    &editor,
+                    independent_available,
+                    intent,
+                    &event_id,
+                )
+                .await?;
+            }
+            if matches!(
+                intent,
+                AnnotationIntent::ApproveUnchanged | AnnotationIntent::SubmitCorrection { .. }
+            ) {
+                return self
+                    .review_receipt(target.image_id, task, &selection, event_id)
+                    .await;
+            }
             return Ok(CommandResult::Committed(event_id));
         }
         let migration_confirm = task.manual_box_guide_migration.is_some()
@@ -606,17 +701,9 @@ impl DatasetRepository {
         {
             return Err(invalid("migration command required"));
         }
-        let editor = Editor {
-            task,
-            context,
-            pinned: state
-                .pose_history
-                .as_ref()
-                .and_then(|h| h.assignments.get(target.assignment_id)),
-        };
         let actor = Actor {
             user_id: user.clone(),
-            role: DatasetRole::Annotator,
+            role: role.clone(),
         };
         if matches!(
             intent,
@@ -819,7 +906,8 @@ impl DatasetRepository {
         let mut next = claimed_item(&state, assignment);
         next.generation = intent.generation;
         next.writable = true;
-        self.project_workspace(metadata, &state, &mut next)?;
+        self.project_workspace(metadata, &state, &mut next, false)
+            .await?;
         Ok(ItemClaim::Claimed(Box::new(next)))
     }
 

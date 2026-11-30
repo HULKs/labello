@@ -44,7 +44,8 @@ const blockReasons: Record<ClaimBlockReason, true> = {
 	reservationLimit: true,
 	overviewLimit: true,
 	preparationFailed: true,
-	workflowDisabled: true
+	workflowDisabled: true,
+	legacyPassRequiresMigration: true
 };
 
 const errorCodes: Record<ErrorCode, true> = {

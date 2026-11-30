@@ -8581,6 +8581,32 @@
           {
             "type": "object",
             "properties": {
+              "outcome": {
+                "type": "string",
+                "const": "reviewed"
+              },
+              "receipt": {
+                "$ref": "#/components/schemas/ConfirmationReceipt"
+              },
+              "requiredNextPass": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WorkPass"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "outcome",
+              "receipt"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
               "next": {
                 "$ref": "#/components/schemas/WorkspaceOutcome"
               },
@@ -8745,6 +8771,16 @@
           "preview": {
             "$ref": "#/components/schemas/PreviewReference"
           },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewWorkspace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "suggestions": {
             "type": "array",
             "items": {
@@ -8783,6 +8819,84 @@
       },
       "AnnotationIntent": {
         "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "approveUnchanged"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "changes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReviewChange"
+                }
+              },
+              "comment": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "const": "saveReviewDraft"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "changes"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "resetItem"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "changes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReviewChange"
+                }
+              },
+              "comment": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "const": "submitCorrection"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "changes"
+            ]
+          },
           {
             "type": "object",
             "properties": {
@@ -9099,6 +9213,7 @@
       "ClaimBlockReason": {
         "type": "string",
         "enum": [
+          "legacyPassRequiresMigration",
           "imbalanceLimit",
           "reservationLimit",
           "overviewLimit",
@@ -9926,6 +10041,110 @@
           "splits"
         ]
       },
+      "DispositionProposal": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "geometry": {
+                "$ref": "#/components/schemas/EditorGeometry"
+              },
+              "kind": {
+                "type": "string",
+                "const": "skeleton"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "geometry"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "exclude"
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason": {
+                "$ref": "#/components/schemas/ExclusionCategory"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "reason"
+            ]
+          }
+        ]
+      },
+      "DispositionState": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "pending"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "annotationId": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "const": "annotated"
+              },
+              "version": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "kind",
+              "annotationId",
+              "version"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "excluded"
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason": {
+                "$ref": "#/components/schemas/ExclusionCategory"
+              }
+            },
+            "required": [
+              "kind",
+              "reason"
+            ]
+          }
+        ]
+      },
       "DraftDiagnostic": {
         "type": "object",
         "properties": {
@@ -10325,6 +10544,13 @@
           "keypoints"
         ]
       },
+      "EffectiveDecision": {
+        "type": "string",
+        "enum": [
+          "approved",
+          "rejected"
+        ]
+      },
       "ErrorCode": {
         "type": "string",
         "enum": [
@@ -10369,6 +10595,17 @@
           "message",
           "fieldErrors",
           "requestId"
+        ]
+      },
+      "ExclusionCategory": {
+        "type": "string",
+        "enum": [
+          "noValidSkeleton",
+          "insufficientVisibleFeatures",
+          "invalidSourceBox",
+          "duplicateSourceObject",
+          "objectNotPresent",
+          "other"
         ]
       },
       "ExportDiagnostics": {
@@ -12491,6 +12728,27 @@
           }
         ]
       },
+      "OriginalDisposition": {
+        "type": "object",
+        "properties": {
+          "objectGroupId": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DispositionState"
+          },
+          "version": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "objectGroupId",
+          "version",
+          "status"
+        ]
+      },
       "PageQuery": {
         "type": "object",
         "properties": {
@@ -12791,6 +13049,25 @@
           "imageId"
         ]
       },
+      "ProposedAnnotation": {
+        "type": "object",
+        "properties": {
+          "annotationId": {
+            "type": "string"
+          },
+          "classId": {
+            "type": "string"
+          },
+          "geometry": {
+            "$ref": "#/components/schemas/EditorGeometry"
+          }
+        },
+        "required": [
+          "annotationId",
+          "classId",
+          "geometry"
+        ]
+      },
       "PublishImport": {
         "type": "object",
         "properties": {
@@ -12986,6 +13263,130 @@
           "byteSize"
         ]
       },
+      "ReturnAction": {
+        "type": "string",
+        "enum": [
+          "inspectionReturn"
+        ]
+      },
+      "ReviewAction": {
+        "type": "string",
+        "enum": [
+          "approveUnchanged",
+          "submitCorrection",
+          "addMissingObject",
+          "saveReviewDraft",
+          "resetItem",
+          "previous",
+          "forward",
+          "skip",
+          "leave"
+        ]
+      },
+      "ReviewBlock": {
+        "type": "string",
+        "enum": [
+          "ownedByAnotherWorkspace",
+          "displayRequired",
+          "overviewRequired",
+          "historyBoundary",
+          "pendingChanges",
+          "noSubstantiveChanges",
+          "independentReviewerRequired"
+        ]
+      },
+      "ReviewChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "change": {
+                "$ref": "#/components/schemas/EditorChange"
+              },
+              "kind": {
+                "type": "string",
+                "const": "annotation"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "change"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "expectedVersion": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "const": "disposition"
+              },
+              "objectGroupId": {
+                "type": "string"
+              },
+              "replacement": {
+                "$ref": "#/components/schemas/DispositionProposal"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "objectGroupId",
+              "expectedVersion",
+              "replacement"
+            ]
+          }
+        ]
+      },
+      "ReviewOperation": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ReviewAction"
+          },
+          "blocked": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewBlock"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "ReviewReturnReason": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ReturnAction"
+          },
+          "actorUserId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "actorUserId",
+          "timestamp",
+          "reason",
+          "action"
+        ]
+      },
       "ReviewSlot": {
         "oneOf": [
           {
@@ -13020,6 +13421,76 @@
               "reason"
             ]
           }
+        ]
+      },
+      "ReviewWorkspace": {
+        "type": "object",
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewChange"
+            }
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dispositions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OriginalDisposition"
+            }
+          },
+          "draftSequence": {
+            "$ref": "#/components/schemas/DecimalU64"
+          },
+          "effectiveDecision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EffectiveDecision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewOperation"
+            }
+          },
+          "proposal": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProposedAnnotation"
+            }
+          },
+          "returnReasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewReturnReason"
+            }
+          },
+          "selfReviewException": {
+            "type": "boolean"
+          },
+          "targetToken": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "targetToken",
+          "selfReviewException",
+          "draftSequence",
+          "changes",
+          "proposal",
+          "dispositions",
+          "operations",
+          "returnReasons"
         ]
       },
       "Scope": {
