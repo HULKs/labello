@@ -56,3 +56,12 @@ export type PredictionDryRun = Schemas['PredictionDryRun'];
 export { default as predictionSelectionFixture } from '../../../../../crates/labello-contract/fixtures/prediction-selection.json';
 
 export type QueueChoices = Schemas['QueueChoices'];
+
+// Kind and conversion descriptors (package 15). The editor registry is keyed by them.
+export type CapabilityManifest = Schemas['CapabilityManifest'];
+export type KindCapability = Schemas['KindCapability'];
+export type KindKey = Schemas['KindKey'];
+export type EditorGeometry = Schemas['EditorGeometry'];
+export type EditorAnnotation = Schemas['EditorAnnotation'];
+export type EditorChange = Schemas['EditorChange'];
+export { default as recordedCapabilities } from '../../../../../crates/labello-contract/tests/fixtures/capabilities.json';

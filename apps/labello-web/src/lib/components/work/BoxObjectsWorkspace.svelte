@@ -10,10 +10,20 @@
 		ItemIdentity,
 		WorkflowSelection
 	} from '#lib/work/box-objects.svelte.js';
+	import type { ImageFetch } from '#lib/canvas/image-source.svelte.js';
+	import ObjectImage from './ObjectImage.svelte';
 	import OutcomeNotice from './OutcomeNotice.svelte';
 
-	let { work, selection }: { work: BoxObjectsWork; selection: WorkflowSelection | undefined } =
-		$props();
+	let {
+		work,
+		selection,
+		imageFetch
+	}: {
+		work: BoxObjectsWork;
+		selection: WorkflowSelection | undefined;
+		/** How the claimed image is fetched; the same-origin API by default. */
+		imageFetch?: ImageFetch;
+	} = $props();
 
 	const taskId = $derived(selection?.taskId ?? '');
 	// The coordinator decides whether this route's workflow is the one it holds;
@@ -74,8 +84,10 @@
 		{/if}
 	</div>
 
-	<!-- Canvas well. The image renderer arrives with the canvas package. -->
-	<div class="flex min-h-0 flex-1 flex-col bg-lb-ground px-6 py-8 sm:px-10 sm:py-12">
+	<!-- Canvas well. The claimed image shows in the shared viewport; the editor arrives with package 32. -->
+	<div
+		class={['flex min-h-0 flex-1 flex-col bg-lb-ground', !claimed && 'px-6 py-8 sm:px-10 sm:py-12']}
+	>
 		{#if !selection}
 			<OutcomeNotice state="pending" title={start.title} body={start.body}>
 				{#snippet actions()}
@@ -91,19 +103,31 @@
 		{:else if view.kind === 'idle' || view.kind === 'acquiring'}
 			<p role="status" class="text-lb-muted">{copy.acquiring}</p>
 		{:else if claimed}
-			<section aria-labelledby="item-title" class="flex max-w-[60ch] flex-col gap-5">
-				<h2 id="item-title" class="text-xl font-bold">{copy.source(claimed.item.source)}</h2>
-				<dl class="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm">
-					<dt class="text-lb-muted">{copy.imageLabel}</dt>
-					<dd class="truncate font-mono text-lb-ink" title={claimed.item.imageId}>
-						{shortenId(claimed.item.imageId)}
-					</dd>
-					<dt class="text-lb-muted">{copy.objectLabel}</dt>
-					<dd class="truncate font-mono text-lb-ink">{copy.sourceId(claimed.item.source)}</dd>
-				</dl>
-				{#if !claimed.displayed}
-					<p role="status" class="text-lb-muted">{copy.opening}</p>
+			<section aria-labelledby="item-title" class="flex min-h-0 flex-1 flex-col">
+				{#if claimed.displayed && selection}
+					<ObjectImage
+						datasetId={selection.datasetId}
+						imageId={claimed.item.imageId}
+						fetch={imageFetch}
+						class="min-h-0 flex-1"
+					/>
 				{/if}
+				<div
+					class="flex shrink-0 flex-col gap-3 border-t border-lb-rule bg-lb-surface px-4 py-3 sm:flex-row sm:items-baseline sm:gap-6"
+				>
+					<h2 id="item-title" class="text-lg font-bold">{copy.source(claimed.item.source)}</h2>
+					<dl class="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+						<dt class="text-lb-muted">{copy.imageLabel}</dt>
+						<dd class="truncate font-mono text-lb-ink" title={claimed.item.imageId}>
+							{shortenId(claimed.item.imageId)}
+						</dd>
+						<dt class="text-lb-muted">{copy.objectLabel}</dt>
+						<dd class="truncate font-mono text-lb-ink">{copy.sourceId(claimed.item.source)}</dd>
+					</dl>
+					{#if !claimed.displayed}
+						<p role="status" class="text-lb-muted">{copy.opening}</p>
+					{/if}
+				</div>
 			</section>
 		{:else if view.kind === 'empty'}
 			<OutcomeNotice state="complete" title={copy.empty.title} body={copy.empty.body}>
