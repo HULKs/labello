@@ -24,7 +24,8 @@ images, annotations, reviews, and audit history on the filesystem.
   complete detection or pose datasets with original images and documented
   [round-trip guarantees](docs/export.md).
 - Convert imported boxes into skeletons through guided migration, with recorded
-  exclusions and linked boxes for newly discovered objects.
+  exclusions and linked boxes for newly discovered objects. On activated v4
+  datasets, data admins can also start conversion of an existing box task via the API.
 - Track task completion, contributor activity, scores, streaks, and leaderboards
   for one dataset or all accessible datasets. Download
   annotation snapshots and retain replayable event history.

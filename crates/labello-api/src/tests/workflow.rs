@@ -2985,3 +2985,84 @@ fn replay_every_prefix(image: &ImageId, events: &[labello_domain::EventLogEntry]
     }
     incremental
 }
+
+#[tokio::test]
+async fn conversion_admission_and_activity_require_current_dataset_admin() {
+    let f = api_migration_fixture().await;
+    let mut input: Value = serde_json::from_str(include_str!(
+        "../../../labello-contract/tests/fixtures/start-conversion.json"
+    ))
+    .unwrap();
+    for (route, body) in [
+        ("/jobs/conversion/dry-run", &input["task"]),
+        ("/jobs/conversion", &input),
+    ] {
+        assert_eq!(
+            import_json_request(&f.app, "POST", route, "annotator", None, body.clone())
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let (status, preview) = import_json_request(
+        &f.app,
+        "POST",
+        "/jobs/conversion/dry-run",
+        "admin",
+        None,
+        input["task"].clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!preview["blockers"].as_array().unwrap().is_empty());
+    f.repository.upgrade_v4().await.unwrap();
+    f.repository.activate_v4().await.unwrap();
+    let state = ApiState::new(f._temp.path());
+    let app = router(state.clone());
+    let (status, preview) = import_json_request(
+        &app,
+        "POST",
+        "/jobs/conversion/dry-run",
+        "admin",
+        None,
+        input["task"].clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(preview["pending"], 2);
+    let (status, error) = import_json_request(&app,"POST","/jobs/conversion","admin",None,input.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error["fieldErrors"][0]["code"], "staleRevision");
+    input["revision"] = preview["revision"].clone();
+    let (status, job) = import_json_request(
+        &app,
+        "POST",
+        "/jobs/conversion",
+        "admin",
+        None,
+        input.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(job["kind"], "conversion");
+    state.shutdown_conversions().await;
+    let id = job["id"].as_str().unwrap();
+    for path in [format!("/jobs/{id}"), format!("/jobs/{id}/diagnostics")] {
+        assert_eq!(
+            import_json_request(&app, "GET", &path, "reviewer_1", None, Value::Null)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            import_json_request(&app, "GET", &path, "admin", None, Value::Null)
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+    let (_, retry) =
+        import_json_request(&app, "POST", "/jobs/conversion", "admin", None, input).await;
+    assert_eq!(retry["id"], id);
+    assert_eq!(retry["outcome"], "completed");
+}

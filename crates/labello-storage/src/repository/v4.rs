@@ -133,6 +133,8 @@ impl Journal {
 pub struct ReplayReport {
     pub images: usize,
     pub events: u64,
+    #[serde(default)]
+    pub conversion_images: usize,
     pub replay_digest: String,
     #[serde(default)]
     pub target_revisions: BTreeMap<TaskId, String>,
@@ -371,6 +373,7 @@ impl DatasetRepository {
         let mut ambiguous_images: BTreeMap<TaskId, BTreeSet<ImageId>> = BTreeMap::new();
         let mut digest = blake3::Hasher::new();
         let mut events = 0;
+        let mut conversion_images = 0;
         for id in &ids {
             id.validate_path_segment()
                 .map_err(|_| invalid("invalid image ID in v4 migration"))?;
@@ -403,6 +406,7 @@ impl DatasetRepository {
                 digest.update(blake3::hash(&bytes).as_bytes());
                 events += 1;
             }
+            conversion_images += usize::from(!state.conversions.is_empty());
             digest.update(blake3::hash(id.as_str().as_bytes()).as_bytes());
             for task in config
                 .tasks
@@ -462,6 +466,7 @@ impl DatasetRepository {
         Ok((
             ReplayReport {
                 historical_slots,
+                conversion_images,
                 images: ids.len(),
                 events,
                 replay_digest: digest.finalize().to_hex().to_string(),

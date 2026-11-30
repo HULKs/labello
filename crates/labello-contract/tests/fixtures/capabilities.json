@@ -13,6 +13,7 @@
         "excluded"
       ],
       "frozenSelection": "direct_boxes_at_import",
+      "inPlaceSelection": "source_boxes_at_start",
       "policyRevision": 1,
       "sequence": "imported_spatial_order_v1",
       "source": {

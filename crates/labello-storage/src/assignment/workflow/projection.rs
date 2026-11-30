@@ -219,7 +219,55 @@ impl DatasetRepository {
                                 .current_migration_state_hash(&task.task_id)
                                 .is_ok_and(|hash| hash == confirmation.state_hash)
                         })));
-        if a.kind == AssignmentKind::Annotation && migration_item && !overview_confirm {
+        let guide = if let (
+            Some(selection),
+            WorkflowItem::Object {
+                object: WorkflowObject::Migration { object_group_id },
+            },
+        ) = (state.conversions.get(&a.task_id), item)
+        {
+            let target = state.migration_target(&a.task_id, object_group_id)?;
+            let source = state
+                .current_annotation(&target.guide_annotation_id)
+                .ok_or_else(|| StorageError::InvalidAssignment("Guide is missing".into()))?;
+            let frozen_version = selection.versions[&source.annotation_id].version;
+            let frozen = state.annotations[&source.annotation_id]
+                .iter()
+                .find(|version| version.version == frozen_version)
+                .ok_or_else(|| {
+                    StorageError::InvalidAssignment("Frozen guide version is missing".into())
+                })?;
+            Some(ConversionGuide {
+                annotation: EditorAnnotation {
+                    annotation_id: source.annotation_id.to_string(),
+                    version: source.version,
+                    class_id: source.class_id.to_string(),
+                    geometry: geometry(&source.geometry, false)?,
+                },
+                frozen_geometry: geometry(&frozen.geometry, false)?,
+                disposition: display_disposition(
+                    object_group_id,
+                    &state.migration_dispositions[&a.task_id][object_group_id],
+                ),
+                output_id: target.reserved_skeleton_annotation_id.to_string(),
+                frozen_version,
+                deleted: source.deleted,
+                requires_reconciliation: state
+                    .migration_dependencies
+                    .get(&a.task_id)
+                    .and_then(|m| m.get(object_group_id))
+                    .is_some_and(|marker| {
+                        marker.kind != labello_domain::MigrationDependencyKind::ManualSelection
+                    }),
+            })
+        } else {
+            None
+        };
+        if a.kind == AssignmentKind::Annotation
+            && migration_item
+            && !overview_confirm
+            && guide.is_none()
+        {
             blocked.push(EditorBlock::MigrationCommandRequired);
         }
         let mut draft = if let Some(d) = state.pending_workflow_edits(&a.task_id, item, &a.kind) {
@@ -327,6 +375,9 @@ impl DatasetRepository {
             && writable
             && state.workflow_seen.contains_key(&a.assignment_id)
         {
+            if guide.is_some() {
+                capabilities.push(AnnotationAction::ResolveGuide);
+            }
             capabilities.push(AnnotationAction::Leave);
             if history.previous {
                 capabilities.push(AnnotationAction::Previous);
@@ -456,28 +507,7 @@ impl DatasetRepository {
                     WorkflowItem::Object { object: WorkflowObject::Annotation { annotation_id } } => matches!(&disposition.status, labello_domain::MigrationDispositionStatus::Annotated { skeleton_annotation_id, .. } if skeleton_annotation_id == annotation_id),
                     _ => false,
                 })
-                .map(|(id, disposition)| OriginalDisposition {
-                    object_group_id: id.to_string(),
-                    version: disposition.disposition_version,
-                    status: match &disposition.status {
-                        labello_domain::MigrationDispositionStatus::Pending => {
-                            DispositionState::Pending
-                        }
-                        labello_domain::MigrationDispositionStatus::Annotated {
-                            skeleton_annotation_id,
-                            skeleton_version,
-                        } => DispositionState::Annotated {
-                            annotation_id: skeleton_annotation_id.to_string(),
-                            version: *skeleton_version,
-                        },
-                        labello_domain::MigrationDispositionStatus::Excluded { exclusion } => {
-                            DispositionState::Excluded {
-                                reason: commands::review::exclusion(exclusion.reason),
-                                note: exclusion.note.clone(),
-                            }
-                        }
-                    },
-                })
+                .map(|(id, disposition)| display_disposition(id, disposition))
                 .collect();
             let events = self.load_events(&a.image_id).await?;
             let return_reasons = labello_domain::workflow_reasons(state, &events)
@@ -521,6 +551,7 @@ impl DatasetRepository {
             None
         };
         Ok(Some(AnnotationEditor {
+            guide,
             review,
             kind_id: task.annotation_type.kind().id.into(),
             kind_revision: task.annotation_type.kind().revision,
@@ -538,6 +569,32 @@ impl DatasetRepository {
             history,
             blocked,
         }))
+    }
+}
+
+fn display_disposition(
+    id: &labello_domain::ObjectGroupId,
+    disposition: &labello_domain::MigrationDisposition,
+) -> OriginalDisposition {
+    OriginalDisposition {
+        object_group_id: id.to_string(),
+        version: disposition.disposition_version,
+        status: match &disposition.status {
+            labello_domain::MigrationDispositionStatus::Pending => DispositionState::Pending,
+            labello_domain::MigrationDispositionStatus::Annotated {
+                skeleton_annotation_id,
+                skeleton_version,
+            } => DispositionState::Annotated {
+                annotation_id: skeleton_annotation_id.to_string(),
+                version: *skeleton_version,
+            },
+            labello_domain::MigrationDispositionStatus::Excluded { exclusion } => {
+                DispositionState::Excluded {
+                    reason: commands::review::exclusion(exclusion.reason),
+                    note: exclusion.note.clone(),
+                }
+            }
+        },
     }
 }
 

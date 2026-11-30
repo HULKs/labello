@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Clone, Copy)]
 pub(super) enum Adapter {
+    Conversion,
     Prelabel,
     Ingest,
     Export,
@@ -12,6 +13,7 @@ pub(super) enum Adapter {
 }
 
 pub(super) const REGISTERED: &[Adapter] = &[
+    Adapter::Conversion,
     Adapter::Ingest,
     Adapter::Export,
     Adapter::Snapshot,
@@ -22,6 +24,13 @@ pub(super) const REGISTERED: &[Adapter] = &[
 impl Adapter {
     pub(super) async fn list(self, state: &ApiState, user: &UserId) -> ApiResult<Vec<JobResource>> {
         match self {
+            Self::Conversion => Ok(state
+                .conversion_jobs
+                .list()
+                .await?
+                .into_iter()
+                .map(|job| job.resource)
+                .collect()),
             Self::Prelabel => {
                 if state.prelabel_available() {
                     state
@@ -75,6 +84,16 @@ impl Adapter {
         user: &UserId,
     ) -> ApiResult<Option<JobResource>> {
         match self {
+            Self::Conversion => {
+                let Ok(id) = Uuid::parse_str(id) else {
+                    return Ok(None);
+                };
+                match state.conversion_jobs.get(id).await {
+                    Ok(job) => Ok(Some(job.resource)),
+                    Err(labello_storage::StorageError::NotFound(_)) => Ok(None),
+                    Err(e) => Err(e.into()),
+                }
+            }
             Self::Prelabel => Ok(self
                 .list(state, user)
                 .await?
@@ -135,6 +154,7 @@ impl Adapter {
         user: &UserId,
     ) -> ApiResult<JobResource> {
         match self {
+            Self::Conversion => Ok(state.conversion_jobs.cancel(parse_id(id)?).await?),
             Self::Prelabel => {
                 let resource = self
                     .lookup(state, id, user)

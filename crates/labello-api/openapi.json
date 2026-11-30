@@ -6205,6 +6205,150 @@
         ]
       }
     },
+    "/jobs/conversion/dry-run": {
+      "post": {
+        "operationId": "previewConversion",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertTask"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversionPreview"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/jobs/conversion": {
+      "post": {
+        "operationId": "startConversion",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartConversion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobResource"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/jobs/ingest": {
       "post": {
         "operationId": "startIngest",
@@ -8979,6 +9123,7 @@
       "AnnotationAction": {
         "type": "string",
         "enum": [
+          "resolveGuide",
           "confirmSuggestion",
           "confirmSuggestionDeletion",
           "saveDraft",
@@ -9202,6 +9347,16 @@
               }
             ]
           },
+          "guide": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConversionGuide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "history": {
             "$ref": "#/components/schemas/HistoryCursor"
           },
@@ -9265,6 +9420,31 @@
       },
       "AnnotationIntent": {
         "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "disposition": {
+                "$ref": "#/components/schemas/DispositionProposal"
+              },
+              "kind": {
+                "type": "string",
+                "const": "resolveGuide"
+              },
+              "reconcileVersion": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "disposition"
+            ]
+          },
           {
             "type": "object",
             "properties": {
@@ -10349,6 +10529,28 @@
           "eventId"
         ]
       },
+      "ConversionBlocker": {
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "configurationChanged"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "ineligible": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "ineligible"
+            ]
+          }
+        ]
+      },
       "ConversionCapability": {
         "type": "object",
         "properties": {
@@ -10373,6 +10575,9 @@
           "frozenSelection": {
             "type": "string"
           },
+          "inPlaceSelection": {
+            "type": "string"
+          },
           "policyRevision": {
             "type": "integer",
             "format": "uint16",
@@ -10392,10 +10597,179 @@
           "policyRevision",
           "cardinality",
           "frozenSelection",
+          "inPlaceSelection",
           "sequence",
           "dispositions",
           "completion",
           "companion"
+        ]
+      },
+      "ConversionCounts": {
+        "type": "object",
+        "properties": {
+          "annotated": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversionBlocker"
+            }
+          },
+          "conflicts": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "excluded": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "images": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "outstanding": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "pending": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "outstanding",
+          "images",
+          "pending",
+          "annotated",
+          "excluded",
+          "conflicts",
+          "blockers"
+        ]
+      },
+      "ConversionGuide": {
+        "type": "object",
+        "properties": {
+          "annotation": {
+            "$ref": "#/components/schemas/EditorAnnotation"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "disposition": {
+            "$ref": "#/components/schemas/OriginalDisposition"
+          },
+          "frozenGeometry": {
+            "$ref": "#/components/schemas/EditorGeometry"
+          },
+          "frozenVersion": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "outputId": {
+            "type": "string"
+          },
+          "requiresReconciliation": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "annotation",
+          "disposition",
+          "frozenGeometry",
+          "outputId",
+          "frozenVersion",
+          "deleted",
+          "requiresReconciliation"
+        ]
+      },
+      "ConversionPreview": {
+        "type": "object",
+        "properties": {
+          "annotated": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversionBlocker"
+            }
+          },
+          "conflicts": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "excluded": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "images": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "outstanding": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "pending": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "outstanding",
+          "images",
+          "pending",
+          "annotated",
+          "excluded",
+          "conflicts",
+          "blockers"
+        ]
+      },
+      "ConvertTask": {
+        "type": "object",
+        "properties": {
+          "copyWorkflow": {
+            "description": "Copy the named skeleton workflow when creating a destination.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "datasetId": {
+            "type": "string"
+          },
+          "destinationTask": {
+            "type": "string"
+          },
+          "sourceTask": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "datasetId",
+          "sourceTask",
+          "destinationTask"
         ]
       },
       "CopyRequest": {
@@ -12918,6 +13292,18 @@
           {
             "type": "object",
             "properties": {
+              "conversion": {
+                "$ref": "#/components/schemas/ConversionCounts"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "conversion"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
               "ingest": {
                 "$ref": "#/components/schemas/IngestCounts"
               }
@@ -14765,6 +15151,26 @@
         "additionalProperties": false,
         "required": [
           "datasetId",
+          "operationId"
+        ]
+      },
+      "StartConversion": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "task": {
+            "$ref": "#/components/schemas/ConvertTask"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "task",
+          "revision",
           "operationId"
         ]
       },

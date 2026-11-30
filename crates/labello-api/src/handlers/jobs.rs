@@ -135,6 +135,54 @@ pub(super) async fn start(
     ))
 }
 
+pub(super) async fn preview_conversion(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Json(input): Json<ConvertTask>,
+) -> ApiResult<Json<ConversionPreview>> {
+    let actor = actor_from_headers(&state, &headers)?;
+    let repo = state.repo(&input.dataset_id.clone().into())?;
+    ensure_dataset_role(
+        &repo.load_committed_config().await?,
+        &actor,
+        DatasetRole::DataAdmin,
+    )?;
+    Ok(Json(
+        state
+            .conversion_jobs
+            .preview(&repo, &input, &actor.user_id)
+            .await?,
+    ))
+}
+
+pub(super) async fn start_conversion(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Json(input): Json<StartConversion>,
+) -> ApiResult<Json<JobResource>> {
+    let actor = actor_from_headers(&state, &headers)?;
+    let repo = state.repo(&input.task.dataset_id.clone().into())?;
+    ensure_dataset_role(
+        &repo.load_committed_config().await?,
+        &actor,
+        DatasetRole::DataAdmin,
+    )?;
+    let operation = Uuid::parse_str(&input.operation_id)
+        .map_err(|_| ApiError::BadRequest("invalid operation ID".into()))?;
+    Ok(Json(
+        state
+            .conversion_jobs
+            .start(repo, input.task, &input.revision, operation, actor.user_id)
+            .await
+            .map_err(|error| match error {
+                labello_storage::StorageError::StaleConversionRevision => {
+                    ApiError::ConfigConflict(vec![admin_config::field("revision", "staleRevision")])
+                }
+                other => ApiError::from(other),
+            })?,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

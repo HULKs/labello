@@ -522,7 +522,8 @@ impl DatasetRepository {
                 }
                 if matches!(
                     intent,
-                    AnnotationIntent::Confirm { .. }
+                    AnnotationIntent::ResolveGuide { .. }
+                        | AnnotationIntent::Confirm { .. }
                         | AnnotationIntent::ConfirmSuggestion { .. }
                         | AnnotationIntent::ConfirmSuggestionDeletion
                 ) {
@@ -707,7 +708,9 @@ impl DatasetRepository {
                     intent,
                     AnnotationIntent::SaveDraft { .. } | AnnotationIntent::Skip { .. }
                 ));
-        if !migration_confirm
+        let resolving = matches!(intent, AnnotationIntent::ResolveGuide { .. });
+        if !resolving
+            && !migration_confirm
             && !migration_queue_action
             && task.manual_box_guide_migration.is_some()
             && !matches!(
@@ -725,11 +728,96 @@ impl DatasetRepository {
         };
         if matches!(
             intent,
-            AnnotationIntent::Confirm { .. }
+            AnnotationIntent::ResolveGuide { .. }
+                | AnnotationIntent::Confirm { .. }
                 | AnnotationIntent::ConfirmSuggestion { .. }
                 | AnnotationIntent::ConfirmSuggestionDeletion
         ) {
-            if migration_confirm {
+            if let AnnotationIntent::ResolveGuide {
+                disposition,
+                reconcile_version,
+            } = intent
+            {
+                let WorkflowItem::Object {
+                    object: WorkflowObject::Migration { object_group_id },
+                } = &context.item
+                else {
+                    return Err(invalid("Select a conversion guide"));
+                };
+                if !state.conversions.contains_key(target.task_id) {
+                    return Err(invalid("Select a converted workflow"));
+                }
+                let selected = state.migration_target(target.task_id, object_group_id)?;
+                let guide = state
+                    .current_annotation(&selected.guide_annotation_id)
+                    .ok_or_else(|| invalid("Guide is missing"))?;
+                let conflict = state
+                    .migration_dependencies
+                    .get(target.task_id)
+                    .and_then(|m| m.get(object_group_id))
+                    .is_some_and(|marker| {
+                        marker.kind != labello_domain::MigrationDependencyKind::ManualSelection
+                    });
+                if *reconcile_version != conflict.then_some(guide.version) {
+                    return Err(StorageError::AssignmentConflict(
+                        "Reconcile the current guide version".into(),
+                    ));
+                }
+                let expected = crate::assignment::MigrationTargetExpectation {
+                    object_group_id: object_group_id.clone(),
+                    expected_guide_annotation_version: guide.version,
+                    expected_guide_deleted: guide.deleted,
+                    expected_disposition_version: state.migration_dispositions[target.task_id]
+                        [object_group_id]
+                        .disposition_version,
+                    expected_skeleton_version: state
+                        .current_annotation(&selected.reserved_skeleton_annotation_id)
+                        .filter(|a| !a.deleted)
+                        .map(|a| a.version),
+                };
+                let image = &metadata.images[target.image_id];
+                let ctx = AssignmentContext {
+                    kind: target.kind.clone(),
+                    ..target
+                };
+                match disposition {
+                    labello_contract::review_work::DispositionProposal::Skeleton { geometry } => {
+                        let AnnotationGeometry::Skeleton(pose) = editor.geometry(geometry)? else {
+                            return Err(invalid("Expected a skeleton"));
+                        };
+                        self.save_guide_unlocked(
+                            user,
+                            ctx,
+                            None,
+                            &expected,
+                            pose,
+                            &metadata,
+                            image,
+                            state.clone(),
+                            &event_id,
+                        )
+                        .await?;
+                    }
+                    labello_contract::review_work::DispositionProposal::Exclude {
+                        reason,
+                        note,
+                    } => {
+                        self.exclude_guide_unlocked(
+                            user,
+                            ctx,
+                            None,
+                            &expected,
+                            review::category(*reason),
+                            note.clone(),
+                            &metadata,
+                            image,
+                            state.clone(),
+                            &event_id,
+                        )
+                        .await?;
+                    }
+                }
+            } else if migration_confirm {
                 let set = state
                     .migration_target_sets
                     .get(target.task_id)

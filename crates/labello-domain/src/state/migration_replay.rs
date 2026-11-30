@@ -38,6 +38,13 @@ impl ImageState {
                         .and_then(|markers| markers.get(object_group_id))
                         .is_some_and(|marker| {
                             marker.kind != crate::MigrationDependencyKind::ManualSelection
+                                && !(marker.kind
+                                    == crate::MigrationDependencyKind::CorrectionRequired
+                                    && self.conversions.contains_key(task_id)
+                                    && matches!(
+                                        current.status,
+                                        MigrationDispositionStatus::Pending
+                                    ))
                         })
                 {
                     return Err(DomainError::InvalidMigration(
@@ -384,7 +391,7 @@ impl ImageState {
         Ok(())
     }
 
-    pub(super) fn migration_target(
+    pub fn migration_target(
         &self,
         task_id: &TaskId,
         object_group_id: &ObjectGroupId,

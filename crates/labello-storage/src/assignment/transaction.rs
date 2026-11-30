@@ -120,6 +120,10 @@ impl DatasetRepository {
                 timestamp,
                 payload,
             );
+            if let EventPayload::ConversionStarted { selection } = &event.payload {
+                event.event_id = selection.event_id.clone();
+                event.timestamp = selection.captured_at;
+            }
             if let Some(id) = receipt_id
                 && events.len() == receipt_index
             {

@@ -203,6 +203,18 @@ fn documented_routes(
             }),
         )
         .api_route(
+            "/jobs/conversion/dry-run",
+            post_with(jobs::preview_conversion, |op| {
+                contract::work_command(op).id("previewConversion")
+            }),
+        )
+        .api_route(
+            "/jobs/conversion",
+            post_with(jobs::start_conversion, |op| {
+                contract::work_command(op).id("startConversion")
+            }),
+        )
+        .api_route(
             "/jobs/ingest",
             post_with(jobs::start, |op| {
                 contract::work_command(op).id("startIngest")

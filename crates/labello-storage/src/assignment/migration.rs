@@ -173,12 +173,11 @@ impl DatasetRepository {
     ) -> StorageResult<ManualMigrationCommandResult> {
         validate_idempotency_key(idempotency_key)?;
         let (_config_guard, metadata, image) = self.load_migration_inputs(context.image_id).await?;
-        let (task, guide_task, image_dimensions) =
-            migration_metadata(&metadata, &image, context.task_id)?;
+
         require_annotation_context(&metadata, user_id, &context)?;
         let lock = self.image_lock(context.image_id);
         let _guard = lock.lock().await;
-        let mut state = self.load_image_state(context.image_id).await?;
+        let state = self.load_image_state(context.image_id).await?;
         let primary_id = command_event_id(user_id, context.assignment_id, idempotency_key, None);
         if let Some(command) = find_command(self, context.image_id, &primary_id).await? {
             let matches = matches!(
@@ -199,9 +198,42 @@ impl DatasetRepository {
             );
         }
 
+        super::workflow::workspace::require_legacy(context.assignment_id)?;
+        self.save_guide_unlocked(
+            user_id,
+            context,
+            pass_id,
+            expected,
+            skeleton,
+            &metadata,
+            &image,
+            state,
+            &primary_id,
+        )
+        .await
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the locked command binds the image state, authority, target and receipt"
+    )]
+    pub(super) async fn save_guide_unlocked(
+        &self,
+        user_id: &UserId,
+        context: AssignmentContext<'_>,
+        pass_id: Option<&MigrationPassId>,
+        expected: &MigrationTargetExpectation,
+        skeleton: SkeletonGeometry,
+        metadata: &DatasetMetadata,
+        image: &ImageRecord,
+        mut state: ImageState,
+        primary_id: &EventId,
+    ) -> StorageResult<ManualMigrationCommandResult> {
+        let (task, guide_task, image_dimensions) =
+            migration_metadata(metadata, image, context.task_id)?;
         let now = labello_domain::now();
         let mut assignment =
-            validate_annotation_command(&state, &context, user_id, pass_id, expected, now)?;
+            validate_bound_annotation_command(&state, &context, user_id, pass_id, expected, now)?;
         let target = migration_target(&state, context.task_id, &expected.object_group_id)?.clone();
         validate_target_identity(&state, task, guide_task, &target, expected)?;
         if expected.expected_guide_deleted {
@@ -216,7 +248,11 @@ impl DatasetRepository {
             .migration_dependencies
             .get(context.task_id)
             .and_then(|markers| markers.get(&expected.object_group_id))
-            .is_some_and(|marker| marker.kind == MigrationDependencyKind::ManualSelection)
+            .is_some_and(|marker| {
+                marker.kind == MigrationDependencyKind::ManualSelection
+                    || (marker.kind == MigrationDependencyKind::CorrectionRequired
+                        && state.conversions.contains_key(context.task_id))
+            })
             && matches!(
                 current_disposition(&state, context.task_id, &expected.object_group_id)?.status,
                 MigrationDispositionStatus::Pending
@@ -353,11 +389,11 @@ impl DatasetRepository {
             matches!(payload, EventPayload::AnnotationVersionCreated { annotation: value, .. } if value.annotation_id == annotation.annotation_id && value.version == annotation.version)
         }).expect("skeleton command contains its annotation event");
         let state = self
-            .append_migration_command_unlocked(
+            .append_guide_command_unlocked(
                 context.image_id,
                 user_id,
                 DatasetRole::Annotator,
-                idempotency_key,
+                primary_id,
                 context.assignment_id,
                 payloads,
                 primary_index,
@@ -866,7 +902,7 @@ impl DatasetRepository {
         validate_idempotency_key(idempotency_key)?;
         validate_note(reason, note.as_deref())?;
         let (_config_guard, metadata, image) = self.load_migration_inputs(context.image_id).await?;
-        let (task, guide_task, _) = migration_metadata(&metadata, &image, context.task_id)?;
+
         require_annotation_context(&metadata, user_id, &context)?;
         let lock = self.image_lock(context.image_id);
         let _guard = lock.lock().await;
@@ -890,9 +926,44 @@ impl DatasetRepository {
                 None,
             );
         }
+        super::workflow::workspace::require_legacy(context.assignment_id)?;
+        self.exclude_guide_unlocked(
+            user_id,
+            context,
+            pass_id,
+            expected,
+            reason,
+            note,
+            &metadata,
+            &image,
+            state,
+            &primary_id,
+        )
+        .await
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the locked command binds the image state, authority, target and receipt"
+    )]
+    pub(super) async fn exclude_guide_unlocked(
+        &self,
+        user_id: &UserId,
+        context: AssignmentContext<'_>,
+        pass_id: Option<&MigrationPassId>,
+        expected: &MigrationTargetExpectation,
+        reason: MigrationExclusionReason,
+        note: Option<String>,
+        metadata: &DatasetMetadata,
+        image: &ImageRecord,
+        state: ImageState,
+        primary_id: &EventId,
+    ) -> StorageResult<ManualMigrationCommandResult> {
+        let (task, guide_task, _) = migration_metadata(metadata, image, context.task_id)?;
+        validate_note(reason, note.as_deref())?;
         let now = labello_domain::now();
         let mut assignment =
-            validate_annotation_command(&state, &context, user_id, pass_id, expected, now)?;
+            validate_bound_annotation_command(&state, &context, user_id, pass_id, expected, now)?;
         let target = migration_target(&state, context.task_id, &expected.object_group_id)?.clone();
         validate_target_identity(&state, task, guide_task, &target, expected)?;
         let mut next = state.clone();
@@ -992,11 +1063,11 @@ impl DatasetRepository {
             .position(|payload| matches!(payload, EventPayload::MigrationDispositionChanged { disposition, .. } if matches!(disposition.status, MigrationDispositionStatus::Excluded { .. })))
             .expect("exclusion command contains a disposition event");
         let state = self
-            .append_migration_command_unlocked(
+            .append_guide_command_unlocked(
                 context.image_id,
                 user_id,
                 DatasetRole::Annotator,
-                idempotency_key,
+                primary_id,
                 context.assignment_id,
                 payloads,
                 primary_index,
@@ -1826,6 +1897,35 @@ impl DatasetRepository {
         timestamp: Timestamp,
     ) -> StorageResult<ImageState> {
         super::workflow::workspace::require_legacy(assignment_id)?;
+        let primary_id = command_event_id(user_id, assignment_id, idempotency_key, None);
+        self.append_guide_command_unlocked(
+            image_id,
+            user_id,
+            role,
+            &primary_id,
+            assignment_id,
+            payloads,
+            primary_index,
+            timestamp,
+        )
+        .await
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "both ingress paths bind the audit receipt before appending the item transaction"
+    )]
+    async fn append_guide_command_unlocked(
+        &self,
+        image_id: &ImageId,
+        user_id: &UserId,
+        role: DatasetRole,
+        primary_id: &EventId,
+        assignment_id: &AssignmentId,
+        payloads: Vec<EventPayload>,
+        primary_index: usize,
+        timestamp: Timestamp,
+    ) -> StorageResult<ImageState> {
         let payloads = self
             .migration_workflow_payloads(
                 image_id,
@@ -1836,14 +1936,13 @@ impl DatasetRepository {
                 timestamp,
             )
             .await?;
-        let primary_id = command_event_id(user_id, assignment_id, idempotency_key, None);
         self.append_prepared_migration_command(
             image_id,
             user_id,
             role,
             payloads,
             primary_index,
-            &primary_id,
+            primary_id,
             timestamp,
         )
         .await
@@ -2221,7 +2320,19 @@ fn validate_annotation_command(
     expected: &MigrationTargetExpectation,
     now: Timestamp,
 ) -> StorageResult<Assignment> {
-    let assignment = exact_active_assignment(
+    super::workflow::workspace::require_legacy(context.assignment_id)?;
+    validate_bound_annotation_command(state, context, user_id, pass_id, expected, now)
+}
+
+fn validate_bound_annotation_command(
+    state: &ImageState,
+    context: &AssignmentContext<'_>,
+    user_id: &UserId,
+    pass_id: Option<&MigrationPassId>,
+    expected: &MigrationTargetExpectation,
+    now: Timestamp,
+) -> StorageResult<Assignment> {
+    let assignment = super::active_assignment_for_target(
         &state.assignments,
         context.assignment_id,
         context.image_id,
@@ -2294,7 +2405,8 @@ fn validate_target_identity(
         || guide.class_id != *only_class(task)?
         || guide.class_id != *only_class(guide_task)?
         || guide.annotation_type != AnnotationType::BoundingBox
-        || guide.object_group_id.as_ref() != Some(&target.object_group_id)
+        || (!state.conversions.contains_key(&task.task_id)
+            && guide.object_group_id.as_ref() != Some(&target.object_group_id))
         || guide.version != expected.expected_guide_annotation_version
         || guide.deleted != expected.expected_guide_deleted
         || disposition.disposition_version != expected.expected_disposition_version
@@ -2580,7 +2692,7 @@ fn simulate_payloads(
     payloads: &[EventPayload],
 ) -> StorageResult<()> {
     for payload in payloads {
-        let event = EventLogEntry::new(
+        let mut event = EventLogEntry::new(
             state.current_sequence + 1,
             state.image_id.clone(),
             user_id.clone(),
@@ -2588,6 +2700,11 @@ fn simulate_payloads(
             now,
             payload.clone(),
         );
+        if let EventPayload::MigrationDispositionChanged { disposition, .. } = payload
+            && let MigrationDispositionStatus::Excluded { exclusion } = &disposition.status
+        {
+            event.event_id = exclusion.event_id.clone();
+        }
         state.preview_command_payload(&event)?;
     }
     Ok(())
