@@ -114,6 +114,10 @@ export const work = {
 			title: 'Predictions couldn’t load',
 			body: 'The prediction model for this workflow failed on the remaining images. Ask a dataset administrator to check it.'
 		},
+		legacyPassRequiresMigration: {
+			title: 'This review pass needs migration',
+			body: 'An older review pass is open for this image. Choose another item until the pass is migrated or completed.'
+		},
 		workflowDisabled: {
 			title: 'This workflow is turned off',
 			body: 'A dataset administrator has turned off annotation for this workflow. Ask them to turn it on.'

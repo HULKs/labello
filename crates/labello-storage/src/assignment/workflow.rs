@@ -300,6 +300,30 @@ impl DatasetRepository {
         let lock = self.image_lock(assignment.image_id);
         let _image = lock.lock().await;
         let state = self.load_image_state(assignment.image_id).await?;
+        workspace::require_legacy(assignment.assignment_id)?;
+        self.confirm_review_unlocked(
+            user,
+            assignment,
+            task,
+            &state,
+            review,
+            independent_available,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn confirm_review_unlocked(
+        &self,
+        user: &UserId,
+        assignment: AssignmentContext<'_>,
+        task: &TaskDefinition,
+        state: &ImageState,
+        review: ReviewRecord,
+        independent_available: bool,
+        receipt: Option<&labello_domain::EventId>,
+    ) -> StorageResult<ImageState> {
         let context = state
             .workflow_assignments
             .get(assignment.assignment_id)
@@ -314,14 +338,14 @@ impl DatasetRepository {
             if let Some(previous) = &confirmed.review {
                 retry.timestamp = previous.timestamp;
                 if retry == *previous {
-                    return Ok(state);
+                    return Ok(state.clone());
                 }
             }
             return Err(StorageError::AssignmentConflict(
                 "changed review confirmation retry".into(),
             ));
         }
-        exact_active_assignment(
+        crate::assignment::active_assignment_for_target(
             &state.assignments,
             assignment.assignment_id,
             assignment.image_id,
@@ -395,13 +419,15 @@ impl DatasetRepository {
                 },
             });
         }
-        self.append_payloads_with_state_unlocked(
+        self.commit_payloads_unlocked(
             assignment.image_id,
             &Actor {
                 user_id: user.clone(),
                 role: DatasetRole::Reviewer,
             },
             payloads,
+            None,
+            receipt,
         )
         .await
         .map(|(_, state)| state)
@@ -909,6 +935,21 @@ impl DatasetRepository {
                 } else {
                     projected.as_ref()
                 };
+                if workspace.is_some()
+                    && selection.kind == AssignmentKind::Review
+                    && projected.assignments.iter().any(|a| {
+                        a.kind == AssignmentKind::Review
+                            && a.task_id == selection.task_id
+                            && a.status == AssignmentStatus::Active
+                            && !assignment_is_expired(a, labello_domain::now())
+                            && !projected
+                                .workflow_assignments
+                                .contains_key(&a.assignment_id)
+                    })
+                {
+                    outcome = ItemClaim::LegacyPassRequiresMigration;
+                    continue;
+                }
                 let candidates_here = candidates(projected, task, selection)?;
                 if outside_overview_limit {
                     if !candidates_here.is_empty() {
@@ -1049,7 +1090,8 @@ impl DatasetRepository {
                             None
                         };
                         if workspace.is_some() {
-                            self.project_workspace(&metadata, &state, &mut item)?;
+                            self.project_workspace(&metadata, &state, &mut item, !exception)
+                                .await?;
                         }
                         (item, binding, false)
                     } else {
@@ -1134,7 +1176,8 @@ impl DatasetRepository {
                             item.generation = 1;
                         }
                         if workspace.is_some() {
-                            self.project_workspace(&metadata, &state, &mut item)?;
+                            self.project_workspace(&metadata, &state, &mut item, !exception)
+                                .await?;
                         }
                         (item, binding, true)
                     };
@@ -1503,7 +1546,8 @@ impl DatasetRepository {
                 let mut item = claimed_item(&state, assignment.clone());
                 item.generation = lease.generation;
                 item.writable = true;
-                self.project_workspace(&metadata, &state, &mut item)?;
+                self.project_workspace(&metadata, &state, &mut item, independent_available)
+                    .await?;
                 Some(item)
             } else {
                 None

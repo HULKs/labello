@@ -38,6 +38,7 @@ pub enum WorkflowReasonAction {
     ReviewRevisionComment,
     ReviewerCorrection,
     MigrationExclusion,
+    WorkReturnedToReview,
     ImportedTaskReopened,
     ImportCoverageIncluded,
 }
@@ -159,6 +160,15 @@ pub fn workflow_reasons(state: &ImageState, events: &[EventLogEntry]) -> Vec<Wor
                     .is_some_and(|current| matches!(&current.status,
                         MigrationDispositionStatus::Excluded { exclusion: active } if active.event_id == exclusion.event_id));
                 entry.superseded = !entry.current_exclusion;
+            }
+            EventPayload::WorkReturnedToReview { request, .. } => {
+                entry.action = WorkflowReasonAction::WorkReturnedToReview;
+                entry.text = Some(request.reason.clone());
+                for task in &request.task_ids {
+                    entry.task_id = Some(task.clone());
+                    push_reason(&mut reasons, state, entry.clone());
+                }
+                continue;
             }
             EventPayload::ImportedTaskReopened { reason, .. } => {
                 entry.action = WorkflowReasonAction::ImportedTaskReopened;

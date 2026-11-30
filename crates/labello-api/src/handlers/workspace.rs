@@ -121,6 +121,9 @@ fn claim_outcome(claim: ItemClaim) -> WorkspaceOutcome {
                 ItemClaim::OverviewLimit => ClaimBlockReason::OverviewLimit,
                 ItemClaim::ReservationLimit => ClaimBlockReason::ReservationLimit,
                 ItemClaim::ImbalanceLimit => ClaimBlockReason::ImbalanceLimit,
+                ItemClaim::LegacyPassRequiresMigration => {
+                    ClaimBlockReason::LegacyPassRequiresMigration
+                }
                 ItemClaim::Disabled => ClaimBlockReason::WorkflowDisabled,
                 _ => unreachable!(),
             },
@@ -300,6 +303,13 @@ pub(super) async fn command(
                 },
                 next: Box::new(claim_outcome(next)),
             },
+            CommandResult::Reviewed(id, required_next_pass) => Outcome::Reviewed {
+                receipt: ConfirmationReceipt {
+                    operation_id: request.operation_id,
+                    event_id: id.to_string(),
+                },
+                required_next_pass,
+            },
             CommandResult::Committed(id) => Outcome::Committed {
                 receipt: ConfirmationReceipt {
                     operation_id: request.operation_id,
@@ -318,11 +328,9 @@ pub(super) async fn command(
                     target,
                 }
             }
+            CommandResult::Blocked(reason) => Outcome::Blocked { reason },
             CommandResult::HistoryBoundary => Outcome::Blocked {
                 reason: AnnotationBlockReason::HistoryBoundary,
-            },
-            CommandResult::RequiresUpgradedDataset => Outcome::Blocked {
-                reason: AnnotationBlockReason::RequiresUpgradedDataset,
             },
         },
     ))

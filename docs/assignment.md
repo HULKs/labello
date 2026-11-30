@@ -258,3 +258,10 @@ A migration Overview at the full-image phase uses the migration submission trans
 An unchanged migration Overview reopened through history can be confirmed again.
 Storage checks the original migration digests and appends one visit receipt.
 The original submission, migration confirmation and contribution credit persist.
+
+Review visits carry the source geometry and version, proposed geometry, change
+list, disposition versions, decision, and inspection feedback. A self-review
+exception stays associated with its captured visit. Review commands recheck
+eligibility under the admission lock before accepting a decision. An active
+legacy review pass blocks workspace acquisition on its image and task until
+that pass is migrated or resolved.

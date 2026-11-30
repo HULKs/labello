@@ -907,7 +907,7 @@ export interface components {
         /** @enum {string} */
         AnnotationAction: "confirmSuggestion" | "confirmSuggestionDeletion" | "saveDraft" | "confirm" | "skip" | "previous" | "forward" | "leave";
         /** @enum {string} */
-        AnnotationBlockReason: "requiresUpgradedDataset" | "historyBoundary";
+        AnnotationBlockReason: "independentReviewerRequired" | "noSubstantiveChanges" | "requiresUpgradedDataset" | "historyBoundary";
         AnnotationCommand: {
             expectedRevision: string;
             intent: components["schemas"]["AnnotationIntent"];
@@ -915,6 +915,11 @@ export interface components {
             target: components["schemas"]["WorkspaceTarget"];
         };
         AnnotationCommandOutcome: {
+            /** @constant */
+            outcome: "reviewed";
+            receipt: components["schemas"]["ConfirmationReceipt"];
+            requiredNextPass?: components["schemas"]["WorkPass"] | null;
+        } | {
             next: components["schemas"]["WorkspaceOutcome"];
             /** @constant */
             outcome: "confirmed";
@@ -953,11 +958,28 @@ export interface components {
             /** Format: uint16 */
             kindRevision: number;
             preview: components["schemas"]["PreviewReference"];
+            review?: components["schemas"]["ReviewWorkspace"] | null;
             suggestions: components["schemas"]["EditorSuggestion"][];
             suppressed: components["schemas"]["SuppressedAnnotation"][];
             template?: components["schemas"]["EditorTemplate"] | null;
         };
         AnnotationIntent: {
+            /** @constant */
+            kind: "approveUnchanged";
+        } | {
+            changes: components["schemas"]["ReviewChange"][];
+            comment?: string | null;
+            /** @constant */
+            kind: "saveReviewDraft";
+        } | {
+            /** @constant */
+            kind: "resetItem";
+        } | {
+            changes: components["schemas"]["ReviewChange"][];
+            comment?: string | null;
+            /** @constant */
+            kind: "submitCorrection";
+        } | {
             annotationId: string;
             geometry?: components["schemas"]["EditorGeometry"] | null;
             /** @constant */
@@ -1031,7 +1053,7 @@ export interface components {
             fileId: string;
         };
         /** @enum {string} */
-        ClaimBlockReason: "imbalanceLimit" | "reservationLimit" | "overviewLimit" | "preparationFailed" | "workflowDisabled";
+        ClaimBlockReason: "legacyPassRequiresMigration" | "imbalanceLimit" | "reservationLimit" | "overviewLimit" | "preparationFailed" | "workflowDisabled";
         /** @enum {string} */
         CocoCrowdPolicy: "block" | "incomplete" | "exclude_image_task";
         /** @enum {string} */
@@ -1223,6 +1245,31 @@ export interface components {
             profile: components["schemas"]["ImportProfile"];
             splits: string[];
         };
+        DispositionProposal: {
+            geometry: components["schemas"]["EditorGeometry"];
+            /** @constant */
+            kind: "skeleton";
+        } | {
+            /** @constant */
+            kind: "exclude";
+            note?: string | null;
+            reason: components["schemas"]["ExclusionCategory"];
+        };
+        DispositionState: {
+            /** @constant */
+            kind: "pending";
+        } | {
+            annotationId: string;
+            /** @constant */
+            kind: "annotated";
+            /** Format: uint32 */
+            version: number;
+        } | {
+            /** @constant */
+            kind: "excluded";
+            note?: string | null;
+            reason: components["schemas"]["ExclusionCategory"];
+        };
         DraftDiagnostic: {
             acknowledged: boolean;
             blocking: boolean;
@@ -1328,6 +1375,8 @@ export interface components {
             revision: string;
         };
         /** @enum {string} */
+        EffectiveDecision: "approved" | "rejected";
+        /** @enum {string} */
         ErrorCode: "validation" | "sessionExpired" | "csrfFailure" | "methodNotAllowed" | "payloadTooLarge" | "archiveTooLarge" | "staleInspectionCursor" | "staleInspectionSequence" | "busy" | "unauthenticated" | "forbidden" | "notFound" | "conflict" | "internalError";
         ErrorEnvelope: {
             code: components["schemas"]["ErrorCode"];
@@ -1336,6 +1385,8 @@ export interface components {
             message: string;
             requestId: string;
         };
+        /** @enum {string} */
+        ExclusionCategory: "noValidSkeleton" | "insufficientVisibleFeatures" | "invalidSourceBox" | "duplicateSourceObject" | "objectNotPresent" | "other";
         ExportDiagnostics: {
             /** Format: uint32 */
             nextOffset?: number | null;
@@ -1857,6 +1908,12 @@ export interface components {
             kind: "migration";
             objectGroupId: string;
         };
+        OriginalDisposition: {
+            objectGroupId: string;
+            status: components["schemas"]["DispositionState"];
+            /** Format: uint32 */
+            version: number;
+        };
         PageQuery: {
             /** Format: uint32 */
             limit?: number | null;
@@ -1926,6 +1983,11 @@ export interface components {
             datasetId: string;
             imageId: string;
         };
+        ProposedAnnotation: {
+            annotationId: string;
+            classId: string;
+            geometry: components["schemas"]["EditorGeometry"];
+        };
         PublishImport: {
             acceptedHash: string;
             revision: string;
@@ -1953,6 +2015,8 @@ export interface components {
             sortByName?: boolean | null;
             start?: string | null;
         };
+        /** @enum {string} */
+        ReceiptPass: "objects" | "overview" | "legacyWholeImage";
         /** @enum {string} */
         RecoveryAction: "startNewScan" | "reselectFolder" | "editImport";
         RegisterImportFilesRequest: {
@@ -1985,6 +2049,34 @@ export interface components {
             complete?: boolean;
             fileId: string;
         };
+        /** @enum {string} */
+        ReturnAction: "inspectionReturn";
+        /** @enum {string} */
+        ReviewAction: "approveUnchanged" | "submitCorrection" | "addMissingObject" | "saveReviewDraft" | "resetItem" | "previous" | "forward" | "skip" | "leave";
+        /** @enum {string} */
+        ReviewBlock: "ownedByAnotherWorkspace" | "displayRequired" | "overviewRequired" | "historyBoundary" | "pendingChanges" | "noSubstantiveChanges" | "independentReviewerRequired";
+        ReviewChange: {
+            change: components["schemas"]["EditorChange"];
+            /** @constant */
+            kind: "annotation";
+        } | {
+            /** Format: uint32 */
+            expectedVersion: number;
+            /** @constant */
+            kind: "disposition";
+            objectGroupId: string;
+            replacement: components["schemas"]["DispositionProposal"];
+        };
+        ReviewOperation: {
+            action: components["schemas"]["ReviewAction"];
+            blocked?: components["schemas"]["ReviewBlock"] | null;
+        };
+        ReviewReturnReason: {
+            action: components["schemas"]["ReturnAction"];
+            actorUserId: string;
+            reason: string;
+            timestamp: string;
+        };
         ReviewSlot: {
             /** @constant */
             status: "available";
@@ -1993,6 +2085,19 @@ export interface components {
             reason: components["schemas"]["UnsupportedReason"];
             /** @constant */
             status: "unsupported";
+        };
+        ReviewWorkspace: {
+            changes: components["schemas"]["ReviewChange"][];
+            comment?: string | null;
+            dispositions: components["schemas"]["OriginalDisposition"][];
+            draftSequence: components["schemas"]["DecimalU64"];
+            effectiveDecision?: components["schemas"]["EffectiveDecision"] | null;
+            operations: components["schemas"]["ReviewOperation"][];
+            proposal: components["schemas"]["ProposedAnnotation"][];
+            returnReasons: components["schemas"]["ReviewReturnReason"][];
+            selfReviewException: boolean;
+            targetToken: string;
+            versionReceipts: components["schemas"]["VersionReviewReceipt"][];
         };
         Scope: {
             datasetId?: string | null;
@@ -2220,6 +2325,15 @@ export interface components {
             geometryMappings: components["schemas"]["ImportGeometryMappingRequest"][];
             skeletonMappings: components["schemas"]["ImportSkeletonMappingRequest"][];
             taskMappings: components["schemas"]["ImportTaskMappingRequest"][];
+        };
+        VersionReviewReceipt: {
+            annotationId: string;
+            decision: components["schemas"]["EffectiveDecision"];
+            pass: components["schemas"]["ReceiptPass"];
+            reviewerUserId: string;
+            timestamp: string;
+            /** Format: uint32 */
+            version: number;
         };
         WorkItemTarget: {
             assignmentId: string;

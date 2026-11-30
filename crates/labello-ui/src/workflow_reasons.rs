@@ -386,6 +386,7 @@ fn feedback_heading(reason: &WorkflowReason) -> String {
         },
         WorkflowReasonAction::ReviewerCorrection => "Reviewer corrections saved",
         WorkflowReasonAction::MigrationExclusion => "Object excluded from migration",
+        WorkflowReasonAction::WorkReturnedToReview => "Returned to review",
         WorkflowReasonAction::ImportedTaskReopened => "Imported work reopened",
         WorkflowReasonAction::ImportCoverageIncluded => "Imported coverage included",
     };

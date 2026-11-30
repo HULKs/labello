@@ -1,6 +1,11 @@
 use super::*;
 use labello_domain::WorkflowHistoryEntry;
 
+pub(super) enum Reopened {
+    Assignment(Assignment),
+    IndependentReviewerRequired,
+}
+
 impl DatasetRepository {
     pub async fn workflow_history(
         &self,
@@ -62,6 +67,12 @@ impl DatasetRepository {
             None,
         )
         .await
+        .and_then(|result| match result {
+            Reopened::Assignment(a) => Ok(a),
+            Reopened::IndependentReviewerRequired => Err(StorageError::AssignmentConflict(
+                "independent review work is available".into(),
+            )),
+        })
     }
 
     pub(super) async fn reopen_history_locked(
@@ -76,7 +87,7 @@ impl DatasetRepository {
             &mut commands::NavigationIntent,
             &std::path::Path,
         )>,
-    ) -> StorageResult<Assignment> {
+    ) -> StorageResult<Reopened> {
         let lock = self.image_lock(requested.image_id);
         let _image = lock.lock().await;
         let mut state = self.load_image_state(requested.image_id).await?;
@@ -128,6 +139,13 @@ impl DatasetRepository {
         validate_definition(&captured, task)?;
         let now = labello_domain::now();
         let mut payloads = Vec::new();
+        captured.source_assignment_id = Some(root.clone());
+        if requested.kind == AssignmentKind::Review
+            && independent_available
+            && !state.workflow_assignment_independent_reviewer(&captured, user)
+        {
+            return Ok(Reopened::IndependentReviewerRequired);
+        }
         for existing in state.assignments.iter_mut().filter(|a| {
             a.assigned_to == *user
                 && a.task_id == task.task_id
@@ -180,7 +198,7 @@ impl DatasetRepository {
                     )
                     .await?;
                 }
-                return Ok(existing.clone());
+                return Ok(Reopened::Assignment(existing.clone()));
             }
             // A fresh prefetch is not the historical visit being requested.
             // Replace its lease atomically so display retains the visit's order.
@@ -219,7 +237,6 @@ impl DatasetRepository {
                 "another worker has changed or reviewed this history item".into(),
             ));
         }
-        captured.source_assignment_id = Some(root);
         if requested.kind == AssignmentKind::Review {
             if !state
                 .task_states
@@ -237,11 +254,6 @@ impl DatasetRepository {
                 ));
             }
             let independent = state.workflow_assignment_independent_reviewer(&captured, user);
-            if !independent && independent_available {
-                return Err(StorageError::AssignmentConflict(
-                    "independent review work is available".into(),
-                ));
-            }
             captured.review_exception = !independent;
             if captured.item == WorkflowItem::Overview
                 && !state.workflow_pending_reviews(task)?.is_empty()
@@ -292,7 +304,7 @@ impl DatasetRepository {
             navigation.map(|(_, intent, _)| &intent.event_id),
         )
         .await?;
-        Ok(assignment)
+        Ok(Reopened::Assignment(assignment))
     }
 
     pub async fn leave_workflow(

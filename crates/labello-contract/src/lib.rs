@@ -131,6 +131,7 @@ pub enum AcquireOutcome {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ClaimBlockReason {
+    LegacyPassRequiresMigration,
     ImbalanceLimit,
     ReservationLimit,
     OverviewLimit,
@@ -317,3 +318,4 @@ pub struct TakeoverResult {
     pub generation: DecimalU64,
 }
 pub mod annotation_work;
+pub mod review_work;
