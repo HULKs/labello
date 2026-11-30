@@ -88,7 +88,6 @@ pub(super) async fn admin_command(
     ))
 }
 
-use super::admin_config::DatasetPath;
 use labello_contract::{jobs::JobResource, predictions::*};
 
 async fn prediction_repo(
