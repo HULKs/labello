@@ -12,7 +12,7 @@ fallback split. Train, validation, and test are all selected by default; any
 subset can be exported. At least one split must be selected. Images assigned to
 unselected splits are omitted before reading their event logs or copying originals,
 and the manifest records `unselected_split`. Older saved options without a split
-filter retain the all-splits behavior. Class indices follow stable task/class ID order. Distinct
+filter retain the all-splits behavior. Class indices default to stable task/class ID order. An optional `classOrder` assigns indices by listing every selected identity once. Distinct
 class IDs with equal display names remain separate; selecting one class ID
 through multiple tasks blocks the export. Pose classes must have equal,
 nonempty keypoint counts and unique names within each class. Per-class names
@@ -43,7 +43,7 @@ image has fewer than two distinct recognized memberships.
 Dataset creation can copy classes and workflows from an existing dataset.
 This preserves the task/class IDs that determine class indices and the exact
 skeleton keypoint order. With unchanged copied definitions, the same profile
-and corresponding task/class selections produce matching class-index meanings
+and corresponding task/class selections and ordering produce matching class-index meanings
 and pose keypoint layouts across both datasets, including distinct classes
 with equal display names. Their labels require no class or keypoint remapping.
 Different selections or later schema edits can break that compatibility.
@@ -100,6 +100,8 @@ package.
 
 ## Capture and job lifecycle
 
+The dry-run endpoint previews the selection without creating a job or writing payloads. Its revision binds the options, configuration, image index, selected event cuts and projected content. Submission checks the revision against the actual capture before building the ZIP. A stale revision requires a fresh preview.
+
 Preflight reloads configuration and the image index from disk. Each image's
 state and event sequence are captured together under the existing image lock.
 Image copying and archive construction happen after releasing that lock.
@@ -123,7 +125,7 @@ Preflight can instead become `blocked` or `failed`. Cancellation requests
 transition active work through `cancelling` and remove private payloads after
 the worker releases them. Retry creates a new preflight and a new capture.
 GET and HEAD accept `If-None-Match` against the verified archive ETag and
-return 304 on a match after the same authorization and checksum checks.
+return 304 on a match. HEAD opens the artifact and checks its length and size limit. GET also verifies its BLAKE3 digest once before streaming the same descriptor.
 Only succeeded jobs are downloadable. Cancellation or restart after the archive
 link but before durable success removes that still-unavailable artifact.
 

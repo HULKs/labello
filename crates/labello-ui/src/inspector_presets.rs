@@ -2112,6 +2112,7 @@ fn export_preset(preset: InspectorPreset) -> LabelloApp {
         .find(|class| task.allows_class(&class.class_id))
         .unwrap();
     let options = ExportOptions {
+        class_order: None,
         profile: ExportProfile::UltralyticsYoloDetectV1,
         classes: BTreeSet::from([ExportClassSelection {
             task_id: task.task_id.clone(),

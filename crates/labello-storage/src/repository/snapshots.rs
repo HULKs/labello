@@ -7,18 +7,56 @@ tokio::task_local! {
 
 impl DatasetRepository {
     pub async fn create_snapshot(&self) -> StorageResult<DatasetSnapshot> {
-        self.ensure_artifact_migration().await?;
         let snapshot_id = format!(
             "{}-{}",
             now().format("%Y%m%dT%H%M%S%.3fZ"),
             uuid::Uuid::new_v4().simple()
         );
+        self.build_snapshot(snapshot_id, None).await
+    }
+
+    pub(crate) async fn snapshot_for_job(
+        &self,
+        id: uuid::Uuid,
+        store: &crate::snapshot_jobs::SnapshotJobs,
+    ) -> StorageResult<DatasetSnapshot> {
+        self.build_snapshot(id.to_string(), Some((id, store))).await
+    }
+
+    pub async fn recover_snapshot(&self, id: uuid::Uuid) -> StorageResult<bool> {
+        let root = self.snapshots_dir();
+        let stage = root.join(format!(".{id}.tmp"));
+        if tokio::fs::try_exists(&stage).await.with_path(&stage)? {
+            tokio::fs::remove_dir_all(&stage).await.with_path(&stage)?;
+        }
+        match self.snapshot_manifest(&id.to_string()).await {
+            Ok(manifest) => Ok(manifest.snapshot_id == id.to_string()),
+            Err(StorageError::NotFound(_)) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn snapshot_manifest(&self, id: &str) -> StorageResult<DatasetSnapshot> {
+        validate_snapshot_segment(id)?;
+        read_current_json(
+            &self
+                .snapshots_dir()
+                .join(id)
+                .join(paths::SNAPSHOT_MANIFEST_FILE),
+        )
+        .await
+    }
+
+    async fn build_snapshot(
+        &self,
+        snapshot_id: String,
+        job: Option<(uuid::Uuid, &crate::snapshot_jobs::SnapshotJobs)>,
+    ) -> StorageResult<DatasetSnapshot> {
+        self.ensure_artifact_migration().await?;
         let snapshots_dir = self.snapshots_dir();
         let temporary = snapshots_dir.join(format!(".{snapshot_id}.tmp"));
         let destination = snapshots_dir.join(&snapshot_id);
-        tokio::fs::create_dir_all(&temporary)
-            .await
-            .with_path(&temporary)?;
+        crate::fsjson::create_dir_all_synced(&temporary).await?;
 
         let result = async {
             let mut files = Vec::new();
@@ -44,11 +82,18 @@ impl DatasetRepository {
             let imports = self
                 .snapshot_import_records(&config.dataset_id, &temporary, &mut files)
                 .await?;
-            for image in index
+            let total = index.images_by_hash.len() + index.detached_by_hash.len();
+            for (processed, image) in index
                 .images_by_hash
                 .values()
                 .chain(index.detached_by_hash.values())
+                .enumerate()
             {
+                if let Some((id, store)) = job
+                    && processed % 16 == 0
+                {
+                    store.checkpoint(id, processed, total, false).await?;
+                }
                 let events_path = self.events_path(&image.image_id);
                 let event_log = {
                     let lock = self.image_lock(&image.image_id);
@@ -117,6 +162,9 @@ impl DatasetRepository {
                     crate::changes::Change::DatasetJobs(dataset.clone()),
                 )
             });
+            if let Some((id, store)) = job {
+                store.checkpoint(id, total, total, true).await?;
+            }
             crate::fsjson::publish_file(temporary.clone(), &destination, notice).await?;
             Ok(manifest)
         }
@@ -134,6 +182,13 @@ impl DatasetRepository {
     }
 
     pub async fn list_snapshots(&self) -> StorageResult<Vec<DatasetSnapshot>> {
+        self.snapshot_catalog(|manifest| manifest).await
+    }
+
+    pub async fn snapshot_catalog<T>(
+        &self,
+        project: impl Fn(DatasetSnapshot) -> T,
+    ) -> StorageResult<Vec<T>> {
         let directory = self.snapshots_dir();
         if !tokio::fs::try_exists(&directory)
             .await
@@ -144,7 +199,7 @@ impl DatasetRepository {
         let mut entries = tokio::fs::read_dir(&directory)
             .await
             .with_path(&directory)?;
-        let mut snapshots: Vec<DatasetSnapshot> = Vec::new();
+        let mut snapshots: Vec<(labello_domain::Timestamp, T)> = Vec::new();
         while let Some(entry) = entries.next_entry().await.with_path(&directory)? {
             if !entry.file_type().await.with_path(entry.path())?.is_dir()
                 || entry.file_name().to_string_lossy().starts_with('.')
@@ -156,11 +211,57 @@ impl DatasetRepository {
                 .await
                 .with_path(&manifest_path)?
             {
-                snapshots.push(read_current_json(&manifest_path).await?);
+                let manifest: DatasetSnapshot = read_current_json(&manifest_path).await?;
+                snapshots.push((manifest.created_at, project(manifest)));
             }
         }
-        snapshots.sort_by_key(|snapshot| std::cmp::Reverse(snapshot.created_at));
-        Ok(snapshots)
+        snapshots.sort_by_key(|snapshot| std::cmp::Reverse(snapshot.0));
+        Ok(snapshots.into_iter().map(|(_, row)| row).collect())
+    }
+
+    pub fn write_snapshot_archive(
+        &self,
+        id: &str,
+        manifest: &DatasetSnapshot,
+        output: impl std::io::Write,
+    ) -> std::io::Result<()> {
+        let root = self.snapshots_dir();
+        validate_snapshot_segment(id).map_err(|_| std::io::Error::other("invalid snapshot id"))?;
+        let mut tar = tar::Builder::new(output);
+        for (path, expected) in manifest
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), Some(f)))
+            .chain(std::iter::once((paths::SNAPSHOT_MANIFEST_FILE, None)))
+        {
+            if std::path::Path::new(path)
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+            {
+                return Err(std::io::Error::other("invalid snapshot member"));
+            }
+            let mut file = paths::open_regular(&root, &Path::new(id).join(path))
+                .map_err(|_| std::io::Error::other("invalid snapshot member"))?;
+            let size = file.metadata()?.len();
+            if expected.is_some_and(|f| f.byte_size != size) {
+                return Err(std::io::Error::other("snapshot member changed"));
+            }
+            let mut header = tar::Header::new_gnu();
+            header.set_size(size);
+            header.set_mode(0o600);
+            let mut reader = CheckedMember {
+                file: &mut file,
+                hash: blake3::Hasher::new(),
+                read: 0,
+            };
+            tar.append_data(&mut header, path, &mut reader)?;
+            if reader.read != size
+                || expected.is_some_and(|f| reader.hash.finalize().to_hex().as_str() != f.blake3)
+            {
+                return Err(std::io::Error::other("snapshot member changed"));
+            }
+        }
+        tar.finish()
     }
 
     pub async fn snapshot_file(
@@ -168,6 +269,20 @@ impl DatasetRepository {
         snapshot_id: &str,
         relative_path: &str,
     ) -> StorageResult<Vec<u8>> {
+        use tokio::io::AsyncReadExt;
+        let mut file = self.open_snapshot_file(snapshot_id, relative_path).await?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .await
+            .with_path(relative_path)?;
+        Ok(bytes)
+    }
+
+    pub async fn open_snapshot_file(
+        &self,
+        snapshot_id: &str,
+        relative_path: &str,
+    ) -> StorageResult<tokio::fs::File> {
         validate_snapshot_segment(snapshot_id)?;
         let relative = Path::new(relative_path);
         if relative.as_os_str().is_empty()
@@ -190,7 +305,12 @@ impl DatasetRepository {
             return Err(StorageError::NotFound(snapshot.join(relative)));
         }
         let path = snapshot.join(relative);
-        tokio::fs::read(&path).await.with_path(path)
+        let file = paths::open_regular(
+            &self.snapshots_dir(),
+            &Path::new(snapshot_id).join(relative),
+        )
+        .with_path(path)?;
+        Ok(tokio::fs::File::from_std(file))
     }
 
     async fn snapshot_copy_file(
@@ -307,6 +427,20 @@ impl DatasetRepository {
     }
 }
 
+struct CheckedMember<'a> {
+    file: &'a mut std::fs::File,
+    hash: blake3::Hasher,
+    read: u64,
+}
+impl std::io::Read for CheckedMember<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.file.read(buf)?;
+        self.hash.update(&buf[..n]);
+        self.read += n as u64;
+        Ok(n)
+    }
+}
+
 async fn write_snapshot_bytes(
     root: &Path,
     relative_path: &str,
@@ -315,9 +449,9 @@ async fn write_snapshot_bytes(
 ) -> StorageResult<()> {
     let path = root.join(relative_path);
     if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await.with_path(parent)?;
+        crate::fsjson::create_dir_all_synced(parent).await?;
     }
-    tokio::fs::write(&path, bytes).await.with_path(&path)?;
+    crate::fsjson::write_bytes_atomic(&path, bytes).await?;
     files.push(SnapshotFileEntry {
         path: relative_path.to_string(),
         byte_size: bytes.len() as u64,
@@ -327,12 +461,7 @@ async fn write_snapshot_bytes(
 }
 
 fn validate_snapshot_segment(value: &str) -> StorageResult<()> {
-    if value.is_empty()
-        || value == "."
-        || value == ".."
-        || value.contains('/')
-        || value.contains('\\')
-    {
+    if value.is_empty() || value.starts_with('.') || value.contains('/') || value.contains('\\') {
         Err(StorageError::OutsideDatasetRoot(PathBuf::from(value)))
     } else {
         Ok(())

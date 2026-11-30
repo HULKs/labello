@@ -16,6 +16,8 @@ labello-domain = { path = "../labello-domain" }
 labello-contract = { path = "../labello-contract" }
 mime_guess.workspace = true
 parking_lot.workspace = true
+tar.workspace = true
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true

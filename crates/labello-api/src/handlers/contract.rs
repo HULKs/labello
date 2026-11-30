@@ -104,6 +104,19 @@ pub(super) fn tutorial_image(mut op: TransformOperation<'_>) -> TransformOperati
         .response::<404, Json<ErrorEnvelope>>()
 }
 
+pub(super) fn snapshot_download<'a>(
+    mut op: TransformOperation<'a>,
+    id: &str,
+    media: &str,
+) -> TransformOperation<'a> {
+    let headers = json!({"Cache-Control":header_schema(),"Content-Disposition":header_schema(),"Content-Type":header_schema()});
+    op.inner_mut().responses=Some(serde_json::from_value(json!({"200":{"description":"Private snapshot attachment","headers":headers,"content":{(media):{"schema":{"type":"string","format":"binary"}}}}})).expect("snapshot download contract"));
+    op.id(id)
+        .security_requirement("session")
+        .response::<401, Json<ErrorEnvelope>>()
+        .response::<404, Json<ErrorEnvelope>>()
+}
+
 fn archive(mut op: TransformOperation<'_>, head: bool) -> TransformOperation<'_> {
     let mut headers = json!({});
     for name in [

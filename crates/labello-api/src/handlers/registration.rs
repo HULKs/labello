@@ -92,6 +92,48 @@ fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
                 statistics::operation::<CurrentUserActivity>(op, "workspaceStatisticsHeader")
             }),
         )
+        .api_route(
+            "/datasets/{dataset_id}/exports/dry-run",
+            post_with(exports::dry_run, |op| {
+                contract::work_command(op).id("previewExport")
+            }),
+        )
+        .api_route(
+            "/jobs/export",
+            post_with(exports::submit, |op| {
+                contract::work_command(op).id("createExport")
+            }),
+        )
+        .api_route(
+            "/jobs/snapshot",
+            post_with(snapshots::submit, |op| {
+                contract::work_command(op).id("createSnapshot")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/snapshots/catalog",
+            get_with(snapshots::catalog, |op| {
+                op.id("snapshotCatalog").security_requirement("session")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/snapshots/{snapshot_id}/manifest",
+            get_with(snapshots::manifest, |op| {
+                contract::snapshot_download(op, "snapshotManifest", "application/json")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/snapshots/{snapshot_id}/archive",
+            get_with(snapshots::archive, |op| {
+                contract::snapshot_download(op, "snapshotArchive", "application/x-tar")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/exports/{job_id}/diagnostics",
+            get_with(exports::diagnostics, |op| {
+                op.id("exportDiagnostics").security_requirement("session")
+            }),
+        )
         .api_route("/events", get_with(events::events, contract::events))
         .api_route(
             "/jobs",

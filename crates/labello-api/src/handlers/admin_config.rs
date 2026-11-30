@@ -144,23 +144,6 @@ pub(super) struct Preview {
     tasks: Vec<AdminTask>,
 }
 
-// The persisted domain uses schemars 0.8. Inline its nested schemas at the aide 0.9 boundary.
-macro_rules! contract_schema {
-    ($ty:ty) => {
-        impl schemars::JsonSchema for $ty {
-            fn schema_name() -> std::borrow::Cow<'static, str> {
-                stringify!($ty).into()
-            }
-            fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-                let mut settings = domain_schema::r#gen::SchemaSettings::draft07();
-                settings.inline_subschemas = true;
-                let schema = settings.into_generator().subschema_for::<Self>();
-                serde_json::from_value(serde_json::to_value(schema).expect("domain schema"))
-                    .expect("JSON schema")
-            }
-        }
-    };
-}
 contract_schema!(Configuration);
 contract_schema!(Preview);
 

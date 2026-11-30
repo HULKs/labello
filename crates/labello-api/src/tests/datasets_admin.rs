@@ -739,6 +739,7 @@ async fn schema_copy_preserves_definitions_and_isolates_dataset_data() {
         (labello_domain::ExportProfile::UltralyticsYoloPoseV1, "pose:pixel"),
     ] {
         let options = labello_domain::ExportOptions {
+            class_order: None,
             profile,
             classes: BTreeSet::from([labello_domain::ExportClassSelection {
                 task_id: task_id.into(), class_id: "pixel".into(),

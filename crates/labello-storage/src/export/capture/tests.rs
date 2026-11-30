@@ -96,6 +96,7 @@ pub(crate) async fn fixture() -> (tempfile::TempDir, DatasetRepository, ExportOp
     }
     repository.save_images_index(&index).await.unwrap();
     let options = ExportOptions {
+        class_order: None,
         profile: ExportProfile::UltralyticsYoloDetectV1,
         classes: BTreeSet::from([ExportClassSelection {
             task_id: "boxes".into(),
@@ -138,11 +139,12 @@ async fn immutable_capture_preserves_verified_empty_split_hash_and_exact_event_c
     let cancel = Arc::new(AtomicBool::new(false));
     let capture = prepare(
         repository.clone(),
-        spool.path().into(),
+        Some(spool.path().into()),
         "job".into(),
         options,
         limits.clone(),
         Arc::clone(&cancel),
+        None,
     )
     .await
     .unwrap();
@@ -262,11 +264,12 @@ async fn split_conflicts_and_unmapped_known_objects_block_the_entire_artifact() 
     let spool = tempfile::tempdir().unwrap();
     let capture = prepare(
         repository.clone(),
-        spool.path().into(),
+        Some(spool.path().into()),
         "job".into(),
         options.clone(),
         ExportLimits::default(),
         Arc::new(AtomicBool::new(false)),
+        None,
     )
     .await
     .unwrap();
@@ -283,11 +286,12 @@ async fn split_conflicts_and_unmapped_known_objects_block_the_entire_artifact() 
     assert!(
         prepare(
             repository.clone(),
-            spool.path().into(),
+            Some(spool.path().into()),
             "job".into(),
             options.clone(),
             ExportLimits::default(),
-            Arc::new(AtomicBool::new(false))
+            Arc::new(AtomicBool::new(false)),
+            None
         )
         .await
         .unwrap()
@@ -310,11 +314,12 @@ async fn split_conflicts_and_unmapped_known_objects_block_the_entire_artifact() 
     let spool = tempfile::tempdir().unwrap();
     let capture = prepare(
         repository,
-        spool.path().into(),
+        Some(spool.path().into()),
         "job".into(),
         options,
         ExportLimits::default(),
         Arc::new(AtomicBool::new(false)),
+        None,
     )
     .await
     .unwrap();
@@ -350,11 +355,12 @@ async fn split_filter_skips_unselected_images_before_reading_their_events() {
     let spool = tempfile::tempdir().unwrap();
     let capture = prepare(
         repository,
-        spool.path().into(),
+        Some(spool.path().into()),
         "job".into(),
         options,
         ExportLimits::default(),
         Arc::new(AtomicBool::new(false)),
+        None,
     )
     .await
     .unwrap();
@@ -382,7 +388,7 @@ async fn split_filter_skips_unselected_images_before_reading_their_events() {
 fn streamed_metadata_preserves_checksum_and_respects_explicit_quota_and_cancel() {
     let root = tempfile::tempdir().unwrap();
     let mut writer = PayloadWriter {
-        root: root.path().into(),
+        root: Some(root.path().into()),
         files: vec![],
         metadata_bytes: 0,
         manifest_bytes: 0,

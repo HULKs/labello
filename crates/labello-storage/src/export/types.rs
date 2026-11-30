@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::ExportFailure;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportOmittedImage {
     pub image_id: ImageId,
@@ -19,6 +19,17 @@ pub struct ExportOmittedImage {
 pub struct ExportBlocker {
     pub image_id: ImageId,
     pub reason: ExportFailure,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub memberships: Vec<String>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExportDiagnostic {
+    Omitted(ExportOmittedImage),
+    Blocked(ExportBlocker),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +79,12 @@ impl ExportPhase {
 pub struct ExportJob {
     pub job_id: String,
     pub dataset_id: DatasetId,
+    #[serde(default)]
+    pub revision: Option<String>,
+    #[serde(default)]
+    pub progress: labello_contract::jobs::JobProgress,
+    #[serde(default)]
+    pub creator: Option<labello_domain::UserId>,
     pub options: ExportOptions,
     pub phase: ExportPhase,
     pub summary: Option<ExportSummary>,
@@ -77,4 +94,55 @@ pub struct ExportJob {
     pub expires_at: Timestamp,
     pub archive_bytes: Option<u64>,
     pub archive_blake3: Option<String>,
+}
+
+impl ExportJob {
+    pub fn resource(&self) -> labello_contract::jobs::JobResource {
+        use ExportPhase::*;
+        use labello_contract::jobs::*;
+        let (phase, outcome) = match self.phase {
+            Capturing => (JobPhase::Scanning, None),
+            Ready | Building => (JobPhase::Publishing, None),
+            Cancelling => (JobPhase::CancelPending, None),
+            Cancelled => (JobPhase::Finished, Some(JobOutcome::Cancelled)),
+            Succeeded => (JobPhase::Finished, Some(JobOutcome::Completed)),
+            Blocked | Failed => (
+                JobPhase::Finished,
+                Some(match self.failure {
+                    Some(ExportFailure::SourceChanged) => JobOutcome::InputsChanged,
+                    Some(ExportFailure::Interrupted) => JobOutcome::Interrupted,
+                    _ => JobOutcome::Failed,
+                }),
+            ),
+        };
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let images = self
+            .summary
+            .as_ref()
+            .map_or(0, |s| count(s.included_images));
+        JobResource {
+            id: self.job_id.clone(),
+            dataset: Some(self.dataset_id.to_string()),
+            creator: self
+                .creator
+                .as_ref()
+                .map_or_else(|| "unknown".into(), ToString::to_string),
+            kind: JobKind::Export,
+            phase,
+            outcome,
+            progress: self.progress,
+            cancelable: matches!(self.phase, Capturing | Ready | Building),
+            diagnostics_link: format!(
+                "datasets/{}/exports/{}/diagnostics",
+                self.dataset_id, self.job_id
+            ),
+            payload: JobPayload::Export {
+                images,
+                objects: self.summary.as_ref().map_or(0, |s| count(s.objects)),
+                omitted: self.summary.as_ref().map_or(0, |s| count(s.omitted_images)),
+                expires_at: self.expires_at.to_rfc3339(),
+            },
+            recoverable_action: None,
+        }
+    }
 }

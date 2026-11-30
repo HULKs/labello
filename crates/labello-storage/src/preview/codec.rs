@@ -3,50 +3,11 @@ use image::{ImageDecoder, ImageReader};
 use std::{
     fs::File,
     io::{Cursor, Read},
-    path::{Component, Path},
+    path::Path,
 };
 
 pub(super) fn open_regular(root: &Path, relative: &Path) -> Result<File, PreviewError> {
-    if relative.as_os_str().is_empty()
-        || relative
-            .components()
-            .any(|part| !matches!(part, Component::Normal(_)))
-    {
-        return Err(PreviewError::Source);
-    }
-    #[cfg(target_os = "linux")]
-    let file = {
-        use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
-        let directory = File::open(root).map_err(|_| PreviewError::Source)?;
-        let fd = openat2(
-            &directory,
-            relative,
-            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-            Mode::empty(),
-            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-        )
-        .map_err(|_| PreviewError::Source)?;
-        File::from(fd)
-    };
-    #[cfg(not(target_os = "linux"))]
-    let file = {
-        let mut path = root.to_path_buf();
-        for part in relative.components() {
-            path.push(part);
-            if std::fs::symlink_metadata(&path)
-                .map_err(|_| PreviewError::Source)?
-                .file_type()
-                .is_symlink()
-            {
-                return Err(PreviewError::Source);
-            }
-        }
-        File::open(path).map_err(|_| PreviewError::Source)?
-    };
-    if !file.metadata().map_err(|_| PreviewError::Source)?.is_file() {
-        return Err(PreviewError::Source);
-    }
-    Ok(file)
+    crate::paths::open_regular(root, relative).map_err(|_| PreviewError::Source)
 }
 
 pub(super) fn source_bytes(

@@ -26,6 +26,24 @@ use crate::{
     error::{ApiError, ApiResult},
 };
 
+// The persisted domain uses schemars 0.8. Inline its nested schemas at the aide 0.9 boundary.
+macro_rules! contract_schema {
+    ($ty:ty) => {
+        impl schemars::JsonSchema for $ty {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                stringify!($ty).into()
+            }
+            fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                let mut settings = domain_schema::r#gen::SchemaSettings::draft07();
+                settings.inline_subschemas = true;
+                let schema = settings.into_generator().subschema_for::<Self>();
+                serde_json::from_value(serde_json::to_value(schema).expect("domain schema"))
+                    .expect("JSON schema")
+            }
+        }
+    };
+}
+
 mod admin_config;
 mod admin_schema;
 mod box_objects;
@@ -44,6 +62,7 @@ mod jobs;
 mod oauth_routes;
 pub(crate) mod prelabels;
 mod presence;
+mod snapshots;
 mod statistics;
 mod tutorial;
 mod workflow;
@@ -598,16 +617,30 @@ async fn download_snapshot_file(
     Path((dataset_id, snapshot_id, file_path)): Path<(DatasetId, String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<impl IntoResponse> {
-    let actor = actor_from_headers(&state, &headers)?;
-    let repo = state.repo(&dataset_id)?;
-    let metadata = repo.load_dataset_config().await?;
-    ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
-    let bytes = repo.snapshot_file(&snapshot_id, &file_path).await?;
+    let (repo, _) = snapshots::authorized(&state, &headers, &dataset_id).await?;
+    let file = repo.open_snapshot_file(&snapshot_id, &file_path).await?;
+    let length = file
+        .metadata()
+        .await
+        .map_err(|_| ApiError::Internal("snapshot member unavailable".into()))?
+        .len();
+    let body = Body::from_stream(futures::stream::try_unfold(file, |mut file| async move {
+        use tokio::io::AsyncReadExt;
+        let mut buffer = vec![0; 64 * 1024];
+        let n = file.read(&mut buffer).await?;
+        buffer.truncate(n);
+        Ok::<_, std::io::Error>((n != 0).then_some((axum::body::Bytes::from(buffer), file)))
+    }));
     let media_type = mime_guess::from_path(&file_path).first_or_octet_stream();
     let file_name = file_path.rsplit('/').next().unwrap_or("snapshot-file");
     let disposition = format!("attachment; filename=\"{}\"", file_name.replace('"', ""));
     Ok((
         [
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-store"),
+            ),
+            (header::CONTENT_LENGTH, HeaderValue::from(length)),
             (
                 header::CONTENT_TYPE,
                 HeaderValue::from_str(media_type.as_ref())
@@ -619,7 +652,7 @@ async fn download_snapshot_file(
                     .map_err(|error| ApiError::Internal(error.to_string()))?,
             ),
         ],
-        Body::from(bytes),
+        body,
     ))
 }
 

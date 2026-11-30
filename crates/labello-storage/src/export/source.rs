@@ -119,6 +119,10 @@ impl Source {
         Ok(())
     }
 
+    pub fn open_original(&self, image: &ImageRecord) -> Result<File, ExportFailure> {
+        open_regular(&self.root, &image.canonical_path)
+    }
+
     /// The caller creates an exclusive private destination and accounts aggregate bytes.
     pub fn copy_original(
         &self,

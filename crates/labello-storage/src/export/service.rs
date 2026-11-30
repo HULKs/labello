@@ -106,11 +106,66 @@ impl ExportService {
         Ok(result)
     }
 
+    pub async fn activity(
+        &self,
+    ) -> Result<Vec<labello_contract::jobs::JobResource>, ExportFailure> {
+        let mut jobs = self.inner.jobs.lock().await;
+        self.prune(&mut jobs).await?;
+        Ok(jobs.values().map(|e| e.job.resource()).collect())
+    }
+    pub async fn resource(
+        &self,
+        id: &str,
+    ) -> Result<Option<labello_contract::jobs::JobResource>, ExportFailure> {
+        let mut jobs = self.inner.jobs.lock().await;
+        self.prune(&mut jobs).await?;
+        Ok(jobs.get(id).map(|e| e.job.resource()))
+    }
+
     pub async fn preflight(
         &self,
         dataset_id: &DatasetId,
         repository: DatasetRepository,
         options: ExportOptions,
+    ) -> Result<ExportJob, ExportFailure> {
+        self.admit(dataset_id, repository, options, None, None)
+            .await
+    }
+
+    pub async fn dry_run(
+        &self,
+        dataset: &DatasetId,
+        repository: DatasetRepository,
+        options: ExportOptions,
+    ) -> Result<(String, super::ExportSummary), ExportFailure> {
+        let _permit = self
+            .inner
+            .workers
+            .try_acquire()
+            .map_err(|_| ExportFailure::Busy)?;
+        let preview = capture::prepare(
+            repository,
+            None,
+            uuid::Uuid::nil().to_string(),
+            options,
+            self.inner.limits.clone(),
+            Default::default(),
+            None,
+        )
+        .await?;
+        if preview.dataset_id() != dataset {
+            return Err(ExportFailure::SourceChanged);
+        }
+        Ok((preview.revision, preview.summary))
+    }
+
+    pub async fn admit(
+        &self,
+        dataset_id: &DatasetId,
+        repository: DatasetRepository,
+        options: ExportOptions,
+        creator: Option<labello_domain::UserId>,
+        revision: Option<String>,
     ) -> Result<ExportJob, ExportFailure> {
         dataset_id
             .validate_path_segment()
@@ -130,10 +185,13 @@ impl ExportService {
             return Err(ExportFailure::Limit);
         }
         let timestamp = now();
-        let job_id = uuid::Uuid::new_v4().to_string();
+        let job_id = uuid::Uuid::now_v7().to_string();
         let job = ExportJob {
             job_id: job_id.clone(),
             dataset_id: dataset_id.clone(),
+            creator,
+            revision: revision.clone(),
+            progress: Default::default(),
             options: options.clone(),
             phase: ExportPhase::Capturing,
             summary: None,
@@ -170,23 +228,89 @@ impl ExportService {
         );
         let service = self.clone();
         let limits = self.inner.limits.clone();
+        let automatic = revision.is_some();
+        let (ack, response) = tokio::sync::oneshot::channel();
+        let dataset = dataset_id.clone();
+        drop(jobs);
         tokio::spawn(async move {
-            let _permit = permit;
             let result = tokio::spawn(capture::prepare(
                 repository,
-                spool,
+                Some(spool),
                 job_id.clone(),
                 options,
                 limits,
                 cancel,
+                Some(service.clone()),
             ))
             .await
             .unwrap_or(Err(ExportFailure::Storage));
+            let result = result.and_then(|capture| {
+                let dir = service.job_dir(&job_id)?;
+                std::fs::rename(
+                    dir.join("spool/diagnostics.jsonl"),
+                    dir.join("diagnostics.jsonl"),
+                )
+                .map_err(|_| ExportFailure::Storage)?;
+
+                if revision.as_ref().is_some_and(|r| r != &capture.revision) {
+                    Err(ExportFailure::SourceChanged)
+                } else if automatic && !capture.summary.can_start() {
+                    Err(ExportFailure::NotReady)
+                } else {
+                    Ok(capture)
+                }
+            });
+            if automatic
+                && matches!(
+                    result,
+                    Err(ExportFailure::SourceChanged | ExportFailure::NotReady)
+                )
+            {
+                let mut jobs = service.inner.jobs.lock().await;
+                let error = result.err().expect("rejected export");
+                let notice = service
+                    .inner
+                    .feed
+                    .read()
+                    .clone()
+                    .map(|feed| (feed, crate::changes::Change::DatasetJobs(dataset.clone())));
+                let removed = crate::fsjson::remove_directory_with_notice(
+                    service.job_dir(&job_id).expect("new job ID"),
+                    notice,
+                )
+                .await;
+                if removed.is_ok() {
+                    jobs.remove(&job_id);
+                }
+                let _ = ack.send(Err(if removed.is_ok() {
+                    error
+                } else {
+                    ExportFailure::Storage
+                }));
+                return;
+            }
+            let failure = result.as_ref().err().copied();
             if service.finish_capture(&job_id, result).await.is_err() {
                 tracing::warn!(event = "export_status_write_failed", job_id = %job_id);
             }
+
+            if automatic {
+                let admitted = match failure {
+                    Some(error) => Err(error),
+                    None => {
+                        service
+                            .start_with_permit(&dataset, &job_id, Some(permit))
+                            .await
+                    }
+                };
+                let _ = ack.send(admitted);
+            }
         });
-        Ok(job)
+        if automatic {
+            response.await.map_err(|_| ExportFailure::Storage)?
+        } else {
+            Ok(job)
+        }
     }
 
     pub async fn job(
@@ -205,20 +329,34 @@ impl ExportService {
         dataset_id: &DatasetId,
         job_id: &str,
     ) -> Result<ExportJob, ExportFailure> {
+        self.start_with_permit(dataset_id, job_id, None).await
+    }
+
+    async fn start_with_permit(
+        &self,
+        dataset_id: &DatasetId,
+        job_id: &str,
+        permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    ) -> Result<ExportJob, ExportFailure> {
         self.job_dir(job_id)?;
         let mut jobs = self.inner.jobs.lock().await;
         self.prune(&mut jobs).await?;
         let current = entry(&jobs, dataset_id, job_id)?;
-        if current.job.phase != ExportPhase::Ready {
+        if current.job.phase != ExportPhase::Ready
+            || (current.job.revision.is_some() && permit.is_none())
+        {
             return Err(ExportFailure::NotReady);
         }
         let capture = Arc::clone(current.capture.as_ref().ok_or(ExportFailure::NotReady)?);
         if !capture.summary.can_start() {
             return Err(ExportFailure::NotReady);
         }
-        let permit = Arc::clone(&self.inner.workers)
-            .try_acquire_owned()
-            .map_err(|_| ExportFailure::Busy)?;
+        let permit = match permit {
+            Some(permit) => permit,
+            None => Arc::clone(&self.inner.workers)
+                .try_acquire_owned()
+                .map_err(|_| ExportFailure::Busy)?,
+        };
         let cancel = Arc::clone(&current.cancel);
         let mut job = current.job.clone();
         job.phase = ExportPhase::Building;
@@ -282,6 +420,16 @@ impl ExportService {
         dataset_id: &DatasetId,
         job_id: &str,
     ) -> Result<(File, ExportJob, tokio::sync::OwnedSemaphorePermit), ExportFailure> {
+        self.open_download(dataset_id, job_id, true).await
+    }
+
+    /// HEAD checks the open artifact and its length. GET also verifies its bytes.
+    pub async fn open_download(
+        &self,
+        dataset_id: &DatasetId,
+        job_id: &str,
+        verify_bytes: bool,
+    ) -> Result<(File, ExportJob, tokio::sync::OwnedSemaphorePermit), ExportFailure> {
         let job = self.job(dataset_id, job_id).await?;
         if job.phase != ExportPhase::Succeeded {
             return Err(ExportFailure::NotReady);
@@ -295,6 +443,16 @@ impl ExportService {
         let file = tokio::task::spawn_blocking(move || {
             let root = File::open(path).map_err(|_| ExportFailure::Storage)?;
             let mut file = archive::open_regular(&root, "dataset.zip")?;
+            let length = file.metadata().map_err(|_| ExportFailure::Storage)?.len();
+            if length > limits.max_archive_bytes.unwrap_or(u64::MAX) {
+                return Err(ExportFailure::Limit);
+            }
+            if Some(length) != expected.archive_bytes {
+                return Err(ExportFailure::Verification);
+            }
+            if !verify_bytes {
+                return Ok(file);
+            }
             let (bytes, hash) = hash_file(
                 &mut file,
                 limits.max_archive_bytes.unwrap_or(u64::MAX),
@@ -308,6 +466,51 @@ impl ExportService {
         .await
         .map_err(|_| ExportFailure::Storage)??;
         Ok((file, job, permit))
+    }
+
+    pub async fn diagnostics(
+        &self,
+        dataset: &DatasetId,
+        id: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<super::ExportDiagnostic>, ExportFailure> {
+        use std::io::{BufRead, BufReader};
+        let job = self.job(dataset, id).await?;
+        let path = self.job_dir(id)?.join("diagnostics.jsonl");
+        tokio::task::spawn_blocking(move || {
+            let file = match File::open(path) {
+                Ok(f) => f,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    let summary = job.summary.unwrap_or_default();
+                    return Ok(summary
+                        .blockers
+                        .into_iter()
+                        .map(super::ExportDiagnostic::Blocked)
+                        .chain(
+                            summary
+                                .omitted_samples
+                                .into_iter()
+                                .map(super::ExportDiagnostic::Omitted),
+                        )
+                        .skip(offset)
+                        .take(limit)
+                        .collect());
+                }
+                Err(_) => return Err(ExportFailure::Storage),
+            };
+            BufReader::new(file)
+                .lines()
+                .skip(offset)
+                .take(limit)
+                .map(|line| {
+                    serde_json::from_str(&line.map_err(|_| ExportFailure::Storage)?)
+                        .map_err(|_| ExportFailure::Storage)
+                })
+                .collect()
+        })
+        .await
+        .map_err(|_| ExportFailure::Storage)?
     }
 
     pub async fn shutdown(&self) {
@@ -325,11 +528,37 @@ impl ExportService {
         Ok(self.inner.path.join(job_id))
     }
 
+    pub(super) async fn checkpoint(
+        &self,
+        id: &str,
+        processed: usize,
+        total: usize,
+    ) -> Result<(), ExportFailure> {
+        let mut jobs = self.inner.jobs.lock().await;
+        let entry = jobs.get_mut(id).ok_or(ExportFailure::NotFound)?;
+        if entry.cancel.load(Ordering::Acquire) {
+            return Err(ExportFailure::Cancelled);
+        }
+        let mut job = entry.job.clone();
+        job.progress = labello_contract::jobs::JobProgress {
+            processed: processed.try_into().unwrap_or(u32::MAX),
+            total: Some(total.try_into().unwrap_or(u32::MAX)),
+        };
+        self.persist(&job).await?;
+        entry.job = job;
+        Ok(())
+    }
+
     async fn persist(&self, job: &ExportJob) -> Result<(), ExportFailure> {
         let notice = self.inner.feed.read().clone().map(|feed| {
             (
                 feed,
-                crate::changes::Change::DatasetJobs(job.dataset_id.clone()),
+                crate::changes::Change::JobProgress(
+                    job.dataset_id.clone(),
+                    uuid::Uuid::parse_str(&job.job_id).expect("validated export ID"),
+                    job.resource().phase,
+                    job.resource().progress,
+                ),
             )
         });
         crate::fsjson::write_json_with_notice(
@@ -374,6 +603,7 @@ impl ExportService {
                 None
             }
             Ok(capture) if capture.dataset_id() == &job.dataset_id => {
+                job.progress.processed = job.progress.total.unwrap_or_default();
                 job.summary = Some(capture.summary.clone());
                 if capture.summary.can_start() {
                     job.phase = ExportPhase::Ready;

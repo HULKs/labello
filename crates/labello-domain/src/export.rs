@@ -62,6 +62,9 @@ pub struct ExportClassSelection {
 pub struct ExportOptions {
     pub profile: ExportProfile,
     pub classes: BTreeSet<ExportClassSelection>,
+    /// A complete permutation of the selected identities. Absent on legacy requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class_order: Option<Vec<ExportClassSelection>>,
     /// Required even when every current image already has split provenance.
     pub fallback_split: ExportSplit,
     #[serde(default = "ExportSplit::all")]
@@ -88,6 +91,8 @@ pub enum ExportPolicyError {
     SelectionSize,
     #[error("select at least one export split")]
     NoSplits,
+    #[error("class order must include each selected identity exactly once")]
+    InvalidClassOrder,
     #[error("a selected task or class is missing or incompatible with the profile")]
     IncompatibleSelection,
     #[error("one class cannot be exported through multiple task identities")]
@@ -144,8 +149,22 @@ impl ExportOptions {
         }
         let mut class_ids = BTreeSet::new();
         let mut keypoint_count = None;
-        self.classes
-            .iter()
+        let selections: Vec<_> = if let Some(order) = &self.class_order {
+            if order.len() != self.classes.len()
+                || !order
+                    .iter()
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .eq(self.classes.iter())
+            {
+                return Err(ExportPolicyError::InvalidClassOrder);
+            }
+            order.iter().collect()
+        } else {
+            self.classes.iter().collect()
+        };
+        selections
+            .into_iter()
             .enumerate()
             .map(|(index, selection)| {
                 let task = dataset

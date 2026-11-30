@@ -16,6 +16,7 @@ pub mod prelabel;
 pub mod preview;
 pub mod repository;
 mod review_history;
+pub mod snapshot_jobs;
 pub mod stats;
 pub mod sync;
 

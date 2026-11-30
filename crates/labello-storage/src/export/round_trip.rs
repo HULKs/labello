@@ -461,6 +461,7 @@ async fn missing_upload_root_detaches_and_restores_annotated_image() {
             &config.dataset_id,
             repo.clone(),
             ExportOptions {
+                class_order: None,
                 profile: ExportProfile::UltralyticsYoloDetectV1,
                 classes: [ExportClassSelection {
                     task_id: "boxes-a".into(),
@@ -551,6 +552,7 @@ async fn both_profiles_round_trip_through_production_import_with_explicit_losses
             vec![("pose-a", "class-a"), ("pose-b", "class-b")]
         };
         let options = ExportOptions {
+            class_order: None,
             profile,
             classes: classes
                 .into_iter()
@@ -757,6 +759,7 @@ async fn copied_schema_exports_identical_class_and_keypoint_meanings() {
         (ExportProfile::UltralyticsYoloPoseV1, "pose"),
     ] {
         let options = ExportOptions {
+            class_order: None,
             profile,
             classes: ["a", "b"]
                 .into_iter()
@@ -839,6 +842,7 @@ async fn reordered_template_reports_the_incompatible_export_row() {
         .await
         .unwrap();
     let options = ExportOptions {
+        class_order: None,
         profile: ExportProfile::UltralyticsYoloPoseV1,
         classes: BTreeSet::from([ExportClassSelection {
             task_id: "pose-a".into(),

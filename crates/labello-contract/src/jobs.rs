@@ -55,6 +55,17 @@ pub struct IngestCounts {
 #[serde(rename_all = "camelCase")]
 pub enum JobPayload {
     Ingest(IngestCounts),
+    Export {
+        images: u32,
+        objects: u32,
+        omitted: u32,
+        #[serde(rename = "expiresAt")]
+        expires_at: String,
+    },
+    Snapshot {
+        #[serde(rename = "snapshotId")]
+        snapshot_id: String,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]

@@ -32,6 +32,8 @@ pub struct ApiState {
     session_cookie_secure: bool,
     pub(crate) server_store: ServerStore,
     pub(crate) preferences: labello_storage::UserPreferencesStore,
+    pub(crate) snapshot_downloads: Arc<tokio::sync::Semaphore>,
+    pub(crate) snapshot_jobs: labello_storage::snapshot_jobs::SnapshotJobs,
     pub(crate) ingest_jobs: labello_storage::ingest_jobs::IngestJobs,
     pub(crate) ingest_workers: Arc<AsyncMutex<crate::ingest_workers::Workers>>,
     repositories: Arc<Mutex<BTreeMap<DatasetId, Arc<DatasetRepository>>>>,
@@ -148,6 +150,28 @@ impl ApiState {
             None => Ok(None),
         }
     }
+    pub async fn shutdown_snapshots(&self) {
+        self.snapshot_jobs.shutdown().await;
+    }
+    pub async fn recover_snapshots(&self) -> ApiResult<()> {
+        use labello_contract::jobs::*;
+        for job in self.snapshot_jobs.list().await? {
+            if job.resource.phase != JobPhase::Finished {
+                let published = self.repo(&job.dataset)?.recover_snapshot(job.id).await?;
+                self.snapshot_jobs
+                    .finish(
+                        job.id,
+                        if published {
+                            JobOutcome::Completed
+                        } else {
+                            JobOutcome::Interrupted
+                        },
+                    )
+                    .await?;
+            }
+        }
+        Ok(())
+    }
     pub fn new(datasets_root: impl Into<PathBuf>) -> Self {
         let datasets_root = datasets_root.into();
         let changes = labello_storage::changes::ChangeFeed::default();
@@ -160,6 +184,11 @@ impl ApiState {
                 Default::default(),
             )
             .expect("default preview limits are valid"),
+            snapshot_downloads: Arc::new(tokio::sync::Semaphore::new(2)),
+            snapshot_jobs: labello_storage::snapshot_jobs::SnapshotJobs::new(
+                &datasets_root,
+                changes.clone(),
+            ),
             ingest_jobs: labello_storage::ingest_jobs::IngestJobs::new(
                 &datasets_root,
                 changes.clone(),

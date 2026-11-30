@@ -6,6 +6,7 @@ use crate::{
 
 fn options(profile: ExportProfile) -> ExportOptions {
     ExportOptions {
+        class_order: None,
         profile,
         classes: BTreeSet::new(),
         fallback_split: ExportSplit::Train,
@@ -153,7 +154,7 @@ fn mapping_preserves_distinct_class_identities_and_per_class_keypoint_order() {
     let b = add_class(&mut dataset, "b", "class_b", &["right", "left"]);
     let a = add_class(&mut dataset, "a", "class_a", &["tail", "nose"]);
     let mut options = options(ExportProfile::UltralyticsYoloPoseV1);
-    options.classes = BTreeSet::from([b, a.clone()]);
+    options.classes = BTreeSet::from([b.clone(), a.clone()]);
     let mapping = options.class_mapping(&dataset).unwrap();
     assert_eq!(mapping.len(), 2);
     assert_eq!(mapping[0].selection, a);
@@ -168,6 +169,15 @@ fn mapping_preserves_distinct_class_identities_and_per_class_keypoint_order() {
         mapping[1].skeleton.as_ref().unwrap().keypoints[0].name,
         "right"
     );
+    options.class_order = Some(vec![a.clone(), a.clone()]);
+    assert_eq!(
+        options.class_mapping(&dataset),
+        Err(ExportPolicyError::InvalidClassOrder)
+    );
+    options.class_order = Some(vec![b.clone(), a]);
+    let reordered = options.class_mapping(&dataset).unwrap();
+    assert_eq!(reordered[0].index, 0);
+    assert_eq!(reordered[0].selection, b);
     dataset.tasks[0].skeleton.as_mut().unwrap().keypoints.pop();
     assert_eq!(
         options.class_mapping(&dataset),
