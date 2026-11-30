@@ -401,6 +401,8 @@ async fn create_dataset_inner(
         metadata.copy_annotation_schema_from(&source);
         validate_annotation_schema(
             &metadata.label_classes,
+            &[],
+            false,
             &metadata.tasks,
             &metadata.prelabel_configs,
         )?;
@@ -844,6 +846,8 @@ async fn add_task(
     metadata.tasks.push(task.clone());
     validate_annotation_schema(
         &metadata.label_classes,
+        &metadata.label_classes,
+        metadata.schema_version == 4,
         &metadata.tasks,
         &metadata.prelabel_configs,
     )?;
@@ -996,6 +1000,8 @@ fn validate_config_update(
     }
     validate_annotation_schema(
         &request.label_classes,
+        &metadata.label_classes,
+        metadata.schema_version == 4,
         &request.tasks,
         &request.prelabel_configs,
     )?;

@@ -8,6 +8,17 @@ pub struct ConfigWriter<'a> {
 }
 
 impl ConfigWriter<'_> {
+    /// Publish the exact TOML bytes pinned by the offline upgrade journal.
+    pub(super) async fn publish_upgrade(self, bytes: &[u8]) -> StorageResult<()> {
+        let repo = self.repository;
+        crate::fsjson::write_bytes_with_notice(
+            &repo.dataset_path(),
+            bytes,
+            repo.progress_notice(crate::progress::Dirty::Config),
+        )
+        .await
+    }
+
     pub async fn commit(self, metadata: &DatasetMetadata) -> StorageResult<()> {
         let removed = self
             .previous_members
@@ -66,6 +77,15 @@ impl DatasetRepository {
         }
     }
 
+    // Admission is closed during upgrade. Use the normal writer lock without opening the dataset.
+    pub(super) async fn offline_config_writer(&self) -> ConfigWriter<'_> {
+        ConfigWriter {
+            repository: self,
+            previous_members: BTreeSet::new(),
+            _guard: self.review_config_lock.write().await,
+        }
+    }
+
     pub async fn config_writer(&self) -> StorageResult<(ConfigWriter<'_>, DatasetMetadata)> {
         self.ensure_artifact_migration().await?;
         let guard = self.review_config_lock.write().await;
@@ -107,6 +127,7 @@ impl DatasetRepository {
         DatasetConfig::from_metadata(metadata).validate_pose_templates()?;
         validate_current_review_config(metadata)?;
         metadata.bounding_box_visibility.validate()?;
+        validate_colours(metadata, &[])?;
         let path = self.dataset_path();
         let text = toml::to_string_pretty(&DatasetConfig::from_metadata(metadata))
             .with_toml_encode_path(&path)?;
@@ -192,8 +213,9 @@ impl DatasetRepository {
         }
         DatasetConfig::from_metadata(metadata).validate_pose_templates()?;
         validate_current_review_config(metadata)?;
+        let previous = self.read_committed_dataset_config().await?;
+        validate_colours(metadata, &previous.label_classes)?;
         if self.artifact_version() == 4 {
-            let previous = self.read_committed_dataset_config().await?;
             for (id, history) in previous.pose_templates {
                 metadata
                     .pose_templates
@@ -363,6 +385,23 @@ pub(super) fn extract_image_count_hint(text: &str) -> Option<usize> {
     } else {
         digits.parse().ok()
     }
+}
+
+fn validate_colours(
+    metadata: &DatasetMetadata,
+    previous: &[labello_domain::LabelClass],
+) -> StorageResult<()> {
+    labello_domain::class_palette::validate_colour_update(
+        &metadata.label_classes,
+        previous,
+        metadata.schema_version == 4,
+    )
+    .map_err(|(index, correction)| {
+        StorageError::InvalidAssignment(format!(
+            "labelClasses[{index}].color: {}",
+            correction.errors[0].code
+        ))
+    })
 }
 
 fn validate_current_review_config(metadata: &DatasetMetadata) -> StorageResult<()> {

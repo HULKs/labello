@@ -34,7 +34,16 @@ struct Journal {
     index: String,
     #[serde(default)]
     mappings: BTreeMap<TaskId, BTreeMap<ImageId, OperatorMapping>>,
+    #[serde(default)]
+    colours: Option<ColourJournal>,
     report: ReplayReport,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ColourJournal {
+    target: String,
+    changes: Vec<labello_domain::class_palette::ColourReplacement>,
+    complete: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -271,6 +280,13 @@ impl DatasetRepository {
         let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
         if config.schema_version != 4 || config.dataset_id != journal.dataset {
             return Err(invalid("v4 journal does not match dataset"));
+        }
+        if !journal
+            .colours
+            .as_ref()
+            .is_some_and(|record| record.complete && record.target == journal.config)
+        {
+            return Err(invalid("incomplete class colour migration; resume upgrade"));
         }
         config.validate_pose_templates()?;
         journal.validate_mappings(&config)
@@ -527,6 +543,7 @@ impl DatasetRepository {
                 phase: Phase::Prepared,
                 mappings: BTreeMap::new(),
                 report,
+                colours: None,
                 source_config: file_hash(&self.dataset_path()).await?,
                 source_index: optional_hash(&self.images_index_path()).await?,
                 source_schema: optional_hash(&self.schema_path()).await?,
@@ -539,6 +556,7 @@ impl DatasetRepository {
             journal
         };
         if journal.phase >= Phase::Verified {
+            self.upgrade_colours(&mut journal).await?;
             return Ok(journal.report);
         }
         let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
@@ -598,7 +616,76 @@ impl DatasetRepository {
         record_phase(&journal_path, &journal).await?;
         journal.phase = Phase::Verified;
         record_phase(&journal_path, &journal).await?;
+        self.upgrade_colours(&mut journal).await?;
         Ok(report)
+    }
+
+    async fn upgrade_colours(&self, journal: &mut Journal) -> StorageResult<()> {
+        if journal.colours.as_ref().is_some_and(|c| c.complete) {
+            return Ok(());
+        }
+        let writer = self.offline_config_writer().await;
+        let directory = self.v4_directory();
+        let staged = directory.join("class-colours.toml");
+        let path = self.dataset_path();
+        let current = file_hash(&path).await?;
+        if journal.colours.is_none() {
+            if current != journal.config {
+                return Err(invalid(
+                    "verified configuration changed before colour migration",
+                ));
+            }
+            let mut config: DatasetConfig = read_toml(&path).await?;
+            let changes = labello_domain::class_palette::migrate_colours(&mut config.label_classes);
+            let target = if changes.is_empty() {
+                current.clone()
+            } else {
+                let mut document: toml::Table = read_toml(&path).await?;
+                let classes = document
+                    .get_mut("labelClasses")
+                    .and_then(|v| v.as_array_mut())
+                    .ok_or_else(|| invalid("missing class rows"))?;
+                for (row, class) in classes.iter_mut().zip(config.label_classes) {
+                    row["color"] = class.color.into();
+                }
+                write_toml_atomic(&staged, &document).await?;
+                file_hash(&staged).await?
+            };
+            journal.colours = Some(ColourJournal {
+                target,
+                changes,
+                complete: false,
+            });
+            record_phase(&directory.join(JOURNAL), journal).await?;
+        }
+        #[cfg(test)]
+        if COLOUR_CRASH
+            .try_with(|published| !published)
+            .unwrap_or(false)
+        {
+            return Err(invalid("injected crash before colour publication"));
+        }
+        let record = journal.colours.as_mut().expect("prepared colour journal");
+        if current != record.target {
+            if current != journal.config {
+                return Err(invalid("configuration changed during colour migration"));
+            }
+            let bytes = tokio::fs::read(&staged).await.with_path(&staged)?;
+            if blake3::hash(&bytes).to_hex().as_str() != record.target {
+                return Err(invalid("staged colour configuration hash mismatch"));
+            }
+            writer.publish_upgrade(&bytes).await?;
+        }
+        #[cfg(test)]
+        if COLOUR_CRASH
+            .try_with(|published| *published)
+            .unwrap_or(false)
+        {
+            return Err(invalid("injected crash after colour publication"));
+        }
+        journal.config.clone_from(&record.target);
+        record.complete = true;
+        record_phase(&directory.join(JOURNAL), journal).await
     }
 
     /// Bind this image's ambiguous history to the named layout for future work.
@@ -680,6 +767,9 @@ impl DatasetRepository {
         self.validate_admission(journal).await
     }
 }
+
+#[cfg(test)]
+tokio::task_local! { static COLOUR_CRASH: bool; }
 
 #[cfg(test)]
 tokio::task_local! { static CRASH: Phase; }
@@ -838,7 +928,17 @@ impl DatasetRepository {
         if self.load_import_manifests().await? != upgraded.load_import_manifests().await? {
             return Err(invalid("committed import manifests differ"));
         }
-        let original = DatasetConfig::from_metadata(&before);
+        let mut original = DatasetConfig::from_metadata(&before);
+        let expected = labello_domain::class_palette::migrate_colours(&mut original.label_classes);
+        if !journal
+            .colours
+            .as_ref()
+            .is_some_and(|record| record.changes == expected)
+        {
+            return Err(invalid(
+                "recorded colour replacements differ from rehearsal",
+            ));
+        }
         let mut next = DatasetConfig::from_metadata(&after);
         let record = next
             .migration_history

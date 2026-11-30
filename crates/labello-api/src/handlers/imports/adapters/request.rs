@@ -626,24 +626,7 @@ fn validate_plan_update_against_current(
             if let Err(correction) =
                 labello_domain::class_palette::validate_class_colour(&mapping.color, others)
             {
-                return Err(ApiError::Validation(
-                    correction
-                        .errors
-                        .into_iter()
-                        .map(|error| {
-                            let mut params =
-                                BTreeMap::from([("nearest".into(), correction.nearest.clone())]);
-                            if let Some(id) = error.other_class {
-                                params.insert("classId".into(), id.into());
-                            }
-                            labello_contract::FieldError {
-                                path: path("color"),
-                                code: error.code.into(),
-                                params,
-                            }
-                        })
-                        .collect(),
-                ));
+                return Err(ApiError::class_colour(path("color"), correction));
             }
         }
     }

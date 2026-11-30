@@ -31,7 +31,7 @@ async fn fixture() -> (
         assigned_by: None,
     });
     metadata.label_classes = serde_json::from_value(serde_json::json!([
-        {"classId":"person","name":"Person","color":"#ffffff","description":null}
+        {"classId":"person","name":"Person","color":"#ff9a2e","description":null}
     ]))
     .unwrap();
     metadata.tasks = serde_json::from_value(serde_json::json!([

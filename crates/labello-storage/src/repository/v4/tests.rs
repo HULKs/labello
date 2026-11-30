@@ -637,3 +637,89 @@ async fn saved_pose_edits_require_sealed_mappings_even_after_retirement() {
         assert!(!staged.exists());
     }
 }
+
+#[tokio::test]
+async fn colour_publication_resumes_with_one_record_and_preserves_corrections_policy() {
+    for version in [2, 3] {
+        for published in [false, true] {
+            for compliant in [false, true] {
+                let directory = tempfile::tempdir().unwrap();
+                let repo = fixture(directory.path(), version).await;
+                let mut config: DatasetConfig = read_toml(&repo.dataset_path()).await.unwrap();
+                let pose: DatasetConfig =
+                    toml::from_str(include_str!("../../../tests/fixtures/dataset-pose-v4.toml"))
+                        .unwrap();
+                config.tasks = pose.tasks;
+                config.tasks[0].review.allow_reviewer_corrections = published;
+                let colours: &[&str] = if compliant {
+                    &["#FF9A2E"]
+                } else {
+                    &["#ffffff", "#FF9A2E", "#ff9a2f", "oops"]
+                };
+                config.label_classes = colours
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| labello_domain::LabelClass {
+                        class_id: format!("class{i}").into(),
+                        name: format!("Class {i}"),
+                        color: c.to_string(),
+                        description: None,
+                    })
+                    .collect();
+                write_toml_atomic(&repo.dataset_path(), &config)
+                    .await
+                    .unwrap();
+                assert!(
+                    COLOUR_CRASH
+                        .scope(published, repo.upgrade_v4())
+                        .await
+                        .is_err()
+                );
+                let resumed = DatasetRepository::new(directory.path());
+                assert!(resumed.activate_v4().await.is_err());
+                let plan = resumed.v4_journal().await.unwrap().unwrap();
+                let before = std::fs::read(repo.dataset_path()).unwrap();
+                resumed.upgrade_v4().await.unwrap();
+                let committed = std::fs::read(repo.dataset_path()).unwrap();
+                if compliant || published {
+                    assert_eq!(before, committed);
+                }
+                resumed.upgrade_v4().await.unwrap();
+                assert_eq!(committed, std::fs::read(repo.dataset_path()).unwrap());
+                let record = resumed
+                    .v4_journal()
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .colours
+                    .unwrap();
+                assert!(record.complete);
+                assert_eq!(record.changes, plan.colours.unwrap().changes);
+                let current: DatasetConfig = read_toml(&repo.dataset_path()).await.unwrap();
+                assert_eq!(
+                    current.tasks[0].review.allow_reviewer_corrections,
+                    published
+                );
+                if compliant {
+                    assert!(record.changes.is_empty());
+                    assert_eq!(current.label_classes, config.label_classes);
+                } else {
+                    assert_eq!(record.changes.len(), 3);
+                    assert_eq!(
+                        current
+                            .label_classes
+                            .iter()
+                            .map(|c| c.color.as_str())
+                            .collect::<Vec<_>>(),
+                        ["#faf2a2", "#FF9A2E", "#e2916d", "#fe5fd6"]
+                    );
+                }
+                resumed.activate_v4().await.unwrap();
+                assert_eq!(
+                    std::fs::read(repo.events_path(&"img_1".into())).unwrap(),
+                    EVENTS.as_bytes()
+                );
+            }
+        }
+    }
+}

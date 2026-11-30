@@ -133,6 +133,32 @@ impl IntoResponse for ApiError {
 }
 
 impl ApiError {
+    pub(crate) fn class_colour(
+        path: String,
+        correction: labello_domain::class_palette::ClassColourCorrection<'_>,
+    ) -> Self {
+        Self::Validation(
+            correction
+                .errors
+                .into_iter()
+                .map(|error| {
+                    let mut params = std::collections::BTreeMap::from([(
+                        "nearest".into(),
+                        correction.nearest.clone(),
+                    )]);
+                    if let Some(id) = error.other_class {
+                        params.insert("classId".into(), id.into());
+                    }
+                    labello_contract::FieldError {
+                        path: path.clone(),
+                        code: error.code.into(),
+                        params,
+                    }
+                })
+                .collect(),
+        )
+    }
+
     fn status(&self) -> StatusCode {
         match self {
             ApiError::ResourceLimit(error) | ApiError::HiddenDenial(error) => error.status(),
