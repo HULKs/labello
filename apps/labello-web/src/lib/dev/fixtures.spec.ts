@@ -7,7 +7,7 @@ describe('recorded box-object responses', () => {
 	it('decode into the generated contract types', () => {
 		expect(recorded.claimed.outcome).toBe('claimed');
 		expect(recorded.claimed.revision).toMatch(/^[0-9a-f]{64}$/);
-		expect(recorded.blocked.reason).toBe('imbalanceLimit');
+		expect(recorded.blocked.reason).toBe('workflowDisabled');
 		expect(recorded.conflict.code).toBe('conflict');
 		expect(recorded.errorEnvelope.code).toBe('forbidden');
 		expect(recorded.duplicateReceipt.eventId).toMatch(/^evt_/);

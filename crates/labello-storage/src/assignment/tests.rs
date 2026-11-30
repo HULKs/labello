@@ -512,9 +512,9 @@ async fn review_history_merges_commit_observed_while_scan_is_paused() {
     let (_temp, repo, image_a, task_id, annotator, reviewers) =
         correction_repo(AnnotationType::BoundingBox, false).await;
     let image_b = ImageId::from("img_2");
-    add_submitted_review_image(&repo, &image_b, &task_id, &annotator).await;
 
     let first = claim_review(&repo, &image_a, &task_id, &reviewers[0]).await;
+    add_submitted_review_image(&repo, &image_b, &task_id, &annotator).await;
     finalize_test_review(&repo, &first, ReviewDecision::Approved).await;
     let second = claim_review(&repo, &image_b, &task_id, &reviewers[0]).await;
 
@@ -546,9 +546,9 @@ async fn review_history_key_guard_serializes_other_image_completion_and_reopen()
     let (_temp, repo, image_a, task_id, annotator, reviewers) =
         correction_repo(AnnotationType::BoundingBox, false).await;
     let image_b = ImageId::from("img_2");
-    add_submitted_review_image(&repo, &image_b, &task_id, &annotator).await;
 
     let first = claim_review(&repo, &image_a, &task_id, &reviewers[0]).await;
+    add_submitted_review_image(&repo, &image_b, &task_id, &annotator).await;
     finalize_test_review(&repo, &first, ReviewDecision::Approved).await;
     let second = claim_review(&repo, &image_b, &task_id, &reviewers[0]).await;
     let pause = repo.review_history_cache.pause_after_commit_guards().await;
@@ -3301,7 +3301,7 @@ async fn add_submitted_review_image(
 }
 
 #[tokio::test]
-async fn imbalance_blocks_positive_task_at_zero_peer_and_ignores_disabled_peer() {
+async fn claim_ignores_legacy_window_with_enabled_or_disabled_peer() {
     let (_temp, repo, first_task_id, users) = annotation_repo(2, &["annotator"]).await;
     let mut metadata = repo.load_dataset_config().await.unwrap();
     let mut second_task = metadata.tasks[0].clone();
@@ -3338,10 +3338,10 @@ async fn imbalance_blocks_positive_task_at_zero_peer_and_ignores_disabled_peer()
         repo.assign_next_image(&users[0], &first_task_id, AssignmentKind::Annotation)
             .await
             .unwrap()
-            .is_none(),
-        "a positive task must be blocked while an enabled peer is zero"
+            .is_some(),
+        "an enabled peer at zero cannot block work"
     );
-    assert_eq!(repo.task_completion_cache.scan_count(), 1);
+    assert_eq!(repo.task_completion_cache.scan_count(), 0);
 
     metadata.tasks[1].enabled = false;
     repo.save_dataset(&metadata).await.unwrap();
@@ -3354,7 +3354,7 @@ async fn imbalance_blocks_positive_task_at_zero_peer_and_ignores_disabled_peer()
     );
     assert_eq!(
         repo.task_completion_cache.scan_count(),
-        1,
+        0,
         "enabling or disabling tasks must not reconstruct completion counts"
     );
 }
@@ -3453,7 +3453,7 @@ async fn imbalance_counts_submitted_for_annotation_but_not_review() {
         .assignment_availability(&users[0], AssignmentKind::Annotation)
         .await
         .unwrap();
-    assert!(!annotation[&first_task_id]);
+    assert!(annotation[&first_task_id]);
     assert!(annotation[&second_task_id]);
 
     let review = repo
@@ -3465,7 +3465,7 @@ async fn imbalance_counts_submitted_for_annotation_but_not_review() {
 }
 
 #[tokio::test]
-async fn imbalance_uses_strict_absolute_window_boundary() {
+async fn tightening_legacy_window_preserves_claim() {
     let (_temp, repo, first_task_id, users) = annotation_repo(3, &["annotator"]).await;
     let mut metadata = repo.load_dataset_config().await.unwrap();
     let mut second_task = metadata.tasks[0].clone();
@@ -3519,8 +3519,8 @@ async fn imbalance_uses_strict_absolute_window_boundary() {
         repo.assign_next_image(&users[0], &first_task_id, AssignmentKind::Annotation)
             .await
             .unwrap()
-            .is_none(),
-        "a gap strictly above maxDifference is blocked"
+            .is_some(),
+        "a gap above the legacy maximum remains eligible"
     );
 }
 
@@ -3600,21 +3600,18 @@ async fn absolute_window_matches_availability_queue_claims_and_statistics_across
         .assignment_availability(&users[0], AssignmentKind::Annotation)
         .await
         .unwrap();
-    assert!(!blocked_availability[&first_task_id]);
+    assert!(blocked_availability[&first_task_id]);
     assert!(blocked_availability[&second_task_id]);
     assert!(
         repo.assign_next_image(&users[0], &first_task_id, AssignmentKind::Annotation)
             .await
             .unwrap()
-            .is_none()
+            .is_some()
     );
     let blocked_stats = repo.dataset_stats().await.unwrap();
     let blocked_balance = blocked_stats.assignment_balance.unwrap();
     assert_eq!(blocked_balance.annotation_counts[&first_task_id], 3);
-    assert_eq!(
-        blocked_balance.annotation_blocked_tasks,
-        BTreeSet::from([first_task_id.clone()])
-    );
+    assert_eq!(blocked_balance.annotation_blocked_tasks, BTreeSet::new());
 
     repo.append_payload(
         &ImageId::from("img_3"),
@@ -3667,7 +3664,7 @@ async fn absolute_window_matches_availability_queue_claims_and_statistics_across
 }
 
 #[tokio::test]
-async fn global_task_imbalance_can_block_review_work() {
+async fn review_claim_ignores_legacy_window() {
     let (_temp, repo, selected_task_id, users) = annotation_repo(2, &["reviewer"]).await;
     let mut metadata = repo.load_dataset_config().await.unwrap();
     metadata.role_assignments[0].roles = BTreeSet::from([DatasetRole::Reviewer]);
@@ -3712,8 +3709,8 @@ async fn global_task_imbalance_can_block_review_work() {
         repo.assign_next_image(&users[0], &selected_task_id, AssignmentKind::Review)
             .await
             .unwrap()
-            .is_none(),
-        "global enabled-task imbalance intentionally applies to review claims"
+            .is_some(),
+        "review remains available"
     );
 }
 

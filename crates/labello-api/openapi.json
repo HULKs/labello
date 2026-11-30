@@ -7513,6 +7513,78 @@
         ]
       }
     },
+    "/work/queue-choices": {
+      "post": {
+        "operationId": "workspaceQueueChoices",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueueBoundary"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueChoices"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/work/acquire": {
       "post": {
         "operationId": "acquireWorkspaceItem",
@@ -13976,6 +14048,50 @@
           "recovered"
         ]
       },
+      "QueueBoundary": {
+        "type": "object",
+        "properties": {
+          "selection": {
+            "$ref": "#/components/schemas/WorkspaceSelection"
+          },
+          "stayHere": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "selection"
+        ]
+      },
+      "QueueChoices": {
+        "type": "object",
+        "properties": {
+          "continueWithOtherWorkflows": {
+            "type": "boolean"
+          },
+          "exhausted": {
+            "type": "boolean"
+          },
+          "suggestedTaskId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workflows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowOpportunity"
+            }
+          }
+        },
+        "required": [
+          "workflows",
+          "exhausted",
+          "continueWithOtherWorkflows"
+        ]
+      },
       "RankQuery": {
         "type": "object",
         "properties": {
@@ -15329,6 +15445,49 @@
         "enum": [
           "objects",
           "overview"
+        ]
+      },
+      "WorkflowOpportunity": {
+        "description": "Actor-specific opportunities across both passes of one workflow and role.",
+        "type": "object",
+        "properties": {
+          "availableImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "estimatedYield": {
+            "type": "number",
+            "format": "double"
+          },
+          "lastWorkflowImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "leadingPass": {
+            "$ref": "#/components/schemas/WorkPass"
+          },
+          "name": {
+            "type": "string"
+          },
+          "needsReviewNext": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "taskId",
+          "name",
+          "leadingPass",
+          "availableImages",
+          "lastWorkflowImages",
+          "needsReviewNext",
+          "estimatedYield"
         ]
       },
       "WorkspaceConfirmation": {

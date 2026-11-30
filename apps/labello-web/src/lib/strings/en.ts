@@ -406,3 +406,16 @@ export const work = {
 	} satisfies Notice,
 	reference: (requestId: string) => `Reference ${requestId}`
 };
+
+export const queueChoices = {
+	dwell: 'Items before suggesting a switch',
+	continue: 'Continue with other workflows',
+	reviewNext: 'Needs review next',
+	stay: 'Stay here',
+	switchTo: (workflow: string) => `Switch to ${workflow}`,
+	lastWorkflow: (images: number) =>
+		images === 1
+			? 'On one available image, this is the last workflow.'
+			: `On ${formatCount(images)} available images, this is the last workflow.`,
+	downstream: 'These images will need review after labeling.'
+};

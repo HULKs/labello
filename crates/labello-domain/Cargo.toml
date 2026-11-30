@@ -9,6 +9,9 @@ repository.workspace = true
 [dependencies]
 blake3.workspace = true
 chrono.workspace = true
+num-bigint = "0.4"
+num-rational = "0.4"
+num-traits = "0.2"
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

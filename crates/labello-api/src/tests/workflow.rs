@@ -2749,13 +2749,9 @@ async fn preload_claims_apply_projected_balance_and_accept_large_exclusion_lists
     excluded.push(current["imageId"].as_str().unwrap().to_string());
     let result = claim_assignment_with_body(&app, "admin", json!({"taskId": "bounding_box:pixel", "kind": "annotation", "prefetch": true, "excludedImageIds": excluded})).await;
     assert_eq!(result.status(), StatusCode::OK);
-    assert_eq!(
-        to_bytes(result.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .as_ref(),
-        br#"{"reason":"imbalance_limit"}"#
-    );
+    let next: serde_json::Value = serde_json::from_slice(&to_bytes(result.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert!(next["imageId"].is_string());
+    assert_ne!(current["imageId"], next["imageId"]);
     let invalid = claim_assignment_with_body(&app, "admin", json!({"taskId": "bounding_box:pixel", "kind": "annotation", "prefetch": true, "assignmentId": current["assignmentId"]})).await;
     assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
 }

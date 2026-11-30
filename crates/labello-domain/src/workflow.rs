@@ -16,6 +16,39 @@ mod tests;
 pub const DEFAULT_WORKFLOW_HISTORY_DEPTH: usize = 5;
 pub const MAX_WORKFLOW_HISTORY_DEPTH: usize = 100;
 
+/// Completion order within an already selected queue. Image ID breaks ties.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ClaimRank {
+    pub outside_full_coverage: bool,
+    pub remaining_workflows: usize,
+    pub nonterminal_item: bool,
+    pub remaining_items: usize,
+}
+
+/// Sum of the sampled image weights. Keep comparisons exact even when the
+/// display value rounds to zero for a workflow far from completion.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct QueueYield(num_rational::Ratio<num_bigint::BigUint>);
+
+impl QueueYield {
+    pub fn add_image(&mut self, rank: ClaimRank, downstream_approval: bool) {
+        if rank.outside_full_coverage || rank.remaining_workflows == 0 {
+            return;
+        }
+        let scale = 2 * (rank.remaining_workflows - 1) + usize::from(downstream_approval);
+        let denominator = num_bigint::BigUint::from(rank.remaining_items.max(1)) << scale;
+        self.0 += num_rational::Ratio::new(1u8.into(), denominator);
+    }
+
+    pub fn warrants_switch_to(&self, alternative: &Self) -> bool {
+        &alternative.0 * num_bigint::BigUint::from(2u8) > &self.0 * num_bigint::BigUint::from(3u8)
+    }
+
+    pub fn display_value(&self) -> f64 {
+        num_traits::ToPrimitive::to_f64(&self.0).expect("finite nonnegative rational")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct WorkflowQueueConfig {

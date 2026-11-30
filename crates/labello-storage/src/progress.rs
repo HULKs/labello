@@ -248,6 +248,46 @@ impl DatasetRepository {
         })
     }
 
+    /// Claims may arrive before a progress GET, or while a delta is rebuilding.
+    pub(crate) async fn scheduling_distance(
+        &self,
+        config: &DatasetMetadata,
+        state: &ImageState,
+        task: &TaskId,
+    ) -> StorageResult<(bool, usize)> {
+        let enabled = config.tasks.iter().filter(|t| t.enabled);
+        // Only a terminal pair requires the event log to establish evidence.
+        if !enabled.clone().any(|t| {
+            state
+                .task_states
+                .get(&t.task_id)
+                .is_some_and(|s| s.status == TaskStatus::Completed)
+        }) {
+            let outside = enabled
+                .clone()
+                .any(|t| !state.included_in_completion_denominator(&t.task_id));
+            return Ok((outside, enabled.count()));
+        }
+        if let Some(distance) = self.candidate_distance(&state.image_id, task) {
+            return Ok((distance.outside_full_coverage, distance.remaining));
+        }
+        let events = self.load_events(&state.image_id).await?;
+        let events =
+            &events[..events.partition_point(|e| e.event_sequence <= state.current_sequence)];
+        let mut outside = false;
+        let mut remaining = 0;
+        for task in config.tasks.iter().filter(|t| t.enabled) {
+            match (task.annotation_type.kind().evidence)(state, task, events) {
+                None => (),
+                Some(reason) => {
+                    outside |= reason == ExportOmissionReason::ExcludedCoverage;
+                    remaining += 1;
+                }
+            }
+        }
+        Ok((outside, remaining))
+    }
+
     pub fn dataset_progress(&self) -> DatasetProgress {
         let mut cache = self.progress.lock();
         if cache.retry_after.is_some_and(|when| Instant::now() < when) {

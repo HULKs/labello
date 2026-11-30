@@ -708,6 +708,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/work/queue-choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["workspaceQueueChoices"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/work/acquire": {
         parameters: {
             query?: never;
@@ -2193,6 +2209,17 @@ export interface components {
             recovered: boolean;
             revision: string;
         };
+        QueueBoundary: {
+            selection: components["schemas"]["WorkspaceSelection"];
+            /** @default false */
+            stayHere?: boolean;
+        };
+        QueueChoices: {
+            continueWithOtherWorkflows: boolean;
+            exhausted: boolean;
+            suggestedTaskId?: string | null;
+            workflows: components["schemas"]["WorkflowOpportunity"][];
+        };
         RankQuery: {
             ascending?: boolean | null;
             datasetId?: string | null;
@@ -2539,6 +2566,20 @@ export interface components {
         WorkKind: "annotation" | "review";
         /** @enum {string} */
         WorkPass: "objects" | "overview";
+        /** @description Actor-specific opportunities across both passes of one workflow and role. */
+        WorkflowOpportunity: {
+            /** Format: uint32 */
+            availableImages: number;
+            /** Format: double */
+            estimatedYield: number;
+            /** Format: uint32 */
+            lastWorkflowImages: number;
+            leadingPass: components["schemas"]["WorkPass"];
+            name: string;
+            /** Format: uint32 */
+            needsReviewNext: number;
+            taskId: string;
+        };
         WorkspaceConfirmation: {
             expectedRevision: string;
             operationId: string;
@@ -6102,6 +6143,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceToken"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    workspaceQueueChoices: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueueBoundary"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueChoices"];
                 };
             };
             409: {

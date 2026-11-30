@@ -2421,3 +2421,78 @@ fn workspace_binding_bounds_legacy_digests_and_refreshes_retry_order() {
     assert!(binding.matches_request("i"));
 }
 mod commands;
+
+#[tokio::test]
+async fn closest_image_wins_on_cold_start_and_yield_counts_only_eight_free_images() {
+    let (_temp, repo, task, users) =
+        crate::assignment::tests::annotation_repo(12, &["worker"]).await;
+    let mut metadata = repo.load_dataset_config().await.unwrap();
+    let mut peer = metadata.tasks[0].clone();
+    peer.task_id = "peer".into();
+    peer.review.workflow = ReviewWorkflow::None;
+    metadata.tasks.push(peer.clone());
+    metadata.imbalance = Some(labello_domain::ImbalanceConfig {
+        enforce: true,
+        max_difference: 0,
+    });
+    repo.save_dataset(&metadata).await.unwrap();
+    let last: ImageId = "img_9".into();
+    let actor = Actor {
+        user_id: users[0].clone(),
+        role: DatasetRole::Annotator,
+    };
+    let now = labello_domain::now();
+    repo.append_payload(
+        &last,
+        &actor,
+        EventPayload::TaskStateChanged {
+            task_state: TaskState {
+                task_id: peer.task_id,
+                status: TaskStatus::Completed,
+                outcome: Some(TaskOutcome::AnnotationCompleted),
+                assigned_to: None,
+                completed_by: Some(users[0].clone()),
+                completed_at: Some(now),
+                updated_at: now,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let selection = WorkflowSelection {
+        task_id: task.clone(),
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    let before = repo.load_events(&last).await.unwrap();
+    let row = |queues: RoleQueues| {
+        queues
+            .opportunities
+            .into_iter()
+            .map(|(_, opportunity)| opportunity)
+            .find(|r| r.task_id == task.as_str())
+            .unwrap()
+    };
+    let opportunity = row(repo
+        .role_queues(&users[0], AssignmentKind::Annotation)
+        .await
+        .unwrap());
+    assert_eq!(opportunity.available_images, 12);
+    assert_eq!(opportunity.last_workflow_images, 1);
+    assert_eq!(opportunity.needs_review_next, 12);
+    assert_eq!(opportunity.estimated_yield, 0.5 + 7.0 * 0.125);
+    assert_eq!(repo.load_events(&last).await.unwrap(), before);
+    let item = repo
+        .claim_workflow_item(&users[0], &selection, &[])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(item.image_id, last);
+    let next = row(repo
+        .role_queues(&users[0], AssignmentKind::Annotation)
+        .await
+        .unwrap());
+    assert_eq!(next.available_images, 11);
+    assert_eq!(next.last_workflow_images, 0);
+    assert_eq!(next.estimated_yield, 8.0 * 0.125);
+}

@@ -69,7 +69,7 @@ describe('box-object workspace', () => {
 
 	it.each([
 		['empty', copy.empty.title, 'status'],
-		['blocked', copy.blocked.imbalanceLimit.title, 'status'],
+		['blocked', copy.blocked.workflowDisabled.title, 'status'],
 		['retryLater', copy.retryLater.title, 'status'],
 		['errorEnvelope', copy.rejected.forbidden.title, 'alert']
 	] as const)('presents the %s outcome as a %s region', async (scenario, title, role) => {

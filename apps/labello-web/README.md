@@ -141,7 +141,7 @@ production builds, which `npm run check:bundle` enforces.
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
 | `claimed`          | One object to confirm, then the queue is empty                                                                           |
 | `empty`            | No objects need confirming                                                                                               |
-| `blocked`          | Recorded `imbalanceLimit` reason                                                                                         |
+| `blocked`          | Recorded `workflowDisabled` reason                                                                                       |
 | `retryLater`       | Objects still being prepared                                                                                             |
 | `conflict`         | The first confirmation has a stale revision; reload, then confirm                                                        |
 | `duplicateReceipt` | The first confirmation commits but its response is lost; the retry reuses the operation ID and gets the original receipt |

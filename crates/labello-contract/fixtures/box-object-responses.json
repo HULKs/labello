@@ -1,7 +1,7 @@
 {
   "blocked": {
     "outcome": "blocked",
-    "reason": "imbalanceLimit"
+    "reason": "workflowDisabled"
   },
   "claimed": {
     "assignmentId": "assignment-1",
