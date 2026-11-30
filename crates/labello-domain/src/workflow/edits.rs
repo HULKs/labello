@@ -59,6 +59,52 @@ impl ImageState {
         })
     }
 
+    /// Only exact, current versions can be omitted as unchanged proposals.
+    pub fn unchanged_review_change(&self, task: &TaskId, change: &ReviewCorrectionChange) -> bool {
+        match change {
+            ReviewCorrectionChange::Edit {
+                annotation_id,
+                expected_version,
+                geometry,
+            } => self
+                .current_annotation(annotation_id)
+                .is_some_and(|current| {
+                    !current.deleted
+                        && current.task_id == *task
+                        && current.version == *expected_version
+                        && current.geometry == *geometry
+                }),
+            ReviewCorrectionChange::MigrationObject {
+                object_group_id,
+                expected_disposition_version,
+                replacement,
+            } => {
+                let Some(disposition) = self
+                    .migration_dispositions
+                    .get(task)
+                    .and_then(|groups| groups.get(object_group_id))
+                else {
+                    return false;
+                };
+                if disposition.disposition_version != *expected_disposition_version {
+                    return false;
+                }
+                match (&disposition.status, replacement) {
+                    (MigrationDispositionStatus::Excluded { exclusion },
+                     MigrationReviewCorrection::Exclude { reason, .. }) => exclusion.reason == *reason,
+                    (MigrationDispositionStatus::Annotated { skeleton_annotation_id, skeleton_version },
+                     MigrationReviewCorrection::Skeleton { skeleton }) =>
+                        self.current_annotation(skeleton_annotation_id).is_some_and(|current| {
+                            !current.deleted && current.version == *skeleton_version
+                                && matches!(&current.geometry, AnnotationGeometry::Skeleton(original) if original == skeleton)
+                        }),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
     pub fn validate_workflow_edits(
         &self,
         task: &TaskId,

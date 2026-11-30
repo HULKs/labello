@@ -8548,6 +8548,8 @@
       "AnnotationBlockReason": {
         "type": "string",
         "enum": [
+          "independentReviewerRequired",
+          "noSubstantiveChanges",
           "requiresUpgradedDataset",
           "historyBoundary"
         ]
@@ -13181,6 +13183,14 @@
         },
         "additionalProperties": false
       },
+      "ReceiptPass": {
+        "type": "string",
+        "enum": [
+          "objects",
+          "overview",
+          "legacyWholeImage"
+        ]
+      },
       "RecoveryAction": {
         "type": "string",
         "enum": [
@@ -13480,11 +13490,18 @@
           },
           "targetToken": {
             "type": "string"
+          },
+          "versionReceipts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VersionReviewReceipt"
+            }
           }
         },
         "required": [
           "targetToken",
           "selfReviewException",
+          "versionReceipts",
           "draftSequence",
           "changes",
           "proposal",
@@ -14378,6 +14395,39 @@
           "geometryMappings",
           "taskMappings",
           "skeletonMappings"
+        ]
+      },
+      "VersionReviewReceipt": {
+        "type": "object",
+        "properties": {
+          "annotationId": {
+            "type": "string"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/EffectiveDecision"
+          },
+          "pass": {
+            "$ref": "#/components/schemas/ReceiptPass"
+          },
+          "reviewerUserId": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "annotationId",
+          "version",
+          "decision",
+          "reviewerUserId",
+          "timestamp",
+          "pass"
         ]
       },
       "WorkItemTarget": {

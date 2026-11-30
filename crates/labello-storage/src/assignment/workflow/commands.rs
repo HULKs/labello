@@ -11,6 +11,7 @@ pub enum CommandResult {
     Committed(labello_domain::EventId),
     Reviewed(labello_domain::EventId, Option<labello_contract::WorkPass>),
     Navigated(labello_domain::EventId, ImageId, AssignmentId, u64),
+    Blocked(AnnotationBlockReason),
     HistoryBoundary,
     RequiresUpgradedDataset,
 }
@@ -590,20 +591,27 @@ impl DatasetRepository {
                 }
                 saved.generation = prior.generation;
             }
-            self.reopen_history_locked(
-                user,
-                AssignmentContext {
-                    assignment_id: &entry.assignment_id,
-                    image_id: &entry.image_id,
-                    task_id: target.task_id,
-                    kind: target.kind,
-                },
-                task,
-                &metadata,
-                false,
-                Some((lease.workspace, &mut saved, &path)),
-            )
-            .await?;
+            if matches!(
+                self.reopen_history_locked(
+                    user,
+                    AssignmentContext {
+                        assignment_id: &entry.assignment_id,
+                        image_id: &entry.image_id,
+                        task_id: target.task_id,
+                        kind: target.kind,
+                    },
+                    task,
+                    &metadata,
+                    independent_available,
+                    Some((lease.workspace, &mut saved, &path)),
+                )
+                .await?,
+                history::Reopened::IndependentReviewerRequired
+            ) {
+                return Ok(CommandResult::Blocked(
+                    AnnotationBlockReason::IndependentReviewerRequired,
+                ));
+            }
             return self
                 .navigation_receipt(&saved, lease.workspace, user)
                 .await?
@@ -655,20 +663,24 @@ impl DatasetRepository {
                 )
                 .await?;
             } else {
-                self.apply_review_intent(
-                    user,
-                    AssignmentContext {
-                        kind: target.kind.clone(),
-                        ..target
-                    },
-                    &metadata,
-                    &state,
-                    &editor,
-                    independent_available,
-                    intent,
-                    &event_id,
-                )
-                .await?;
+                if let Some(reason) = self
+                    .apply_review_intent(
+                        user,
+                        AssignmentContext {
+                            kind: target.kind.clone(),
+                            ..target
+                        },
+                        &metadata,
+                        &state,
+                        &editor,
+                        independent_available,
+                        intent,
+                        &event_id,
+                    )
+                    .await?
+                {
+                    return Ok(CommandResult::Blocked(reason));
+                }
             }
             if matches!(
                 intent,
@@ -887,7 +899,7 @@ impl DatasetRepository {
             source_image: source.image_id.clone(),
             source_assignment: source.assignment_id.clone(),
         };
-        let assignment = self
+        let history::Reopened::Assignment(assignment) = self
             .reopen_history_locked(
                 user,
                 AssignmentContext {
@@ -901,7 +913,10 @@ impl DatasetRepository {
                 false,
                 Some((lease.workspace, &mut intent, &path)),
             )
-            .await?;
+            .await?
+        else {
+            unreachable!("annotation history never needs an independent reviewer")
+        };
         let state = self.load_image_state(&assignment.image_id).await?;
         let mut next = claimed_item(&state, assignment);
         next.generation = intent.generation;

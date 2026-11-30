@@ -360,7 +360,7 @@ impl DatasetRepository {
             };
             let mut annotations_iter = annotation_changes.into_iter();
             for change in pending.into_iter().flat_map(|d| &d.edits.changes) {
-                changes.push(match change {
+                let projected = match change {
                     Change::MigrationObject {
                         object_group_id,
                         expected_disposition_version,
@@ -392,7 +392,10 @@ impl DatasetRepository {
                             .next()
                             .expect("one editor change per annotation proposal"),
                     },
-                });
+                };
+                if !state.unchanged_review_change(&task.task_id, change) {
+                    changes.push(projected);
+                }
             }
             let review_blocked = !state
                 .workflow_assignment_independent_reviewer(captured, &a.assigned_to)
@@ -491,6 +494,7 @@ impl DatasetRepository {
                 })
                 .collect();
             Some(ReviewWorkspace {
+                version_receipts: version_receipts(state, &a.task_id, &annotations),
                 target_token: target_token.into(),
                 self_review_exception: captured.review_exception,
                 effective_decision: state
@@ -627,4 +631,103 @@ fn proposed_annotations(
         }
     }
     Ok(objects.into_values().collect())
+}
+
+fn version_receipts(
+    state: &ImageState,
+    task: &TaskId,
+    annotations: &[EditorAnnotation],
+) -> Vec<VersionReviewReceipt> {
+    let versions: std::collections::BTreeSet<_> = annotations
+        .iter()
+        .map(|a| (a.annotation_id.as_str(), a.version))
+        .collect();
+    let barrier = state
+        .workflow_review_barriers
+        .get(task)
+        .copied()
+        .unwrap_or_default();
+    let mut receipts = Vec::new();
+    let mut covered = std::collections::BTreeSet::new();
+    for confirmation in state
+        .workflow_confirmations
+        .values()
+        .filter(|c| c.task_id == *task)
+    {
+        let Some(review) = &confirmation.review else {
+            continue;
+        };
+        if state
+            .workflow_confirmation_sequences
+            .get(&confirmation.assignment_id)
+            .copied()
+            .unwrap_or_default()
+            <= barrier
+            || state.superseded_review_ids.contains(&review.review_id)
+        {
+            continue;
+        }
+        let pass = match state.workflow_assignments[&confirmation.assignment_id]
+            .item
+            .variant()
+        {
+            WorkflowVariant::Objects => ReceiptPass::Objects,
+            WorkflowVariant::Overview => ReceiptPass::Overview,
+        };
+        covered.insert(&review.review_id);
+        for target in &confirmation.reviewed_targets {
+            if let ReviewTarget::AnnotationVersion {
+                annotation_id,
+                version,
+            } = target
+                && versions.contains(&(annotation_id.as_str(), *version))
+            {
+                receipts.push(version_receipt(annotation_id, *version, review, pass));
+            }
+        }
+    }
+    for review in state.effective_reviews_for_task(task) {
+        if !covered.contains(&review.review_id)
+            && let ReviewTarget::AnnotationVersion {
+                annotation_id,
+                version,
+            } = &review.target
+            && versions.contains(&(annotation_id.as_str(), *version))
+            && state
+                .workflow_review_sequences
+                .get(&review.review_id)
+                .copied()
+                .unwrap_or_default()
+                > barrier
+        {
+            receipts.push(version_receipt(
+                annotation_id,
+                *version,
+                review,
+                ReceiptPass::LegacyWholeImage,
+            ));
+        }
+    }
+    receipts
+        .sort_by(|a, b| (&a.annotation_id, &a.timestamp).cmp(&(&b.annotation_id, &b.timestamp)));
+    receipts
+}
+
+fn version_receipt(
+    annotation_id: &labello_domain::AnnotationId,
+    version: u32,
+    review: &ReviewRecord,
+    pass: ReceiptPass,
+) -> VersionReviewReceipt {
+    VersionReviewReceipt {
+        annotation_id: annotation_id.to_string(),
+        version,
+        reviewer_user_id: review.reviewer_user_id.to_string(),
+        timestamp: review.timestamp.to_rfc3339(),
+        decision: match review.decision {
+            ReviewDecision::Approved => EffectiveDecision::Approved,
+            ReviewDecision::Rejected => EffectiveDecision::Rejected,
+        },
+        pass,
+    }
 }

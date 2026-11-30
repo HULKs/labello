@@ -48,6 +48,7 @@ pub struct ReviewWorkspace {
     pub target_token: String,
     pub self_review_exception: bool,
     pub effective_decision: Option<EffectiveDecision>,
+    pub version_receipts: Vec<VersionReviewReceipt>,
     pub draft_sequence: DecimalU64,
     pub changes: Vec<ReviewChange>,
     pub proposal: Vec<ProposedAnnotation>,
@@ -55,6 +56,25 @@ pub struct ReviewWorkspace {
     pub dispositions: Vec<OriginalDisposition>,
     pub operations: Vec<ReviewOperation>,
     pub return_reasons: Vec<ReviewReturnReason>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionReviewReceipt {
+    pub annotation_id: String,
+    pub version: u32,
+    pub decision: EffectiveDecision,
+    pub reviewer_user_id: String,
+    pub timestamp: String,
+    pub pass: ReceiptPass,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ReceiptPass {
+    Objects,
+    Overview,
+    LegacyWholeImage,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]

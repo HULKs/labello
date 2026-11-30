@@ -1851,6 +1851,44 @@ async fn migration_review_allows_item_navigation_and_correction_cancels_competit
                 .image_state
         };
     }
+    let unchanged = |index: usize, replacement| {
+        let id = &fixture.targets[index].object_group_id;
+        state.unchanged_review_change(
+            &fixture.task_id,
+            &labello_domain::ReviewCorrectionChange::MigrationObject {
+                object_group_id: id.clone(),
+                expected_disposition_version: state.migration_dispositions[&fixture.task_id][id]
+                    .disposition_version,
+                replacement,
+            },
+        )
+    };
+    let mut pose = skeleton(0.4);
+    assert!(unchanged(
+        0,
+        labello_domain::MigrationReviewCorrection::Skeleton {
+            skeleton: pose.clone()
+        }
+    ));
+    pose.keypoints[0].state = KeypointState::Hidden;
+    assert!(!unchanged(
+        0,
+        labello_domain::MigrationReviewCorrection::Skeleton { skeleton: pose }
+    ));
+    assert!(unchanged(
+        1,
+        labello_domain::MigrationReviewCorrection::Exclude {
+            reason: MigrationExclusionReason::ObjectNotPresent,
+            note: Some("updated note".into())
+        }
+    ));
+    assert!(!unchanged(
+        1,
+        labello_domain::MigrationReviewCorrection::Exclude {
+            reason: MigrationExclusionReason::InvalidSourceBox,
+            note: None
+        }
+    ));
     let target_hash = state.migration_target_sets[&fixture.task_id]
         .target_set_hash
         .clone();
@@ -6071,6 +6109,34 @@ async fn workspace_review_migration_exclusion_projects_source_and_proposal() {
     let review = editor.review.unwrap();
     assert_eq!(editor.annotations.len(), 1);
     let original = &review.dispositions[0];
+    let identical = vec![ReviewChange::Disposition {
+        object_group_id: original.object_group_id.clone(),
+        expected_version: original.version,
+        replacement: DispositionProposal::Skeleton {
+            geometry: editor.annotations[0].geometry.clone(),
+        },
+    }];
+    repo.annotation_command(
+        None,
+        user,
+        context(&item.assignment),
+        &lease,
+        &visit.revision,
+        "unchanged-pose",
+        &AnnotationIntent::SaveReviewDraft {
+            changes: identical,
+            comment: None,
+        },
+    )
+    .await
+    .unwrap();
+    let visit = display().await;
+    let projected = visit.editor.as_ref().unwrap().review.as_ref().unwrap();
+    assert!(projected.changes.is_empty());
+    assert!(projected.operations.iter().any(|op| matches!(
+        op.action,
+        labello_contract::review_work::ReviewAction::ApproveUnchanged
+    ) && op.blocked.is_none()));
     let changes = vec![ReviewChange::Disposition {
         object_group_id: original.object_group_id.clone(),
         expected_version: original.version,

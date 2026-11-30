@@ -132,6 +132,8 @@ pub enum AnnotationCommandOutcome {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum AnnotationBlockReason {
+    IndependentReviewerRequired,
+    NoSubstantiveChanges,
     RequiresUpgradedDataset,
     HistoryBoundary,
 }

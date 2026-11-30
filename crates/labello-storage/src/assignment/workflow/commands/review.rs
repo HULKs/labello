@@ -101,6 +101,9 @@ impl Editor<'_> {
             }
         }
         state.validate_workflow_edits(&self.task.task_id, &self.context.item, &edits)?;
+        edits
+            .changes
+            .retain(|c| !state.unchanged_review_change(&self.task.task_id, c));
         Ok(edits)
     }
 }
@@ -144,7 +147,7 @@ impl DatasetRepository {
         independent_available: bool,
         intent: &AnnotationIntent,
         receipt: &labello_domain::EventId,
-    ) -> StorageResult<()> {
+    ) -> StorageResult<Option<AnnotationBlockReason>> {
         let captured = editor.context;
         let task = editor.task;
         let review_target = captured
@@ -164,7 +167,12 @@ impl DatasetRepository {
             AnnotationIntent::ApproveUnchanged => {
                 if state
                     .pending_workflow_edits(target.task_id, &captured.item, &target.kind)
-                    .is_some_and(|d| !d.edits.changes.is_empty())
+                    .is_some_and(|d| {
+                        d.edits
+                            .changes
+                            .iter()
+                            .any(|c| !state.unchanged_review_change(target.task_id, c))
+                    })
                 {
                     return Err(invalid("reset or submit pending changes"));
                 }
@@ -186,10 +194,13 @@ impl DatasetRepository {
                     Some(receipt),
                 )
                 .await?;
-                return Ok(());
+                return Ok(None);
             }
             AnnotationIntent::SubmitCorrection { changes, comment } => {
                 let edits = editor.review_edits(state, changes, comment.clone())?;
+                if edits.changes.is_empty() {
+                    return Ok(Some(AnnotationBlockReason::NoSubstantiveChanges));
+                }
                 let submission = labello_domain::ReviewCorrectionSubmission {
                     correction_id: CorrectionId::generate(),
                     round: state
@@ -213,7 +224,7 @@ impl DatasetRepository {
                     Some(receipt),
                 )
                 .await?;
-                return Ok(());
+                return Ok(None);
             }
             AnnotationIntent::SaveReviewDraft { changes, comment } => {
                 editor.review_edits(state, changes, comment.clone())?
@@ -250,6 +261,6 @@ impl DatasetRepository {
             Some(receipt),
         )
         .await?;
-        Ok(())
+        Ok(None)
     }
 }

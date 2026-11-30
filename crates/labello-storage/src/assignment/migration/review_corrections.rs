@@ -278,9 +278,7 @@ fn plan_review_change(
                 if guide.deleted {
                     return Err(conflict("the canonical migration guide is deleted"));
                 }
-                if current.as_ref().is_some_and(|old| {
-                    !old.deleted && old.geometry == AnnotationGeometry::Skeleton(skeleton.clone())
-                }) {
+                if state.unchanged_review_change(&task.task_id, change) {
                     return Err(conflict(
                         "corrected skeleton must differ from persisted work",
                     ));
@@ -328,8 +326,7 @@ fn plan_review_change(
                 )?;
             }
             MigrationReviewCorrection::Exclude { reason, note } => {
-                if matches!(&disposition.status, MigrationDispositionStatus::Excluded { exclusion } if exclusion.reason == *reason)
-                {
+                if state.unchanged_review_change(&task.task_id, change) {
                     return Err(conflict("exclusion must differ from persisted work"));
                 }
                 if let Some(current) = current.filter(|old| !old.deleted) {
@@ -420,10 +417,7 @@ fn plan_review_change(
         })
         .transpose()?;
     if let Some(geometry) = geometry {
-        if current
-            .as_ref()
-            .is_some_and(|old| old.geometry == *geometry)
-        {
+        if state.unchanged_review_change(&task.task_id, change) {
             return Err(conflict(
                 "corrected geometry must differ from persisted work",
             ));

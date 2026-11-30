@@ -328,6 +328,7 @@ pub(super) async fn command(
                     target,
                 }
             }
+            CommandResult::Blocked(reason) => Outcome::Blocked { reason },
             CommandResult::HistoryBoundary => Outcome::Blocked {
                 reason: AnnotationBlockReason::HistoryBoundary,
             },

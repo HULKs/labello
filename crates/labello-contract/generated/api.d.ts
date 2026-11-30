@@ -907,7 +907,7 @@ export interface components {
         /** @enum {string} */
         AnnotationAction: "confirmSuggestion" | "confirmSuggestionDeletion" | "saveDraft" | "confirm" | "skip" | "previous" | "forward" | "leave";
         /** @enum {string} */
-        AnnotationBlockReason: "requiresUpgradedDataset" | "historyBoundary";
+        AnnotationBlockReason: "independentReviewerRequired" | "noSubstantiveChanges" | "requiresUpgradedDataset" | "historyBoundary";
         AnnotationCommand: {
             expectedRevision: string;
             intent: components["schemas"]["AnnotationIntent"];
@@ -2016,6 +2016,8 @@ export interface components {
             start?: string | null;
         };
         /** @enum {string} */
+        ReceiptPass: "objects" | "overview" | "legacyWholeImage";
+        /** @enum {string} */
         RecoveryAction: "startNewScan" | "reselectFolder" | "editImport";
         RegisterImportFilesRequest: {
             files: components["schemas"]["ImportFileRegistration"][];
@@ -2095,6 +2097,7 @@ export interface components {
             returnReasons: components["schemas"]["ReviewReturnReason"][];
             selfReviewException: boolean;
             targetToken: string;
+            versionReceipts: components["schemas"]["VersionReviewReceipt"][];
         };
         Scope: {
             datasetId?: string | null;
@@ -2322,6 +2325,15 @@ export interface components {
             geometryMappings: components["schemas"]["ImportGeometryMappingRequest"][];
             skeletonMappings: components["schemas"]["ImportSkeletonMappingRequest"][];
             taskMappings: components["schemas"]["ImportTaskMappingRequest"][];
+        };
+        VersionReviewReceipt: {
+            annotationId: string;
+            decision: components["schemas"]["EffectiveDecision"];
+            pass: components["schemas"]["ReceiptPass"];
+            reviewerUserId: string;
+            timestamp: string;
+            /** Format: uint32 */
+            version: number;
         };
         WorkItemTarget: {
             assignmentId: string;
