@@ -98,6 +98,14 @@ function screenGeometry(page: Page, selector: string): Promise<Rect> {
 		});
 }
 
+function setReadOnly(page: Page, value: boolean) {
+	return page.evaluate((value) => {
+		(
+			window as unknown as { labelloCanvas: { editor: { readOnly: boolean } } }
+		).labelloCanvas.editor.readOnly = value;
+	}, value);
+}
+
 async function viewportOrigin(page: Page) {
 	const box = await page.getByTestId('viewport').boundingBox();
 	expect(box).not.toBeNull();
@@ -183,7 +191,7 @@ test.describe('keyboard geometry', () => {
 		let state = await snapshot(page);
 		expectRect(state.objects[0]?.rect, { x: 103, y: 110, width: 401, height: 290 });
 		await expect(page.getByTestId('active-size')).toHaveText('401 × 290');
-		await expect(page.getByLabel('Width')).toHaveValue('401');
+		await expect(page.getByLabel('Width', { exact: true })).toHaveValue('401');
 		await page.keyboard.press('Control+Z');
 		state = await snapshot(page);
 		expectRect(state.objects[0]?.rect, { x: 100, y: 100, width: 400, height: 300 });
@@ -225,15 +233,15 @@ test.describe('keyboard geometry', () => {
 		const index = gestures.findIndex((vector) => vector.name === 'a move keeps both extents');
 		await ready(page, `/dev/canvas?vector=${index}`);
 		await expect(page.getByRole('group', { name: 'Position and size of Robot 1' })).toBeVisible();
-		const left = page.getByLabel('Left');
+		const left = page.getByLabel('Left', { exact: true });
 		await left.fill('250');
 		await left.press('Tab');
-		await page.getByLabel('Height').fill('120');
-		await page.getByLabel('Height').press('Tab');
+		await page.getByLabel('Height', { exact: true }).fill('120');
+		await page.getByLabel('Height', { exact: true }).press('Tab');
 		const state = await snapshot(page);
 		expectRect(state.objects[0]?.rect, { x: 250, y: 100, width: 400, height: 120 });
 		// Arrow keys in a field step the field, not the box on the canvas.
-		await page.getByLabel('Top').press('ArrowUp');
+		await page.getByLabel('Top', { exact: true }).press('ArrowUp');
 		expectRect((await snapshot(page)).objects[0]?.rect, {
 			x: 250,
 			y: 101,
@@ -294,7 +302,7 @@ test.describe('accessible object list', () => {
 		await expect(
 			page.getByRole('application', { name: 'Annotation canvas' })
 		).toHaveAccessibleDescription(/View only\./);
-		await expect(page.getByLabel('Left')).toBeDisabled();
+		await expect(page.getByLabel('Left', { exact: true })).toBeDisabled();
 	});
 });
 
@@ -403,10 +411,96 @@ test.describe('navigation and original detail', () => {
 		await page.mouse.up();
 		expect((await snapshot(page)).changes).toBe(0);
 	});
+
+	for (const [name, interrupt] of [
+		['Fit', (page: Page) => page.keyboard.press('0')],
+		['wheel zoom', (page: Page) => page.mouse.wheel(0, -200)]
+	] as const)
+		test(`${name} during a drag discards the unfinished box`, async ({ page }) => {
+			await ready(page, '/dev/canvas?vector=0');
+			await page.getByRole('application', { name: 'Annotation canvas' }).focus();
+			await page.keyboard.press('+');
+			const origin = await viewportOrigin(page);
+			const draft = page.locator('[data-draft="true"]');
+			await page.mouse.move(origin.x + 100, origin.y + 100);
+			await page.mouse.down();
+			await page.mouse.move(origin.x + 300, origin.y + 250);
+			await expect(draft).toBeVisible();
+			await interrupt(page);
+			await expect(draft).toHaveCount(0);
+			await page.mouse.move(origin.x + 320, origin.y + 260);
+			await expect(draft).toHaveCount(0);
+			await page.mouse.up();
+			expect((await snapshot(page)).changes).toBe(0);
+		});
+
+	test('switching to read-only discards a drag', async ({ page }) => {
+		await ready(page, '/dev/canvas?vector=0');
+		const origin = await viewportOrigin(page);
+		const draft = page.locator('[data-draft="true"]');
+		await page.mouse.move(origin.x + 300, origin.y + 300);
+		await page.mouse.down();
+		await page.mouse.move(origin.x + 450, origin.y + 400);
+		await expect(draft).toBeVisible();
+		await setReadOnly(page, true);
+		await expect(draft).toHaveCount(0);
+		await page.mouse.move(origin.x + 460, origin.y + 410);
+		await page.mouse.up();
+		expect((await snapshot(page)).changes).toBe(0);
+	});
+
+	test('undo and redo cannot change a read-only draft', async ({ page }) => {
+		await ready(page, '/dev/canvas?vector=0');
+		const origin = await viewportOrigin(page);
+		await page.mouse.move(origin.x + 100, origin.y + 100);
+		await page.mouse.down();
+		await page.mouse.move(origin.x + 200, origin.y + 180);
+		await page.mouse.up();
+		const drawn = await snapshot(page);
+		expect(drawn.changes).toBe(1);
+
+		await setReadOnly(page, true);
+		await page.getByRole('application', { name: 'Annotation canvas' }).focus();
+		await page.keyboard.press('ControlOrMeta+z');
+		const results = await page.evaluate(() => {
+			const { editor } = (
+				window as unknown as { labelloCanvas: { editor: { undo(): boolean; redo(): boolean } } }
+			).labelloCanvas;
+			return [editor.undo(), editor.redo()];
+		});
+		expect(results).toEqual([false, false]);
+		const after = await snapshot(page);
+		expect(after.changes).toBe(1);
+		expect(after.objects).toEqual(drawn.objects);
+	});
 });
 
 test.describe('pen and touch', () => {
 	test.use({ viewport: { width: 1288, height: 820 }, hasTouch: true });
+
+	test('a hovering pen stops a finger from drawing', async ({ page }) => {
+		await ready(page, '/dev/canvas?vector=0');
+		const origin = await viewportOrigin(page);
+		const cdp = await page.context().newCDPSession(page);
+		await cdp.send('Input.dispatchMouseEvent', {
+			type: 'mouseMoved',
+			x: origin.x + 500,
+			y: origin.y + 300,
+			button: 'none',
+			buttons: 0,
+			pointerType: 'pen'
+		});
+		const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', points: [number, number][]) =>
+			cdp.send('Input.dispatchTouchEvent', {
+				type,
+				touchPoints: points.map(([x, y], id) => ({ x: origin.x + x, y: origin.y + y, id }))
+			});
+		await touch('touchStart', [[100, 100]]);
+		await touch('touchMove', [[150, 140]]);
+		await touch('touchMove', [[200, 180]]);
+		await touch('touchEnd', []);
+		expect((await snapshot(page)).changes).toBe(0);
+	});
 
 	test('a held pen keeps drawing while two fingers zoom, and fingers never draw after a pen', async ({
 		page

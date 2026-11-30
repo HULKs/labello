@@ -1,6 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { recordedCapabilities, type CapabilityManifest } from '#lib/api/contract.js';
-import { editingFor, resolveKind, resolveKinds } from './editors/registry.js';
+import {
+	bundledEditors,
+	defineEditorModule,
+	editingFor,
+	resolveKind,
+	resolveKinds,
+	type EditorModule,
+	type RegisteredEditor
+} from './editors/registry.js';
+import { PolylineEditor, type PolylineDraft } from '#lib/test/polyline/editor.js';
+import { polylineModule, polylineModuleTyped } from '#lib/test/polyline/module.js';
+import BoxOverlay from './tools/box/BoxOverlay.svelte';
+import { ViewportController } from './viewport.svelte.js';
 import { EditHistory } from './history.js';
 import {
 	detailPixelLimit,
@@ -156,6 +168,36 @@ describe('box editor', () => {
 		expect(editor.description).toContain('View only.');
 	});
 
+	it('read-only abandons the gesture in flight and makes undo and redo no-ops', () => {
+		const changes: BoxChange[] = [];
+		const editor = new BoxEditor({
+			draft,
+			canCreate: true,
+			classId: 'robot',
+			onChange: (change) => changes.push(change)
+		});
+		editor.select('a');
+		editor.keydown(key('ArrowDown'), frame());
+		expect(changes).toHaveLength(1);
+		expect(editor.pointerDown({ point: { x: 1400, y: 1100 }, pointer: 'mouse' }, frame())).toBe(
+			true
+		);
+		editor.pointerMove({ point: { x: 1500, y: 1150 }, pointer: 'mouse' }, frame());
+		expect(editor.active).toBe(true);
+		editor.readOnly = true;
+		expect(editor.active).toBe(false);
+		editor.pointerUp({ point: { x: 1550, y: 1180 }, pointer: 'mouse' }, frame());
+		const before = editor.draft;
+		expect(editor.canUndo).toBe(false);
+		expect(editor.undo()).toBe(false);
+		expect(editor.redo()).toBe(false);
+		editor.setRect('a', { x: 0, y: 0, width: 50, height: 50 }, image);
+		expect(editor.draft).toBe(before);
+		expect(changes).toHaveLength(1);
+		editor.readOnly = false;
+		expect(editor.undo()).toBe(true);
+	});
+
 	it('clears undo when the host loads a new draft', () => {
 		const editor = new BoxEditor({ draft });
 		editor.select('a');
@@ -202,6 +244,47 @@ describe('editor registry', () => {
 		};
 		expect(resolveKind(polyline)).toMatchObject({ status: 'readOnly', reason: 'unknownKind' });
 		expect(editingFor(manifest, 'classification')).toBeUndefined();
+	});
+
+	it('registers a test-only polyline module without a core change', () => {
+		const polyline = {
+			...manifest.kinds[0]!,
+			key: { id: 'polyline', revision: 1 },
+			displayName: 'Polyline',
+			draftSchema: { type: 'object', required: ['points'] }
+		};
+		const modules = [...bundledEditors, polylineModule];
+		const editing = resolveKind(polyline, modules);
+		expect(editing).toMatchObject({ status: 'editable', editor: { geometry: 'polyline' } });
+		if (editing.status !== 'editable') return;
+		const changes: unknown[] = [];
+		const editor = editing.editor.create({
+			draft: { lines: [] } satisfies PolylineDraft,
+			classId: 'lane',
+			onChange: (change) => changes.push(change)
+		});
+		expect(editor).toBeInstanceOf(PolylineEditor);
+		expect(editing.editor.Overlay).toBe(polylineModuleTyped.Overlay);
+		const at = (x: number, y: number) => ({ point: { x, y }, pointer: 'mouse' as const });
+		expect(editor.pointerDown(at(1, 1), frame())).toBe(true);
+		editor.pointerUp(at(5, 5), frame());
+		expect(editor.objectCount).toBe(1);
+		expect(changes).toHaveLength(1);
+		// Box still resolves beside it.
+		expect(resolveKind(manifest.kinds[0]!, modules)).toMatchObject({ status: 'editable' });
+	});
+
+	it('types a module by its own draft and editor and erases it once on registration', () => {
+		expectTypeOf(polylineModule).toEqualTypeOf<RegisteredEditor>();
+		expectTypeOf(polylineModuleTyped.create).returns.toEqualTypeOf<PolylineEditor>();
+		expectTypeOf<RegisteredEditor['key']['id']>().toEqualTypeOf<string>();
+		// A module cannot pair its editor with another kind's overlay.
+		const mismatched: EditorModule<PolylineDraft, PolylineEditor> = {
+			...polylineModuleTyped,
+			// @ts-expect-error BoxOverlay draws a BoxEditor, not a PolylineEditor.
+			Overlay: BoxOverlay
+		};
+		expect(defineEditorModule(mismatched).key.id).toBe('polyline');
 	});
 
 	it('refuses a newer revision or a draft schema without its fields', () => {
@@ -453,5 +536,28 @@ describe('image source', () => {
 		expect(images.ref?.imageId).toBe('three');
 		expect(images.phase).toBe('ready');
 		expect(images.liveUrls).toBe(1);
+	});
+});
+
+describe('viewport view changes', () => {
+	it('tells listeners when navigation or a resize changes the transform, not otherwise', () => {
+		const controller = new ViewportController();
+		controller.resize(container);
+		controller.setImage(image, 'one');
+		let calls = 0;
+		const stop = controller.onViewChange(() => (calls += 1));
+		controller.fit();
+		expect(calls).toBe(0);
+		controller.zoomIn();
+		expect(calls).toBe(1);
+		controller.wheel({ x: 10, y: 10 }, 0, -100);
+		expect(calls).toBe(2);
+		controller.fit();
+		expect(calls).toBe(3);
+		controller.resize({ width: 700, height: 600 });
+		expect(calls).toBe(4);
+		stop();
+		controller.zoomIn();
+		expect(calls).toBe(4);
 	});
 });

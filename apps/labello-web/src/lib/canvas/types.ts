@@ -43,3 +43,33 @@ export interface CanvasTool {
 	/** What Refocus brings into view. */
 	readonly focusTarget: Rect | undefined;
 }
+
+export type EditCause = 'edit' | 'undo' | 'redo';
+
+/** A committed change to an editor's draft, whatever its geometry. */
+export interface DraftChange<Draft> {
+	draft: Draft;
+	cause: EditCause;
+}
+
+/**
+ * A registered editor: a canvas tool with a draft, grouped undo and object
+ * navigation. Catalogue actions reach any kind's editor through this.
+ */
+export interface EditingTool<Draft = unknown> extends CanvasTool {
+	readonly draft: Draft;
+	/** Select only. Turning it on abandons the gesture in flight; undo and edits are no-ops. */
+	readOnly: boolean;
+	readonly canUndo: boolean;
+	readonly canRedo: boolean;
+	readonly canDelete: boolean;
+	/** Objects the list and Up/Down reach. */
+	readonly objectCount: number;
+	/** Replace the draft from the host (a claim, a recovered draft). Clears undo. */
+	load(draft: Draft): void;
+	select(id: string | undefined): void;
+	undo(): boolean;
+	redo(): boolean;
+	deleteSelected(): boolean;
+	selectAdjacent(direction: 1 | -1): void;
+}

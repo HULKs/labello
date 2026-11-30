@@ -173,9 +173,22 @@
 		{#if isSelectable(object)}
 			{@const at = rectToScreen(object.rect, t)}
 			{@const color = colorOf(object)}
+			{@const place = `translate(${at.x} ${at.y}) scale(${glyphScale}) translate(-7 -7)`}
+			{#if object.role === 'suggested'}
+				<!-- The hollow glyph's outline carries the always-black halo under its class stroke (A5). -->
+				<path
+					d={glyphOf(object.classId)}
+					transform={place}
+					fill="none"
+					stroke={halo}
+					stroke-width="4"
+					vector-effect="non-scaling-stroke"
+					data-glyph-halo={object.id}
+				/>
+			{/if}
 			<path
 				d={glyphOf(object.classId)}
-				transform="translate({at.x} {at.y}) scale({glyphScale}) translate(-7 -7)"
+				transform={place}
 				fill={object.role === 'suggested' ? 'none' : color}
 				stroke={object.role === 'suggested' ? color : halo}
 				stroke-width={object.role === 'suggested' ? 2 : 1.4}
@@ -246,30 +259,6 @@
 					stroke-width={strokes.active.stroke}
 				/>
 			{/if}
-			{#if showHandles}
-				{#each handles as handle (handle)}
-					{@const at = handlePoint(activeRect, handle)}
-					<rect
-						x={at.x - 5}
-						y={at.y - 5}
-						width="10"
-						height="10"
-						fill="none"
-						stroke={halo}
-						stroke-width="4"
-					/>
-					<rect
-						data-handle={handle}
-						x={at.x - 5}
-						y={at.y - 5}
-						width="10"
-						height="10"
-						fill="#ffffff"
-						stroke={color}
-						stroke-width="2"
-					/>
-				{/each}
-			{/if}
 		</g>
 	{/if}
 
@@ -302,6 +291,44 @@
 		/>
 	{/if}
 </svg>
+
+<!-- The handles are the one overlay part with meaning beyond the object list: each is
+     named, so a screen reader or voice control can find the selected box's edges. -->
+{#if showHandles && active && activeRect}
+	{@const color = colorOf(active)}
+	<svg
+		class="absolute inset-0 h-full w-full overflow-visible"
+		focusable="false"
+		role="group"
+		aria-label={copy.handles(editor.name(active))}
+		data-testid="box-handles"
+	>
+		{#each handles as handle (handle)}
+			{@const at = handlePoint(activeRect, handle)}
+			<g role="img" aria-label={copy.handleNames[handle]}>
+				<rect
+					x={at.x - 5}
+					y={at.y - 5}
+					width="10"
+					height="10"
+					fill="none"
+					stroke={halo}
+					stroke-width="4"
+				/>
+				<rect
+					data-handle={handle}
+					x={at.x - 5}
+					y={at.y - 5}
+					width="10"
+					height="10"
+					fill="#ffffff"
+					stroke={color}
+					stroke-width="2"
+				/>
+			</g>
+		{/each}
+	</svg>
+{/if}
 
 {#if tagged && tagPosition && tagSize}
 	{@const color = colorOf({ classId: tagged.classId })}

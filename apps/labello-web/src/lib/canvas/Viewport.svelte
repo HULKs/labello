@@ -63,7 +63,7 @@
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	const touches = new Map<number, { x: number; y: number }>();
 	let pinch: { centroid: { x: number; y: number }; distance: number } | undefined;
-	/** Once a pen is seen, fingers navigate and never annotate (CNV-23). */
+	/** Once a pen hovers or touches, fingers navigate and never annotate (CNV-23). */
 	let penSeen = false;
 	let lastPressType = 'mouse';
 	/** The pen pointer that owns the tool's gesture, which finger navigation never cancels (CNV-22). */
@@ -81,6 +81,23 @@
 						? hoverCursor
 						: 'default'
 	);
+
+	// Any change to the transform supersedes an ordinary gesture: Fit, wheel,
+	// zoom steps, panning and resizing discard its preview (CNV-08, CNV-18).
+	// A pen's gesture survives finger navigation (CNV-20, CNV-22).
+	$effect(() =>
+		controller.onViewChange(() => {
+			if (toolPointer !== undefined && toolPointer === penPointer) return;
+			if (tool?.active || toolPointer !== undefined) cancelTool();
+		})
+	);
+
+	/** The first pen hover or press turns finger drawing off until reload (CNV-23). */
+	function notePen(event: PointerEvent) {
+		if (event.pointerType !== 'pen' || penSeen) return;
+		penSeen = true;
+		if (toolPointer !== undefined && toolPointer !== penPointer) cancelTool();
+	}
 
 	$effect(() => {
 		const element = surface;
@@ -147,7 +164,7 @@
 	function onpointerdown(event: PointerEvent) {
 		if (!surface || !controller.frame) return;
 		lastPressType = event.pointerType;
-		if (event.pointerType === 'pen') penSeen = true;
+		notePen(event);
 		surface.focus({ preventScroll: true });
 
 		if (event.pointerType === 'touch') {
@@ -182,6 +199,7 @@
 	}
 
 	function onpointermove(event: PointerEvent) {
+		notePen(event);
 		if (!controller.frame) return;
 		if (event.pointerType === 'touch' && touches.has(event.pointerId)) {
 			touches.set(event.pointerId, local(event));
@@ -274,6 +292,7 @@
 	data-pan-mode={controller.panMode}
 	{onpointerdown}
 	{onpointermove}
+	onpointerover={notePen}
 	onpointerup={(event) => endPointer(event, true)}
 	onpointercancel={(event) => endPointer(event, false)}
 	onlostpointercapture={(event) => {

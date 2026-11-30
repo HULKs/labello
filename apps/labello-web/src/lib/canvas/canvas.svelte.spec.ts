@@ -9,6 +9,8 @@ import { BoxEditor } from './tools/box/editor.svelte.js';
 import type { BoxDraft } from './tools/box/model.js';
 import { rectToScreen } from './transform.js';
 import { ViewportController } from './viewport.svelte.js';
+import EditorCanvas from './editors/EditorCanvas.svelte';
+import { polylineModule } from '#lib/test/polyline/module.js';
 
 const palette = createRendererPalette([
 	{ id: 'robot', name: 'Robot' },
@@ -77,6 +79,11 @@ describe('box renderer', () => {
 		// Context marks have no glyph; selectable ones do, hollow for suggestions.
 		expect(root.querySelector('[data-glyph="c"]')).toBeNull();
 		expect(root.querySelector('[data-glyph="s"]')?.getAttribute('fill')).toBe('none');
+		// The hollow glyph keeps the always-black halo under its class stroke (A5).
+		const glyphHalo = root.querySelector('[data-glyph-halo="s"]')!;
+		expect(glyphHalo.getAttribute('stroke')).toBe('#000000');
+		expect(glyphHalo.nextElementSibling?.getAttribute('data-glyph')).toBe('s');
+		expect(root.querySelector('[data-glyph-halo="a"]')).toBeNull();
 		expect(root.querySelector('[data-glyph="a"]')?.getAttribute('fill')).toBe(
 			palette.byId.get('robot')!.color
 		);
@@ -95,6 +102,23 @@ describe('box renderer', () => {
 		editor.select('a');
 		const { root, frame } = await overlay(editor);
 		expect(root.querySelectorAll('[data-handle]')).toHaveLength(8);
+		// The handles are named, outside the decorative layer.
+		const group = root.querySelector('[data-testid="box-handles"]')!;
+		expect(group.closest('[aria-hidden="true"]')).toBeNull();
+		expect(group.getAttribute('role')).toBe('group');
+		expect(group.getAttribute('aria-label')).toContain('Resize handles for Robot 1');
+		expect(
+			[...group.querySelectorAll('[role="img"]')].map((handle) => handle.getAttribute('aria-label'))
+		).toEqual([
+			'Top left corner',
+			'Top edge',
+			'Top right corner',
+			'Right edge',
+			'Bottom right corner',
+			'Bottom edge',
+			'Bottom left corner',
+			'Left edge'
+		]);
 		const tag = root.querySelector<HTMLElement>('[data-testid="active-tag"]')!;
 		expect(tag.textContent).toContain('Robot');
 		expect(tag.textContent).toContain('400 × 300');
@@ -138,5 +162,38 @@ describe('viewport controller', () => {
 		flushSync();
 		expect(controller.view.zoom).toBe(1);
 		stop();
+	});
+});
+
+describe('editor hosts', () => {
+	it('render whatever overlay a registered module supplies', async () => {
+		const controller = new ViewportController();
+		controller.resize({ width: 400, height: 300 });
+		controller.setImage({ width: 800, height: 600 }, 'probe');
+		const editor = polylineModule.create({
+			draft: {
+				lines: [
+					{
+						id: 'l1',
+						classId: 'lane',
+						points: [
+							{ x: 0, y: 0 },
+							{ x: 400, y: 300 }
+						]
+					}
+				]
+			}
+		});
+		const screen = await render(EditorCanvas, {
+			module: polylineModule,
+			editor,
+			controller,
+			picture: undefined,
+			palette
+		});
+		const line = screen.container.querySelector(
+			'[data-testid="polyline-overlay"] [data-line="l1"]'
+		);
+		expect(line?.getAttribute('points')).toBe('0,0 200,150');
 	});
 });

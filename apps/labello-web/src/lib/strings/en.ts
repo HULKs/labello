@@ -453,6 +453,19 @@ export const canvas = {
 		'Arrow keys move the selected box, Shift with an arrow moves it 10 pixels, Alt with an arrow resizes it.',
 	keysCreate: 'Enter adds a box in the middle of the view.',
 	readOnly: 'View only.',
+	/** The selected box's resize handles, named for screen readers and voice control. */
+	handles: (name: string) =>
+		`Resize handles for ${name}. Drag a handle, or press Alt with an arrow key.`,
+	handleNames: {
+		nw: 'Top left corner',
+		n: 'Top edge',
+		ne: 'Top right corner',
+		e: 'Right edge',
+		se: 'Bottom right corner',
+		s: 'Bottom edge',
+		sw: 'Bottom left corner',
+		w: 'Left edge'
+	},
 	unknownClass: 'Unknown class',
 	objectList: 'Objects',
 	noObjects: 'No objects on this image yet.',

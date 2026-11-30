@@ -6,8 +6,7 @@
  */
 import { offerAction } from '#lib/actions/registry.svelte.js';
 import type { ImageSource } from './image-source.svelte.js';
-import type { BoxEditor } from './tools/box/editor.svelte.js';
-import type { CanvasTool } from './types.js';
+import type { CanvasTool, EditingTool } from './types.js';
 import type { ViewportController } from './viewport.svelte.js';
 
 /** Fit, zoom, pan, refocus and original detail. Call during component initialisation. */
@@ -42,8 +41,8 @@ export function offerViewportActions(
 		});
 }
 
-/** Undo, redo, delete and object navigation for a box editor. */
-export function offerBoxEditingActions(editor: () => BoxEditor | undefined): void {
+/** Undo, redo, delete and object navigation for whichever kind's editor is open. */
+export function offerEditingActions(editor: () => EditingTool | undefined): void {
 	offerAction('undo', { run: () => editor()?.undo(), enabled: () => !!editor()?.canUndo });
 	offerAction('redo', { run: () => editor()?.redo(), enabled: () => !!editor()?.canRedo });
 	offerAction('deleteObject', {
@@ -52,10 +51,10 @@ export function offerBoxEditingActions(editor: () => BoxEditor | undefined): voi
 	});
 	offerAction('previousObject', {
 		run: () => editor()?.selectAdjacent(-1),
-		enabled: () => !!editor()?.draft.objects.length
+		enabled: () => !!editor()?.objectCount
 	});
 	offerAction('nextObject', {
 		run: () => editor()?.selectAdjacent(1),
-		enabled: () => !!editor()?.draft.objects.length
+		enabled: () => !!editor()?.objectCount
 	});
 }

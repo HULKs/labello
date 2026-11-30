@@ -109,8 +109,14 @@ loads a draft into an editor and receives every committed edit through
   descriptors (`GET /capabilities`) against the editors bundled with this
   build, keyed by kind ID and payload revision. A kind without an editor, at
   another revision, or whose draft schema lacks the editor's fields is listed
-  read-only with a reason. The box tool (`tools/box/`) is the first editor; a
-  new task type adds one module to `bundledEditors`.
+  read-only with a reason. The core names no kind: an `EditorModule`
+  (`editors/module.ts`) supplies its kind key, geometry name and a factory for
+  its editor, overlay, object list and optional inspector, and
+  `defineEditorModule` erases its types once on registration. Hosts such as
+  `editors/EditorCanvas.svelte` render whatever the module returns. The box
+  tool (`tools/box/`) is the first editor; a new task type adds one module to
+  `bundledEditors`. A test-only polyline module (`src/lib/test/polyline/`)
+  proves a kind registers without a core change.
 - **One transform.** Geometry is stored and edited in original-image pixels.
   `transform.ts` maps them to CSS pixels of the viewport (`screen = image ×
 scale + offset`); the image, the overlay and hit testing all use it, so
@@ -119,10 +125,13 @@ scale + offset`); the image, the overlay and hit testing all use it, so
   builds `EditorChange` lists.
 - **Viewport.** `Viewport.svelte` owns navigation (wheel, pinch, middle or
   Ctrl drag, pan mode, Fit, Refocus), pointer capture and cancellation
-  (Escape, `pointercancel`, lost capture). Hit tolerance is 24 CSS pixels for
+  (Escape, `pointercancel`, lost capture, and any transform change: Fit,
+  wheel, zoom steps, panning or a resize discard an unfinished gesture).
+  Switching an editor to read-only also discards it, and undo, redo and
+  edits are no-ops while read-only. Hit tolerance is 24 CSS pixels for
   mouse and pen and 44 for touch, at any zoom and device pixel ratio. A held
-  pen keeps its gesture while two fingers navigate; after a pen, fingers never
-  draw.
+  pen keeps its gesture while two fingers navigate; after the first pen hover
+  or press, fingers never draw.
 - **Box tool.** A pure begin/update/commit/cancel reducer with the CNV
   gesture contract, keyboard geometry on the focused canvas (arrows move 1
   original pixel, Shift 10, Alt resizes the right or bottom edge, Enter adds a

@@ -2,20 +2,14 @@
 	import { onDestroy } from 'svelte';
 	import { Fullscreen, Hand, Minus, Plus, ScanSearch, LocateFixed } from '@lucide/svelte';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
-	import { offerBoxEditingActions, offerViewportActions } from '#lib/canvas/actions.svelte.js';
-	import { editingFor } from '#lib/canvas/editors/registry.js';
+	import { offerEditingActions, offerViewportActions } from '#lib/canvas/actions.svelte.js';
+	import EditorCanvas from '#lib/canvas/editors/EditorCanvas.svelte';
+	import { bundledEditors, editingFor } from '#lib/canvas/editors/registry.js';
 	import type { Size } from '#lib/canvas/geometry.js';
 	import { ImageSource } from '#lib/canvas/image-source.svelte.js';
-	import {
-		BoxEditor,
-		BoxGeometryFields,
-		BoxObjectList,
-		BoxOverlay,
-		type BoxChange
-	} from '#lib/canvas/tools/box/index.js';
 	import type { BoxDraft } from '#lib/canvas/tools/box/model.js';
 	import { vectors } from '#lib/canvas/golden/vectors.js';
-	import Viewport from '#lib/canvas/Viewport.svelte';
+	import type { DraftChange } from '#lib/canvas/types.js';
 	import { ViewportController } from '#lib/canvas/viewport.svelte.js';
 	import { recordedCapabilities, type CapabilityManifest } from '#lib/api/contract.js';
 	import { createRendererPalette } from '#lib/design/palette.js';
@@ -42,7 +36,7 @@
 	const manifest = recordedCapabilities as unknown as CapabilityManifest;
 	const editing = editingFor(manifest, 'bounding_box');
 	const palette = createRendererPalette(harnessClasses);
-	const changes: BoxChange[] = [];
+	const changes: DraftChange<unknown>[] = [];
 	let next = 0;
 
 	function initialDraft(): BoxDraft {
@@ -53,7 +47,13 @@
 		return sampleScene(original);
 	}
 
-	const editor = new BoxEditor({
+	// The harness's synthetic scenes are boxes. When the recorded manifest makes
+	// the kind read-only, the same module still renders it, select-only.
+	const module =
+		editing?.status === 'editable'
+			? editing.editor
+			: bundledEditors.find((entry) => entry.key.id === 'bounding_box')!;
+	const editor = module.create({
 		draft: initialDraft(),
 		classId: 'robot',
 		canCreate: vector ? vector.canCreate : mode === 'overview',
@@ -62,6 +62,7 @@
 		newId: () => `new-${++next}`,
 		onChange: (change) => changes.push(change)
 	});
+	const { ObjectList, Inspector } = module;
 	if (vector?.selected) editor.select(vector.selected);
 
 	const controller = new ViewportController();
@@ -83,7 +84,7 @@
 	});
 
 	offerViewportActions(controller, { tool: () => editor, source: () => source });
-	offerBoxEditingActions(() => editor);
+	offerEditingActions(() => editor);
 
 	/** The next claim: another frame and a fresh draft, as a work queue would deliver. */
 	async function claim(count = 500) {
@@ -150,16 +151,15 @@
 				style:width={fixed ? `${fixed.width}px` : undefined}
 				style:height={fixed ? `${fixed.height}px` : undefined}
 			>
-				<Viewport
+				<EditorCanvas
+					{module}
+					{editor}
 					{controller}
+					{palette}
 					picture={source.picture}
 					phase={source.phase}
-					tool={editor}
 					class="h-full w-full"
 				>
-					{#snippet overlay(frame)}
-						<BoxOverlay {editor} {frame} {palette} />
-					{/snippet}
 					{#snippet status({ phase })}
 						<div class="absolute inset-0 grid place-items-center">
 							<p class="text-lb-muted" role="status">
@@ -167,17 +167,17 @@
 							</p>
 						</div>
 					{/snippet}
-				</Viewport>
+				</EditorCanvas>
 			</div>
 		</div>
 		<aside
 			aria-label="Inspector"
 			class="flex max-h-[40%] w-full shrink-0 flex-col gap-4 overflow-y-auto border-t border-lb-rule bg-lb-surface py-4 md:max-h-none md:w-80 md:border-t-0 md:border-l"
 		>
-			{#if controller.image}
-				<BoxGeometryFields {editor} image={controller.image} class="px-4" />
+			{#if controller.image && Inspector}
+				<Inspector {editor} image={controller.image} class="px-4" />
 			{/if}
-			<BoxObjectList {editor} {palette} />
+			<ObjectList {editor} {palette} />
 		</aside>
 	</div>
 </div>

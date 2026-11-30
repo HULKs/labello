@@ -8,7 +8,7 @@
 import { canvas as copy } from '#lib/strings/en.js';
 import { pixelSize, rectChanged, type Rect, type Size } from '../../geometry.js';
 import { EditHistory } from '../../history.js';
-import type { CanvasTool, ToolFrame, ToolPointer } from '../../types.js';
+import type { DraftChange, EditCause, EditingTool, ToolFrame, ToolPointer } from '../../types.js';
 import { cursorFor, hitTest } from './hit-test.js';
 import { applyKeyCommand, keyboardCreateRect, keyCommand } from './keyboard.js';
 import {
@@ -24,11 +24,9 @@ import {
 } from './model.js';
 import { beginGesture, commitGesture, updateGesture, type BoxGesture } from './reducer.js';
 
-export type BoxChangeCause = 'edit' | 'undo' | 'redo';
+export type BoxChangeCause = EditCause;
 
-export interface BoxChange {
-	draft: BoxDraft;
-	cause: BoxChangeCause;
+export interface BoxChange extends DraftChange<BoxDraft> {
 	/** The committed edit, for `cause: 'edit'`. Undo and redo restore whole drafts. */
 	edit?: BoxEdit;
 }
@@ -51,7 +49,7 @@ function defaultId(): string {
 	return globalThis.crypto?.randomUUID?.() ?? `box-${Math.random().toString(36).slice(2)}`;
 }
 
-export class BoxEditor implements CanvasTool {
+export class BoxEditor implements EditingTool<BoxDraft> {
 	draft = $state.raw<BoxDraft>(emptyDraft);
 	selectedId = $state<string | undefined>();
 	/** The object the list's keyboard focus is on, mirrored on the canvas as a dotted ring. */
@@ -59,7 +57,7 @@ export class BoxEditor implements CanvasTool {
 	gesture = $state.raw<BoxGesture | undefined>();
 	classId = $state('');
 	canCreate = $state(false);
-	readOnly = $state(false);
+	#readOnly = $state(false);
 	/** Increments with every change to the undo stacks, for `canUndo` readers. */
 	#revision = $state(0);
 	#history = new EditHistory<BoxDraft>();
@@ -77,18 +75,32 @@ export class BoxEditor implements CanvasTool {
 		this.#onChange = options.onChange;
 	}
 
+	/** Select only. Turning it on abandons any gesture in flight (CNV-08). */
+	get readOnly(): boolean {
+		return this.#readOnly;
+	}
+
+	set readOnly(value: boolean) {
+		if (value) this.cancel();
+		this.#readOnly = value;
+	}
+
 	get selected(): BoxObject | undefined {
 		return findObject(this.draft, this.selectedId);
 	}
 
 	get canUndo(): boolean {
 		void this.#revision;
-		return this.#history.canUndo;
+		return !this.readOnly && this.#history.canUndo;
 	}
 
 	get canRedo(): boolean {
 		void this.#revision;
-		return this.#history.canRedo;
+		return !this.readOnly && this.#history.canRedo;
+	}
+
+	get objectCount(): number {
+		return selectableObjects(this.draft).length;
 	}
 
 	get canDelete(): boolean {
@@ -120,7 +132,8 @@ export class BoxEditor implements CanvasTool {
 	/** Set the selected box's geometry from the inspector fields. */
 	setRect(id: string, rect: Rect, image: Size): void {
 		const object = findObject(this.draft, id);
-		if (!object || !isEditable(object) || !rectChanged(object.rect, rect, image)) return;
+		if (this.readOnly || !object || !isEditable(object) || !rectChanged(object.rect, rect, image))
+			return;
 		this.apply({ kind: 'change', id, rect, before: object.rect }, `fields:${id}`);
 	}
 
@@ -133,6 +146,7 @@ export class BoxEditor implements CanvasTool {
 	}
 
 	#restore(cause: 'undo' | 'redo'): boolean {
+		if (this.readOnly) return false;
 		this.cancel();
 		const next = cause === 'undo' ? this.#history.undo(this.draft) : this.#history.redo(this.draft);
 		if (!next) return false;
@@ -237,7 +251,7 @@ export class BoxEditor implements CanvasTool {
 
 	pointerMove(input: ToolPointer, frame: ToolFrame): void {
 		const gesture = this.gesture;
-		if (!gesture) return;
+		if (!gesture || (this.readOnly && gesture.kind !== 'select')) return;
 		this.gesture = updateGesture(gesture, input.point, {
 			image: frame.image,
 			scale: frame.transform.scale
@@ -247,6 +261,10 @@ export class BoxEditor implements CanvasTool {
 	pointerUp(input: ToolPointer, frame: ToolFrame): void {
 		const gesture = this.gesture;
 		if (!gesture) return;
+		if (this.readOnly) {
+			this.gesture = undefined;
+			return;
+		}
 		const finished = updateGesture(gesture, input.point, {
 			image: frame.image,
 			scale: frame.transform.scale

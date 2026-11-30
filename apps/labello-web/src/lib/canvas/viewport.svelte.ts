@@ -28,6 +28,34 @@ export class ViewportController {
 	/** Primary drag pans instead of editing (P, CNV-19). Meaningful only when zoomed. */
 	panMode = $state(false);
 	#imageKey: string | undefined;
+	// Callbacks, never rendered: a plain set.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	#viewListeners = new Set<() => void>();
+
+	/**
+	 * Called synchronously whenever navigation or a resize changes the
+	 * transform, so the viewport can supersede a tool gesture before the
+	 * pointer's next event. Returns the unsubscribe function.
+	 */
+	onViewChange(listener: () => void): () => void {
+		this.#viewListeners.add(listener);
+		return () => this.#viewListeners.delete(listener);
+	}
+
+	#setView(next: View): void {
+		const before = this.view;
+		this.view = next;
+		if (
+			before.zoom !== next.zoom ||
+			before.offsetX !== next.offsetX ||
+			before.offsetY !== next.offsetY
+		)
+			this.#notify();
+	}
+
+	#notify(): void {
+		for (const listener of this.#viewListeners) listener();
+	}
 
 	get transform(): Transform | undefined {
 		const image = this.image;
@@ -62,9 +90,9 @@ export class ViewportController {
 			this.#imageKey = key;
 			this.image = image;
 			if (!image) return;
-			this.view = same
-				? clampView(this.view, this.container, image)
-				: fitView(this.container, image);
+			this.#setView(
+				same ? clampView(this.view, this.container, image) : fitView(this.container, image)
+			);
 			if (!same) this.panMode = false;
 		});
 	}
@@ -73,13 +101,16 @@ export class ViewportController {
 		const before = this.container;
 		if (before.width === next.width && before.height === next.height) return;
 		this.container = next;
-		if (this.image) this.view = resizeView(this.view, before, next, this.image);
+		if (!this.image) return;
+		this.view = resizeView(this.view, before, next, this.image);
+		// The same view on a new container is still a new transform.
+		this.#notify();
 	}
 
 	#update(change: (image: Size) => View): void {
 		const image = this.image;
 		if (!image || this.container.width <= 0) return;
-		this.view = change(image);
+		this.#setView(change(image));
 		if (!this.zoomed) this.panMode = false;
 	}
 
