@@ -139,7 +139,7 @@ A dataset data admin can use the jobs API on an activated v4 dataset. Select an
 enabled box task and a skeleton workflow with the same single class. Use an
 existing unused destination, adopt its existing guided migration, or supply a
 new task ID and the skeleton workflow to copy. The destination needs a mapped
-pose template. Preview the counts before starting the job.
+pose template. Start with the revision from the preview. If a guide is edited or deleted, or the configuration or template changes, refresh the preview before starting.
 
 Admission freezes visible source boxes in spatial order on each indexed image,
 including detached images. It reserves a skeleton ID for each box. Added source
@@ -157,4 +157,4 @@ lease. An unfinished correction pass contributes each outstanding guide to
 Objects. A matching recorded pass item carries forward. Current item leases and
 review assignments keep their existing owners. Canceling setup retains all
 committed selections. Starting the same conversion with a new operation ID
-continues from its saved selections.
+continues from its saved selections after a fresh preview. A changed source or destination configuration blocks resume.

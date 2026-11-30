@@ -102,52 +102,105 @@ impl ConversionJobs {
         repo: &DatasetRepository,
         input: &ConvertTask,
         actor: &UserId,
-    ) -> StorageResult<ConversionCounts> {
+    ) -> StorageResult<ConversionPreview> {
+        let _gate = self.gate.lock().await;
         let (_guard, metadata) = repo.config_reader().await?;
         authorize(&metadata, input, actor)?;
-        if let Some(job) = self
-            .list()
+        let jobs = self.list().await?;
+        let existing = jobs.iter().find(|job| job.reserves(input));
+        Ok(self
+            .assess(repo, &metadata, input, existing, Uuid::nil())
             .await?
-            .into_iter()
-            .find(|job| job.reserves(input))
-        {
-            let mut counts = ConversionCounts::default();
+            .0)
+    }
+
+    async fn assess(
+        &self,
+        repo: &DatasetRepository,
+        metadata: &DatasetMetadata,
+        input: &ConvertTask,
+        existing: Option<&Control>,
+        id: Uuid,
+    ) -> StorageResult<(ConversionPreview, Option<Plan>)> {
+        let mut counts = ConversionCounts::default();
+        let mut captured = None;
+        let mut resume_sequences = Vec::new();
+        if let Some(job) = existing {
             if job.request == *input {
                 let plan: Plan = fsjson::read_json(&self.manifest_path(job.id)).await?;
+                if plan.check_config(metadata).is_err() {
+                    counts
+                        .blockers
+                        .push(ConversionBlocker::ConfigurationChanged);
+                }
                 for (image, selection) in &plan.images {
                     let lock = repo.image_lock(image);
                     let _guard = lock.lock().await;
-                    plan::observe_image(
-                        repo.load_image_state(image).await?,
-                        selection,
-                        &mut counts,
-                    )?;
+                    let state = repo.load_image_state(image).await?;
+                    resume_sequences.push(state.current_sequence);
+                    match plan::observe_image(state, selection, &mut counts) {
+                        Err(StorageError::AssignmentConflict(reason)) => {
+                            counts.blockers.push(ConversionBlocker::Ineligible(reason));
+                            break;
+                        }
+                        result => result?,
+                    }
                 }
+                captured = Some(plan);
             }
             if job.request != *input
                 || job.resource.phase != JobPhase::Finished
                 || job.resource.outcome == Some(JobOutcome::Completed)
             {
-                counts
-                    .blockers
-                    .push("This task already belongs to a conversion".into());
+                counts.blockers.push(ConversionBlocker::Ineligible(
+                    "This task already belongs to a conversion".into(),
+                ));
             }
-            return Ok(counts);
+        } else {
+            match Plan::capture(repo, metadata, input, id).await {
+                Ok((plan, observed)) => {
+                    captured = Some(plan);
+                    counts = observed;
+                }
+                Err(StorageError::AssignmentConflict(reason)) => {
+                    counts.blockers.push(ConversionBlocker::Ineligible(reason))
+                }
+                Err(e) => return Err(e),
+            }
         }
-        match Plan::capture(repo, &metadata, input, Uuid::nil()).await {
-            Ok((_, counts)) => Ok(counts),
-            Err(StorageError::AssignmentConflict(reason)) => Ok(ConversionCounts {
-                blockers: vec![reason],
-                ..Default::default()
-            }),
-            Err(e) => Err(e),
-        }
+        // Newly reserved output IDs and event timestamps differ at every capture.
+        // Only adopted sets already have durable reservations.
+        let images = captured.as_ref().map(|plan| {
+            plan.images
+                .iter()
+                .map(|(image, s)| {
+                    (
+                        image,
+                        s.policy_revision,
+                        &s.versions,
+                        s.adopted.then_some(&s.set),
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        let bytes = serde_json::to_vec(&(
+            input,
+            metadata,
+            existing.map(|j| &j.resource),
+            images,
+            resume_sequences,
+            &counts,
+        ))
+        .expect("serializable conversion inputs");
+        let revision = blake3::hash(&bytes).to_hex().to_string();
+        Ok((ConversionPreview { revision, counts }, captured))
     }
 
     pub async fn start(
         &self,
         repo: Arc<DatasetRepository>,
         input: ConvertTask,
+        revision: &str,
         key: Uuid,
         actor: UserId,
     ) -> StorageResult<JobResource> {
@@ -168,6 +221,21 @@ impl ConversionJobs {
             }
             return Ok(job.resource.clone());
         }
+        let id = Uuid::now_v7();
+        let existing = jobs.into_iter().find(|j| j.reserves(&input));
+        let (preview, plan) = self
+            .assess(&repo, &metadata, &input, existing.as_ref(), id)
+            .await?;
+        if preview.revision != revision {
+            return Err(StorageError::StaleConversionRevision);
+        }
+        let counts = preview.counts;
+        if let Some(blocker) = counts.blockers.first() {
+            return Err(conflict(match blocker {
+                ConversionBlocker::ConfigurationChanged => "Conversion task configuration changed",
+                ConversionBlocker::Ineligible(reason) => reason,
+            }));
+        }
         let mut workers = self.workers.lock().await;
         let workers = workers
             .as_mut()
@@ -176,23 +244,13 @@ impl ConversionJobs {
         if workers.len() >= 4 {
             return Err(conflict("Conversion workers busy"));
         }
-        let mut job = if let Some(mut job) = jobs.into_iter().find(|j| j.reserves(&input)) {
-            if job.request != input
-                || job.resource.phase != JobPhase::Finished
-                || job.resource.outcome == Some(JobOutcome::Completed)
-            {
-                return Err(conflict("This task already belongs to a conversion"));
-            }
+        let mut job = if let Some(mut job) = existing {
             job.operations.push(operation);
             job.resource.phase = JobPhase::Queued;
             job.resource.outcome = None;
             job
         } else {
-            let id = Uuid::now_v7();
-            let (plan, counts) = Plan::capture(&repo, &metadata, &input, id).await?;
-            if let Some(reason) = counts.blockers.first() {
-                return Err(conflict(reason));
-            }
+            let plan = plan.expect("eligible conversion has a captured plan");
             let resource = JobResource {
                 id: id.to_string(),
                 kind: JobKind::Conversion,
@@ -314,18 +372,7 @@ impl ConversionJobs {
             let lock = repo.image_lock(image);
             let _guard = lock.lock().await;
             let state = repo.load_image_state(image).await?;
-            if let Some(existing) = state.conversions.get(&destination.task_id) {
-                if existing != selection {
-                    return Err(conflict("Image belongs to a different conversion"));
-                }
-            } else {
-                if !state
-                    .migration_target_sets
-                    .contains_key(&destination.task_id)
-                    && plan::destination_used(&state, &destination.task_id)
-                {
-                    return Err(conflict("Destination gained work after conversion started"));
-                }
+            if plan::needs_publication(&state, selection)? {
                 repo.append_payloads_unlocked(
                     image,
                     &Actor {
@@ -354,12 +401,10 @@ impl ConversionJobs {
                         if !selection.adopted {
                             let lock = repo.image_lock(image);
                             let _image = lock.lock().await;
-                            if plan::destination_used(
+                            plan::needs_publication(
                                 &repo.load_image_state(image).await?,
-                                &destination.task_id,
-                            ) {
-                                return Err(conflict("Destination gained work before setup"));
-                            }
+                                selection,
+                            )?;
                         }
                     }
                 }

@@ -2849,7 +2849,7 @@ async fn restarted_image_read_returns_replayed_pose_history() {
 #[tokio::test]
 async fn conversion_admission_and_activity_require_current_dataset_admin() {
     let f = api_migration_fixture().await;
-    let input: Value = serde_json::from_str(include_str!(
+    let mut input: Value = serde_json::from_str(include_str!(
         "../../../labello-contract/tests/fixtures/start-conversion.json"
     ))
     .unwrap();
@@ -2890,6 +2890,10 @@ async fn conversion_admission_and_activity_require_current_dataset_admin() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(preview["pending"], 2);
+    let (status, error) = import_json_request(&app,"POST","/jobs/conversion","admin",None,input.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error["fieldErrors"][0]["code"], "staleRevision");
+    input["revision"] = preview["revision"].clone();
     let (status, job) = import_json_request(
         &app,
         "POST",

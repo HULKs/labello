@@ -106,9 +106,9 @@ impl Plan {
             } else {
                 if destination_used(&state, &destination_id) {
                     if counts.blockers.is_empty() {
-                        counts
-                            .blockers
-                            .push("Destination already has annotation work".into());
+                        counts.blockers.push(ConversionBlocker::Ineligible(
+                            "Destination already has annotation work".into(),
+                        ));
                     }
                     continue;
                 }
@@ -248,13 +248,30 @@ pub(super) fn destination_used(state: &ImageState, id: &TaskId) -> bool {
             .is_some_and(|s| s.status != TaskStatus::Pending)
 }
 
+pub(super) fn needs_publication(
+    state: &ImageState,
+    selection: &ConversionSelection,
+) -> StorageResult<bool> {
+    let task = &selection.set.target_task_id;
+    if let Some(existing) = state.conversions.get(task) {
+        if existing != selection {
+            return Err(blocked("Image belongs to a different conversion"));
+        }
+        return Ok(false);
+    }
+    if !state.migration_target_sets.contains_key(task) && destination_used(state, task) {
+        return Err(blocked("Destination gained work after conversion started"));
+    }
+    Ok(true)
+}
+
 pub(super) fn observe_image(
     mut state: ImageState,
     selection: &ConversionSelection,
     counts: &mut ConversionCounts,
 ) -> StorageResult<()> {
     let task = &selection.set.target_task_id;
-    if !state.conversions.contains_key(task) {
+    if needs_publication(&state, selection)? {
         let mut event = EventLogEntry::new(
             state.current_sequence + 1,
             state.image_id.clone(),

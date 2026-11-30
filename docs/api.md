@@ -944,14 +944,14 @@ Dataset data admins can preview a conversion with
 `sourceTask`, and `destinationTask`. For a new destination, `copyWorkflow`
 names the skeleton workflow to copy. The response counts images, pending guides,
 annotated guides, exclusions, outstanding Objects visits and conflicts, and lists
-admission blockers. Outstanding visits include unresolved correction-pass items.
+admission blockers and an opaque `revision`. A `configurationChanged` blocker means the saved conversion no longer matches the source or destination configuration. Outstanding visits include unresolved correction-pass items.
 
-`POST /jobs/conversion` takes the same selection in `task` and a UUID in
+`POST /jobs/conversion` takes the preview’s `revision`, the same selection in `task`, and a UUID in
 `operationId`. The returned conversion job supports the usual activity,
 diagnostics and cancel routes. Job progress counts images with published
 selections. Completion makes the destination available for human annotation.
 An exact retry returns the original job. To resume a canceled conversion,
-start the same selection with a fresh operation ID.
+preview the same selection again and use a fresh operation ID. Stale starts return HTTP 409 with field error `revision.staleRevision`. A blocked resume returns HTTP 409 and leaves the canceled job and its published selections intact.
 
 A displayed converted Objects item includes `editor.guide` with the source box,
 current and frozen geometry and versions, deletion status, output ID, disposition

@@ -139,7 +139,7 @@ pub(super) async fn preview_conversion(
     State(state): State<ApiState>,
     headers: HeaderMap,
     Json(input): Json<ConvertTask>,
-) -> ApiResult<Json<ConversionCounts>> {
+) -> ApiResult<Json<ConversionPreview>> {
     let actor = actor_from_headers(&state, &headers)?;
     let repo = state.repo(&input.dataset_id.clone().into())?;
     ensure_dataset_role(
@@ -172,8 +172,14 @@ pub(super) async fn start_conversion(
     Ok(Json(
         state
             .conversion_jobs
-            .start(repo, input.task, operation, actor.user_id)
-            .await?,
+            .start(repo, input.task, &input.revision, operation, actor.user_id)
+            .await
+            .map_err(|error| match error {
+                labello_storage::StorageError::StaleConversionRevision => {
+                    ApiError::ConfigConflict(vec![admin_config::field("revision", "staleRevision")])
+                }
+                other => ApiError::from(other),
+            })?,
     ))
 }
 

@@ -1339,6 +1339,9 @@ export interface components {
             eventId: string;
             operationId: string;
         };
+        ConversionBlocker: "configurationChanged" | {
+            ineligible: string;
+        };
         ConversionCapability: {
             cardinality: string;
             companion: string;
@@ -1355,7 +1358,7 @@ export interface components {
         ConversionCounts: {
             /** Format: uint32 */
             annotated: number;
-            blockers: string[];
+            blockers: components["schemas"]["ConversionBlocker"][];
             /** Format: uint32 */
             conflicts: number;
             /** Format: uint32 */
@@ -1376,6 +1379,22 @@ export interface components {
             frozenVersion: number;
             outputId: string;
             requiresReconciliation: boolean;
+        };
+        ConversionPreview: {
+            /** Format: uint32 */
+            annotated: number;
+            blockers: components["schemas"]["ConversionBlocker"][];
+            /** Format: uint32 */
+            conflicts: number;
+            /** Format: uint32 */
+            excluded: number;
+            /** Format: uint32 */
+            images: number;
+            /** Format: uint32 */
+            outstanding: number;
+            /** Format: uint32 */
+            pending: number;
+            revision: string;
         };
         ConvertTask: {
             /** @description Copy the named skeleton workflow when creating a destination. */
@@ -2467,6 +2486,7 @@ export interface components {
         };
         StartConversion: {
             operationId: string;
+            revision: string;
             task: components["schemas"]["ConvertTask"];
         };
         StartImport: {
@@ -5408,7 +5428,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConversionCounts"];
+                    "application/json": components["schemas"]["ConversionPreview"];
                 };
             };
             409: {

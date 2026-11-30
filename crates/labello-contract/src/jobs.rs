@@ -118,7 +118,22 @@ pub struct ConversionCounts {
     pub annotated: u32,
     pub excluded: u32,
     pub conflicts: u32,
-    pub blockers: Vec<String>,
+    pub blockers: Vec<ConversionBlocker>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ConversionBlocker {
+    ConfigurationChanged,
+    Ineligible(String),
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionPreview {
+    pub revision: String,
+    #[serde(flatten)]
+    pub counts: ConversionCounts,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -135,5 +150,6 @@ pub struct ConvertTask {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StartConversion {
     pub task: ConvertTask,
+    pub revision: String,
     pub operation_id: String,
 }

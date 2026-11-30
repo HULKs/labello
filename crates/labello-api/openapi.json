@@ -6254,7 +6254,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConversionCounts"
+                  "$ref": "#/components/schemas/ConversionPreview"
                 }
               }
             }
@@ -10529,6 +10529,28 @@
           "eventId"
         ]
       },
+      "ConversionBlocker": {
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "configurationChanged"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "ineligible": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "ineligible"
+            ]
+          }
+        ]
+      },
       "ConversionCapability": {
         "type": "object",
         "properties": {
@@ -10593,7 +10615,7 @@
           "blockers": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/ConversionBlocker"
             }
           },
           "conflicts": {
@@ -10667,6 +10689,60 @@
           "frozenVersion",
           "deleted",
           "requiresReconciliation"
+        ]
+      },
+      "ConversionPreview": {
+        "type": "object",
+        "properties": {
+          "annotated": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversionBlocker"
+            }
+          },
+          "conflicts": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "excluded": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "images": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "outstanding": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "pending": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "outstanding",
+          "images",
+          "pending",
+          "annotated",
+          "excluded",
+          "conflicts",
+          "blockers"
         ]
       },
       "ConvertTask": {
@@ -15084,6 +15160,9 @@
           "operationId": {
             "type": "string"
           },
+          "revision": {
+            "type": "string"
+          },
           "task": {
             "$ref": "#/components/schemas/ConvertTask"
           }
@@ -15091,6 +15170,7 @@
         "additionalProperties": false,
         "required": [
           "task",
+          "revision",
           "operationId"
         ]
       },
