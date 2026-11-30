@@ -59,6 +59,13 @@ impl ImageState {
         &self,
         task_id: &crate::TaskId,
     ) -> std::collections::BTreeSet<crate::ObjectGroupId> {
+        if self
+            .conversions
+            .get(task_id)
+            .is_some_and(|selection| !selection.adopted)
+        {
+            return Default::default();
+        }
         let excluded = self.bounding_box_exclusions();
         self.migration_target_sets
             .get(task_id)

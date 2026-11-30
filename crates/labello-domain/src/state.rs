@@ -86,6 +86,9 @@ pub struct ImageState {
     pub import_coverage: BTreeMap<TaskId, ImportCoverage>,
     #[serde(default)]
     pub included_import_tasks: BTreeSet<TaskId>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(skip)]
+    pub conversions: BTreeMap<TaskId, crate::ConversionSelection>,
     #[serde(default)]
     pub migration_target_sets: BTreeMap<TaskId, MigrationTargetSetInitialization>,
     #[serde(default)]
@@ -107,7 +110,10 @@ pub struct ImageStateResponse(#[serde(with = "ImageState")] pub ImageState);
 
 impl Serialize for ImageState {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if self.schema_version == crate::POSE_SCHEMA_VERSION || self.pose_history.is_some() {
+        if self.schema_version == crate::POSE_SCHEMA_VERSION
+            || self.pose_history.is_some()
+            || !self.conversions.is_empty()
+        {
             crate::pose::validate_pose_write(self.schema_version)
                 .map_err(serde::ser::Error::custom)?;
         }
@@ -117,7 +123,11 @@ impl Serialize for ImageState {
 
 impl<'de> Deserialize<'de> for ImageState {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::deserialize(deserializer)
+        let state = Self::deserialize(deserializer)?;
+        if !state.conversions.is_empty() && state.schema_version != crate::POSE_SCHEMA_VERSION {
+            return Err(serde::de::Error::custom("conversion selections require v4"));
+        }
+        Ok(state)
     }
 }
 
@@ -160,6 +170,7 @@ impl ImageState {
             import_ids: BTreeSet::new(),
             import_coverage: BTreeMap::new(),
             included_import_tasks: BTreeSet::new(),
+            conversions: BTreeMap::new(),
             migration_target_sets: BTreeMap::new(),
             migration_dispositions: BTreeMap::new(),
             migration_dependencies: BTreeMap::new(),

@@ -130,12 +130,30 @@ pub fn v4_schema_bundle() -> Value {
         "poseHistory",
         serde_json::json!(schema_for!(crate::PoseHistory)),
     );
+    property(
+        &mut bundle["imageState"],
+        "conversions",
+        serde_json::json!(
+            schema_for!(std::collections::BTreeMap<String,crate::ConversionSelection>)
+        ),
+    );
     let events = &mut bundle["eventLogEntry"];
     let mut v4 = events["oneOf"][1].clone();
     let mut pose = serde_json::json!(schema_for!(crate::PoseFacts));
     merge_definitions(events["definitions"].as_object_mut().unwrap(), &mut pose);
     remove_meta_schema(&mut pose);
     v4["properties"]["pose"] = pose;
+    let mut selection = serde_json::json!(schema_for!(crate::ConversionSelection));
+    merge_definitions(
+        events["definitions"].as_object_mut().unwrap(),
+        &mut selection,
+    );
+    remove_meta_schema(&mut selection);
+    let legacy_type = &v4["properties"]["type"];
+    v4["properties"]["type"] =
+        serde_json::json!({"anyOf":[legacy_type,{"enum":["conversion_started"]}]});
+    let legacy_payload = &v4["properties"]["payload"];
+    v4["properties"]["payload"] = serde_json::json!({"oneOf":[legacy_payload,{"type":"object","required":["kind","selection"],"properties":{"kind":{"enum":["conversion_started"]},"selection":selection}}]});
     constrain_schema_version(&mut v4, 4);
     events["oneOf"].as_array_mut().unwrap().push(v4);
     events["discriminator"]["mapping"]["4"] = "#/oneOf/2".into();

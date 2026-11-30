@@ -76,6 +76,7 @@ static MANIFEST: LazyLock<CapabilityManifest> = LazyLock::new(|| CapabilityManif
             destination: key(conversion.destination),
             policy_revision: conversion.policy_revision,
             frozen_selection: wire_name(conversion.frozen_selection),
+            in_place_selection: wire_name(conversion.in_place_selection),
             sequence: wire_name(conversion.sequence),
             cardinality: wire_name(conversion.cardinality),
             dispositions: conversion

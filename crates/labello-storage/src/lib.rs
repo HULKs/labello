@@ -3,6 +3,7 @@
 pub mod assignment;
 pub mod changes;
 mod completion_projection;
+pub mod conversion_jobs;
 pub mod error;
 pub mod export;
 pub mod fsjson;

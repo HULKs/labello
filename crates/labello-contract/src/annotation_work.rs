@@ -63,6 +63,11 @@ pub enum AnnotationDraft {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AnnotationIntent {
+    #[serde(rename_all = "camelCase")]
+    ResolveGuide {
+        disposition: review_work::DispositionProposal,
+        reconcile_version: Option<u32>,
+    },
     ApproveUnchanged,
     SaveReviewDraft {
         changes: Vec<review_work::ReviewChange>,
@@ -142,6 +147,8 @@ pub enum AnnotationBlockReason {
 #[serde(rename_all = "camelCase")]
 pub struct AnnotationEditor {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub guide: Option<ConversionGuide>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub review: Option<review_work::ReviewWorkspace>,
     pub kind_id: String,
     pub kind_revision: u16,
@@ -216,6 +223,7 @@ pub enum EditorBlock {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum AnnotationAction {
+    ResolveGuide,
     ConfirmSuggestion,
     ConfirmSuggestionDeletion,
     SaveDraft,
@@ -224,4 +232,16 @@ pub enum AnnotationAction {
     Previous,
     Forward,
     Leave,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionGuide {
+    pub annotation: EditorAnnotation,
+    pub disposition: review_work::OriginalDisposition,
+    pub frozen_geometry: EditorGeometry,
+    pub output_id: String,
+    pub frozen_version: u32,
+    pub deleted: bool,
+    pub requires_reconciliation: bool,
 }

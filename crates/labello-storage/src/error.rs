@@ -4,6 +4,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
+    #[error("Conversion preview changed")]
+    StaleConversionRevision,
     #[error("inspection cursor expired; restart from the first page")]
     StaleInspectionCursor,
     #[error("image changed; refresh and reconfirm the return")]
@@ -72,6 +74,7 @@ pub enum StorageError {
 impl StorageError {
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::StaleConversionRevision => "stale_conversion_revision",
             Self::StaleInspectionSequence => "stale_inspection_sequence",
             Self::StaleInspectionCursor => "stale_inspection_cursor",
             Self::Io { .. } => "storage_io",

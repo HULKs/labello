@@ -1,0 +1,763 @@
+use super::*;
+use crate::{changes::ChangeFeed, conversion_jobs::ConversionJobs};
+use labello_contract::jobs::{ConvertTask, JobOutcome, JobPhase};
+use std::sync::Arc;
+use uuid::Uuid;
+
+async fn upgrade(f: &Fixture) -> Arc<DatasetRepository> {
+    let report = f.repository.upgrade_v4().await.unwrap();
+    for (task, images) in &report.ambiguous_images {
+        for image in images {
+            let slots = report
+                .historical_slots
+                .get(task)
+                .and_then(|m| m.get(image))
+                .into_iter()
+                .flatten()
+                .map(|name| (name.clone(), Some(name.clone())))
+                .collect();
+            f.repository
+                .map_v4(
+                    task.clone(),
+                    image.clone(),
+                    &report.target_revisions[task],
+                    slots,
+                )
+                .await
+                .unwrap();
+        }
+    }
+    f.repository.activate_v4().await.unwrap();
+    Arc::new(DatasetRepository::new(f.repository.root()))
+}
+
+fn input(f: &Fixture, new: bool) -> ConvertTask {
+    ConvertTask {
+        dataset_id: "ds".into(),
+        source_task: f.guide_task_id.to_string(),
+        destination_task: if new {
+            "pose-converted".into()
+        } else {
+            f.task_id.to_string()
+        },
+        copy_workflow: new.then(|| f.task_id.to_string()),
+    }
+}
+
+#[tokio::test]
+async fn conversion_adopts_mixed_dispositions_without_changing_legacy_history() {
+    let f = fixture(ReviewWorkflow::Approval, 3).await;
+    let lease = claim_annotator(&f).await;
+    let repo = &f.repository;
+    let before = repo.load_image_state(&f.image_id).await.unwrap();
+    let first = repo
+        .save_migration_skeleton(
+            &f.annotator,
+            context(&lease),
+            None,
+            &expectation(&before, &f.task_id, &f.targets[0]),
+            skeleton(0.4),
+            "before-cutover",
+        )
+        .await
+        .unwrap();
+    let second = repo
+        .exclude_migration_target(
+            &f.annotator,
+            context(&lease),
+            None,
+            &expectation(&first.image_state, &f.task_id, &f.targets[1]),
+            MigrationExclusionReason::ObjectNotPresent,
+            None,
+            "exclude-before-cutover",
+        )
+        .await
+        .unwrap();
+    let before = second.image_state;
+    let history = std::fs::read(repo.events_path(&f.image_id)).unwrap();
+    let repo = upgrade(&f).await;
+    let jobs = ConversionJobs::new(f._temp.path(), ChangeFeed::default());
+    let request = input(&f, false);
+    let preview = jobs
+        .preview(&repo, &request, &"admin".into())
+        .await
+        .unwrap();
+    let counts = &preview.counts;
+    assert_eq!(
+        (counts.annotated, counts.excluded, counts.pending),
+        (1, 1, 1)
+    );
+    let key = Uuid::new_v4();
+    let job = jobs
+        .start(
+            repo.clone(),
+            request.clone(),
+            &preview.revision,
+            key,
+            "admin".into(),
+        )
+        .await
+        .unwrap();
+    jobs.shutdown().await;
+    let job = jobs.get(job.id.parse().unwrap()).await.unwrap();
+    assert_eq!(job.resource.outcome, Some(JobOutcome::Completed));
+    let after = repo.load_image_state(&f.image_id).await.unwrap();
+    assert_eq!(before.migration_dispositions, after.migration_dispositions);
+    assert_eq!(before.migration_target_sets, after.migration_target_sets);
+    assert_eq!(before.annotations, after.annotations);
+    assert_eq!(after.assignments[0].status, AssignmentStatus::Cancelled);
+    let committed = std::fs::read(repo.events_path(&f.image_id)).unwrap();
+    assert!(committed.starts_with(&history));
+    assert_eq!(
+        jobs.start(
+            repo.clone(),
+            request,
+            &preview.revision,
+            key,
+            "admin".into()
+        )
+        .await
+        .unwrap()
+        .phase,
+        JobPhase::Finished
+    );
+    assert_eq!(
+        std::fs::read(repo.events_path(&f.image_id)).unwrap(),
+        committed
+    );
+    let mut state = ImageState::new(f.image_id.clone());
+    let events = repo.load_events(&f.image_id).await.unwrap();
+    for (i, e) in events.iter().enumerate() {
+        state.apply_event(e).unwrap();
+        assert_eq!(
+            state,
+            rebuild_state(f.image_id.clone(), &events[..=i]).unwrap()
+        );
+    }
+    let mut invalid_cache = serde_json::to_value(&after).unwrap();
+    invalid_cache["schemaVersion"] = 3.into();
+    assert!(serde_json::from_value::<ImageState>(invalid_cache).is_err());
+    let conversion = events.last().unwrap();
+    let mut wrong_version = serde_json::to_value(conversion).unwrap();
+    wrong_version["schemaVersion"] = 3.into();
+    assert!(serde_json::from_value::<EventLogEntry>(wrong_version).is_err());
+    let mut invalid = conversion.clone();
+    let EventPayload::ConversionStarted { selection } = &mut invalid.payload else {
+        panic!("expected conversion selection");
+    };
+    selection
+        .versions
+        .values_mut()
+        .next()
+        .unwrap()
+        .fingerprint
+        .clear();
+    let mut prefix = rebuild_state(f.image_id.clone(), &events[..events.len() - 1]).unwrap();
+    let original = prefix.clone();
+    assert!(prefix.apply_event(&invalid).is_err());
+    assert_eq!(prefix, original);
+    assert_eq!(state, after);
+}
+
+#[tokio::test]
+async fn conversion_new_destination_can_resolve_a_changed_native_box() {
+    let f = fixture(ReviewWorkflow::Approval, 0).await;
+    let repo = upgrade(&f).await;
+    let mut guide = AnnotationVersion::native(
+        "live-box".into(),
+        f.guide_task_id.clone(),
+        "person".into(),
+        AnnotationType::BoundingBox,
+        AnnotationGeometry::BoundingBox(BoundingBox {
+            x: 0.1,
+            y: 0.1,
+            width: 0.4,
+            height: 0.4,
+        }),
+        f.annotator.clone(),
+        labello_domain::now(),
+    );
+    let actor = Actor {
+        user_id: f.annotator.clone(),
+        role: DatasetRole::Annotator,
+    };
+    repo.append_payload(
+        &f.image_id,
+        &actor,
+        EventPayload::AnnotationVersionCreated {
+            annotation: guide.clone(),
+            previous_version: None,
+            reason: None,
+        },
+    )
+    .await
+    .unwrap();
+    let jobs = ConversionJobs::new(f._temp.path(), ChangeFeed::default());
+    let request = input(&f, true);
+    let task = TaskId::from(request.destination_task.clone());
+    let preview = jobs
+        .preview(&repo, &request, &"admin".into())
+        .await
+        .unwrap();
+    let job = jobs
+        .start(
+            repo.clone(),
+            request,
+            &preview.revision,
+            Uuid::new_v4(),
+            "admin".into(),
+        )
+        .await
+        .unwrap();
+    jobs.shutdown().await;
+    assert_eq!(
+        jobs.get(job.id.parse().unwrap())
+            .await
+            .unwrap()
+            .resource
+            .outcome,
+        Some(JobOutcome::Completed)
+    );
+    guide.version = 2;
+    repo.append_payload(
+        &f.image_id,
+        &actor,
+        EventPayload::AnnotationVersionCreated {
+            annotation: guide.clone(),
+            previous_version: Some(1),
+            reason: None,
+        },
+    )
+    .await
+    .unwrap();
+    use crate::assignment::{CommandResult, ItemClaim, Workspace, WorkspaceLease};
+    use labello_contract::annotation_work::{AnnotationIntent, EditorGeometry, EditorSlot};
+    use labello_contract::review_work::DispositionProposal;
+    let workspace = Workspace("conversion-tab".into());
+    let selection = labello_domain::WorkflowSelection {
+        task_id: task.clone(),
+        kind: AssignmentKind::Annotation,
+        variant: labello_domain::WorkflowVariant::Objects,
+    };
+    let ItemClaim::Claimed(work) = repo
+        .acquire_workspace_item(&f.annotator, &selection, &workspace, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected a pending guide")
+    };
+    let lease = WorkspaceLease {
+        workspace: &workspace,
+        generation: work.generation,
+    };
+    let work = repo
+        .display_workspace_item(&f.annotator, context(&work.assignment), &lease)
+        .await
+        .unwrap();
+    let editor = work.editor.as_ref().unwrap();
+    let source = editor.guide.as_ref().unwrap();
+    assert!(source.requires_reconciliation);
+    assert_eq!((source.frozen_version, source.annotation.version), (1, 2));
+    let intent = |version| AnnotationIntent::ResolveGuide {
+        disposition: DispositionProposal::Skeleton {
+            geometry: EditorGeometry::Pose {
+                template_revision: editor.template.as_ref().unwrap().revision.clone(),
+                slots: vec![EditorSlot::Positioned { x: 0.3, y: 0.4 }],
+            },
+        },
+        reconcile_version: version,
+    };
+    for stale in [None, Some(1)] {
+        assert!(
+            repo.annotation_command(
+                None,
+                &f.annotator,
+                context(&work.assignment),
+                &lease,
+                &work.revision,
+                "resolve",
+                &intent(stale)
+            )
+            .await
+            .is_err()
+        );
+    }
+    for _ in 0..2 {
+        assert!(matches!(
+            repo.annotation_command(
+                None,
+                &f.annotator,
+                context(&work.assignment),
+                &lease,
+                &work.revision,
+                "resolve",
+                &intent(Some(2))
+            )
+            .await
+            .unwrap(),
+            CommandResult::Confirmed(..)
+        ));
+    }
+    let state = repo.load_image_state(&f.image_id).await.unwrap();
+    assert!(state.workflow_migration_object_complete(
+        &task,
+        &source.disposition.object_group_id.clone().into()
+    ));
+    assert_eq!(
+        state.annotations[&AnnotationId::from(source.output_id.clone())].len(),
+        1
+    );
+    assert_eq!(repo.rebuild_image_state(&f.image_id).await.unwrap(), state);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn conversion_crash_worker() {
+    let Some(root) = std::env::var_os("LABELLO_TEST_CONVERSION_ROOT") else {
+        return;
+    };
+    let root = std::path::PathBuf::from(root);
+    let jobs = ConversionJobs::new(&root, ChangeFeed::default());
+    let repo = Arc::new(DatasetRepository::new(root.join("dataset")));
+    if let Some(job) = jobs.list().await.unwrap().first() {
+        jobs.recover(repo, job.id).await.unwrap();
+        jobs.shutdown().await;
+    } else {
+        let request = ConvertTask {
+            dataset_id: "ds".into(),
+            source_task: "bounding_box:person".into(),
+            destination_task: "converted".into(),
+            copy_workflow: Some("skeleton:person".into()),
+        };
+        let preview = jobs
+            .preview(&repo, &request, &"admin".into())
+            .await
+            .unwrap();
+        jobs.start(
+            repo,
+            request,
+            &preview.revision,
+            Uuid::new_v4(),
+            "admin".into(),
+        )
+        .await
+        .unwrap();
+        jobs.shutdown().await;
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn conversion_restart_after_each_publication_matches_uninterrupted_bytes() {
+    use std::{os::unix::process::ExitStatusExt, path::Path, process::Command};
+    fn copy_tree(source: &Path, target: &Path) {
+        std::fs::create_dir_all(target).unwrap();
+        for entry in std::fs::read_dir(source).unwrap() {
+            let entry = entry.unwrap();
+            let destination = target.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &destination)
+            } else {
+                std::fs::copy(entry.path(), destination).unwrap();
+            }
+        }
+    }
+    fn worker(root: &Path, point: Option<&str>) {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.arg("tests::conversion::conversion_crash_worker")
+            .env("LABELLO_TEST_CONVERSION_ROOT", root);
+        if let Some(point) = point {
+            cmd.env("LABELLO_TEST_CONVERSION_KILL", point);
+        }
+        let result = cmd.output().unwrap();
+        if point.is_some() {
+            assert_eq!(result.status.signal(), Some(9), "{point:?} {result:?}");
+        } else {
+            assert!(result.status.success(), "{result:?}");
+        }
+    }
+    let f = fixture(ReviewWorkflow::Approval, 2).await;
+    upgrade(&f).await;
+    let seed = tempfile::tempdir().unwrap();
+    copy_tree(f.repository.root(), &seed.path().join("dataset"));
+    worker(seed.path(), Some("queued"));
+    let source = DatasetRepository::new(seed.path().join("dataset"));
+    source
+        .append_payload(
+            &f.image_id,
+            &Actor {
+                user_id: f.annotator.clone(),
+                role: DatasetRole::Annotator,
+            },
+            EventPayload::AnnotationDeleted {
+                annotation_id: f.targets[0].guide_annotation_id.clone(),
+                version: 1,
+                reason: None,
+            },
+        )
+        .await
+        .unwrap();
+    let baseline = tempfile::tempdir().unwrap();
+    copy_tree(seed.path(), baseline.path());
+    worker(baseline.path(), None);
+    let read = |root: &Path| {
+        let repo = DatasetRepository::new(root.join("dataset"));
+        [
+            repo.dataset_path(),
+            repo.events_path(&f.image_id),
+            repo.state_path(&f.image_id),
+        ]
+        .map(|path| std::fs::read(path).unwrap())
+    };
+    let expected = read(baseline.path());
+    let state = DatasetRepository::new(baseline.path().join("dataset"))
+        .load_image_state(&f.image_id)
+        .await
+        .unwrap();
+    let task = TaskId::from("converted");
+    let group = &state.migration_target_sets[&task].targets[0].object_group_id;
+    assert_eq!(
+        state.migration_dependencies[&task][group].kind,
+        MigrationDependencyKind::GuideUnavailable
+    );
+    assert!(matches!(
+        state.migration_dispositions[&task][group].status,
+        MigrationDispositionStatus::Pending
+    ));
+    for point in [
+        "destination_staged",
+        "scanning",
+        "image_written",
+        "publishing",
+        "destination_enabled",
+        "finished",
+    ] {
+        let candidate = tempfile::tempdir().unwrap();
+        copy_tree(seed.path(), candidate.path());
+        worker(candidate.path(), Some(point));
+        if point == "publishing" {
+            let store = ConversionJobs::new(candidate.path(), Default::default());
+            let job = store.list().await.unwrap().pop().unwrap();
+            let repo = Arc::new(DatasetRepository::new(candidate.path().join("dataset")));
+            store.cancel(job.id).await.unwrap();
+            let committed = std::fs::read(repo.events_path(&f.image_id)).unwrap();
+            let request = ConvertTask {
+                dataset_id: "ds".into(),
+                source_task: f.guide_task_id.to_string(),
+                destination_task: "converted".into(),
+                copy_workflow: Some(f.task_id.to_string()),
+            };
+            let (writer, mut metadata) = repo.config_writer().await.unwrap();
+            let original = metadata.clone();
+            metadata
+                .tasks
+                .iter_mut()
+                .find(|t| t.task_id == f.guide_task_id)
+                .unwrap()
+                .name
+                .push_str(" renamed");
+            writer.commit(&metadata).await.unwrap();
+            let preview = store
+                .preview(&repo, &request, &"admin".into())
+                .await
+                .unwrap();
+            assert!(
+                preview
+                    .counts
+                    .blockers
+                    .contains(&labello_contract::jobs::ConversionBlocker::ConfigurationChanged)
+            );
+            assert!(matches!(
+                store
+                    .start(
+                        repo.clone(),
+                        request.clone(),
+                        &preview.revision,
+                        Uuid::new_v4(),
+                        "admin".into()
+                    )
+                    .await,
+                Err(crate::StorageError::AssignmentConflict(_))
+            ));
+            assert_eq!(
+                store.get(job.id).await.unwrap().resource.outcome,
+                Some(JobOutcome::Cancelled)
+            );
+            assert_eq!(
+                std::fs::read(repo.events_path(&f.image_id)).unwrap(),
+                committed
+            );
+            repo.config_writer()
+                .await
+                .unwrap()
+                .0
+                .commit(&original)
+                .await
+                .unwrap();
+            let preview = store
+                .preview(&repo, &request, &"admin".into())
+                .await
+                .unwrap();
+            store
+                .start(
+                    repo.clone(),
+                    request,
+                    &preview.revision,
+                    Uuid::new_v4(),
+                    "admin".into(),
+                )
+                .await
+                .unwrap();
+            store.shutdown().await;
+            assert_eq!(
+                std::fs::read(repo.events_path(&f.image_id)).unwrap(),
+                committed
+            );
+        }
+        worker(candidate.path(), None);
+        assert_eq!(read(candidate.path()), expected, "{point}");
+        let job = ConversionJobs::new(candidate.path(), Default::default())
+            .list()
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(job.resource.outcome, Some(JobOutcome::Completed));
+    }
+}
+
+#[tokio::test]
+async fn conversion_transfers_only_outstanding_pass_items_to_current_leases() {
+    use crate::assignment::{CommandResult, ItemClaim, Workspace, WorkspaceLease};
+    use labello_contract::{
+        annotation_work::AnnotationIntent,
+        review_work::{DispositionProposal, ExclusionCategory},
+    };
+    let f = fixture(ReviewWorkflow::Approval, 2).await;
+    let lease = claim_annotator(&f).await;
+    let repo = &f.repository;
+    let state = repo.load_image_state(&f.image_id).await.unwrap();
+    let saved = repo
+        .save_migration_skeleton(
+            &f.annotator,
+            context(&lease),
+            None,
+            &expectation(&state, &f.task_id, &f.targets[0]),
+            skeleton(0.4),
+            "old-skeleton",
+        )
+        .await
+        .unwrap();
+    let excluded = repo
+        .exclude_migration_target(
+            &f.annotator,
+            context(&lease),
+            None,
+            &expectation(&saved.image_state, &f.task_id, &f.targets[1]),
+            MigrationExclusionReason::DuplicateSourceObject,
+            None,
+            "old-exclusion",
+        )
+        .await
+        .unwrap();
+    let state = excluded.image_state;
+    let started = repo
+        .start_migration_pass(
+            &f.annotator,
+            context(&lease),
+            &state.migration_target_sets[&f.task_id].target_set_hash,
+            &state.current_migration_state_hash(&f.task_id).unwrap(),
+            "correction-pass",
+        )
+        .await
+        .unwrap();
+    let pass = started.active_pass.unwrap().pass_id;
+    let before = repo
+        .keep_migration_target(
+            &f.annotator,
+            context(&lease),
+            &pass,
+            &expectation(&started.image_state, &f.task_id, &f.targets[0]),
+            "keep-first",
+        )
+        .await
+        .unwrap()
+        .image_state;
+    let repo = upgrade(&f).await;
+    let jobs = ConversionJobs::new(f._temp.path(), Default::default());
+    let request = input(&f, false);
+    let preview = jobs
+        .preview(&repo, &request, &"admin".into())
+        .await
+        .unwrap();
+    jobs.start(
+        repo.clone(),
+        request,
+        &preview.revision,
+        Uuid::new_v4(),
+        "admin".into(),
+    )
+    .await
+    .unwrap();
+    jobs.shutdown().await;
+    let adopted = repo.load_image_state(&f.image_id).await.unwrap();
+    assert_eq!(adopted.migration_passes, before.migration_passes);
+    assert_eq!(
+        adopted.migration_dispositions,
+        before.migration_dispositions
+    );
+    let tab = Workspace("converted-pass".into());
+    let selection = labello_domain::WorkflowSelection {
+        task_id: f.task_id.clone(),
+        kind: AssignmentKind::Annotation,
+        variant: labello_domain::WorkflowVariant::Objects,
+    };
+    let ItemClaim::Claimed(item) = repo
+        .acquire_workspace_item(&f.annotator, &selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected outstanding pass target")
+    };
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: item.generation,
+    };
+    let work = repo
+        .display_workspace_item(&f.annotator, context(&item.assignment), &lease)
+        .await
+        .unwrap();
+    assert_eq!(
+        work.editor
+            .as_ref()
+            .unwrap()
+            .guide
+            .as_ref()
+            .unwrap()
+            .disposition
+            .object_group_id,
+        f.targets[1].object_group_id.to_string()
+    );
+    let intent = AnnotationIntent::ResolveGuide {
+        disposition: DispositionProposal::Exclude {
+            reason: ExclusionCategory::ObjectNotPresent,
+            note: None,
+        },
+        reconcile_version: None,
+    };
+    assert!(matches!(
+        repo.annotation_command(
+            None,
+            &f.annotator,
+            context(&work.assignment),
+            &lease,
+            &work.revision,
+            "confirm-exclusion",
+            &intent
+        )
+        .await
+        .unwrap(),
+        CommandResult::Confirmed(..)
+    ));
+    let after = repo.load_image_state(&f.image_id).await.unwrap();
+    assert!(after.workflow_pending_objects(&f.task_id).is_empty());
+    assert_eq!(before.annotations, after.annotations);
+    let snapshot = repo.create_snapshot().await.unwrap();
+    let member = snapshot
+        .files
+        .iter()
+        .find(|entry| entry.path.ends_with("/events.jsonl"))
+        .unwrap();
+    assert_eq!(
+        repo.snapshot_file(&snapshot.snapshot_id, &member.path)
+            .await
+            .unwrap(),
+        std::fs::read(repo.events_path(&f.image_id)).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn conversion_start_requires_the_previewed_guides_configuration_and_template() {
+    for mutation in ["delete", "edit", "configuration", "template"] {
+        let f = fixture(ReviewWorkflow::Approval, 2).await;
+        let repo = upgrade(&f).await;
+        let jobs = ConversionJobs::new(f._temp.path(), Default::default());
+        let request = input(&f, true);
+        let admin = UserId::from("admin");
+        let preview = jobs.preview(&repo, &request, &admin).await.unwrap();
+        assert_eq!(preview.counts.pending, 2);
+        match mutation {
+            "delete" | "edit" => {
+                let id = &f.targets[0].guide_annotation_id;
+                let payload = if mutation == "delete" {
+                    EventPayload::AnnotationDeleted {
+                        annotation_id: id.clone(),
+                        version: 1,
+                        reason: None,
+                    }
+                } else {
+                    let state = repo.load_image_state(&f.image_id).await.unwrap();
+                    let mut guide = state.current_annotation(id).unwrap().clone();
+                    guide.version += 1;
+                    let AnnotationGeometry::BoundingBox(b) = &mut guide.geometry else {
+                        unreachable!()
+                    };
+                    b.width *= 0.5;
+                    guide.revision_source = RevisionSource::Human {
+                        action: HumanRevisionKind::Edited,
+                    };
+                    EventPayload::AnnotationVersionCreated {
+                        annotation: guide,
+                        previous_version: Some(1),
+                        reason: None,
+                    }
+                };
+                repo.append_payload(
+                    &f.image_id,
+                    &Actor {
+                        user_id: admin.clone(),
+                        role: DatasetRole::DataAdmin,
+                    },
+                    payload,
+                )
+                .await
+                .unwrap();
+            }
+            _ => {
+                let (writer, mut metadata) = repo.config_writer().await.unwrap();
+                if mutation == "configuration" {
+                    metadata
+                        .tasks
+                        .iter_mut()
+                        .find(|t| t.task_id == f.guide_task_id)
+                        .unwrap()
+                        .name
+                        .push_str(" renamed");
+                } else {
+                    let template = metadata.pose_templates.get_mut(&f.task_id).unwrap();
+                    let slot = template.revisions.last().unwrap().layout.keypoints[0]
+                        .name
+                        .clone();
+                    template.presentation.insert(
+                        slot,
+                        labello_domain::pose::SlotPresentation {
+                            label: "changed".into(),
+                            description: None,
+                            color: None,
+                        },
+                    );
+                }
+                writer.commit(&metadata).await.unwrap();
+            }
+        }
+        assert!(
+            matches!(
+                jobs.start(repo, request, &preview.revision, Uuid::new_v4(), admin)
+                    .await,
+                Err(crate::StorageError::StaleConversionRevision)
+            ),
+            "{mutation}"
+        );
+        assert!(jobs.list().await.unwrap().is_empty());
+    }
+}

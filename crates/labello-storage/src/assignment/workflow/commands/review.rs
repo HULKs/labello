@@ -17,6 +17,19 @@ pub(in crate::assignment::workflow) fn exclusion(
     }
 }
 
+pub(super) fn category(reason: ExclusionCategory) -> MigrationExclusionReason {
+    match reason {
+        ExclusionCategory::NoValidSkeleton => MigrationExclusionReason::NoValidSkeleton,
+        ExclusionCategory::InsufficientVisibleFeatures => {
+            MigrationExclusionReason::InsufficientVisibleFeatures
+        }
+        ExclusionCategory::InvalidSourceBox => MigrationExclusionReason::InvalidSourceBox,
+        ExclusionCategory::DuplicateSourceObject => MigrationExclusionReason::DuplicateSourceObject,
+        ExclusionCategory::ObjectNotPresent => MigrationExclusionReason::ObjectNotPresent,
+        ExclusionCategory::Other => MigrationExclusionReason::Other,
+    }
+}
+
 impl Editor<'_> {
     fn review_edits(
         &self,
@@ -56,24 +69,7 @@ impl Editor<'_> {
                         }
                         DispositionProposal::Exclude { reason, note } => {
                             MigrationReviewCorrection::Exclude {
-                                reason: match reason {
-                                    ExclusionCategory::NoValidSkeleton => {
-                                        MigrationExclusionReason::NoValidSkeleton
-                                    }
-                                    ExclusionCategory::InsufficientVisibleFeatures => {
-                                        MigrationExclusionReason::InsufficientVisibleFeatures
-                                    }
-                                    ExclusionCategory::InvalidSourceBox => {
-                                        MigrationExclusionReason::InvalidSourceBox
-                                    }
-                                    ExclusionCategory::DuplicateSourceObject => {
-                                        MigrationExclusionReason::DuplicateSourceObject
-                                    }
-                                    ExclusionCategory::ObjectNotPresent => {
-                                        MigrationExclusionReason::ObjectNotPresent
-                                    }
-                                    ExclusionCategory::Other => MigrationExclusionReason::Other,
-                                },
+                                reason: category(*reason),
                                 note: note.clone(),
                             }
                         }
