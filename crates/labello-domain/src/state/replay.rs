@@ -71,6 +71,7 @@ impl ImageState {
                         .insert(task.clone(), event.event_sequence);
                 }
             }
+            EventPayload::WorkItemsMigrated { work } => self.apply_cutover(work, event)?,
             EventPayload::ConversionStarted { selection } => {
                 self.apply_conversion(selection, event)?
             }

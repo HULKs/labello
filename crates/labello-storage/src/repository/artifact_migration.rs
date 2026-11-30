@@ -410,6 +410,7 @@ impl DatasetRepository {
 
     #[cfg(test)]
     fn maybe_fail_artifact_migration(&self, phase: ArtifactMigrationPhase) -> StorageResult<()> {
+        super::v4::kill_boundary(&format!("v2-{phase:?}"));
         let mut failure = self.migration_failure.lock();
         if *failure == Some(phase) {
             *failure = None;

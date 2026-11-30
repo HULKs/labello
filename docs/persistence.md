@@ -249,8 +249,9 @@ staged-file hashes, source hashes and replay report. Publication starts with
 the config so a v3 reader rejects the root. After a crash, `upgrade` checks
 each file against its staged or original hash before continuing. Replaying
 the same generation rebuilds caches without appending historical events.
-Normal repository access requires the journal's active phase. Roots activated
-before the colour step existed remain readable without a `colours` record.
+Normal repository access requires the journal's active phase and completed work
+migration. Previously activated v4 roots require an offline upgrade to acquire
+the work checkpoint.
 For those roots, offline `upgrade` pins the current configuration under the
 writer lock, including any edits since activation. Once the colour step starts,
 admission requires its completed record. After replay verification, the upgrader reserves compliant
@@ -263,6 +264,16 @@ publication that already succeeded. Any other hash requires investigation.
 Rehearsal recomputes the changes from the baseline and checks the journal and
 resulting configuration, including the historical reviewer-corrections flag.
 To roll back, restore the whole stopped datasets root from the verified backup.
+
+After the color checkpoint and the last required operator mapping, the upgrader
+stages one v4 event suffix for each image with legacy work, correction export
+decisions, missing-object evidence or accepted prediction provenance. The
+journal's `work.images` records the byte length and BLAKE3 digest of each source
+log and the digest of the complete destination log. Publication accepts only
+those two generations. The destination retains the exact source prefix,
+including its final newline convention. Replay rebuilds each affected cache
+before the writer publishes `work.complete`. A restart reuses the recorded
+suffixes. A completed root keeps the original checkpoint after subsequent work.
 
 The read-only `report` command hashes each raw event log and every successive
 replayed state in image ID order. It includes index entries in
@@ -277,8 +288,8 @@ keybindings, import provenance, scoring history, workspace bindings, command
 intents and snapshot members. It also compares sibling private server trees,
 including auth, keybindings, ingest jobs, import jobs and drafts, export jobs
 and archives, snapshot jobs and retained prelabels. Only the migration's staged
-generation, its three published artifacts and live state caches receive special
-handling. The ordered inspection index is process-local and rebuilds on demand.
+generation, the three versioned artifacts, the pinned work-event suffixes
+and live state caches receive special handling. The ordered inspection index is process-local and rebuilds on demand.
 Historical geometry remains available. A task needs a revision before it can
 open new pinned pose work. Historical partial drafts project absent slots as
 unanswered. A new save on a proven lease records supplied absent slots in

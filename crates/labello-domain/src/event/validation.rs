@@ -29,7 +29,10 @@ impl EventLogEntry {
         crate::validate_event_schema_version(self.schema_version)?;
         if self.schema_version == crate::POSE_SCHEMA_VERSION
             || self.pose.is_some()
-            || matches!(&self.payload, EventPayload::ConversionStarted { .. })
+            || matches!(
+                &self.payload,
+                EventPayload::ConversionStarted { .. } | EventPayload::WorkItemsMigrated { .. }
+            )
         {
             crate::validate_pose_write(self.schema_version)?;
         }
@@ -38,8 +41,10 @@ impl EventLogEntry {
 
     pub fn validate_shape(&self) -> crate::DomainResult<()> {
         crate::validate_event_schema_version(self.schema_version)?;
-        if self.event_type == EventType::ConversionStarted
-            && self.schema_version != crate::POSE_SCHEMA_VERSION
+        if matches!(
+            self.event_type,
+            EventType::ConversionStarted | EventType::WorkItemsMigrated
+        ) && self.schema_version != crate::POSE_SCHEMA_VERSION
         {
             return Err(crate::DomainError::InvalidSchemaArtifact(
                 "conversion selection requires v4".into(),
@@ -88,7 +93,9 @@ impl EventLogEntry {
         match &self.payload {
             EventPayload::Workflow { event } => Some(event.task_id()),
             EventPayload::ConversionStarted { selection } => Some(&selection.set.target_task_id),
-            EventPayload::WorkReturnedToReview { .. } => None,
+            EventPayload::WorkReturnedToReview { .. } | EventPayload::WorkItemsMigrated { .. } => {
+                None
+            }
             EventPayload::MigrationCompanionLinked { companion } => {
                 Some(&companion.migration_task_id)
             }

@@ -5096,3 +5096,125 @@ async fn d15_return_reason_available_on_reopened_work() {
                 && reason.text.as_ref() == Some(&request.reason))
     );
 }
+
+#[tokio::test]
+async fn cutover_releases_whole_pass_and_reopened_revision_to_review_queue() {
+    for (revision, partial) in [(false, false), (false, true), (true, false)] {
+        let (_temp, repo, image, task, annotator, reviewers) =
+            correction_repo(AnnotationType::BoundingBox, false).await;
+        let original = claim_review(&repo, &image, &task, &reviewers[0]).await;
+        if revision {
+            finalize_test_review(&repo, &original, ReviewDecision::Approved).await;
+            repo.reopen_review_assignment(&reviewers[0], &original.assignment_id, &image, &task)
+                .await
+                .unwrap();
+        }
+        if partial {
+            repo.record_review_for_assignment(
+                &reviewers[0],
+                review_context(&original),
+                ReviewRecord {
+                    review_id: ReviewId::generate(),
+                    target: ReviewTarget::AnnotationVersion {
+                        annotation_id: "ann_1".into(),
+                        version: 1,
+                    },
+                    reviewer_user_id: reviewers[0].clone(),
+                    decision: ReviewDecision::Approved,
+                    timestamp: now(),
+                    comment: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        let before = repo.load_image_state(&image).await.unwrap();
+        let config = repo.load_dataset_config().await.unwrap();
+        let definition = config.task(&task).unwrap();
+        let effective = before.effective_review_outcome(definition);
+        let previous = std::fs::read(repo.events_path(&image)).unwrap();
+        repo.upgrade_v4().await.unwrap();
+        repo.activate_v4().await.unwrap();
+        let cold = DatasetRepository::new(repo.root());
+        let state = cold.load_image_state(&image).await.unwrap();
+        assert_eq!(state.effective_review_outcome(definition), effective);
+        assert_eq!(state.annotations, before.annotations);
+        assert_eq!(state.reviews, before.reviews);
+        assert_eq!(state.current_sequence, before.current_sequence + 1);
+        assert!(
+            std::fs::read(cold.events_path(&image))
+                .unwrap()
+                .starts_with(&previous)
+        );
+        let selection = labello_domain::WorkflowSelection {
+            task_id: task.clone(),
+            kind: AssignmentKind::Review,
+            variant: if partial {
+                labello_domain::WorkflowVariant::Overview
+            } else {
+                labello_domain::WorkflowVariant::Objects
+            },
+        };
+        assert!(
+            cold.acquire_workspace_item(
+                &annotator,
+                &selection,
+                &Workspace("wrong-role".into()),
+                false,
+                &[]
+            )
+            .await
+            .is_err()
+        );
+        let result = cold
+            .acquire_workspace_item(
+                &reviewers[0],
+                &selection,
+                &Workspace("review".into()),
+                false,
+                &[],
+            )
+            .await
+            .unwrap();
+        let ItemClaim::Claimed(item) = result else {
+            panic!("unclaimable work revision={revision} partial={partial}");
+        };
+        let tab = Workspace("review".into());
+        let lease = WorkspaceLease {
+            workspace: &tab,
+            generation: item.generation,
+        };
+        let item = cold
+            .display_workspace_item(&reviewers[0], review_context(&item.assignment), &lease)
+            .await
+            .unwrap();
+        let result = cold
+            .annotation_command(
+                None,
+                &reviewers[0],
+                review_context(&item.assignment),
+                &lease,
+                &item.revision,
+                "approve",
+                &labello_contract::annotation_work::AnnotationIntent::ApproveUnchanged,
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(result, CommandResult::Reviewed(..)),
+            "review confirmation failed"
+        );
+        let after = cold.load_image_state(&image).await.unwrap();
+        if partial {
+            assert!(after.pending_cutover_review(&task).is_none());
+        }
+        if revision {
+            let prior = before
+                .reviews
+                .iter()
+                .find(|r| matches!(r.target, ReviewTarget::AnnotationVersion { .. }))
+                .unwrap();
+            assert!(after.superseded_review_ids.contains(&prior.review_id));
+        }
+    }
+}

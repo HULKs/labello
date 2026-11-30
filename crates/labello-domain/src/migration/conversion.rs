@@ -166,52 +166,89 @@ impl ImageState {
         set: &MigrationTargetSetInitialization,
         event: &EventLogEntry,
     ) {
-        for lease in self.assignments.iter_mut().filter(|a| {
-            a.task_id == set.target_task_id
-                && a.kind == AssignmentKind::Annotation
-                && a.status == AssignmentStatus::Active
-                && !self.workflow_assignments.contains_key(&a.assignment_id)
-        }) {
-            lease.status = AssignmentStatus::Cancelled;
-            lease.updated_at = event.timestamp.max(lease.updated_at);
-            let Some(pass) = self
-                .migration_passes
-                .values()
-                .filter(|p| {
-                    p.task_id == set.target_task_id && p.assignment_id == lease.assignment_id
-                })
-                .max_by_key(|p| p.started_at)
-            else {
-                continue;
-            };
-            for target in &set.targets {
+        let leases: Vec<_> = self
+            .assignments
+            .iter()
+            .filter(|a| {
+                a.task_id == set.target_task_id
+                    && a.kind == AssignmentKind::Annotation
+                    && a.status == AssignmentStatus::Active
+                    && !self.workflow_assignments.contains_key(&a.assignment_id)
+            })
+            .map(|a| a.assignment_id.clone())
+            .collect();
+        for lease in leases {
+            let visits = self.unvisited_migration_targets(set, &lease);
+            self.adopt_migration_visits(&set.target_task_id, &lease, &visits, event);
+        }
+    }
+
+    pub(crate) fn unvisited_migration_targets(
+        &self,
+        set: &MigrationTargetSetInitialization,
+        lease: &AssignmentId,
+    ) -> BTreeMap<ObjectGroupId, u32> {
+        let Some(pass) = self
+            .migration_passes
+            .values()
+            .filter(|p| p.task_id == set.target_task_id && p.assignment_id == *lease)
+            .max_by_key(|p| p.started_at)
+        else {
+            return BTreeMap::new();
+        };
+        set.targets
+            .iter()
+            .filter_map(|target| {
                 let disposition =
                     &self.migration_dispositions[&set.target_task_id][&target.object_group_id];
-                let guide = self.annotations[&target.guide_annotation_id]
-                    .last()
+                let guide = self
+                    .current_annotation(&target.guide_annotation_id)
                     .expect("validated guide");
-                if !pass.items.iter().any(|item| {
+                let visited = pass.items.iter().any(|item| {
                     item.matches_target_state(
                         &target.object_group_id,
                         guide.version,
                         guide.deleted,
                         disposition.disposition_version,
                     )
-                }) {
-                    self.migration_dependencies
-                        .entry(set.target_task_id.clone())
-                        .or_default()
-                        .entry(target.object_group_id.clone())
-                        .or_insert_with(|| MigrationDependencyMarker {
-                            marker_version: 1,
-                            kind: MigrationDependencyKind::ManualSelection,
-                            required_disposition_version: disposition.disposition_version,
-                            event_id: event.event_id.clone(),
-                            timestamp: event.timestamp,
-                        });
-                    self.migration_confirmations.remove(&set.target_task_id);
-                }
-            }
+                });
+                (!visited).then(|| {
+                    (
+                        target.object_group_id.clone(),
+                        disposition.disposition_version,
+                    )
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn adopt_migration_visits(
+        &mut self,
+        task: &TaskId,
+        assignment: &AssignmentId,
+        visits: &BTreeMap<ObjectGroupId, u32>,
+        event: &EventLogEntry,
+    ) {
+        let lease = self
+            .assignments
+            .iter_mut()
+            .find(|a| &a.assignment_id == assignment)
+            .expect("validated lease");
+        lease.status = AssignmentStatus::Cancelled;
+        lease.updated_at = event.timestamp.max(lease.updated_at);
+        for (group, version) in visits {
+            self.migration_dependencies
+                .entry(task.clone())
+                .or_default()
+                .entry(group.clone())
+                .or_insert_with(|| MigrationDependencyMarker {
+                    marker_version: 1,
+                    kind: MigrationDependencyKind::ManualSelection,
+                    required_disposition_version: *version,
+                    event_id: event.event_id.clone(),
+                    timestamp: event.timestamp,
+                });
+            self.migration_confirmations.remove(task);
         }
     }
 }

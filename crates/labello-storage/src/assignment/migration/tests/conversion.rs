@@ -1,4 +1,5 @@
 use super::*;
+use crate::assignment::{ItemClaim, Workspace};
 use crate::{changes::ChangeFeed, conversion_jobs::ConversionJobs};
 use labello_contract::jobs::{ConvertTask, JobOutcome, JobPhase};
 use std::sync::Arc;
@@ -820,4 +821,114 @@ async fn consecutive_conversions_on_one_image_replay_every_prefix() {
         );
     }
     assert_eq!(state, repo.load_image_state(&f.image_id).await.unwrap());
+}
+
+#[tokio::test]
+async fn cutover_transfers_only_unvisited_objects_of_partial_migration_pass() {
+    for version in [2, 3] {
+        let mut f = fixture(ReviewWorkflow::Approval, 2).await;
+        let lease = claim_annotator(&f).await;
+        let repo = &f.repository;
+        let mut state = repo.load_image_state(&f.image_id).await.unwrap();
+        state = repo
+            .save_migration_skeleton(
+                &f.annotator,
+                context(&lease),
+                None,
+                &expectation(&state, &f.task_id, &f.targets[0]),
+                skeleton(0.4),
+                "save",
+            )
+            .await
+            .unwrap()
+            .image_state;
+        state = repo
+            .exclude_migration_target(
+                &f.annotator,
+                context(&lease),
+                None,
+                &expectation(&state, &f.task_id, &f.targets[1]),
+                MigrationExclusionReason::Other,
+                Some("hidden".into()),
+                "exclude",
+            )
+            .await
+            .unwrap()
+            .image_state;
+        let pass = repo
+            .start_migration_pass(
+                &f.annotator,
+                context(&lease),
+                &state.migration_target_sets[&f.task_id].target_set_hash,
+                &state.current_migration_state_hash(&f.task_id).unwrap(),
+                "pass",
+            )
+            .await
+            .unwrap();
+        let before = repo
+            .keep_migration_target(
+                &f.annotator,
+                context(&lease),
+                &pass.active_pass.unwrap().pass_id,
+                &expectation(&pass.image_state, &f.task_id, &f.targets[0]),
+                "keep",
+            )
+            .await
+            .unwrap()
+            .image_state;
+        if version == 2 {
+            let mut config: labello_domain::DatasetConfig =
+                crate::fstoml::read_toml(&repo.dataset_path())
+                    .await
+                    .unwrap();
+            config.schema_version = 2;
+            crate::fstoml::write_toml_atomic(&repo.dataset_path(), &config)
+                .await
+                .unwrap();
+            let mut index: ImagesIndex = crate::fsjson::read_json(&repo.images_index_path())
+                .await
+                .unwrap();
+            index.schema_version = 2;
+            crate::fsjson::write_json_atomic(&repo.images_index_path(), &index)
+                .await
+                .unwrap();
+        }
+        f.repository = DatasetRepository::new(f.repository.root());
+        let cold = upgrade(&f).await;
+        let state = cold.load_image_state(&f.image_id).await.unwrap();
+        assert_eq!(state.migration_dispositions, before.migration_dispositions);
+        assert_eq!(state.annotations, before.annotations);
+        assert_eq!(
+            state.workflow_pending_objects(&f.task_id),
+            vec![labello_domain::WorkflowObject::Migration {
+                object_group_id: f.targets[1].object_group_id.clone(),
+            }]
+        );
+        let selection = labello_domain::WorkflowSelection {
+            task_id: f.task_id.clone(),
+            kind: AssignmentKind::Annotation,
+            variant: labello_domain::WorkflowVariant::Objects,
+        };
+        let ItemClaim::Claimed(item) = cold
+            .acquire_workspace_item(
+                &f.annotator,
+                &selection,
+                &Workspace("objects".into()),
+                false,
+                &[],
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("missing migrated object")
+        };
+        assert_eq!(
+            item.item,
+            labello_domain::WorkflowItem::Object {
+                object: labello_domain::WorkflowObject::Migration {
+                    object_group_id: f.targets[1].object_group_id.clone()
+                }
+            }
+        );
+    }
 }

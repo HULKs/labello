@@ -192,3 +192,9 @@ layout. A mismatch blocks capture with the image and one-based label row. In a
 v4 replay, a pinned row must have a recorded revision matching the export
 template. Exporting a mixture of incompatible revisions requires an explicit
 conversion before capture. The descriptor carries slot names and order.
+
+After work migration, a completed reviewer correction uses the export decision
+bound to its historical completion event. An omitted correction retains
+`changed_review_policy` when the historical configuration disallowed its
+export. A later completion is evaluated against its own event. See
+[work migration at cutover](event-history.md#work-migration-at-cutover).

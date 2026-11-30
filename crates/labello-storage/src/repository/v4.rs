@@ -1,3 +1,4 @@
+mod work;
 use super::*;
 use labello_domain::{AnnotationType, TemplateHistory, TemplateRevision};
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,8 @@ struct Journal {
     mappings: BTreeMap<TaskId, BTreeMap<ImageId, OperatorMapping>>,
     #[serde(default)]
     colours: Option<ColourJournal>,
+    #[serde(default)]
+    work: Option<work::WorkJournal>,
     report: ReplayReport,
 }
 
@@ -288,6 +291,9 @@ impl DatasetRepository {
             Some(record) => record.complete && record.target == journal.config,
             None => journal.phase == Phase::Active, // Previously activated by the pre-colour upgrader.
         };
+        if !journal.work.as_ref().is_some_and(|w| w.complete) {
+            return Err(invalid("work migration incomplete; resume upgrade"));
+        }
         if !colours_ready {
             return Err(invalid("incomplete class colour migration; resume upgrade"));
         }
@@ -372,6 +378,8 @@ impl DatasetRepository {
         let mut histories = BTreeMap::new();
         let mut ambiguous_images: BTreeMap<TaskId, BTreeSet<ImageId>> = BTreeMap::new();
         let mut digest = blake3::Hasher::new();
+        let journal = self.v4_journal().await?;
+        let work = journal.as_ref().and_then(|journal| journal.work.as_ref());
         let mut events = 0;
         let mut conversion_images = 0;
         for id in &ids {
@@ -380,12 +388,27 @@ impl DatasetRepository {
             let mut state = ImageState::new(id.clone());
             let path = self.events_path(id);
             let text = events::read_event_log(&path).await?;
-            digest.update(blake3::hash(text.as_bytes()).as_bytes());
-            for event in events::parse_event_log(&path, &text)? {
+            let prefix = if let Some(record) = work.and_then(|w| w.images.get(id)) {
+                if blake3::hash(text.as_bytes()).to_hex().as_str() != record.target {
+                    return Err(invalid("published work differs from the staged generation"));
+                }
+                let prefix = text
+                    .get(..record.length)
+                    .ok_or_else(|| invalid("missing historical event prefix"))?;
+                if blake3::hash(prefix.as_bytes()).to_hex().as_str() != record.source {
+                    return Err(invalid("historical event prefix differs"));
+                }
+                prefix
+            } else {
+                &text
+            };
+            digest.update(blake3::hash(prefix.as_bytes()).as_bytes());
+            let source_events = events::parse_event_log(&path, prefix)?;
+            for event in &source_events {
                 if event.schema_version == 4 && config.schema_version != 4 {
                     return Err(invalid("legacy dataset already contains v4 history"));
                 }
-                state.apply_event(&event)?;
+                state.apply_event(event)?;
                 let mut observe =
                     |task: &TaskId, pose: &labello_domain::SkeletonGeometry, proven: bool| {
                         historical_slots
@@ -431,8 +454,36 @@ impl DatasetRepository {
                     }
                 }
             }
+            if prefix.len() != text.len() {
+                let suffix = &text[prefix.len()..];
+                let records = events::parse_event_log(&path, suffix)?;
+                let [record] = records.as_slice() else {
+                    return Err(invalid("expected exactly one cutover record"));
+                };
+                let EventPayload::WorkItemsMigrated { work } = &record.payload else {
+                    return Err(invalid("unexpected cutover event"));
+                };
+                state.bounding_box_visibility = Some(config.bounding_box_visibility);
+                let expected = state.plan_cutover(&config.tasks, &source_events)?;
+                if **work != expected {
+                    return Err(invalid("cutover records differ from source replay"));
+                }
+                state.apply_event(record)?;
+                crate::assignment::verify_cutover_queue(&state, config)?;
+            } else if work.is_some_and(|w| w.complete) {
+                let previous_visibility = state
+                    .bounding_box_visibility
+                    .replace(config.bounding_box_visibility);
+                let expected = state.plan_cutover(&config.tasks, &source_events)?;
+                state.bounding_box_visibility = previous_visibility;
+                if expected != labello_domain::CutoverWork::default() {
+                    return Err(invalid("expected work missing from migration journal"));
+                }
+            }
             if rebuild {
                 write_json_atomic(&self.state_path(id), &state).await?;
+                #[cfg(test)]
+                kill_boundary("published-cache");
             }
             if config.schema_version == 4
                 && read_json::<ImageState>(&self.state_path(id)).await? != state
@@ -550,6 +601,7 @@ impl DatasetRepository {
                 mappings: BTreeMap::new(),
                 report,
                 colours: None,
+                work: None,
                 source_config: file_hash(&self.dataset_path()).await?,
                 source_index: optional_hash(&self.images_index_path()).await?,
                 source_schema: optional_hash(&self.schema_path()).await?,
@@ -563,6 +615,7 @@ impl DatasetRepository {
         };
         if journal.phase >= Phase::Verified {
             self.upgrade_colours(&mut journal).await?;
+            self.migrate_work(&mut journal).await?;
             return Ok(journal.report);
         }
         let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
@@ -602,6 +655,8 @@ impl DatasetRepository {
                         return Err(invalid("source changed after v4 staging"));
                     }
                     crate::fsjson::write_bytes_atomic(&target, &bytes).await?;
+                    #[cfg(test)]
+                    kill_boundary(&format!("published-{phase:?}"));
                 }
                 journal.phase = phase;
                 record_phase(&journal_path, &journal).await?;
@@ -623,6 +678,7 @@ impl DatasetRepository {
         journal.phase = Phase::Verified;
         record_phase(&journal_path, &journal).await?;
         self.upgrade_colours(&mut journal).await?;
+        self.migrate_work(&mut journal).await?;
         Ok(report)
     }
 
@@ -694,6 +750,8 @@ impl DatasetRepository {
                 complete: false,
             });
             record_phase(&directory.join(JOURNAL), journal).await?;
+            #[cfg(test)]
+            kill_boundary("colour-prepared");
         }
         #[cfg(test)]
         if COLOUR_CRASH
@@ -712,6 +770,8 @@ impl DatasetRepository {
                 return Err(invalid("staged colour configuration hash mismatch"));
             }
             writer.publish_upgrade(&bytes).await?;
+            #[cfg(test)]
+            kill_boundary("colour-published");
         }
         #[cfg(test)]
         if COLOUR_CRASH
@@ -722,7 +782,10 @@ impl DatasetRepository {
         }
         journal.config.clone_from(&record.target);
         record.complete = true;
-        record_phase(&directory.join(JOURNAL), journal).await
+        record_phase(&directory.join(JOURNAL), journal).await?;
+        #[cfg(test)]
+        kill_boundary("colour-complete");
+        Ok(())
     }
 
     /// Bind this image's ambiguous history to the named layout for future work.
@@ -765,13 +828,14 @@ impl DatasetRepository {
         journal.validate_mapping(&config, &task, &image, &mapping)?;
         let choices = journal.mappings.entry(task).or_default();
         if choices.get(&image) == Some(&mapping) {
-            return Ok(());
+            return self.migrate_work(&mut journal).await;
         }
         if journal.phase == Phase::Active || choices.contains_key(&image) {
             return Err(invalid("mapping already sealed"));
         }
         choices.insert(image, mapping);
-        record_phase(&self.v4_directory().join(JOURNAL), &journal).await
+        record_phase(&self.v4_directory().join(JOURNAL), &journal).await?;
+        self.migrate_work(&mut journal).await
     }
 
     pub async fn activate_v4(&self) -> StorageResult<()> {
@@ -789,19 +853,39 @@ impl DatasetRepository {
     }
 
     async fn validate_activation(&self, journal: &Journal) -> StorageResult<()> {
-        if journal.phase < Phase::Verified || self.v4_report().await? != journal.report {
+        let active = journal.work.as_ref().and_then(|w| w.active_source.as_ref());
+        let report = active.map_or(&journal.report, |generation| &generation.report);
+        if journal.phase < Phase::Verified || &self.v4_report().await? != report {
             return Err(invalid("verified v4 generation required"));
         }
         for (path, hash) in [
-            (self.dataset_path(), journal.config.as_str()),
+            (
+                self.dataset_path(),
+                active.map_or(&journal.config, |g| &g.config).as_str(),
+            ),
             (self.schema_path(), &journal.schema),
-            (self.images_index_path(), &journal.index),
+            (
+                self.images_index_path(),
+                active.map_or(&journal.index, |g| &g.index),
+            ),
         ] {
             if file_hash(&path).await? != hash {
                 return Err(invalid("verified v4 artifact changed"));
             }
         }
         self.validate_admission(journal).await
+    }
+}
+
+#[cfg(test)]
+pub(super) fn kill_boundary(boundary: &str) {
+    // Only a fresh test child sets this variable. SIGKILL skips all destructors.
+    if std::env::var("LABELLO_TEST_CUTOVER_KILL").as_deref() == Ok(boundary) {
+        std::process::Command::new("kill")
+            .args(["-KILL", &std::process::id().to_string()])
+            .status()
+            .expect("send SIGKILL to the rehearsal child");
+        unreachable!("SIGKILL returned");
     }
 }
 
@@ -829,6 +913,8 @@ async fn record_phase(path: &Path, journal: &Journal) -> StorageResult<()> {
         }
     }
     write_json_atomic(path, journal).await?;
+    #[cfg(test)]
+    kill_boundary(&format!("{:?}", journal.phase));
     #[cfg(test)]
     if CRASH
         .try_with(|phase| *phase == journal.phase)
@@ -917,7 +1003,31 @@ impl DatasetRepository {
                 "rehearsal artifacts differ from migration generation",
             ));
         }
-        if inventory(self.root(), true)? != inventory(upgraded.root(), true)? {
+        let source_files = inventory(self.root(), true)?;
+        let mut candidate_files = inventory(upgraded.root(), true)?;
+        for (image, record) in &journal
+            .work
+            .as_ref()
+            .ok_or_else(|| invalid("missing work journal"))?
+            .images
+        {
+            let path = Path::new(paths::ANNOTATIONS_DIR)
+                .join(image.as_str())
+                .join(paths::EVENTS_FILE);
+            let source = source_files
+                .get(&path)
+                .ok_or_else(|| invalid("work source log missing"))?;
+            let candidate = candidate_files
+                .get_mut(&path)
+                .ok_or_else(|| invalid("work target log missing"))?;
+            if source.to_hex().as_str() != record.source
+                || candidate.to_hex().as_str() != record.target
+            {
+                return Err(invalid("rehearsal event generation differs"));
+            }
+            *candidate = *source;
+        }
+        if source_files != candidate_files {
             return Err(invalid("dataset files changed across upgrade"));
         }
         let controls = |root: &Path| {
@@ -1029,7 +1139,25 @@ impl DatasetRepository {
         }
         for options in selections {
             let previous = crate::export::rehearsal_manifest(self, options.clone()).await?;
-            let next = crate::export::rehearsal_manifest(&upgraded, options).await?;
+            let mut next = crate::export::rehearsal_manifest(&upgraded, options).await?;
+            for row in next["images"]
+                .as_array_mut()
+                .ok_or_else(|| invalid("missing export images"))?
+            {
+                let image: ImageId = serde_json::from_value(row["imageId"].clone())
+                    .with_json_path(upgraded.images_index_path())?;
+                if journal
+                    .work
+                    .as_ref()
+                    .is_some_and(|w| w.images.contains_key(&image))
+                {
+                    let sequence = row["eventSequence"]
+                        .as_u64()
+                        .and_then(|v| v.checked_sub(1))
+                        .ok_or_else(|| invalid("invalid export event sequence"))?;
+                    row["eventSequence"] = sequence.into();
+                }
+            }
             if previous != next {
                 return Err(invalid("export content or eligibility changed"));
             }

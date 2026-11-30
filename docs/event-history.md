@@ -349,3 +349,23 @@ annotation lease it closes the lease and checks each guide against the latest
 pass's recorded guide and disposition versions. Outstanding pass items retain
 their disposition and receive a revisit dependency. Current work-item commands
 append the existing audited disposition, geometry and confirmation events.
+
+## Work migration at cutover
+
+The offline upgrade appends a v4 `work_items_migrated` event to each affected
+image. Its ID derives from the dataset, image, source-log digest and migrated
+records. The event uses the final source event's timestamp. Historical events,
+review IDs, annotation versions, authors and scoring events keep their original
+bytes. The migration itself grants no contribution credit.
+
+The event closes whole-image leases and records unfinished review targets.
+A reopened revision retains the IDs of the decisions it can replace. Confirming
+a current item supersedes the corresponding prior decision. Migration passes
+use the same visit transfer as in-place conversion. Their existing guide and
+disposition versions determine which objects still require a visit.
+
+Missing-object records retain their review IDs, rounds, locations and
+attribution. Accepted predictions retain their original geometry, model
+identity, execution and trust fields. A historical reviewer-correction export
+decision binds its omission reason or inclusion to the completion event ID.
+A new completion has its own export decision.

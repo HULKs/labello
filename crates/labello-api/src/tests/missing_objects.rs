@@ -79,6 +79,13 @@ async fn historical_missing_object_evidence_survives_snapshot_and_offline_wire()
     let file = snapshot.files.iter().find(|file| file.path.ends_with("/state.json")).unwrap();
     let saved: ImageState = serde_json::from_slice(&tokio::fs::read(fixture.repository.snapshots_dir().join(&snapshot.snapshot_id).join(&file.path)).await.unwrap()).unwrap();
     assert_eq!(saved, state);
+    fixture.repository.upgrade_v4().await.unwrap();
+    fixture.repository.activate_v4().await.unwrap();
+    let cold = labello_storage::DatasetRepository::new(fixture.repository.root());
+    let migrated = cold.rebuild_image_state(&fixture.image_id).await.unwrap();
+    assert_eq!(migrated.cutover_work.as_ref().unwrap().missing_objects, state.missing_object_evidence);
+    let task = TaskId::from(fixture.task_id.clone());
+    assert_eq!(migrated.active_missing_object_evidence(&task), state.active_missing_object_evidence(&task));
 }
 #[tokio::test]
 async fn missing_object_evidence_wire_replay_and_raw_ingress_preserve_authoritative_transaction() {

@@ -98,6 +98,9 @@ pub struct ImageState {
         BTreeMap<TaskId, BTreeMap<ObjectGroupId, MigrationDependencyMarker>>,
     #[serde(default)]
     pub migration_passes: BTreeMap<MigrationPassId, MigrationPass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub cutover_work: Option<crate::CutoverWork>,
     #[serde(default)]
     pub migration_confirmations: BTreeMap<TaskId, MigrationConfirmation>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -112,6 +115,7 @@ impl Serialize for ImageState {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         if self.schema_version == crate::POSE_SCHEMA_VERSION
             || self.pose_history.is_some()
+            || self.cutover_work.is_some()
             || !self.conversions.is_empty()
         {
             crate::pose::validate_pose_write(self.schema_version)
@@ -124,7 +128,9 @@ impl Serialize for ImageState {
 impl<'de> Deserialize<'de> for ImageState {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let state = Self::deserialize(deserializer)?;
-        if !state.conversions.is_empty() && state.schema_version != crate::POSE_SCHEMA_VERSION {
+        if (!state.conversions.is_empty() || state.cutover_work.is_some())
+            && state.schema_version != crate::POSE_SCHEMA_VERSION
+        {
             return Err(serde::de::Error::custom("conversion selections require v4"));
         }
         Ok(state)
@@ -175,6 +181,7 @@ impl ImageState {
             migration_dispositions: BTreeMap::new(),
             migration_dependencies: BTreeMap::new(),
             migration_passes: BTreeMap::new(),
+            cutover_work: None,
             migration_confirmations: BTreeMap::new(),
             migration_companions: BTreeMap::new(),
         }

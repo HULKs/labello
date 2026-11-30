@@ -142,7 +142,8 @@ fn summarize(state: &ImageState, event: &EventLogEntry) -> TimelineRow {
                 .into(),
             );
         }
-        EventPayload::ConversionStarted { .. }
+        EventPayload::WorkItemsMigrated { .. }
+        | EventPayload::ConversionStarted { .. }
         | EventPayload::MigrationCompanionLinked { .. }
         | EventPayload::TaskStateChanged { .. }
         | EventPayload::ReviewAssignmentOpened { .. }

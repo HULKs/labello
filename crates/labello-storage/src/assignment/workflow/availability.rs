@@ -222,10 +222,7 @@ impl DatasetRepository {
                         pending_objects |=
                             !state.workflow_pending_objects(&task.task_id).is_empty();
                     } else if kind == AssignmentKind::Review
-                        && state
-                            .task_states
-                            .get(&task.task_id)
-                            .is_some_and(|s| s.status == TaskStatus::Submitted)
+                        && state.review_work_eligible(&task.task_id)
                     {
                         pending_objects |= !state.workflow_pending_reviews(task)?.is_empty();
                     }

@@ -363,6 +363,11 @@ impl ImageState {
             .review_object_targets(task)?
             .into_iter()
             .filter(|target| {
+                if let Some(pass) = self.pending_cutover_review(&task.task_id)
+                    && pass.captured.contains(target)
+                {
+                    return pass.targets.contains(target);
+                }
                 !self.workflow_confirmations.values().any(|confirmation| {
                     confirmation.task_id == task.task_id
                         && self

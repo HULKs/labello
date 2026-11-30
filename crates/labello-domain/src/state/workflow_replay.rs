@@ -68,6 +68,7 @@ impl ImageState {
             review: Some(review.clone()),
         };
         let mut next = self.clone();
+        next.supersede_cutover_target(&assignment.task_id, &review.target);
         next.apply_review_record(review);
         next.apply_task_state(task_state)?;
         *next
@@ -333,6 +334,9 @@ impl ImageState {
             }
             WorkflowEvent::ItemConfirmed { confirmation } => {
                 self.validate_workflow_confirmation(confirmation, event)?;
+                if let Some(review) = &confirmation.review {
+                    self.supersede_cutover_target(&confirmation.task_id, &review.target);
+                }
                 self.workflow_confirmations
                     .insert(confirmation.assignment_id.clone(), confirmation.clone());
                 self.workflow_confirmation_sequences

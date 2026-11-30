@@ -1,3 +1,4 @@
+mod replay;
 use labello_storage::DatasetRepository;
 use std::{env, error::Error, path::PathBuf};
 
@@ -45,6 +46,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .await?;
         return Ok(());
     }
+    if mode.as_deref() == Some(std::ffi::OsStr::new("activate")) {
+        let path = args.next().ok_or("expected old-release replay capture")?;
+        if args.next().is_some() {
+            return Err("unexpected trailing arguments".into());
+        }
+        let before = serde_json::from_reader(std::fs::File::open(path)?)
+            .map_err(|_| "invalid replay capture")?;
+        let after = replay::capture(&root)
+            .await
+            .map_err(|_| "candidate replay failed")?;
+        replay::compare(before, after)?;
+        DatasetRepository::new(root).activate_v4().await?;
+        return Ok(());
+    }
     if args.next().is_some() {
         return Err("unexpected trailing arguments".into());
     }
@@ -59,12 +74,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
             report
         }
-        Some("activate") => {
-            repository.activate_v4().await?;
-            return Ok(());
-        }
         _ => return Err(
-            "usage: labello-upgrade report|upgrade|activate DATASET, map DATASET TASK IMAGE REVISION [SLOTS_JSON], or verify BASELINE CANDIDATE [SELECTIONS]"
+            "usage: labello-upgrade report|upgrade DATASET, activate DATASET BASELINE_CAPTURE, map DATASET TASK IMAGE REVISION [SLOTS_JSON], or verify BASELINE CANDIDATE [SELECTIONS]"
                 .into(),
         ),
     };

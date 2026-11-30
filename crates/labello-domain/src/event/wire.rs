@@ -205,8 +205,10 @@ impl<'de> Deserialize<'de> for EventLogEntry {
             u32::try_from(schema_version).map_err(D::Error::custom)?,
         )
         .map_err(D::Error::custom)?;
-        if value.pointer("/payload/kind").and_then(|v| v.as_str()) == Some("conversion_started")
-            && schema_version != u64::from(crate::POSE_SCHEMA_VERSION)
+        if matches!(
+            value.pointer("/payload/kind").and_then(|v| v.as_str()),
+            Some("conversion_started" | "work_items_migrated")
+        ) && schema_version != u64::from(crate::POSE_SCHEMA_VERSION)
         {
             return Err(D::Error::custom("conversion selection requires v4"));
         }

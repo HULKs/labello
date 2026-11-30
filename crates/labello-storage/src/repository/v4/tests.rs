@@ -866,3 +866,175 @@ async fn pre_colour_active_roots_remain_readable_and_upgrade_from_latest_save() 
         }
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn work_publication_kill_child() {
+    if let Some(path) = std::env::var_os("LABELLO_TEST_CUTOVER_DATASET") {
+        let repo = DatasetRepository::new(path);
+        repo.upgrade_v4().await.unwrap();
+        repo.activate_v4().await.unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sigkill_converges_to_identical_work_event_and_preserves_original_bytes() {
+    use std::os::unix::process::ExitStatusExt;
+    let history = include_str!("../../../../labello-domain/tests/fixtures/browser-reported.jsonl");
+    let event: EventLogEntry = serde_json::from_str(history.lines().next().unwrap()).unwrap();
+    let correction: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "../../../../labello-domain/tests/fixtures/events-v2.json"
+    ))
+    .unwrap();
+    let correction = correction
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    for version in [2, 3] {
+        let mut expected = None;
+        let mut boundaries = vec![
+            None,
+            Some("Prepared"),
+            Some("published-Config"),
+            Some("Config"),
+            Some("published-Schema"),
+            Some("Schema"),
+            Some("published-Index"),
+            Some("Index"),
+            Some("published-cache"),
+            Some("States"),
+            Some("Verified"),
+            Some("colour-prepared"),
+            Some("colour-published"),
+            Some("colour-complete"),
+            Some("work-stage"),
+            Some("work-prepared"),
+            Some("work-log"),
+            Some("work-state"),
+            Some("work-complete"),
+            Some("Active"),
+        ];
+        if version == 2 {
+            boundaries.extend(
+                [
+                    "v2-GenerationPrepared",
+                    "v2-DatasetConfigPublished",
+                    "v2-ImagesIndexPublished",
+                    "v2-SchemaPublished",
+                    "v2-KeybindingsPublished",
+                    "v2-StatesRebuilt",
+                    "v2-Completed",
+                ]
+                .map(Some),
+            );
+        }
+        for boundary in boundaries {
+            let directory = tempfile::tempdir().unwrap();
+            let repo = fixture(directory.path(), version).await;
+            let mut config: DatasetConfig = read_toml(&repo.dataset_path()).await.unwrap();
+            let pose: DatasetConfig =
+                toml::from_str(include_str!("../../../tests/fixtures/dataset-pose-v4.toml"))
+                    .unwrap();
+            let mut task = pose.tasks.into_iter().next().unwrap();
+            task.task_id = "bounding_box:person".into();
+            task.class_ids = vec!["person".into()];
+            task.annotation_type = AnnotationType::BoundingBox;
+            task.skeleton = None;
+            task.review = labello_domain::ReviewConfig::default();
+            config.tasks.push(task);
+            let correction_path = repo.events_path(&"img_1".into());
+            crate::fsjson::write_bytes_atomic(&correction_path, correction.as_bytes())
+                .await
+                .unwrap();
+            config.label_classes.push(labello_domain::LabelClass {
+                class_id: "pixel".into(),
+                name: "Pixel".into(),
+                color: "#ffffff".into(),
+                description: None,
+            });
+            write_toml_atomic(&repo.dataset_path(), &config)
+                .await
+                .unwrap();
+            let path = repo.events_path(&event.image_id);
+            crate::fsjson::write_bytes_atomic(&path, history.as_bytes())
+                .await
+                .unwrap();
+            if let Some(boundary) = boundary {
+                let child = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "repository::v4::tests::work_publication_kill_child",
+                    ])
+                    .env("LABELLO_TEST_CUTOVER_DATASET", directory.path())
+                    .env("LABELLO_TEST_CUTOVER_KILL", boundary)
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    child.status.signal(),
+                    Some(9),
+                    "{version} {boundary}: {}",
+                    String::from_utf8_lossy(&child.stdout)
+                );
+            }
+            let cold = DatasetRepository::new(directory.path());
+            cold.upgrade_v4().await.unwrap();
+            cold.activate_v4().await.unwrap();
+            let published = std::fs::read(&path).unwrap();
+            assert!(published.starts_with(history.as_bytes()));
+            let published_correction = std::fs::read(&correction_path).unwrap();
+            assert!(published_correction.starts_with(correction.as_bytes()));
+            let actual = (published.clone(), published_correction);
+            let bytes = expected.get_or_insert_with(|| actual.clone());
+            assert_eq!(&actual, bytes);
+            let next = DatasetRepository::new(directory.path());
+            next.upgrade_v4().await.unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), published);
+            let events = next.load_events(&event.image_id).await.unwrap();
+            assert_eq!(events.len(), history.lines().count() + 1);
+            assert_eq!(
+                rebuild_state(event.image_id.clone(), &events).unwrap(),
+                read_json::<ImageState>(&repo.state_path(&event.image_id))
+                    .await
+                    .unwrap()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn earlier_active_root_requires_a_fresh_activation_after_work_upgrade() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = fixture(directory.path(), 3).await;
+    repo.upgrade_v4().await.unwrap();
+    repo.activate_v4().await.unwrap();
+    let live = DatasetRepository::new(directory.path());
+    let mut config = live.load_dataset_config().await.unwrap();
+    config.name = "Saved after activation".into();
+    live.save_dataset(&config).await.unwrap();
+
+    let mut journal = live.v4_journal().await.unwrap().unwrap();
+    journal.work = None;
+    record_phase(&repo.v4_directory().join(JOURNAL), &journal)
+        .await
+        .unwrap();
+    let offline = DatasetRepository::new(directory.path());
+    assert!(offline.load_dataset().await.is_err());
+    offline.upgrade_v4().await.unwrap();
+    assert!(
+        DatasetRepository::new(directory.path())
+            .load_dataset()
+            .await
+            .is_err()
+    );
+    offline.activate_v4().await.unwrap();
+    assert_eq!(
+        DatasetRepository::new(directory.path())
+            .load_dataset_config()
+            .await
+            .unwrap()
+            .name,
+        config.name
+    );
+}
