@@ -21,9 +21,17 @@ pub struct ExportBlocker {
     pub reason: ExportFailure,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchiveQuota {
+    pub projected: u64,
+    pub limit: u64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_quota: Option<ArchiveQuota>,
     pub classes: Vec<ExportClassMapping>,
     pub included_images: usize,
     pub empty_images: usize,
@@ -40,7 +48,7 @@ pub struct ExportSummary {
 
 impl ExportSummary {
     pub fn can_start(&self) -> bool {
-        self.included_images > 0 && self.blocking_images == 0
+        self.included_images > 0 && self.blocking_images == 0 && self.archive_quota.is_none()
     }
 }
 
@@ -100,6 +108,8 @@ pub enum ExportFailure {
     AmbiguousObjects,
     #[error("selected mappings omit known objects from an included task")]
     UnmappedObjects,
+    #[error("the indexed original image is unavailable")]
+    UnavailableOriginal,
     #[error("an original image is incompatible with the selected export profile")]
     UnsupportedImage,
     #[error("export source changed during capture")]

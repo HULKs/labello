@@ -47,3 +47,7 @@ export type StatisticsChart =
 	operations['statisticsChart']['responses'][200]['content']['application/json'];
 export type WorkspaceHeader =
 	operations['workspaceStatisticsHeader']['responses'][200]['content']['application/json'];
+
+export type ExportPreview = Schemas['ExportPreview'];
+export type SnapshotRow = Schemas['SnapshotRow'];
+export { default as recordedDeliveryActivity } from '../../../../../crates/labello-contract/fixtures/export-snapshot-activity.json';

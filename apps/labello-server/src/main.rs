@@ -115,6 +115,10 @@ async fn serve() -> anyhow::Result<()> {
     let bootstrap_admin_count = config.bootstrap_admins.len();
     let state = build_state(config, bind).await?;
     state
+        .recover_snapshots()
+        .await
+        .context("cannot recover snapshot jobs")?;
+    state
         .recover_ingests()
         .await
         .context("cannot recover ingest jobs")?;
@@ -152,6 +156,7 @@ async fn serve() -> anyhow::Result<()> {
         preparation.abort();
         let _ = preparation.await;
         shutdown_state.shutdown_exports().await;
+        shutdown_state.shutdown_snapshots().await;
         shutdown_state.shutdown_ingests().await;
         shutdown_state.shutdown_prelabels().await;
     })

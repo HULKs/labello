@@ -92,6 +92,54 @@ fn documented_routes(api: &mut aide::openapi::OpenApi) -> Router<ApiState> {
                 statistics::operation::<CurrentUserActivity>(op, "workspaceStatisticsHeader")
             }),
         )
+        .api_route(
+            "/datasets/{dataset_id}/exports/dry-run",
+            post_with(exports::dry_run, |op| {
+                contract::work_command(op).id("previewExport")
+            }),
+        )
+        .api_route(
+            "/jobs/export",
+            post_with(exports::submit, |op| {
+                contract::work_command(op).id("createExport")
+            }),
+        )
+        .api_route(
+            "/jobs/snapshot",
+            post_with(snapshots::submit, |op| {
+                contract::work_command(op).id("createSnapshot")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/snapshots/catalog",
+            get_with(snapshots::catalog, |op| {
+                op.id("snapshotCatalog").security_requirement("session")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/snapshots/{snapshot_id}/files/{*file_path}",
+            get_with(snapshots::member, |op| {
+                contract::snapshot_download(op, "snapshotMember", "*/*")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/snapshots/{snapshot_id}/manifest",
+            get_with(snapshots::manifest, |op| {
+                contract::snapshot_download(op, "snapshotManifest", "application/json")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/snapshots/{snapshot_id}/archive",
+            get_with(snapshots::archive, |op| {
+                contract::snapshot_download(op, "snapshotArchive", "application/x-tar")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/exports/{job_id}/diagnostics",
+            get_with(exports::diagnostics, |op| {
+                op.id("exportDiagnostics").security_requirement("session")
+            }),
+        )
         .api_route("/events", get_with(events::events, contract::events))
         .api_route(
             "/jobs",
@@ -271,6 +319,13 @@ pub fn openapi_document() -> aide::openapi::OpenApi {
     api.info.title = "Labello bundled client".into();
     api.info.version = env!("CARGO_PKG_VERSION").into();
     let _router = documented_routes(&mut api);
+    // OpenAPI template variables use the extractor name, without Axum's catch-all marker.
+    if let Some(paths) = &mut api.paths {
+        paths.paths = std::mem::take(&mut paths.paths)
+            .into_iter()
+            .map(|(path, item)| (path.replace("{*", "{"), item))
+            .collect();
+    }
     // Axum serves HEAD through GET unless a handler overrides it.
     for item in api
         .paths
@@ -342,7 +397,6 @@ fn mounted_routes(
         "/datasets/{dataset_id}/ingest-jobs/{job_id}" => get(ingest::get_ingest_job);
         "/datasets/{dataset_id}/uploads" => post(ingest::upload_images);
         "/datasets/{dataset_id}/snapshots" => get(list_snapshots).post(create_snapshot);
-        "/datasets/{dataset_id}/snapshots/{snapshot_id}/files/{*file_path}" => get(download_snapshot_file);
         "/datasets/{dataset_id}/tasks" => get(list_tasks).post(add_task);
         "/datasets/{dataset_id}/prelabels" => get(list_prelabel_configs).post(add_prelabel_config);
         "/datasets/{dataset_id}/images/next" => post(workflow::assign_next);

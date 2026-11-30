@@ -97,6 +97,7 @@ async fn fixture() -> (
     .unwrap();
     let headers = credentials(&state, "admin");
     let options = ExportOptions {
+        class_order: None,
         profile: ExportProfile::UltralyticsYoloDetectV1,
         classes: BTreeSet::from([ExportClassSelection {
             task_id: "boxes".into(),
@@ -418,4 +419,390 @@ async fn export_api_validation_is_bounded_and_failures_do_not_include_source_con
     let capabilities: labello_client::ExportCapabilities =
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
     assert!(!capabilities.available);
+}
+
+async fn json_body(response: Response) -> serde_json::Value {
+    assert_eq!(response.status(), StatusCode::OK);
+    serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn stale_task_or_incompatible_profile_leaves_no_activity() {
+    use serde_json::json;
+    let (_root, state, app, headers, options) = fixture().await;
+    let repo = state.repo(&"export".into()).unwrap();
+    for rename in [false, true] {
+        let preview = json_body(
+            request(
+                &app,
+                "POST",
+                "/datasets/export/exports/dry-run",
+                &headers,
+                Some(json!({"options":options})),
+            )
+            .await,
+        )
+        .await;
+        let mut submitted = options.clone();
+        if rename {
+            let mut metadata = repo.load_dataset().await.unwrap();
+            metadata.tasks[0].task_id = "renamed".into();
+            repo.save_dataset(&metadata).await.unwrap();
+        } else {
+            submitted.profile = ExportProfile::UltralyticsYoloPoseV1;
+        }
+        let response = request(
+            &app,
+            "POST",
+            "/jobs/export",
+            &headers,
+            Some(json!({"datasetId":"export","options":submitted,"revision":preview["revision"]})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let error: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(error["fieldErrors"][0]["path"], "revision");
+        assert_eq!(error["fieldErrors"][0]["code"], "staleRevision");
+        assert!(
+            state
+                .export_service()
+                .unwrap()
+                .activity()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[tokio::test]
+async fn preview_reports_archive_quota_and_missing_original() {
+    use serde_json::json;
+    let (root, state, _, headers, options) = fixture().await;
+    let service = ExportService::new(
+        root.path(),
+        labello_storage::export::ExportLimits {
+            max_archive_bytes: Some(1024),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let state = state.with_export_service(service);
+    let app = crate::production_service(state.clone());
+    let preview = || {
+        request(
+            &app,
+            "POST",
+            "/datasets/export/exports/dry-run",
+            &headers,
+            Some(json!({"options":options})),
+        )
+    };
+    let summary = json_body(preview().await).await;
+    let blocker = &summary["blockers"][0];
+    assert_eq!(blocker["reason"], "archiveQuota");
+    assert_eq!(blocker["limitBytes"], "1024");
+    assert!(
+        blocker["projectedBytes"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+            > 1024
+    );
+    let response = request(
+        &app,
+        "POST",
+        "/jobs/export",
+        &headers,
+        Some(json!({
+            "datasetId":"export","options":options,"revision":summary["revision"]
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert!(
+        state
+            .export_service()
+            .unwrap()
+            .activity()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    std::fs::remove_file(
+        state
+            .repo(&"export".into())
+            .unwrap()
+            .root()
+            .join("images/original.png"),
+    )
+    .unwrap();
+    let missing = json_body(preview().await).await;
+    assert_eq!(missing["blockingImages"], 1);
+    assert_eq!(missing["blockers"][0]["reason"], "unavailable_original");
+    assert_eq!(missing["blockers"][0]["imageId"], "image");
+}
+
+#[tokio::test]
+async fn preview_pins_selection_and_shared_jobs_deliver_only_to_dataset_admins() {
+    use serde_json::json;
+    let (_root, state, app, headers, options) = fixture().await;
+    let dataset = DatasetId::from("export");
+    let outsider = credentials(&state, "outsider");
+    let peer = credentials(&state, "peer");
+    let repo = state.repo(&dataset).unwrap();
+    let mut metadata = repo.load_dataset().await.unwrap();
+    let mut grant = metadata.role_assignments[0].clone();
+    grant.user_id = "peer".into();
+    metadata.role_assignments.push(grant);
+    repo.save_dataset(&metadata).await.unwrap();
+    let preview = "/datasets/export/exports/dry-run";
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            preview,
+            &outsider,
+            Some(json!({"options":options}))
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let summary = json_body(
+        request(
+            &app,
+            "POST",
+            preview,
+            &headers,
+            Some(json!({"options":options})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(summary["includedImages"], 1);
+    assert!(
+        state
+            .export_service()
+            .unwrap()
+            .activity()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let mut input = json!({"datasetId":"export","options":options,"revision":summary["revision"]});
+    let created =
+        json_body(request(&app, "POST", "/jobs/export", &headers, Some(input.clone())).await).await;
+    let id = created["id"].as_str().unwrap();
+    let detail = format!("/datasets/export/exports/{id}");
+    let finished = settle(&app, &headers, &detail).await;
+    assert_eq!(finished.summary.unwrap().included_images, 1);
+    let resource = json_body(request(&app, "GET", &format!("/jobs/{id}"), &peer, None).await).await;
+    assert_eq!(resource["creator"], "admin");
+    assert_eq!(resource["outcome"], "completed");
+    assert_eq!(
+        request(&app, "GET", &format!("/jobs/{id}"), &outsider, None)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    input["options"]["fallbackSplit"] = json!("test");
+    let stale = request(&app, "POST", "/jobs/export", &headers, Some(input)).await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    let error: serde_json::Value =
+        serde_json::from_slice(&to_bytes(stale.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(error["fieldErrors"][0]["code"], "staleRevision");
+
+    let key = uuid::Uuid::new_v4();
+    let input = json!({"datasetId":"export","idempotencyKey":key});
+    let (first, retry) = tokio::join!(
+        request(
+            &app,
+            "POST",
+            "/jobs/snapshot",
+            &headers,
+            Some(input.clone())
+        ),
+        request(
+            &app,
+            "POST",
+            "/jobs/snapshot",
+            &headers,
+            Some(input.clone())
+        )
+    );
+    let first = json_body(first).await;
+    let retry = json_body(retry).await;
+    assert_eq!(first["id"], retry["id"]);
+    state.shutdown_snapshots().await;
+    let catalog = json_body(
+        request(
+            &app,
+            "GET",
+            "/datasets/export/snapshots/catalog",
+            &peer,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(catalog["snapshots"].as_array().unwrap().len(), 1);
+    let row = &catalog["snapshots"][0];
+    assert_eq!(row["snapshotId"], first["id"]);
+    assert!(row["files"].is_number());
+    let archive = format!(
+        "/datasets/export/snapshots/{}/archive",
+        first["id"].as_str().unwrap()
+    );
+    assert_eq!(
+        request(&app, "GET", &archive, &outsider, None)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let bytes = to_bytes(
+        request(&app, "GET", &archive, &peer, None)
+            .await
+            .into_body(),
+        1024 * 1024,
+    )
+    .await
+    .unwrap();
+    assert!(
+        bytes
+            .windows(b"annotations/image/events.jsonl".len())
+            .any(|w| w == b"annotations/image/events.jsonl")
+    );
+
+    // Crash after the directory rename but before the terminal control is committed.
+    let snapshot_id = first["id"].as_str().unwrap();
+    let member_path = "annotations/image/events.jsonl";
+    let member = request(
+        &app,
+        "GET",
+        &format!("/datasets/export/snapshots/{snapshot_id}/files/{member_path}"),
+        &peer,
+        None,
+    )
+    .await;
+    assert_eq!(member.status(), StatusCode::OK);
+    let expected = std::fs::read(repo.events_path(&"image".into())).unwrap();
+    assert_eq!(
+        member.headers()[header::CONTENT_LENGTH],
+        expected.len().to_string()
+    );
+    assert_eq!(
+        to_bytes(member.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .as_ref(),
+        expected
+    );
+    let control = state
+        .datasets_root()
+        .join(".labello-server/jobs/v1/snapshot")
+        .join(format!("{snapshot_id}.json"));
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&control).unwrap()).unwrap();
+    saved["resource"]["phase"] = json!("publishing");
+    saved["resource"]["outcome"] = serde_json::Value::Null;
+    std::fs::write(control, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let restart = ApiState::new(state.datasets_root());
+    restart.recover_snapshots().await.unwrap();
+    let recovered = restart
+        .snapshot_jobs
+        .get(uuid::Uuid::parse_str(snapshot_id).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        recovered.resource.outcome,
+        Some(labello_contract::jobs::JobOutcome::Completed)
+    );
+
+    // Fix identifiers, timestamps and sizes that vary with the fixture's event cut.
+    let mut summary = summary;
+    summary["revision"] = json!("0".repeat(64));
+    let mut job = resource;
+    job["id"] = json!("export-job");
+    job["diagnosticsLink"] = json!("datasets/export/exports/export-job/diagnostics");
+    job["payload"]["export"]["expiresAt"] = json!("2026-01-01T00:00:00+00:00");
+    let mut row = row.clone();
+    row["snapshotId"] = json!("snapshot-job");
+    row["createdAt"] = json!("2026-01-01T00:00:00+00:00");
+    row["totalBytes"] = json!("2048");
+    let event = labello_contract::SessionEvent::JobProgress {
+        dataset_id: dataset.to_string(),
+        job_id: "export-job".into(),
+        phase: labello_contract::jobs::JobPhase::Finished,
+        progress: serde_json::from_value(job["progress"].clone()).unwrap(),
+    };
+    let sample = json!({"preview":summary,"job":job,"event":event,"catalogRow":row,"memberPath":member_path});
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../labello-contract/fixtures/export-snapshot-activity.json"
+    ))
+    .unwrap();
+    assert_eq!(sample, fixture);
+}
+
+#[tokio::test]
+async fn export_attachment_streams_a_large_original_in_bounded_chunks() {
+    use futures::StreamExt;
+    let (_root, state, app, admin, options) = fixture().await;
+    let dataset = DatasetId::from("export");
+    let repo = state.repo(&dataset).unwrap();
+    let mut index = repo.load_images_index().await.unwrap();
+    let (_, mut record) = index.images_by_hash.pop_first().unwrap();
+    // BMP stores uncompressed pixels, so this valid original spans several download buffers.
+    let path = "images/large.bmp";
+    image::RgbImage::new(512, 512)
+        .save(repo.root().join(path))
+        .unwrap();
+    let original = std::fs::read(repo.root().join(path)).unwrap();
+    record.canonical_path = path.into();
+    record.file_name = "large.bmp".into();
+    record.media_type = "image/bmp".into();
+    record.width = 512;
+    record.height = 512;
+    record.byte_size = original.len() as u64;
+    record.blake3 = blake3::hash(&original).to_hex().to_string();
+    index.images_by_hash.insert(record.blake3.clone(), record);
+    repo.save_images_index(&index).await.unwrap();
+    let service = state.export_service().unwrap();
+    let (revision, _) = service
+        .dry_run(&dataset, repo.as_ref().clone(), options.clone())
+        .await
+        .unwrap();
+    let job = service
+        .admit(
+            &dataset,
+            repo.as_ref().clone(),
+            options,
+            Some("admin".into()),
+            Some(revision),
+        )
+        .await
+        .unwrap();
+    let path = format!("/datasets/export/exports/{}", job.job_id);
+    let completed = settle(&app, &admin, &path).await;
+    assert_eq!(completed.phase, labello_client::ExportPhase::Succeeded);
+    let download = request(&app, "GET", &format!("{path}/download"), &admin, None).await;
+    assert_eq!(download.status(), StatusCode::OK);
+    let mut stream = download.into_body().into_data_stream();
+    let mut received = 0u64;
+    let mut digest = blake3::Hasher::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.unwrap();
+        assert!(chunk.len() <= 64 * 1024);
+        received += chunk.len() as u64;
+        digest.update(&chunk);
+    }
+    assert!(received > 512 * 1024);
+    assert_eq!(Some(received), completed.archive_bytes);
+    assert_eq!(
+        Some(digest.finalize().to_hex().to_string()),
+        completed.archive_blake3
+    );
 }

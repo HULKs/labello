@@ -104,6 +104,22 @@ pub(super) fn tutorial_image(mut op: TransformOperation<'_>) -> TransformOperati
         .response::<404, Json<ErrorEnvelope>>()
 }
 
+pub(super) fn snapshot_download<'a>(
+    mut op: TransformOperation<'a>,
+    id: &str,
+    media: &str,
+) -> TransformOperation<'a> {
+    let mut headers = json!({"Cache-Control":header_schema(),"Content-Disposition":header_schema(),"Content-Type":header_schema()});
+    if id != "snapshotArchive" {
+        headers["Content-Length"] = header_schema();
+    }
+    op.inner_mut().responses=Some(serde_json::from_value(json!({"200":{"description":"Private snapshot attachment","headers":headers,"content":{(media):{"schema":{"type":"string","format":"binary"}}}}})).expect("snapshot download contract"));
+    op.id(id)
+        .security_requirement("session")
+        .response::<401, Json<ErrorEnvelope>>()
+        .response::<404, Json<ErrorEnvelope>>()
+}
+
 fn archive(mut op: TransformOperation<'_>, head: bool) -> TransformOperation<'_> {
     let mut headers = json!({});
     for name in [
@@ -201,7 +217,11 @@ pub(super) fn registered_methods(path: &str) -> Option<&'static HashSet<String>>
             }
             methods_by_path
         });
-    OPERATIONS.get(path)
+    if path.contains("{*") {
+        OPERATIONS.get(&path.replace("{*", "{"))
+    } else {
+        OPERATIONS.get(path)
+    }
 }
 
 pub(super) fn render_error(mut response: Response, method: Method, request_id: String) -> Response {

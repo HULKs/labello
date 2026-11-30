@@ -128,7 +128,7 @@ async fn assert_operation_coverage(app: axum::Router) {
             .unwrap()
             .split(',')
         {
-            mounted.insert(format!("{} {template}", method.trim()));
+            mounted.insert(format!("{} {template}", method.trim()).replace("{*", "{"));
         }
     }
     assert_eq!(expected, mounted);

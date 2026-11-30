@@ -769,7 +769,7 @@ jobs too. Transport DTOs live in `labello-client/src/export.rs`.
 | `POST /datasets/{dataset_id}/exports/{job_id}/start` | Ready job → building job |
 | `POST /datasets/{dataset_id}/exports/{job_id}/cancel` | Cancellation state |
 | `GET /datasets/{dataset_id}/exports/{job_id}/download` | Verified streamed ZIP attachment |
-| `HEAD /datasets/{dataset_id}/exports/{job_id}/download` | Same authorization and integrity checks, without a body |
+| `HEAD /datasets/{dataset_id}/exports/{job_id}/download` | Checks authorization, artifact availability, length and configured byte limit |
 
 Options include profile, task/class identities, a nonempty `splits` filter, a
 required fallback split, and optional per-image split choices. Omitting `splits`
@@ -778,7 +778,7 @@ quotas as `null`; explicitly configured numeric limits remain supported. A compl
 `archiveTooLarge` and no field errors. Completed downloads send `application/zip`,
 a safe generated filename, content length, `private, no-store`, and `nosniff`.
 GET and HEAD return a quoted archive digest as the ETag. A matching
-`If-None-Match` yields a bodyless 304 after integrity and authorization checks.
+`If-None-Match` yields a bodyless 304 after the checks for that method.
 Download checks authorization again after checksum I/O. The browser client
 uses HEAD before returning the attachment URL and does not buffer the archive.
 
@@ -893,17 +893,37 @@ stay out of activity and SSE responses. Legacy ingest routes continue to
 serve the existing data-admin representation.
 
 `POST /jobs/{id}/cancel` requests cancellation. A queued or scanning job
-enters `cancelPending` until the worker acknowledges it. Publication is
-protected and returns a conflict. Authorized sessions receive `jobProgress`
+enters `cancelPending` until the worker acknowledges it. Ingest and snapshot publication fence cancellation. Export workers accept cancellation until durable success. Authorized sessions receive `jobProgress`
 events with the ID, dataset, phase and processed/total counts. Refetch the
 resource on completion or resync. Counts saturate at the unsigned 32-bit limit.
 
-Ingest is the first activity adapter. Future adapters project their existing
-controls into `JobResource`, add their typed `JobPayload`, and use the same
+Ingest, export and snapshot creation expose activity resources. Each adapter projects its durable
+controls into `JobResource`, supplies its typed `JobPayload`, and uses the same
 authorization for listing, detail, diagnostics and cancellation. Import
 visibility requires the creator and bootstrap access. Dataset jobs require
 current dataset data-admin access. Per-kind controls own publication,
 cancellation acknowledgment, diagnostics and retention.
+
+### Export and snapshot delivery
+
+Dataset data admins can read and cancel each other's export and snapshot jobs.
+Both adapters publish durable phase and image counts through the session event
+stream. The creator is recorded on admission. Older export controls display
+`unknown` when their creator was never recorded.
+
+| Method and path | Request and response |
+| --- | --- |
+| `POST /datasets/{dataset_id}/exports/dry-run` | Takes `{options}` and returns a revision, counts, omission reasons and blocker examples. Split conflicts carry the image ID and recognized memberships. An archive-wide blocker has reason `archiveQuota` and decimal strings `projectedBytes` and `limitBytes`. |
+| `POST /jobs/export` | Takes `{datasetId, options, revision}`. Returns the uniform job after validating the selected revision. A changed selection or dataset returns 409 with field code `staleRevision` before any job enters Activity. |
+| `GET /datasets/{dataset_id}/exports/{job_id}/diagnostics` | Ordered omission and blocker rows. Pass `offset` and `limit` (1–100, default 50). Continue at `nextOffset` until null. Older controls supply their retained samples. |
+| `POST /jobs/snapshot` | Takes `{datasetId, idempotencyKey}`. A UUID key is scoped to the dataset and creator. Concurrent submissions and later retries return the same job. |
+| `GET /datasets/{dataset_id}/snapshots/catalog` | Returns the copy's label, included and omitted asset categories, and summary rows. Byte sizes are decimal strings. |
+| `GET /datasets/{dataset_id}/snapshots/{snapshot_id}/manifest` | Downloads the snapshot's original manifest bytes. |
+| `GET /datasets/{dataset_id}/snapshots/{snapshot_id}/archive` | Streams a TAR containing the manifest and its members at their original relative paths. |
+
+Single-member downloads remain available under `files/{path}`. Use the
+job's `diagnosticsLink` for export details. All three snapshot download
+forms require current dataset access and send `Cache-Control: private, no-store`.
 
 ## Tab-scoped work
 

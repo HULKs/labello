@@ -861,6 +861,7 @@ async fn accepted_prelabel_survives_later_edits_snapshots_offline_statistics_and
         .await
         .unwrap();
     let options = ExportOptions {
+        class_order: None,
         profile: ExportProfile::UltralyticsYoloDetectV1,
         classes: BTreeSet::from([ExportClassSelection {
             task_id: hint.task_id,

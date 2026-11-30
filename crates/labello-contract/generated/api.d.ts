@@ -164,6 +164,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/datasets/{dataset_id}/exports/dry-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["previewExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["createExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["createSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/snapshots/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["snapshotCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["snapshotCatalogHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/snapshots/{snapshot_id}/files/{file_path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["snapshotMember"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["snapshotMemberHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/snapshots/{snapshot_id}/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["snapshotManifest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["snapshotManifestHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/snapshots/{snapshot_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["snapshotArchive"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["snapshotArchiveHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/exports/{job_id}/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["exportDiagnostics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["exportDiagnosticsHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/events": {
         parameters: {
             query?: never;
@@ -903,6 +1031,10 @@ export interface components {
             sourceDatasetId: string;
             sourceRevision: string;
         };
+        CreateSnapshot: {
+            datasetId: string;
+            idempotencyKey: string;
+        };
         DatasetPath: {
             dataset_id: string;
         };
@@ -997,9 +1129,116 @@ export interface components {
             message: string;
             requestId: string;
         };
+        ExportDiagnostics: {
+            /** Format: uint32 */
+            nextOffset?: number | null;
+            rows: ({
+                omitted: {
+                    imageId: string;
+                    /** @enum {string} */
+                    reason: "unselected_split" | "unfinished" | "excluded_coverage" | "incomplete_coverage" | "unverified_annotations" | "changed_review_policy" | "unresolved_migration";
+                };
+            } | {
+                blocked: {
+                    imageId?: string | null;
+                    limitBytes?: string | null;
+                    memberships: string[];
+                    projectedBytes?: string | null;
+                    reason: string;
+                    /** Format: uint32 */
+                    row?: number | null;
+                    target: string;
+                };
+            })[];
+        };
         ExportPath: {
             dataset_id: string;
             job_id: string;
+        };
+        ExportPreview: {
+            blockers: {
+                imageId?: string | null;
+                limitBytes?: string | null;
+                memberships: string[];
+                projectedBytes?: string | null;
+                reason: string;
+                /** Format: uint32 */
+                row?: number | null;
+                target: string;
+            }[];
+            /** Format: uint32 */
+            blockingImages: number;
+            classes: {
+                /** Format: uint32 */
+                index: number;
+                name: string;
+                selection: {
+                    classId: string;
+                    taskId: string;
+                };
+                skeleton?: {
+                    allowAbsent: boolean;
+                    allowHidden: boolean;
+                    edges: {
+                        from: string;
+                        to: string;
+                    }[];
+                    keypoints: {
+                        name: string;
+                        required: boolean;
+                    }[];
+                } | null;
+            }[];
+            /** Format: uint32 */
+            emptyImages: number;
+            /** Format: uint32 */
+            includedImages: number;
+            /** Format: uint32 */
+            objects: number;
+            omissionCounts: {
+                [key: string]: number;
+            };
+            /** Format: uint32 */
+            omittedImages: number;
+            omittedSamples: {
+                imageId: string;
+                /** @enum {string} */
+                reason: "unselected_split" | "unfinished" | "excluded_coverage" | "incomplete_coverage" | "unverified_annotations" | "changed_review_policy" | "unresolved_migration";
+            }[];
+            revision: string;
+            sourceBytes: string;
+        };
+        ExportSelection: {
+            options: {
+                /** @description A complete permutation of the selected identities. Absent on legacy requests. */
+                classOrder?: {
+                    classId: string;
+                    taskId: string;
+                }[] | null;
+                classes: {
+                    classId: string;
+                    taskId: string;
+                }[];
+                /**
+                 * @description Required even when every current image already has split provenance.
+                 * @enum {string}
+                 */
+                fallbackSplit: "train" | "val" | "test";
+                /** @enum {string} */
+                profile: "ultralytics_yolo_detect_v1" | "ultralytics_yolo_pose_v1";
+                /** @default {} */
+                splitChoices?: {
+                    [key: string]: "train" | "val" | "test";
+                };
+                /**
+                 * @default [
+                 *       "train",
+                 *       "val",
+                 *       "test"
+                 *     ]
+                 */
+                splits?: ("train" | "val" | "test")[];
+            };
         };
         FieldError: {
             code: string;
@@ -1102,6 +1341,20 @@ export interface components {
         };
         JobPayload: {
             ingest: components["schemas"]["IngestCounts"];
+        } | {
+            export: {
+                expiresAt: string;
+                /** Format: uint32 */
+                images: number;
+                /** Format: uint32 */
+                objects: number;
+                /** Format: uint32 */
+                omitted: number;
+            };
+        } | {
+            snapshot: {
+                snapshotId: string;
+            };
         };
         /** @enum {string} */
         JobPhase: "queued" | "scanning" | "cancelPending" | "publishing" | "finished";
@@ -1171,6 +1424,12 @@ export interface components {
             /** @constant */
             kind: "migration";
             objectGroupId: string;
+        };
+        PageQuery: {
+            /** Format: uint32 */
+            limit?: number | null;
+            /** Format: uint32 */
+            offset?: number | null;
         };
         /** @enum {string} */
         Period: "today" | "week" | "month" | "quarter" | "year" | "overall";
@@ -1298,9 +1557,66 @@ export interface components {
             /** @constant */
             type: "heartbeat";
         };
+        SnapshotCatalog: {
+            included: string[];
+            label: string;
+            omitted: string[];
+            snapshots: components["schemas"]["SnapshotRow"][];
+        };
+        SnapshotMemberPath: {
+            dataset_id: string;
+            /** @description Manifest-relative path, including any nested directories. */
+            file_path: string;
+            snapshot_id: string;
+        };
+        SnapshotPath: {
+            dataset_id: string;
+            snapshot_id: string;
+        };
+        SnapshotRow: {
+            createdAt: string;
+            /** Format: uint32 */
+            files: number;
+            snapshotId: string;
+            totalBytes: string;
+        };
         Start: {
             datasetId: string;
             operationId: string;
+        };
+        SubmitExport: {
+            datasetId: string;
+            options: {
+                /** @description A complete permutation of the selected identities. Absent on legacy requests. */
+                classOrder?: {
+                    classId: string;
+                    taskId: string;
+                }[] | null;
+                classes: {
+                    classId: string;
+                    taskId: string;
+                }[];
+                /**
+                 * @description Required even when every current image already has split provenance.
+                 * @enum {string}
+                 */
+                fallbackSplit: "train" | "val" | "test";
+                /** @enum {string} */
+                profile: "ultralytics_yolo_detect_v1" | "ultralytics_yolo_pose_v1";
+                /** @default {} */
+                splitChoices?: {
+                    [key: string]: "train" | "val" | "test";
+                };
+                /**
+                 * @default [
+                 *       "train",
+                 *       "val",
+                 *       "test"
+                 *     ]
+                 */
+                splits?: ("train" | "val" | "test")[];
+            };
+            revision: string;
         };
         SuppressedAnnotation: {
             annotation: components["schemas"]["EditorAnnotation"];
@@ -2940,6 +3256,560 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Server-sampled statistics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    previewExport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportSelection"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportPreview"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createExport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitExport"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobResource"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createSnapshot: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSnapshot"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobResource"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    snapshotCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotCatalog"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    snapshotCatalogHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    snapshotMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                /** @description Manifest-relative path, including any nested directories. */
+                file_path: string;
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private snapshot attachment */
+            200: {
+                headers: {
+                    "Cache-Control": string;
+                    "Content-Disposition": string;
+                    "Content-Length": string;
+                    "Content-Type": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    snapshotMemberHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                /** @description Manifest-relative path, including any nested directories. */
+                file_path: string;
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private snapshot attachment */
+            200: {
+                headers: {
+                    "Cache-Control": string;
+                    "Content-Disposition": string;
+                    "Content-Length": string;
+                    "Content-Type": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    snapshotManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private snapshot attachment */
+            200: {
+                headers: {
+                    "Cache-Control": string;
+                    "Content-Disposition": string;
+                    "Content-Length": string;
+                    "Content-Type": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    snapshotManifestHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private snapshot attachment */
+            200: {
+                headers: {
+                    "Cache-Control": string;
+                    "Content-Disposition": string;
+                    "Content-Length": string;
+                    "Content-Type": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    snapshotArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private snapshot attachment */
+            200: {
+                headers: {
+                    "Cache-Control": string;
+                    "Content-Disposition": string;
+                    "Content-Type": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-tar": string;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    snapshotArchiveHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private snapshot attachment */
+            200: {
+                headers: {
+                    "Cache-Control": string;
+                    "Content-Disposition": string;
+                    "Content-Type": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    exportDiagnostics: {
+        parameters: {
+            query?: {
+                limit?: number | null;
+                offset?: number | null;
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportDiagnostics"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    exportDiagnosticsHead: {
+        parameters: {
+            query?: {
+                limit?: number | null;
+                offset?: number | null;
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
             200: {
                 headers: {
                     [name: string]: unknown;

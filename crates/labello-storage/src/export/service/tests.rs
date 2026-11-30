@@ -348,3 +348,120 @@ async fn restart_discards_orphans_and_expired_jobs_before_enforcing_retention_ca
 }
 
 mod publication;
+
+#[tokio::test]
+async fn preview_matches_the_retained_cut_and_stale_inputs_leave_no_job() {
+    let (root, repo, selection) = fixture().await;
+    let service = ExportService::new(root.path(), Default::default())
+        .await
+        .unwrap();
+    let dataset = DatasetId::from("export");
+    let (revision, preview) = service
+        .dry_run(&dataset, repo.clone(), selection.clone())
+        .await
+        .unwrap();
+    assert!(service.activity().await.unwrap().is_empty());
+    let job = service
+        .admit(
+            &dataset,
+            repo.clone(),
+            selection.clone(),
+            Some("creator".into()),
+            Some(revision.clone()),
+        )
+        .await
+        .unwrap();
+    let done = settled(&service, &job.job_id).await;
+    assert_eq!(done.phase, ExportPhase::Succeeded);
+    assert_eq!(done.summary, Some(preview));
+    assert_eq!(
+        service
+            .diagnostics(&dataset, &job.job_id, 0, 1)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        service
+            .diagnostics(&dataset, &job.job_id, 1, 1)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let mut index = repo.load_images_index().await.unwrap();
+    index
+        .images_by_hash
+        .values_mut()
+        .next()
+        .unwrap()
+        .source_memberships = Some(vec!["train".into(), "val".into()]);
+    repo.save_images_index(&index).await.unwrap();
+    assert_eq!(
+        service
+            .admit(
+                &dataset,
+                repo.clone(),
+                selection.clone(),
+                Some("creator".into()),
+                Some(revision)
+            )
+            .await
+            .unwrap_err(),
+        ExportFailure::SourceChanged
+    );
+    assert_eq!(service.activity().await.unwrap().len(), 1);
+    let (_, blocked) = service.dry_run(&dataset, repo, selection).await.unwrap();
+    assert_eq!(blocked.blockers[0].target, "splits");
+    assert_eq!(blocked.blockers[0].memberships, ["train", "val"]);
+
+    let archive = service.job_dir(&job.job_id).unwrap().join("dataset.zip");
+    let mut file = OpenOptions::new().write(true).open(archive).unwrap();
+    std::io::Write::write_all(&mut file, b"bad").unwrap();
+    assert!(
+        service
+            .open_download(&dataset, &job.job_id, false)
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        service.download(&dataset, &job.job_id).await.unwrap_err(),
+        ExportFailure::Verification
+    );
+}
+
+#[tokio::test]
+async fn shutdown_during_revision_validation_discards_the_unpublished_capture() {
+    let (source, repo, options) = fixture().await;
+    let service = ExportService::new(source.path(), ExportLimits::default())
+        .await
+        .unwrap();
+    let dataset = DatasetId::from("export");
+    let (revision, _) = service
+        .dry_run(&dataset, repo.clone(), options.clone())
+        .await
+        .unwrap();
+    let lock = repo.image_lock(&"empty".into());
+    let guard = lock.lock().await;
+    let submission = service.admit(&dataset, repo, options, None, Some(revision));
+    tokio::pin!(submission);
+    tokio::select! {
+        result = &mut submission => panic!("capture bypassed the locked image: {result:?}"),
+        () = async {
+            while std::fs::read_dir(&service.inner.path).unwrap().next().is_none() {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
+    assert!(service.activity().await.unwrap().is_empty());
+    service.shutdown().await;
+    drop(guard);
+    assert_eq!(submission.await.unwrap_err(), ExportFailure::Cancelled);
+    assert!(
+        std::fs::read_dir(&service.inner.path)
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}

@@ -49,6 +49,7 @@ impl Default for ExportState {
     fn default() -> Self {
         Self {
             options: ExportOptions {
+                class_order: None,
                 profile: ExportProfile::UltralyticsYoloDetectV1,
                 classes: BTreeSet::new(),
                 fallback_split: ExportSplit::Train,

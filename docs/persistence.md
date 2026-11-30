@@ -262,6 +262,15 @@ Snapshots omit:
 - user keybindings; and
 - private import/export job and control state.
 
+Snapshot creation jobs persist under `.labello-server/jobs/v1/snapshot/`.
+The control binds a dataset, creator and operation digest to one snapshot ID.
+Members are synced in the staging directory before the manifest and directory
+are published. The publishing phase fences cancellation. Recovery removes a
+job's unpublished staging directory and reconciles its terminal state with the
+published manifest. A pending cancellation becomes cancelled. A published copy
+is completed, and other unfinished jobs become interrupted. Retrying the same
+operation returns its control across restarts.
+
 There is no native snapshot restore. Use the full-root procedure in
 [Backup And Restore](operations.md#backup-and-restore).
 
