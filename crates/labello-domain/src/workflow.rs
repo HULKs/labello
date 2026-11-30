@@ -25,19 +25,27 @@ pub struct ClaimRank {
     pub remaining_items: usize,
 }
 
-/// Nonempty queues require a strict improvement after the session dwell.
-pub fn switch_improves_yield(current: f64, alternative: f64) -> bool {
-    alternative > 1.5 * current
-}
+/// Sum of the sampled image weights. Keep comparisons exact even when the
+/// display value rounds to zero for a workflow far from completion.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct QueueYield(num_rational::Ratio<num_bigint::BigUint>);
 
-impl ClaimRank {
-    pub fn marginal_yield(self, downstream_approval: bool) -> f64 {
-        if self.outside_full_coverage || self.remaining_workflows == 0 {
-            return 0.0;
+impl QueueYield {
+    pub fn add_image(&mut self, rank: ClaimRank, downstream_approval: bool) {
+        if rank.outside_full_coverage || rank.remaining_workflows == 0 {
+            return;
         }
-        let exponent = self.remaining_workflows.saturating_sub(1).min(1024) as i32;
-        let weight = 0.25_f64.powi(exponent);
-        weight * if downstream_approval { 0.5 } else { 1.0 } / self.remaining_items.max(1) as f64
+        let scale = 2 * (rank.remaining_workflows - 1) + usize::from(downstream_approval);
+        let denominator = num_bigint::BigUint::from(rank.remaining_items.max(1)) << scale;
+        self.0 += num_rational::Ratio::new(1u8.into(), denominator);
+    }
+
+    pub fn warrants_switch_to(&self, alternative: &Self) -> bool {
+        &alternative.0 * num_bigint::BigUint::from(2u8) > &self.0 * num_bigint::BigUint::from(3u8)
+    }
+
+    pub fn display_value(&self) -> f64 {
+        num_traits::ToPrimitive::to_f64(&self.0).expect("finite nonnegative rational")
     }
 }
 

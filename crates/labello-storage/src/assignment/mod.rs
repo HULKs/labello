@@ -18,7 +18,10 @@ pub type TaskAssignmentAvailability =
 pub struct RoleQueues {
     pub switch_dwell: u8,
     pub passes: Vec<labello_domain::WorkflowAvailability>,
-    pub opportunities: Vec<labello_contract::WorkflowOpportunity>,
+    pub opportunities: Vec<(
+        labello_domain::QueueYield,
+        labello_contract::WorkflowOpportunity,
+    )>,
 }
 
 mod claim;

@@ -121,7 +121,8 @@ and the worker must have confirmed the configured number of items. **Items
 before suggesting a switch** defaults to 8 and accepts 1 through 32. Displaying
 work in another workflow or choosing **Stay here** starts another dwell.
 Confirmation retries count once. These counters live in the authenticated
-session separately for each dataset and role. Manual switches remain available.
+session separately for each workspace, dataset and role. Leaving the workflow,
+releasing the displayed lease or reaching the idle lease deadline clears that focus. Manual switches remain available.
 When the queue runs out, **Continue with other workflows** controls whether
 the client names and opens the next workflow or offers a one-click switch.
 Annotators can see **Needs review next** alongside the last-workflow count.

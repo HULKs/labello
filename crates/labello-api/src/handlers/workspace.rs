@@ -131,9 +131,9 @@ pub(super) async fn queue_choices(
     {
         return Err(ApiError::BadRequest("unknown workflow".into()));
     }
-    queues.opportunities.sort_by(|a, b| {
-        b.estimated_yield
-            .total_cmp(&a.estimated_yield)
+    queues.opportunities.sort_by(|(a_score, a), (b_score, b)| {
+        b_score
+            .cmp(a_score)
             .then_with(|| (b.task_id == task).cmp(&(a.task_id == task)))
             .then_with(|| a.task_id.cmp(&b.task_id))
     });
@@ -141,13 +141,15 @@ pub(super) async fn queue_choices(
         &session_token(&headers).ok_or(ApiError::SessionExpired)?,
         &dataset,
         selected.kind == AssignmentKind::Review,
-        |q| q.consider(&tab.0, task, queues.switch_dwell, req.stay_here),
+        &tab.0,
+        |q| q.consider(task, queues.switch_dwell, req.stay_here),
     )?;
+    let zero = labello_domain::QueueYield::default();
     let current = queues
         .opportunities
         .iter()
-        .find(|q| q.task_id == task)
-        .map_or(0.0, |q| q.estimated_yield);
+        .find(|(_, q)| q.task_id == task)
+        .map_or(&zero, |(score, _)| score);
     let exhausted = !queues
         .passes
         .iter()
@@ -160,15 +162,12 @@ pub(super) async fn queue_choices(
     let suggested_task_id = queues
         .opportunities
         .first()
-        .filter(|best| {
-            best.task_id != task
-                && (exhausted
-                    || (ready
-                        && labello_domain::switch_improves_yield(current, best.estimated_yield)))
+        .filter(|(score, best)| {
+            best.task_id != task && (exhausted || (ready && current.warrants_switch_to(score)))
         })
-        .map(|q| q.task_id.clone());
+        .map(|(_, q)| q.task_id.clone());
     Ok(Json(QueueChoices {
-        workflows: queues.opportunities,
+        workflows: queues.opportunities.into_iter().map(|(_, q)| q).collect(),
         suggested_task_id,
         exhausted,
         continue_with_other_workflows,
@@ -225,18 +224,18 @@ impl Command {
         command.task.validate_path_segment()?;
         Ok(command)
     }
-    fn count_confirmation(&self, state: &ApiState, headers: &HeaderMap) -> ApiResult<()> {
+    fn update_dwell(
+        &self,
+        state: &ApiState,
+        headers: &HeaderMap,
+        action: impl FnOnce(&mut crate::session::QueueDwell, &str, &str),
+    ) -> ApiResult<()> {
         state.server_store.with_queue(
             &session_token(headers).ok_or(ApiError::SessionExpired)?,
             &self.dataset,
             self.kind == AssignmentKind::Review,
-            |q| {
-                q.confirm(
-                    &self.workspace.0,
-                    self.task.as_str(),
-                    self.assignment.as_str(),
-                )
-            },
+            &self.workspace.0,
+            |q| action(q, self.task.as_str(), self.assignment.as_str()),
         )
     }
     fn context(&self) -> AssignmentContext<'_> {
@@ -264,12 +263,7 @@ pub(super) async fn display(
         .repo
         .display_workspace_item(&c.actor.user_id, c.context(), &c.lease())
         .await?;
-    state.server_store.with_queue(
-        &session_token(&headers).ok_or(ApiError::SessionExpired)?,
-        &c.dataset,
-        c.kind == AssignmentKind::Review,
-        |q| q.display(&c.workspace.0, c.task.as_str(), c.assignment.as_str()),
-    )?;
+    c.update_dwell(&state, &headers, crate::session::QueueDwell::display)?;
     Ok(Json(project(item)))
 }
 pub(super) async fn takeover(
@@ -296,6 +290,7 @@ pub(super) async fn release(
     c.repo
         .change_workspace_lease(&c.actor.user_id, c.context(), &c.lease(), false)
         .await?;
+    c.update_dwell(&state, &headers, |q, task, id| q.release(task, Some(id)))?;
     Ok(Json(()))
 }
 pub(super) async fn leave(
@@ -313,8 +308,17 @@ pub(super) async fn leave(
     }
     let w = workspace(&headers, &s.workspace_token)?;
     let repo = state.repo(&s.dataset_id.as_str().into())?;
-    repo.leave_workspace_selection(&actor.user_id, &selection(s)?, Some((&w, &transferred)))
+    let dataset = s.dataset_id.clone();
+    let selected = selection(s)?;
+    repo.leave_workspace_selection(&actor.user_id, &selected, Some((&w, &transferred)))
         .await?;
+    state.server_store.with_queue(
+        &session_token(&headers).ok_or(ApiError::SessionExpired)?,
+        &dataset,
+        selected.kind == AssignmentKind::Review,
+        &w.0,
+        |q| q.release(selected.task_id.as_str(), None),
+    )?;
     Ok(Json(()))
 }
 pub(super) async fn confirm(
@@ -337,7 +341,7 @@ pub(super) async fn confirm(
             Some(&c.lease()),
         )
         .await?;
-    c.count_confirmation(&state, &headers)?;
+    c.update_dwell(&state, &headers, crate::session::QueueDwell::confirm)?;
     Ok(Json(ConfirmationReceipt {
         operation_id: req.operation_id,
         event_id: event.to_string(),
@@ -386,7 +390,19 @@ pub(super) async fn command(
         &result,
         CommandResult::Confirmed(..) | CommandResult::Reviewed(..)
     ) {
-        c.count_confirmation(&state, &headers)?;
+        c.update_dwell(&state, &headers, crate::session::QueueDwell::confirm)?;
+    }
+    if matches!(&result, CommandResult::Committed(_)) {
+        use annotation_work::AnnotationIntent;
+        c.update_dwell(&state, &headers, |queue, task, id| match request.intent {
+            AnnotationIntent::Leave { .. } | AnnotationIntent::Skip { .. } => {
+                queue.release(task, Some(id))
+            }
+            AnnotationIntent::SaveDraft { .. }
+            | AnnotationIntent::SaveReviewDraft { .. }
+            | AnnotationIntent::ResetItem => queue.renew_display(task, id),
+            _ => {}
+        })?;
     }
     Ok(Json(match result {
         CommandResult::Confirmed(id, next) => Outcome::Confirmed {

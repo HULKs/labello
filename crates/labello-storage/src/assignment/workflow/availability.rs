@@ -261,9 +261,14 @@ impl DatasetRepository {
                 });
             }
             if let Some((_, _, variant)) = leading.first() {
-                queues
-                    .opportunities
-                    .push(labello_contract::WorkflowOpportunity {
+                let mut score = labello_domain::QueueYield::default();
+                for (rank, _, _) in &leading {
+                    score.add_image(*rank, downstream);
+                }
+                let estimated_yield = score.display_value();
+                queues.opportunities.push((
+                    score,
+                    labello_contract::WorkflowOpportunity {
                         task_id: task.task_id.to_string(),
                         name: task.name.clone(),
                         leading_pass: match variant {
@@ -273,11 +278,9 @@ impl DatasetRepository {
                         available_images,
                         last_workflow_images,
                         needs_review_next: if downstream { available_images } else { 0 },
-                        estimated_yield: leading
-                            .iter()
-                            .map(|(rank, _, _)| rank.marginal_yield(downstream))
-                            .sum(),
-                    });
+                        estimated_yield,
+                    },
+                ));
             }
         }
         let expires_at = states

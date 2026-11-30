@@ -2469,6 +2469,7 @@ async fn closest_image_wins_on_cold_start_and_yield_counts_only_eight_free_image
         queues
             .opportunities
             .into_iter()
+            .map(|(_, opportunity)| opportunity)
             .find(|r| r.task_id == task.as_str())
             .unwrap()
     };
