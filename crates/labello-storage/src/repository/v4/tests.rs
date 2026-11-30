@@ -388,7 +388,7 @@ async fn rehearsal_checks_content_of_immutable_dataset_and_server_files() {
 #[tokio::test]
 async fn displayed_legacy_edits_pin_only_a_live_assignment() {
     use labello_domain::{AssignmentKind, DatasetRole, DatasetRoleAssignment, WorkflowEvent};
-    for live in [true, false] {
+    for (live, upgrade) in [(true, false), (true, true), (false, true)] {
         let temp = tempfile::tempdir().unwrap();
         let repo = fixture(temp.path(), 3).await;
         let mut config: DatasetConfig =
@@ -453,6 +453,7 @@ async fn displayed_legacy_edits_pin_only_a_live_assignment() {
                         };
                         *class_id = "animal".into();
                         pose.keypoints[2].name = "slot-1".into();
+                        pose.keypoints.swap(0, 1);
                         next_edits = Some(edits.clone());
                     }
                     _ => {}
@@ -465,8 +466,10 @@ async fn displayed_legacy_edits_pin_only_a_live_assignment() {
         crate::fsjson::write_bytes_atomic(&repo.events_path(&image), log.as_bytes())
             .await
             .unwrap();
-        assert!(repo.upgrade_v4().await.unwrap().ambiguous_images.is_empty());
-        repo.activate_v4().await.unwrap();
+        if upgrade {
+            assert!(repo.upgrade_v4().await.unwrap().ambiguous_images.is_empty());
+            repo.activate_v4().await.unwrap();
+        }
         let active = DatasetRepository::new(temp.path());
         let id = "a".into();
         let result = active
@@ -482,6 +485,10 @@ async fn displayed_legacy_edits_pin_only_a_live_assignment() {
                 5,
             )
             .await;
+        if !upgrade {
+            assert!(result.unwrap().pose_history.is_none());
+            continue;
+        }
         if live {
             let state = result.unwrap();
             use labello_domain::PoseSlot;

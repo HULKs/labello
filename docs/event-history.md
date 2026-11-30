@@ -310,7 +310,8 @@ On `DraftSaved` or `EditsSaved`, the field holds one pinned draft per skeleton
 in payload order. Each draft records a slot array in the pinned order.
 `positioned` and `occluded` carry normalized coordinates. `absent` records a
 deliberate answer and `unanswered` leaves the slot open. Replay checks the
-redundant geometry against these values before applying the event. A draft
+redundant geometry against these values by slot name before applying the event.
+Draft points may appear in any order. Duplicate and unknown names are invalid. A draft
 saved in Overview can contain several objects. The existing task, item, kind
 and draft sequence resolve the latest edits after release and reacquisition.
 Replay rejects a claim with a missing or mismatched pin when that claim would

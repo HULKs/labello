@@ -179,6 +179,9 @@ impl PoseDraft {
                 .iter()
                 .position(|p| p.name == point.name)
                 .ok_or_else(|| invalid("unknown pinned draft slot"))?;
+            if slots[index] != PoseSlot::Unanswered {
+                return Err(invalid("duplicate pinned draft slot"));
+            }
             slots[index] = match (&point.state, point.point) {
                 (KeypointState::Visible, Some(p)) => PoseSlot::Positioned(p),
                 (KeypointState::Hidden, Some(p)) => PoseSlot::Occluded(p),
@@ -190,9 +193,7 @@ impl PoseDraft {
             pin: revision.pin()?,
             slots,
         };
-        if draft.geometry(revision)? != *geometry {
-            return Err(invalid("draft differs from pinned geometry"));
-        }
+        draft.geometry(revision)?;
         Ok(draft)
     }
 }

@@ -90,10 +90,27 @@ fn mixed_log_reclaims_four_state_overview_on_a_clean_worker() {
         ],
     };
     let events = mixed_events();
+    // Pretty-serialized state digests captured before draft name-order normalization.
+    let prefix_digests = [
+        "2c979b586a6402f9c5ad25e00389d4e462c4ca3aa00ba93ad0e8fb9c3bcc4fdf",
+        "0a1a9812bc3fdf86fd876a4f2a1945dcf36f252d1c3935e4b518062947a01c6b",
+        "97d1cbd5bf84b5bd94ae3acc15b2653e4b04a4a9107eb4bc4120e72f537d4f90",
+        "6002f0674609ec896a96f62eb978e79282ccbcb576604936be18bc6ad07c6d00",
+        "a91fdd605a303b9fad190c14667b8909097476cd5f74d8995294a9802aa17102",
+        "4b657dfe8fbbaec0a290f80dabf9ba4b760a74554fdc93ed9be667d5a68b0bad",
+        "123c721f5337b189bc02b88e605ec48d6d1210f05e8509af98390f80142ca0fd",
+    ];
+    assert_eq!(events.len(), prefix_digests.len());
     let mut state = ImageState::new("img_1".into());
     for (i, e) in events.iter().enumerate() {
         state.apply_event(e).unwrap();
         assert_eq!(state, rebuild_state("img_1".into(), &events[..=i]).unwrap());
+        assert_eq!(
+            blake3::hash(&serde_json::to_vec_pretty(&state).unwrap())
+                .to_hex()
+                .as_str(),
+            prefix_digests[i]
+        );
         if e.schema_version == 4 {
             assert_eq!(
                 &serde_json::from_slice::<EventLogEntry>(&serde_json::to_vec(e).unwrap()).unwrap(),
@@ -126,6 +143,36 @@ fn mixed_log_reclaims_four_state_overview_on_a_clean_worker() {
 }
 
 #[test]
+fn duplicate_and_unknown_draft_names_fail_writing_and_replay() {
+    let events = mixed_events();
+    let state = rebuild_state("img_1".into(), &events[..4]).unwrap();
+    for name in ["left", "unknown"] {
+        let mut saved = events[4].clone();
+        let EventPayload::Workflow { event } = &mut saved.payload else {
+            panic!()
+        };
+        let WorkflowEvent::EditsSaved { edits, .. } = event.as_mut() else {
+            panic!()
+        };
+        let ReviewCorrectionChange::Add {
+            geometry: AnnotationGeometry::Skeleton(pose),
+            ..
+        } = &mut edits.changes[0]
+        else {
+            panic!()
+        };
+        pose.keypoints[1].name = name.into();
+        assert!(state.clone().apply_event(&saved).is_err());
+        saved.pose = None;
+        assert!(
+            saved
+                .bind_pose_command_drafts(state.pose_history.as_ref().unwrap())
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn legacy_baseline_needs_assignment_evidence_and_preserves_ambiguity() {
     let task: TaskDefinition = serde_json::from_value(json!({
         "taskId":"pose","name":"Pose","annotationType":"skeleton","classIds":["person"],
@@ -149,6 +196,13 @@ fn legacy_baseline_needs_assignment_evidence_and_preserves_ambiguity() {
             .unwrap(),
         draft.pin
     );
+    let mut invalid_geometry = geometry.clone();
+    invalid_geometry
+        .keypoints
+        .push(geometry.keypoints[0].clone());
+    assert!(PoseDraft::from_legacy(&task, &context, &invalid_geometry).is_none());
+    invalid_geometry.keypoints[1].name = "unknown".into();
+    assert!(PoseDraft::from_legacy(&task, &context, &invalid_geometry).is_none());
     context.task_fingerprint = "no matching history".into();
     assert!(PoseDraft::from_legacy(&task, &context, &geometry).is_none());
 }

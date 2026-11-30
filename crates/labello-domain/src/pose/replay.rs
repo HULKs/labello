@@ -236,7 +236,10 @@ impl PoseHistory {
             .get(id)
             .ok_or_else(|| invalid("pose draft needs a pinned assignment"))?;
         for draft in drafts {
-            if poses.next() != Some(&draft.geometry(revision)?) {
+            let geometry = poses
+                .next()
+                .ok_or_else(|| invalid("missing edit geometry"))?;
+            if PoseDraft::from_pinned(revision, geometry)? != *draft {
                 return Err(invalid("draft slot values disagree with edit geometry"));
             }
         }
