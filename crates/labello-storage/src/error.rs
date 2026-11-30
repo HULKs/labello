@@ -4,6 +4,10 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
+    #[error("inspection cursor expired; restart from the first page")]
+    StaleInspectionCursor,
+    #[error("image changed; refresh and reconfirm the return")]
+    StaleInspectionSequence,
     #[error("io error at {path:?}: {source}")]
     Io {
         path: PathBuf,
@@ -68,6 +72,8 @@ pub enum StorageError {
 impl StorageError {
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::StaleInspectionSequence => "stale_inspection_sequence",
+            Self::StaleInspectionCursor => "stale_inspection_cursor",
             Self::Io { .. } => "storage_io",
             Self::Json { .. } => "storage_json",
             Self::TomlDecode { .. } => "storage_toml_decode",

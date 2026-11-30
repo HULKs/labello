@@ -104,4 +104,4 @@ pub use policy::{
 pub use revision::{ReviewAssignmentContext, ReviewRevisionCommit, ReviewRound};
 
 mod reasons;
-pub use reasons::{WorkflowReason, WorkflowReasonAction, workflow_reasons};
+pub use reasons::{WorkflowReason, WorkflowReasonAction, workflow_reason_text, workflow_reasons};

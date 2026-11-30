@@ -43,7 +43,9 @@ mod explorer;
 mod export;
 mod layout;
 mod locks;
+mod ordered;
 mod snapshots;
+mod timeline;
 
 use cache::AssignmentAvailabilityCache;
 #[cfg(test)]
@@ -54,6 +56,7 @@ pub(crate) use events::stats_relevant_event;
 pub struct DatasetRepository {
     publication: Option<(crate::changes::ChangeFeed, labello_domain::DatasetId)>,
     root: Arc<PathBuf>,
+    ordered: Arc<ordered::Cache>,
     explorer_cache: Arc<Mutex<BTreeMap<ImageId, explorer::ImageExplorerSummary>>>,
     pub(crate) review_history_cache: Arc<crate::review_history::ReviewHistoryCache>,
     locks: Arc<Mutex<BTreeMap<ImageId, Arc<AsyncMutex<()>>>>>,
@@ -110,6 +113,20 @@ impl DatasetRepository {
         Some(crate::changes::BatchNotice::collect(feed, dataset.clone()))
     }
 
+    pub(crate) fn check_publication_identity(
+        &self,
+        dataset: &labello_domain::DatasetId,
+    ) -> StorageResult<()> {
+        if self
+            .publication
+            .as_ref()
+            .is_some_and(|(_, id)| id != dataset)
+        {
+            return Err(StorageError::NotFound(self.dataset_path()));
+        }
+        Ok(())
+    }
+
     pub(crate) fn notice(&self) -> crate::fsjson::Notice {
         self.publication.as_ref().map(|(feed, dataset)| {
             (
@@ -123,6 +140,7 @@ impl DatasetRepository {
         Self {
             publication: None,
             root: Arc::new(root.into()),
+            ordered: Arc::default(),
             explorer_cache: Arc::default(),
             review_history_cache: Arc::default(),
             locks: Arc::new(Mutex::new(BTreeMap::new())),

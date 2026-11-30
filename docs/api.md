@@ -510,7 +510,56 @@ image, annotation, or import-source details are exposed by these codes.
 
 ## Dataset inspection and return to review
 
-All dataset members may list indexed images and read their previews and current
+The bundled client lists images with `GET /datasets/{dataset_id}/inspect`.
+Dataset members receive image IDs and filenames, an exact decimal-string
+`total`, an index generation and a nullable `nextCursor`. The default
+`limit` is 50 (range 1–100). Pass the returned token as `cursor` on the
+next request. A changed generation, filter, sort, direction or dataset returns
+409 with code `staleInspectionCursor`. Drop the cursor and request page one.
+Refetch on the session stream's dataset change or reconciliation notice.
+
+- `search` is a case-insensitive substring of filename, canonical, known or
+  duplicate path, image ID or BLAKE3 hash. Detached identities never appear.
+- `workflow`, `class` and `status` filter current annotations and configured
+  workflow status. When both workflow and class are set, the annotation must
+  have that workflow and class.
+- `actor`, `action`, `from` (inclusive) and `until` (exclusive) must match a
+  single recorded event. Times use RFC 3339 and are normalized to UTC. Actions
+  use the event type or the workflow event kind.
+- `sort` accepts `path`, `lastChange` or `status`. Ascending path is the
+  default. Status order uses the lexically first status among configured
+  workflows. An empty history sorts before dated changes. Image ID breaks
+  ties. `descending=true` reverses the whole order.
+
+Under the same inspect route, `GET /{image_id}/metadata` requires data-admin
+access and returns dimensions, byte size, paths and workflow status on demand.
+Members may read `GET /{image_id}/timeline` in descending sequence order.
+Continue with the returned `pinnedSequence` and `nextBefore` as `before`.
+Every persisted event, including legacy events, has a row containing its sequence,
+UTC timestamp, actor, action and workflow IDs. Workflow actions
+identify the individual preparation, opening, seen, confirmation or draft/edit save.
+The ordered `reviews` list preserves each recorded target, decision and human
+comment, including replacements, confirmed reviews and historical missing-object
+rejections. A unanimous decision also appears in `decision`. Mixed revisions
+have a null scalar decision. Correction reasons and review comments can differ.
+Historical adjudications expose their decision and resolution. Migration exclusions
+carry `exclusionCategory` and an optional note in `reason`. A reopened disposition
+describes its recorded status even when it carries forward an earlier exclusion.
+Import, edit, deletion and return reasons appear on their originating events.
+Assignment, draft, task-state, import initialization, migration link, dependency,
+pass and confirmation events without a recorded review or public reason carry
+the action and workflow identities. Draft edit notes remain private to the draft.
+The projection omits geometry, assignment secrets and raw event bodies. Counts and sequences travel as
+decimal strings. Both reads exclude detached identities.
+
+Reviewers and data admins can `POST /{image_id}/return` under the inspect
+route with the return request described below, using a decimal-string
+`expectedSequence`. Success returns the current sequence. A sequence mismatch returns 409 with code
+`staleInspectionSequence`. On conflict, fetch
+fresh state, retain the typed reason, and reconfirm with a new request ID
+and sequence. After a lost response, retry the original body.
+
+The legacy explorer remains available. All dataset members may list indexed images and read their previews and current
 annotations, including completed images outside their assignment queue. Search,
 workflow, class and workflow-status predicates apply before pagination. With no
 workflow/class/status filter, only the requested page loads annotation state;

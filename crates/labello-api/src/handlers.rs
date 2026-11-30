@@ -39,6 +39,7 @@ mod exports;
 mod global;
 mod imports;
 mod ingest;
+mod inspection;
 mod jobs;
 mod oauth_routes;
 pub(crate) mod prelabels;

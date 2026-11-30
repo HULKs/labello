@@ -481,6 +481,16 @@ No persisted artifact, schema, polling interval or browser behavior changes.
 
 ## Inspector filter metadata
 
+The ordered inspection index is process-local and rebuildable. Its membership
+comes exclusively from active image records. It maintains three sort orders,
+workflow and class summaries, and event actor/action/time tuples. It retains
+no geometry. An event commit or repair marks its image dirty before publication.
+Configuration and image-index writes invalidate the full order. A reader
+coalesces rebuilds, checks for intervening mutations, then publishes a fresh
+generation and discards the previous count cache. Each generation holds at
+most 128 exact query counts. The same publication sends a dataset change to
+authorized session-stream subscribers. A process restart invalidates cursors.
+
 The repository shares a process-local cache of per-image workflow statuses and
 active annotation class IDs. This is a disposable query projection, not an
 authoritative artifact. Initial access loads the event-validated image state;

@@ -36,6 +36,7 @@ pub(crate) enum InspectorReply {
     Image(ImageId, ImagePreview),
     State(ImageId, Box<ImageState>),
     Returned(Box<ImageState>),
+    ReturnConflict(ImageId),
 }
 
 struct PendingInspectionImage {
@@ -253,9 +254,15 @@ impl LabelloApp {
                         id.clone(),
                         Box::new(api.get_image_state(dataset, &id).await?),
                     ),
-                    InspectorAction::Return(id, body) => InspectorReply::Returned(Box::new(
-                        api.return_to_review(dataset, &id, body).await?,
-                    )),
+                    InspectorAction::Return(id, body) => {
+                        match api.return_to_review(dataset, &id, body).await {
+                            Ok(state) => InspectorReply::Returned(Box::new(state)),
+                            Err(labello_client::ClientError::Api { status: 409, .. }) => {
+                                InspectorReply::ReturnConflict(id)
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    }
                 })
             };
             let result = match transfer {
@@ -411,6 +418,14 @@ impl LabelloApp {
                     self.inspection.preview_loaded = true;
                     self.inspection.texture = Some(texture(preview));
                 }
+            }
+            InspectorReply::ReturnConflict(id) => {
+                self.inspection.return_tasks.clear();
+                self.inspection.retry = None;
+                self.inspection.state = None;
+                self.inspection.notice =
+                    Some("Work changed. Check eligibility and select workflows again.".into());
+                self.inspect_request(InspectorAction::State(id));
             }
             InspectorReply::Returned(state) => {
                 self.inspection.state = Some(*state);
@@ -827,7 +842,7 @@ impl LabelloApp {
                 ui.label("Reason must be at most 2000 bytes.");
             }
             ui.horizontal_wrapped(|ui| {
-                let valid = !self.inspection.return_tasks.is_empty()
+                let valid = (1..=100).contains(&self.inspection.return_tasks.len())
                     && !self.inspection.reason.trim().is_empty()
                     && self.inspection.reason.len() <= 2000
                     && self.inspection.state.is_some();
@@ -970,7 +985,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "D13: the server accepts at most 100 selected workflows"]
     fn d13_return_selection_stops_at_one_hundred() {
         let mut app = app();
         let template = app.work.tasks[0].clone();

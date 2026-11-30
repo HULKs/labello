@@ -230,6 +230,8 @@ pub(super) fn render_error(mut response: Response, method: Method, request_id: S
         ErrorCode::CsrfFailure => "Request verification failed",
         ErrorCode::Forbidden => "Access denied",
         ErrorCode::Validation => "Invalid request",
+        ErrorCode::StaleInspectionSequence => "Image changed. Refresh and reconfirm the return.",
+        ErrorCode::StaleInspectionCursor => "Inspection changed. Restart from the first page.",
         ErrorCode::Conflict => "Request conflicts with current state",
         ErrorCode::NotFound => "Resource not found",
         ErrorCode::MethodNotAllowed => "Method not allowed",

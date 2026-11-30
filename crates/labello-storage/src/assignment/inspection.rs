@@ -16,6 +16,7 @@ impl DatasetRepository {
         let _config_guard = self.review_config_lock.read().await;
         let _admission_guard = self.assignment_claim_lock.lock().await;
         let metadata = self.load_dataset().await?;
+        self.check_publication_identity(&metadata.dataset_id)?;
         let role = [DatasetRole::Reviewer, DatasetRole::DataAdmin]
             .into_iter()
             .find(|role| {
@@ -53,6 +54,9 @@ impl DatasetRepository {
                     ))
                 };
             }
+        }
+        if request.expected_sequence != state.current_sequence {
+            return Err(StorageError::StaleInspectionSequence);
         }
         state.validate_return_to_review(&request, &tasks, labello_domain::now())
             .map_err(|_| StorageError::AssignmentConflict("work changed, is assigned, or is not completed approval work; refresh the image".into()))?;

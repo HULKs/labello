@@ -104,6 +104,12 @@ impl IntoResponse for ApiError {
             });
         use labello_contract::ErrorCode;
         let code = match self {
+            Self::Storage(labello_storage::StorageError::StaleInspectionSequence) => {
+                Some(ErrorCode::StaleInspectionSequence)
+            }
+            Self::Storage(labello_storage::StorageError::StaleInspectionCursor) => {
+                Some(ErrorCode::StaleInspectionCursor)
+            }
             Self::ConfigConflict(fields) => {
                 response.extensions_mut().insert(fields);
                 Some(ErrorCode::Conflict)
@@ -142,6 +148,10 @@ impl ApiError {
             Self::ArchiveTooLarge | ApiError::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             ApiError::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::Storage(labello_storage::StorageError::NotFound(_)) => StatusCode::NOT_FOUND,
+            ApiError::Storage(
+                labello_storage::StorageError::StaleInspectionCursor
+                | labello_storage::StorageError::StaleInspectionSequence,
+            ) => StatusCode::CONFLICT,
             ApiError::Storage(labello_storage::StorageError::AlreadyExists(_)) => {
                 StatusCode::CONFLICT
             }

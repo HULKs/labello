@@ -1296,3 +1296,79 @@ async fn staged_pose_events_cannot_publish_even_as_part_of_a_batch() {
     assert_eq!(std::fs::read(path).unwrap(), legacy.as_bytes());
     assert!(!repo.schema_path().exists());
 }
+
+#[tokio::test]
+#[ignore = "100k-image inspection capacity measurement"]
+async fn ordered_inspection_capacity() {
+    use labello_contract::inspection::InspectionQuery;
+    let temp = tempfile::tempdir().unwrap();
+    let metadata = DatasetMetadata::new("benchmark".into(), "Benchmark", now());
+    {
+        let repo = DatasetRepository::new(temp.path());
+        repo.initialize(metadata.clone()).await.unwrap();
+        let images_by_hash = (0..100_000)
+            .map(|n| {
+                let hash = blake3::hash(&n.to_string().into_bytes())
+                    .to_hex()
+                    .to_string();
+                (hash.clone(), image_record(&format!("img_{n:06}"), &hash))
+            })
+            .collect();
+        repo.save_images_index(&ImagesIndex {
+            images_by_hash,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    }
+    for search in ["", "000"] {
+        let repo = DatasetRepository::new(temp.path());
+        let started = Instant::now();
+        let mut query = InspectionQuery {
+            search: search.into(),
+            limit: Some(100),
+            ..Default::default()
+        };
+        let mut page = repo
+            .ordered_inspection(&metadata, query.clone())
+            .await
+            .unwrap();
+        eprintln!(
+            "cold search={search:?} time={:?} total={}",
+            started.elapsed(),
+            page.total.0
+        );
+        let stale = page.next_cursor.clone().unwrap();
+        let mut count = page.items.len();
+        let mut seek = Duration::ZERO;
+        while let Some(cursor) = page.next_cursor {
+            query.cursor = Some(cursor);
+            let started = Instant::now();
+            page = repo
+                .ordered_inspection(&metadata, query.clone())
+                .await
+                .unwrap();
+            seek = started.elapsed();
+            count += page.items.len();
+        }
+        assert_eq!(count as u64, page.total.0);
+        eprintln!("last page time={seek:?}");
+        repo.rebuild_image_state(&"img_000000".into())
+            .await
+            .unwrap();
+        query.cursor = Some(stale);
+        let started = Instant::now();
+        assert!(matches!(
+            repo.ordered_inspection(&metadata, query).await,
+            Err(StorageError::StaleInspectionCursor)
+        ));
+        eprintln!("stale rejection={:?}", started.elapsed());
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        for line in status
+            .lines()
+            .filter(|s| s.starts_with("VmRSS:") || s.starts_with("VmHWM:"))
+        {
+            eprintln!("{line}");
+        }
+    }
+}

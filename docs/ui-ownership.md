@@ -439,8 +439,11 @@ assistive-technology users. Imported workflows default to review `None`, so
 completed imports need explicit approval configuration before return.
 
 A pending request or entered reason guards navigation until completion/discard.
-Failure preserves the exact retry identity; refresh prepares a new identity while
-keeping the reason. Success or discard clears the draft and keeps controls
+An unknown outcome preserves the exact retry body. A confirmed return conflict
+clears the selection, keeps the reason, and requests current state. The reviewer
+must select eligible workflows again before submitting with a new operation ID
+and sequence. Manual refresh with a reason also reloads eligibility. The submit
+control accepts 1–100 selected workflows. Success or discard clears the draft and keeps controls
 available. Notification delivery is not implemented.
 
 ## Import, export, and schema reuse
