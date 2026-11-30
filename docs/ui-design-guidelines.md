@@ -144,8 +144,10 @@ qualify a term; compact synonyms must be listed in the glossary.
   key acts on a fresh keydown and never on its release; a pointer click acts
   only for a press that began while the action was available; and after a
   completion fires, the next is admitted only once every key and pointer press
-  that was down since has been released. Buttons, shortcuts, command search,
-  menus and assistive technology share that one path.
+  that was down since has been released. The same applies to every control
+  that sends a workflow command (start, check again, reload, retry). Buttons,
+  shortcuts, command search, menus, form submission and assistive technology
+  share that one path.
 - Use a danger action plus concise confirmation for destructive work. Never use
   double-click as confirmation.
 - Preserve 44-point targets, except for the inspector menu choices and compact

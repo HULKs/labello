@@ -155,6 +155,30 @@ test.describe('gallery keyboard', () => {
 		await expect(confirmed).toHaveCount(2);
 	});
 
+	test('a Meta tap while Space is held does not release Space', async ({ page }) => {
+		await page.goto('/dev/gallery');
+		const decision = page
+			.getByTestId('decision-sample')
+			.getByRole('button', { name: 'Confirm & next' });
+		const confirmed = page.getByRole('list', { name: 'Notifications' }).getByText('Confirmed.');
+		await decision.focus();
+
+		await page.keyboard.down('Space');
+		await expect(decision).toHaveAttribute('aria-busy', 'true');
+		await expect(decision).not.toHaveAttribute('aria-busy');
+		await page.keyboard.down('Meta');
+		await page.keyboard.up('Meta');
+		await page.keyboard.press('Enter');
+		await page.waitForTimeout(300);
+		await expect(decision).not.toHaveAttribute('aria-busy');
+		await expect(confirmed).toHaveCount(1);
+
+		await page.keyboard.up('Space');
+		await page.keyboard.press('Enter');
+		await expect(decision).toHaveAttribute('aria-busy', 'true');
+		await expect(confirmed).toHaveCount(2);
+	});
+
 	// A press that starts while the decision is busy is not a decision, even
 	// when it is released after the decision is enabled again (Chromium clicks
 	// a focused button on Space release).

@@ -243,7 +243,12 @@ export class ActionRegistry {
 	observeKeydown(event: KeyboardEvent): void {
 		if (this.#observed === event) return;
 		this.#observed = event;
-		this.#gate.keyDown(keyCode(event), event.repeat, this.#completionsEnabled());
+		this.#gate.keyDown(
+			keyCode(event),
+			event.repeat,
+			this.#completionsEnabled(),
+			event.metaKey && event.key !== 'Meta'
+		);
 		this.#handling(keyPress(keyCode(event)));
 	}
 
@@ -273,8 +278,9 @@ export class ActionRegistry {
 
 	/** Window `keyup`. */
 	handleKeyup(event: KeyboardEvent): void {
-		if (event.key === 'Meta') this.#gate.allKeysUp();
-		else this.#gate.keyUp(keyCode(event));
+		this.#gate.keyUp(keyCode(event));
+		// macOS sends no keyup for keys pressed while Meta was held.
+		if (this.apple && event.key === 'Meta') this.#gate.metaReleased();
 		this.#handling(keyPress(keyCode(event)));
 	}
 

@@ -60,8 +60,10 @@ no third-party font and a future CSP needs no font origin.
   (`CommandSearch`, Ctrl+K or ⌘K) and the keyboard all read it, and every
   activation goes through `ActionRegistry.activate`. Text fields, menus and
   dialogs suppress workspace shortcuts; a drawer accepts only its own toggle.
-- Completion actions (Confirm & next and the other decisions that advance)
-  follow one activation contract, enforced by `activation-gate.ts`:
+- Completion actions follow one activation contract, enforced by
+  `activation-gate.ts`. They are the decisions that advance (Confirm & next
+  and its variants) and every other control that sends a workflow command:
+  Start labeling, Check again, Reload object and Retry confirmation.
   - Keyboard: a focused button's Enter or Space, or the action's shortcut,
     acts on a fresh keydown only. Auto-repeat and held keys never act, and a
     key release never does: completion buttons cancel the browser's own key
@@ -72,9 +74,15 @@ no third-party font and a future CSP needs no font origin.
     every key and pointer press that was down at any moment since has been
     released. Held or overlapping presses confirm at most one item; release
     everything and press again.
-  - Buttons, shortcuts, command search, the More menu, scripts and assistive
-    technology all take this path. An activation without a press needs only
-    an available action and a clear gate.
+  - Buttons, shortcuts, command search, the More menu, form submission,
+    scripts and assistive technology all take this path. An activation
+    without a press needs only an available action and a clear gate.
+    Components never call the work coordinator's commands directly; a unit
+    test (`command-routing.spec.ts`) fails if one does.
+  - A key whose keyup is lost does not hold the gate forever: window blur and
+    a hidden page forget every press. On macOS, releasing Meta ends the keys
+    pressed while Meta was held, which never get a keyup there; other held
+    keys stay down.
 - Product strings, including action names, live in `src/lib/strings/en.ts`.
 
 In development, `/dev/gallery` shows every component with sample content and

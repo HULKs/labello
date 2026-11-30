@@ -26,6 +26,7 @@
 		size = 'default',
 		icon,
 		iconOnly = false,
+		label,
 		busy = false,
 		showShortcut = true,
 		describedBy,
@@ -39,6 +40,11 @@
 		icon?: Snippet;
 		/** Show only the icon; the label becomes the accessible name and tooltip. */
 		iconOnly?: boolean;
+		/**
+		 * The visible name where context qualifies the catalogue's (Check now
+		 * for Check again). Menus and command search keep the catalogue name.
+		 */
+		label?: string;
 		/** A submission is in flight: keep the label, show the progress underline. */
 		busy?: boolean;
 		showShortcut?: boolean;
@@ -51,6 +57,7 @@
 
 	const actions = useActions();
 	const action = $derived(catalog[id]);
+	const name = $derived(label ?? action.label);
 	const available = $derived(actions.describe(id));
 	const chords = $derived(actions.shortcuts(id));
 	const enabled = $derived(!!available?.enabled && !busy);
@@ -65,9 +72,7 @@
 			.filter(Boolean)
 			.join(' ') || undefined
 	);
-	const tooltip = $derived(
-		chords[0] ? `${action.label} (${formatChord(chords[0], actions.apple)})` : action.label
-	);
+	const tooltip = $derived(chords[0] ? `${name} (${formatChord(chords[0], actions.apple)})` : name);
 
 	// Every activation goes through the registry, which applies the activation
 	// gate to completion actions: a pointer click counts only for a press that
@@ -94,7 +99,7 @@
 		type: 'button' as const,
 		'data-action': id,
 		class: cn(buttonVariants({ variant, size: iconOnly ? 'icon' : size }), 'relative', className),
-		'aria-label': iconOnly ? action.label : undefined,
+		'aria-label': iconOnly ? name : undefined,
 		'aria-disabled': !enabled,
 		'aria-busy': busy || undefined,
 		'aria-keyshortcuts':
@@ -110,7 +115,7 @@
 {#snippet content()}
 	{@render icon?.()}
 	{#if !iconOnly}
-		<span>{action.label}</span>
+		<span>{name}</span>
 		{#if showShortcut && chords[0]}<Kbd chord={chords[0]} apple={actions.apple} />{/if}
 	{/if}
 	{#if busy}

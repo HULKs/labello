@@ -178,8 +178,8 @@ describe('shortcut dispatch', () => {
 		const key = (type: string, code: string, init: KeyboardEventInit = {}) =>
 			new KeyboardEvent(type, { key: code === 'Space' ? ' ' : code, code, ...init });
 
-		function setup() {
-			const registry = new ActionRegistry({ apple: false });
+		function setup(apple = false) {
+			const registry = new ActionRegistry({ apple });
 			const state = { runs: 0, busy: false };
 			registry.register('confirmAndNext', {
 				run: () => {
@@ -288,15 +288,46 @@ describe('shortcut dispatch', () => {
 			expect(registry.activate('confirmAndNext', { from: null })).toBe(false);
 		});
 
-		it('ends every key press when Meta is released', () => {
-			const { registry, state, keyDown } = setup();
-			keyDown('Space');
-			expect(state.runs).toBe(1);
+		const meta = (type: string) =>
+			key(type, 'MetaLeft', { key: 'Meta', metaKey: type === 'keydown' });
+
+		for (const apple of [false, true])
+			it(`keeps a held Space down across a Meta tap (${apple ? 'macOS' : 'other platforms'})`, () => {
+				const { registry, state, keyDown } = setup(apple);
+				keyDown('Space');
+				expect(state.runs).toBe(1);
+				state.busy = false;
+				registry.observeKeydown(meta('keydown'));
+				registry.handleKeyup(meta('keyup'));
+				keyDown('Enter');
+				expect(state.runs).toBe(1);
+			});
+
+		it('on macOS, ends a key pressed with Meta when Meta is released', () => {
+			const { registry, state } = setup(true);
+			registry.observeKeydown(meta('keydown'));
+			registry.observeKeydown(key('keydown', 'KeyK', { key: 'k', metaKey: true }));
+			registry.handleKeyup(meta('keyup'));
+			expect(registry.activate('confirmAndNext', { from: null })).toBe(true);
 			state.busy = false;
-			// macOS: no keyup for Space while Meta was held.
-			registry.handleKeyup(key('keyup', 'MetaLeft', { key: 'Meta' }));
+			// No keyup for K arrives; Meta's release ended it, so the gate is clear.
+			expect(registry.activate('confirmAndNext', { from: null })).toBe(true);
+		});
+
+		it('elsewhere, waits for the keyup of a key pressed with Meta', () => {
+			const { registry, state, keyDown } = setup(false);
 			keyDown('Space');
-			expect(state.runs).toBe(2);
+			state.busy = false;
+			registry.handleKeyup(key('keyup', 'Space'));
+			registry.observeKeydown(meta('keydown'));
+			registry.observeKeydown(key('keydown', 'KeyK', { key: 'k', metaKey: true }));
+			registry.handleKeyup(meta('keyup'));
+			expect(registry.activate('confirmAndNext', { from: null })).toBe(true);
+			state.busy = false;
+			// K is still down here: not clear until its keyup.
+			expect(registry.activate('confirmAndNext', { from: null })).toBe(false);
+			registry.handleKeyup(key('keyup', 'KeyK', { key: 'k' }));
+			expect(registry.activate('confirmAndNext', { from: null })).toBe(true);
 		});
 	});
 

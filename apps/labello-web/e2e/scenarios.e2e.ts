@@ -94,6 +94,36 @@ for (const via of ['Space', 'click'] as const) {
 	});
 }
 
+test('Retry waits for all clear: clicking it while Space is still held sends nothing', async ({
+	page
+}) => {
+	const sent = commands(page);
+	await page.goto(`${workspace}&scenario=duplicateReceipt`);
+	await startLabeling(page).click();
+	await expect(page.getByRole('heading', { name: 'Box drawn by an annotator' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Confirm & next' })).toHaveAttribute(
+		'aria-disabled',
+		'false'
+	);
+	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
+	// Space confirms; the response is lost, so Retry appears while Space is held.
+	await page.keyboard.down('Space');
+	const retry = page.getByRole('alert').getByRole('button', { name: 'Retry' });
+	await expect(retry).toBeVisible();
+	expect(sent.confirm).toBe(1);
+	await retry.click();
+	await page.waitForTimeout(300);
+	expect(sent.confirm).toBe(1);
+	await expect(retry).toBeVisible();
+
+	// After releasing everything, Retry sends the same confirmation again.
+	await page.keyboard.up('Space');
+	await retry.click();
+	await expect(page.getByRole('heading', { name: 'No objects need confirming' })).toBeVisible();
+	expect(sent.confirm).toBe(2);
+});
+
 test('leaving during retryLater stops the automatic checks', async ({ page }) => {
 	const sent = commands(page);
 	await page.goto(`${workspace}&scenario=retryLater`);

@@ -42,6 +42,22 @@ export const actionCopy = {
 		label: 'Submit correction',
 		description: 'Save your corrections to this submission and open the next one.'
 	},
+	startWork: {
+		label: 'Start labeling',
+		description: 'Reserve the next object in this workflow and open it.'
+	},
+	checkForWork: {
+		label: 'Check again',
+		description: 'Ask again whether this workflow has an object for you.'
+	},
+	reloadObject: {
+		label: 'Reload object',
+		description: 'Load the current version of an object that changed elsewhere.'
+	},
+	retryConfirmation: {
+		label: 'Retry confirmation',
+		description: 'Send the confirmation that did not reach the server again.'
+	},
 	previous: { label: 'Previous', description: 'Go back to the image you worked on before.' },
 	skip: {
 		label: 'Skip',
@@ -235,7 +251,7 @@ export const start = {
 	body: 'Enter the dataset and the workflow you want to label.',
 	dataset: 'Dataset ID',
 	workflow: 'Workflow ID',
-	open: 'Start labeling',
+	open: actionCopy.startWork.label,
 	choose: 'Choose a workflow'
 };
 
@@ -248,10 +264,10 @@ export const work = {
 	confirming: 'Confirming',
 	acquiring: 'Finding the next object',
 	opening: 'Opening this object',
-	checkAgain: 'Check again',
+	checkAgain: actionCopy.checkForWork.label,
 	checkNow: 'Check now',
 	retry: 'Retry',
-	reload: 'Reload object',
+	reload: actionCopy.reloadObject.label,
 	confirmed: 'Confirmed.',
 	confirmedNext: 'Confirmed. Finding the next object.',
 	imageLabel: 'Image',

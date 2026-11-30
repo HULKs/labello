@@ -32,6 +32,8 @@ interface Press {
 	down: boolean;
 	/** Keys: the latest keydown began this press, it is not auto-repeat or held. */
 	fresh: boolean;
+	/** Keys: Meta was held when the press began. */
+	withMeta: boolean;
 	/** The gate was clear when the press began. */
 	clear: boolean;
 	/** Completions fired before the press began. */
@@ -47,11 +49,14 @@ export class ActivationGate {
 	#fired = 0;
 	#clear = true;
 
-	/** A keydown. Auto-repeat, or a key already down, continues its press. */
-	keyDown(code: string, repeat: boolean, enabled: Iterable<string>): void {
+	/**
+	 * A keydown, with whether Meta was held. Auto-repeat, or a key already
+	 * down, continues its press.
+	 */
+	keyDown(code: string, repeat: boolean, enabled: Iterable<string>, meta = false): void {
 		const press = this.#presses.get(keyPress(code));
 		if (press?.down) press.fresh = false;
-		else this.#begin(keyPress(code), enabled, !repeat);
+		else this.#begin(keyPress(code), enabled, !repeat, meta);
 	}
 
 	keyUp(code: string): void {
@@ -59,16 +64,17 @@ export class ActivationGate {
 	}
 
 	/**
-	 * Every key is up. macOS sends no keyup for keys released while Meta is
-	 * held, so Meta's release ends them all.
+	 * Meta was released on macOS, which sends no keyup for a key pressed while
+	 * Meta was held. End exactly those presses; other held keys stay down.
 	 */
-	allKeysUp(): void {
-		for (const [id, press] of this.#presses) if (id.startsWith('key:')) press.down = false;
+	metaReleased(): void {
+		for (const [id, press] of this.#presses)
+			if (id.startsWith('key:') && press.withMeta) press.down = false;
 		this.#settle();
 	}
 
 	pointerDown(pointerId: number, enabled: Iterable<string>): void {
-		this.#begin(pointerPress(pointerId), enabled, true);
+		this.#begin(pointerPress(pointerId), enabled, true, false);
 	}
 
 	pointerUp(pointerId: number): void {
@@ -121,13 +127,14 @@ export class ActivationGate {
 		this.#clear = true;
 	}
 
-	#begin(id: PressId, enabled: Iterable<string>, fresh: boolean): void {
+	#begin(id: PressId, enabled: Iterable<string>, fresh: boolean, withMeta: boolean): void {
 		// A released press is kept only for the click that follows its release;
 		// once another press begins, that click has had its turn.
 		for (const [other, press] of this.#presses) if (!press.down) this.#presses.delete(other);
 		this.#presses.set(id, {
 			down: true,
 			fresh,
+			withMeta,
 			clear: this.#clear,
 			fired: this.#fired,
 			enabled: new Set(enabled),

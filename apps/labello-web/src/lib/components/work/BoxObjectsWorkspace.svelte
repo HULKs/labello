@@ -4,6 +4,7 @@
 	import { offerAction } from '#lib/actions/registry.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
+	import OfferedActionButton from '#lib/components/actions/OfferedActionButton.svelte';
 	import type {
 		BoxObjectsWork,
 		ItemIdentity,
@@ -84,7 +85,7 @@
 		{:else if !started}
 			<OutcomeNotice state="pending" title={copy.notStarted.title} body={copy.notStarted.body}>
 				{#snippet actions()}
-					<Button onclick={() => work.start(selection)}>{start.open}</Button>
+					<OfferedActionButton id="startWork" run={() => work.start(selection)} />
 				{/snippet}
 			</OutcomeNotice>
 		{:else if view.kind === 'idle' || view.kind === 'acquiring'}
@@ -107,20 +108,24 @@
 		{:else if view.kind === 'empty'}
 			<OutcomeNotice state="complete" title={copy.empty.title} body={copy.empty.body}>
 				{#snippet actions()}
-					<Button onclick={() => work.checkAgain(selection)}>{copy.checkAgain}</Button>
+					<OfferedActionButton id="checkForWork" run={() => work.checkAgain(selection)} />
 				{/snippet}
 			</OutcomeNotice>
 		{:else if view.kind === 'blocked'}
 			{@const notice = copy.blocked[view.reason]}
 			<OutcomeNotice state="warning" title={notice.title} body={notice.body}>
 				{#snippet actions()}
-					<Button onclick={() => work.checkAgain(selection)}>{copy.checkAgain}</Button>
+					<OfferedActionButton id="checkForWork" run={() => work.checkAgain(selection)} />
 				{/snippet}
 			</OutcomeNotice>
 		{:else if view.kind === 'retryLater'}
 			<OutcomeNotice state="progress" title={copy.retryLater.title} body={copy.retryLater.body}>
 				{#snippet actions()}
-					<Button onclick={() => work.checkAgain(selection)}>{copy.checkNow}</Button>
+					<OfferedActionButton
+						id="checkForWork"
+						label={copy.checkNow}
+						run={() => work.checkAgain(selection)}
+					/>
 				{/snippet}
 			</OutcomeNotice>
 		{:else if view.kind === 'failed'}
@@ -133,7 +138,11 @@
 				reference={notice.reference}
 			>
 				{#snippet actions()}
-					<Button onclick={() => work.checkAgain(selection)}>{copy.retry}</Button>
+					<OfferedActionButton
+						id="checkForWork"
+						label={copy.retry}
+						run={() => work.checkAgain(selection)}
+					/>
 				{/snippet}
 			</OutcomeNotice>
 		{/if}
@@ -147,12 +156,21 @@
 			{#if confirmation?.kind === 'conflict'}
 				<div class="flex flex-wrap items-center gap-3" role="alert">
 					<p class="text-sm text-lb-ink">{copy.conflict}</p>
-					<Button size="sm" onclick={() => target && work.reload(target)}>{copy.reload}</Button>
+					<OfferedActionButton
+						id="reloadObject"
+						size="sm"
+						run={() => target && work.reload(target)}
+					/>
 				</div>
 			{:else if confirmation?.kind === 'unreachable'}
 				<div class="flex flex-wrap items-center gap-3" role="alert">
 					<p class="text-sm text-lb-ink">{copy.confirmUnreachable}</p>
-					<Button size="sm" onclick={() => work.confirm(target)}>{copy.retry}</Button>
+					<OfferedActionButton
+						id="retryConfirmation"
+						size="sm"
+						label={copy.retry}
+						run={() => work.confirm(target)}
+					/>
 				</div>
 			{:else if confirmation?.kind === 'failed'}
 				{@const notice = failureNotice(confirmation.failure)}

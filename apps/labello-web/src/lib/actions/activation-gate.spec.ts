@@ -148,11 +148,24 @@ describe('activation gate: one key press', () => {
 		expect(keyDown('Space')).toBe(true);
 	});
 
-	it('ends every key press when told all keys are up (Meta on macOS)', () => {
-		const { gate, keyDown, done } = setup();
+	it('ends only presses begun with Meta held when Meta is released (macOS)', () => {
+		const { gate, state, keyDown, keyUp, done } = setup();
+		// Space held without Meta: a Meta release leaves it down.
 		expect(keyDown('Space')).toBe(true);
 		done();
-		gate.allKeysUp();
+		gate.metaReleased();
+		expect(keyDown('Enter')).toBe(false);
+		keyUp('Enter');
+		keyUp('Space');
+		// Meta+K: macOS never sends K's keyup, so Meta's release ends it.
+		gate.keyDown('MetaLeft', false, [confirm]);
+		gate.keyDown('KeyK', false, [confirm], true);
+		gate.keyUp('MetaLeft');
+		expect(keyDown('Space')).toBe(true);
+		expect(state.fired).toBe(2);
+		keyUp('Space');
+		done();
+		gate.metaReleased();
 		expect(keyDown('Space')).toBe(true);
 	});
 });

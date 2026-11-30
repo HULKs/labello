@@ -55,6 +55,7 @@ export type BindingId =
 
 export type ActionGroup =
 	| 'decision'
+	| 'workflow'
 	| 'navigation'
 	| 'panels'
 	| 'editing'
@@ -78,8 +79,10 @@ interface ActionSpec {
 	group: ActionGroup;
 	overflow: OverflowPriority;
 	/**
-	 * Completion actions fire once per fresh key press: auto-repeat and a key
-	 * still held from the previous decision never submit the next item.
+	 * Completion actions send a workflow command: the decisions and the
+	 * commands that start, recheck, reload or retry work. They follow the
+	 * activation contract in `activation-gate.ts`: a fresh press, and nothing
+	 * more until every press since the last one has been released.
 	 */
 	completion?: boolean;
 	destructive?: boolean;
@@ -126,6 +129,17 @@ const specs = {
 		context: 'workImage',
 		group: 'decision',
 		overflow: 'pinned',
+		completion: true
+	},
+	// Workflow commands on the workspace's notices. No shortcuts: each is
+	// offered only while its control is on screen.
+	startWork: { context: 'workWorkspace', group: 'workflow', overflow: 27, completion: true },
+	checkForWork: { context: 'workWorkspace', group: 'workflow', overflow: 28, completion: true },
+	reloadObject: { context: 'workImage', group: 'workflow', overflow: 29, completion: true },
+	retryConfirmation: {
+		context: 'workImage',
+		group: 'workflow',
+		overflow: 32,
 		completion: true
 	},
 	previous: {

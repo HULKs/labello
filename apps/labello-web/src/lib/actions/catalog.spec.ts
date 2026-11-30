@@ -58,7 +58,17 @@ describe('action catalogue', () => {
 				overflow: 'pinned'
 			});
 		}
-		expect(actionIds.filter((id) => catalog[id].completion)).toEqual(decisions);
+		const workflow = actionIds.filter((id) => catalog[id].group === 'workflow');
+		expect(actionIds.filter((id) => catalog[id].completion)).toEqual(
+			actionIds.filter((id) => decisions.includes(id) || workflow.includes(id))
+		);
+	});
+
+	it('makes every workflow command a completion action without a shortcut', () => {
+		const workflow = actionIds.filter((id) => catalog[id].group === 'workflow');
+		expect(workflow).toEqual(['startWork', 'checkForWork', 'reloadObject', 'retryConfirmation']);
+		for (const id of workflow)
+			expect(catalog[id]).toMatchObject({ completion: true, shortcuts: [] });
 	});
 
 	it('keeps side toggles, fit and refocus out of the More menu', () => {
