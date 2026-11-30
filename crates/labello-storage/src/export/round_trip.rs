@@ -96,7 +96,7 @@ async fn source(root: &Path) -> (DatasetRepository, Vec<AnnotationVersion>) {
         dataset.label_classes.push(LabelClass {
             class_id: id.into(),
             name: "Same display name".into(),
-            color: "#ffffff".into(),
+            color: labello_domain::class_palette::default_class_colour(dataset.label_classes.len()),
             description: None,
         });
     }

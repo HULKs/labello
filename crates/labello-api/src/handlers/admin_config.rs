@@ -295,7 +295,7 @@ pub(super) async fn save(
     };
     request.bounding_box_visibility = form.bounding_box_visibility;
     request.prelabel_configs = form.prelabel_configs;
-    validate_config_update(&metadata, &request, &actor)?;
+    validate_config_update(&metadata, &request, &actor, repo.colours_migrated().await?)?;
     apply_config(&repo, &mut metadata, request)?;
     let response = Configuration::from_metadata(&metadata)?;
     writer.commit(&metadata).await?;

@@ -413,6 +413,12 @@ Run the migration with the candidate release. Build the operator binary with
    replay digest, ambiguous task/image pairs and target revision digests.
 3. Run `labello-upgrade upgrade CANDIDATE_DATASET`. Repeat the command after
    interruption. It resumes the recorded generation and leaves admission closed.
+   Inspect `colours.changes` in the v4 journal for the class IDs and exact color
+   substitutions. Review any `paletteCapacity` warnings in the cutover log
+   and journal for the closest affected pair and its distance. Require `colours.complete` before converting historical work
+   or activating. If the color step stops, repeat `upgrade` on the same copy.
+   If the configuration hash differs from both recorded generations, keep the
+   service stopped and restart from the verified full-root backup.
    For each entry in `ambiguous_images`, inspect the historical evidence and the
    task's proposed layout in `labello.dataset.toml`. To select that revision
    for future work on this image, run

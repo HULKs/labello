@@ -245,7 +245,20 @@ staged-file hashes, source hashes and replay report. Publication starts with
 the config so a v3 reader rejects the root. After a crash, `upgrade` checks
 each file against its staged or original hash before continuing. Replaying
 the same generation rebuilds caches without appending historical events.
-Normal repository access requires the journal's active phase.
+Normal repository access requires the journal's active phase. Roots activated
+before the colour step existed remain readable without a `colours` record.
+For those roots, offline `upgrade` pins the current configuration under the
+writer lock, including any edits since activation. Once the colour step starts,
+admission requires its completed record. After replay verification, the upgrader reserves compliant
+colors in class order, then assigns replacements in that same order. The
+journal records the class ID, original color, replacement and reason for each
+change before publishing the staged TOML under the configuration write lock.
+An empty change list leaves the verified v4 TOML byte-identical. On restart
+the source hash authorizes publication and the target hash acknowledges a
+publication that already succeeded. Any other hash requires investigation.
+Rehearsal recomputes the changes from the baseline and checks the journal and
+resulting configuration, including the historical reviewer-corrections flag.
+To roll back, restore the whole stopped datasets root from the verified backup.
 
 The read-only `report` command hashes each raw event log and every successive
 replayed state in image ID order. It includes index entries in
@@ -272,7 +285,7 @@ for the copy comparison, writer admission and rollback.
 
 ### Import
 
-An editable import draft uses the generation in the private job record as its revision. The matching preflight artifacts contain the normalized request, report and accepted content hash. New plans include the destination ID, display name and resolved class colours in the accepted content hash. Older accepted plans retain their class-ID-derived colours through publication. A new evaluation replaces the generation even when the content hash stays the same. The common activity list and progress events project these import records. A pending profile selection records which profile should fingerprint the sealed files next. Recovery verifies the old manifest identity and the staged bytes before completing that change. A pending draft links its source and mappings to the evaluation revision so recovery can finish a control write after the artifacts become durable.
+An editable import draft uses the generation in the private job record as its revision. The matching preflight artifacts contain the normalized request, report and accepted content hash. New plans include the destination ID, display name and resolved class colours in the accepted content hash. Older accepted plans retain their class-ID-derived colours. If those colours fail the current publication rules, revise the mappings and accept a new preflight. A new evaluation replaces the generation even when the content hash stays the same. The common activity list and progress events project these import records. A pending profile selection records which profile should fingerprint the sealed files next. Recovery verifies the old manifest identity and the staged bytes before completing that change. A pending draft links its source and mappings to the evaluation revision so recovery can finish a control write after the artifacts become durable.
 
 A destination edit reserves the new ID, replaces the job record, then releases the old ID. The durable job determines which reservation survives an interruption. Recovery can remove an orphan by its reservation filename even if the write was interrupted.
 

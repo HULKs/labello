@@ -13,7 +13,7 @@ pub(crate) async fn fixture() -> (tempfile::TempDir, DatasetRepository, ExportOp
     metadata.label_classes.push(LabelClass {
         class_id: "person".into(),
         name: "Person".into(),
-        color: "#ffffff".into(),
+        color: "#ff9a2e".into(),
         description: None,
     });
     metadata.tasks.push(TaskDefinition {

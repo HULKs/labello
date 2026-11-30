@@ -543,3 +543,23 @@ the account and session with only the grants an administrator has assigned.
 To switch an installation, add `enrollment = "invitation"` above the first
 TOML section and restart the server. Review existing dataset memberships
 separately. Changing this setting affects future accounts only.
+
+## Dataset class colors
+
+In `labello.dataset.toml`, each `labelClasses` row has an sRGB `#RRGGBB`
+color. New colors need relative luminance of at least 0.30 against the black
+halo, OKLCH chroma of at least 0.10, and lightness of at most 0.95. Hues
+from 115 degrees inclusive to 175 degrees exclusive are reserved for grass.
+An added or edited color must also be at least 0.080 away from every peer in
+OKLab. The admin API returns the class index, failing rule and suggested color.
+
+Legacy TOML can be read before cutover. The v4 upgrade preserves the spelling
+of colors it keeps. If the candidate grid is exhausted, migration maximizes
+the minimum distance to the assigned colors. The migration record lists each
+`paletteCapacity` warning with both class IDs and their OKLab
+distance as a decimal string. The offline upgrader logs both IDs and the distance.
+Changing a name, description or another class leaves existing close pairs valid.
+The API checks each added or edited color against every other proposed color.
+When the grid has no compliant suggestion it reports `classColor.paletteCapacity`
+and omits `nearest`. Run the [offline upgrade](deployment.md#rehearse-and-admit-a-v4-dataset)
+to resume an interrupted publication. Rollback restores the verified full-root backup.

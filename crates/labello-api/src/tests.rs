@@ -625,7 +625,7 @@ async fn migration_fixture_with_targets(count: u64) -> ApiMigrationFixture {
     metadata.label_classes.push(LabelClass {
         class_id: class_id.clone(),
         name: "Person".to_string(),
-        color: "#ffffff".to_string(),
+        color: "#ff9a2e".to_string(),
         description: None,
     });
     metadata.tasks.push(TaskDefinition {

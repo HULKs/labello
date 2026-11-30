@@ -8,7 +8,7 @@ fn config(tasks: usize) -> DatasetMetadata {
         m.label_classes.push(LabelClass {
             class_id: class_id.clone(),
             name: format!("Class {i}"),
-            color: "#ffffff".into(),
+            color: labello_domain::class_palette::default_class_colour(i),
             description: None,
         });
         m.tasks.push(TaskDefinition {

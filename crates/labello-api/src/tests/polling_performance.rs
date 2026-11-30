@@ -106,7 +106,7 @@ async fn nine_client_polling_performance() {
     metadata.label_classes.push(LabelClass {
         class_id: ClassId::from("person"),
         name: "Person".into(),
-        color: "#ffffff".into(),
+        color: "#ff9a2e".into(),
         description: None,
     });
     let mut sessions = Vec::new();
