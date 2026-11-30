@@ -578,6 +578,11 @@ OKLab. The admin API returns the class index, failing rule and suggested color.
 
 Legacy TOML can be read before cutover. The v4 upgrade preserves the spelling
 of colors it keeps. If the candidate grid is exhausted, migration maximizes
-the minimum distance to the assigned colors. An unchanged close pair can
-remain when editing another field. Run the [offline upgrade](deployment.md#rehearse-and-admit-a-v4-dataset)
+the minimum distance to the assigned colors. The migration record lists each
+`paletteCapacity` warning with both class IDs and their OKLab
+distance as a decimal string. The offline upgrader logs both IDs and the distance.
+Changing a name, description or another class leaves existing close pairs valid.
+The API checks each added or edited color against every other proposed color.
+When the grid has no compliant suggestion it reports `classColor.paletteCapacity`
+and omits `nearest`. Run the [offline upgrade](deployment.md#rehearse-and-admit-a-v4-dataset)
 to resume an interrupted publication. Rollback restores the verified full-root backup.

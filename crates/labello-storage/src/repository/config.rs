@@ -127,7 +127,7 @@ impl DatasetRepository {
         DatasetConfig::from_metadata(metadata).validate_pose_templates()?;
         validate_current_review_config(metadata)?;
         metadata.bounding_box_visibility.validate()?;
-        validate_colours(metadata, &[])?;
+        validate_colours(metadata, &[], false)?;
         let path = self.dataset_path();
         let text = toml::to_string_pretty(&DatasetConfig::from_metadata(metadata))
             .with_toml_encode_path(&path)?;
@@ -214,7 +214,11 @@ impl DatasetRepository {
         DatasetConfig::from_metadata(metadata).validate_pose_templates()?;
         validate_current_review_config(metadata)?;
         let previous = self.read_committed_dataset_config().await?;
-        validate_colours(metadata, &previous.label_classes)?;
+        validate_colours(
+            metadata,
+            &previous.label_classes,
+            self.colours_migrated().await?,
+        )?;
         if self.artifact_version() == 4 {
             for (id, history) in previous.pose_templates {
                 metadata
@@ -390,11 +394,12 @@ pub(super) fn extract_image_count_hint(text: &str) -> Option<usize> {
 fn validate_colours(
     metadata: &DatasetMetadata,
     previous: &[labello_domain::LabelClass],
+    migrated: bool,
 ) -> StorageResult<()> {
     labello_domain::class_palette::validate_colour_update(
         &metadata.label_classes,
         previous,
-        metadata.schema_version == 4,
+        migrated,
     )
     .map_err(|(index, correction)| {
         StorageError::InvalidAssignment(format!(

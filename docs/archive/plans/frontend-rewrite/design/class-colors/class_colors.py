@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import functools
 import math
+import re
 import sys
 
 # ---------------------------------------------------------------- constants
@@ -47,12 +48,9 @@ GRID_H = list(range(360))                                  # 0 .. 359 degrees
 
 
 def parse_hex(value: str) -> tuple[int, int, int] | None:
-    if len(value) != 7 or value[0] != "#":
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", value) is None:
         return None
-    try:
-        return tuple(int(value[i : i + 2], 16) for i in (1, 3, 5))  # type: ignore[return-value]
-    except ValueError:
-        return None
+    return tuple(int(value[i : i + 2], 16) for i in (1, 3, 5))  # type: ignore[return-value]
 
 
 def to_hex(rgb: tuple[int, int, int]) -> str:
@@ -276,6 +274,9 @@ EXPECTED_MIGRATION = {
 
 
 def check() -> None:
+    for malformed in ("#ff+a2e", "#ff９a2e"):
+        assert violations(malformed) == [SYNTAX]
+        assert nearest_compliant(malformed) == "#fc9934"
     assert len(candidates()) == 27839, len(candidates())
     for c, want in EXPECTED_NEAREST.items():
         assert violations(c), c

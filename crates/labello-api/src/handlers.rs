@@ -557,7 +557,7 @@ async fn update_dataset_config(
             "changed",
         )]));
     }
-    validate_config_update(&metadata, &request, &actor)?;
+    validate_config_update(&metadata, &request, &actor, repo.colours_migrated().await?)?;
     apply_config(&repo, &mut metadata, request)?;
     writer.commit(&metadata).await?;
     drop(_prelabel_guard);
@@ -847,7 +847,7 @@ async fn add_task(
     validate_annotation_schema(
         &metadata.label_classes,
         &metadata.label_classes,
-        metadata.schema_version == 4,
+        repo.colours_migrated().await?,
         &metadata.tasks,
         &metadata.prelabel_configs,
     )?;
@@ -959,6 +959,7 @@ fn validate_config_update(
     metadata: &DatasetMetadata,
     request: &UpdateDatasetConfigRequest,
     actor: &Actor,
+    colours_migrated: bool,
 ) -> ApiResult<()> {
     use admin_config::invalid;
     if request
@@ -1001,7 +1002,7 @@ fn validate_config_update(
     validate_annotation_schema(
         &request.label_classes,
         &metadata.label_classes,
-        metadata.schema_version == 4,
+        colours_migrated,
         &request.tasks,
         &request.prelabel_configs,
     )?;

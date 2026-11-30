@@ -42,7 +42,8 @@ struct Journal {
 #[derive(Serialize, Deserialize)]
 struct ColourJournal {
     target: String,
-    changes: Vec<labello_domain::class_palette::ColourReplacement>,
+    #[serde(flatten)]
+    migration: labello_domain::class_palette::ColourMigration,
     complete: bool,
 }
 
@@ -281,11 +282,11 @@ impl DatasetRepository {
         if config.schema_version != 4 || config.dataset_id != journal.dataset {
             return Err(invalid("v4 journal does not match dataset"));
         }
-        if !journal
-            .colours
-            .as_ref()
-            .is_some_and(|record| record.complete && record.target == journal.config)
-        {
+        let colours_ready = match &journal.colours {
+            Some(record) => record.complete && record.target == journal.config,
+            None => journal.phase == Phase::Active, // Previously activated by the pre-colour upgrader.
+        };
+        if !colours_ready {
             return Err(invalid("incomplete class colour migration; resume upgrade"));
         }
         config.validate_pose_templates()?;
@@ -620,6 +621,30 @@ impl DatasetRepository {
         Ok(report)
     }
 
+    /// Used under the configuration writer lock after dataset admission.
+    pub async fn colours_migrated(&self) -> StorageResult<bool> {
+        if self.artifact_version() != 4 {
+            return Ok(false);
+        }
+        Ok(self
+            .v4_journal()
+            .await?
+            .and_then(|j| j.colours)
+            .is_some_and(|record| record.complete))
+    }
+
+    /// Recorded capacity warnings for the offline cutover log, including resumed runs.
+    pub async fn v4_palette_capacity_warnings(
+        &self,
+    ) -> StorageResult<Vec<labello_domain::class_palette::PaletteCapacity>> {
+        self.v4_journal()
+            .await?
+            .and_then(|j| j.colours)
+            .filter(|c| c.complete)
+            .map(|record| record.migration.palette_capacity)
+            .ok_or_else(|| invalid("colour migration incomplete"))
+    }
+
     async fn upgrade_colours(&self, journal: &mut Journal) -> StorageResult<()> {
         if journal.colours.as_ref().is_some_and(|c| c.complete) {
             return Ok(());
@@ -630,14 +655,21 @@ impl DatasetRepository {
         let path = self.dataset_path();
         let current = file_hash(&path).await?;
         if journal.colours.is_none() {
-            if current != journal.config {
+            if journal.phase != Phase::Active && current != journal.config {
                 return Err(invalid(
                     "verified configuration changed before colour migration",
                 ));
             }
             let mut config: DatasetConfig = read_toml(&path).await?;
-            let changes = labello_domain::class_palette::migrate_colours(&mut config.label_classes);
-            let target = if changes.is_empty() {
+            if config.schema_version != 4 || config.dataset_id != journal.dataset {
+                return Err(invalid("v4 journal does not match dataset"));
+            }
+            // Active roots can have legitimate saves since activation. Pin the
+            // source we are staging in the same journal write as the target.
+            journal.config.clone_from(&current);
+            let migration =
+                labello_domain::class_palette::migrate_colours(&mut config.label_classes);
+            let target = if migration.changes.is_empty() {
                 current.clone()
             } else {
                 let mut document: toml::Table = read_toml(&path).await?;
@@ -653,7 +685,7 @@ impl DatasetRepository {
             };
             journal.colours = Some(ColourJournal {
                 target,
-                changes,
+                migration,
                 complete: false,
             });
             record_phase(&directory.join(JOURNAL), journal).await?;
@@ -933,7 +965,7 @@ impl DatasetRepository {
         if !journal
             .colours
             .as_ref()
-            .is_some_and(|record| record.changes == expected)
+            .is_some_and(|record| record.migration == expected)
         {
             return Err(invalid(
                 "recorded colour replacements differ from rehearsal",

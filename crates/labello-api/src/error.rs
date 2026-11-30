@@ -142,10 +142,10 @@ impl ApiError {
                 .errors
                 .into_iter()
                 .map(|error| {
-                    let mut params = std::collections::BTreeMap::from([(
-                        "nearest".into(),
-                        correction.nearest.clone(),
-                    )]);
+                    let mut params = std::collections::BTreeMap::new();
+                    if let Some(nearest) = &correction.nearest {
+                        params.insert("nearest".into(), nearest.clone());
+                    }
                     if let Some(id) = error.other_class {
                         params.insert("classId".into(), id.into());
                     }

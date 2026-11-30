@@ -220,7 +220,7 @@ existing DataAdmin authorization applies; invalid ranges return 400.
 Configuration validation returns indexed form paths such as
 `labelClasses[0].color` and `tasks[0].classIds[0]`. Class colors use
 `#RRGGBB` and follow the [dataset palette rules](configuration.md#dataset-class-colors).
-Each failing rule returns a `classColor.*` code with a `nearest` replacement.
+Each failing rule returns a `classColor.*` code. Errors include a `nearest` replacement when the grid has a compliant candidate. Otherwise the response includes `classColor.paletteCapacity` and omits `nearest`.
 A `classColor.tooSimilar` error also names the conflicting peer in `classId`. The optional `maxPendingOverviews` decimal string accepts 1
 through 100000 inclusive. For queue settings, an integer outside the field's
 range returns `outOfRange`, including negative and oversized integers.

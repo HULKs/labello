@@ -237,8 +237,11 @@ staged-file hashes, source hashes and replay report. Publication starts with
 the config so a v3 reader rejects the root. After a crash, `upgrade` checks
 each file against its staged or original hash before continuing. Replaying
 the same generation rebuilds caches without appending historical events.
-Normal repository access requires the journal's active phase and completed
-`colours` record. After replay verification, the upgrader reserves compliant
+Normal repository access requires the journal's active phase. Roots activated
+before the colour step existed remain readable without a `colours` record.
+For those roots, offline `upgrade` pins the current configuration under the
+writer lock, including any edits since activation. Once the colour step starts,
+admission requires its completed record. After replay verification, the upgrader reserves compliant
 colors in class order, then assigns replacements in that same order. The
 journal records the class ID, original color, replacement and reason for each
 change before publishing the staged TOML under the configuration write lock.

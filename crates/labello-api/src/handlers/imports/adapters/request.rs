@@ -207,7 +207,7 @@ fn convert_plan_update(
         if mapping.source_category_key.trim().is_empty()
             || mapping.source_category_id.trim().is_empty()
             || mapping.class_name.trim().is_empty()
-            || !valid_color(&mapping.color)
+            || !labello_domain::class_palette::valid_colour_syntax(&mapping.color)
             || mapping.class_id.validate_path_segment().is_err()
             || (mapping.selected && !class_ids.insert(mapping.class_id.clone()))
         {
@@ -607,7 +607,7 @@ fn validate_plan_update_against_current(
         {
             return Err(draft_field(&path("sourceCategoryId"), "invalidValue"));
         }
-        if !mapping.selected && !valid_color(&mapping.color) {
+        if !mapping.selected && !labello_domain::class_palette::valid_colour_syntax(&mapping.color) {
             return Err(draft_field(&path("color"), "classColor.syntax"));
         }
         let changed = match previous.get(key) {
@@ -661,12 +661,6 @@ fn validate_plan_update_against_current(
         }
     }
     Ok(())
-}
-
-fn valid_color(color: &str) -> bool {
-    color.len() == 7
-        && color.starts_with('#')
-        && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn domain_geometry_kind(kind: client::ImportGeometryKind) -> labello_domain::ImportGeometryKind {

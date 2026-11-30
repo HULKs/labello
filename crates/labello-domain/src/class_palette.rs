@@ -43,6 +43,10 @@ fn parse_colour(value: &str) -> Option<u32> {
         .flatten()
 }
 
+pub fn valid_colour_syntax(value: &str) -> bool {
+    parse_colour(value).is_some()
+}
+
 pub struct ClassColourError<'a> {
     pub code: &'static str,
     pub other_class: Option<&'a str>,
@@ -50,7 +54,7 @@ pub struct ClassColourError<'a> {
 
 pub struct ClassColourCorrection<'a> {
     pub errors: Vec<ClassColourError<'a>>,
-    pub nearest: String,
+    pub nearest: Option<String>,
 }
 
 /// Return the field violations and deterministic replacement for a class colour edit.
@@ -90,9 +94,21 @@ pub fn validate_class_colour<'a>(
         return Ok(());
     }
     let peers = peers.iter().map(|(_, lab)| *lab).collect::<Vec<_>>();
+    let nearest = nearest_colour(rgb, &peers);
+    let lab = oklab(linear(nearest));
+    let exhausted = peers.iter().any(|peer| distance(lab, *peer) < MIN_DISTANCE);
+    if exhausted {
+        errors.insert(
+            0,
+            ClassColourError {
+                code: "classColor.paletteCapacity",
+                other_class: None,
+            },
+        );
+    }
     Err(ClassColourCorrection {
         errors,
-        nearest: format!("#{:06x}", nearest_colour(rgb, &peers)),
+        nearest: (!exhausted).then(|| format!("#{nearest:06x}")),
     })
 }
 
@@ -148,9 +164,27 @@ pub struct ColourReplacement {
     pub reason: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaletteCapacity {
+    pub class_id: crate::ClassId,
+    pub other_class_id: crate::ClassId,
+    /// Round-trip decimal OKLab distance to the closest assigned class.
+    pub distance: String,
+}
+
+#[derive(Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColourMigration {
+    pub changes: Vec<ColourReplacement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub palette_capacity: Vec<PaletteCapacity>,
+}
+
 /// Reserve compliant colours first so a replacement cannot displace a later class.
-pub fn migrate_colours(classes: &mut [crate::LabelClass]) -> Vec<ColourReplacement> {
+pub fn migrate_colours(classes: &mut [crate::LabelClass]) -> ColourMigration {
     let mut assigned = Vec::new();
+    let mut assigned_indices = Vec::new();
     let mut pending = Vec::new();
     for (index, class) in classes.iter().enumerate() {
         let rgb = parse_colour(&class.color);
@@ -166,6 +200,7 @@ pub fn migrate_colours(classes: &mut [crate::LabelClass]) -> Vec<ColourReplaceme
                 {
                     "classColor.tooSimilar"
                 } else {
+                    assigned_indices.push(index);
                     assigned.push(lab);
                     continue;
                 }
@@ -173,15 +208,30 @@ pub fn migrate_colours(classes: &mut [crate::LabelClass]) -> Vec<ColourReplaceme
         };
         pending.push((index, rgb, reason));
     }
-    let mut changes = Vec::new();
+    let mut migration = ColourMigration::default();
     for (index, rgb, reason) in pending {
         let source = rgb.unwrap_or_else(|| next_default(&assigned));
         let rgb = nearest_colour(source, &assigned);
-        assigned.push(oklab(linear(rgb)));
+        let lab = oklab(linear(rgb));
+        if let Some((distance, peer)) = assigned
+            .iter()
+            .zip(&assigned_indices)
+            .map(|(peer, index)| (distance(lab, *peer), *index))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .filter(|(distance, _)| *distance < MIN_DISTANCE)
+        {
+            migration.palette_capacity.push(PaletteCapacity {
+                class_id: classes[index].class_id.clone(),
+                other_class_id: classes[peer].class_id.clone(),
+                distance: distance.to_string(),
+            });
+        }
+        assigned.push(lab);
+        assigned_indices.push(index);
         let replacement = format!("#{rgb:06x}");
         let class = &mut classes[index];
         if !replacement.eq_ignore_ascii_case(&class.color) {
-            changes.push(ColourReplacement {
+            migration.changes.push(ColourReplacement {
                 class_id: class.class_id.clone(),
                 original: std::mem::replace(&mut class.color, replacement.clone()),
                 replacement,
@@ -189,7 +239,7 @@ pub fn migrate_colours(classes: &mut [crate::LabelClass]) -> Vec<ColourReplaceme
             });
         }
     }
-    changes
+    migration
 }
 
 fn next_default(assigned: &[[f64; 3]]) -> u32 {
@@ -356,6 +406,8 @@ mod tests {
     #[test]
     fn edited_colours_follow_reference_vectors() {
         for (value, codes, nearest) in [
+            ("#ff+a2e", &["classColor.syntax"][..], "#fc9934"),
+            ("#ff９a2e", &["classColor.syntax"][..], "#fc9934"),
             ("#34d399", &["classColor.grassHue"][..], "#1cd1b1"),
             (
                 "#ffffff",
@@ -393,7 +445,7 @@ mod tests {
             ),
         ] {
             let correction = validate_class_colour(value, []).err().unwrap();
-            assert_eq!(correction.nearest, nearest, "{value}");
+            assert_eq!(correction.nearest.as_deref(), Some(nearest), "{value}");
             assert_eq!(
                 correction.errors.iter().map(|e| e.code).collect::<Vec<_>>(),
                 codes,
@@ -427,7 +479,7 @@ mod tests {
             .unwrap();
         assert_eq!(index, 1);
         assert_eq!(correction.errors[0].other_class, Some("c1"));
-        let changes = migrate_colours(&mut classes);
+        let changes = migrate_colours(&mut classes).changes;
         assert_eq!(
             changes
                 .iter()
@@ -445,7 +497,7 @@ mod tests {
             ]
         );
         assert_eq!(classes[1].color, "#FF9A2E");
-        assert!(migrate_colours(&mut classes).is_empty());
+        assert!(migrate_colours(&mut classes).changes.is_empty());
     }
     #[test]
     fn reference_thresholds_and_tie_order() {
