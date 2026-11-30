@@ -412,14 +412,20 @@ test.describe('navigation and original detail', () => {
 		expect((await snapshot(page)).changes).toBe(0);
 	});
 
-	for (const [name, interrupt] of [
-		['Fit', (page: Page) => page.keyboard.press('0')],
-		['wheel zoom', (page: Page) => page.mouse.wheel(0, -200)]
+	// Every navigation request supersedes a drag, including one that clamping
+	// turns into a no-op at the fitted, minimum zoom (CNV-18).
+	for (const [name, zoomFirst, interrupt] of [
+		['Fit after zooming in', true, (page: Page) => page.keyboard.press('0')],
+		['wheel zoom-in', true, (page: Page) => page.mouse.wheel(0, -200)],
+		['Fit at the initial zoom', false, (page: Page) => page.keyboard.press('0')],
+		['zoom out at minimum zoom', false, (page: Page) => page.keyboard.press('-')],
+		['wheel zoom-out at minimum zoom', false, (page: Page) => page.mouse.wheel(0, 200)]
 	] as const)
 		test(`${name} during a drag discards the unfinished box`, async ({ page }) => {
 			await ready(page, '/dev/canvas?vector=0');
 			await page.getByRole('application', { name: 'Annotation canvas' }).focus();
-			await page.keyboard.press('+');
+			if (zoomFirst) await page.keyboard.press('+');
+			const before = await snapshot(page);
 			const origin = await viewportOrigin(page);
 			const draft = page.locator('[data-draft="true"]');
 			await page.mouse.move(origin.x + 100, origin.y + 100);
@@ -431,7 +437,15 @@ test.describe('navigation and original detail', () => {
 			await page.mouse.move(origin.x + 320, origin.y + 260);
 			await expect(draft).toHaveCount(0);
 			await page.mouse.up();
-			expect((await snapshot(page)).changes).toBe(0);
+			const after = await snapshot(page);
+			expect(after.changes).toBe(0);
+			// The no-op requests leave the fitted view exactly as it was.
+			if (!zoomFirst)
+				expect([after.zoom, after.offsetX, after.offsetY]).toEqual([
+					before.zoom,
+					before.offsetX,
+					before.offsetY
+				]);
 		});
 
 	test('switching to read-only discards a drag', async ({ page }) => {

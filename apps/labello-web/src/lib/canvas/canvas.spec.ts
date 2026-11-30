@@ -540,24 +540,33 @@ describe('image source', () => {
 });
 
 describe('viewport view changes', () => {
-	it('tells listeners when navigation or a resize changes the transform, not otherwise', () => {
+	it('tells listeners on every navigation request and on a transform change', () => {
 		const controller = new ViewportController();
 		controller.resize(container);
 		controller.setImage(image, 'one');
 		let calls = 0;
 		const stop = controller.onViewChange(() => (calls += 1));
+		// Already fitted at minimum zoom: each request is a clamped no-op but still a request.
+		const fitted = controller.view;
 		controller.fit();
-		expect(calls).toBe(0);
-		controller.zoomIn();
-		expect(calls).toBe(1);
-		controller.wheel({ x: 10, y: 10 }, 0, -100);
-		expect(calls).toBe(2);
-		controller.fit();
-		expect(calls).toBe(3);
-		controller.resize({ width: 700, height: 600 });
+		controller.zoomOut();
+		controller.wheel({ x: 10, y: 10 }, 0, 100);
+		controller.pan(40, 40);
+		expect(controller.view).toEqual(fitted);
 		expect(calls).toBe(4);
+		controller.zoomIn();
+		expect(calls).toBe(5);
+		controller.focus({ x: 10, y: 10, width: 20, height: 20 });
+		expect(calls).toBe(6);
+		controller.resize({ width: 700, height: 600 });
+		expect(calls).toBe(7);
+		// A refreshed preview of the same image keeps the view and is no request.
+		controller.setImage(image, 'one');
+		expect(calls).toBe(7);
+		controller.resize({ width: 700, height: 600 });
+		expect(calls).toBe(7);
 		stop();
 		controller.zoomIn();
-		expect(calls).toBe(4);
+		expect(calls).toBe(7);
 	});
 });

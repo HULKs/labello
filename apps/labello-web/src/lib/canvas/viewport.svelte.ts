@@ -33,19 +33,22 @@ export class ViewportController {
 	#viewListeners = new Set<() => void>();
 
 	/**
-	 * Called synchronously whenever navigation or a resize changes the
-	 * transform, so the viewport can supersede a tool gesture before the
-	 * pointer's next event. Returns the unsubscribe function.
+	 * Called synchronously on every navigation request (Fit, zoom steps, wheel,
+	 * pinch, pan, Refocus), even one that clamping turns into a no-op, and
+	 * whenever an image or resize changes the transform, so the viewport can
+	 * supersede a tool gesture before the pointer's next event (CNV-18).
+	 * Returns the unsubscribe function.
 	 */
 	onViewChange(listener: () => void): () => void {
 		this.#viewListeners.add(listener);
 		return () => this.#viewListeners.delete(listener);
 	}
 
-	#setView(next: View): void {
+	#setView(next: View, requested = false): void {
 		const before = this.view;
 		this.view = next;
 		if (
+			requested ||
 			before.zoom !== next.zoom ||
 			before.offsetX !== next.offsetX ||
 			before.offsetY !== next.offsetY
@@ -110,7 +113,7 @@ export class ViewportController {
 	#update(change: (image: Size) => View): void {
 		const image = this.image;
 		if (!image || this.container.width <= 0) return;
-		this.#setView(change(image));
+		this.#setView(change(image), true);
 		if (!this.zoomed) this.panMode = false;
 	}
 

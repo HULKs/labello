@@ -82,8 +82,9 @@
 						: 'default'
 	);
 
-	// Any change to the transform supersedes an ordinary gesture: Fit, wheel,
-	// zoom steps, panning and resizing discard its preview (CNV-08, CNV-18).
+	// Every navigation request supersedes an ordinary gesture, even a no-op at a
+	// zoom limit: Fit, wheel, zoom steps, panning and resizing discard its
+	// preview (CNV-08, CNV-18).
 	// A pen's gesture survives finger navigation (CNV-20, CNV-22).
 	$effect(() =>
 		controller.onViewChange(() => {
