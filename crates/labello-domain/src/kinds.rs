@@ -249,6 +249,7 @@ pub enum FrozenSelection {
     /// Snapshot the mapped category's source objects with a direct box during import.
     /// Boxes discovered later, including generated companions, never become guides.
     DirectBoxesAtImport,
+    SourceBoxesAtStart,
 }
 
 pub struct Conversion {
@@ -257,6 +258,7 @@ pub struct Conversion {
     pub policy_revision: u16,
     pub cardinality: MigrationCardinality,
     pub frozen_selection: FrozenSelection,
+    pub in_place_selection: FrozenSelection,
     pub sequence: MigrationSequence,
     pub dispositions: &'static [&'static str],
     pub completion: &'static str,
@@ -269,6 +271,7 @@ pub const CONVERSIONS: [Conversion; 1] = [Conversion {
     policy_revision: 1,
     cardinality: MigrationCardinality::ExactlyOne,
     frozen_selection: FrozenSelection::DirectBoxesAtImport,
+    in_place_selection: FrozenSelection::SourceBoxesAtStart,
     sequence: MigrationSequence::ImportedSpatialOrderV1,
     dispositions: &["annotated", "excluded"],
     completion: "all_guides_resolved_and_overview_confirmed",

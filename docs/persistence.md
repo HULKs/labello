@@ -738,3 +738,21 @@ events distinct IDs. Both use the existing review transaction and event kinds.
 The server reads the committed event cut to report the required next pass on
 retry. An inspection return's feedback entries derive from its recorded task
 list, actor, timestamp and reason.
+
+## Conversion jobs
+
+The server stores conversion controls in
+`.labello-server/jobs/v1/conversion/<job-id>.json` and immutable admission
+manifests in its `manifests/` subdirectory. A manifest records task definitions,
+the template, each image's guide versions and reserved IDs, and the audit identity
+and timestamp for each image event. The control is published after the manifest.
+A manifest without a control has no admitted work.
+
+The worker stages the destination, commits each image under its image lock,
+then enables the destination. Recovery checks a committed selection before
+advancing a lagging cursor. Repeating a start operation returns its job. A new
+operation can resume a canceled conversion using its original manifest.
+Server-private controls require a full-root backup. Snapshots contain the
+committed selection and dispositions at each included image's event cut.
+The v4 inventory counts images with conversion provenance and includes that
+provenance in the prefix replay digest.

@@ -73,6 +73,7 @@ pub struct ConversionCapability {
     pub policy_revision: u16,
     pub cardinality: String,
     pub frozen_selection: String,
+    pub in_place_selection: String,
     pub sequence: String,
     pub dispositions: Vec<String>,
     pub completion: String,

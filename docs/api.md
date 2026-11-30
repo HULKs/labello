@@ -930,12 +930,36 @@ enters `cancelPending` until the worker acknowledges it. Ingest and snapshot pub
 events with the ID, dataset, phase and processed/total counts. Refetch the
 resource on completion or resync. Counts saturate at the unsigned 32-bit limit.
 
-Ingest, export and snapshot creation expose activity resources. Each adapter projects its durable
+Ingest, import, export, snapshot creation, prediction and conversion expose activity resources. Each adapter projects its durable
 controls into `JobResource`, supplies its typed `JobPayload`, and uses the same
 authorization for listing, detail, diagnostics and cancellation. Import
 visibility requires the creator and bootstrap access. Dataset jobs require
 current dataset data-admin access. Per-kind controls own publication,
 cancellation acknowledgment, diagnostics and retention.
+
+### In-place conversion
+
+Dataset data admins can preview a conversion with
+`POST /jobs/conversion/dry-run`. The request contains `datasetId`,
+`sourceTask`, and `destinationTask`. For a new destination, `copyWorkflow`
+names the skeleton workflow to copy. The response counts images, pending guides,
+annotated guides, exclusions, outstanding Objects visits and conflicts, and lists
+admission blockers. Outstanding visits include unresolved correction-pass items.
+
+`POST /jobs/conversion` takes the same selection in `task` and a UUID in
+`operationId`. The returned conversion job supports the usual activity,
+diagnostics and cancel routes. Job progress counts images with published
+selections. Completion makes the destination available for human annotation.
+An exact retry returns the original job. To resume a canceled conversion,
+start the same selection with a fresh operation ID.
+
+A displayed converted Objects item includes `editor.guide` with the source box,
+current and frozen geometry and versions, deletion status, output ID, disposition
+and reconciliation flag.
+The `resolveGuide` annotation intent accepts a skeleton or an exclusion with
+its category and optional note. When reconciliation is required, supply the
+current guide version in `reconcileVersion`. Command revision, tab ownership
+and receipt checks also apply. Overview uses the existing confirmation command.
 
 ### Export and snapshot delivery
 

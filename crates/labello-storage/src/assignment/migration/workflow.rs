@@ -276,16 +276,7 @@ impl DatasetRepository {
         // geometry/disposition events in this atomic transaction.
         payloads.retain(|p| !matches!(p, EventPayload::AssignmentUpdated { assignment } if assignment.assignment_id == *assignment_id && assignment.status == AssignmentStatus::Completed));
         let mut next = state.clone();
-        for payload in &payloads {
-            next.preview_command_payload(&EventLogEntry::new(
-                next.current_sequence + 1,
-                image.clone(),
-                user.clone(),
-                role.clone(),
-                now,
-                payload.clone(),
-            ))?;
-        }
+        super::simulate_payloads(&mut next, user, role, now, &payloads)?;
         let complete_object = match &context.item {
             WorkflowItem::Object {
                 object: WorkflowObject::Migration { object_group_id },

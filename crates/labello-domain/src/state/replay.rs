@@ -71,6 +71,9 @@ impl ImageState {
                         .insert(task.clone(), event.event_sequence);
                 }
             }
+            EventPayload::ConversionStarted { selection } => {
+                self.apply_conversion(selection, event)?
+            }
             EventPayload::MigrationCompanionLinked { companion } => {
                 self.apply_migration_companion(companion)?
             }

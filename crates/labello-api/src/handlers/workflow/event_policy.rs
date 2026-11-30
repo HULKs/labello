@@ -104,6 +104,7 @@ pub(super) fn validate_payload(
         | EventPayload::MigrationDependencyCleared { .. }
         | EventPayload::MigrationPassStarted { .. }
         | EventPayload::MigrationPassItemRecorded { .. }
+        | EventPayload::ConversionStarted { .. }
         | EventPayload::MigrationCompanionLinked { .. }
         | EventPayload::MigrationFullImageConfirmed { .. } => {
             return Err(server_owned_payload_error());
@@ -288,6 +289,7 @@ pub(super) fn required_role_for_payload(
         | EventPayload::MigrationDependencyCleared { .. }
         | EventPayload::MigrationPassStarted { .. }
         | EventPayload::MigrationPassItemRecorded { .. }
+        | EventPayload::ConversionStarted { .. }
         | EventPayload::MigrationCompanionLinked { .. }
         | EventPayload::MigrationFullImageConfirmed { .. } => Err(server_owned_payload_error()),
     }
@@ -350,6 +352,7 @@ pub(super) fn validate_annotation_assignment_payload(
         | EventPayload::MigrationDependencyCleared { .. }
         | EventPayload::MigrationPassStarted { .. }
         | EventPayload::MigrationPassItemRecorded { .. }
+        | EventPayload::ConversionStarted { .. }
         | EventPayload::MigrationCompanionLinked { .. }
         | EventPayload::MigrationFullImageConfirmed { .. } => {
             return Err(ApiError::BadRequest(
@@ -428,6 +431,7 @@ pub(super) fn validate_admin_repair_payload(
         | EventPayload::MigrationDependencyCleared { .. }
         | EventPayload::MigrationPassStarted { .. }
         | EventPayload::MigrationPassItemRecorded { .. }
+        | EventPayload::ConversionStarted { .. }
         | EventPayload::MigrationCompanionLinked { .. }
         | EventPayload::MigrationFullImageConfirmed { .. } => Err(server_owned_payload_error()),
     }

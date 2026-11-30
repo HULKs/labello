@@ -167,7 +167,11 @@ fn candidates(
     task: &TaskDefinition,
     selection: &WorkflowSelection,
 ) -> StorageResult<Vec<WorkflowAssignmentContext>> {
-    if !task.enabled || !state.included_in_completion_denominator(&task.task_id) {
+    if !task.enabled
+        || !state.included_in_completion_denominator(&task.task_id)
+        || (task.manual_box_guide_migration.is_some()
+            && !state.migration_target_sets.contains_key(&task.task_id))
+    {
         return Ok(vec![]);
     }
     let contexts = match selection.kind {

@@ -33,6 +33,7 @@ pub struct ApiState {
     pub(crate) server_store: ServerStore,
     pub(crate) preferences: labello_storage::UserPreferencesStore,
     pub(crate) snapshot_downloads: Arc<tokio::sync::Semaphore>,
+    pub(crate) conversion_jobs: labello_storage::conversion_jobs::ConversionJobs,
     pub(crate) snapshot_jobs: labello_storage::snapshot_jobs::SnapshotJobs,
     pub(crate) ingest_jobs: labello_storage::ingest_jobs::IngestJobs,
     pub(crate) ingest_workers: Arc<AsyncMutex<crate::ingest_workers::Workers>>,
@@ -150,6 +151,19 @@ impl ApiState {
             None => Ok(None),
         }
     }
+    pub async fn recover_conversions(&self) -> ApiResult<()> {
+        for job in self.conversion_jobs.list().await? {
+            if job.resource.phase != labello_contract::jobs::JobPhase::Finished {
+                self.conversion_jobs
+                    .recover(self.repo(&job.dataset)?, job.id)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+    pub async fn shutdown_conversions(&self) {
+        self.conversion_jobs.shutdown().await;
+    }
     pub async fn shutdown_snapshots(&self) {
         self.snapshot_jobs.shutdown().await;
     }
@@ -185,6 +199,10 @@ impl ApiState {
             )
             .expect("default preview limits are valid"),
             snapshot_downloads: Arc::new(tokio::sync::Semaphore::new(2)),
+            conversion_jobs: labello_storage::conversion_jobs::ConversionJobs::new(
+                &datasets_root,
+                changes.clone(),
+            ),
             snapshot_jobs: labello_storage::snapshot_jobs::SnapshotJobs::new(
                 &datasets_root,
                 changes.clone(),

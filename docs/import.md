@@ -262,3 +262,7 @@ and order. When preflight rejects a direct layout mapping, its
 `pose_layout_incompatible` diagnostic includes bounded source-object examples
 for the affected rows. The import creates new dataset identities. External
 keypoint positions alone cannot establish a historical Labello template pin.
+
+To convert a box task already present in an activated v4 dataset, use the
+[conversion job](migration.md#convert-an-existing-box-task). An existing
+imported guide set keeps its original groups, reserved IDs and dispositions.

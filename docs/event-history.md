@@ -323,3 +323,21 @@ or a legacy partial slot marked absent yields unanswered when projected onto a
 proven baseline. The original event bytes retain the evidence. This rule
 applies only when reading historical partial drafts. When a live assignment saves again after activation, its pin makes each supplied absent slot explicit. Omitted slots remain unanswered. A required slot can be absent in a partial draft when the layout allows absence, but must be positioned or occluded before final submission. An absent slot on a final annotation retains
 its recorded state.
+
+## V4 conversion selections
+
+A data admin's `conversion_started` event binds one image to a job, source and
+destination task fingerprints, conversion policy revision, target set and frozen
+source versions. Each source fingerprint covers the serialized annotation
+version with its deletion flag cleared. The selection records the flag separately
+because deletion can tombstone a version without incrementing its number.
+Reserved output IDs and spatial order are part of the target-set digest.
+
+Replay checks the frozen version against annotation history. A changed guide
+receives a correction dependency, or a guide-unavailable dependency after
+deletion. An adopted import selection must match the complete existing target
+set. Replay retains its dispositions and pass evidence. For an active historical
+annotation lease it closes the lease and checks each guide against the latest
+pass's recorded guide and disposition versions. Outstanding pass items retain
+their disposition and receive a revisit dependency. Current work-item commands
+append the existing audited disposition, geometry and confirmation events.

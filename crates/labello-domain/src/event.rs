@@ -36,6 +36,8 @@ pub struct MigrationTargetSetInitialization {
 pub enum EventType {
     Workflow,
     WorkReturnedToReview,
+    #[schemars(skip)]
+    ConversionStarted,
     MigrationCompanionLinked,
     AnnotationVersionCreated,
     AnnotationDeleted,
@@ -67,6 +69,7 @@ impl std::fmt::Display for EventType {
         f.write_str(match self {
             Self::Workflow => "workflow",
             Self::WorkReturnedToReview => "work_returned_to_review",
+            Self::ConversionStarted => "conversion_started",
             Self::MigrationCompanionLinked => "migration_companion_linked",
             Self::AnnotationVersionCreated => "annotation_version_created",
             Self::AnnotationDeleted => "annotation_deleted",
@@ -103,6 +106,10 @@ pub enum EventPayload {
     WorkReturnedToReview {
         request: Box<crate::ReturnToReviewRequest>,
         tasks: Vec<crate::TaskDefinition>,
+    },
+    #[schemars(skip)]
+    ConversionStarted {
+        selection: Box<crate::ConversionSelection>,
     },
     MigrationCompanionLinked {
         companion: crate::MigrationCompanion,
@@ -212,6 +219,7 @@ impl EventPayload {
         match self {
             Self::Workflow { .. } => EventType::Workflow,
             Self::WorkReturnedToReview { .. } => EventType::WorkReturnedToReview,
+            Self::ConversionStarted { .. } => EventType::ConversionStarted,
             Self::MigrationCompanionLinked { .. } => EventType::MigrationCompanionLinked,
             Self::AnnotationVersionCreated { .. } => EventType::AnnotationVersionCreated,
             Self::AnnotationDeleted { .. } => EventType::AnnotationDeleted,

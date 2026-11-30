@@ -468,6 +468,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/jobs/conversion/dry-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["previewConversion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/conversion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["startConversion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs/ingest": {
         parameters: {
             query?: never;
@@ -995,7 +1027,7 @@ export interface components {
             status: "unsupported";
         };
         /** @enum {string} */
-        AnnotationAction: "confirmSuggestion" | "confirmSuggestionDeletion" | "saveDraft" | "confirm" | "skip" | "previous" | "forward" | "leave";
+        AnnotationAction: "resolveGuide" | "confirmSuggestion" | "confirmSuggestionDeletion" | "saveDraft" | "confirm" | "skip" | "previous" | "forward" | "leave";
         /** @enum {string} */
         AnnotationBlockReason: "independentReviewerRequired" | "noSubstantiveChanges" | "requiresUpgradedDataset" | "historyBoundary";
         AnnotationCommand: {
@@ -1043,6 +1075,7 @@ export interface components {
             capabilities: components["schemas"]["AnnotationAction"][];
             classIds: string[];
             draft?: components["schemas"]["AnnotationDraft"] | null;
+            guide?: components["schemas"]["ConversionGuide"] | null;
             history: components["schemas"]["HistoryCursor"];
             kindId: string;
             /** Format: uint16 */
@@ -1054,6 +1087,12 @@ export interface components {
             template?: components["schemas"]["EditorTemplate"] | null;
         };
         AnnotationIntent: {
+            disposition: components["schemas"]["DispositionProposal"];
+            /** @constant */
+            kind: "resolveGuide";
+            /** Format: uint32 */
+            reconcileVersion?: number | null;
+        } | {
             /** @constant */
             kind: "approveUnchanged";
         } | {
@@ -1307,10 +1346,43 @@ export interface components {
             destination: components["schemas"]["KindKey"];
             dispositions: string[];
             frozenSelection: string;
+            inPlaceSelection: string;
             /** Format: uint16 */
             policyRevision: number;
             sequence: string;
             source: components["schemas"]["KindKey"];
+        };
+        ConversionCounts: {
+            /** Format: uint32 */
+            annotated: number;
+            blockers: string[];
+            /** Format: uint32 */
+            conflicts: number;
+            /** Format: uint32 */
+            excluded: number;
+            /** Format: uint32 */
+            images: number;
+            /** Format: uint32 */
+            outstanding: number;
+            /** Format: uint32 */
+            pending: number;
+        };
+        ConversionGuide: {
+            annotation: components["schemas"]["EditorAnnotation"];
+            deleted: boolean;
+            disposition: components["schemas"]["OriginalDisposition"];
+            frozenGeometry: components["schemas"]["EditorGeometry"];
+            /** Format: uint32 */
+            frozenVersion: number;
+            outputId: string;
+            requiresReconciliation: boolean;
+        };
+        ConvertTask: {
+            /** @description Copy the named skeleton workflow when creating a destination. */
+            copyWorkflow?: string | null;
+            datasetId: string;
+            destinationTask: string;
+            sourceTask: string;
         };
         CopyRequest: {
             adminUserId: string;
@@ -1937,6 +2009,8 @@ export interface components {
             id: string;
         };
         JobPayload: {
+            conversion: components["schemas"]["ConversionCounts"];
+        } | {
             ingest: components["schemas"]["IngestCounts"];
         } | {
             prelabel: {
@@ -2390,6 +2464,10 @@ export interface components {
         Start: {
             datasetId: string;
             operationId: string;
+        };
+        StartConversion: {
+            operationId: string;
+            task: components["schemas"]["ConvertTask"];
         };
         StartImport: {
             datasetId?: string | null;
@@ -5306,6 +5384,94 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    previewConversion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConvertTask"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversionCounts"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    startConversion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartConversion"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobResource"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
         };
     };

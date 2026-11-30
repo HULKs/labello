@@ -54,6 +54,7 @@ pub struct IngestCounts {
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum JobPayload {
+    Conversion(ConversionCounts),
     Ingest(IngestCounts),
     Prelabel {
         generated: u32,
@@ -106,4 +107,33 @@ pub enum RecoveryAction {
     StartNewScan,
     ReselectFolder,
     EditImport,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionCounts {
+    pub outstanding: u32,
+    pub images: u32,
+    pub pending: u32,
+    pub annotated: u32,
+    pub excluded: u32,
+    pub conflicts: u32,
+    pub blockers: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConvertTask {
+    pub dataset_id: String,
+    pub source_task: String,
+    pub destination_task: String,
+    /// Copy the named skeleton workflow when creating a destination.
+    pub copy_workflow: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartConversion {
+    pub task: ConvertTask,
+    pub operation_id: String,
 }
