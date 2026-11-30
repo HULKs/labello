@@ -1,5 +1,6 @@
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import type { BoxObjectItem, ConfirmBoxObject, ErrorEnvelope } from '#lib/api/contract.js';
+import { syntheticFetch } from './canvas/synthetic.js';
 import { recorded } from './fixtures.js';
 
 /**
@@ -100,6 +101,17 @@ interface QueueOptions {
 	loseFirstResponse?: boolean;
 }
 
+/** The claimed object's image: a drawn frame with the server's preview headers. */
+function imageHandlers(): HttpHandler[] {
+	const serve = syntheticFetch({ width: 1600, height: 1200 });
+	const respond = ({ request }: { request: Request }) =>
+		serve(request.url, { signal: request.signal });
+	return [
+		http.get(api('/datasets/:datasetId/images/:imageId/encoded-preview'), respond),
+		http.get(api('/datasets/:datasetId/images/:imageId/detail'), respond)
+	];
+}
+
 /** One claimable object that leaves the queue empty once confirmed. */
 function oneObjectQueue(options: QueueOptions = {}): HttpHandler[] {
 	const revisions = options.displayRevisions ?? [recorded.claimed.revision];
@@ -108,6 +120,7 @@ function oneObjectQueue(options: QueueOptions = {}): HttpHandler[] {
 	let committed: string | undefined;
 	let currentRevision = revisions[0];
 	return [
+		...imageHandlers(),
 		http.post(api('/work/box-objects/acquire'), () =>
 			HttpResponse.json(committed ? recorded.empty : recorded.claimed)
 		),
