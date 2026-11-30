@@ -32,18 +32,17 @@ fn build_classes(
 
 fn build_tasks(
     ir: &ImportIr,
-    plan: &ImportPlan,
+    request: &PreflightRequest,
     class_ids: &BTreeMap<String, String>,
     task_ids: &BTreeMap<String, Vec<String>>,
 ) -> StorageResult<Vec<TaskDefinition>> {
-    if !plan.request.task_mappings.is_empty() {
+    if !request.task_mappings.is_empty() {
         let planned = task_ids
             .values()
             .flatten()
             .map(String::as_str)
             .collect::<BTreeSet<_>>();
-        let mut tasks = plan
-            .request
+        let mut tasks = request
             .task_mappings
             .iter()
             .filter(|mapping| planned.contains(mapping.task.task_id.as_str()))
@@ -73,13 +72,13 @@ fn build_tasks(
                 AnnotationType::Skeleton
             };
             let skeleton = if annotation_type == AnnotationType::Skeleton {
-                Some(skeleton_spec(category, &plan.request.output)?)
+                Some(skeleton_spec(category, &request.output)?)
             } else {
                 None
             };
             let manual_box_guide_migration = if annotation_type == AnnotationType::Skeleton
                 && matches!(
-                    plan.request.output.box_to_skeleton,
+                    request.output.box_to_skeleton,
                     BoxToSkeletonPolicy::ManualBoxGuide { .. }
                 ) {
                 Some(labello_domain::ManualBoxGuideMigration {
@@ -94,7 +93,7 @@ fn build_tasks(
             let review = if manual_box_guide_migration.is_some() {
                 manual_migration_review_config()
             } else {
-                review_config(plan.request.intent)
+                review_config(request.intent)
             };
             tasks.push(TaskDefinition {
                 task_id: TaskId::from(id.clone()),

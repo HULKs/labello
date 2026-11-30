@@ -74,7 +74,7 @@ pub struct ImportService {
     capabilities: ImportCapabilities,
     control_store: ImportControlStore,
     #[cfg(test)]
-    fail_create_after_reservation: Arc<std::sync::atomic::AtomicBool>,
+    fail_next_job_save: Arc<std::sync::atomic::AtomicBool>,
 }
 
 struct ActiveBuildGuard {
@@ -186,7 +186,7 @@ impl ImportService {
             capabilities,
             control_store,
             #[cfg(test)]
-            fail_create_after_reservation: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            fail_next_job_save: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
     }
 
@@ -247,15 +247,26 @@ impl ImportService {
         Ok(job)
     }
 
+    async fn persist_job(&self, job: &ImportJob) -> StorageResult<()> {
+        #[cfg(test)]
+        if self.fail_next_job_save.swap(false, Ordering::AcqRel) {
+            return Err(import_error(
+                "injected_save_failure",
+                "injected job save failure",
+            ));
+        }
+        crate::fsjson::write_json_with_notice(
+            &self.job_dir(&job.import_id).join(JOB_FILE),
+            job,
+            self.control_store.owner_notice(&job.owner_user_id),
+        )
+        .await
+    }
+
     async fn save_job(&self, job: &ImportJob) -> StorageResult<()> {
         let mut job = job.clone();
         job.updated_at = now();
-        crate::fsjson::write_json_with_notice(
-            &self.job_dir(&job.import_id).join(JOB_FILE),
-            &job,
-            self.control_store.owner_notice(&job.owner_user_id),
-        )
-        .await?;
+        self.persist_job(&job).await?;
         if let Some(feed) = self.control_store.feed.read().as_ref() {
             let resource = job.resource();
             feed.publish(crate::changes::Change::ImportProgress(
@@ -346,11 +357,18 @@ impl ImportService {
             Err(source) => return Err(StorageError::Io { path, source }),
         };
         use tokio::io::AsyncWriteExt;
-        file.write_all(&bytes).await.with_path(&path)?;
-        file.write_all(b"\n").await.with_path(&path)?;
-        file.sync_all().await.with_path(&path)?;
-        sync_parent(&path)?;
-        Ok(())
+        let result = async {
+            file.write_all(&bytes).await.with_path(&path)?;
+            file.write_all(b"\n").await.with_path(&path)?;
+            file.sync_all().await.with_path(&path)?;
+            sync_parent(&path)?;
+            Ok(())
+        }
+        .await;
+        if result.is_err() {
+            self.release_reservation(dataset_id).await?;
+        }
+        result
     }
 
     async fn verify_reservation(&self, job: &ImportJob) -> StorageResult<()> {
@@ -372,6 +390,21 @@ impl ImportService {
                 "destination_exists",
                 "destination dataset appeared before publication",
             ));
+        }
+        Ok(())
+    }
+
+    // Call under mutation_lock. A terminal job can outlive reuse of its destination.
+    async fn release_inactive_reservation(&self, dataset_id: &DatasetId) -> StorageResult<()> {
+        let path = self.reservation_path(dataset_id);
+        if tokio::fs::try_exists(&path).await.with_path(&path)?
+            && !self
+                .list_jobs_internal()
+                .await?
+                .iter()
+                .any(|job| &job.destination_dataset_id == dataset_id && !job.phase.terminal())
+        {
+            self.release_reservation(dataset_id).await?;
         }
         Ok(())
     }

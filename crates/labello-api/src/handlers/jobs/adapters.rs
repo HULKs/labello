@@ -10,7 +10,12 @@ pub(super) enum Adapter {
     Import,
 }
 
-pub(super) const REGISTERED: &[Adapter] = &[Adapter::Ingest, Adapter::Export, Adapter::Snapshot, Adapter::Import];
+pub(super) const REGISTERED: &[Adapter] = &[
+    Adapter::Ingest,
+    Adapter::Export,
+    Adapter::Snapshot,
+    Adapter::Import,
+];
 
 impl Adapter {
     pub(super) async fn list(self, state: &ApiState, user: &UserId) -> ApiResult<Vec<JobResource>> {
@@ -138,10 +143,7 @@ impl Adapter {
                     .ok_or_else(|| ApiError::NotFound("job".into()))?;
                 let id = id.into();
                 let resource = service.job(&id, user).await?.resource();
-                if resource.outcome == Some(JobOutcome::Cancelled) {
-                    return Ok(resource);
-                }
-                if !resource.cancelable {
+                if !resource.cancelable && resource.outcome != Some(JobOutcome::Cancelled) {
                     return Err(ApiError::Conflict("import cannot be cancelled".into()));
                 }
                 Ok(service.cancel(&id, user).await?.resource())

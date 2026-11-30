@@ -159,6 +159,51 @@ pub(super) fn preflight(
             None,
         );
     }
+    // Project the exact bytes commit will persist, including replay and domain validation.
+    if !diagnostics.values.values().any(|value| value.blocks_commit) {
+        let projected = (|| {
+            let tasks = super::builder::output_tasks(&ir, &request, &class_ids, &task_ids, limits)?;
+            let projection = super::builder::ImageProjection::new(
+                job, &ir, &request, &class_ids, &task_ids, &tasks, limits,
+            );
+            let mut count = 0;
+            for (hash, keys) in &canonical {
+                check_cancelled(cancelled)?;
+                count += projection
+                    .generate(
+                        &keys[0],
+                        &labello_domain::ImageId::from_blake3_hex(hash),
+                        &mut BTreeMap::new(),
+                    )?
+                    .annotation_count;
+            }
+            if count != output_annotations {
+                return Err(import_error(
+                    "plan_output_mismatch",
+                    "generated annotation count differs from preflight",
+                ));
+            }
+            Ok(())
+        })();
+        if let Err(error) = projected {
+            let (code, summary) = match &error {
+                StorageError::Import { code, message } => (code.as_str(), message.as_str()),
+                _ => (
+                    "output_invalid",
+                    "generated image annotations or workflow state are invalid",
+                ),
+            };
+            diagnostics.add(
+                code,
+                DiagnosticSeverity::Error,
+                summary,
+                true,
+                false,
+                false,
+                None,
+            );
+        }
+    }
     let coverage = coverage_totals(&ir, &request, &task_ids, canonical_keys, cancelled)?;
     let mut direct_geometry_by_category = BTreeMap::<&str, (bool, bool)>::new();
     for object in &ir.objects {

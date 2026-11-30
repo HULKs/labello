@@ -90,9 +90,14 @@ The common job list exposes the creator's imports and their last durable progres
    generation, and records its fingerprint.
 5. Preflight parses the selected descriptors, validates image bytes and source
    semantics, and produces aggregate findings plus bounded diagnostics.
+   It generates each canonical image’s initialization event and replays its
+   state in memory. Generated tasks, annotations per image, and serialized
+   event and state sizes must fit their limits before a draft receives an
+   accepted hash. One pose object can contribute both a box and a skeleton.
 6. The administrator maps source categories, geometry, tasks, skeletons,
    coverage, and compatibility policies. Any request-affecting edit
-   invalidates the previously accepted plan.
+   invalidates the previously accepted plan. A failed destination edit keeps
+   the previous destination reserved and releases the proposed destination.
 7. Commit builds a complete native dataset in staging, verifies that caches
    replay exactly from event logs, and publishes with an atomic no-replace
    rename.

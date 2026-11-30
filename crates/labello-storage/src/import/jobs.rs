@@ -29,7 +29,8 @@ impl ImportService {
                 "destination cannot be edited in this phase",
             ));
         }
-        let old_id = job.destination_dataset_id.clone();
+        let original = job.clone();
+        let old_id = original.destination_dataset_id.clone();
         if old_id == dataset_id && job.destination_name == name {
             return Ok(());
         }
@@ -53,9 +54,28 @@ impl ImportService {
             job.phase = ImportJobPhase::Sealed;
         }
         // Recovery removes reservations unreferenced by the durable job after either crash boundary.
-        self.save_job(&job).await?;
-        if old_id != dataset_id {
-            self.release_reservation(&old_id).await?;
+        if let Err(error) = self.save_job(&job).await {
+            // Directory sync can fail after the replacement became visible.
+            if self.load_job(id).await? != original {
+                self.persist_job(&original).await?;
+            }
+            if old_id != dataset_id {
+                self.release_reservation(&dataset_id).await?;
+            }
+            return Err(error);
+        }
+        if old_id != dataset_id
+            && let Err(error) = self.release_reservation(&old_id).await
+        {
+            if !tokio::fs::try_exists(self.reservation_path(&old_id))
+                .await
+                .with_path(self.reservation_path(&old_id))?
+            {
+                self.create_reservation(&old_id, owner).await?;
+            }
+            self.persist_job(&original).await?;
+            self.release_reservation(&dataset_id).await?;
+            return Err(error);
         }
         Ok(())
     }
@@ -124,17 +144,6 @@ impl ImportService {
         self.create_reservation(&request.destination_dataset_id, &owner)
             .await?;
         let destination_dataset_id = request.destination_dataset_id.clone();
-        #[cfg(test)]
-        if self
-            .fail_create_after_reservation
-            .swap(false, std::sync::atomic::Ordering::AcqRel)
-        {
-            self.release_reservation(&destination_dataset_id).await?;
-            return Err(import_error(
-                "injected_create_failure",
-                "injected failure after reservation creation",
-            ));
-        }
         let import_id = ImportId::from(format!("imp_{}", uuid::Uuid::new_v4().simple()));
         let timestamp = now();
         let job = ImportJob {
@@ -169,12 +178,7 @@ impl ImportService {
                 .with_path(&job_dir)?;
             set_private_permissions(&job_dir)?;
             source::save_source_index(&job_dir, &SourceIndex::default()).await?;
-            crate::fsjson::write_json_with_notice(
-                &job_dir.join(JOB_FILE),
-                &job,
-                self.control_store.owner_notice(&job.owner_user_id),
-            )
-            .await?;
+            self.persist_job(&job).await?;
             Ok(job.clone())
         }
         .await;
@@ -184,7 +188,7 @@ impl ImportService {
                 self.control_store.owner_notice(&job.owner_user_id),
             )
             .await;
-            let _ = self.release_reservation(&destination_dataset_id).await;
+            self.release_reservation(&destination_dataset_id).await?;
         }
         create_result
     }

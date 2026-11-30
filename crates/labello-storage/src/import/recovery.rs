@@ -2,6 +2,7 @@ use super::*;
 
 impl ImportService {
     pub async fn cancel(&self, import_id: &ImportId, owner: &UserId) -> StorageResult<ImportJob> {
+        let _guard = self.mutation_lock.lock().await;
         let mut job = self.load_owned_job(import_id, owner).await?;
         if matches!(
             job.phase,
@@ -15,11 +16,11 @@ impl ImportService {
         if job.phase != ImportJobPhase::Cancelled {
             job.phase = ImportJobPhase::Cancelled;
             self.save_job(&job).await?;
-            for child in [source::SOURCE_DIR, "spool", "diagnostics", "output"] {
-                remove_if_exists(&self.job_dir(import_id).join(child)).await?;
-            }
-            self.release_reservation(&job.destination_dataset_id)
-                .await?;
+        }
+        self.release_inactive_reservation(&job.destination_dataset_id)
+            .await?;
+        for child in [source::SOURCE_DIR, "spool", "diagnostics", "output"] {
+            remove_if_exists(&self.job_dir(import_id).join(child)).await?;
         }
         Ok(job)
     }
@@ -176,7 +177,7 @@ impl ImportService {
                 job.phase = ImportJobPhase::Expired;
                 self.save_job(&job).await?;
                 self.active_builds.lock().remove(&job.import_id);
-                self.release_reservation(&job.destination_dataset_id)
+                self.release_inactive_reservation(&job.destination_dataset_id)
                     .await?;
                 crate::fsjson::remove_directory_with_notice(
                     self.job_dir(&job.import_id),

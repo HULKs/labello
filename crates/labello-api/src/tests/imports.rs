@@ -670,6 +670,20 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             "source":sealed_job["recovery"]["source"], "attestations":sealed_job["recovery"]["attestations"],"authority":"final"
         })).await;
         assert_eq!(preview.0, StatusCode::OK, "{}", preview.1);
+        if profile == "coco_keypoints_gt_v1" {
+            let mut config = labello_storage::ImportConfig { enabled: true, ..Default::default() };
+            config.limits.annotations_per_image = 1;
+            let service = labello_storage::ImportService::new(temp.path(), config).await.unwrap();
+            app = router(ApiState::new(temp.path()).with_bootstrap_admins([UserId::from("admin")]).with_import_service(service));
+            let blocked = import_json_request(&app, "POST", &format!("/jobs/import/{import_id}/dry-run"), "admin", None, json!({
+                "revision": preview.1["revision"], "source": sealed_job["recovery"]["source"], "attestations": sealed_job["recovery"]["attestations"], "authority": "final"
+            })).await;
+            assert_eq!(blocked.0, StatusCode::OK, "{}", blocked.1);
+            assert_eq!(blocked.1["summary"]["annotations"], 2);
+            assert!(blocked.1["acceptedHash"].is_null());
+            assert!(blocked.1["diagnostics"].as_array().unwrap().iter().any(|d| d["id"] == "annotations_per_image_limit" && d["blocking"] == true));
+            app = restarted_import_router(temp.path()).await;
+        }
         if case_index == 4 {
             let key = preview.1["mappings"]["categoryMappings"][0]["sourceCategoryKey"]
                 .as_str()
