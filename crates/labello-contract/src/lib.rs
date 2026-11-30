@@ -2,6 +2,7 @@
 
 pub mod capabilities;
 pub mod inspection;
+pub mod predictions;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

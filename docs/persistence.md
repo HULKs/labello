@@ -549,6 +549,12 @@ A cache using an earlier projection is replayed even if its event sequence match
 Snapshots and offline bundles retain these fields. See
 [workflow events](event-history.md#objects-and-overview-events) for replay semantics.
 
+Prediction jobs project the private prelabel run records into Activity. New explicit
+runs retain the requesting user. Older runs and automatic preparation can have
+no recorded creator. Paused workflow/model scopes retain their update time and
+associated run ID when one exists. Older controls decode absent fields as unknown.
+These additions preserve the existing event format and displayed evidence.
+
 Unused prediction files remain private derived data. Seen prediction geometry and
 signed evidence are captured in the image's authoritative preparation events, so
 reset, expiry or removal of private result files cannot erase displayed work.

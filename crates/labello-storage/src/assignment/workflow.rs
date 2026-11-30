@@ -117,7 +117,7 @@ fn candidates(
                 WorkflowVariant::Overview
                     if pending.is_empty()
                         && state.workflow_preparations[&task.task_id].status
-                            == labello_domain::WorkflowPreparationStatus::Ready =>
+                            != labello_domain::WorkflowPreparationStatus::Pending =>
                 {
                     vec![WorkflowItem::Overview]
                 }
@@ -1387,7 +1387,7 @@ impl DatasetRepository {
             let valid = match &captured.item {
                 WorkflowItem::Object { object } => preparation.objects.contains(object),
                 WorkflowItem::Overview => {
-                    preparation.status == labello_domain::WorkflowPreparationStatus::Ready
+                    preparation.status != labello_domain::WorkflowPreparationStatus::Pending
                         && state.workflow_pending_objects(context.task_id).is_empty()
                 }
             };

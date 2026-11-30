@@ -111,7 +111,8 @@ Labello is under active development. These boundaries matter when choosing it:
   with model inspection, named outputs and explicit class mappings.
   Server inference tries CUDA/WebGPU when native providers are installed, with CPU
   fallback. Server generation requires Linux and an operator-managed model
-  directory. Dataset-managed preparation covers boxes and poses; external prediction
+  directory. Administrators can preview reuse and generate box or pose predictions.
+  A failed prediction leaves untouched images available for manual annotation. External prediction
   import is unavailable. Annotators cannot select or generate their own prelabels.
 - Tutorials render text only. Review has no swipe controls. Pen events have
   focused Chromium/WebKit coverage. After pen detection, fingers navigate without

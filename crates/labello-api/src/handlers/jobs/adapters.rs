@@ -4,22 +4,29 @@ use super::*;
 
 #[derive(Clone, Copy)]
 pub(super) enum Adapter {
+    Prelabel,
     Ingest,
     Export,
     Snapshot,
     Import,
 }
 
-pub(super) const REGISTERED: &[Adapter] = &[
-    Adapter::Ingest,
-    Adapter::Export,
-    Adapter::Snapshot,
-    Adapter::Import,
-];
+pub(super) const REGISTERED: &[Adapter] = &[Adapter::Ingest, Adapter::Export, Adapter::Snapshot, Adapter::Import, Adapter::Prelabel];
 
 impl Adapter {
     pub(super) async fn list(self, state: &ApiState, user: &UserId) -> ApiResult<Vec<JobResource>> {
         match self {
+            Self::Prelabel => {
+                if state.prelabel_available() {
+                    state
+                        .prelabel_service()?
+                        .prediction_jobs()
+                        .await
+                        .map_err(prelabels::failure)
+                } else {
+                    Ok(vec![])
+                }
+            }
             Self::Snapshot => Ok(state
                 .snapshot_jobs
                 .list()
@@ -62,6 +69,7 @@ impl Adapter {
         user: &UserId,
     ) -> ApiResult<Option<JobResource>> {
         match self {
+            Self::Prelabel => Ok(self.list(state).await?.into_iter().find(|r| r.id == id)),
             Self::Export => match state.export_service() {
                 Some(service) => service.resource(id).await.map_err(exports::map_failure),
                 None => Ok(None),
@@ -117,6 +125,29 @@ impl Adapter {
         user: &UserId,
     ) -> ApiResult<JobResource> {
         match self {
+            Self::Prelabel => {
+                let resource = self
+                    .lookup(state, id)
+                    .await?
+                    .ok_or_else(|| ApiError::NotFound("job".into()))?;
+                let dataset = DatasetId::from(
+                    resource
+                        .dataset
+                        .ok_or_else(|| ApiError::NotFound("dataset".into()))?,
+                );
+                state
+                    .prelabel_service()?
+                    .command(
+                        &dataset,
+                        state.repo(&dataset)?.as_ref().clone(),
+                        labello_domain::PrelabelAdminCommand::Cancel { run_id: id.into() },
+                    )
+                    .await
+                    .map_err(prelabels::failure)?;
+                self.lookup(state, id)
+                    .await?
+                    .ok_or_else(|| ApiError::NotFound("job".into()))
+            }
             Self::Snapshot => Ok(state.snapshot_jobs.cancel(parse_id(id)?).await?.resource),
             Self::Export => {
                 let resource = self

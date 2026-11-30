@@ -55,6 +55,12 @@ pub struct IngestCounts {
 #[serde(rename_all = "camelCase")]
 pub enum JobPayload {
     Ingest(IngestCounts),
+    Prelabel {
+        generated: u32,
+        empty: u32,
+        failed: u32,
+        skipped: u32,
+    },
     Export {
         images: u32,
         objects: u32,

@@ -19,7 +19,11 @@ impl DatasetRepository {
                 if state
                     .workflow_preparations
                     .get(&task.task_id)
-                    .is_some_and(|p| p.config_digest == config_digest)
+                    .is_some_and(|p| {
+                        p.config_digest == config_digest
+                            && (config_digest.is_none()
+                                || p.status != WorkflowPreparationStatus::Pending)
+                    })
                 {
                     continue;
                 }
@@ -29,7 +33,7 @@ impl DatasetRepository {
                     config_digest.clone(),
                     None,
                     if config_digest.is_some() {
-                        WorkflowPreparationStatus::Pending
+                        WorkflowPreparationStatus::Failed
                     } else {
                         WorkflowPreparationStatus::Ready
                     },

@@ -414,7 +414,6 @@ impl Fixture {
                 .unwrap(),
             execution: None,
             from_batch: true,
-            browser_grant: None,
         }
     }
     async fn reset(&self) {
@@ -965,4 +964,97 @@ async fn sessions_report_prelabel_availability_without_requiring_generation() {
             .unwrap();
         assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
     }
+}
+
+#[tokio::test]
+async fn prediction_selection_is_revision_pinned_and_admitted_once() {
+    let f = Fixture::new().await;
+    let state = ApiState::new(f._temp.path()).with_prelabel_service(f.service.clone());
+    let app = production_router(state.clone());
+    let session = state.create_session("admin".into()).unwrap();
+    let submit = async |uri: &str, body: Value, csrf: &str| {
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header(
+                        header::COOKIE,
+                        format!("labello_session={}", session.cookie),
+                    )
+                    .header(crate::csrf::HEADER, csrf)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    };
+    let selection = json!({"workflowIds":["bounding_box:pixel"]});
+    let base = "/datasets/ds/predictions";
+    let dry_run = format!("{base}/dry-run");
+    assert_eq!(
+        submit(&dry_run, selection.clone(), "invalid")
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let estimate = response_json(submit(&dry_run, selection.clone(), &session.csrf).await).await;
+    assert_eq!(estimate["workflows"][0]["reusable"], 1);
+    let input = json!({"selection":selection,"revision":estimate["revision"]});
+    let route = format!("{base}/generate");
+    assert_eq!(
+        f.request("POST", &route, "other_annotator", input.clone())
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let mut changes = state.changes.subscribe();
+    let job = response_json(submit(&route, input.clone(), &session.csrf).await).await;
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            if let labello_storage::changes::Change::JobProgress(
+                dataset,
+                id,
+                labello_contract::jobs::JobPhase::Finished,
+                progress,
+            ) = changes.recv().await.unwrap()
+            {
+                assert_eq!(dataset.as_str(), "ds");
+                assert_eq!(id.to_string(), job["id"]);
+                assert_eq!(progress.processed, 1);
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(job["kind"], "prelabel");
+    let before = response_json(f.request("GET", "/jobs", "admin", json!({})).await).await;
+    let stale = f.request("POST", &route, "admin", input).await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        response_json(stale).await["fieldErrors"][0]["code"],
+        "staleRevision"
+    );
+    let after = response_json(f.request("GET", "/jobs", "admin", json!({})).await).await;
+    assert_eq!(
+        before.as_array().unwrap().len(),
+        after.as_array().unwrap().len()
+    );
+    f.reset().await;
+    let rows = response_json(f.request("GET", base, "admin", json!({})).await).await;
+    assert_eq!(rows[0]["preparation"]["status"], "paused");
+    assert_eq!(rows[0]["runId"], job["id"]);
+    assert!(rows[0]["updatedAt"].is_string());
+    let mut paused = response_json(submit(&dry_run, selection.clone(), &session.csrf).await).await;
+    let recorded: Value = serde_json::from_str(include_str!(
+        "../../../labello-contract/fixtures/prediction-selection.json"
+    ))
+    .unwrap();
+    // These fields are minted by the run and checked above.
+    paused["revision"] = recorded["dryRun"]["revision"].clone();
+    assert_eq!(paused["workflows"][0]["runId"], job["id"]);
+    paused["workflows"][0]["runId"] = recorded["dryRun"]["workflows"][0]["runId"].clone();
+    assert_eq!(json!({"selection":selection, "dryRun":paused}), recorded);
 }

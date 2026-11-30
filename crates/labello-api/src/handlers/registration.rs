@@ -221,6 +221,24 @@ fn documented_routes(
             }),
         )
         .api_route(
+            "/datasets/{dataset_id}/predictions",
+            get_with(prelabels::predictions, |op| {
+                op.id("listPredictions").security_requirement("session")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/predictions/dry-run",
+            post_with(prelabels::dry_run, |op| {
+                contract::work_command(op).id("predictionDryRun")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/predictions/generate",
+            post_with(prelabels::generate, |op| {
+                contract::work_command(op).id("generatePredictions")
+            }),
+        )
+        .api_route(
             "/capabilities",
             get_with(capabilities::manifest, |op| op.id("kindCapabilities")),
         )

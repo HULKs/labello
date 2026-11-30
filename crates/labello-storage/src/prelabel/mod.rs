@@ -19,6 +19,7 @@ mod admission;
 mod files;
 mod predictions;
 mod runs;
+mod selection;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -28,6 +29,8 @@ pub use predictions::AcceptanceGuard;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PrelabelFailure {
+    #[error("dataset administration permission is required")]
+    RoleDenied,
     #[error("invalid prelabel configuration or model contract")]
     Invalid,
     #[error("prelabel data is unavailable")]
@@ -166,6 +169,10 @@ impl Default for Control {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct ScopeControl {
+    #[serde(default)]
+    updated_at: Option<Timestamp>,
+    #[serde(default)]
+    run_id: Option<String>,
     task_id: TaskId,
     config_id: PrelabelConfigId,
     generation: u64,
@@ -183,6 +190,8 @@ struct CachedResult {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Run {
+    #[serde(default)]
+    creator: Option<UserId>,
     summary: PrelabelRunSummary,
     items: Vec<WorkItem>,
     #[serde(default)]
@@ -296,6 +305,24 @@ impl PrelabelService {
     async fn commit(&self, dataset: &DatasetId, guard: &mut Control, next: Control) -> Result<()> {
         // Publish durable control first; a failed write must never appear successful in memory.
         self.persist(dataset, &next).await?;
+        if let Some(feed) = self.inner.feed.read().as_ref() {
+            for run in &next.runs {
+                if guard.runs.iter().any(|old| old.summary == run.summary) {
+                    continue;
+                }
+                // Older managed run IDs have a prefix. Their dataset notice
+                // still prompts Activity to fetch the original opaque ID.
+                if let Ok(id) = uuid::Uuid::parse_str(&run.summary.run_id) {
+                    let job = run.resource(dataset);
+                    feed.publish(crate::changes::Change::JobProgress(
+                        dataset.clone(),
+                        id,
+                        job.phase,
+                        job.progress,
+                    ));
+                }
+            }
+        }
         *guard = next;
         Ok(())
     }
@@ -316,7 +343,10 @@ impl PrelabelService {
         }
     }
 
-    pub async fn model(&self, config: &PrelabelConfig) -> Result<Vec<u8>> {
+    async fn model(&self, config: &PrelabelConfig) -> Result<Vec<u8>> {
+        if !matches!(config.execution, PrelabelExecution::ServerSide { .. }) {
+            return Err(PrelabelFailure::ModelInvalid);
+        }
         config.validate().map_err(|_| PrelabelFailure::Invalid)?;
         let model = self.model_file(&config.model.location)?;
         if config
@@ -421,7 +451,11 @@ fn configuration<'a>(
     config
         .validate_for_task(task)
         .map_err(|_| PrelabelFailure::Invalid)?;
-    Ok((task, config, digest(&(task, config))?))
+    Ok((
+        task,
+        config,
+        prediction_configuration_digest(metadata, task, config),
+    ))
 }
 
 fn server_cpu() -> PrelabelExecutionKind {
