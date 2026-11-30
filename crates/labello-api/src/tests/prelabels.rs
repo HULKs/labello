@@ -10,7 +10,19 @@ impl PrelabelRunner for Runner {
                 model_digest: "a".repeat(64),
                 inputs: vec![],
                 input_size: Some(320),
-                outputs: vec![],
+                outputs: vec![PrelabelModelOutput {
+                    tensor: PrelabelTensor {
+                        name: "output0".into(),
+                        data_type: "float32".into(),
+                        shape: vec![],
+                    },
+                    profile: Some(YoloOutputProfile {
+                        class_count: 1,
+                        class_names: vec![],
+                        keypoint_count: 0,
+                    }),
+                    problem: None,
+                }],
                 problem: None,
             })
         })

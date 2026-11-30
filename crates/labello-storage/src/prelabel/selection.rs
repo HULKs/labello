@@ -22,6 +22,10 @@ impl PrelabelService {
         let mut estimates = Vec::new();
         let mut items = Vec::new();
         let mut identities = Vec::new();
+        let mut availability = blake3::Hasher::new();
+        let mut additional = 0;
+        let mut retained_bytes: u64 = control.results.values().map(|r| r.bytes).sum();
+        let mut bytes_blocked = false;
         for task in &metadata.tasks {
             let id = task.task_id.to_string();
             let Some(first) = task.prelabel_config_ids.first() else {
@@ -59,14 +63,11 @@ impl PrelabelService {
             };
             let mut preparation = Preparation::Prepared;
             let config_digest = config.map(|c| prediction_configuration_digest(&metadata, task, c));
-            let model_digest = match config {
-                Some(c) if matches!(c.execution, PrelabelExecution::ServerSide { .. }) => self
-                    .model(c)
-                    .await
-                    .ok()
-                    .map(|m| blake3::hash(&m).to_hex().to_string()),
-                _ => None,
+            let model = match config {
+                Some(c) => self.model(c).await.ok(),
+                None => None,
             };
+            let model_digest = model.as_ref().map(|m| blake3::hash(m).to_hex().to_string());
             identities.push((
                 id.clone(),
                 config_digest.clone(),
@@ -81,8 +82,25 @@ impl PrelabelService {
             } else if generation.paused {
                 estimate.blockers.push(PredictionBlocker::Paused);
                 preparation = Preparation::Paused { scope: scope() };
-            } else if let (Some(model_digest), Some(config_digest)) = (model_digest, config_digest)
-            {
+            } else if let (Some(model_digest), Some(config_digest), Some(model), Some(spec)) = (
+                model_digest,
+                config_digest,
+                model,
+                config.and_then(|c| c.yolo.as_ref()),
+            ) {
+                let inspection = self.inner.runner.inspect(model).await;
+                let compatible = match inspection {
+                    Ok(inspection) => inspection.supports(spec),
+                    Err(PrelabelFailure::ModelInvalid) => false,
+                    Err(error) => return Err(error),
+                };
+                if !compatible {
+                    estimate.blockers.push(PredictionBlocker::ModelIncompatible);
+                    preparation = Preparation::Failed {
+                        reason: PredictionBlocker::ModelIncompatible,
+                    };
+                }
+                let mut unavailable = 0;
                 for record in metadata.images.values() {
                     let state = repo
                         .workflow_polling_state(&record.image_id, metadata.bounding_box_visibility)
@@ -104,12 +122,26 @@ impl PrelabelService {
                         outcome: PrelabelItemOutcome::Pending,
                     };
                     let key = predictions::result_key(&item)?;
-                    if control.results.get(&key).is_some_and(|r| {
-                        r.created_at
-                            + std::time::Duration::from_secs(self.inner.limits.retention_seconds)
-                            > now()
-                    }) {
+                    let available = files::image_available(repo, record);
+                    let reusable = self
+                        .retained_response(&metadata.dataset_id, control, &item)
+                        .await?
+                        .is_some();
+                    availability.update(key.as_bytes());
+                    availability.update(&[available as u8, reusable as u8]);
+                    unavailable += u32::from(!available);
+                    if reusable {
                         estimate.reusable += 1;
+                    } else {
+                        if let Some(old) = control.results.get(&key) {
+                            retained_bytes = retained_bytes.saturating_sub(old.bytes);
+                        } else {
+                            additional += 1;
+                        }
+                        // Even an empty result occupies three bytes on disk ("[]\n").
+                        retained_bytes = retained_bytes.saturating_add(3);
+                        bytes_blocked |= retained_bytes > self.inner.limits.max_total_result_bytes
+                            || self.inner.limits.max_result_bytes < 2;
                     }
                     match state
                         .workflow_preparations
@@ -139,6 +171,11 @@ impl PrelabelService {
                             estimate.blockers.push(PredictionBlocker::CapacityReached);
                         }
                     }
+                }
+                if unavailable > 0 {
+                    estimate
+                        .blockers
+                        .push(PredictionBlocker::ImagesUnavailable { count: unavailable });
                 }
             } else {
                 estimate.blockers.push(PredictionBlocker::ModelUnavailable);
@@ -180,7 +217,29 @@ impl PrelabelService {
                 estimate.blockers.push(PredictionBlocker::NoEligibleImages);
             }
         }
-        let revision = digest(&(&metadata.dataset_id, identities, &items, &estimates))?;
+        for estimate in &mut estimates {
+            if self
+                .inner
+                .limits
+                .result_count_exceeded(control.results.len(), additional)
+            {
+                estimate.blockers.push(PredictionBlocker::ResultLimit {
+                    projected: u32::try_from(control.results.len() + additional)
+                        .map_err(|_| PrelabelFailure::Limit)?,
+                    limit: self.inner.limits.max_retained_results as u32,
+                });
+            }
+            if bytes_blocked {
+                estimate.blockers.push(PredictionBlocker::ResultBytesLimit);
+            }
+        }
+        let revision = digest(&(
+            &metadata.dataset_id,
+            identities,
+            &items,
+            &estimates,
+            availability.finalize().to_hex().as_str(),
+        ))?;
         Ok(SelectionPlan {
             workflows,
             estimate: PredictionDryRun {
@@ -196,6 +255,7 @@ impl PrelabelService {
         dataset: &DatasetId,
         repo: &DatasetRepository,
     ) -> Result<Vec<PredictionWorkflow>> {
+        let _permit = self.inner.workers.interactive().await?;
         let control = self.lock(dataset).await?;
         Ok(self.selection_plan(&control, repo, None).await?.workflows)
     }
@@ -206,6 +266,7 @@ impl PrelabelService {
         repo: &DatasetRepository,
         selection: &PredictionSelection,
     ) -> Result<PredictionDryRun> {
+        let _permit = self.inner.workers.interactive().await?;
         let mut control = self.lock(dataset).await?;
         self.prune(dataset, &mut control).await?;
         Ok(self
@@ -221,6 +282,7 @@ impl PrelabelService {
         creator: UserId,
         request: GeneratePredictions,
     ) -> Result<JobResource> {
+        let _permit = self.inner.workers.interactive().await?;
         let mut control = self.lock(dataset).await?;
         self.prune(dataset, &mut control).await?;
         let config = repo
@@ -288,18 +350,8 @@ impl PrelabelService {
                 blockers: vec![],
             },
         };
-        let mut next = control.clone();
-        next.runs.push(run);
-        self.commit(dataset, &mut control, next).await?;
-        self.start_locked(dataset, repo, &run_id, false, control)
-            .await?;
-        let control = self.lock(dataset).await?;
-        Ok(control
-            .runs
-            .iter()
-            .find(|r| r.summary.run_id == run_id)
-            .ok_or(PrelabelFailure::NotFound)?
-            .resource(dataset))
+        self.start_locked(dataset, repo, &run_id, false, control, Some(run))
+            .await
     }
 
     pub async fn prediction_jobs(&self) -> Result<Vec<JobResource>> {

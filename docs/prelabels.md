@@ -236,8 +236,13 @@ Obsolete results cannot publish into unused work. Compatible retained results ar
 reused without rerunning inference.
 
 The Predictions API lists bound box and pose workflows. A selection dry run
-reports reuse, blockers and pause scopes. Generate checks its revision under the
-dataset guard before admitting a job. The session SSE feed delivers job progress after durable checkpoints. Reconnect
+checks the selected model output against the workflow's input size, classes and
+keypoints. It counts unavailable image sources and readable retained results,
+projects the retained result count, and checks whether even empty results would
+exceed the byte limits. It reports blockers and pause scopes per workflow.
+Generate repeats these checks under the dataset guard. Changes in source availability
+or result reuse invalidate the revision. A rejected request creates no job.
+Image decoding and the actual result sizes are checked during execution. The session SSE feed delivers job progress after durable checkpoints. Reconnect
 reads the job resource for the current counts. A failed prediction leaves manual Overview
 available on untouched images. The legacy Automation panel still exposes its
 original box selection and administrative reset, resume and retry controls.

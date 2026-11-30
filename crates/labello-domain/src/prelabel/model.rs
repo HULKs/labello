@@ -43,6 +43,22 @@ pub struct PrelabelModelInspection {
     pub problem: Option<String>,
 }
 
+impl PrelabelModelInspection {
+    pub fn supports(&self, spec: &YoloModelSpec) -> bool {
+        let output = match &spec.output_name {
+            Some(name) => self.outputs.iter().find(|o| &o.tensor.name == name),
+            None if self.outputs.len() == 1 => self.outputs.first(),
+            None => None,
+        };
+        self.problem.is_none()
+            && self.input_size == Some(spec.input_size)
+            && output.and_then(|o| o.profile.as_ref()).is_some_and(|p| {
+                p.class_count as usize == spec.model_class_count()
+                    && p.keypoint_count as usize == spec.keypoints.len()
+            })
+    }
+}
+
 impl ModelSpec {
     pub fn validate_location(location: &str) -> DomainResult<()> {
         if location.is_empty()

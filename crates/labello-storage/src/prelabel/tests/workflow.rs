@@ -1,3 +1,4 @@
+mod selection;
 use super::*;
 use crate::assignment::AssignmentContext;
 
@@ -249,7 +250,11 @@ async fn managed_predictions_refresh_unseen_claims_and_preserve_seen_partial_sou
 
 #[tokio::test]
 async fn managed_pose_predictions_execute_on_the_server_and_split_skeleton_objects() {
-    let f = queue_fixture(Runner::default()).await;
+    let f = queue_fixture(Runner {
+        keypoints: 1,
+        ..Default::default()
+    })
+    .await;
     let mut metadata = f.repo.load_dataset_config().await.unwrap();
     metadata.tasks[0].annotation_type = AnnotationType::Skeleton;
     metadata.tasks[0].skeleton = Some(SkeletonSpec {

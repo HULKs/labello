@@ -7,6 +7,7 @@ struct Runner {
     execution: Option<PrelabelExecutionKind>,
     failures: AtomicUsize,
     empty: bool,
+    keypoints: u32,
     pause: Option<Arc<tokio::sync::Notify>>,
     started: tokio::sync::Notify,
     owners: std::sync::Mutex<Vec<InferenceOwner>>,
@@ -18,12 +19,25 @@ impl PrelabelRunner for Arc<Runner> {
     }
 
     fn inspect(&self, _model: Vec<u8>) -> crate::prelabel::ModelInspectionFuture {
-        Box::pin(async {
+        let keypoints = self.keypoints;
+        Box::pin(async move {
             Ok(PrelabelModelInspection {
                 model_digest: "a".repeat(64),
                 inputs: vec![],
                 input_size: Some(320),
-                outputs: vec![],
+                outputs: vec![PrelabelModelOutput {
+                    tensor: PrelabelTensor {
+                        name: "output0".into(),
+                        data_type: "float32".into(),
+                        shape: vec![],
+                    },
+                    profile: Some(YoloOutputProfile {
+                        class_count: 2,
+                        class_names: vec![],
+                        keypoint_count: keypoints,
+                    }),
+                    problem: None,
+                }],
                 problem: None,
             })
         })

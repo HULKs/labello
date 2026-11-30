@@ -11,7 +11,13 @@ pub(super) enum Adapter {
     Import,
 }
 
-pub(super) const REGISTERED: &[Adapter] = &[Adapter::Ingest, Adapter::Export, Adapter::Snapshot, Adapter::Import, Adapter::Prelabel];
+pub(super) const REGISTERED: &[Adapter] = &[
+    Adapter::Ingest,
+    Adapter::Export,
+    Adapter::Snapshot,
+    Adapter::Import,
+    Adapter::Prelabel,
+];
 
 impl Adapter {
     pub(super) async fn list(self, state: &ApiState, user: &UserId) -> ApiResult<Vec<JobResource>> {
@@ -69,7 +75,11 @@ impl Adapter {
         user: &UserId,
     ) -> ApiResult<Option<JobResource>> {
         match self {
-            Self::Prelabel => Ok(self.list(state).await?.into_iter().find(|r| r.id == id)),
+            Self::Prelabel => Ok(self
+                .list(state, user)
+                .await?
+                .into_iter()
+                .find(|r| r.id == id)),
             Self::Export => match state.export_service() {
                 Some(service) => service.resource(id).await.map_err(exports::map_failure),
                 None => Ok(None),
@@ -127,7 +137,7 @@ impl Adapter {
         match self {
             Self::Prelabel => {
                 let resource = self
-                    .lookup(state, id)
+                    .lookup(state, id, user)
                     .await?
                     .ok_or_else(|| ApiError::NotFound("job".into()))?;
                 let dataset = DatasetId::from(
@@ -144,7 +154,7 @@ impl Adapter {
                     )
                     .await
                     .map_err(prelabels::failure)?;
-                self.lookup(state, id)
+                self.lookup(state, id, user)
                     .await?
                     .ok_or_else(|| ApiError::NotFound("job".into()))
             }

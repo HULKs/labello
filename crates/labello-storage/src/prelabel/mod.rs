@@ -81,6 +81,10 @@ impl Default for PrelabelLimits {
     }
 }
 impl PrelabelLimits {
+    fn result_count_exceeded(&self, existing: usize, additional: usize) -> bool {
+        additional > 0 && existing.saturating_add(additional) > self.max_retained_results
+    }
+
     fn validate(&self) -> Result<()> {
         if self.max_concurrent_inferences == 0
             || self.max_concurrent_inferences > 8

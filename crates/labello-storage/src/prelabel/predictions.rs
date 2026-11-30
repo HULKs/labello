@@ -118,9 +118,11 @@ impl PrelabelService {
         }) else {
             return Ok(None);
         };
-        let suggestions = read_json(&self.directory(dataset)?.join(format!("result-{key}.json")))
-            .await
-            .map_err(|_| PrelabelFailure::Storage)?;
+        let path = self.directory(dataset)?.join(format!("result-{key}.json"));
+        let Ok(suggestions) = read_json(&path).await else {
+            // Derived files can be regenerated under the same result key.
+            return Ok(None);
+        };
         Ok(Some(PrelabelResponse {
             execution: Some(cached.execution.clone()),
             generation: item.generation.clone(),

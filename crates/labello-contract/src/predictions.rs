@@ -20,6 +20,10 @@ pub struct GeneratePredictions {
 pub enum PredictionBlocker {
     Disabled,
     ModelUnavailable,
+    ModelIncompatible,
+    ImagesUnavailable { count: u32 },
+    ResultLimit { projected: u32, limit: u32 },
+    ResultBytesLimit,
     GenerationFailed,
     Paused,
     JobActive,
