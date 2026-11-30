@@ -25,10 +25,26 @@
 		enabled: () => !!requested.datasetId && !!requested.taskId
 	});
 
+	// Every submission ends here: a click on Start labeling, Enter in a field
+	// (the browser clicks the submit button for it) and a script's
+	// requestSubmit. It activates for the press being handled now, so a key
+	// acts only on its fresh keydown and a pointer only for a press that began
+	// while both fields were filled.
 	function open(event: SubmitEvent) {
 		event.preventDefault();
-		// A form submission carries no press of its own; it still waits for all clear.
-		actions.activate('startWork', { from: null });
+		actions.activate('startWork');
+	}
+
+	// The browser submits on Space's release; submit on its keydown instead and
+	// cancel the key click, as completion buttons do. Validation still runs.
+	function keydown(event: KeyboardEvent) {
+		if (event.key !== ' ' || !(event.currentTarget instanceof HTMLButtonElement)) return;
+		event.preventDefault();
+		event.currentTarget.form?.requestSubmit(event.currentTarget);
+	}
+
+	function keyup(event: KeyboardEvent) {
+		if (event.key === ' ') event.preventDefault();
 	}
 </script>
 
@@ -61,6 +77,10 @@
 				spellcheck="false"
 			/>
 		</label>
-		<div><Button type="submit" variant="primary">{start.open}</Button></div>
+		<div>
+			<Button type="submit" variant="primary" onkeydown={keydown} onkeyup={keyup}>
+				{start.open}
+			</Button>
+		</div>
 	</form>
 </section>

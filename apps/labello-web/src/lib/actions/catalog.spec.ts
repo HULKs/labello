@@ -7,8 +7,10 @@ import {
 	chordFromEvent,
 	chordToString,
 	formatChord,
+	isApplePlatform,
 	parseChord,
-	spokenChord
+	spokenChord,
+	suppressesMetaKeyup
 } from './chords.js';
 import { placeActions } from './overflow.js';
 
@@ -102,6 +104,16 @@ describe('key chords', () => {
 		expect(spokenChord(redo, true)).toBe('Command+Shift+Z');
 		expect(formatChord(parseChord('ArrowLeft'), false)).toBe('←');
 		expect(ariaChord(parseChord('+'), false)).toBe('Plus');
+	});
+
+	it('scopes the Meta keyup workaround to macOS and iPadOS', () => {
+		// iPad Safari with a hardware keyboard drops the keyup of a key pressed
+		// with Meta, as macOS does; iPad is a release gate, so it is intended.
+		for (const platform of ['macOS', 'MacIntel', 'iPad'])
+			expect(suppressesMetaKeyup(platform), platform).toBe(true);
+		for (const platform of ['Windows', 'Win32', 'Linux x86_64', 'Android', 'Chrome OS', ''])
+			expect(suppressesMetaKeyup(platform), platform).toBe(false);
+		expect(isApplePlatform('iPad')).toBe(true);
 	});
 
 	it('reads events with the platform primary modifier', () => {

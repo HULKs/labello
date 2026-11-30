@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { suppressesMetaKeyup } from './chords.js';
 import { ActionRegistry } from './registry.svelte.js';
 
 /** A keyboard event dispatched on `target`, the way the window listener sees it. */
@@ -178,8 +179,10 @@ describe('shortcut dispatch', () => {
 		const key = (type: string, code: string, init: KeyboardEventInit = {}) =>
 			new KeyboardEvent(type, { key: code === 'Space' ? ' ' : code, code, ...init });
 
-		function setup(apple = false) {
-			const registry = new ActionRegistry({ apple });
+		function setup(apple = false, platform?: string) {
+			const registry = new ActionRegistry(
+				platform ? { apple, metaKeyupSuppressed: suppressesMetaKeyup(platform) } : { apple }
+			);
 			const state = { runs: 0, busy: false };
 			registry.register('confirmAndNext', {
 				run: () => {
@@ -303,16 +306,17 @@ describe('shortcut dispatch', () => {
 				expect(state.runs).toBe(1);
 			});
 
-		it('on macOS, ends a key pressed with Meta when Meta is released', () => {
-			const { registry, state } = setup(true);
-			registry.observeKeydown(meta('keydown'));
-			registry.observeKeydown(key('keydown', 'KeyK', { key: 'k', metaKey: true }));
-			registry.handleKeyup(meta('keyup'));
-			expect(registry.activate('confirmAndNext', { from: null })).toBe(true);
-			state.busy = false;
-			// No keyup for K arrives; Meta's release ended it, so the gate is clear.
-			expect(registry.activate('confirmAndNext', { from: null })).toBe(true);
-		});
+		for (const platform of [undefined, 'iPad'])
+			it(`on ${platform ?? 'macOS'}, ends a key pressed with Meta when Meta is released`, () => {
+				const { registry, state } = setup(true, platform);
+				registry.observeKeydown(meta('keydown'));
+				registry.observeKeydown(key('keydown', 'KeyK', { key: 'k', metaKey: true }));
+				registry.handleKeyup(meta('keyup'));
+				expect(registry.activate('confirmAndNext', { from: null })).toBe(true);
+				state.busy = false;
+				// No keyup for K arrives; Meta's release ended it, so the gate is clear.
+				expect(registry.activate('confirmAndNext', { from: null })).toBe(true);
+			});
 
 		it('elsewhere, waits for the keyup of a key pressed with Meta', () => {
 			const { registry, state, keyDown } = setup(false);

@@ -13,9 +13,12 @@
  *   released. A press that begins before then never activates. Held or
  *   overlapping presses therefore confirm at most one item; release
  *   everything and press again.
- * - Every path (button, shortcut, command search, menu, script or assistive
- *   technology) asks `activate`. One without a press needs only an available
- *   action and a clear gate.
+ * - Every path (button, shortcut, command search, menu, form submission,
+ *   script or assistive technology) asks `activate` with the press it came
+ *   from. One without a press needs only an available action and a clear gate.
+ * - Lost releases: window blur or a hidden page forgets every press. On Apple
+ *   platforms with Meta keyup suppression (macOS, iPadOS), Meta's release ends
+ *   the keys pressed while Meta was held; other held keys stay down.
  *
  * Presses are tracked on their own: keys by physical code, pointers by
  * `pointerId`. Pure bookkeeping: the registry translates DOM events and says
@@ -64,8 +67,9 @@ export class ActivationGate {
 	}
 
 	/**
-	 * Meta was released on macOS, which sends no keyup for a key pressed while
-	 * Meta was held. End exactly those presses; other held keys stay down.
+	 * Meta was released on an Apple platform with Meta keyup suppression
+	 * (macOS, iPadOS), which sends no keyup for a key pressed while Meta was
+	 * held. End exactly those presses; other held keys stay down.
 	 */
 	metaReleased(): void {
 		for (const [id, press] of this.#presses)

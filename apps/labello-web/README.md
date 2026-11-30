@@ -75,14 +75,19 @@ no third-party font and a future CSP needs no font origin.
     released. Held or overlapping presses confirm at most one item; release
     everything and press again.
   - Buttons, shortcuts, command search, the More menu, form submission,
-    scripts and assistive technology all take this path. An activation
-    without a press needs only an available action and a clear gate.
+    scripts and assistive technology all take this path, with the press that
+    started them. A form submits for the press being handled: Enter in a
+    field on its fresh keydown, Space on the submit button on its keydown
+    rather than its release, a click only for a press that began while the
+    form could start. An activation without a press needs only an available
+    action and a clear gate.
     Components never call the work coordinator's commands directly; a unit
     test (`command-routing.spec.ts`) fails if one does.
   - A key whose keyup is lost does not hold the gate forever: window blur and
-    a hidden page forget every press. On macOS, releasing Meta ends the keys
-    pressed while Meta was held, which never get a keyup there; other held
-    keys stay down.
+    a hidden page forget every press. On Apple platforms with Meta keyup
+    suppression (macOS, and iPadOS with a hardware keyboard), releasing Meta
+    ends the keys pressed while Meta was held, which never get a keyup there;
+    other held keys stay down.
 - Product strings, including action names, live in `src/lib/strings/en.ts`.
 
 In development, `/dev/gallery` shows every component with sample content and

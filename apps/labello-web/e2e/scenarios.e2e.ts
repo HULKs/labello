@@ -67,6 +67,69 @@ test('the start form is the intent: it opens the workflow with its next object',
 	expect(sent.acquire).toBe(1);
 });
 
+test.describe('the start form submits only for a press the gate admits', () => {
+	const workspaceHeading = (page: Page) =>
+		page.getByRole('heading', { name: 'Box drawn by an annotator' });
+
+	test('Space on Start labeling starts on its keydown, once', async ({ page }) => {
+		const sent = commands(page);
+		await page.goto('/?scenario=claimed');
+		await page.getByLabel('Dataset ID').fill('ds');
+		await page.getByLabel('Workflow ID').fill('bounding_box:pixel');
+		await startLabeling(page).focus();
+		await page.keyboard.down('Space');
+		// Work starts while Space is still held, not on its release.
+		await expect(workspaceHeading(page)).toBeVisible();
+		expect(sent.acquire).toBe(1);
+		await page.keyboard.up('Space');
+		await page.waitForTimeout(300);
+		expect(sent).toEqual({ acquire: 1, display: 1, confirm: 0 });
+	});
+
+	test('a Space press that began on an unfilled form starts nothing', async ({ page }) => {
+		const sent = commands(page);
+		await page.goto('/?scenario=claimed');
+		await page.getByLabel('Dataset ID').fill('ds');
+		await startLabeling(page).focus();
+		await page.keyboard.down('Space');
+		await page.getByLabel('Workflow ID').fill('bounding_box:pixel');
+		await startLabeling(page).focus();
+		await page.keyboard.up('Space');
+		await page.waitForTimeout(300);
+		await expect(page).toHaveURL(/\/\?scenario=claimed$/);
+		expect(sent.acquire).toBe(0);
+	});
+
+	test('a mouse press that began on an unfilled form starts nothing', async ({ page }) => {
+		const sent = commands(page);
+		await page.goto('/?scenario=claimed');
+		await page.getByLabel('Dataset ID').fill('ds');
+		await startLabeling(page).hover();
+		await page.mouse.down();
+		await page.getByLabel('Workflow ID').fill('bounding_box:pixel');
+		await page.mouse.up();
+		await page.waitForTimeout(300);
+		await expect(page).toHaveURL(/\/\?scenario=claimed$/);
+		expect(sent.acquire).toBe(0);
+
+		// A fresh click, begun with both fields filled, starts work.
+		await startLabeling(page).click();
+		await expect(workspaceHeading(page)).toBeVisible();
+		expect(sent.acquire).toBe(1);
+	});
+
+	test('Enter in a field starts work once', async ({ page }) => {
+		const sent = commands(page);
+		await page.goto('/?scenario=claimed');
+		await page.getByLabel('Dataset ID').fill('ds');
+		await page.getByLabel('Workflow ID').fill('bounding_box:pixel');
+		await page.getByLabel('Workflow ID').press('Enter');
+		await expect(workspaceHeading(page)).toBeVisible();
+		await page.waitForTimeout(300);
+		expect(sent).toEqual({ acquire: 1, display: 1, confirm: 0 });
+	});
+});
+
 for (const via of ['Space', 'click'] as const) {
 	test(`leaving the workflow for the same route without one blocks confirm by ${via}`, async ({
 		page

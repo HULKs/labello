@@ -56,12 +56,32 @@ export function chordToString(chord: Chord): string {
 		.join('+');
 }
 
-export function isApplePlatform(): boolean {
-	if (typeof navigator === 'undefined') return false;
-	const platform =
+/** The platform the browser reports, or '' outside a browser. */
+function platformName(): string {
+	if (typeof navigator === 'undefined') return '';
+	return (
 		(navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ??
-		navigator.platform;
-	return /mac|iphone|ipad|ipod/i.test(platform);
+		navigator.platform
+	);
+}
+
+const applePlatform = /mac|iphone|ipad|ipod/i;
+
+/** Apple platforms show Command, not Ctrl, as the primary modifier. */
+export function isApplePlatform(platform = platformName()): boolean {
+	return applePlatform.test(platform);
+}
+
+/**
+ * Apple platforms with Meta keyup suppression: macOS, and iPadOS with a
+ * hardware keyboard (Safari reports `MacIntel` there by default, `iPad`
+ * otherwise). A key pressed while Meta is held gets no keyup on them, so the
+ * activation gate ends those presses when Meta is released. macOS and iPadOS
+ * are the intended scope; iPhone and iPod match the same Apple platform test.
+ * Physical-device verification belongs to package 43.
+ */
+export function suppressesMetaKeyup(platform = platformName()): boolean {
+	return applePlatform.test(platform);
 }
 
 /** The chord a keyboard event produces, or undefined for a lone modifier. */

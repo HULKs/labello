@@ -9,7 +9,13 @@ import {
 	type BindingOverrides
 } from './catalog.js';
 import { ActivationGate, keyPress, pointerPress, type PressId } from './activation-gate.js';
-import { chordFromEvent, chordsEqual, isApplePlatform, type Chord } from './chords.js';
+import {
+	chordFromEvent,
+	chordsEqual,
+	isApplePlatform,
+	suppressesMetaKeyup,
+	type Chord
+} from './chords.js';
 
 export interface ActivationOptions {
 	/** The control's own availability, when it knows more (busy). */
@@ -113,6 +119,8 @@ export class ActionRegistry {
 	#handlers = new SvelteMap<ActionId, ActionHandler[]>();
 	overrides = $state<BindingOverrides>({});
 	readonly apple: boolean;
+	/** Meta's release ends the keys pressed with it (`suppressesMetaKeyup`). */
+	readonly metaKeyupSuppressed: boolean;
 	/** Which key and pointer presses may still activate a completion. Never rendered. */
 	#gate = new ActivationGate();
 	/** The last input event the gate has seen, so each one counts once. */
@@ -122,9 +130,13 @@ export class ActionRegistry {
 	/** The pointer released most recently, for clicks that do not name theirs. */
 	#lastPointer: number | undefined;
 
-	constructor(options: { overrides?: BindingOverrides; apple?: boolean } = {}) {
+	constructor(
+		options: { overrides?: BindingOverrides; apple?: boolean; metaKeyupSuppressed?: boolean } = {}
+	) {
 		this.overrides = options.overrides ?? {};
 		this.apple = options.apple ?? isApplePlatform();
+		this.metaKeyupSuppressed =
+			options.metaKeyupSuppressed ?? options.apple ?? suppressesMetaKeyup();
 	}
 
 	/**
@@ -279,8 +291,8 @@ export class ActionRegistry {
 	/** Window `keyup`. */
 	handleKeyup(event: KeyboardEvent): void {
 		this.#gate.keyUp(keyCode(event));
-		// macOS sends no keyup for keys pressed while Meta was held.
-		if (this.apple && event.key === 'Meta') this.#gate.metaReleased();
+		// macOS and iPadOS send no keyup for keys pressed while Meta was held.
+		if (this.metaKeyupSuppressed && event.key === 'Meta') this.#gate.metaReleased();
 		this.#handling(keyPress(keyCode(event)));
 	}
 
