@@ -125,8 +125,9 @@ scale + offset`); the image, the overlay and hit testing all use it, so
   builds `EditorChange` lists.
 - **Viewport.** `Viewport.svelte` owns navigation (wheel, pinch, middle or
   Ctrl drag, pan mode, Fit, Refocus), pointer capture and cancellation
-  (Escape, `pointercancel`, lost capture, and any transform change: Fit,
-  wheel, zoom steps, panning or a resize discard an unfinished gesture).
+  (Escape, `pointercancel`, lost capture, a resize, and every navigation
+  request: Fit, wheel, zoom steps, panning or Refocus discard an unfinished
+  gesture even when the view is already at its zoom limit).
   Switching an editor to read-only also discards it, and undo, redo and
   edits are no-ops while read-only. Hit tolerance is 24 CSS pixels for
   mouse and pen and 44 for touch, at any zoom and device pixel ratio. A held
