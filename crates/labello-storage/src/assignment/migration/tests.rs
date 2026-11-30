@@ -2679,7 +2679,7 @@ async fn fixture_with_skeleton_spec(
     metadata.label_classes.push(LabelClass {
         class_id: class_id.clone(),
         name: "Person".to_string(),
-        color: "#ffffff".to_string(),
+        color: "#ff9a2e".to_string(),
         description: None,
     });
     metadata.tasks.push(TaskDefinition {
@@ -2882,7 +2882,7 @@ async fn add_migration_pair(fixture: &Fixture, class: &str, keypoint: &str) -> M
     metadata.label_classes.push(LabelClass {
         class_id: class_id.clone(),
         name: class.to_string(),
-        color: "#cccccc".to_string(),
+        color: "#7ccbff".to_string(),
         description: None,
     });
     metadata.tasks.push(TaskDefinition {

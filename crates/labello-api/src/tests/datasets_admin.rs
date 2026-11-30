@@ -1219,9 +1219,10 @@ async fn configuration_rejects_invalid_schema_at_the_edited_field() {
         *form.pointer_mut(pointer).unwrap() = value;
         let (status, error) = import_json_request(&app, "PUT", path, "admin", None, form).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+        let params = if code == "classColor.syntax" { json!({"nearest": "#fc9934"}) } else { json!({}) };
         assert_eq!(
             error["fieldErrors"][0],
-            json!({"path":field,"code":code,"params":{}})
+            json!({"path":field,"code":code,"params":params})
         );
     }
     let mut form = original.clone();

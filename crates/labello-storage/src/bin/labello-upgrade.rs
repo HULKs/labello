@@ -51,7 +51,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let repository = DatasetRepository::new(root);
     let report = match mode.as_deref().and_then(|value| value.to_str()) {
         Some("report") => repository.v4_report().await?,
-        Some("upgrade") => repository.upgrade_v4().await?,
+        Some("upgrade") => {
+            let report = repository.upgrade_v4().await?;
+            for warning in repository.v4_palette_capacity_warnings().await? {
+                eprintln!("paletteCapacity: classes {} and {}, OKLab distance {}",
+                    warning.class_id, warning.other_class_id, warning.distance);
+            }
+            report
+        }
         Some("activate") => {
             repository.activate_v4().await?;
             return Ok(());

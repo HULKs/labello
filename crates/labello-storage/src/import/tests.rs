@@ -203,7 +203,7 @@ fn mapped_category(key: &str, class_id: &str, name: &str) -> ImportCategoryMappi
         source_category_id: key.to_string(),
         class_id: ClassId::from(class_id),
         class_name: name.to_string(),
-        color: "#123456".to_string(),
+        color: labello_domain::class_palette::default_class_colour(key.parse().unwrap()),
         selected: true,
     }
 }
@@ -2567,7 +2567,7 @@ async fn invalid_manual_task_mapping_is_a_blocking_plan_not_a_panic() {
         source_category_id: "0".to_string(),
         class_id: ClassId::from("person"),
         class_name: "Person".to_string(),
-        color: "#ffffff".to_string(),
+        color: "#ff9a2e".to_string(),
         selected: true,
     }];
     let task = |task_id: &str, annotation_type| TaskDefinition {

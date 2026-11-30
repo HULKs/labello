@@ -86,7 +86,9 @@ async fn assignment_availability_caches_single_pass_scans_and_invalidates_on_wri
         metadata.label_classes.push(LabelClass {
             class_id: ClassId::from(class_id),
             name: name.to_string(),
-            color: "#5eead4".to_string(),
+            color: labello_domain::class_palette::default_class_colour(
+                metadata.label_classes.len(),
+            ),
             description: None,
         });
         metadata.tasks.push(TaskDefinition {

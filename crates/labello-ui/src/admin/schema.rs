@@ -90,7 +90,7 @@ fn add_class_workflow(config: &mut DatasetMetadata, annotation_type: AnnotationT
         } else {
             format!("Object {index}")
         },
-        color: default_class_color(index),
+        color: labello_domain::class_palette::next_class_colour(&config.label_classes),
         description: None,
     };
     config.label_classes.push(class.clone());
@@ -179,13 +179,6 @@ fn next_class_id(config: &DatasetMetadata) -> String {
     unreachable!()
 }
 
-fn default_class_color(index: usize) -> String {
-    const COLORS: [&str; 6] = [
-        "#5eead4", "#60a5fa", "#fbbf24", "#f472b6", "#a78bfa", "#34d399",
-    ];
-    COLORS[(index - 1) % COLORS.len()].to_string()
-}
-
 fn edit_string_list(
     ui: &mut egui::Ui,
     values: &mut Vec<String>,
@@ -250,7 +243,7 @@ fn edit_labels(ui: &mut egui::Ui, labels: &mut Vec<LabelClass>, tasks: &mut [Tas
                     labels.iter().map(|label| label.class_id.as_str()),
                 )),
                 name: "New class".to_string(),
-                color: default_class_color(labels.len() + 1),
+                color: labello_domain::class_palette::next_class_colour(labels),
                 description: None,
             });
         }

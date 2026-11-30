@@ -17,6 +17,8 @@ pub(super) fn valid_relative_path(value: &str) -> bool {
 
 pub(super) fn validate_annotation_schema(
     classes: &[LabelClass],
+    previous: &[LabelClass],
+    migrated: bool,
     tasks: &[TaskDefinition],
     models: &[PrelabelConfig],
 ) -> ApiResult<()> {
@@ -33,13 +35,14 @@ pub(super) fn validate_annotation_schema(
         if class.name.trim().is_empty() {
             return Err(error("name", "required"));
         }
-        if !class
-            .color
-            .strip_prefix('#')
-            .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-        {
-            return Err(error("color", "classColor.syntax"));
-        }
+    }
+    if let Err((index, correction)) =
+        labello_domain::class_palette::validate_colour_update(classes, previous, migrated)
+    {
+        return Err(super::ApiError::class_colour(
+            format!("labelClasses[{index}].color"),
+            correction,
+        ));
     }
     let mut task_ids = BTreeSet::new();
     for (i, task) in tasks.iter().enumerate() {

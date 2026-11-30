@@ -637,3 +637,187 @@ async fn saved_pose_edits_require_sealed_mappings_even_after_retirement() {
         assert!(!staged.exists());
     }
 }
+
+#[tokio::test]
+async fn colour_publication_resumes_with_one_record_and_preserves_corrections_policy() {
+    for version in [2, 3] {
+        for published in [false, true] {
+            for compliant in [false, true] {
+                let directory = tempfile::tempdir().unwrap();
+                let repo = fixture(directory.path(), version).await;
+                let mut config: DatasetConfig = read_toml(&repo.dataset_path()).await.unwrap();
+                let pose: DatasetConfig =
+                    toml::from_str(include_str!("../../../tests/fixtures/dataset-pose-v4.toml"))
+                        .unwrap();
+                config.tasks = pose.tasks;
+                config.tasks[0].review.allow_reviewer_corrections = published;
+                let colours: &[&str] = if compliant {
+                    &["#FF9A2E"]
+                } else {
+                    &["#ffffff", "#FF9A2E", "#ff9a2f", "oops"]
+                };
+                config.label_classes = colours
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| labello_domain::LabelClass {
+                        class_id: format!("class{i}").into(),
+                        name: format!("Class {i}"),
+                        color: c.to_string(),
+                        description: None,
+                    })
+                    .collect();
+                write_toml_atomic(&repo.dataset_path(), &config)
+                    .await
+                    .unwrap();
+                assert!(
+                    COLOUR_CRASH
+                        .scope(published, repo.upgrade_v4())
+                        .await
+                        .is_err()
+                );
+                let resumed = DatasetRepository::new(directory.path());
+                assert!(resumed.activate_v4().await.is_err());
+                let plan = resumed.v4_journal().await.unwrap().unwrap();
+                let before = std::fs::read(repo.dataset_path()).unwrap();
+                resumed.upgrade_v4().await.unwrap();
+                let committed = std::fs::read(repo.dataset_path()).unwrap();
+                if compliant || published {
+                    assert_eq!(before, committed);
+                }
+                resumed.upgrade_v4().await.unwrap();
+                assert_eq!(committed, std::fs::read(repo.dataset_path()).unwrap());
+                let record = resumed
+                    .v4_journal()
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .colours
+                    .unwrap();
+                assert!(record.complete);
+                assert_eq!(
+                    record.migration.changes,
+                    plan.colours.unwrap().migration.changes
+                );
+                let current: DatasetConfig = read_toml(&repo.dataset_path()).await.unwrap();
+                assert_eq!(
+                    current.tasks[0].review.allow_reviewer_corrections,
+                    published
+                );
+                if compliant {
+                    assert!(record.migration.changes.is_empty());
+                    assert_eq!(current.label_classes, config.label_classes);
+                } else {
+                    assert_eq!(record.migration.changes.len(), 3);
+                    assert_eq!(
+                        current
+                            .label_classes
+                            .iter()
+                            .map(|c| c.color.as_str())
+                            .collect::<Vec<_>>(),
+                        ["#faf2a2", "#FF9A2E", "#e2916d", "#fe5fd6"]
+                    );
+                }
+                resumed.activate_v4().await.unwrap();
+                assert_eq!(
+                    std::fs::read(repo.events_path(&"img_1".into())).unwrap(),
+                    EVENTS.as_bytes()
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn pre_colour_active_roots_remain_readable_and_upgrade_from_latest_save() {
+    for (count, color) in [(0, ""), (1, "#FF9A2E"), (40, "#ffffff")] {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = fixture(directory.path(), 3).await;
+        repo.upgrade_v4().await.unwrap();
+        repo.activate_v4().await.unwrap();
+        // Reconstruct a root activated before colour migration existed.
+        let mut journal = repo.v4_journal().await.unwrap().unwrap();
+        journal.colours = None;
+        let mut config: DatasetConfig = read_toml(&repo.dataset_path()).await.unwrap();
+        config.label_classes = (0..count)
+            .map(|index| labello_domain::LabelClass {
+                class_id: format!("class{index}").into(),
+                name: format!("Class {index}"),
+                color: color.into(),
+                description: None,
+            })
+            .collect();
+        write_toml_atomic(&repo.dataset_path(), &config)
+            .await
+            .unwrap();
+        journal.config = file_hash(&repo.dataset_path()).await.unwrap();
+        record_phase(&repo.v4_directory().join(JOURNAL), &journal)
+            .await
+            .unwrap();
+
+        let active = DatasetRepository::new(directory.path());
+        let mut metadata = active.load_dataset().await.unwrap();
+        metadata.name = "Renamed".into();
+        active.save_dataset(&metadata).await.unwrap();
+        let saved = std::fs::read(active.dataset_path()).unwrap();
+        let reopened = DatasetRepository::new(directory.path());
+        assert_eq!(reopened.load_dataset().await.unwrap().name, "Renamed");
+        assert!(
+            COLOUR_CRASH
+                .scope(false, reopened.upgrade_v4())
+                .await
+                .is_err()
+        );
+        let resumed = DatasetRepository::new(directory.path());
+        resumed.upgrade_v4().await.unwrap();
+        let after = std::fs::read(resumed.dataset_path()).unwrap();
+        resumed.upgrade_v4().await.unwrap();
+        assert_eq!(after, std::fs::read(resumed.dataset_path()).unwrap());
+        let mut migrated = resumed.load_dataset().await.unwrap();
+        assert_eq!(migrated.name, metadata.name);
+        assert_eq!(migrated.label_classes.len(), count);
+        let migration = resumed
+            .v4_journal()
+            .await
+            .unwrap()
+            .unwrap()
+            .colours
+            .unwrap()
+            .migration;
+        let changes = migration.changes;
+        if count < 40 {
+            assert_eq!(saved, after);
+            assert!(changes.is_empty());
+        } else {
+            assert_eq!(changes.len(), count);
+            let warning = migration.palette_capacity.first().unwrap();
+            assert_ne!(warning.class_id, warning.other_class_id);
+            assert!(warning.distance.parse::<f64>().unwrap() < 0.080);
+            migrated.label_classes[0].description = Some("Edited".into());
+            resumed.save_dataset(&migrated).await.unwrap();
+            let mut new_class = migrated.label_classes[0].clone();
+            new_class.class_id = "extra".into();
+            migrated.label_classes.push(new_class);
+            assert!(
+                resumed
+                    .save_dataset(&migrated)
+                    .await
+                    .unwrap_err()
+                    .to_string()
+                    .contains("paletteCapacity")
+            );
+            migrated.label_classes.pop();
+            let mut third = migrated
+                .label_classes
+                .iter()
+                .find(|c| c.class_id != warning.class_id && c.class_id != warning.other_class_id)
+                .unwrap()
+                .clone();
+            migrated
+                .label_classes
+                .retain(|c| c.class_id == warning.class_id || c.class_id == warning.other_class_id);
+            third.color = labello_domain::class_palette::next_class_colour(&migrated.label_classes);
+            migrated.label_classes.push(third);
+            resumed.save_dataset(&migrated).await.unwrap();
+        }
+    }
+}
