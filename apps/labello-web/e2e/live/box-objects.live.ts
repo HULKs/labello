@@ -97,7 +97,7 @@ async function ok(page: Page, method: string, path: string, body?: Body): Promis
  * Seed one bounding-box object through the current administration routes. The
  * form write echoes the opening `expectedRevision` with every other field.
  */
-async function seedOneObject(page: Page, datasetId: string) {
+async function seedOneObject(page: Page, datasetId: string, size = { width: 8, height: 6 }) {
 	await ok(page, 'POST', '/datasets', {
 		json: { datasetId, name: 'Playwright', adminUserId: 'admin' }
 	});
@@ -129,7 +129,7 @@ async function seedOneObject(page: Page, datasetId: string) {
 			field: 'files',
 			name: 'frame.png',
 			type: 'image/png',
-			base64: png(8, 6).toString('base64')
+			base64: png(size.width, size.height).toString('base64')
 		}
 	});
 	const images = (await ok(page, 'GET', `/datasets/${datasetId}/images`)) as {
@@ -202,6 +202,51 @@ test('acquires, displays and confirms a real box object across a stale revision'
 	});
 	expect(replay.status).toBe(200);
 	expect(replay.body).toEqual(await first.json());
+});
+
+test('shows the real Data Saver preview and swaps in original detail without moving the view', async ({
+	page
+}) => {
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Sign in as local administrator' }).click();
+	await expect(page.getByRole('heading', { name: 'Open a workflow' })).toBeVisible();
+	const datasetId = 'e2e-canvas';
+	await seedOneObject(page, datasetId, { width: 1600, height: 1200 });
+	await page.getByLabel('Dataset ID').fill(datasetId);
+	await page.getByLabel('Workflow ID').fill(taskId);
+	await page.getByRole('button', { name: 'Start labeling' }).click();
+	await expect(page.getByRole('heading', { name: 'Box drawn by an annotator' })).toBeVisible();
+
+	// The server's Data Saver preview (1280 wide), laid out in original pixels.
+	const canvas = page.getByRole('application', { name: 'Annotation canvas' });
+	const image = canvas.locator('img');
+	await expect(image).toHaveAttribute('data-quality', 'preview');
+	const pixels = () =>
+		image.evaluate((element: HTMLImageElement) => ({
+			natural: element.naturalWidth,
+			laidOut: element.style.width
+		}));
+	expect(await pixels()).toEqual({ natural: 1280, laidOut: '1600px' });
+	await expect(page.getByTestId('detail-status')).toHaveText('Data Saver preview');
+
+	await canvas.focus();
+	await page.keyboard.press('+');
+	const zoom = await canvas.getAttribute('data-zoom');
+	expect(Number(zoom)).toBeCloseTo(1.25, 6);
+	const transform = await image.evaluate((element: HTMLImageElement) => element.style.transform);
+
+	await page.getByRole('button', { name: 'Load original detail' }).click();
+	await expect(image).toHaveAttribute('data-quality', 'original');
+	await expect(page.getByTestId('detail-status')).toHaveText('Showing original pixels');
+	expect(await pixels()).toEqual({ natural: 1600, laidOut: '1600px' });
+	await expect(canvas).toHaveAttribute('data-zoom', zoom!);
+	expect(await image.evaluate((element: HTMLImageElement) => element.style.transform)).toBe(
+		transform
+	);
+	await expect(page.getByRole('button', { name: 'Load original detail' })).toHaveAttribute(
+		'aria-disabled',
+		'true'
+	);
 });
 
 /** Client-side navigation, as an in-app link would do it. */

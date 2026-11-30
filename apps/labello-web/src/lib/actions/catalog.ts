@@ -332,7 +332,8 @@ const specs = {
 		group: 'navigation',
 		overflow: 'pinned'
 	},
-	loadOriginalDetail: { context: 'workImage', group: 'view', overflow: 24 },
+	// Decision 04: an explicit, bounded original-detail load with a button and a shortcut.
+	loadOriginalDetail: { shortcuts: ['L'], context: 'workImage', group: 'view', overflow: 24 },
 	showSuppressed: { context: 'workImage', group: 'view', overflow: 25 },
 	acceptReviewObject: {
 		shortcuts: ['Y'],

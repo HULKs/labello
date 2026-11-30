@@ -6,7 +6,7 @@ import type { AcquireOutcome } from '#lib/api/contract.js';
 import { recorded } from '#lib/dev/fixtures.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import { scenarioCsrfToken, scenarioSelection, type ScenarioName } from '#lib/dev/scenarios.js';
-import { start, work as copy } from '#lib/strings/en.js';
+import { canvas as canvasCopy, start, work as copy } from '#lib/strings/en.js';
 import { BoxObjectsWork } from '#lib/work/box-objects.svelte.js';
 import WithActions from '#lib/test/WithActions.svelte';
 import BoxObjectsWorkspace from './BoxObjectsWorkspace.svelte';
@@ -27,6 +27,9 @@ async function mount(
 		},
 		csrfToken: () => scenarioCsrfToken
 	});
+	// Image bytes come from the same scenario, resolved against this origin.
+	const imageFetch = (url: string, init: { signal: AbortSignal }) =>
+		fetch(new Request(new URL(url, location.origin), init));
 	let acquires = 0;
 	const work = new BoxObjectsWork({
 		...api,
@@ -36,12 +39,12 @@ async function mount(
 	if (options.start ?? true) work.start(scenarioSelection);
 	const rendered = await render(WithActions, {
 		component: BoxObjectsWorkspace,
-		inner: { work, selection: scenarioSelection }
+		inner: { work, selection: scenarioSelection, imageFetch }
 	});
 	// The workspace renders inside an action scope, as in the shell.
 	const screen = {
 		rerender: (props: { work: BoxObjectsWork; selection: typeof scenarioSelection | undefined }) =>
-			rendered.rerender({ component: BoxObjectsWorkspace, inner: props })
+			rendered.rerender({ component: BoxObjectsWorkspace, inner: { ...props, imageFetch } })
 	};
 	const sent = (path: string) => seen.filter((seenPath) => seenPath.endsWith(path)).length;
 	return { work, screen, sent };
@@ -65,6 +68,20 @@ describe('box-object workspace', () => {
 			.element(page.getByRole('status').filter({ hasText: copy.confirmed }))
 			.toBeInTheDocument();
 		await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'true');
+	});
+
+	it('shows the claimed image in the viewport and loads original detail on request', async () => {
+		await mount('claimed');
+		const canvas = page.getByRole('application', { name: canvasCopy.label });
+		await expect.element(canvas).toBeVisible();
+		await expect.poll(() => canvas.element().querySelector('img')?.dataset.quality).toBe('preview');
+		await page.getByRole('button', { name: 'Load original detail' }).click();
+		await expect
+			.poll(() => canvas.element().querySelector('img')?.dataset.quality)
+			.toBe('original');
+		await expect
+			.element(page.getByTestId('detail-status'))
+			.toHaveTextContent(canvasCopy.detail.loaded);
 	});
 
 	it.each([

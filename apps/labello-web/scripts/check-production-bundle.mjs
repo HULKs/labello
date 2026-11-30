@@ -13,7 +13,8 @@ const forbidden = [
 	'scenario-csrf-placeholder',
 	'Development scenarios',
 	'Labello component gallery',
-	'Touchline components'
+	'Touchline components',
+	'Labello canvas harness'
 ];
 
 /**
