@@ -22,10 +22,29 @@ async fn main() -> Result<(), Box<dyn Error>> {
         DatasetRepository::new(root)
             .verify_v4_copy(&DatasetRepository::new(after), &selections)
             .await?;
-        println!("Replay, statistics, completion counts and export manifests match.");
+        println!(
+            "Dataset files, private server files, snapshot references, replay, statistics, completion counts and export manifests match."
+        );
         return Ok(());
     }
     let _lock = lock_copy(&root)?;
+    if mode.as_deref() == Some(std::ffi::OsStr::new("map")) {
+        let mut values = args.map(|arg| arg.into_string().map_err(|_| "invalid mapping argument"));
+        let task = values.next().ok_or("expected task")??;
+        let image = values.next().ok_or("expected image")??;
+        let revision = values.next().ok_or("expected revision digest")??;
+        let slots = match values.next().transpose()? {
+            Some(file) => serde_json::from_reader(std::fs::File::open(file)?)?,
+            None => Default::default(),
+        };
+        if values.next().is_some() {
+            return Err("unexpected trailing arguments".into());
+        }
+        DatasetRepository::new(root)
+            .map_v4(task.into(), image.into(), &revision, slots)
+            .await?;
+        return Ok(());
+    }
     if args.next().is_some() {
         return Err("unexpected trailing arguments".into());
     }
@@ -38,7 +57,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             return Ok(());
         }
         _ => return Err(
-            "usage: labello-upgrade report|upgrade|activate DATASET or verify BASELINE CANDIDATE"
+            "usage: labello-upgrade report|upgrade|activate DATASET, map DATASET TASK IMAGE REVISION [SLOTS_JSON], or verify BASELINE CANDIDATE [SELECTIONS]"
                 .into(),
         ),
     };

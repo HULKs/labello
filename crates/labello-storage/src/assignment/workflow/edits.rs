@@ -99,9 +99,7 @@ impl DatasetRepository {
                 labello_domain::now(),
             ));
         }
-        payloads.push(EventPayload::AssignmentUpdated {
-            assignment: renewed,
-        });
+        add_draft_renewal(&mut payloads, renewed, &metadata, &state);
         self.append_payloads_with_state_unlocked(
             assignment.image_id,
             &Actor {

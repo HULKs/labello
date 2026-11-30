@@ -85,7 +85,12 @@ impl Platform for FakePlatform {
         Ok(())
     }
 
-    fn wait_until_ready(&self, _release_tag: &str, _source_commit: &str) -> Result<()> {
+    fn wait_until_ready(
+        &self,
+        _release_tag: &str,
+        _source_commit: &str,
+        _inventory_digest: blake3::Hash,
+    ) -> Result<()> {
         let mutate = self.state.lock().unwrap().mutate_on_wait;
         if mutate {
             fs::write(self.data.join("authoritative.json"), b"candidate")?;
@@ -233,8 +238,16 @@ fn readiness_adapter_accepts_the_api_schema_version_field() {
     let address = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        let mut request = [0u8; 1024];
-        let _ = std::io::Read::read(&mut stream, &mut request).unwrap();
+        use std::io::BufRead;
+        let mut reader = std::io::BufReader::new(&stream);
+        let mut request = String::new();
+        while !request.ends_with("\r\n\r\n") {
+            assert!(reader.read_line(&mut request).unwrap() > 0);
+        }
+        assert!(request.contains(&format!(
+            "X-Labello-Dataset-Inventory: {}\r\n",
+            blake3::hash(b"[]")
+        )));
         let body = serde_json::to_vec(&serde_json::json!({
             "ok": true,
             "service": "labello",
@@ -259,7 +272,9 @@ fn readiness_adapter_accepts_the_api_schema_version_field() {
         readiness_attempts: 1,
     };
 
-    platform.wait_until_ready("v1.2.3", COMMIT).unwrap();
+    platform
+        .wait_until_ready("v1.2.3", COMMIT, blake3::hash(b"[]"))
+        .unwrap();
     server.join().unwrap();
 }
 
@@ -685,6 +700,7 @@ fn build_archive(tag: &str, commit: &str, extra: bool, duplicate: bool) -> Vec<u
     );
     let manifest = ReleaseManifest {
         schema_version: MANIFEST_SCHEMA,
+        max_dataset_schema: 4,
         release_tag: tag.to_string(),
         source_commit: commit.to_string(),
         files: files
@@ -810,4 +826,17 @@ fn write_browser_manifest(root: &Path) {
         })
         .collect::<String>();
     fs::write(root.join("MANIFEST.sha256"), manifest).unwrap();
+}
+
+#[test]
+fn old_release_cannot_be_selected_for_an_upgraded_root() {
+    let setup = Setup::new(true);
+    let dataset = setup.root.join("data/example");
+    fs::create_dir(&dataset).unwrap();
+    fs::write(
+        dataset.join("labello.dataset.toml"),
+        "datasetId = 'example'\nschemaVersion = 4",
+    )
+    .unwrap();
+    assert!(setup.manager().switch_release("v0.1.0").is_err());
 }

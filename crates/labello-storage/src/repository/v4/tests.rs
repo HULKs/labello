@@ -115,11 +115,29 @@ async fn verifies_rehearsal_snapshots_and_rejects_changes_after_upgrade() {
     let after = tempfile::tempdir().unwrap();
     let baseline = fixture(before.path(), 3).await;
     let candidate = fixture(after.path(), 3).await;
-    let old = candidate.create_snapshot().await.unwrap();
+    let old = baseline.create_snapshot().await.unwrap();
+    for entry in walkdir::WalkDir::new(baseline.snapshots_dir()) {
+        let entry = entry.unwrap();
+        let path = candidate
+            .snapshots_dir()
+            .join(entry.path().strip_prefix(baseline.snapshots_dir()).unwrap());
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(path).unwrap();
+        } else {
+            std::fs::copy(entry.path(), path).unwrap();
+        }
+    }
     candidate.upgrade_v4().await.unwrap();
     candidate.activate_v4().await.unwrap();
     let active = DatasetRepository::new(after.path());
     baseline.verify_v4_copy(&active, &[]).await.unwrap();
+    let member = active
+        .snapshots_dir()
+        .join(&old.snapshot_id)
+        .join("annotations/img_1/events.jsonl");
+    std::fs::write(&member, []).unwrap();
+    assert!(baseline.verify_v4_copy(&active, &[]).await.is_err());
+    std::fs::write(member, EVENTS).unwrap();
     let latest = active.create_snapshot().await.unwrap();
     let id: ImageId = "img_1".into();
     for snapshot in [old, latest] {
@@ -191,7 +209,26 @@ async fn legacy_fingerprint_controls_template_publication() {
         let report = repo.upgrade_v4().await.unwrap();
         let upgraded: DatasetConfig = read_toml(&repo.dataset_path()).await.unwrap();
         let id: TaskId = "pose".into();
-        assert_eq!(upgraded.pose_templates.contains_key(&id), proven);
+        assert!(upgraded.pose_templates.contains_key(&id));
+        if !proven {
+            assert!(repo.activate_v4().await.is_err());
+            assert!(
+                repo.map_v4(id.clone(), "img_1".into(), "wrong", Default::default())
+                    .await
+                    .is_err()
+            );
+            for _ in 0..2 {
+                repo.map_v4(
+                    id.clone(),
+                    "img_1".into(),
+                    &report.target_revisions[&id],
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+            }
+        }
+        repo.activate_v4().await.unwrap();
         assert_eq!(report.ambiguous_tasks.contains(&id), !proven);
     }
 }
@@ -273,4 +310,186 @@ async fn interrupted_publication_rejects_replaced_sources_and_accepts_its_own_re
     std::fs::write(staged_schema, schema).unwrap();
     repo.upgrade_v4().await.unwrap();
     repo.activate_v4().await.unwrap();
+}
+
+#[tokio::test]
+async fn detached_and_dot_prefixed_histories_are_both_replayed() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = fixture(temp.path(), 3).await;
+    let id = ImageId::from(".legacy");
+    crate::fsjson::write_bytes_atomic(
+        &repo.events_path(&id),
+        EVENTS.replace("img_1", ".legacy").as_bytes(),
+    )
+    .await
+    .unwrap();
+    let report = repo.v4_report().await.unwrap();
+    assert_eq!((report.images, report.events), (2, 4));
+    assert_eq!(repo.upgrade_v4().await.unwrap(), report);
+    assert_eq!(
+        read_json::<ImageState>(&repo.state_path(&id))
+            .await
+            .unwrap()
+            .current_sequence,
+        2
+    );
+}
+
+#[tokio::test]
+async fn rehearsal_checks_content_of_immutable_dataset_and_server_files() {
+    let root = tempfile::tempdir().unwrap();
+    let baseline = fixture(&root.path().join("before/rehearsal"), 3).await;
+    let candidate = fixture(&root.path().join("after/rehearsal"), 3).await;
+    let paths = [
+        "images/a.jpg",
+        "users/user/keybindings.toml",
+        ".labello/imports/test/manifest.json",
+        ".labello/imports/test/source-objects.jsonl",
+        ".labello/migrations/schema-v2-to-v3/generations/test",
+        ".labello/workspaces/test",
+        "../.labello-server/auth.json",
+        "../.labello-server/users/user/keybindings.toml",
+        "../.labello-server/imports/draft",
+        "../.labello-server/exports/job",
+        "../.labello-server/jobs/v1/snapshot/job",
+        "../.labello-server/jobs/v1/ingest/job",
+        "../.labello-server/prelabels/model",
+    ];
+    let manifest = super::super::tests::import_fixture_manifest("rehearsal".into(), "test".into());
+    for relative in paths {
+        for repo in [&baseline, &candidate] {
+            let file = repo.root().join(relative);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            if relative.ends_with("keybindings.toml") {
+                write_toml_atomic(&file, &KeybindingSet::defaults_for("user".into()))
+                    .await
+                    .unwrap();
+            } else if relative.ends_with("manifest.json") {
+                write_json_atomic(&file, &manifest).await.unwrap();
+            } else {
+                std::fs::write(file, b"original").unwrap();
+            }
+        }
+    }
+    candidate.upgrade_v4().await.unwrap();
+    baseline.verify_v4_copy(&candidate, &[]).await.unwrap();
+    for relative in paths.into_iter().chain([".labello/scoring/focus-v1.json"]) {
+        let file = candidate.root().join(relative);
+        let saved = std::fs::read(&file).unwrap();
+        std::fs::write(&file, []).unwrap();
+        assert!(
+            baseline.verify_v4_copy(&candidate, &[]).await.is_err(),
+            "{relative}"
+        );
+        std::fs::write(file, saved).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn displayed_legacy_edits_pin_only_a_live_assignment() {
+    use labello_domain::{AssignmentKind, DatasetRole, DatasetRoleAssignment, WorkflowEvent};
+    for live in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = fixture(temp.path(), 3).await;
+        let mut config: DatasetConfig =
+            toml::from_str(include_str!("../../../tests/fixtures/dataset-pose-v4.toml")).unwrap();
+        config.schema_version = 3;
+        config.pose_templates.clear();
+        let user: labello_domain::UserId = "alice".into();
+        config.role_assignments.push(DatasetRoleAssignment {
+            dataset_id: config.dataset_id.clone(),
+            user_id: user.clone(),
+            roles: [DatasetRole::Annotator].into(),
+            assigned_at: now(),
+            assigned_by: None,
+        });
+        write_toml_atomic(&repo.dataset_path(), &config)
+            .await
+            .unwrap();
+        let mut index: ImagesIndex = read_json(&repo.images_index_path()).await.unwrap();
+        index.images_by_hash = std::mem::take(&mut index.detached_by_hash);
+        write_json_atomic(&repo.images_index_path(), &index)
+            .await
+            .unwrap();
+        let mut log = EVENTS.to_owned();
+        let mut next_edits = None;
+        for line in include_str!("../../../../labello-domain/tests/fixtures/pose-v4.jsonl")
+            .lines()
+            .take(3)
+        {
+            let mut event: EventLogEntry = serde_json::from_str(line).unwrap();
+            event.schema_version = 3;
+            event.pose = None;
+            if let EventPayload::Workflow { event } = &mut event.payload {
+                match event.as_mut() {
+                    WorkflowEvent::AssignmentOpened {
+                        assignment,
+                        context,
+                    } => {
+                        if live {
+                            assignment.expires_at =
+                                Some(now() + std::time::Duration::from_secs(3600));
+                        }
+                        context.task_fingerprint =
+                            labello_domain::workflow_task_fingerprint(&config.tasks[0]);
+                    }
+                    WorkflowEvent::EditsSaved { edits, .. } => {
+                        let labello_domain::ReviewCorrectionChange::Add {
+                            class_id,
+                            geometry: labello_domain::AnnotationGeometry::Skeleton(pose),
+                            ..
+                        } = &mut edits.changes[0]
+                        else {
+                            panic!()
+                        };
+                        *class_id = "animal".into();
+                        pose.keypoints.truncate(1);
+                        pose.keypoints[0].name = "slot-1".into();
+                        next_edits = Some(edits.clone());
+                    }
+                    _ => {}
+                }
+            }
+            log.push_str(&serde_json::to_string(&event).unwrap());
+            log.push('\n');
+        }
+        let image = "img_1".into();
+        crate::fsjson::write_bytes_atomic(&repo.events_path(&image), log.as_bytes())
+            .await
+            .unwrap();
+        assert!(repo.upgrade_v4().await.unwrap().ambiguous_images.is_empty());
+        repo.activate_v4().await.unwrap();
+        let active = DatasetRepository::new(temp.path());
+        let id = "a".into();
+        let result = active
+            .save_workflow_edits(
+                &user,
+                crate::assignment::AssignmentContext {
+                    assignment_id: &id,
+                    image_id: &image,
+                    task_id: &"pose".into(),
+                    kind: AssignmentKind::Annotation,
+                },
+                next_edits.unwrap(),
+                5,
+            )
+            .await;
+        if live {
+            let state = result.unwrap();
+            assert!(state.pose_history.unwrap().assignments.contains_key(&id));
+            assert!(
+                active
+                    .rebuild_image_state(&image)
+                    .await
+                    .unwrap()
+                    .pose_history
+                    .unwrap()
+                    .assignments
+                    .contains_key(&id)
+            );
+        } else {
+            assert!(result.is_err());
+            assert_eq!(active.load_events(&image).await.unwrap().len(), 5);
+        }
+    }
 }

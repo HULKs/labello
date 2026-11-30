@@ -1,6 +1,6 @@
 # Event history and compatibility
 
-Current writes use schema version 3. These rules preserve historical replay,
+Datasets write schema version 3 until the operator activates version 4. These rules preserve historical replay,
 server-owned commands, and exact retries. Read [persistence](persistence.md) for
 the shared transaction and recovery rules and [assignment](assignment.md) for
 current workflow behavior.
@@ -298,7 +298,7 @@ and recovery behavior.
 ## V4 pose events
 
 A v4 event can carry a top-level `pose` field. On a pose workflow assignment
-opening it captures the structural revision. On an annotation creation,
+opening it captures the structural revision. The first draft on a fingerprint-proven legacy assignment records the pin on its lease renewal before recording the draft in the same transaction. On an annotation creation,
 correction or compact import it associates each pose annotation ID with its
 revision in that event. Authored versions and corrections must cite an active authoring
 assignment whose lease expires after the event timestamp and use its pinned

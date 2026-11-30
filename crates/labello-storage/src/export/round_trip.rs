@@ -882,4 +882,28 @@ async fn v4_rehearsal_preserves_detection_and_pose_payloads() {
     assert_eq!(report.ambiguous_tasks.len(), 2);
     before.verify_v4_copy(&after, &[]).await.unwrap();
     assert!(after.load_dataset().await.is_err());
+    assert!(after.activate_v4().await.is_err());
+    for (task, images) in &report.ambiguous_images {
+        for image in images {
+            let revision = &report.target_revisions[task];
+            let names = &report.historical_slots[task][image];
+            assert!(!names.is_empty());
+            assert!(
+                after
+                    .map_v4(task.clone(), image.clone(), revision, Default::default())
+                    .await
+                    .is_err()
+            );
+            let slots = names
+                .iter()
+                .map(|name| (name.clone(), Some(name.clone())))
+                .collect();
+            after
+                .map_v4(task.clone(), image.clone(), revision, slots)
+                .await
+                .unwrap();
+        }
+    }
+    after.activate_v4().await.unwrap();
+    before.verify_v4_copy(&after, &[]).await.unwrap();
 }

@@ -242,7 +242,18 @@ Normal repository access requires the journal's active phase.
 The read-only `report` command hashes each raw event log and every successive
 replayed state in image ID order. It includes index entries in
 `detachedByHash` and histories under `annotations/` outside the index.
-The private journal lists ambiguous skeleton tasks for operator mapping.
+The private journal records a future template pin for each ambiguous task/image
+pair chosen by the operator. Activation requires every listed pair. The first
+edit save on a live fingerprint-proven legacy lease journals its assignment pin
+in the same event batch, before the draft. An expired lease cannot save.
+
+Rehearsal verification compares unchanged dataset files, including image bytes,
+keybindings, import provenance, scoring history, workspace bindings, command
+intents and snapshot members. It also compares sibling private server trees,
+including auth, keybindings, ingest jobs, import jobs and drafts, export jobs
+and archives, snapshot jobs and retained prelabels. Only the migration's staged
+generation, its three published artifacts and live state caches receive special
+handling. The ordered inspection index is process-local and rebuilds on demand.
 Historical geometry remains available. A task needs a revision before it can
 open new pinned pose work. Legacy partial inputs cannot express an explicit
 absent slot. V4 producers can encode the distinction in the pinned draft.
@@ -709,7 +720,7 @@ A save or Skip which needs to preserve a deliberate absence returns
 `requiresUpgradedDataset` before appending any events or releasing the lease.
 A completed pose can contain a deliberate absence under the existing final
 geometry rules. With the v4 writer active, draft events carry the pinned slot
-array described in [event history](event-history.md#staged-v4-pose-events).
+array described in [event history](event-history.md#v4-pose-events).
 
 
 A review approval places the operation receipt on the item confirmation. A

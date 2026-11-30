@@ -8,7 +8,9 @@ use crate::*;
 
 pub const POSE_SCHEMA_VERSION: u32 = 4;
 
-pub fn pose_writes_enabled(version: u32) -> bool { version == POSE_SCHEMA_VERSION }
+pub fn pose_writes_enabled(version: u32) -> bool {
+    version == POSE_SCHEMA_VERSION
+}
 /// The repository admits these wire values only on activated datasets.
 pub(crate) fn validate_pose_write(version: u32) -> DomainResult<()> {
     if version == POSE_SCHEMA_VERSION {
@@ -68,6 +70,10 @@ impl TemplateRevision {
         {
             return None;
         }
+        Self::from_task(task)
+    }
+
+    pub fn from_task(task: &TaskDefinition) -> Option<Self> {
         let revision = Self {
             template_id: TemplateId::new(format!(
                 "legacy-{}",

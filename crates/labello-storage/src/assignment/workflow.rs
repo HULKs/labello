@@ -58,6 +58,31 @@ fn matches_definition(context: &WorkflowAssignmentContext, fingerprint: &str) ->
     context.task_fingerprint == fingerprint
 }
 
+fn add_draft_renewal(
+    payloads: &mut Vec<EventPayload>,
+    renewed: Assignment,
+    metadata: &labello_domain::DatasetMetadata,
+    state: &ImageState,
+) {
+    let needs_pin = metadata.schema_version == labello_domain::POSE_SCHEMA_VERSION
+        && metadata
+            .task(&renewed.task_id)
+            .is_some_and(|task| task.annotation_type == labello_domain::AnnotationType::Skeleton)
+        && !state
+            .pose_history
+            .as_ref()
+            .is_some_and(|h| h.assignments.contains_key(&renewed.assignment_id));
+    let renewal = EventPayload::AssignmentUpdated {
+        assignment: renewed,
+    };
+    if needs_pin {
+        // The first edit on a legacy lease needs the fingerprint-proven pin in replay.
+        payloads.insert(0, renewal);
+    } else {
+        payloads.push(renewal);
+    }
+}
+
 fn validate_definition(
     context: &WorkflowAssignmentContext,
     task: &TaskDefinition,
@@ -261,9 +286,7 @@ impl DatasetRepository {
             assignment.task_id,
             labello_domain::now(),
         ));
-        payloads.push(EventPayload::AssignmentUpdated {
-            assignment: renewed,
-        });
+        add_draft_renewal(&mut payloads, renewed, &metadata, &state);
         self.append_payloads_with_state_unlocked(
             assignment.image_id,
             &Actor {

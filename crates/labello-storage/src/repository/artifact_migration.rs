@@ -382,7 +382,9 @@ impl DatasetRepository {
             while let Some(entry) = reader.next_entry().await.with_path(&annotations)? {
                 if entry.file_type().await.with_path(entry.path())?.is_dir()
                     && let Some(name) = entry.file_name().to_str()
-                    && !name.starts_with('.')
+                    && tokio::fs::try_exists(entry.path().join(paths::EVENTS_FILE))
+                        .await
+                        .with_path(entry.path())?
                 {
                     let image_id = ImageId::from(name);
                     image_id

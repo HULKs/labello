@@ -962,42 +962,7 @@ async fn snapshot_includes_committed_import_records() {
     let import_id = ImportId::from("imp_1");
     let import_directory = repo.imports_dir().join(import_id.as_str());
     tokio::fs::create_dir_all(&import_directory).await.unwrap();
-    let manifest = ImportManifest {
-        schema_version: SCHEMA_VERSION,
-        import_id: import_id.clone(),
-        dataset_id: DatasetId::from("ds"),
-        source_profile: SourceProfile {
-            profile_id: "fixture".to_string(),
-            profile_version: 1,
-        },
-        source_fingerprint: "source".to_string(),
-        plan_hash: "plan".to_string(),
-        parser_version: "1".to_string(),
-        tool_version: "1".to_string(),
-        descriptors: Vec::new(),
-        source_files: Vec::new(),
-        attestations: labello_domain::ImportAttestations {
-            ground_truth: true,
-            exhaustive: true,
-            coverage_scope: Vec::new(),
-            provenance: "fixture".to_string(),
-        },
-        compatibility_policies: Default::default(),
-        transform_policies: Default::default(),
-        acknowledged_warning_codes: Vec::new(),
-        category_mappings: Vec::new(),
-        geometry_mappings: Vec::new(),
-        task_mappings: Vec::new(),
-        skeleton_mappings: Vec::new(),
-        manual_migration_mappings: Vec::new(),
-        source_memberships: Default::default(),
-        coverage_totals: Default::default(),
-        migration_totals: Default::default(),
-        output_totals: Default::default(),
-        output_integrity: Default::default(),
-        created_by: UserId::from("admin"),
-        created_at: now(),
-    };
+    let manifest = import_fixture_manifest("ds".into(), import_id.clone());
     write_json_atomic(
         &import_directory.join(paths::IMPORT_MANIFEST_FILE),
         &manifest,
@@ -1370,5 +1335,47 @@ async fn ordered_inspection_capacity() {
         {
             eprintln!("{line}");
         }
+    }
+}
+
+pub(super) fn import_fixture_manifest(
+    dataset_id: DatasetId,
+    import_id: ImportId,
+) -> ImportManifest {
+    ImportManifest {
+        schema_version: SCHEMA_VERSION,
+        import_id,
+        dataset_id,
+        source_profile: SourceProfile {
+            profile_id: "fixture".to_string(),
+            profile_version: 1,
+        },
+        source_fingerprint: "source".to_string(),
+        plan_hash: "plan".to_string(),
+        parser_version: "1".to_string(),
+        tool_version: "1".to_string(),
+        descriptors: Vec::new(),
+        source_files: Vec::new(),
+        attestations: labello_domain::ImportAttestations {
+            ground_truth: true,
+            exhaustive: true,
+            coverage_scope: Vec::new(),
+            provenance: "fixture".to_string(),
+        },
+        compatibility_policies: Default::default(),
+        transform_policies: Default::default(),
+        acknowledged_warning_codes: Vec::new(),
+        category_mappings: Vec::new(),
+        geometry_mappings: Vec::new(),
+        task_mappings: Vec::new(),
+        skeleton_mappings: Vec::new(),
+        manual_migration_mappings: Vec::new(),
+        source_memberships: Default::default(),
+        coverage_totals: Default::default(),
+        migration_totals: Default::default(),
+        output_totals: Default::default(),
+        output_integrity: Default::default(),
+        created_by: UserId::from("admin"),
+        created_at: now(),
     }
 }

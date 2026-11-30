@@ -120,11 +120,12 @@ pub(crate) async fn rehearsal_manifest(
     })?;
     capture::prepare(
         repository.clone(),
-        directory.path().into(),
+        Some(directory.path().to_owned()),
         "rehearsal".into(),
         options,
         ExportLimits::default(),
         Default::default(),
+        None,
     )
     .await
     .map_err(|e| crate::StorageError::BackgroundTask(e.to_string()))?;
