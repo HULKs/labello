@@ -55,6 +55,7 @@ pub(crate) use events::stats_relevant_event;
 #[derive(Clone, Debug)]
 pub struct DatasetRepository {
     publication: Option<(crate::changes::ChangeFeed, labello_domain::DatasetId)>,
+    pub(crate) progress: Arc<Mutex<crate::progress::Cache>>,
     root: Arc<PathBuf>,
     ordered: Arc<ordered::Cache>,
     explorer_cache: Arc<Mutex<BTreeMap<ImageId, explorer::ImageExplorerSummary>>>,
@@ -136,9 +137,20 @@ impl DatasetRepository {
         })
     }
 
+    pub(crate) fn progress_notice(
+        &self,
+        kind: crate::progress::Dirty,
+    ) -> crate::fsjson::Publication {
+        crate::fsjson::Publication {
+            notice: self.notice(),
+            progress: Some(crate::progress::Invalidation(self.progress.clone(), kind)),
+        }
+    }
+
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             publication: None,
+            progress: Default::default(),
             root: Arc::new(root.into()),
             ordered: Arc::default(),
             explorer_cache: Arc::default(),

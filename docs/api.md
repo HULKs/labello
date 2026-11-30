@@ -328,6 +328,30 @@ replacement counts on its new commit day. Compound review revisions use the
 event's server commit time, not timestamps of locally staged review records.
 Dataset-wide `DatasetStats` semantics remain unchanged.
 
+## Whole-image progress
+
+Dataset members can read `GET /datasets/{dataset_id}/progress`. The initial
+read starts a shared background scan and returns `status: building`. During a
+refresh, `previous` holds the last sample when available. Show “Updating image
+counts” until ready. After the membership check, a dataset-level scan failure returns `unavailable`.
+Refetch on the session stream's `datasetChanged` or `resync` event and poll
+while disconnected or unavailable. Failed scans can retry after two seconds. Revision numbers are decimal strings scoped to the
+repository process. The sample time is UTC.
+
+For a ready sample, `completeImages` is the number of indexed images with
+verified terminal evidence for every enabled workflow. Hide the percentage
+when either dimension is zero. Histogram index zero is the complete count.
+The histogram sum plus `outsideFullCoverage`, `unknownImages` and
+`noEnabledWorkflows` equals `indexedImages`. An excluded pair puts the
+entire image outside full coverage. An unreadable image history contributes
+one unknown. Each histogram image at distance one also contributes one
+action to its workflow's `lastBlockers` row. If the prelabel model changes
+after an annotator displays an Overview, the image still needs labeling.
+Among unfinished histogram
+images, repair takes precedence over preparation, followed by labeling only,
+review only, or mixed labeling and review. These counts precede export split
+and class selection and are independent of leases and assignment eligibility.
+
 ## Review configuration and task statistics
 
 Current task `review` configuration contains `workflow`, either `none` or

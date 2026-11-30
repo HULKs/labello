@@ -26,7 +26,7 @@ impl DatasetRepository {
             crate::fsjson::write_json_with_notice(
                 &self.state_path(image_id),
                 &state,
-                self.notice(),
+                self.progress_notice(crate::progress::Dirty::Image(image_id.clone())),
             )
             .await?;
         }
@@ -166,7 +166,12 @@ impl DatasetRepository {
             self.stats_cache.invalidate_image(image_id);
         }
         self.assignment_availability_cache.invalidate();
-        crate::fsjson::publish_file(temporary, &path, self.notice()).await
+        crate::fsjson::publish_file(
+            temporary,
+            &path,
+            self.progress_notice(crate::progress::Dirty::Image(image_id.clone())),
+        )
+        .await
     }
 }
 

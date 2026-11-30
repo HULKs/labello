@@ -57,7 +57,7 @@ pub(super) struct SnapshotCatalog {
 }
 pub(super) async fn catalog(
     State(state): State<ApiState>,
-    Path(path): Path<admin_config::DatasetPath>,
+    Path(path): Path<DatasetPath>,
     headers: HeaderMap,
 ) -> ApiResult<Json<SnapshotCatalog>> {
     let (repo, _) = authorized(&state, &headers, &path.dataset_id.into()).await?;

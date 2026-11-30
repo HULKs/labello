@@ -318,4 +318,5 @@ pub struct TakeoverResult {
     pub generation: DecimalU64,
 }
 pub mod annotation_work;
+pub mod progress;
 pub mod review_work;

@@ -77,7 +77,7 @@ impl DatasetRepository {
         let path = self.dataset_path();
         let text = toml::to_string_pretty(&DatasetConfig::from_metadata(metadata))
             .with_toml_encode_path(&path)?;
-        let notice = self.notice();
+        let notice = self.progress_notice(crate::progress::Dirty::Config);
         let temporary = path.with_extension(format!("tmp-{}", uuid::Uuid::now_v7().simple()));
         crate::fsjson::write_bytes_atomic(&temporary, text.as_bytes()).await?;
         let target = path.clone();
@@ -86,9 +86,7 @@ impl DatasetRepository {
                 Ok(()) => {
                     let result =
                         crate::fsjson::sync_directory(target.parent().expect("dataset directory"));
-                    if let Some((feed, change)) = notice {
-                        feed.publish(change);
-                    }
+                    notice.publish();
                     result
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -162,7 +160,13 @@ impl DatasetRepository {
         crate::fstoml::write_toml_with_notice(
             &self.dataset_path(),
             &DatasetConfig::from_metadata(metadata),
-            notice,
+            crate::fsjson::Publication {
+                notice,
+                progress: Some(crate::progress::Invalidation(
+                    self.progress.clone(),
+                    crate::progress::Dirty::Config,
+                )),
+            },
         )
         .await?;
         self.stats_cache.invalidate();
@@ -261,8 +265,12 @@ impl DatasetRepository {
         self.assignment_availability_cache.invalidate();
         self.ordered.invalidate(None);
         *cached = None;
-        crate::fsjson::write_json_with_notice(&self.images_index_path(), &index, self.notice())
-            .await?;
+        crate::fsjson::write_json_with_notice(
+            &self.images_index_path(),
+            &index,
+            self.progress_notice(crate::progress::Dirty::Index),
+        )
+        .await?;
         *cached = Some(Arc::new(index));
         if previous_image_ids != next_image_ids {
             self.task_completion_cache
@@ -474,7 +482,12 @@ impl DatasetRepository {
         write_json_atomic(&self.schema_path(), &labello_schema_bundle()).await?;
         // Publishing configuration last makes every interrupted prefix safely resumable.
         config.review_policy_version = 1;
-        crate::fstoml::write_toml_with_notice(&self.dataset_path(), &config, self.notice()).await?;
+        crate::fstoml::write_toml_with_notice(
+            &self.dataset_path(),
+            &config,
+            self.progress_notice(crate::progress::Dirty::Config),
+        )
+        .await?;
         self.stats_cache.invalidate();
         self.assignment_availability_cache.invalidate();
         self.task_completion_cache

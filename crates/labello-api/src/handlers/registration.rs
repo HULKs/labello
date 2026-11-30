@@ -189,6 +189,12 @@ fn documented_routes(
                 contract::work_command(op).id("publishImportRevision")
             }),
         )
+        .api_route(
+            "/datasets/{dataset_id}/progress",
+            get_with(dataset_progress, |op| {
+                op.id("datasetProgress").security_requirement("session")
+            }),
+        )
         .api_route("/events", get_with(events::events, contract::events))
         .api_route(
             "/jobs",

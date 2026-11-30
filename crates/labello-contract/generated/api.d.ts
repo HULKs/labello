@@ -420,6 +420,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/datasets/{dataset_id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["datasetProgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["datasetProgressHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/events": {
         parameters: {
             query?: never;
@@ -895,6 +911,16 @@ export interface components {
             prefetch?: boolean;
             selection: components["schemas"]["WorkspaceSelection"];
         };
+        ActionCounts: {
+            /** Format: uint32 */
+            needsLabeling: number;
+            /** Format: uint32 */
+            needsReview: number;
+            /** Format: uint32 */
+            preparation: number;
+            /** Format: uint32 */
+            repair: number;
+        };
         AdapterSlot: {
             adapters: string[];
             /** @constant */
@@ -1238,6 +1264,19 @@ export interface components {
         DatasetPath: {
             dataset_id: string;
         };
+        DatasetProgress: {
+            previous?: components["schemas"]["ProgressSample"] | null;
+            /** @constant */
+            status: "building";
+        } | {
+            sample: components["schemas"]["ProgressSample"];
+            /** @constant */
+            status: "ready";
+        } | {
+            previous?: components["schemas"]["ProgressSample"] | null;
+            /** @constant */
+            status: "unavailable";
+        };
         /** @description Full-width unsigned counters travel as decimal strings in the HTTP contract. */
         DecimalU64: string;
         DescriptorSuggestion: {
@@ -1510,6 +1549,18 @@ export interface components {
         HistoryCursor: {
             forward: boolean;
             previous: boolean;
+        };
+        ImageActions: {
+            /** Format: uint32 */
+            labelingOnly: number;
+            /** Format: uint32 */
+            mixed: number;
+            /** Format: uint32 */
+            needsRepair: number;
+            /** Format: uint32 */
+            reviewOnly: number;
+            /** Format: uint32 */
+            waitingForPreparation: number;
         };
         ImagePath: {
             dataset_id: string;
@@ -1982,6 +2033,28 @@ export interface components {
         PreviewReference: {
             datasetId: string;
             imageId: string;
+        };
+        ProgressSample: {
+            /** Format: uint32 */
+            completeImages: number;
+            /** Format: uint32 */
+            enabledWorkflows: number;
+            /** Format: uint32 */
+            indexedImages: number;
+            lastBlockers: {
+                [key: string]: components["schemas"]["ActionCounts"];
+            };
+            nextActionBreakdown: components["schemas"]["ImageActions"];
+            /** Format: uint32 */
+            noEnabledWorkflows: number;
+            /** Format: uint32 */
+            outsideFullCoverage: number;
+            /** @description Index is the number of remaining enabled workflows, including zero. */
+            remainingHistogram: number[];
+            revision: components["schemas"]["DecimalU64"];
+            sampledAt: string;
+            /** Format: uint32 */
+            unknownImages: number;
         };
         ProposedAnnotation: {
             annotationId: string;
@@ -4881,6 +4954,64 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
+            };
+        };
+    };
+    datasetProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetProgress"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    datasetProgressHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

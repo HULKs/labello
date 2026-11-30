@@ -233,3 +233,50 @@ async fn preference_commit_reaches_sibling_session_only() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn dataset_progress_ready_notification_and_revoked_read() {
+    let root = tempfile::tempdir().unwrap();
+    let state = ApiState::new(root.path()).with_bootstrap_admins(["admin".into()]);
+    create_dataset(&router(state.clone())).await;
+    let cookie = format!(
+        "labello_session={}",
+        state.create_session("admin".into()).unwrap().cookie
+    );
+    let mut stream = open(&state, &cookie).await;
+    assert_eq!(next(&mut stream).await.1, json!({"type":"resync"}));
+    let get = || {
+        production_router(state.clone()).oneshot(
+            Request::builder()
+                .uri("/datasets/ds/progress")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let read = get().await.unwrap();
+    assert_eq!(read.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(read.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(body, json!({"status":"building","previous":null}));
+    assert_eq!(
+        next(&mut stream).await.1,
+        json!({"type":"datasetChanged","datasetId":"ds"})
+    );
+    let body: Value = serde_json::from_slice(
+        &to_bytes(get().await.unwrap().into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(body["status"], "ready");
+    let repo = state.repo(&"ds".into()).unwrap();
+    let mut config = repo.load_dataset_config().await.unwrap();
+    config.role_assignments.clear();
+    repo.save_dataset(&config).await.unwrap();
+    let denied = get().await.unwrap();
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(denied.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(body["code"], "forbidden");
+}

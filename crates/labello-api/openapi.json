@@ -5884,6 +5884,94 @@
         ]
       }
     },
+    "/datasets/{dataset_id}/progress": {
+      "get": {
+        "operationId": "datasetProgress",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetProgress"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "datasetProgressHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/events": {
       "get": {
         "operationId": "sessionEvents",
@@ -8493,6 +8581,37 @@
           "selection"
         ]
       },
+      "ActionCounts": {
+        "type": "object",
+        "properties": {
+          "needsLabeling": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "needsReview": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "preparation": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "repair": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "needsLabeling",
+          "needsReview",
+          "preparation",
+          "repair"
+        ]
+      },
       "AdapterSlot": {
         "oneOf": [
           {
@@ -10016,6 +10135,70 @@
           "dataset_id"
         ]
       },
+      "DatasetProgress": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "previous": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ProgressSample"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "const": "building"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "sample": {
+                "$ref": "#/components/schemas/ProgressSample"
+              },
+              "status": {
+                "type": "string",
+                "const": "ready"
+              }
+            },
+            "required": [
+              "status",
+              "sample"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "previous": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ProgressSample"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "const": "unavailable"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          }
+        ]
+      },
       "DecimalU64": {
         "description": "Full-width unsigned counters travel as decimal strings in the HTTP contract.",
         "type": "string",
@@ -11113,6 +11296,43 @@
         "required": [
           "previous",
           "forward"
+        ]
+      },
+      "ImageActions": {
+        "type": "object",
+        "properties": {
+          "labelingOnly": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "mixed": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "needsRepair": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "reviewOnly": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "waitingForPreparation": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "labelingOnly",
+          "reviewOnly",
+          "mixed",
+          "waitingForPreparation",
+          "needsRepair"
         ]
       },
       "ImagePath": {
@@ -13049,6 +13269,78 @@
         "required": [
           "datasetId",
           "imageId"
+        ]
+      },
+      "ProgressSample": {
+        "type": "object",
+        "properties": {
+          "completeImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "enabledWorkflows": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "indexedImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "lastBlockers": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ActionCounts"
+            }
+          },
+          "nextActionBreakdown": {
+            "$ref": "#/components/schemas/ImageActions"
+          },
+          "noEnabledWorkflows": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "outsideFullCoverage": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "remainingHistogram": {
+            "description": "Index is the number of remaining enabled workflows, including zero.",
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DecimalU64"
+          },
+          "sampledAt": {
+            "type": "string"
+          },
+          "unknownImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "revision",
+          "sampledAt",
+          "indexedImages",
+          "enabledWorkflows",
+          "completeImages",
+          "outsideFullCoverage",
+          "unknownImages",
+          "noEnabledWorkflows",
+          "remainingHistogram",
+          "nextActionBreakdown",
+          "lastBlockers"
         ]
       },
       "ProposedAnnotation": {

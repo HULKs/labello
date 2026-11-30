@@ -118,6 +118,16 @@ impl ImageState {
             .max_by_key(|draft| draft.sequence)
     }
 
+    pub fn workflow_preparation_needs_refresh(&self, task: &TaskId, digest: Option<&str>) -> bool {
+        match self.workflow_preparations.get(task) {
+            Some(preparation) => {
+                preparation.config_digest.as_deref() != digest
+                    && !self.workflow_item_seen(task, &WorkflowItem::Overview)
+            }
+            None => digest.is_some(),
+        }
+    }
+
     pub fn workflow_item_seen(&self, task: &TaskId, item: &WorkflowItem) -> bool {
         self.assignments.iter().any(|assignment| {
             assignment.task_id == *task
