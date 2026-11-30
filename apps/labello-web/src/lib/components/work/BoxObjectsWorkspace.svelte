@@ -1,7 +1,10 @@
 <script lang="ts">
 	import type { ApiFailure } from '#lib/api/client.js';
 	import { work as copy, start } from '#lib/strings/en.js';
+	import { offerAction } from '#lib/actions/registry.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import ActionButton from '#lib/components/actions/ActionButton.svelte';
+	import OfferedActionButton from '#lib/components/actions/OfferedActionButton.svelte';
 	import type {
 		BoxObjectsWork,
 		ItemIdentity,
@@ -52,23 +55,13 @@
 		return id.length > 24 ? `${id.slice(0, 12)}…${id.slice(-8)}` : id;
 	}
 
-	function isTyping(target: EventTarget | null): boolean {
-		return (
-			target instanceof HTMLElement &&
-			(target.isContentEditable ||
-				!!target.closest('input, textarea, select, button, a, [role="button"]'))
-		);
-	}
-
-	function onKeydown(event: KeyboardEvent) {
-		if (event.key !== ' ' || event.repeat || event.defaultPrevented) return;
-		if (event.altKey || event.ctrlKey || event.metaKey || isTyping(event.target)) return;
-		event.preventDefault();
-		if (canConfirm) work.confirm(target);
-	}
+	// The catalogue's Confirm & next: Space by default, once per fresh press, and
+	// never while typing, in a menu or dialog, or when Space activates a focused control.
+	offerAction('confirmAndNext', {
+		run: () => work.confirm(target),
+		enabled: () => canConfirm
+	});
 </script>
-
-<svelte:window onkeydown={onKeydown} />
 
 <div class="flex min-h-0 flex-1 flex-col" data-testid="box-objects-workspace" data-view={view.kind}>
 	<!-- Context bar: pass and workflow -->
@@ -92,7 +85,7 @@
 		{:else if !started}
 			<OutcomeNotice state="pending" title={copy.notStarted.title} body={copy.notStarted.body}>
 				{#snippet actions()}
-					<Button onclick={() => work.start(selection)}>{start.open}</Button>
+					<OfferedActionButton id="startWork" run={() => work.start(selection)} />
 				{/snippet}
 			</OutcomeNotice>
 		{:else if view.kind === 'idle' || view.kind === 'acquiring'}
@@ -115,20 +108,24 @@
 		{:else if view.kind === 'empty'}
 			<OutcomeNotice state="complete" title={copy.empty.title} body={copy.empty.body}>
 				{#snippet actions()}
-					<Button onclick={() => work.checkAgain(selection)}>{copy.checkAgain}</Button>
+					<OfferedActionButton id="checkForWork" run={() => work.checkAgain(selection)} />
 				{/snippet}
 			</OutcomeNotice>
 		{:else if view.kind === 'blocked'}
 			{@const notice = copy.blocked[view.reason]}
 			<OutcomeNotice state="warning" title={notice.title} body={notice.body}>
 				{#snippet actions()}
-					<Button onclick={() => work.checkAgain(selection)}>{copy.checkAgain}</Button>
+					<OfferedActionButton id="checkForWork" run={() => work.checkAgain(selection)} />
 				{/snippet}
 			</OutcomeNotice>
 		{:else if view.kind === 'retryLater'}
 			<OutcomeNotice state="progress" title={copy.retryLater.title} body={copy.retryLater.body}>
 				{#snippet actions()}
-					<Button onclick={() => work.checkAgain(selection)}>{copy.checkNow}</Button>
+					<OfferedActionButton
+						id="checkForWork"
+						label={copy.checkNow}
+						run={() => work.checkAgain(selection)}
+					/>
 				{/snippet}
 			</OutcomeNotice>
 		{:else if view.kind === 'failed'}
@@ -141,7 +138,11 @@
 				reference={notice.reference}
 			>
 				{#snippet actions()}
-					<Button onclick={() => work.checkAgain(selection)}>{copy.retry}</Button>
+					<OfferedActionButton
+						id="checkForWork"
+						label={copy.retry}
+						run={() => work.checkAgain(selection)}
+					/>
 				{/snippet}
 			</OutcomeNotice>
 		{/if}
@@ -155,12 +156,21 @@
 			{#if confirmation?.kind === 'conflict'}
 				<div class="flex flex-wrap items-center gap-3" role="alert">
 					<p class="text-sm text-lb-ink">{copy.conflict}</p>
-					<Button size="sm" onclick={() => target && work.reload(target)}>{copy.reload}</Button>
+					<OfferedActionButton
+						id="reloadObject"
+						size="sm"
+						run={() => target && work.reload(target)}
+					/>
 				</div>
 			{:else if confirmation?.kind === 'unreachable'}
 				<div class="flex flex-wrap items-center gap-3" role="alert">
 					<p class="text-sm text-lb-ink">{copy.confirmUnreachable}</p>
-					<Button size="sm" onclick={() => work.confirm(target)}>{copy.retry}</Button>
+					<OfferedActionButton
+						id="retryConfirmation"
+						size="sm"
+						label={copy.retry}
+						run={() => work.confirm(target)}
+					/>
 				</div>
 			{:else if confirmation?.kind === 'failed'}
 				{@const notice = failureNotice(confirmation.failure)}
@@ -178,30 +188,12 @@
 		</div>
 		<!-- Announce only for the workflow this route shows and the coordinator holds. -->
 		<p class="sr-only" role="status" data-testid="work-status">{started ? work.status : ''}</p>
-		<span class="sr-only" id="confirm-shortcut">{copy.confirmShortcutHint}</span>
-		<Button
+		<ActionButton
+			id="confirmAndNext"
 			variant="primary"
 			size="decision"
-			class="relative overflow-hidden"
-			aria-disabled={!canConfirm}
-			aria-keyshortcuts={copy.confirmShortcut}
-			aria-describedby={!claimed && selection
-				? 'confirm-unavailable confirm-shortcut'
-				: 'confirm-shortcut'}
-			onclick={() => {
-				if (canConfirm) work.confirm(target);
-			}}
-		>
-			{copy.confirm}
-			<kbd
-				aria-hidden="true"
-				class="rounded-mark border border-current px-1.5 text-xs font-semibold opacity-75"
-			>
-				␣
-			</kbd>
-			{#if sending}
-				<span class="absolute inset-x-0 bottom-0 h-0.5 bg-lb-signal-ink" aria-hidden="true"></span>
-			{/if}
-		</Button>
+			busy={sending}
+			describedBy={!claimed && selection ? 'confirm-unavailable' : undefined}
+		/>
 	</div>
 </div>

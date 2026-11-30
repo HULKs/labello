@@ -2,7 +2,8 @@
  * Touchline tokens (docs/archive/plans/frontend-rewrite/design/design-system.md).
  * Dark only (F1). Labello tokens first, then the shadcn-svelte slots that point
  * at them, then both exposed to Tailwind through @theme inline. Package 27 owns
- * the full component set; this file carries tokens and global rules only.
+ * the component set in src/lib/components/ui; this file carries tokens and
+ * global rules only.
  */
 @import 'tailwindcss';
 @import 'tw-animate-css';
@@ -47,9 +48,18 @@
 	--lb-done-2: #6e6380;
 	--lb-done-3: #463d52;
 
-	/* Annotation overlay ink and halo */
+	/* Annotation overlay ink and halo. Class colours on the image come from the
+	   renderer palette (#lib/design/palette.ts); these mirror its defaults for chrome. */
 	--lb-class-ink: #140e1a;
 	--lb-halo: #000000;
+	--lb-class-0: #ff9a2e;
+	--lb-class-1: #ff5fd2;
+	--lb-class-2: #ffe45c;
+	--lb-class-3: #7ccbff;
+	--lb-class-4: #ff7a6b;
+	--lb-class-5: #b49cff;
+	--lb-class-6: #4fe3e0;
+	--lb-class-7: #f7a8ff;
 
 	/* Type */
 	--lb-font-sans:
@@ -86,6 +96,7 @@
 	--lb-dur-2: 180ms;
 	--lb-dur-3: 240ms;
 	--lb-dur-rail: 600ms;
+	--lb-dur-fade: 180ms;
 
 	/* shadcn-svelte slots. Its `accent` is a hover surface; Labello lilac is `primary`. */
 	--background: var(--lb-ground);
@@ -123,12 +134,25 @@
 	--chart-5: var(--lb-state-review);
 }
 
+/* Reduced motion: every duration is 0 ms except opacity fades, which drop to
+   80 ms. The touchline jumps; drawers appear in place without sliding. */
 @media (prefers-reduced-motion: reduce) {
 	:root {
 		--lb-dur-1: 0ms;
 		--lb-dur-2: 0ms;
 		--lb-dur-3: 0ms;
 		--lb-dur-rail: 0ms;
+		--lb-dur-fade: 80ms;
+	}
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0ms !important;
+		transition-duration: 0ms !important;
+	}
+	.motion-fade {
+		animation-duration: var(--lb-dur-fade) !important;
+		transition-duration: var(--lb-dur-fade) !important;
 	}
 }
 
@@ -187,6 +211,10 @@
 	--color-lb-done-1: var(--lb-done-1);
 	--color-lb-done-2: var(--lb-done-2);
 	--color-lb-done-3: var(--lb-done-3);
+	--color-lb-correction: var(--lb-state-correction);
+	--color-lb-scrim: var(--lb-scrim);
+	--color-lb-class-ink: var(--lb-class-ink);
+	--color-lb-halo: var(--lb-halo);
 
 	--radius-sm: calc(var(--radius) * 0.6);
 	--radius-md: calc(var(--radius) * 0.8);
@@ -196,6 +224,7 @@
 	--radius-control: 6px;
 	--radius-panel: 10px;
 	--radius-sheet: 14px;
+	--radius-pill: 999px;
 
 	--font-sans: var(--lb-font-sans);
 	--font-mono: var(--lb-font-mono);
@@ -249,4 +278,40 @@
 	kbd {
 		font-family: var(--lb-font-sans);
 	}
+	/* Counts that change or sit in columns keep their width. */
+	output,
+	td,
+	th,
+	[data-count] {
+		font-variant-numeric: tabular-nums;
+	}
+}
+
+/* Inside dense tables and grids the ring sits inside, so it never overlaps a neighbour. */
+@utility focus-inset {
+	&:focus-visible {
+		outline-offset: -2px;
+	}
+}
+
+/* Outside full coverage and excluded: a 45° hatch, never a hue. */
+@utility hatch {
+	background-color: var(--lb-surface);
+	background-image: repeating-linear-gradient(
+		135deg,
+		var(--lb-ink-muted) 0 1.5px,
+		transparent 1.5px 4.5px
+	);
+}
+
+/* Unknown or needs repair: a dotted outline with no fill. */
+@utility dotted-unknown {
+	background: transparent;
+	border: 1px dotted var(--lb-edge);
+}
+
+/* Mono sits one step below the surrounding text to match its x-height. */
+@utility mono-step {
+	font-family: var(--lb-font-mono);
+	font-size: 0.9em;
 }

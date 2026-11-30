@@ -1,7 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { GlyphState } from './glyph.js';
-	import StateGlyph from './StateGlyph.svelte';
+	import { StateGlyph, type GlyphState } from '#lib/components/ui/state/index.js';
 
 	let {
 		state,

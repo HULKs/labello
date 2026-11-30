@@ -11,6 +11,7 @@
 	import { workflowFromRoute } from '#lib/work/route.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import OutcomeNotice from '#lib/components/work/OutcomeNotice.svelte';
+	import CommandSearch from '#lib/components/actions/CommandSearch.svelte';
 	import AppBar from './AppBar.svelte';
 	import SignIn from './SignIn.svelte';
 
@@ -42,7 +43,7 @@
 
 <a
 	href="#work-area"
-	class="sr-only z-50 rounded-control bg-lb-signal px-4 py-2 font-semibold text-lb-signal-ink focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+	class="sr-only z-50 rounded-control bg-lb-signal px-4 py-2.5 font-semibold text-lb-signal-ink focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
 >
 	{shell.skipToWork}
 </a>
@@ -51,6 +52,7 @@
 	<AppBar
 		datasetId={signedIn ? page.params.datasetId : undefined}
 		userName={signedIn?.displayName}
+		search={!!signedIn}
 	/>
 	<main
 		id="work-area"
@@ -80,3 +82,5 @@
 		{/if}
 	</main>
 </div>
+
+{#if signedIn}<CommandSearch />{/if}
