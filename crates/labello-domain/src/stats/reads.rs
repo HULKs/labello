@@ -1,7 +1,7 @@
 //! Purpose-specific views over the replay-derived statistics projection.
 use super::*;
 use crate::Timestamp;
-use chrono::NaiveDate;
+pub use chrono::NaiveDate;
 use std::cmp::Ordering;
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -247,6 +247,8 @@ pub struct ChartDay {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StatisticsChart {
+    #[serde(default)]
+    pub focus_windows: BTreeMap<crate::DatasetId, Vec<FocusWindow>>,
     pub series: Option<ChartSeries>,
     pub throughput: Vec<ThroughputPoint>,
     pub scoring_version: Option<u32>,

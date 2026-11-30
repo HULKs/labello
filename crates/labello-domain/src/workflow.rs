@@ -31,6 +31,8 @@ pub struct ClaimRank {
 pub struct QueueYield(num_rational::Ratio<num_bigint::BigUint>);
 
 impl QueueYield {
+    pub const SAMPLE_IMAGES: usize = 8;
+
     pub fn add_image(&mut self, rank: ClaimRank, downstream_approval: bool) {
         if rank.outside_full_coverage || rank.remaining_workflows == 0 {
             return;

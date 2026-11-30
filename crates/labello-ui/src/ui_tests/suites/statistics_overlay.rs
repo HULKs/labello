@@ -342,6 +342,8 @@ fn contribution_score_sort_history_and_focus_marker_are_accessible() {
     let mut harness = Harness::builder().with_size(egui::vec2(1440.0, 1000.0)).build_eframe(|ctx| {
         let mut app = inspector_presets::build(InspectorPreset::Annotation, &ctx.egui_ctx);
         app.datasets.stats.scoring_focus = Some(labello_domain::FocusWindow {
+            rule_version: 1,
+            boost_percent: 25,
             starts_at: labello_domain::now(), ends_at: labello_domain::now() + chrono::Duration::minutes(20),
             task_id: app.work.selected_task_id.clone(),
         });
@@ -360,6 +362,8 @@ fn contribution_score_sort_history_and_focus_marker_are_accessible() {
     focused.task_id = "focus-other".into();
     focused.name = "Other focused boxes".into();
     harness.state_mut().datasets.stats.scoring_focus = Some(labello_domain::FocusWindow {
+        rule_version: 1,
+        boost_percent: 25,
         starts_at: labello_domain::now(), ends_at: labello_domain::now() + chrono::Duration::minutes(20),
         task_id: Some(focused.task_id.clone()),
     });

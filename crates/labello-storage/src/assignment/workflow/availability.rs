@@ -227,7 +227,7 @@ impl DatasetRepository {
                                     !rank.outside_full_coverage && rank.remaining_workflows == 1,
                                 );
                                 leading.insert((rank, state.image_id.clone(), variant));
-                                if leading.len() > 8 {
+                                if leading.len() > labello_domain::QueueYield::SAMPLE_IMAGES {
                                     leading.pop_last();
                                 }
                             }

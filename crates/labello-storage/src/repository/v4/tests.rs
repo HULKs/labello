@@ -396,6 +396,18 @@ async fn rehearsal_checks_content_of_immutable_dataset_and_server_files() {
             }
         }
     }
+    for repo in [&baseline, &candidate] {
+        let history = serde_json::json!({"version":1,"windows":[
+            {"startsAt":"2026-01-02T23:40:00Z","endsAt":"2026-01-03T00:00:00Z","taskId":"a"},
+            {"startsAt":"2026-01-03T00:00:00Z","endsAt":"2026-01-03T00:20:00Z","taskId":"b","ruleVersion":2,"boostPercent":25}
+        ]});
+        write_json_atomic(
+            &repo.root().join(".labello/scoring/focus-v1.json"),
+            &history,
+        )
+        .await
+        .unwrap();
+    }
     candidate.upgrade_v4().await.unwrap();
     baseline.verify_v4_copy(&candidate, &[]).await.unwrap();
     for relative in paths.into_iter().chain([".labello/scoring/focus-v1.json"]) {

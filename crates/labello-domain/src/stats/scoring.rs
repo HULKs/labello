@@ -12,11 +12,23 @@ use crate::{
 };
 
 pub const SCORING_VERSION: u32 = 1;
+pub const FOCUS_YIELD_RULE: u32 = 2;
+pub const FOCUS_BOOST_PERCENT: u8 = 25;
+fn legacy_focus_rule() -> u32 {
+    1
+}
+fn legacy_focus_boost() -> u8 {
+    25
+}
 pub const FOCUS_SECONDS: i64 = 20 * 60;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FocusWindow {
+    #[serde(default = "legacy_focus_rule")]
+    pub rule_version: u32,
+    #[serde(default = "legacy_focus_boost")]
+    pub boost_percent: u8,
     pub starts_at: Timestamp,
     pub ends_at: Timestamp,
     pub task_id: Option<TaskId>,
@@ -529,14 +541,15 @@ impl ScoringProjection {
             ))
         });
         for label in std::mem::take(&mut self.labels) {
-            let focused = focus
+            let focus_bonus = focus
                 [..focus.partition_point(|window| window.starts_at <= label.timestamp)]
                 .last()
-                .is_some_and(|window| {
+                .filter(|window| {
                     window.task_id.as_ref() == Some(&label.task) && window.contains(label.timestamp)
-                });
+                })
+                .map_or(0, |window| i64::from(window.boost_percent));
             let day = self.day(&label.user, label.timestamp);
-            let bonus = 100 + if label.manual { 10 } else { 0 } + if focused { 25 } else { 0 };
+            let bonus = 100 + if label.manual { 10 } else { 0 } + focus_bonus;
             day.labeling += label.base * bonus * daily_multiplier(day.labels) / 10_000;
             day.labels += 1;
         }

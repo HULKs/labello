@@ -4,11 +4,11 @@ use labello_domain::{
     ReviewConfig, SCHEMA_VERSION, TaskDefinition, TaskId, TutorialContent,
 };
 
-#[tokio::test]
-async fn focus_is_persisted_across_restart_changes_only_at_boundary_and_rejects_corruption() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = DatasetRepository::new(directory.path());
-    let timestamp: Timestamp = "2026-01-02T12:03:00Z".parse().unwrap();
+type Signal = std::sync::Arc<tokio::sync::Notify>;
+tokio::task_local! {pub(super) static PAUSE_PUBLICATION: (Signal, Signal);}
+
+async fn fixture(directory: &std::path::Path, timestamp: Timestamp) -> DatasetRepository {
+    let repo = DatasetRepository::new(directory);
     let mut metadata = DatasetMetadata::new(DatasetId::from("dataset"), "Dataset", timestamp);
     for id in ["a", "b"] {
         metadata.tasks.push(TaskDefinition {
@@ -50,6 +50,14 @@ async fn focus_is_persisted_across_restart_changes_only_at_boundary_and_rejects_
     })
     .await
     .unwrap();
+    repo
+}
+
+#[tokio::test]
+async fn focus_is_persisted_across_restart_changes_only_at_boundary_and_rejects_corruption() {
+    let directory = tempfile::tempdir().unwrap();
+    let timestamp: Timestamp = "2026-01-02T12:03:00Z".parse().unwrap();
+    let repo = fixture(directory.path(), timestamp).await;
     let feed = crate::changes::ChangeFeed::default();
     let mut notices = feed.subscribe();
     let repo = repo.with_change_feed(feed, DatasetId::from("dataset"));
@@ -109,4 +117,75 @@ async fn focus_is_persisted_across_restart_changes_only_at_boundary_and_rejects_
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn legacy_winner_survives_rollout_and_yield_breaks_backlog_tie_at_midnight() {
+    let directory = tempfile::tempdir().unwrap();
+    let before: Timestamp = "2026-01-02T23:59:59.999999999Z".parse().unwrap();
+    let midnight: Timestamp = "2026-01-03T00:00:00Z".parse().unwrap();
+    let repo = fixture(directory.path(), before).await;
+    let mut config = repo.load_dataset().await.unwrap();
+    // One image, two unfinished tasks, one Overview each. Rule 2 scores
+    // a at 1/8 (approval follows) and b at 1/4. Rule 1 retains tied a.
+    config.tasks[1].review.workflow = labello_domain::ReviewWorkflow::None;
+    repo.save_dataset(&config).await.unwrap();
+    let path = directory.path().join(".labello/scoring/focus-v1.json");
+    crate::fsjson::write_json_atomic(
+        &path,
+        &serde_json::json!({
+            "version": 1, "windows": [{
+                "startsAt":"2026-01-02T23:40:00Z", "endsAt":midnight, "taskId":"a"
+            }]
+        }),
+    )
+    .await
+    .unwrap();
+    let bytes = tokio::fs::read(&path).await.unwrap();
+    let legacy = repo.scoring_focus(before).await.unwrap();
+    assert_eq!(legacy[0].rule_version, 1);
+    assert_eq!(legacy[0].task_id, Some("a".into()));
+    assert_eq!(bytes, tokio::fs::read(&path).await.unwrap());
+    let started = Signal::default();
+    let resume = Signal::default();
+    let writer = repo.clone();
+    let request = tokio::spawn(
+        PAUSE_PUBLICATION.scope((started.clone(), resume.clone()), async move {
+            writer.scoring_focus(midnight).await
+        }),
+    );
+    started.notified().await;
+    request.abort();
+    assert!(request.await.unwrap_err().is_cancelled());
+    config.tasks[1].enabled = false;
+    repo.save_dataset(&config).await.unwrap();
+    resume.notify_one();
+    let next = repo.scoring_focus(midnight).await.unwrap();
+    assert_eq!(next[0], legacy[0]);
+    assert_eq!(next[1].starts_at, midnight);
+    assert_eq!(next[1].rule_version, FOCUS_YIELD_RULE);
+    assert_eq!(next[1].task_id, Some("b".into()));
+
+    let snapshot = repo.create_snapshot().await.unwrap();
+    let bytes = repo
+        .snapshot_file(&snapshot.snapshot_id, ".labello/scoring/focus-v1.json")
+        .await
+        .unwrap();
+    assert_eq!(bytes, tokio::fs::read(&path).await.unwrap());
+    let day = midnight.date_naive();
+    assert_eq!(
+        repo.scoring_focus_range(midnight, day, day).await.unwrap(),
+        next[1..]
+    );
+    assert_eq!(
+        repo.compute_dataset_stats_at(before)
+            .await
+            .unwrap()
+            .scoring_focus,
+        Some(legacy[0].clone())
+    );
+
+    drop(repo);
+    let repo = DatasetRepository::new(directory.path());
+    assert_eq!(repo.scoring_focus(midnight).await.unwrap(), next);
 }

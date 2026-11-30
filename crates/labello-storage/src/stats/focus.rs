@@ -1,6 +1,7 @@
 use labello_domain::{
-    EventLogEntry, EventPayload, FocusWindow, TaskOutcome, TaskStatus, Timestamp, rebuild_state,
-    stats::scoring::{FOCUS_SECONDS, SCORING_VERSION},
+    AssignmentKind, EventLogEntry, EventPayload, FocusWindow, QueueYield, ReviewWorkflow,
+    TaskOutcome, TaskStatus, Timestamp, rebuild_state,
+    stats::scoring::{FOCUS_BOOST_PERCENT, FOCUS_SECONDS, FOCUS_YIELD_RULE, SCORING_VERSION},
 };
 use serde::{Deserialize, Serialize};
 
@@ -8,6 +9,7 @@ use crate::{
     DatasetRepository, StorageError, StorageResult,
     error::PathIo,
     fsjson::{read_json, write_json_with_notice},
+    progress::{Pair, Workflow},
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -18,6 +20,21 @@ pub(crate) struct FocusHistory {
 }
 
 impl DatasetRepository {
+    /// Recorded windows in the chart's inclusive UTC day range. Every window
+    /// ends by midnight, so its start date identifies its scoring day.
+    pub async fn scoring_focus_range(
+        &self,
+        sampled_at: Timestamp,
+        start: labello_domain::reads::NaiveDate,
+        end: labello_domain::reads::NaiveDate,
+    ) -> StorageResult<Vec<FocusWindow>> {
+        let windows = self.scoring_focus(sampled_at).await?;
+        Ok(windows
+            .into_iter()
+            .filter(|w| (start..=end).contains(&w.starts_at.date_naive()))
+            .collect())
+    }
+
     pub(crate) async fn prepare_scoring_focus(
         &self,
         events: &[EventLogEntry],
@@ -51,7 +68,7 @@ impl DatasetRepository {
         &self,
         timestamp: Timestamp,
     ) -> StorageResult<Vec<FocusWindow>> {
-        let mut cached = self.scoring.lock().await;
+        let mut cached = self.scoring.clone().lock_owned().await;
         let path = self.root().join(".labello/scoring/focus-v1.json");
         if cached.is_none() {
             let history: FocusHistory = if tokio::fs::try_exists(&path).await.with_path(&path)? {
@@ -64,7 +81,9 @@ impl DatasetRepository {
             };
             if history.version != SCORING_VERSION
                 || history.windows.iter().any(|window| {
-                    window.starts_at >= window.ends_at
+                    !matches!(window.rule_version, 1 | FOCUS_YIELD_RULE)
+                        || window.boost_percent != FOCUS_BOOST_PERCENT
+                        || window.starts_at >= window.ends_at
                         || window.ends_at.timestamp().rem_euclid(FOCUS_SECONDS) != 0
                         || (window.ends_at - window.starts_at).num_seconds() > FOCUS_SECONDS
                 })
@@ -93,12 +112,8 @@ impl DatasetRepository {
         )
         .expect("current UTC interval is representable");
         let metadata = self.load_dataset().await?;
-        let mut pending = metadata
-            .tasks
-            .iter()
-            .filter(|task| task.enabled)
-            .map(|task| (task.task_id.clone(), 0_usize))
-            .collect::<std::collections::BTreeMap<_, _>>();
+        let workflows = Workflow::enabled(&metadata);
+        let mut leading = vec![std::collections::BTreeSet::new(); workflows.len()];
         for image in metadata.images.keys() {
             let events = self.load_events(image).await?;
             // Replay a sequence prefix, never reorder/filter individual events.
@@ -107,34 +122,61 @@ impl DatasetRepository {
                 .position(|event| event.timestamp >= interval_start)
                 .unwrap_or(events.len());
             let state = rebuild_state(image.clone(), &events[..cut])?;
-            for (task, count) in &mut pending {
-                if state.included_in_completion_denominator(task)
-                    && !state.task_states.get(task).is_some_and(|task| {
-                        matches!(task.status, TaskStatus::Submitted | TaskStatus::Completed)
-                    })
-                {
-                    *count += 1;
+            let pairs: Vec<_> = workflows
+                .iter()
+                .map(|w| w.classify(&state, &events[..cut]))
+                .collect();
+            if pairs.contains(&Pair::Excluded) {
+                continue;
+            }
+            let remaining = pairs.iter().filter(|p| **p != Pair::Complete).count();
+            for ((workflow, pair), sample) in workflows.iter().zip(pairs).zip(&mut leading) {
+                let task = &workflow.task;
+                if pair != Pair::Label || !state.assignment_eligible(&task.task_id) {
+                    continue;
+                }
+                let rank =
+                    Self::item_rank(&state, task, &AssignmentKind::Annotation, false, remaining)?;
+                sample.insert((rank, image.clone()));
+                if sample.len() > QueueYield::SAMPLE_IMAGES {
+                    sample.pop_last();
                 }
             }
         }
-        let maximum = pending.values().copied().max().unwrap_or_default();
+        let yields: std::collections::BTreeMap<_, _> = workflows
+            .iter()
+            .zip(leading)
+            .map(|(workflow, sample)| {
+                let mut score = QueueYield::default();
+                for (rank, _) in sample {
+                    score.add_image(
+                        rank,
+                        workflow.task.review.workflow == ReviewWorkflow::Approval,
+                    );
+                }
+                (workflow.task.task_id.clone(), score)
+            })
+            .collect();
+        let maximum = yields.values().max().cloned().unwrap_or_default();
         let previous = history
             .windows
             .last()
             .and_then(|window| window.task_id.clone());
-        let task_id = if maximum == 0 {
+        let task_id = if maximum == QueueYield::default() {
             None
         } else {
             previous
-                .filter(|task| pending.get(task) == Some(&maximum))
+                .filter(|task| yields.get(task) == Some(&maximum))
                 .or_else(|| {
-                    pending
+                    yields
                         .into_iter()
-                        .find_map(|(task, count)| (count == maximum).then_some(task))
+                        .find_map(|(task, score)| (score == maximum).then_some(task))
                 })
         };
         let mut next = history.clone();
         next.windows.push(FocusWindow {
+            rule_version: FOCUS_YIELD_RULE,
+            boost_percent: FOCUS_BOOST_PERCENT,
             // The first activation never invents bonuses for pre-deployment work.
             starts_at: if next.windows.is_empty() {
                 timestamp
@@ -145,10 +187,24 @@ impl DatasetRepository {
             task_id,
         });
         *cached = None;
-        write_json_with_notice(&path, &next, self.notice()).await?;
-        let windows = next.windows.clone();
-        *cached = Some(next);
-        Ok(windows)
+        // Keep the writer lock through directory sync even if the requesting
+        // statistics read or submission is cancelled during publication.
+        let notice = self.notice();
+        #[cfg(test)]
+        let pause = tests::PAUSE_PUBLICATION.try_with(Clone::clone).ok();
+        tokio::spawn(async move {
+            #[cfg(test)]
+            if let Some((started, resume)) = pause {
+                started.notify_one();
+                resume.notified().await;
+            }
+            write_json_with_notice(&path, &next, notice).await?;
+            let windows = next.windows.clone();
+            *cached = Some(next);
+            Ok(windows)
+        })
+        .await
+        .map_err(|e| StorageError::BackgroundTask(e.to_string()))?
     }
 }
 

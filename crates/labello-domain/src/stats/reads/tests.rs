@@ -43,6 +43,13 @@ fn fixture() -> DatasetStats {
     }
     DatasetStats {
         contributors: Some(people),
+        scoring_focus: Some(FocusWindow {
+            starts_at: "2026-06-02T08:00:00Z".parse().unwrap(),
+            ends_at: "2026-06-02T08:20:00Z".parse().unwrap(),
+            rule_version: 2,
+            boost_percent: 25,
+            task_id: Some("boxes".into()),
+        }),
         scoring_version: Some(1),
         ..Default::default()
     }
@@ -139,6 +146,8 @@ fn ranks_before_slicing_and_carries_prior_balance() {
             scope: "example".into(),
             unit: StatisticsChart::UNIT.into(),
             data: StatisticsChart {
+                focus_windows: [("example".into(), vec![stats.scoring_focus.clone().unwrap()])]
+                    .into(),
                 series: Some(chart),
                 throughput: vec![],
                 scoring_version: stats.scoring_version,
@@ -252,6 +261,8 @@ fn unknown_scoring_version_preserves_only_independent_metrics() {
     stats.scoring_version = Some(2);
     let now: Timestamp = "2026-06-02T08:00:00Z".parse().unwrap();
     stats.scoring_focus = Some(FocusWindow {
+        rule_version: 1,
+        boost_percent: 25,
         starts_at: now,
         ends_at: now + chrono::Duration::minutes(20),
         task_id: None,

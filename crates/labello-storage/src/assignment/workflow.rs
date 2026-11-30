@@ -131,6 +131,22 @@ impl DatasetRepository {
         let (outside_full_coverage, remaining_workflows) = self
             .scheduling_distance(metadata, state, &task.task_id)
             .await?;
+        Self::item_rank(
+            state,
+            task,
+            kind,
+            outside_full_coverage,
+            remaining_workflows,
+        )
+    }
+
+    pub(crate) fn item_rank(
+        state: &ImageState,
+        task: &TaskDefinition,
+        kind: &AssignmentKind,
+        outside_full_coverage: bool,
+        remaining_workflows: usize,
+    ) -> StorageResult<labello_domain::ClaimRank> {
         let pending = match kind {
             AssignmentKind::Review
                 if state

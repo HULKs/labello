@@ -371,6 +371,8 @@ pub fn build(preset: InspectorPreset, ctx: &egui::Context) -> LabelloApp {
             task.name = "Goal post boxes".into();
             task.class_ids = vec![class.class_id.clone()];
             app.datasets.stats.scoring_focus = Some(labello_domain::FocusWindow {
+                rule_version: 1,
+                boost_percent: 25,
                 starts_at: labello_domain::now(),
                 ends_at: labello_domain::now() + chrono::Duration::minutes(20),
                 task_id: Some(task.task_id.clone()),

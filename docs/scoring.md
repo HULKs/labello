@@ -64,12 +64,21 @@ used.
 
 ## Focus workflow
 
-Each fixed UTC 20-minute interval selects the enabled task with the most images
-still needing annotation. Submitted/completed tasks and excluded import coverage
-are excluded from its backlog. The calculation replays event prefixes preceding
-the interval boundary using the current task definition and image membership.
-All classes in a task share its bonus. A tie retains the previous winner if it
-is still tied, otherwise task ID order decides. Zero backlog selects no task.
+Each UTC 20-minute window records its selection rule, winning annotation task
+and label boost (25% of base). Existing windows without a rule version retain
+their version-1 backlog winner. New windows use rule 2. For each enabled task,
+rank eligible images using annotation claim order and sum the exact marginal
+weights of the first eight distinct images. An image with `d` unfinished
+workflows contributes `1 / 4^(d-1)` divided by the remaining annotation items
+(including Overview), halved when approval follows. Images outside full
+coverage contribute zero. Preparation and repair blockers are ineligible.
+Focus uses dataset-wide eligibility regardless of personal access or leases.
+A tie retains the previous winner if still tied, then uses task ID order.
+Zero yield selects no task.
+
+Selection uses the event sequence prefix preceding the interval boundary and
+the indexed images and workflow definitions at selection. Later edits leave
+recorded winners and their awards intact.
 
 The first statistics request or annotation submission needing an interval records
 its selection durably. The first activation starts at that request/submission
