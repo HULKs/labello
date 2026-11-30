@@ -339,8 +339,8 @@ impl ApiState {
         self.datasets_root_mutation.lock().await
     }
 
-    pub(crate) async fn lock_import_commands(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.import_commands.lock().await
+    pub(crate) async fn lock_import_commands(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.import_commands.clone().lock_owned().await
     }
 
     pub(crate) async fn import_destination_reserved(

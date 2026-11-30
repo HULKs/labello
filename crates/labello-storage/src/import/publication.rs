@@ -15,6 +15,9 @@ impl ImportService {
                     "commit does not match the published preflight plan",
                 ));
             }
+            let _guard = self.mutation_lock.lock().await;
+            self.release_inactive_reservation(&job.destination_dataset_id)
+                .await?;
             return self.committed_result(&job, true).await;
         }
         if job.phase != ImportJobPhase::AwaitingDecision

@@ -2,6 +2,7 @@ use super::*;
 
 impl ImportService {
     pub async fn cancel(&self, import_id: &ImportId, owner: &UserId) -> StorageResult<ImportJob> {
+        let _guard = self.mutation_lock.lock().await;
         let mut job = self.load_owned_job(import_id, owner).await?;
         if matches!(
             job.phase,
@@ -15,11 +16,11 @@ impl ImportService {
         if job.phase != ImportJobPhase::Cancelled {
             job.phase = ImportJobPhase::Cancelled;
             self.save_job(&job).await?;
-            for child in [source::SOURCE_DIR, "spool", "diagnostics", "output"] {
-                remove_if_exists(&self.job_dir(import_id).join(child)).await?;
-            }
-            self.release_reservation(&job.destination_dataset_id)
-                .await?;
+        }
+        self.release_inactive_reservation(&job.destination_dataset_id)
+            .await?;
+        for child in [source::SOURCE_DIR, "spool", "diagnostics", "output"] {
+            remove_if_exists(&self.job_dir(import_id).join(child)).await?;
         }
         Ok(job)
     }
@@ -28,6 +29,7 @@ impl ImportService {
         let _guard = self.mutation_lock.lock().await;
         let mut report = RecoveryReport::default();
         for mut job in self.list_jobs_internal().await? {
+            self.finish_profile_selection(&mut job).await?;
             let destination = self.datasets_root.join(job.destination_dataset_id.as_str());
             let publish_phase = matches!(
                 job.phase,
@@ -125,14 +127,18 @@ impl ImportService {
             if !entry.file_type().await.with_path(entry.path())?.is_file() {
                 continue;
             }
-            let value: serde_json::Value = read_json(&entry.path()).await?;
-            let Some(dataset_id) = value
-                .get("datasetId")
-                .and_then(serde_json::Value::as_str)
-                .map(DatasetId::from)
-            else {
+            // A crash can interrupt the first write of a new reservation. Its filename
+            // identifies the reserved destination even when the payload is incomplete.
+            let path = entry.path();
+            let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
                 continue;
             };
+            let dataset_id = DatasetId::from(stem);
+            if validate_destination_id(&dataset_id).is_err()
+                || path != self.reservation_path(&dataset_id)
+            {
+                continue;
+            }
             if !active.contains(&dataset_id) {
                 self.release_reservation(&dataset_id).await?;
                 report.released_reservations += 1;
@@ -148,6 +154,7 @@ impl ImportService {
         let _guard = self.mutation_lock.lock().await;
         let mut cleaned = 0;
         for mut job in self.list_jobs_internal().await? {
+            self.finish_profile_selection(&mut job).await?;
             let retention = if job.phase == ImportJobPhase::Succeeded {
                 self.config.successful_metadata_retention
             } else {
@@ -170,7 +177,7 @@ impl ImportService {
                 job.phase = ImportJobPhase::Expired;
                 self.save_job(&job).await?;
                 self.active_builds.lock().remove(&job.import_id);
-                self.release_reservation(&job.destination_dataset_id)
+                self.release_inactive_reservation(&job.destination_dataset_id)
                     .await?;
                 crate::fsjson::remove_directory_with_notice(
                     self.job_dir(&job.import_id),

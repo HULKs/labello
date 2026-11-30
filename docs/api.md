@@ -726,6 +726,20 @@ ordinary guide-task review flow and are never approved by migration review.
 
 ## Dataset import routes
 
+The common activity list at `GET /jobs` includes the bootstrap administrator's own imports. Their IDs also resolve at `GET /jobs/{id}`. The import payload includes the durable UI URL, confirmed file count and accepted byte count. The session SSE stream sends `importProgress` with the job ID, phase, confirmed files and accepted bytes to its authorized owner. Reconnect by reading the job again.
+
+| Method and route | Contract |
+| --- | --- |
+| `POST /jobs/import` | Reserve a new destination and start a browser or server-folder job. The folder name supplies default destination fields. Requires an idempotency key. |
+| `POST /jobs/import/{id}/files/register` | Register up to 256 identities with an idempotency key. Use the returned file ID to upload bytes. |
+| `POST /jobs/import/{id}/files/{file_id}/chunks` | Send raw bytes with the idempotency key, offset, length and digest headers. The confirmed offset is a decimal string. |
+| `POST /jobs/import/{id}/files/resume` | Match up to 256 rehashed files by relative path, byte size and full BLAKE3 digest. Results follow request order. A new path returns null and a conflicting identity returns 409. |
+| `GET /jobs/import/{id}/detection` | Inspect complete staged descriptors within the parser byte limit. Return opaque descriptor IDs, suggested profiles, splits and destination fields. |
+| `POST /jobs/import/{id}/dry-run` | Submit the source selection, attestations, authority, optional mappings, and optional destination fields `datasetId` and `name`. A destination collision returns a field error on `datasetId`. The first edit omits the revision. Later edits must supply the current revision. Returns the versioned draft with output counts, transformations, per-diagnostic `requiresAcknowledgement` and `acknowledged` flags, and the accepted hash when committable. |
+| `GET /jobs/import/{id}/draft` | Recover the current draft after a reload or a conflicting edit. |
+| `POST /jobs/import/{id}/commit` | Supply the accepted hash and exact draft revision. A stale pair returns 409. An exact retry after publication returns the existing destination. |
+| `POST /jobs/{id}/cancel` | Acknowledge cancellation after storage confirms it. Publication is protected. |
+
 All import routes require a bootstrap-administrator session. Job routes also
 require ownership of the import. A missing/disabled import service returns
 409. Mutating routes marked "Idempotent" require exactly one

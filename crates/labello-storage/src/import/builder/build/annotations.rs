@@ -1,3 +1,104 @@
+pub(super) struct ObjectGeometry {
+    task_id: TaskId,
+    geometry: AnnotationGeometry,
+    pub(super) transform: Option<ImportTransform>,
+}
+
+pub(super) fn object_geometry(
+    request: &PreflightRequest,
+    object: &IrObject,
+    class: &ClassId,
+    tasks: &[String],
+    width: u32,
+    height: u32,
+) -> StorageResult<Vec<ObjectGeometry>> {
+    let mut outputs = Vec::new();
+    for (annotation_type, kind) in [
+        (AnnotationType::BoundingBox, ImportGeometryKind::BoundingBox),
+        (AnnotationType::Skeleton, ImportGeometryKind::Skeleton),
+    ] {
+        let Some(task_id) =
+            planned_task_id(request, &object.source_category_key, annotation_type, class)
+        else {
+            continue;
+        };
+        if !tasks.iter().any(|task| task == task_id.as_str()) {
+            continue;
+        }
+        let Some(policy) = geometry_policy(request, &object.source_category_key, kind) else {
+            continue;
+        };
+        let (geometry, transform) = match (kind, policy) {
+            (ImportGeometryKind::BoundingBox, ResolvedGeometryPolicy::Direct) => {
+                let Some(bbox) = object.direct_bbox else {
+                    continue;
+                };
+                (
+                    AnnotationGeometry::BoundingBox(to_native_box(bbox)?),
+                    object.clipped.then(clipping_transform),
+                )
+            }
+            (
+                ImportGeometryKind::BoundingBox,
+                ResolvedGeometryPolicy::KeypointEnvelopeV1 {
+                    padding_ratio,
+                    minimum_pixels,
+                    include_hidden,
+                },
+            ) => {
+                let Some(points) = &object.direct_skeleton else {
+                    continue;
+                };
+                let (bbox, clipped) = keypoint_envelope(
+                    points,
+                    width,
+                    height,
+                    padding_ratio,
+                    minimum_pixels,
+                    include_hidden,
+                )?;
+                (
+                    AnnotationGeometry::BoundingBox(to_native_box(bbox)?),
+                    Some(envelope_transform(
+                        padding_ratio,
+                        minimum_pixels,
+                        include_hidden,
+                        clipped,
+                    )),
+                )
+            }
+            (ImportGeometryKind::Skeleton, ResolvedGeometryPolicy::Direct) => {
+                let Some(points) = &object.direct_skeleton else {
+                    continue;
+                };
+                (
+                    AnnotationGeometry::Skeleton(to_native_skeleton(points)?),
+                    None,
+                )
+            }
+            (
+                ImportGeometryKind::Skeleton,
+                ResolvedGeometryPolicy::BoxRelativeTemplateV1 { keypoints },
+            ) => {
+                let Some(bbox) = object.direct_bbox else {
+                    continue;
+                };
+                (
+                    AnnotationGeometry::Skeleton(template_skeleton(bbox, keypoints)?),
+                    Some(template_transform(keypoints, object.clipped)),
+                )
+            }
+            _ => continue,
+        };
+        outputs.push(ObjectGeometry {
+            task_id,
+            geometry,
+            transform,
+        });
+    }
+    Ok(outputs)
+}
+
 // These values are the complete persisted annotation boundary; grouping them
 // into a second context type would duplicate `AnnotationVersion` without
 // removing any current caller complexity.

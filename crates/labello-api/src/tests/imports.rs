@@ -290,8 +290,13 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
     for (case_index, (profile, dataset_id, files, descriptor_kind, descriptor_path)) in
         cases.into_iter().enumerate()
     {
+        let initial_id = if case_index == 1 {
+            "before-detection"
+        } else {
+            dataset_id
+        };
         let create_body = json!({
-            "destinationDatasetId": dataset_id,
+            "destinationDatasetId": initial_id,
             "destinationName": format!("Imported {dataset_id}"),
             "profile": profile,
             "source": { "transport": "browser_folder" },
@@ -391,7 +396,7 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
                 .as_array()
                 .unwrap()
                 .iter()
-                .all(|dataset| dataset["datasetId"] != dataset_id)
+                .all(|dataset| dataset["datasetId"] != initial_id)
         );
         let reserved_create = import_json_request(
             &app,
@@ -400,7 +405,7 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             "admin",
             None,
             json!({
-                "datasetId": dataset_id,
+                "datasetId": initial_id,
                 "name": "Must not bypass import reservation",
                 "adminUserId": "admin"
             }),
@@ -423,7 +428,7 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         let registered = import_json_request(
             &app,
             "POST",
-            &format!("/imports/{import_id}/files/register"),
+            &format!("/jobs/import/{import_id}/files/register"),
             "admin",
             Some(&format!("register-{case_index}")),
             json!({ "files": registrations }),
@@ -461,7 +466,7 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
                     Request::builder()
                         .method("POST")
                         .uri(format!(
-                            "/imports/{import_id}/files/{}/chunks",
+                            "/jobs/import/{import_id}/files/{}/chunks",
                             file_ids[path]
                         ))
                         .header("x-test-user-id", "admin")
@@ -578,6 +583,41 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         } else {
             json!(["train"])
         };
+        let detected = import_json_request(
+            &app,
+            "GET",
+            &format!("/jobs/import/{import_id}/detection"),
+            "admin",
+            None,
+            json!({}),
+        )
+        .await;
+        assert_eq!(detected.0, StatusCode::OK, "{}", detected.1);
+        assert!(
+            detected.1["descriptors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|descriptor| descriptor["profile"] == profile)
+        );
+        let status = import_json_request(
+            &app,
+            "POST",
+            &format!("/jobs/import/{import_id}/files/resume"),
+            "admin",
+            None,
+            json!({"files":registrations}),
+        )
+        .await;
+        assert_eq!(status.0, StatusCode::OK);
+        assert!(
+            status
+                .1
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|file| file["complete"] == true || file["byteSize"] == 0)
+        );
         let sealed = import_json_request(
             &app,
             "POST",
@@ -626,6 +666,37 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             }
         );
         assert!(!sealed_job.to_string().contains(descriptor_path));
+        let preview=import_json_request(&app,"POST",&format!("/jobs/import/{import_id}/dry-run"),"admin",None,json!({
+            "source":sealed_job["recovery"]["source"], "attestations":sealed_job["recovery"]["attestations"],"authority":"final"
+        })).await;
+        assert_eq!(preview.0, StatusCode::OK, "{}", preview.1);
+        if profile == "coco_keypoints_gt_v1" {
+            let mut config = labello_storage::ImportConfig { enabled: true, ..Default::default() };
+            config.limits.annotations_per_image = 1;
+            let service = labello_storage::ImportService::new(temp.path(), config).await.unwrap();
+            app = router(ApiState::new(temp.path()).with_bootstrap_admins([UserId::from("admin")]).with_import_service(service));
+            let blocked = import_json_request(&app, "POST", &format!("/jobs/import/{import_id}/dry-run"), "admin", None, json!({
+                "revision": preview.1["revision"], "source": sealed_job["recovery"]["source"], "attestations": sealed_job["recovery"]["attestations"], "authority": "final"
+            })).await;
+            assert_eq!(blocked.0, StatusCode::OK, "{}", blocked.1);
+            assert_eq!(blocked.1["summary"]["annotations"], 2);
+            assert!(blocked.1["acceptedHash"].is_null());
+            assert!(blocked.1["diagnostics"].as_array().unwrap().iter().any(|d| d["id"] == "annotations_per_image_limit" && d["blocking"] == true));
+            app = restarted_import_router(temp.path()).await;
+        }
+        if case_index == 4 {
+            let key = preview.1["mappings"]["categoryMappings"][0]["sourceCategoryKey"]
+                .as_str()
+                .unwrap();
+            let changed=import_json_request(&app,"POST",&format!("/jobs/import/{import_id}/dry-run"),"admin",None,json!({
+                "revision":preview.1["revision"],"source":sealed_job["recovery"]["source"],"attestations":sealed_job["recovery"]["attestations"],
+                "authority":"final","classAuthority":{key:"needsReview"},"mappings":preview.1["mappings"]
+            })).await;
+            assert_eq!(changed.0, StatusCode::OK, "{}", changed.1);
+            assert_eq!(changed.1["authority"], "final");
+            assert_eq!(changed.1["classAuthority"][key], "needsReview");
+            assert_ne!(changed.1["revision"], preview.1["revision"]);
+        }
         let preflight = import_json_request(
             &app,
             "POST",
@@ -730,7 +801,7 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
                 "categoryMappings": [{
                     "sourceCategoryKey": "0", "sourceCategoryId": "0",
                     "classId": "mapped-person", "className": "Mapped person",
-                    "color": "#123456", "selected": true
+                    "color": "#ff5fd2", "selected": true
                 }],
                 "geometryMappings": [{
                     "sourceCategoryKey": "0", "sourceGeometry": "bounding_box",
@@ -858,7 +929,7 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             let mut envelope_body = json!({
                 "categoryMappings": [{
                     "sourceCategoryKey": "0", "sourceCategoryId": "0",
-                    "classId": "person", "className": "Person", "color": "#123456",
+                    "classId": "person", "className": "Person", "color": "#ff5fd2",
                     "selected": true
                 }],
                 "geometryMappings": [{
@@ -941,8 +1012,8 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
                 Some("sparse-manual-and-direct"),
                 json!({
                     "categoryMappings": [
-                        {"sourceCategoryKey": person_key, "sourceCategoryId": "3", "classId": "person", "className": "Person", "color": "#123456", "selected": true},
-                        {"sourceCategoryKey": vehicle_key, "sourceCategoryId": "17", "classId": "vehicle", "className": "Vehicle", "color": "#654321", "selected": true}
+                        {"sourceCategoryKey": person_key, "sourceCategoryId": "3", "classId": "person", "className": "Person", "color": "#ff5fd2", "selected": true},
+                        {"sourceCategoryKey": vehicle_key, "sourceCategoryId": "17", "classId": "vehicle", "className": "Vehicle", "color": "#ffe45c", "selected": true}
                     ],
                     "geometryMappings": [
                         {"sourceCategoryKey": person_key, "sourceGeometry": "bounding_box", "targetGeometry": "bounding_box", "policy": "direct", "parameters": []},
@@ -1034,13 +1105,89 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             .unwrap();
         assert_eq!(hidden_from_other_owner.status(), StatusCode::NOT_FOUND);
 
+        let draft = import_json_request(
+            &app,
+            "GET",
+            &format!("/jobs/import/{import_id}/draft"),
+            "admin",
+            None,
+            json!({}),
+        )
+        .await;
+        assert_eq!(draft.0, StatusCode::OK);
+        assert_eq!(draft.1["acceptedHash"], plan_hash);
+        // The fifth fixture also checks a legacy seed-only workflow. The four
+        // profiles publish the exact result of a final editable-panel dry run.
+        let draft = if case_index < 4 {
+            let mut edit = json!({
+                "revision":draft.1["revision"],"source":draft.1["source"], "attestations":draft.1["attestations"],
+                "authority":draft.1["authority"],"classAuthority":draft.1["classAuthority"],
+                "mappings":draft.1["mappings"]
+            });
+            if case_index == 1 {
+                assert_eq!(draft.1["summary"]["clipped"], 1);
+                assert!(
+                    draft.1["diagnostics"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|d| d["id"] == "keypoint_envelope_clipped"
+                            && d["requiresAcknowledgement"] == true
+                            && d["acknowledged"] == true)
+                );
+                edit["datasetId"] = json!("yolo-api-detect");
+                let collision = import_json_request(
+                    &app,
+                    "POST",
+                    &format!("/jobs/import/{import_id}/dry-run"),
+                    "admin",
+                    None,
+                    edit.clone(),
+                )
+                .await;
+                assert_eq!(
+                    collision.1["fieldErrors"][0]["path"], "datasetId",
+                    "{}",
+                    collision.1
+                );
+                edit["datasetId"] = json!(dataset_id);
+                edit["name"] = json!("Renamed after detection");
+            }
+            let result = import_json_request(
+                &app,
+                "POST",
+                &format!("/jobs/import/{import_id}/dry-run"),
+                "admin",
+                None,
+                edit,
+            )
+            .await;
+            assert_eq!(result.0, StatusCode::OK, "{}", result.1);
+            assert_eq!(result.1["summary"], draft.1["summary"]);
+            assert_ne!(result.1["revision"], draft.1["revision"]);
+            plan_hash = result.1["acceptedHash"].as_str().unwrap().into();
+            result
+        } else {
+            draft
+        };
+        let endpoint = format!("/jobs/import/{import_id}/commit");
+        let stale = import_json_request(
+            &app,
+            "POST",
+            &endpoint,
+            "admin",
+            None,
+            json!({"revision":preview.1["revision"],"acceptedHash":plan_hash}),
+        )
+        .await;
+        assert_eq!(stale.0, StatusCode::CONFLICT);
         let committed = import_json_request(
             &app,
             "POST",
-            &format!("/imports/{import_id}/commit"),
+            &endpoint,
             "admin",
-            Some(&format!("commit-{case_index}")),
-            json!({ "planHash": plan_hash }),
+            None,
+            json!({"revision":draft.1["revision"],"acceptedHash":plan_hash}),
         )
         .await;
         assert_eq!(committed.0, StatusCode::OK, "{}", committed.1);
@@ -1342,4 +1489,150 @@ async fn d03_reselect_folder_at_file_count_cap() {
         "reselect must recognize the existing file"
     );
     assert_eq!(resumed["files"], first["files"]);
+}
+
+#[tokio::test]
+async fn import_registration_racing_cancellation_keeps_the_acknowledged_outcome() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = restarted_import_router(dir.path()).await;
+    let started = import_json_request(
+        &app,
+        "POST",
+        "/jobs/import",
+        "admin",
+        Some("start"),
+        json!({
+            "folderName":"Training ground", "source":{"transport":"browser_folder"}
+        }),
+    )
+    .await;
+    assert_eq!(started.0, StatusCode::OK, "{}", started.1);
+    let id = started.1["id"].as_str().unwrap();
+    let detail = format!("/jobs/{id}");
+    let hidden = import_json_request(&app, "GET", &detail, "other", None, json!({})).await;
+    assert_eq!(hidden.0, StatusCode::NOT_FOUND);
+    let cancel = format!("{detail}/cancel");
+    let upload = format!("/jobs/import/{id}/files/register");
+    let file = json!({"clientFileId":"f","relativePath":"private-name.txt","byteSize":1,"blake3":blake3::hash(b"x").to_hex().to_string()});
+    let (cancelled, registered) = tokio::join!(
+        import_json_request(&app, "POST", &cancel, "admin", None, json!({})),
+        import_json_request(
+            &app,
+            "POST",
+            &upload,
+            "admin",
+            Some("race"),
+            json!({"files":[file]})
+        )
+    );
+    assert_eq!(cancelled.0, StatusCode::OK, "{}", cancelled.1);
+    assert!(matches!(
+        registered.0,
+        StatusCode::OK | StatusCode::CONFLICT
+    ));
+    let app = restarted_import_router(dir.path()).await;
+    let terminal = import_json_request(&app, "GET", &detail, "admin", None, json!({})).await;
+    assert_eq!(terminal.1["outcome"], "cancelled");
+    assert!(!terminal.1.to_string().contains("private-name"));
+    let retry = import_json_request(&app, "POST", &cancel, "admin", None, json!({})).await;
+    assert_eq!(retry.1, terminal.1);
+}
+
+#[tokio::test]
+async fn import_resume_at_capacity_returns_current_offsets_and_rejects_changed_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    let open = || async {
+        let mut config = labello_storage::ImportConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        config.limits.browser_source_files = 1;
+        config.limits.browser_source_bytes = 2;
+        let service = labello_storage::ImportService::new(root.path(), config)
+            .await
+            .unwrap();
+        service.recover().await.unwrap();
+        router(
+            ApiState::new(root.path())
+                .with_bootstrap_admins([UserId::from("admin")])
+                .with_import_service(service),
+        )
+    };
+    let app = open().await;
+    let started = import_json_request(
+        &app,
+        "POST",
+        "/jobs/import",
+        "admin",
+        Some("start"),
+        json!({"folderName":"resume","source":{"transport":"browser_folder"}}),
+    )
+    .await;
+    let id = started.1["id"].as_str().unwrap();
+    let files = format!("/jobs/import/{id}/files");
+    let mut identity = json!({"relativePath":"a.txt","byteSize":2,"blake3":blake3::hash(b"ab").to_hex().to_string(),"clientFileId":"first"});
+    let registered = import_json_request(
+        &app,
+        "POST",
+        &format!("{files}/register"),
+        "admin",
+        Some("register"),
+        json!({"files":[identity]}),
+    )
+    .await;
+    assert_eq!(registered.0, StatusCode::OK);
+    let file = registered.1["files"][0]["fileId"].as_str().unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("{files}/{file}/chunks"))
+                .header("x-test-user-id", "admin")
+                .header("idempotency-key", "chunk")
+                .header("upload-length", "1")
+                .header("upload-offset", "0")
+                .header("digest", blake3::hash(b"a").to_hex().as_str())
+                .body(Body::from("a"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response_json(response).await["acceptedOffset"], "1");
+    drop(app);
+    let app = open().await;
+    identity["clientFileId"] = json!("reselected");
+    let status = import_json_request(
+        &app,
+        "POST",
+        &format!("{files}/resume"),
+        "admin",
+        None,
+        json!({"files":[identity]}),
+    )
+    .await;
+    assert_eq!(status.0, StatusCode::OK);
+    assert_eq!(status.1[0]["fileId"], file);
+    assert_eq!(status.1[0]["acceptedBytes"], 1);
+    let retried = import_json_request(
+        &app,
+        "POST",
+        &format!("{files}/register"),
+        "admin",
+        Some("register-again"),
+        json!({"files":[identity]}),
+    )
+    .await;
+    assert_eq!(retried.1["files"], status.1);
+    identity["blake3"] = json!(blake3::hash(b"ac").to_hex().to_string());
+    let changed = import_json_request(
+        &app,
+        "POST",
+        &format!("{files}/resume"),
+        "admin",
+        None,
+        json!({"files":[identity]}),
+    )
+    .await;
+    assert_eq!(changed.0, StatusCode::CONFLICT);
 }

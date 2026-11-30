@@ -117,6 +117,18 @@ impl Subscription {
             Change::Preferences(owner) => {
                 return Ok((owner == &self.user).then_some(SessionEvent::PreferencesChanged));
             }
+            Change::ImportProgress(owner, job_id, phase, files, bytes) => {
+                return Ok(
+                    (owner == &self.user && self.state.is_bootstrap_admin(owner)).then(|| {
+                        SessionEvent::ImportProgress {
+                            job_id: job_id.clone(),
+                            phase: *phase,
+                            accepted_files: *files,
+                            accepted_bytes: labello_contract::DecimalU64(*bytes),
+                        }
+                    }),
+                );
+            }
             Change::Imports(owner) => {
                 return Ok(
                     (owner == &self.user && self.state.is_bootstrap_admin(owner))

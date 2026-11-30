@@ -7,6 +7,17 @@ impl ImportService {
         owner: &UserId,
         request: PreflightRequest,
     ) -> StorageResult<ImportPlan> {
+        self.evaluate_draft(import_id, owner, request, uuid::Uuid::new_v4())
+            .await
+    }
+
+    pub async fn evaluate_draft(
+        &self,
+        import_id: &ImportId,
+        owner: &UserId,
+        request: PreflightRequest,
+        revision: uuid::Uuid,
+    ) -> StorageResult<ImportPlan> {
         let preflight_started = Instant::now();
         let mut job = self.load_owned_job(import_id, owner).await?;
         if !matches!(
@@ -51,7 +62,7 @@ impl ImportService {
             .values()
             .map(|file| file.byte_size)
             .sum::<u64>();
-        let generation = uuid::Uuid::new_v4().simple().to_string();
+        let generation = revision.simple().to_string();
         job.phase = ImportJobPhase::Preflighting;
         job.plan_hash = None;
         job.preflight_generation = Some(generation.clone());

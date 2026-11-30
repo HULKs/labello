@@ -13,6 +13,7 @@ pub enum Change {
         labello_contract::jobs::JobPhase,
         labello_contract::jobs::JobProgress,
     ),
+    ImportProgress(UserId, String, labello_contract::jobs::JobPhase, u32, u64),
     Imports(UserId),
     Preferences(UserId),
 }

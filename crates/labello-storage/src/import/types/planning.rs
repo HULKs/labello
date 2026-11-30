@@ -217,6 +217,8 @@ pub struct ImportTotals {
     pub images: usize,
     pub categories: usize,
     pub source_objects: usize,
+    #[serde(default)]
+    pub skipped_objects: usize,
     pub keypoints: usize,
     pub direct_boxes: usize,
     pub direct_skeletons: usize,
@@ -245,6 +247,8 @@ pub struct ImportPlan {
     pub coverage: ImportCoverageTotals,
     pub diagnostics: Vec<ImportDiagnostic>,
     pub source_categories: BTreeMap<String, ImportSourceCategory>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub default_colors: BTreeMap<String, String>,
     pub class_ids: BTreeMap<String, String>,
     pub task_ids: BTreeMap<String, Vec<String>>,
 }
@@ -269,6 +273,16 @@ pub struct ImportSourceCategory {
 }
 
 impl ImportPlan {
+    pub fn default_color(&self, category_key: &str, class_id: &str) -> String {
+        self.default_colors
+            .get(category_key)
+            .cloned()
+            .unwrap_or_else(|| {
+                // Accepted plans from before palette defaults keep their original class colour.
+                format!("#{}", &blake3::hash(class_id.as_bytes()).to_hex()[..6])
+            })
+    }
+
     pub fn committable(&self) -> bool {
         !self.diagnostics.iter().any(|diagnostic| {
             diagnostic.blocks_commit

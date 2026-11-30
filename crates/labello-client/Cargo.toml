@@ -12,6 +12,7 @@ reqwest = { workspace = true, features = ["cookies", "stream"] }
 futures.workspace = true
 image.workspace = true
 schemars = "0.9"
+domain_schema = { package = "schemars", version = "0.8" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

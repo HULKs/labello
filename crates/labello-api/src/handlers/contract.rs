@@ -65,6 +65,26 @@ pub(super) fn work_command(op: TransformOperation<'_>) -> TransformOperation<'_>
         .response::<409, Json<ErrorEnvelope>>()
 }
 
+pub(super) fn import_idempotency(op: TransformOperation<'_>) -> TransformOperation<'_> {
+    let mut op = work_command(op);
+    op.inner_mut().parameters.push(serde_json::from_value(json!({"name":"idempotency-key","in":"header","required":true,"schema":{"type":"string","minLength":1,"maxLength":200}})).expect("import idempotency header"));
+    op
+}
+
+pub(super) fn import_chunk(op: TransformOperation<'_>) -> TransformOperation<'_> {
+    let mut op = import_idempotency(op).id("uploadImportChunk");
+    op.inner_mut().request_body=Some(serde_json::from_value(json!({"required":true,"content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}})).expect("chunk body"));
+    for name in ["upload-offset", "upload-length", "digest"] {
+        op.inner_mut().parameters.push(
+            serde_json::from_value(
+                json!({"name":name,"in":"header","required":true,"schema":{"type":"string"}}),
+            )
+            .expect("chunk header"),
+        );
+    }
+    op.response::<413, Json<ErrorEnvelope>>()
+}
+
 pub(super) fn csrf_header(mut op: TransformOperation<'_>) -> TransformOperation<'_> {
     op.inner_mut().parameters.push(
         serde_json::from_value(json!({

@@ -8,7 +8,9 @@ use labello_domain::{
 };
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportProfile {
     UltralyticsYoloDetectV1,
@@ -121,7 +123,7 @@ impl Default for ImportLimits {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "transport",
     rename_all = "snake_case",
@@ -149,7 +151,7 @@ impl fmt::Debug for ImportSourceSelection {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportAttestations {
     pub ground_truth: bool,
@@ -158,9 +160,10 @@ pub struct ImportAttestations {
     pub provenance: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateImportRequest {
+    #[schemars(with = "String")]
     pub destination_dataset_id: DatasetId,
     pub destination_name: String,
     pub profile: ImportProfile,
@@ -282,11 +285,12 @@ pub struct ImportRecoveryState {
     pub accepted_plan: Option<ImportPlan>,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportFileRegistration {
     pub client_file_id: String,
     pub relative_path: String,
+    #[schemars(range(max = 9007199254740991_u64))]
     pub byte_size: u64,
     #[serde(default)]
     pub blake3: Option<String>,
@@ -304,32 +308,36 @@ impl fmt::Debug for ImportFileRegistration {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RegisterImportFilesRequest {
     pub files: Vec<ImportFileRegistration>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisteredImportFile {
     pub client_file_id: String,
     pub file_id: String,
+    #[schemars(range(max = 9007199254740991_u64))]
     pub byte_size: u64,
     #[serde(default)]
+    #[schemars(range(max = 9007199254740991_u64))]
     pub accepted_bytes: u64,
     #[serde(default)]
     pub complete: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterImportFilesResult {
     #[serde(default)]
     pub files: Vec<RegisteredImportFile>,
     #[serde(default)]
+    #[schemars(range(max = 9007199254740991_u64))]
     pub registered_files: u64,
     #[serde(default)]
+    #[schemars(range(max = 9007199254740991_u64))]
     pub registered_bytes: u64,
 }
 
@@ -368,7 +376,7 @@ pub struct ImportChunkResult {
     pub file_blake3: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportDescriptorKind {
     YoloDataset,
@@ -505,7 +513,7 @@ pub struct YoloSplitInspection {
     pub issue: Option<String>,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportDescriptorSelection {
     pub descriptor_file_id: String,
@@ -535,7 +543,7 @@ impl fmt::Debug for ImportDescriptorSelection {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportSourceConfiguration {
     pub source_namespace: String,
@@ -800,14 +808,16 @@ pub struct ImportDiagnosticsPage {
     pub total: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportGeometryKind {
     BoundingBox,
     Skeleton,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportGeometryPolicy {
     Direct,
@@ -817,18 +827,19 @@ pub enum ImportGeometryPolicy {
     Omit,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportCategoryMappingRequest {
     pub source_category_key: String,
     pub source_category_id: String,
+    #[schemars(with = "String")]
     pub class_id: ClassId,
     pub class_name: String,
     pub color: String,
     pub selected: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportGeometryMappingRequest {
     pub source_category_key: String,
@@ -839,7 +850,7 @@ pub struct ImportGeometryMappingRequest {
     pub parameters: Vec<ImportMappingParameter>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum ImportMappingParameter {
     Scalar {
@@ -854,11 +865,12 @@ pub enum ImportMappingParameter {
         name: String,
         x: f64,
         y: f64,
+        #[schemars(schema_with = "wire_schema::<KeypointState>")]
         state: KeypointState,
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportWorkflowIntent {
     AuthoritativeGroundTruth,
@@ -866,25 +878,30 @@ pub enum ImportWorkflowIntent {
     SeedFutureAnnotation,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportTaskMappingRequest {
     pub source_category_key: String,
+    #[schemars(schema_with = "wire_schema::<TaskDefinition>")]
     pub task: TaskDefinition,
     pub workflow_intent: ImportWorkflowIntent,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportSkeletonMappingRequest {
     pub source_category_key: String,
+    #[schemars(with = "String")]
     pub target_task_id: TaskId,
+    #[schemars(schema_with = "wire_schema::<SkeletonSpec>")]
     pub skeleton: SkeletonSpec,
     pub source_keypoint_names: Vec<String>,
     pub names_confirmed: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum YoloMissingLabelPolicy {
     #[default]
@@ -893,7 +910,9 @@ pub enum YoloMissingLabelPolicy {
     MissingIsBackground,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum YoloDuplicateRowPolicy {
     #[default]
@@ -901,7 +920,9 @@ pub enum YoloDuplicateRowPolicy {
     Deduplicate,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum CocoCrowdPolicy {
     #[default]
@@ -910,7 +931,9 @@ pub enum CocoCrowdPolicy {
     ExcludeImageTask,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum CocoStructurePolicy {
     #[default]
@@ -918,7 +941,9 @@ pub enum CocoStructurePolicy {
     BboxCompatibility,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum GeometryBoundsPolicy {
     #[default]
@@ -926,7 +951,9 @@ pub enum GeometryBoundsPolicy {
     Clip,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum CrossSplitDuplicatePolicy {
     #[default]
@@ -934,7 +961,9 @@ pub enum CrossSplitDuplicatePolicy {
     MergeMemberships,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum MissingKeypointNamesPolicy {
     #[default]
@@ -942,7 +971,9 @@ pub enum MissingKeypointNamesPolicy {
     GenerateIndexed,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum YoloZeroKeypointPolicy {
     #[default]
@@ -950,7 +981,7 @@ pub enum YoloZeroKeypointPolicy {
     PreserveAbsent,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportCompatibilityPolicies {
     #[serde(default)]
@@ -971,16 +1002,17 @@ pub struct ImportCompatibilityPolicies {
     pub missing_keypoint_names: MissingKeypointNamesPolicy,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportAcknowledgementRequest {
     pub diagnostic_code: String,
     pub policy: String,
+    #[schemars(range(max = 9007199254740991_u64))]
     pub affected_count: u64,
     pub acknowledged: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateImportPlanRequest {
     pub category_mappings: Vec<ImportCategoryMappingRequest>,
@@ -1044,10 +1076,12 @@ pub struct CommitImportRequest {
     pub plan_hash: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitImportResult {
+    #[schemars(with = "String")]
     pub import_id: ImportId,
+    #[schemars(with = "String")]
     pub dataset_id: DatasetId,
     pub plan_hash: String,
     #[serde(default)]
@@ -1355,6 +1389,16 @@ impl fmt::Debug for ManualMigrationCommandResult {
             .field("annotation_id", &self.annotation_id)
             .finish()
     }
+}
+
+fn wire_schema<T: domain_schema::JsonSchema>(
+    _: &mut schemars::SchemaGenerator,
+) -> schemars::Schema {
+    let mut settings = domain_schema::r#gen::SchemaSettings::draft07();
+    settings.inline_subschemas = true;
+    let schema = settings.into_generator().subschema_for::<T>();
+    serde_json::from_value(serde_json::to_value(schema).expect("domain schema"))
+        .expect("wire schema")
 }
 
 #[cfg(test)]

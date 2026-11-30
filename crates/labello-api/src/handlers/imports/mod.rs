@@ -28,4 +28,5 @@ include!("routes.rs");
 include!("policy.rs");
 include!("adapters.rs");
 include!("control.rs");
+include!("draft.rs");
 include!("tests.rs");
