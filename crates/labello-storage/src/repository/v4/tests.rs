@@ -408,9 +408,17 @@ async fn rehearsal_checks_content_of_immutable_dataset_and_server_files() {
         .await
         .unwrap();
     }
+    for repo in [&baseline, &candidate] {
+        repo.scoring_focus("2026-01-03T00:20:00Z".parse().unwrap())
+            .await
+            .unwrap();
+    }
     candidate.upgrade_v4().await.unwrap();
     baseline.verify_v4_copy(&candidate, &[]).await.unwrap();
-    for relative in paths.into_iter().chain([".labello/scoring/focus-v1.json"]) {
+    for relative in paths.into_iter().chain([
+        ".labello/scoring/focus-v1.json",
+        crate::stats::focus::FOCUS_JOURNAL,
+    ]) {
         let file = candidate.root().join(relative);
         let saved = std::fs::read(&file).unwrap();
         std::fs::write(&file, []).unwrap();

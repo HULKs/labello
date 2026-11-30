@@ -256,7 +256,7 @@ impl DatasetRepository {
         &self,
         config: &DatasetMetadata,
         state: &ImageState,
-        task: &TaskId,
+        live_task: Option<&TaskId>,
     ) -> StorageResult<(bool, usize)> {
         let enabled = config.tasks.iter().filter(|t| t.enabled);
         // Only a terminal pair requires the event log to establish evidence.
@@ -271,7 +271,9 @@ impl DatasetRepository {
                 .any(|t| !state.included_in_completion_denominator(&t.task_id));
             return Ok((outside, enabled.count()));
         }
-        if let Some(distance) = self.candidate_distance(&state.image_id, task) {
+        if let Some(distance) =
+            live_task.and_then(|task| self.candidate_distance(&state.image_id, task))
+        {
             return Ok((distance.outside_full_coverage, distance.remaining));
         }
         let events = self.load_events(&state.image_id).await?;

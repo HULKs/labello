@@ -1,15 +1,14 @@
 use labello_domain::{
-    AssignmentKind, EventLogEntry, EventPayload, FocusWindow, QueueYield, ReviewWorkflow,
-    TaskOutcome, TaskStatus, Timestamp, rebuild_state,
+    AssignmentKind, EventLogEntry, EventPayload, FocusWindow, QueueYield, TaskId, TaskOutcome,
+    TaskStatus, Timestamp, rebuild_state,
     stats::scoring::{FOCUS_BOOST_PERCENT, FOCUS_SECONDS, FOCUS_YIELD_RULE, SCORING_VERSION},
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
     DatasetRepository, StorageError, StorageResult,
-    error::PathIo,
-    fsjson::{read_json, write_json_with_notice},
-    progress::{Pair, Workflow},
+    error::{PathIo, PathJson},
+    fsjson::{Publication, create_dir_all_synced, read_json, sync_parent},
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -17,6 +16,65 @@ use crate::{
 pub(crate) struct FocusHistory {
     version: u32,
     windows: Vec<FocusWindow>,
+}
+
+pub(crate) const FOCUS_JOURNAL: &str = ".labello/scoring/windows.jsonl";
+
+impl FocusHistory {
+    async fn load(root: &std::path::Path, current_rule: u32) -> StorageResult<Self> {
+        let legacy = root.join(".labello/scoring/focus-v1.json");
+        let mut history: Self = if tokio::fs::try_exists(&legacy).await.with_path(&legacy)? {
+            read_json(&legacy).await?
+        } else {
+            Self {
+                version: SCORING_VERSION,
+                windows: Vec::new(),
+            }
+        };
+        let path = root.join(FOCUS_JOURNAL);
+        if tokio::fs::try_exists(&path).await.with_path(&path)? {
+            let bytes = tokio::fs::read(&path).await.with_path(&path)?;
+            let mut records = bytes.split(|b| *b == b'\n');
+            let torn = records.next_back().unwrap_or_default();
+            for record in records {
+                history
+                    .windows
+                    .push(serde_json::from_slice(record).with_json_path(&path)?);
+            }
+            // Only the newline commits a complete journal record. Discard a torn
+            // suffix before the next append and sync any record recovered after a kill.
+            let file = tokio::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .await
+                .with_path(&path)?;
+            if !torn.is_empty() {
+                file.set_len((bytes.len() - torn.len()) as u64)
+                    .await
+                    .with_path(&path)?;
+            }
+            file.sync_all().await.with_path(&path)?;
+            sync_parent(&path).await?;
+        }
+        if history.version != SCORING_VERSION
+            || history.windows.iter().any(|window| {
+                !(1..=current_rule).contains(&window.rule_version)
+                    || window.boost_percent != FOCUS_BOOST_PERCENT
+                    || window.starts_at >= window.ends_at
+                    || window.ends_at.timestamp().rem_euclid(FOCUS_SECONDS) != 0
+                    || (window.ends_at - window.starts_at).num_seconds() > FOCUS_SECONDS
+            })
+            || history
+                .windows
+                .windows(2)
+                .any(|pair| pair[0].ends_at > pair[1].starts_at)
+        {
+            return Err(StorageError::InvalidAssignment(
+                "invalid scoring focus history".into(),
+            ));
+        }
+        Ok(history)
+    }
 }
 
 impl DatasetRepository {
@@ -69,34 +127,9 @@ impl DatasetRepository {
         timestamp: Timestamp,
     ) -> StorageResult<Vec<FocusWindow>> {
         let mut cached = self.scoring.clone().lock_owned().await;
-        let path = self.root().join(".labello/scoring/focus-v1.json");
+        let path = self.root().join(FOCUS_JOURNAL);
         if cached.is_none() {
-            let history: FocusHistory = if tokio::fs::try_exists(&path).await.with_path(&path)? {
-                read_json(&path).await?
-            } else {
-                FocusHistory {
-                    version: SCORING_VERSION,
-                    windows: Vec::new(),
-                }
-            };
-            if history.version != SCORING_VERSION
-                || history.windows.iter().any(|window| {
-                    !matches!(window.rule_version, 1 | FOCUS_YIELD_RULE)
-                        || window.boost_percent != FOCUS_BOOST_PERCENT
-                        || window.starts_at >= window.ends_at
-                        || window.ends_at.timestamp().rem_euclid(FOCUS_SECONDS) != 0
-                        || (window.ends_at - window.starts_at).num_seconds() > FOCUS_SECONDS
-                })
-                || history
-                    .windows
-                    .windows(2)
-                    .any(|pair| pair[0].ends_at > pair[1].starts_at)
-            {
-                return Err(StorageError::InvalidAssignment(
-                    "invalid scoring focus history".into(),
-                ));
-            }
-            *cached = Some(history);
+            *cached = Some(FocusHistory::load(self.root(), FOCUS_YIELD_RULE).await?);
         }
         let history = cached.as_ref().expect("focus history loaded");
         if history
@@ -112,50 +145,32 @@ impl DatasetRepository {
         )
         .expect("current UTC interval is representable");
         let metadata = self.load_dataset().await?;
-        let workflows = Workflow::enabled(&metadata);
-        let mut leading = vec![std::collections::BTreeSet::new(); workflows.len()];
+        let mut states = Vec::with_capacity(metadata.images.len());
         for image in metadata.images.keys() {
             let events = self.load_events(image).await?;
-            // Replay a sequence prefix, never reorder/filter individual events.
             let cut = events
                 .iter()
                 .position(|event| event.timestamp >= interval_start)
                 .unwrap_or(events.len());
-            let state = rebuild_state(image.clone(), &events[..cut])?;
-            let pairs: Vec<_> = workflows
-                .iter()
-                .map(|w| w.classify(&state, &events[..cut]))
-                .collect();
-            if pairs.contains(&Pair::Excluded) {
-                continue;
-            }
-            let remaining = pairs.iter().filter(|p| **p != Pair::Complete).count();
-            for ((workflow, pair), sample) in workflows.iter().zip(pairs).zip(&mut leading) {
-                let task = &workflow.task;
-                if pair != Pair::Label || !state.assignment_eligible(&task.task_id) {
-                    continue;
-                }
-                let rank =
-                    Self::item_rank(&state, task, &AssignmentKind::Annotation, false, remaining)?;
-                sample.insert((rank, image.clone()));
-                if sample.len() > QueueYield::SAMPLE_IMAGES {
-                    sample.pop_last();
-                }
-            }
+            states.push(std::sync::Arc::new(rebuild_state(
+                image.clone(),
+                &events[..cut],
+            )?));
         }
-        let yields: std::collections::BTreeMap<_, _> = workflows
-            .iter()
-            .zip(leading)
-            .map(|(workflow, sample)| {
-                let mut score = QueueYield::default();
-                for (rank, _) in sample {
-                    score.add_image(
-                        rank,
-                        workflow.task.review.workflow == ReviewWorkflow::Approval,
-                    );
-                }
-                (workflow.task.task_id.clone(), score)
-            })
+        let queues = self
+            .queues_at(
+                &metadata,
+                &mut states,
+                AssignmentKind::Annotation,
+                None,
+                interval_start,
+                false,
+            )
+            .await?;
+        let yields: std::collections::BTreeMap<_, _> = queues
+            .opportunities
+            .into_iter()
+            .map(|(score, opportunity)| (TaskId::from(opportunity.task_id), score))
             .collect();
         let maximum = yields.values().max().cloned().unwrap_or_default();
         let previous = history
@@ -192,13 +207,54 @@ impl DatasetRepository {
         let notice = self.notice();
         #[cfg(test)]
         let pause = tests::PAUSE_PUBLICATION.try_with(Clone::clone).ok();
+        #[cfg(test)]
+        let interrupt = tests::INTERRUPT.try_with(|step| *step).ok();
         tokio::spawn(async move {
             #[cfg(test)]
             if let Some((started, resume)) = pause {
                 started.notify_one();
                 resume.notified().await;
             }
-            write_json_with_notice(&path, &next, notice).await?;
+            use tokio::io::AsyncWriteExt;
+            create_dir_all_synced(path.parent().expect("scoring directory")).await?;
+            let mut record = serde_json::to_vec(next.windows.last().expect("new focus window"))
+                .with_json_path(&path)?;
+            record.push(b'\n');
+            let mut file = tokio::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .await
+                .with_path(&path)?;
+            #[cfg(test)]
+            if interrupt == Some(0) {
+                return Err(StorageError::BackgroundTask(
+                    "interrupted journal append".into(),
+                ));
+            }
+            file.write_all(&record).await.with_path(&path)?;
+            file.flush().await.with_path(&path)?;
+            #[cfg(test)]
+            if interrupt == Some(1) {
+                return Err(StorageError::BackgroundTask(
+                    "interrupted journal append".into(),
+                ));
+            }
+            file.sync_all().await.with_path(&path)?;
+            #[cfg(test)]
+            if interrupt == Some(2) {
+                return Err(StorageError::BackgroundTask(
+                    "interrupted journal append".into(),
+                ));
+            }
+            sync_parent(&path).await?;
+            #[cfg(test)]
+            if interrupt == Some(3) {
+                return Err(StorageError::BackgroundTask(
+                    "interrupted journal append".into(),
+                ));
+            }
+            Publication::from(notice).publish();
             let windows = next.windows.clone();
             *cached = Some(next);
             Ok(windows)

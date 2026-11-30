@@ -27,6 +27,7 @@ workflow events, exact retries, and historical replay compatibility.
     users/<user-id>/
       keybindings.toml
     .labello/
+      scoring/windows.jsonl
       scoring/focus-v1.json
       imports/<import-id>/
         manifest.json
@@ -110,7 +111,8 @@ and builds a fresh index before publishing the new dataset.
 | `.labello/migrations/...` | Durable migration journal and staged generation | Recovery state until migration completion; do not remove during an interrupted migration |
 | `.labello/snapshots/` | Derived annotation/audit packages with per-image event cuts | Downloadable but not directly restorable; retain according to operator policy |
 | Statistics and process caches | Derived | Recompute or invalidate after authoritative writes |
-| `.labello/scoring/focus-v1.json` | Authoritative 20-minute focus selections with per-window winner, rule version, and boost. Legacy entries imply backlog rule 1 and 25 percent | Preserve in full backups and snapshots; score totals rebuild from events plus this file. Never discard as a cache |
+| `.labello/scoring/focus-v1.json` | Authoritative 20-minute focus selections with per-window winner, rule version, and boost. Legacy entries imply backlog rule 1 and 25 percent | Preserve in full backups and snapshots; retain original bytes. Never discard as a cache |
+| `.labello/scoring/windows.jsonl` | New focus selections, one newline-terminated entry per observed interval | Append and sync before awarding points. Replay after legacy history. Discard only an interrupted final line. Include in backups and snapshots |
 
 Browser IndexedDB/local-storage drafts and availability caches are recoverable
 client conveniences. They are outside the server root and never authoritative

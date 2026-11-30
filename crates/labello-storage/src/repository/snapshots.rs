@@ -130,11 +130,15 @@ impl DatasetRepository {
             }
             {
                 let _scoring = self.scoring.lock().await;
-                let relative = ".labello/scoring/focus-v1.json";
-                let path = self.root.join(relative);
-                if tokio::fs::try_exists(&path).await.with_path(&path)? {
-                    self.snapshot_copy_file(relative, &temporary, &mut files)
-                        .await?;
+                for relative in [
+                    ".labello/scoring/focus-v1.json",
+                    crate::stats::focus::FOCUS_JOURNAL,
+                ] {
+                    let path = self.root.join(relative);
+                    if tokio::fs::try_exists(&path).await.with_path(&path)? {
+                        self.snapshot_copy_file(relative, &temporary, &mut files)
+                            .await?;
+                    }
                 }
             }
             files.sort_by(|left, right| left.path.cmp(&right.path));
