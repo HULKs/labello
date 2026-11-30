@@ -1644,7 +1644,21 @@ async fn concurrent_api_claims_do_not_share_annotation_work() {
 
 #[tokio::test]
 async fn assembled_manual_migration_routes_enforce_contract_and_replay_end_to_end() {
-    let fixture = api_migration_fixture().await;
+    exercise_manual_migration(api_migration_fixture().await).await;
+}
+
+#[tokio::test]
+async fn v4_migration_and_review_writers_replay_every_prefix() {
+    let mut fixture = api_migration_fixture().await;
+    fixture.repository.upgrade_v4().await.unwrap();
+    fixture.repository.activate_v4().await.unwrap();
+    fixture.state = ApiState::new(fixture._temp.path());
+    fixture.repository = fixture.state.repo(&"ds".into()).unwrap().as_ref().clone();
+    fixture.app = router(fixture.state.clone());
+    exercise_manual_migration(fixture).await;
+}
+
+async fn exercise_manual_migration(fixture: ApiMigrationFixture) {
     let assignment: Assignment = serde_json::from_value(
         claim_assignment_for_task(
             &fixture.app,
@@ -2491,6 +2505,21 @@ async fn assembled_manual_migration_routes_enforce_contract_and_replay_end_to_en
     );
     assert_eq!(retry.image_state.current_sequence, sequence);
 
+    let events = fixture
+        .repository
+        .load_events(&fixture.image_id)
+        .await
+        .unwrap();
+    let active_version = fixture
+        .repository
+        .load_dataset_config()
+        .await
+        .unwrap()
+        .schema_version;
+    // Import initializes this image before the offline upgrade.
+    assert_eq!(events[0].schema_version, SCHEMA_VERSION);
+    assert!(events[1..].iter().all(|event| event.schema_version == active_version));
+    assert_eq!(replay_every_prefix(&fixture.image_id, &events), approved.image_state);
     tokio::fs::remove_file(fixture.repository.state_path(&fixture.image_id))
         .await
         .unwrap();
@@ -2844,4 +2873,115 @@ async fn restarted_image_read_returns_replayed_pose_history() {
     assert_eq!(state.resumed_pose_drafts(&"b".into()).unwrap().unwrap()[0].slots.len(), 4);
     assert_eq!(std::fs::read_to_string(path).unwrap(), log);
     assert_eq!(std::fs::read(cache).ok(), before);
+}
+
+#[tokio::test]
+async fn repeated_admin_repairs_after_v4_activation_replay_every_prefix() {
+    let root = tempfile::tempdir().unwrap();
+    let state = ApiState::new(root.path());
+    let repo = state.repo(&"ds".into()).unwrap();
+    let app = router(state);
+    create_dataset(&app).await;
+    configure_pixel_task(&app).await;
+    upload_test_image(&app, "repair.png", &png_bytes(2, 2)).await;
+    let mut metadata = repo.load_dataset().await.unwrap();
+    let image = metadata.images.keys().next().unwrap().clone();
+    let mut pose = metadata.tasks[0].clone();
+    pose.task_id = "skeleton:pixel".into();
+    pose.annotation_type = AnnotationType::Skeleton;
+    pose.skeleton = Some(SkeletonSpec {
+        keypoints: vec![KeypointSpec {
+            name: "nose".into(),
+            required: true,
+        }],
+        edges: vec![],
+        allow_absent: true,
+        allow_hidden: true,
+    });
+    metadata.tasks.push(pose);
+    repo.save_dataset(&metadata).await.unwrap();
+    repo.upgrade_v4().await.unwrap();
+    repo.activate_v4().await.unwrap();
+    let state = ApiState::new(root.path());
+    let repo = state.repo(&"ds".into()).unwrap();
+    let app = router(state);
+    let mut prefixes = Vec::new();
+    for (kind, shape) in [
+        (
+            "bounding_box",
+            json!({"x":0.1,"y":0.1,"width":0.5,"height":0.5}),
+        ),
+        (
+            "skeleton",
+            json!({"keypoints":[{"name":"nose","state":"visible","point":{"x":0.2,"y":0.4}}]}),
+        ),
+    ] {
+        for index in 0..2 {
+            let id = format!("ann_{kind}_{index}");
+            let annotation = AnnotationVersion::native(
+                id.clone().into(),
+                format!("{kind}:pixel").into(),
+                "pixel".into(),
+                serde_json::from_value(json!(kind)).unwrap(),
+                serde_json::from_value(json!({"type":kind,"geometry":shape})).unwrap(),
+                "admin".into(),
+                now(),
+            );
+            for payload in [
+                json!({"kind":"annotation_version_created","annotation":annotation}),
+                json!({"kind":"annotation_version_created","annotation":annotation,"previous_version":1}),
+                json!({"kind":"annotation_deleted","annotation_id":id,"version":2}),
+            ] {
+                append_test_event(&app, &image, payload).await;
+                prefixes.push(repo.load_image_state(&image).await.unwrap());
+            }
+        }
+    }
+    let events = repo.load_events(&image).await.unwrap();
+    assert_eq!(events.len(), prefixes.len());
+    for (index, expected) in prefixes.iter().enumerate() {
+        assert_eq!(events[index].schema_version, 4);
+        let replay = labello_domain::rebuild_state(image.clone(), &events[..=index]).unwrap();
+        assert_eq!(&replay, expected);
+        assert_eq!(
+            blake3::hash(&serde_json::to_vec(&replay).unwrap()),
+            blake3::hash(&serde_json::to_vec(expected).unwrap())
+        );
+        if let Some(labello_domain::PoseFacts::Annotations { assignment_id, .. }) =
+            &events[index].pose
+        {
+            assert!(assignment_id.is_none());
+            let mut forged = events[index].clone();
+            forged.actor_role = DatasetRole::Annotator;
+            let before = labello_domain::rebuild_state(image.clone(), &events[..index]).unwrap();
+            assert!(before.clone().apply_event(&forged).is_err());
+            if let EventPayload::AnnotationVersionCreated {
+                previous_version: Some(_),
+                ..
+            } = &forged.payload
+            {
+                let mut changed_pin = events[index].clone();
+                if let Some(labello_domain::PoseFacts::Annotations { revisions, .. }) =
+                    &mut changed_pin.pose
+                {
+                    revisions.values_mut().next().unwrap().template_id = "unrelated".into();
+                }
+                assert!(before.clone().apply_event(&changed_pin).is_err());
+            }
+        }
+    }
+}
+
+fn replay_every_prefix(image: &ImageId, events: &[labello_domain::EventLogEntry]) -> ImageState {
+    let mut incremental = ImageState::new(image.clone());
+    for (index, event) in events.iter().enumerate() {
+        incremental.apply_event(event).unwrap();
+        let replay = labello_domain::rebuild_state(image.clone(), &events[..=index]).unwrap();
+        assert_eq!(replay, incremental);
+        assert_eq!(
+            blake3::hash(&serde_json::to_vec(&replay).unwrap()),
+            blake3::hash(&serde_json::to_vec(&incremental).unwrap())
+        );
+    }
+    incremental
 }

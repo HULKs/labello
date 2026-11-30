@@ -260,6 +260,31 @@ async fn ordinary_commits_cross_the_writer_gate_only_after_activation() {
     );
     repo.activate_v4().await.unwrap();
     let active = DatasetRepository::new(root.path());
+    active.load_dataset_config().await.unwrap();
+    let history_before = std::fs::read(active.events_path(&image)).unwrap();
+    let legacy = EventLogEntry::new(
+        active
+            .load_image_state(&image)
+            .await
+            .unwrap()
+            .current_sequence
+            + 1,
+        image.clone(),
+        actor.user_id.clone(),
+        actor.role.clone(),
+        now(),
+        payload.clone(),
+    );
+    assert!(
+        active
+            .append_events_atomic(&image, &[legacy])
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        std::fs::read(active.events_path(&image)).unwrap(),
+        history_before
+    );
     let event = active
         .append_payload(&image, &actor, payload)
         .await

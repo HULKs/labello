@@ -2,7 +2,7 @@ use super::*;
 use labello_domain::*;
 use labello_storage::prelabel::{InferenceFuture, PrelabelLimits, PrelabelRunner, PrelabelService};
 
-struct Runner(PrelabelExecutionKind);
+struct Runner(PrelabelExecutionKind, usize);
 impl PrelabelRunner for Runner {
     fn inspect(&self, _model: Vec<u8>) -> labello_storage::prelabel::ModelInspectionFuture {
         Box::pin(async {
@@ -37,23 +37,26 @@ impl PrelabelRunner for Runner {
         task: TaskDefinition,
     ) -> InferenceFuture {
         let execution = self.0.clone();
+        let count = self.1;
         Box::pin(async move {
             Ok(PrelabelInferenceResult {
                 execution,
-                suggestions: vec![PrelabelSuggestion {
-                    suggestion_id: "candidate".into(),
-                    config_id: config.config_id,
-                    task_id: task.task_id,
-                    class_id: "pixel".into(),
-                    confidence: 0.9,
-                    geometry: AnnotationGeometry::BoundingBox(BoundingBox {
-                        x: 0.1,
-                        y: 0.1,
-                        width: 0.4,
-                        height: 0.4,
-                    }),
-                    evidence: None,
-                }],
+                suggestions: (0..count)
+                    .map(|index| PrelabelSuggestion {
+                        suggestion_id: format!("candidate_{index}"),
+                        config_id: config.config_id.clone(),
+                        task_id: task.task_id.clone(),
+                        class_id: "pixel".into(),
+                        confidence: 0.9,
+                        geometry: AnnotationGeometry::BoundingBox(BoundingBox {
+                            x: 0.1 + 0.45 * index as f32,
+                            y: 0.1,
+                            width: 0.4,
+                            height: 0.4,
+                        }),
+                        evidence: None,
+                    })
+                    .collect(),
             })
         })
     }
@@ -289,6 +292,10 @@ impl Fixture {
         Self::with_configuration(execution, ReviewWorkflow::Approval).await
     }
     async fn with_configuration(execution: PrelabelExecutionKind, review: ReviewWorkflow) -> Self {
+        Self::dataset(execution, review, false).await
+    }
+
+    async fn dataset(execution: PrelabelExecutionKind, review: ReviewWorkflow, v4: bool) -> Self {
         let temp = tempfile::tempdir().unwrap();
         std::fs::create_dir(temp.path().join("models")).unwrap();
         std::fs::write(temp.path().join("models/model.onnx"), b"test runner model").unwrap();
@@ -296,7 +303,7 @@ impl Fixture {
             temp.path(),
             &temp.path().join("models"),
             PrelabelLimits::default(),
-            std::sync::Arc::new(Runner(execution)),
+            std::sync::Arc::new(Runner(execution, if v4 { 2 } else { 1 })),
         )
         .await
         .unwrap();
@@ -332,6 +339,10 @@ impl Fixture {
             }),
         }];
         repo.save_dataset(&metadata).await.unwrap();
+        if v4 {
+            repo.upgrade_v4().await.unwrap();
+            repo.activate_v4().await.unwrap();
+        }
         // Exercise backward-compatible saves for leases opened by an older
         // client. These hints come from an admin batch, never a user route.
         let assignment = claim_assignment(&app, "admin", "annotation").await;
@@ -928,7 +939,7 @@ async fn sessions_report_prelabel_availability_without_requiring_generation() {
                     temp.path(),
                     &models,
                     PrelabelLimits::default(),
-                    std::sync::Arc::new(Runner(PrelabelExecutionKind::ServerCpu)),
+                    std::sync::Arc::new(Runner(PrelabelExecutionKind::ServerCpu, 1)),
                 )
                 .await
                 .unwrap(),
@@ -1069,4 +1080,83 @@ async fn prediction_selection_is_revision_pinned_and_admitted_once() {
     assert_eq!(paused["workflows"][0]["runId"], job["id"]);
     paused["workflows"][0]["runId"] = recorded["dryRun"]["workflows"][0]["runId"].clone();
     assert_eq!(json!({"selection":selection, "dryRun":paused}), recorded);
+}
+
+#[tokio::test]
+async fn v4_prediction_acceptance_and_offline_writes_replay_every_prefix() {
+    let f = Fixture::dataset(
+        PrelabelExecutionKind::ServerCpu,
+        ReviewWorkflow::Approval,
+        true,
+    )
+    .await;
+    let hints = f.hints().await.suggestions;
+    assert_eq!(hints.len(), 2);
+    let image = f.image();
+    for (index, hint) in hints.iter().enumerate() {
+        let id = format!("accepted_{index}");
+        let response = f.save(&f.batch(&id, hint, false, false)).await;
+        let status = response.status();
+        let body = response_json(response).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    for index in 0..2 {
+        let annotation = AnnotationVersion::native(
+            format!("manual_{index}").into(),
+            hints[0].task_id.clone(),
+            "pixel".into(),
+            AnnotationType::BoundingBox,
+            hints[0].geometry.clone(),
+            "admin".into(),
+            now(),
+        );
+        let uri = format!(
+            "/datasets/ds/images/{image}/events?assignmentId={}&imageId={image}&taskId=bounding_box%3Apixel&kind=annotation",
+            f.assignment["assignmentId"].as_str().unwrap()
+        );
+        let response = f
+            .request(
+                "POST",
+                &uri,
+                "admin",
+                json!({"payload":{
+                    "kind":"annotation_version_created","annotation":annotation
+                }}),
+            )
+            .await;
+        let status = response.status();
+        let body = response_json(response).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    for index in 0..2 {
+        let state = f.repo.load_image_state(&image).await.unwrap();
+        let result = f
+            .repo
+            .sync_offline_events(OfflineSyncRequest::new(
+                "ds".into(),
+                "admin".into(),
+                vec![OfflineMutationFragment {
+                    image_id: image.clone(),
+                    base_sequence: state.current_sequence,
+                    mutations: vec![OfflineMutation::AnnotationDelete {
+                        annotation_id: format!("accepted_{index}").into(),
+                        expected_version: 1,
+                        reason: None,
+                    }],
+                }],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(result.merged_events, 1);
+    }
+    let events = f.repo.load_events(&image).await.unwrap();
+    assert!(
+        events
+            .iter()
+            .all(|event| event.schema_version == POSE_SCHEMA_VERSION)
+    );
+    assert_eq!(
+        f.repo.load_image_state(&image).await.unwrap(),
+        replay_every_prefix(&image, &events)
+    );
 }
