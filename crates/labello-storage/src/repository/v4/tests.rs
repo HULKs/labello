@@ -395,6 +395,15 @@ async fn displayed_legacy_edits_pin_only_a_live_assignment() {
             toml::from_str(include_str!("../../../tests/fixtures/dataset-pose-v4.toml")).unwrap();
         config.schema_version = 3;
         config.pose_templates.clear();
+        let spec = config.tasks[0].skeleton.as_mut().unwrap();
+        let first = spec.keypoints[0].clone();
+        spec.keypoints = ["left", "right", "slot-1", "tail"]
+            .map(|name| {
+                let mut slot = first.clone();
+                slot.name = name.into();
+                slot
+            })
+            .into();
         let user: labello_domain::UserId = "alice".into();
         config.role_assignments.push(DatasetRoleAssignment {
             dataset_id: config.dataset_id.clone(),
@@ -443,8 +452,7 @@ async fn displayed_legacy_edits_pin_only_a_live_assignment() {
                             panic!()
                         };
                         *class_id = "animal".into();
-                        pose.keypoints.truncate(1);
-                        pose.keypoints[0].name = "slot-1".into();
+                        pose.keypoints[2].name = "slot-1".into();
                         next_edits = Some(edits.clone());
                     }
                     _ => {}
@@ -476,20 +484,149 @@ async fn displayed_legacy_edits_pin_only_a_live_assignment() {
             .await;
         if live {
             let state = result.unwrap();
-            assert!(state.pose_history.unwrap().assignments.contains_key(&id));
-            assert!(
-                active
-                    .rebuild_image_state(&image)
-                    .await
-                    .unwrap()
-                    .pose_history
-                    .unwrap()
-                    .assignments
-                    .contains_key(&id)
-            );
+            use labello_domain::PoseSlot;
+            let history = state.pose_history.as_ref().unwrap();
+            let revision = &history.assignments[&id];
+            let draft = &history.drafts[&state.current_sequence][0];
+            assert_eq!(draft.pin, revision.pin().unwrap());
+            assert!(matches!(
+                draft.slots[..],
+                [
+                    PoseSlot::Positioned(_),
+                    PoseSlot::Occluded(_),
+                    PoseSlot::Absent,
+                    PoseSlot::Unanswered
+                ]
+            ));
+            let events = active.load_events(&image).await.unwrap();
+            let legacy: Vec<EventLogEntry> = log
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            for end in 1..=legacy.len() {
+                assert_eq!(
+                    labello_domain::rebuild_state(image.clone(), &legacy[..end]).unwrap(),
+                    labello_domain::rebuild_state(image.clone(), &events[..end]).unwrap()
+                );
+            }
+            let renewal = labello_domain::rebuild_state(image.clone(), &events[..6]).unwrap();
+            assert_eq!(&renewal.pose_history.unwrap().assignments[&id], revision);
+            assert_eq!(state, active.rebuild_image_state(&image).await.unwrap());
         } else {
             assert!(result.is_err());
             assert_eq!(active.load_events(&image).await.unwrap().len(), 5);
         }
+    }
+}
+
+#[tokio::test]
+async fn saved_pose_edits_require_sealed_mappings_even_after_retirement() {
+    for retired in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let baseline = fixture(&root.path().join("before/dataset"), 3).await;
+        let candidate = fixture(&root.path().join("after/dataset"), 3).await;
+        let mut config: DatasetConfig =
+            toml::from_str(include_str!("../../../tests/fixtures/dataset-pose-v4.toml")).unwrap();
+        config.schema_version = 3;
+        config.pose_templates.clear();
+        config.label_classes.push(labello_domain::LabelClass {
+            class_id: "animal".into(),
+            name: "Animal".into(),
+            color: "#ffffff".into(),
+            description: None,
+        });
+        if retired {
+            config.tasks.clear();
+        }
+        let task = TaskId::from("pose");
+        let images = [ImageId::from("img_1"), ImageId::from("unindexed")];
+        let mut history = EVENTS.to_string();
+        for line in include_str!("../../../../labello-domain/tests/fixtures/pose-v4.jsonl")
+            .lines()
+            .take(3)
+        {
+            let mut event: EventLogEntry = serde_json::from_str(line).unwrap();
+            event.schema_version = 3;
+            event.pose = None;
+            history.push_str(&serde_json::to_string(&event).unwrap());
+            history.push('\n');
+        }
+        for repo in [&baseline, &candidate] {
+            write_toml_atomic(&repo.dataset_path(), &config)
+                .await
+                .unwrap();
+            for image in &images {
+                crate::fsjson::write_bytes_atomic(
+                    &repo.events_path(image),
+                    history.replace("img_1", image.as_str()).as_bytes(),
+                )
+                .await
+                .unwrap();
+            }
+        }
+        let report = candidate.upgrade_v4().await.unwrap();
+        assert_eq!(report.ambiguous_images[&task], images.clone().into());
+        let revision = report
+            .target_revisions
+            .get(&task)
+            .map_or("historical-only", String::as_str);
+        let staged =
+            crate::fsjson::stage_bytes(&candidate.v4_directory().join(JOURNAL), b"incomplete")
+                .await
+                .unwrap();
+        assert_eq!(candidate.upgrade_v4().await.unwrap(), report);
+        for image in &images {
+            assert!(candidate.activate_v4().await.is_err());
+            let names = &report.historical_slots[&task][image];
+            assert_eq!(*names, ["left", "right", "nose"].map(String::from).into());
+            let slots = names
+                .iter()
+                .map(|name| {
+                    (
+                        name.clone(),
+                        (!retired && name == "left").then(|| "slot-1".into()),
+                    )
+                })
+                .collect();
+            candidate
+                .map_v4(task.clone(), image.clone(), revision, slots)
+                .await
+                .unwrap();
+        }
+        assert!(!staged.exists());
+        let journal_path = candidate.v4_directory().join(JOURNAL);
+        let original = std::fs::read(&journal_path).unwrap();
+        let staged = crate::fsjson::stage_bytes(&journal_path, b"partial")
+            .await
+            .unwrap();
+        baseline.verify_v4_copy(&candidate, &[]).await.unwrap();
+        assert!(staged.exists());
+        for tamper in ["missing", "nonexistent", "duplicate"] {
+            let mut journal = candidate.v4_journal().await.unwrap().unwrap();
+            let choices = journal.mappings.get_mut(&task).unwrap();
+            if tamper == "missing" {
+                choices.remove(&images[0]);
+            } else {
+                let name = if tamper == "duplicate" {
+                    "slot-1"
+                } else {
+                    "no-such-slot"
+                };
+                choices
+                    .get_mut(&images[0])
+                    .unwrap()
+                    .slots
+                    .insert("right".into(), Some(name.into()));
+            }
+            write_json_atomic(&journal_path, &journal).await.unwrap();
+            assert!(candidate.activate_v4().await.is_err(), "{tamper}");
+            assert!(
+                baseline.verify_v4_copy(&candidate, &[]).await.is_err(),
+                "{tamper}"
+            );
+            std::fs::write(&journal_path, &original).unwrap();
+        }
+        candidate.activate_v4().await.unwrap();
+        assert!(!staged.exists());
     }
 }

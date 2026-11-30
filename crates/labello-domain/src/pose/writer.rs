@@ -159,8 +159,18 @@ fn draft_facts(
     revision: &TemplateRevision,
     poses: &[&SkeletonGeometry],
 ) -> DomainResult<PoseFacts> {
-    let mut drafts = Vec::new();
-    for geometry in poses {
+    let drafts = poses
+        .iter()
+        .map(|geometry| PoseDraft::from_pinned(revision, geometry))
+        .collect::<DomainResult<_>>()?;
+    Ok(PoseFacts::Drafts { drafts })
+}
+
+impl PoseDraft {
+    pub(super) fn from_pinned(
+        revision: &TemplateRevision,
+        geometry: &SkeletonGeometry,
+    ) -> DomainResult<Self> {
         let mut slots = vec![PoseSlot::Unanswered; revision.layout.keypoints.len()];
         for point in &geometry.keypoints {
             let index = revision
@@ -172,14 +182,17 @@ fn draft_facts(
             slots[index] = match (&point.state, point.point) {
                 (KeypointState::Visible, Some(p)) => PoseSlot::Positioned(p),
                 (KeypointState::Hidden, Some(p)) => PoseSlot::Occluded(p),
-                // Old-client partial geometry cannot distinguish these two answers.
-                _ => return Err(invalid("explicit pinned draft required for absent slots")),
+                (KeypointState::Absent, None) => PoseSlot::Absent,
+                _ => return Err(invalid("invalid draft point")),
             };
         }
-        drafts.push(PoseDraft {
+        let draft = Self {
             pin: revision.pin()?,
             slots,
-        });
+        };
+        if draft.geometry(revision)? != *geometry {
+            return Err(invalid("draft differs from pinned geometry"));
+        }
+        Ok(draft)
     }
-    Ok(PoseFacts::Drafts { drafts })
 }

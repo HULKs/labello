@@ -255,8 +255,9 @@ and archives, snapshot jobs and retained prelabels. Only the migration's staged
 generation, its three published artifacts and live state caches receive special
 handling. The ordered inspection index is process-local and rebuilds on demand.
 Historical geometry remains available. A task needs a revision before it can
-open new pinned pose work. Legacy partial inputs cannot express an explicit
-absent slot. V4 producers can encode the distinction in the pinned draft.
+open new pinned pose work. Historical partial drafts project absent slots as
+unanswered. A new save on a proven lease records supplied absent slots in
+the pinned draft and leaves omitted slots unanswered.
 
 See the [maintenance procedure](deployment.md#rehearse-and-admit-a-v4-dataset)
 for the copy comparison, writer admission and rollback.

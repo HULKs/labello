@@ -320,5 +320,5 @@ V2 and v3 retain their historical encodings and digest inputs. The
 reader rejects v4 pose metadata on those versions. An omitted legacy draft slot
 or a legacy partial slot marked absent yields unanswered when projected onto a
 proven baseline. The original event bytes retain the evidence. This rule
-applies only to partial drafts. An absent slot on a final annotation retains
+applies only when reading historical partial drafts. When a live assignment saves again after activation, its pin makes each supplied absent slot explicit. Omitted slots remain unanswered. A required slot can be absent in a partial draft when the layout allows absence, but must be positioned or occluded before final submission. An absent slot on a final annotation retains
 its recorded state.

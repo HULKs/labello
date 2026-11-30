@@ -419,7 +419,7 @@ Run the migration with the candidate release. Build the operator binary with
    `labello-upgrade map CANDIDATE_DATASET TASK_ID IMAGE_ID REVISION_DIGEST [SLOTS_JSON]`.
    Copy the digest from `target_revisions` for that task. For history from a retired
    pose task without a target revision, pass `historical-only` to preserve it
-   read-only. Repeat the same command
+   read-only. Saved pose edits alone can require a mapping, including on images outside the index. Map every reported slot to null for a historical-only target. Repeat the same command
    after an interruption. If `historical_slots` lists names for the pair,
    supply a JSON file mapping every listed name to a distinct target slot ID
    or `null` to retire it, for example `{"nose":"snout","old-tip":null}`.
@@ -427,7 +427,7 @@ Run the migration with the candidate release. Build the operator binary with
    keep the dataset offline. To correct a sealed choice, restart on a fresh
    clone of the verified backup. Historical geometry keeps its original encoding.
 4. Run `labello-upgrade verify BASELINE_DATASET CANDIDATE_DATASET` on the two
-   disposable copies. The verifier exercises the statistics reader, which may
+   disposable copies. Verification applies the same mapping and artifact checks as activation. The verifier exercises the statistics reader, which may
    persist a scoring window in each copy. It compares event prefixes, index
    records, unchanged dataset and private server files by relative path and
    content, snapshot member hashes, task counts, statistics and export capture

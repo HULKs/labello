@@ -44,30 +44,73 @@ struct OperatorMapping {
 }
 
 impl Journal {
-    fn validate_mappings(&self) -> StorageResult<()> {
+    fn validate_mapping(
+        &self,
+        config: &DatasetConfig,
+        task: &TaskId,
+        image: &ImageId,
+        choice: &OperatorMapping,
+    ) -> StorageResult<()> {
+        if !self
+            .report
+            .ambiguous_images
+            .get(task)
+            .is_some_and(|images| images.contains(image))
+        {
+            return Err(invalid("unexpected mapping for task and image"));
+        }
+        let revision = config
+            .pose_templates
+            .get(task)
+            .and_then(|history| history.revisions.first());
+        if choice.target != revision.map(TemplateRevision::pin).transpose()?
+            || choice.target.as_ref().map(|pin| &pin.revision)
+                != self.report.target_revisions.get(task)
+            || (revision.is_none()
+                && config
+                    .tasks
+                    .iter()
+                    .any(|t| &t.task_id == task && t.annotation_type == AnnotationType::Skeleton))
+        {
+            return Err(invalid("mapping target differs from the selected layout"));
+        }
+        let source = self
+            .report
+            .historical_slots
+            .get(task)
+            .and_then(|images| images.get(image));
+        if !choice.slots.keys().eq(source.into_iter().flatten()) {
+            return Err(invalid("account for each historical slot"));
+        }
+        let mut targets = BTreeSet::new();
+        for name in choice.slots.values().flatten() {
+            if !revision.is_some_and(|r| r.layout.keypoints.iter().any(|k| &k.name == name))
+                || !targets.insert(name)
+            {
+                return Err(invalid(
+                    "expected a distinct slot in the selected pose layout",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_mappings(&self, config: &DatasetConfig) -> StorageResult<()> {
+        for (task, images) in &self.mappings {
+            for (image, choice) in images {
+                self.validate_mapping(config, task, image, choice)?;
+            }
+        }
         for (task, images) in &self.report.ambiguous_images {
             for image in images {
-                let choice = self
+                if !self
                     .mappings
                     .get(task)
-                    .and_then(|choices| choices.get(image))
-                    .ok_or_else(|| {
-                        invalid("unresolved pose mappings; run map for each reported task/image")
-                    })?;
-                if !choice.slots.keys().eq(self
-                    .report
-                    .historical_slots
-                    .get(task)
-                    .and_then(|images| images.get(image))
-                    .into_iter()
-                    .flatten())
+                    .is_some_and(|choices| choices.contains_key(image))
                 {
-                    return Err(invalid("journal mapping omits historical slots"));
-                }
-                if choice.target.as_ref().map(|pin| &pin.revision)
-                    != self.report.target_revisions.get(task)
-                {
-                    return Err(invalid("journal mapping differs from the reported target"));
+                    return Err(invalid(
+                        "unresolved pose mappings; run map for each reported task/image",
+                    ));
                 }
             }
         }
@@ -87,6 +130,109 @@ pub struct ReplayReport {
     pub historical_slots: BTreeMap<TaskId, BTreeMap<ImageId, BTreeSet<String>>>,
     pub ambiguous_tasks: BTreeSet<TaskId>,
     pub ambiguous_images: BTreeMap<TaskId, BTreeSet<ImageId>>,
+}
+
+fn change_pose(
+    change: &labello_domain::ReviewCorrectionChange,
+) -> Option<&labello_domain::SkeletonGeometry> {
+    use labello_domain::{MigrationReviewCorrection, ReviewCorrectionChange};
+    match change {
+        ReviewCorrectionChange::Add { geometry, .. }
+        | ReviewCorrectionChange::Edit { geometry, .. } => geometry.as_skeleton(),
+        ReviewCorrectionChange::MigrationObject {
+            replacement: MigrationReviewCorrection::Skeleton { skeleton },
+            ..
+        } => Some(skeleton),
+        _ => None,
+    }
+}
+
+fn observe_pose_geometry(
+    payload: &EventPayload,
+    config: &DatasetConfig,
+    state: &ImageState,
+    mut observe: impl FnMut(&TaskId, &labello_domain::SkeletonGeometry, bool),
+) {
+    use labello_domain::{AnnotationOrigin, AnnotationVersion, WorkflowEvent};
+    let mut observe_annotation = |annotation: &AnnotationVersion| {
+        if let Some(pose) = annotation.geometry.as_skeleton() {
+            observe(&annotation.task_id, pose, false);
+        }
+        if let AnnotationOrigin::Prelabel { prelabel } = &annotation.origin
+            && let Some(pose) = prelabel.predicted_geometry.as_skeleton()
+        {
+            observe(&annotation.task_id, pose, false);
+        }
+    };
+    match payload {
+        EventPayload::Workflow { event } => {
+            let task = event.task_id();
+            let proven = |assignment| {
+                config
+                    .tasks
+                    .iter()
+                    .find(|t| &t.task_id == task)
+                    .zip(state.workflow_assignments.get(assignment))
+                    .and_then(|(definition, context)| TemplateRevision::legacy(definition, context))
+                    .is_some()
+            };
+            match event.as_ref() {
+                WorkflowEvent::DraftSaved {
+                    assignment_id,
+                    geometry,
+                    ..
+                } => {
+                    if let Some(pose) = geometry.as_skeleton() {
+                        observe(task, pose, proven(assignment_id));
+                    }
+                }
+                WorkflowEvent::EditsSaved {
+                    assignment_id,
+                    edits,
+                    ..
+                } => {
+                    let proven = proven(assignment_id);
+                    for pose in edits.changes.iter().filter_map(change_pose) {
+                        observe(task, pose, proven);
+                    }
+                }
+                WorkflowEvent::Prepared { preparation, .. } => {
+                    for hint in &preparation.prelabels {
+                        if let Some(pose) = hint.geometry.as_skeleton() {
+                            observe(task, pose, false);
+                        }
+                        if let Some(pose) = hint
+                            .evidence
+                            .as_ref()
+                            .and_then(|e| e.predicted_geometry.as_skeleton())
+                        {
+                            observe(task, pose, false);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        EventPayload::ReviewCorrectionSubmitted {
+            assignment,
+            submission,
+            ..
+        } => {
+            for pose in submission.changes.iter().filter_map(change_pose) {
+                observe(&assignment.task_id, pose, false);
+            }
+        }
+        EventPayload::AnnotationVersionCreated { annotation, .. } => observe_annotation(annotation),
+        EventPayload::ReviewerCorrectionRecorded { annotation, .. } => {
+            observe_annotation(annotation)
+        }
+        EventPayload::ImportInitialized { annotations, .. } => {
+            for annotation in annotations {
+                observe_annotation(annotation);
+            }
+        }
+        _ => {}
+    }
 }
 
 impl DatasetRepository {
@@ -115,15 +261,19 @@ impl DatasetRepository {
                 "v4 maintenance pending; resume upgrade or activate verified dataset",
             ));
         }
-        journal.validate_mappings()?;
+        self.validate_admission(&journal).await?;
+        *self.images_index_cache.write().await = None;
+        self.v4_active.store(true, Ordering::Release);
+        Ok(true)
+    }
+
+    async fn validate_admission(&self, journal: &Journal) -> StorageResult<()> {
         let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
         if config.schema_version != 4 || config.dataset_id != journal.dataset {
             return Err(invalid("v4 journal does not match dataset"));
         }
         config.validate_pose_templates()?;
-        *self.images_index_cache.write().await = None;
-        self.v4_active.store(true, Ordering::Release);
-        Ok(true)
+        journal.validate_mappings(&config)
     }
 
     /// Deployment readiness must never initiate migration on the live root.
@@ -211,52 +361,27 @@ impl DatasetRepository {
             let path = self.events_path(id);
             let text = events::read_event_log(&path).await?;
             digest.update(blake3::hash(text.as_bytes()).as_bytes());
-            let mut observe = |task: &TaskId, pose: &labello_domain::SkeletonGeometry| {
-                historical_slots
-                    .entry(task.clone())
-                    .or_default()
-                    .entry(id.clone())
-                    .or_default()
-                    .extend(pose.keypoints.iter().map(|point| point.name.clone()));
-            };
             for event in events::parse_event_log(&path, &text)? {
                 if event.schema_version == 4 && config.schema_version != 4 {
                     return Err(invalid("legacy dataset already contains v4 history"));
                 }
                 state.apply_event(&event)?;
-                if let EventPayload::Workflow { event } = &event.payload {
-                    use labello_domain::{
-                        MigrationReviewCorrection, ReviewCorrectionChange, WorkflowEvent,
+                let mut observe =
+                    |task: &TaskId, pose: &labello_domain::SkeletonGeometry, proven: bool| {
+                        historical_slots
+                            .entry(task.clone())
+                            .or_default()
+                            .entry(id.clone())
+                            .or_default()
+                            .extend(pose.keypoints.iter().map(|point| point.name.clone()));
+                        if !proven {
+                            ambiguous_images
+                                .entry(task.clone())
+                                .or_default()
+                                .insert(id.clone());
+                        }
                     };
-                    match event.as_ref() {
-                        WorkflowEvent::DraftSaved {
-                            task_id, geometry, ..
-                        } => {
-                            if let Some(pose) = geometry.as_skeleton() {
-                                observe(task_id, pose);
-                            }
-                        }
-                        WorkflowEvent::EditsSaved { task_id, edits, .. } => {
-                            for change in &edits.changes {
-                                match change {
-                                    ReviewCorrectionChange::Add { geometry, .. }
-                                    | ReviewCorrectionChange::Edit { geometry, .. } => {
-                                        if let Some(pose) = geometry.as_skeleton() {
-                                            observe(task_id, pose);
-                                        }
-                                    }
-                                    ReviewCorrectionChange::MigrationObject {
-                                        replacement:
-                                            MigrationReviewCorrection::Skeleton { skeleton },
-                                        ..
-                                    } => observe(task_id, skeleton),
-                                    _ => {}
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+                observe_pose_geometry(&event.payload, config, &state, &mut observe);
                 let bytes = serde_json::to_vec(&state).with_json_path(&path)?;
                 digest.update(blake3::hash(&bytes).as_bytes());
                 events += 1;
@@ -284,22 +409,6 @@ impl DatasetRepository {
                             .insert(id.clone());
                     }
                 }
-            }
-            for annotation in state
-                .annotations
-                .values()
-                .flatten()
-                .filter(|a| a.geometry.as_skeleton().is_some())
-            {
-                observe(
-                    &annotation.task_id,
-                    annotation.geometry.as_skeleton().expect("filtered pose"),
-                );
-                // Positional annotations carry no assignment fingerprint of their own.
-                ambiguous_images
-                    .entry(annotation.task_id.clone())
-                    .or_default()
-                    .insert(id.clone());
             }
             if rebuild {
                 write_json_atomic(&self.state_path(id), &state).await?;
@@ -525,37 +634,11 @@ impl DatasetRepository {
             .as_ref()
             .map_or("historical-only", |p| p.revision.as_str())
             != revision
-            || (pin.is_none()
-                && config
-                    .tasks
-                    .iter()
-                    .any(|t| t.task_id == task && t.annotation_type == AnnotationType::Skeleton))
         {
             return Err(invalid("target differs from the selected layout"));
         }
-        let source = journal
-            .report
-            .historical_slots
-            .get(&task)
-            .and_then(|images| images.get(&image));
-        if !slots.keys().eq(source.into_iter().flatten())
-            || slots.values().flatten().any(|name| {
-                !config
-                    .pose_templates
-                    .get(&task)
-                    .and_then(|history| history.revisions.first())
-                    .is_some_and(|r| r.layout.keypoints.iter().any(|k| &k.name == name))
-            })
-        {
-            return Err(invalid(
-                "account for each historical slot with a target slot or null",
-            ));
-        }
-        let targets = slots.values().flatten().collect::<BTreeSet<_>>();
-        if targets.len() != slots.values().flatten().count() {
-            return Err(invalid("duplicate target slot"));
-        }
         let mapping = OperatorMapping { target: pin, slots };
+        journal.validate_mapping(&config, &task, &image, &mapping)?;
         let choices = journal.mappings.entry(task).or_default();
         if choices.get(&image) == Some(&mapping) {
             return Ok(());
@@ -576,7 +659,13 @@ impl DatasetRepository {
             self.admit_v4().await?;
             return Ok(());
         }
-        if journal.phase != Phase::Verified || self.v4_report().await? != journal.report {
+        self.validate_activation(&journal).await?;
+        journal.phase = Phase::Active;
+        record_phase(&self.v4_directory().join(JOURNAL), &journal).await
+    }
+
+    async fn validate_activation(&self, journal: &Journal) -> StorageResult<()> {
+        if journal.phase < Phase::Verified || self.v4_report().await? != journal.report {
             return Err(invalid("verified v4 generation required"));
         }
         for (path, hash) in [
@@ -588,9 +677,7 @@ impl DatasetRepository {
                 return Err(invalid("verified v4 artifact changed"));
             }
         }
-        journal.validate_mappings()?;
-        journal.phase = Phase::Active;
-        record_phase(&self.v4_directory().join(JOURNAL), &journal).await
+        self.validate_admission(journal).await
     }
 }
 
@@ -598,6 +685,22 @@ impl DatasetRepository {
 tokio::task_local! { static CRASH: Phase; }
 
 async fn record_phase(path: &Path, journal: &Journal) -> StorageResult<()> {
+    // Only the offline migration writer owns staging files in this directory.
+    let directory = path.parent().expect("journal directory");
+    let mut entries = tokio::fs::read_dir(directory).await.with_path(directory)?;
+    while let Some(entry) = entries.next_entry().await.with_path(directory)? {
+        if entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix("journal.tmp-"))
+            .is_some_and(|id| id.len() == 32 && uuid::Uuid::parse_str(id).is_ok())
+            && entry.file_type().await.with_path(entry.path())?.is_file()
+        {
+            tokio::fs::remove_file(entry.path())
+                .await
+                .with_path(entry.path())?;
+        }
+    }
     write_json_atomic(path, journal).await?;
     #[cfg(test)]
     if CRASH
@@ -678,15 +781,10 @@ impl DatasetRepository {
             .v4_journal()
             .await?
             .ok_or_else(|| invalid("missing v4 generation"))?;
-        if journal.phase < Phase::Verified {
-            return Err(invalid("complete upgrade before verifying"));
-        }
+        upgraded.validate_activation(&journal).await?;
         if file_hash(&self.dataset_path()).await? != journal.source_config
             || optional_hash(&self.images_index_path()).await? != journal.source_index
             || optional_hash(&self.schema_path()).await? != journal.source_schema
-            || file_hash(&upgraded.dataset_path()).await? != journal.config
-            || file_hash(&upgraded.images_index_path()).await? != journal.index
-            || file_hash(&upgraded.schema_path()).await? != journal.schema
         {
             return Err(invalid(
                 "rehearsal artifacts differ from migration generation",
@@ -755,7 +853,7 @@ impl DatasetRepository {
             return Err(invalid("dataset configuration changed across upgrade"));
         }
         let cut = now();
-        if self.v4_report().await? != upgraded.v4_report().await?
+        if self.v4_report().await? != journal.report
             || self.compute_dataset_stats_at(cut).await?
                 != upgraded.compute_dataset_stats_at(cut).await?
             || self.task_completion_counts().await? != upgraded.task_completion_counts().await?

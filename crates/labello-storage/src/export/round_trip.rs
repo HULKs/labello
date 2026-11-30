@@ -880,7 +880,7 @@ async fn v4_rehearsal_preserves_detection_and_pose_payloads() {
     let after = DatasetRepository::new(copy);
     let report = after.upgrade_v4().await.unwrap();
     assert_eq!(report.ambiguous_tasks.len(), 2);
-    before.verify_v4_copy(&after, &[]).await.unwrap();
+    assert!(before.verify_v4_copy(&after, &[]).await.is_err());
     assert!(after.load_dataset().await.is_err());
     assert!(after.activate_v4().await.is_err());
     for (task, images) in &report.ambiguous_images {

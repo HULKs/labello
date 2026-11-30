@@ -181,9 +181,7 @@ impl PoseDraft {
                 PoseSlot::Occluded(p) if revision.layout.allow_hidden => {
                     (KeypointState::Hidden, Some(*p))
                 }
-                PoseSlot::Absent if revision.layout.allow_absent && !spec.required => {
-                    (KeypointState::Absent, None)
-                }
+                PoseSlot::Absent if revision.layout.allow_absent => (KeypointState::Absent, None),
                 PoseSlot::Unanswered => continue,
                 _ => return Err(invalid("slot state is forbidden by its pinned layout")),
             };
@@ -354,28 +352,7 @@ impl EventLogEntry {
                 .assignments
                 .get(id)
                 .ok_or_else(|| invalid("pose draft needs a pinned assignment"))?;
-            let slots = revision
-                .layout
-                .keypoints
-                .iter()
-                .map(|k| match g.keypoints.iter().find(|p| p.name == k.name) {
-                    None => Ok(PoseSlot::Unanswered),
-                    Some(p) => match (&p.state, p.point) {
-                        (KeypointState::Visible, Some(p)) => Ok(PoseSlot::Positioned(p)),
-                        (KeypointState::Hidden, Some(p)) => Ok(PoseSlot::Occluded(p)),
-                        (KeypointState::Absent, None) => Ok(PoseSlot::Absent),
-                        _ => Err(invalid("invalid draft point")),
-                    },
-                })
-                .collect::<DomainResult<_>>()?;
-            let draft = PoseDraft {
-                pin: revision.pin()?,
-                slots,
-            };
-            if draft.geometry(revision)? != *g {
-                return Err(invalid("draft differs from pinned geometry"));
-            }
-            drafts.push(draft);
+            drafts.push(PoseDraft::from_pinned(revision, g)?);
         }
         if !drafts.is_empty() {
             self.pose = Some(PoseFacts::Drafts { drafts });
