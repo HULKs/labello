@@ -29,11 +29,8 @@ for the supported workflows.
   scripted WebKit input; iPadOS Safari/Firefox, physical Linux tablets, and
   Android styluses remain unverified. Pressure, tilt tools, erasers, and
   device-level palm rejection are unsupported.
-- Assignment balance can enforce an absolute completion-count window across
-  enabled tasks. It does not separately aggregate and enforce class-level
-  balance when multiple tasks share a class.
-  See [Assignment](assignment.md#completion-balance) for exact count and
-  boundary semantics.
+- Workflow suggestions rank available images within the selected role. Reviewers
+  still need access to the dataset. See [Assignment](assignment.md#completion-balance).
 - There is no supported native desktop client. The native inspector is a
   development tool, not an offline or production client.
 

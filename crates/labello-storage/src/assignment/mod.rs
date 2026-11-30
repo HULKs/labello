@@ -14,6 +14,13 @@ use labello_domain::RevisionSource;
 pub type TaskAssignmentAvailability =
     std::collections::BTreeMap<TaskId, Option<WorkflowUnavailableReason>>;
 
+#[derive(Clone, Debug, Default)]
+pub struct RoleQueues {
+    pub switch_dwell: u8,
+    pub passes: Vec<labello_domain::WorkflowAvailability>,
+    pub opportunities: Vec<labello_contract::WorkflowOpportunity>,
+}
+
 mod claim;
 mod inspection;
 mod migration;

@@ -16,6 +16,31 @@ mod tests;
 pub const DEFAULT_WORKFLOW_HISTORY_DEPTH: usize = 5;
 pub const MAX_WORKFLOW_HISTORY_DEPTH: usize = 100;
 
+/// Completion order within an already selected queue. Image ID breaks ties.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ClaimRank {
+    pub outside_full_coverage: bool,
+    pub remaining_workflows: usize,
+    pub nonterminal_item: bool,
+    pub remaining_items: usize,
+}
+
+/// Nonempty queues require a strict improvement after the session dwell.
+pub fn switch_improves_yield(current: f64, alternative: f64) -> bool {
+    alternative > 1.5 * current
+}
+
+impl ClaimRank {
+    pub fn marginal_yield(self, downstream_approval: bool) -> f64 {
+        if self.outside_full_coverage || self.remaining_workflows == 0 {
+            return 0.0;
+        }
+        let exponent = self.remaining_workflows.saturating_sub(1).min(1024) as i32;
+        let weight = 0.25_f64.powi(exponent);
+        weight * if downstream_approval { 0.5 } else { 1.0 } / self.remaining_items.max(1) as f64
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct WorkflowQueueConfig {

@@ -233,11 +233,41 @@ pub enum WorkKind {
     Review,
 }
 
-#[derive(Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkPass {
     Objects,
     Overview,
+}
+
+/// Actor-specific opportunities across both passes of one workflow and role.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowOpportunity {
+    pub task_id: String,
+    pub name: String,
+    pub leading_pass: WorkPass,
+    pub available_images: u32,
+    pub last_workflow_images: u32,
+    pub needs_review_next: u32,
+    pub estimated_yield: f64,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueueBoundary {
+    pub selection: WorkspaceSelection,
+    #[serde(default)]
+    pub stay_here: bool,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueChoices {
+    pub workflows: Vec<WorkflowOpportunity>,
+    pub suggested_task_id: Option<String>,
+    pub exhausted: bool,
+    pub continue_with_other_workflows: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]

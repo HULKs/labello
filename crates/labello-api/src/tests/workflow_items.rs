@@ -1096,3 +1096,37 @@ async fn fresh_migration_overview_matches_legacy_submission() {
     assert_eq!(outcomes[0], outcomes[1]);
     assert_eq!(outcomes[0], outcomes[2]);
 }
+
+#[tokio::test]
+async fn queue_choices_reports_unreserved_opportunities_and_rechecks_grants() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    configure_pixel_task(&app).await;
+    let repo = state.repo(&"ds".into()).unwrap();
+    let mut config = repo.load_dataset_config().await.unwrap();
+    let mut pose = config.tasks[0].clone();
+    pose.name = "Pose".into();
+    pose.task_id = "pose".into();
+    pose.review.workflow = labello_domain::ReviewWorkflow::Approval;
+    config.tasks[0].enabled = false;
+    config.tasks.push(pose);
+    repo.save_dataset(&config).await.unwrap();
+    for width in 1..=12 {
+        upload_test_image(&app, &format!("example-{width}.png"), &png_bytes(width, 2)).await;
+    }
+    let app = production_router(state.clone());
+    let session = state.create_session("admin".into()).unwrap();
+    let (_, tab) = workspace_post(&app, &session, "/workspaces", Value::Null).await;
+    let body = json!({"selection":{"datasetId":"ds","taskId":"bounding_box:pixel",
+        "kind":"annotation","variant":"overview","workspaceToken":tab["workspaceToken"]}});
+    let (status, response) = workspace_post(&app, &session, "/work/queue-choices", body.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(response, serde_json::from_str::<Value>(include_str!("../../../labello-contract/fixtures/queue-choices.json")).unwrap());
+    for grant in &mut config.role_assignments {
+        if grant.user_id.as_str() == "admin" { grant.roles.remove(&labello_domain::DatasetRole::Annotator); }
+    }
+    repo.save_dataset(&config).await.unwrap();
+    assert_eq!(workspace_post(&app, &session, "/work/queue-choices", body).await.0, StatusCode::FORBIDDEN);
+}

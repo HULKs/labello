@@ -318,3 +318,26 @@ fn revising_a_confirmed_object_outside_overview_requires_confirmation() {
     assert_eq!(f.state.workflow_pending_objects(&f.task), vec![f.object()]);
     assert!(f.state.workflow_overview_versions.is_empty());
 }
+
+#[test]
+fn switch_threshold_is_strict_and_outside_coverage_has_no_yield() {
+    assert!(!switch_improves_yield(2.0, 3.0));
+    assert!(switch_improves_yield(2.0, 3.01));
+    assert!(!switch_improves_yield(0.0, 0.0));
+    let rank = ClaimRank {
+        outside_full_coverage: false,
+        remaining_workflows: 2,
+        nonterminal_item: true,
+        remaining_items: 2,
+    };
+    assert_eq!(rank.marginal_yield(false), 0.125);
+    assert_eq!(rank.marginal_yield(true), 0.0625);
+    assert_eq!(
+        ClaimRank {
+            outside_full_coverage: true,
+            ..rank
+        }
+        .marginal_yield(false),
+        0.0
+    );
+}

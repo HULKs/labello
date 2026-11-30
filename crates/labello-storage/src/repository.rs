@@ -54,6 +54,8 @@ use cache::AssignmentAvailabilityCache;
 use config::extract_image_count_hint;
 pub(crate) use events::stats_relevant_event;
 
+type LastClaimedImages = BTreeMap<(UserId, TaskId, &'static str), ImageId>;
+
 #[derive(Clone, Debug)]
 pub struct DatasetRepository {
     publication: Option<(crate::changes::ChangeFeed, labello_domain::DatasetId)>,
@@ -73,7 +75,7 @@ pub struct DatasetRepository {
     pub(crate) polling_images:
         Arc<Mutex<BTreeMap<ImageId, Arc<crate::assignment::polling::PollingImage>>>>,
     pub(crate) presence_cache: Arc<AsyncMutex<Option<crate::assignment::presence::CachedPresence>>>,
-    pub(crate) assignment_cursors: Arc<Mutex<BTreeMap<String, usize>>>,
+    pub(crate) last_claimed_images: Arc<Mutex<LastClaimedImages>>,
     pub(crate) assignment_claim_lock: Arc<AsyncMutex<()>>,
     pub(crate) stats_cache: Arc<StatsCache>,
     pub(crate) scoring: Arc<AsyncMutex<Option<crate::stats::focus::FocusHistory>>>,
@@ -168,7 +170,7 @@ impl DatasetRepository {
             images_index_cache: Arc::new(AsyncRwLock::new(None)),
             presence_cache: Arc::default(),
             polling_images: Arc::default(),
-            assignment_cursors: Arc::new(Mutex::new(BTreeMap::new())),
+            last_claimed_images: Default::default(),
             assignment_claim_lock: Arc::default(),
             stats_cache: Arc::new(StatsCache::default()),
             scoring: Arc::default(),

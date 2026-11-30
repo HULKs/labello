@@ -110,7 +110,7 @@ async fn box_object_reacquisition_after_config_change() {
 }
 
 #[tokio::test]
-async fn d05_item_prefetch_distinguishes_balance_denial_from_empty() {
+async fn d05_item_prefetch_distinguishes_disabled_from_empty_and_ignores_legacy_balance() {
     let temp = tempfile::tempdir().unwrap();
     let state = ApiState::new(temp.path());
     let app = router(state.clone());
@@ -132,15 +132,10 @@ async fn d05_item_prefetch_distinguishes_balance_denial_from_empty() {
     let path = "/work/box-objects/acquire";
     config.tasks[0].enabled = false;
     repo.save_dataset(&config).await.unwrap();
-    for request in [&foreground, &claim] {
-        let (status, denied) =
-            import_json_request(&app, "POST", path, "admin", None, request.clone()).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(
-            denied,
-            json!({"outcome":"blocked","reason":"workflowDisabled"})
-        );
-    }
+    let (status, blocked) = import_json_request(&app, "POST", path, "admin", None, claim.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(blocked, json!({"outcome":"blocked","reason":"workflowDisabled"}));
+    assert_eq!(import_json_request(&app, "POST", path, "admin", None, foreground.clone()).await.1, blocked);
     config.tasks[0].enabled = true;
     repo.save_dataset(&config).await.unwrap();
     let (status, empty) =
@@ -168,13 +163,10 @@ async fn d05_item_prefetch_distinguishes_balance_denial_from_empty() {
     );
     let mut next = claim.clone();
     next["excludedAssignmentIds"] = json!([first["assignmentId"]]);
-    let (status, blocked) =
+    let (status, additional) =
         import_json_request(&app, "POST", path, "admin", None, next.clone()).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        blocked,
-        json!({"outcome":"blocked","reason":"imbalanceLimit"})
-    );
+    assert_eq!(additional["outcome"], "claimed");
     config.imbalance = None;
     repo.save_dataset(&config).await.unwrap();
     let (_, second) = import_json_request(&app, "POST", path, "admin", None, next).await;

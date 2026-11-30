@@ -127,7 +127,7 @@ describe('box-object work coordinator', () => {
 		const blocked = new BoxObjectsWork(scenarioApi('blocked'));
 		begin(blocked);
 		await settled(blocked, 'blocked');
-		expect(blocked.view).toEqual({ kind: 'blocked', reason: 'imbalanceLimit' });
+		expect(blocked.view).toEqual({ kind: 'blocked', reason: 'workflowDisabled' });
 
 		const denied = new BoxObjectsWork(scenarioApi('errorEnvelope'));
 		begin(denied);

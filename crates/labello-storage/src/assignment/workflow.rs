@@ -120,6 +120,48 @@ fn initial_preparation(state: &ImageState, task: &TaskDefinition) -> WorkflowPre
     }
 }
 
+impl DatasetRepository {
+    pub(super) async fn claim_rank(
+        &self,
+        metadata: &DatasetMetadata,
+        state: &ImageState,
+        task: &TaskDefinition,
+        kind: &AssignmentKind,
+    ) -> StorageResult<labello_domain::ClaimRank> {
+        let (outside_full_coverage, remaining_workflows) = self
+            .scheduling_distance(metadata, state, &task.task_id)
+            .await?;
+        let pending = match kind {
+            AssignmentKind::Review
+                if state
+                    .task_states
+                    .get(&task.task_id)
+                    .is_some_and(|s| s.status == TaskStatus::Submitted) =>
+            {
+                state.workflow_pending_reviews(task)?.len()
+            }
+            AssignmentKind::Annotation
+                if state.workflow_preparations.contains_key(&task.task_id) =>
+            {
+                state.workflow_pending_objects(&task.task_id).len()
+            }
+            AssignmentKind::Annotation => initial_preparation(state, task).objects.len(),
+            _ => 0,
+        };
+        let downstream =
+            *kind == AssignmentKind::Annotation && task.review.workflow == ReviewWorkflow::Approval;
+        Ok(labello_domain::ClaimRank {
+            outside_full_coverage,
+            remaining_workflows,
+            nonterminal_item: pending != 0 || downstream,
+            remaining_items: task
+                .annotation_type
+                .kind()
+                .estimated_remaining_work(pending, 1),
+        })
+    }
+}
+
 fn candidates(
     state: &ImageState,
     task: &TaskDefinition,
@@ -744,12 +786,6 @@ impl DatasetRepository {
         if !Self::task_supports_assignment(task, &selection.kind)? {
             return Ok(ItemClaim::Disabled);
         }
-        if self
-            .task_is_overrepresented(&metadata, &task.task_id, &selection.kind)
-            .await?
-        {
-            return Ok(ItemClaim::ImbalanceLimit);
-        }
         let exception = selection.kind == AssignmentKind::Review
             && !self
                 .has_independent_workflow_review(&metadata, user)
@@ -768,6 +804,7 @@ impl DatasetRepository {
         let mut reusable = Vec::new();
         let mut unseen = 0;
         let fingerprint = labello_domain::workflow_task_fingerprint(task);
+        let mut ranked_images = Vec::with_capacity(metadata.images.len());
         let mut owned_images = std::collections::BTreeSet::new();
         for image in metadata.images.keys() {
             let mut state = self
@@ -816,6 +853,21 @@ impl DatasetRepository {
                         .1
                 }
                 .into();
+            }
+            let has_lease = state.assignments.iter().any(|a| owned(&state, a));
+            let eligible = match selection.kind {
+                AssignmentKind::Annotation => state.assignment_eligible(&task.task_id),
+                AssignmentKind::Review => state
+                    .task_states
+                    .get(&task.task_id)
+                    .is_some_and(|s| s.status == TaskStatus::Submitted),
+                AssignmentKind::LegacyAdjudication => false,
+            };
+            if has_lease || eligible {
+                let rank = self
+                    .claim_rank(&metadata, &state, task, &selection.kind)
+                    .await?;
+                ranked_images.push((rank, image));
             }
             for assignment in &state.assignments {
                 if let Some(tab) = workspace
@@ -890,7 +942,7 @@ impl DatasetRepository {
             .filter(|r| !excluded.contains(r))
             .or_else(|| reusable.into_iter().find(|r| !excluded.contains(r)))
             .map(|r| (r.image_id, r.item));
-        let progress = self.assignment_progress(&selection.kind).await?;
+        ranked_images.sort_unstable();
         let reservation_available = unseen < metadata.preload_queue_size + usize::from(!prefetch);
         let restricted_images = if selection.variant == WorkflowVariant::Objects {
             if let Some(limit) = metadata.workflow_queue.max_pending_overviews {
@@ -916,12 +968,18 @@ impl DatasetRepository {
                 break;
             }
             let retry_image = retry.as_ref().map(|(image, _)| image);
-            for image_id in retry_image.into_iter().chain(
-                metadata
-                    .images
-                    .keys()
-                    .filter(|image| Some(*image) != retry_image),
-            ) {
+            // A held item can resume ahead of new work. Holding a different object
+            // on the same image gives no priority to a fresh reservation.
+            let resumes = retry_image
+                .into_iter()
+                .chain(
+                    owned_images
+                        .iter()
+                        .filter(|image| Some(*image) != retry_image),
+                )
+                .map(|image| (true, image));
+            let ordered = ranked_images.iter().map(|(_, image)| (false, *image));
+            for (resume_only, image_id) in resumes.chain(ordered) {
                 // At capacity only existing leases can be returned. Avoid preparing
                 // or reloading unrelated images while holding dataset admission.
                 if !reservation_available && !owned_images.contains(image_id) {
@@ -1000,7 +1058,8 @@ impl DatasetRepository {
                     {
                         return false;
                     }
-                    let available = (reservation_available
+                    let available = (!resume_only
+                        && reservation_available
                         && claimable(projected, selection, context, now))
                         || projected.assignments.iter().any(|a| {
                             a.task_id == task.task_id
@@ -1013,7 +1072,7 @@ impl DatasetRepository {
                                     .get(&a.assignment_id)
                                     .is_some_and(|held| held.item == context.item)
                         });
-                    if !available && matches!(outcome, ItemClaim::Empty) {
+                    if !resume_only && !available && matches!(outcome, ItemClaim::Empty) {
                         outcome = ItemClaim::RetryLater;
                     }
                     available
@@ -1114,35 +1173,11 @@ impl DatasetRepository {
                         }
                         (item, binding, false)
                     } else {
-                        if !claimable(&state, selection, &context, now) {
+                        if resume_only || !claimable(&state, selection, &context, now) {
                             continue;
                         }
                         if unseen >= metadata.preload_queue_size + usize::from(!prefetch) {
                             continue;
-                        }
-                        if prefetch
-                            && let Some(balance) = metadata.imbalance.as_ref().filter(|c| c.enforce)
-                            && let Some(minimum) = super::claim::minimum_peer_count(
-                                &metadata,
-                                &selection.task_id,
-                                &progress.counts,
-                            )
-                        {
-                            let reserved = progress
-                                .reservations
-                                .iter()
-                                .any(|a| a.task_id == selection.task_id && a.image_id == *image_id);
-                            let projected = progress
-                                .counts
-                                .get(&selection.task_id)
-                                .copied()
-                                .unwrap_or_default()
-                                .saturating_add(progress.outstanding(&selection.task_id))
-                                .saturating_add(usize::from(!reserved));
-                            if balance.blocks_count(projected, minimum) {
-                                outcome = ItemClaim::ImbalanceLimit;
-                                continue;
-                            }
                         }
                         if let Some(target) = &context.review_target {
                             let independent =
@@ -1223,11 +1258,7 @@ impl DatasetRepository {
         let mut eligible = std::collections::BTreeSet::new();
         let mut limits = std::collections::BTreeMap::new();
         for task in &metadata.tasks {
-            if !Self::task_supports_assignment(task, &AssignmentKind::Review)?
-                || self
-                    .task_is_overrepresented(metadata, &task.task_id, &AssignmentKind::Review)
-                    .await?
-            {
+            if !Self::task_supports_assignment(task, &AssignmentKind::Review)? {
                 continue;
             }
             eligible.insert(task.task_id.clone());

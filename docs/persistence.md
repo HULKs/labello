@@ -103,7 +103,7 @@ and builds a fresh index before publishing the new dataset.
 | `annotations/<image-id>/events.jsonl` | Authoritative append-only audit and workflow history | Replay in sequence; never truncate, reorder, merge, or edit by hand |
 | `annotations/<image-id>/state.json` | Derived, rebuildable cache | Rebuilt automatically when absent, stale by event sequence, on a supported older schema, or with an older review projection generation |
 | `labello.schema.json` | Generated schema bundle | Regenerated during dataset initialization, supported artifact migration, configuration saves, and before the first event publication by each repository instance; do not treat it as annotation authority |
-| `.labello-server/users/<user-id>/keybindings.toml` | Authoritative personal keyboard, mouse-button, and pan-drag shortcuts shared across datasets | Include in full-root backups; omitted from dataset snapshots |
+| `.labello-server/users/<user-id>/keybindings.toml` | Authoritative personal shortcuts, pan-drag modifier, and queue-exhaustion preference shared across datasets | Include in full-root backups; omitted from dataset snapshots |
 | `<dataset-id>/users/<user-id>/keybindings.toml` | Preserved legacy dataset-specific shortcuts | Retain for explicit migration and rollback; never overwrite from global settings |
 | `.labello/imports/<import-id>/manifest.json` | Authoritative committed import provenance | Must match the dataset and directory import ID |
 | `.labello/imports/<import-id>/source-objects.jsonl` | Authoritative committed source-object audit record | Preserve with its manifest and event history |
@@ -131,6 +131,14 @@ this selection, apart from their normal supported schema migration. Copies in
 inaccessible datasets are preserved but not offered. The first global save ends
 legacy discovery; later dataset changes cannot override it. An older server
 continues using its dataset-local copies and does not see global edits.
+
+The optional global preference `continueWithOtherWorkflows` defaults to false.
+The server omits false on save. Workflow selection, most recent display, and
+the confirmed-item dwell live in session memory and reset across restarts.
+Scheduling uses the existing atomic dataset configuration's `switchDwell`
+field. The scheduler version follows the server release for all datasets.
+Rollback restores that release's scheduling policy with its original
+`imbalance` settings.
 
 Mouse-button shortcuts retain the existing keybinding record shape and schema
 version. The `key` strings `MouseRight`, `MouseExtra1`, and `MouseExtra2` identify

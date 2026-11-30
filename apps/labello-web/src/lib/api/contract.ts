@@ -54,3 +54,5 @@ export { default as recordedDeliveryActivity } from '../../../../../crates/label
 
 export type PredictionDryRun = Schemas['PredictionDryRun'];
 export { default as predictionSelectionFixture } from '../../../../../crates/labello-contract/fixtures/prediction-selection.json';
+
+export type QueueChoices = Schemas['QueueChoices'];

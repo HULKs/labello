@@ -32,9 +32,52 @@ struct StoreData {
     oauth_flows: BTreeMap<String, OAuthFlowRecord>,
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct QueueDwell {
+    task: String,
+    confirmed: u8,
+    // Only a receipt for this tab's last displayed assignment can open a boundary.
+    displayed: BTreeMap<String, String>,
+    boundary: Option<String>,
+}
+
+impl QueueDwell {
+    pub(crate) fn display(&mut self, tab: &str, task: &str, assignment: &str) {
+        if self.task != task {
+            self.confirmed = 0;
+            self.task = task.into();
+            self.displayed.clear();
+        }
+        self.displayed.insert(tab.into(), assignment.into());
+        self.boundary = None;
+    }
+
+    pub(crate) fn confirm(&mut self, tab: &str, task: &str, assignment: &str) {
+        if self.task == task && self.displayed.get(tab).is_some_and(|id| id == assignment) {
+            self.displayed.remove(tab);
+            self.confirmed = self.confirmed.saturating_add(1);
+            self.boundary = Some(tab.into());
+        }
+    }
+
+    pub(crate) fn consider(&mut self, tab: &str, task: &str, dwell: u8, stay: bool) -> bool {
+        if self.task != task || self.boundary.as_deref() != Some(tab) {
+            return false;
+        }
+        if stay {
+            self.confirmed = 0;
+            self.boundary = None;
+            return false;
+        }
+        self.confirmed >= dwell
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionRecord {
+    #[serde(skip)]
+    queues: BTreeMap<(String, bool), QueueDwell>,
     user_id: UserId,
     expires_at: Timestamp,
     #[serde(default)]
@@ -162,6 +205,7 @@ impl ServerStore {
         data.sessions.insert(
             token_hash(&cookie),
             SessionRecord {
+                queues: Default::default(),
                 user_id,
                 expires_at: now() + chrono::Duration::days(SESSION_LIFETIME_DAYS),
                 csrf_token: csrf.clone(),
@@ -169,6 +213,23 @@ impl ServerStore {
         );
         self.save(&data)?;
         Ok(SessionTokens { cookie, csrf })
+    }
+
+    pub(crate) fn with_queue<T>(
+        &self,
+        token: &str,
+        dataset: &str,
+        review: bool,
+        action: impl FnOnce(&mut QueueDwell) -> T,
+    ) -> ApiResult<T> {
+        let mut store = self.lock();
+        let record = store
+            .sessions
+            .get_mut(&token_hash(token))
+            .ok_or(ApiError::SessionExpired)?;
+        Ok(action(
+            record.queues.entry((dataset.into(), review)).or_default(),
+        ))
     }
 
     pub(crate) fn active(&self, binding: &SessionBinding, user: &UserId) -> bool {
@@ -396,4 +457,28 @@ fn same_site(secure: bool) -> &'static str {
 
 fn secure_attribute(secure: bool) -> &'static str {
     if secure { "; Secure" } else { "" }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+
+    #[test]
+    fn dwell_counts_distinct_confirmations_only_at_boundaries() {
+        let mut queue = QueueDwell::default();
+        queue.display("tab", "pose", "a");
+        queue.confirm("tab", "pose", "a");
+        queue.confirm("tab", "pose", "a");
+        assert!(!queue.consider("tab", "pose", 2, false));
+        queue.display("tab", "pose", "b");
+        assert!(!queue.consider("tab", "pose", 1, false));
+        queue.confirm("tab", "pose", "b");
+        assert!(queue.consider("tab", "pose", 2, false));
+        assert!(!queue.consider("tab", "pose", 2, true));
+        queue.confirm("tab", "pose", "b");
+        assert!(!queue.consider("tab", "pose", 1, false));
+        queue.display("tab", "boxes", "c");
+        queue.confirm("tab", "boxes", "c");
+        assert!(!queue.consider("tab", "boxes", 2, false));
+    }
 }
