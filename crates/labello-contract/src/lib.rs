@@ -43,6 +43,7 @@ pub enum ErrorCode {
     MethodNotAllowed,
     PayloadTooLarge,
     ArchiveTooLarge,
+    UnsupportedFocusRule,
     StaleInspectionCursor,
     StaleInspectionSequence,
     Busy,

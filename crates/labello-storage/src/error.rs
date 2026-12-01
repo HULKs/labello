@@ -4,6 +4,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
+    #[error("unsupported stored focus rule")]
+    UnsupportedFocusRule,
     #[error("Conversion preview changed")]
     StaleConversionRevision,
     #[error("inspection cursor expired; restart from the first page")]
@@ -74,6 +76,7 @@ pub enum StorageError {
 impl StorageError {
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::UnsupportedFocusRule => "unsupported_focus_rule",
             Self::StaleConversionRevision => "stale_conversion_revision",
             Self::StaleInspectionSequence => "stale_inspection_sequence",
             Self::StaleInspectionCursor => "stale_inspection_cursor",

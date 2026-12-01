@@ -56,10 +56,16 @@ impl FocusHistory {
             file.sync_all().await.with_path(&path)?;
             sync_parent(&path).await?;
         }
+        if history
+            .windows
+            .iter()
+            .any(|window| !(1..=current_rule).contains(&window.rule_version))
+        {
+            return Err(StorageError::UnsupportedFocusRule);
+        }
         if history.version != SCORING_VERSION
             || history.windows.iter().any(|window| {
-                !(1..=current_rule).contains(&window.rule_version)
-                    || window.boost_percent != FOCUS_BOOST_PERCENT
+                window.boost_percent != FOCUS_BOOST_PERCENT
                     || window.starts_at >= window.ends_at
                     || window.ends_at.timestamp().rem_euclid(FOCUS_SECONDS) != 0
                     || (window.ends_at - window.starts_at).num_seconds() > FOCUS_SECONDS

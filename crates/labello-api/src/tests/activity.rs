@@ -350,3 +350,29 @@ async fn statistics_scope_rechecks_membership_and_preserves_replayed_metrics() {
         );
     }
 }
+
+#[tokio::test]
+async fn chart_reports_unsupported_stored_focus_rule() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = router(ApiState::new(temp.path()));
+    create_dataset(&app).await;
+    let scoring = temp.path().join("ds/.labello/scoring");
+    tokio::fs::create_dir_all(&scoring).await.unwrap();
+    let record = json!({
+        "startsAt": "2026-01-01T00:00:00Z", "endsAt": "2026-01-01T00:20:00Z",
+        "ruleVersion": u32::MAX, "taskId": "private-task", "boostPercent": 25
+    });
+    tokio::fs::write(scoring.join("windows.jsonl"), format!("{record}\n")).await.unwrap();
+    let response = activity_response(
+        &app,
+        "/statistics/chart?datasetId=ds&start=2026-01-01&end=2026-01-01",
+        Some("admin"),
+    ).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let envelope: labello_contract::ErrorEnvelope =
+        serde_json::from_slice(&to_bytes(response.into_body(), 2048).await.unwrap()).unwrap();
+    assert_eq!(envelope.code, labello_contract::ErrorCode::UnsupportedFocusRule);
+    assert_eq!(envelope.message, "This server does not support a stored focus rule");
+    assert!(envelope.field_errors.is_empty());
+    assert!(!envelope.request_id.is_empty());
+}

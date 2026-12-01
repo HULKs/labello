@@ -278,6 +278,7 @@ pub(super) fn render_error(mut response: Response, method: Method, request_id: S
         ErrorCode::PayloadTooLarge => "Request body too large",
         ErrorCode::ArchiveTooLarge => "Stored export archive exceeds the configured size limit",
         ErrorCode::Busy => "Try again later",
+        ErrorCode::UnsupportedFocusRule => "This server does not support a stored focus rule",
         ErrorCode::InternalError => "Internal server error",
     };
     let mut field_errors = response

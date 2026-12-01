@@ -1078,7 +1078,9 @@ scores, daily tiers and focus are unavailable. Activity counts remain readable.
   to 366 days. An optional `userId` selects one contributor. The response
   includes recorded focus windows by dataset ID in `focusWindows` for the
   requested UTC dates. Each entry carries the actual winner, rule version and
-  label boost. The series includes totals and the displayed opening score
+  label boost. If the server cannot interpret a stored focus rule version,
+  the request returns HTTP 500 with code `unsupportedFocusRule` and no field errors.
+  The series includes totals and the displayed opening score
   before the range, daily and cumulative components, compressed
   score, activity intensity and dataset throughput. Missing dates have zero
   daily activity and retain the preceding cumulative values.

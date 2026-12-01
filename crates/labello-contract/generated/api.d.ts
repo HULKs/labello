@@ -1571,7 +1571,7 @@ export interface components {
         /** @enum {string} */
         EffectiveDecision: "approved" | "rejected";
         /** @enum {string} */
-        ErrorCode: "validation" | "sessionExpired" | "csrfFailure" | "methodNotAllowed" | "payloadTooLarge" | "archiveTooLarge" | "staleInspectionCursor" | "staleInspectionSequence" | "busy" | "unauthenticated" | "forbidden" | "notFound" | "conflict" | "internalError";
+        ErrorCode: "validation" | "sessionExpired" | "csrfFailure" | "methodNotAllowed" | "payloadTooLarge" | "archiveTooLarge" | "unsupportedFocusRule" | "staleInspectionCursor" | "staleInspectionSequence" | "busy" | "unauthenticated" | "forbidden" | "notFound" | "conflict" | "internalError";
         ErrorEnvelope: {
             code: components["schemas"]["ErrorCode"];
             fieldErrors: components["schemas"]["FieldError"][];

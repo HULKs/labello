@@ -256,7 +256,11 @@ async fn bumped_reader_accepts_all_prior_rules_and_recovers_torn_tail() {
         [1, 2, 3]
     );
     assert_eq!(bytes, tokio::fs::read(&path).await.unwrap());
-    assert!(FocusHistory::load(directory.path(), 2).await.is_err());
+    assert!(matches!(
+        FocusHistory::load(directory.path(), 2).await,
+        Err(StorageError::UnsupportedFocusRule)
+    ));
+    assert_eq!(bytes, tokio::fs::read(&path).await.unwrap());
 }
 
 #[tokio::test]

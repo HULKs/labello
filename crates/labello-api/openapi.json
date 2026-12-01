@@ -11530,6 +11530,7 @@
           "methodNotAllowed",
           "payloadTooLarge",
           "archiveTooLarge",
+          "unsupportedFocusRule",
           "staleInspectionCursor",
           "staleInspectionSequence",
           "busy",
