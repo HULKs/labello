@@ -310,6 +310,17 @@ fn documented_routes(
             "/auth/options",
             get_with(auth_options, |op| op.id("authOptions")),
         )
+        .api_route("/me", get_with(me, contract::session))
+        .api_route(
+            "/auth/local-admin",
+            post_with(local_admin_login, contract::local_admin_login),
+        )
+        .api_route(
+            "/datasets",
+            get_with(list_datasets, |op| {
+                op.id("listDatasets").security_requirement("session")
+            }),
+        )
         .api_route(
             "/auth/github/callback",
             get_with(oauth_routes::github_callback, contract::callback),
@@ -475,10 +486,8 @@ fn mounted_routes(
         "/health" => get(health);
 
         "/deployment/readiness" => get(deployment::readiness);
-        "/me" => get(me);
-        "/auth/local-admin" => post(local_admin_login);
         "/auth/github/login" => get(oauth_routes::github_login);
-        "/datasets" => get(list_datasets).post(create_dataset);
+        "/datasets" => post(create_dataset);
         "/datasets/{dataset_id}" => get(get_dataset);
         "/datasets/{dataset_id}/users" => get(list_dataset_users);
         "/datasets/{dataset_id}/roles" => put(set_dataset_roles);

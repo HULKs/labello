@@ -1,10 +1,24 @@
 <script lang="ts">
-	import { untrack, type Snippet } from 'svelte';
-	import { page } from '$app/state';
-	import { createQuery } from '@tanstack/svelte-query';
-	import { createLabelloApi } from '#lib/api/client.js';
-	import { loadSession, type Session } from '#lib/api/session.js';
-	import { provideApi, provideWork } from '#lib/app-context.js';
+	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { navigating, page } from '$app/state';
+	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
+	import { createLabelloApi, type ApiFailure } from '#lib/api/client.js';
+	import type { BuildIdentity, DatasetSummary } from '#lib/api/contract.js';
+	import { provideApi, provideShell, provideWork, type ShellServices } from '#lib/app-context.js';
+	import { offerAction } from '#lib/actions/registry.svelte.js';
+	import { clientBuild, reloadPage } from '#lib/build/identity.js';
+	import { BuildUpdate, SaveBarrier } from '#lib/build/update.svelte.js';
+	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
+	import { Identity, openSessionChannel } from '#lib/identity/identity.svelte.js';
+	import { readSession, sessionOwner, type Session } from '#lib/identity/session.js';
+	import { invalidatedBy, LiveEvents } from '#lib/live/invalidation.js';
+	import { browserStreamEnvironment, SessionStream } from '#lib/live/stream.svelte.js';
+	import { decideAccess, routeNeed } from '#lib/navigation/access.js';
+	import { rememberDataset } from '#lib/navigation/recent.js';
+	import { safeNext, signInPath } from '#lib/navigation/next.js';
+	import { overlayFrom, withOverlay, type Overlay } from '#lib/navigation/overlays.js';
 	import { queryKeys } from '#lib/query.js';
 	import { shell, work as workCopy } from '#lib/strings/en.js';
 	import { BoxObjectsWork } from '#lib/work/box-objects.svelte.js';
@@ -12,33 +26,329 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import OutcomeNotice from '#lib/components/work/OutcomeNotice.svelte';
 	import CommandSearch from '#lib/components/actions/CommandSearch.svelte';
+	import AccessNotice from './AccessNotice.svelte';
+	import AccountNotice from './AccountNotice.svelte';
 	import AppBar from './AppBar.svelte';
-	import SignIn from './SignIn.svelte';
+	import OverlayHost from './OverlayHost.svelte';
+	import SessionCheck from './SessionCheck.svelte';
+	import UpdateNotice from './UpdateNotice.svelte';
 
 	let { children }: { children: Snippet } = $props();
 
-	const session = createQuery(() => ({
-		queryKey: queryKeys.session,
-		queryFn: (): Promise<Session> => loadSession(),
-		staleTime: 60_000
-	}));
+	const queryClient = useQueryClient();
+	const feedback = useFeedback();
+
+	// --- session and account boundary -----------------------------------------
+
+	const identity = new Identity(queryClient, {
+		channel: openSessionChannel(),
+		// The previous account's cache is already purged here. Its leases are not
+		// released for it: the workspace stops acting, and the server lets them expire.
+		onChange: () => work.follow(undefined)
+	});
 
 	const api = provideApi(
 		createLabelloApi({
-			csrfToken: () => (session.data?.kind === 'signedIn' ? session.data.csrfToken : undefined)
+			csrfToken: () => {
+				const current = queryClient.getQueryData<Session>(queryKeys.session);
+				return current?.kind === 'signedIn' ? current.info.csrfToken : undefined;
+			},
+			// Any 401 may mean another tab signed out or the session expired.
+			onUnauthorized: () => identity.revalidate()
 		})
 	);
 	const work = provideWork(new BoxObjectsWork(api));
 
-	const signedIn = $derived(session.data?.kind === 'signedIn' ? session.data : undefined);
+	const sessionQuery = createQuery(() => ({
+		queryKey: queryKeys.session,
+		queryFn: (): Promise<Session> => readSession(api),
+		staleTime: 60_000,
+		refetchOnWindowFocus: true
+	}));
+	// While another tab's session change is unconfirmed, nothing account-scoped
+	// renders and no work runs: the tab shows no account at all.
+	const session = $derived(identity.uncertain ? undefined : sessionQuery.data);
+	const owner = $derived(sessionOwner(session));
+	const signedIn = $derived(session?.kind === 'signedIn' ? session.info : undefined);
+
+	$effect(() => {
+		const current = sessionQuery.data;
+		const readAt = sessionQuery.dataUpdatedAt;
+		if (current) untrack(() => identity.observe(current, readAt));
+	});
+
+	const catalogQuery = createQuery(() => ({
+		queryKey: queryKeys.datasets(owner ?? ''),
+		queryFn: async (): Promise<DatasetSummary[]> => {
+			const result = await api.datasets();
+			if (!result.ok) throw new Error(result.failure.kind);
+			return result.value;
+		},
+		enabled: !!owner
+	}));
+	const catalog = $derived(owner ? catalogQuery.data : undefined);
+
+	// --- live stream -------------------------------------------------------------
+
+	const live = new LiveEvents();
+	const stream = new SessionStream(browserStreamEnvironment(), {
+		event: (event) => {
+			const userId = identity.owner;
+			if (!userId) return;
+			for (const queryKey of invalidatedBy(event, userId)) {
+				void queryClient.invalidateQueries({ queryKey });
+			}
+			live.emit(event);
+		},
+		revalidate: (reason) => {
+			const userId = identity.owner;
+			void queryClient.invalidateQueries({ queryKey: queryKeys.session });
+			if (userId) void queryClient.invalidateQueries({ queryKey: queryKeys.account(userId) });
+			// A new connection may mean a restarted server, possibly a new release.
+			if (reason !== 'poll') void queryClient.invalidateQueries({ queryKey: queryKeys.build });
+		},
+		closed: () => identity.revalidate()
+	});
+
+	$effect(() => {
+		const userId = owner;
+		untrack(() => (userId ? stream.connect(userId) : stream.disconnect()));
+	});
+
+	// --- build identity and managed reload ------------------------------------------
+
+	const barrier = new SaveBarrier();
+	const update = new BuildUpdate({
+		client: clientBuild,
+		barrier,
+		storage: sessionStorageOrUndefined(),
+		reload: reloadPage
+	});
+
+	const buildQuery = createQuery(() => ({
+		queryKey: queryKeys.build,
+		queryFn: async (): Promise<BuildIdentity> => {
+			const result = await api.buildInformation();
+			if (!result.ok) throw new Error(result.failure.kind);
+			return result.value;
+		},
+		staleTime: 60_000,
+		refetchInterval: 5 * 60_000,
+		refetchOnWindowFocus: true
+	}));
+
+	$effect(() => {
+		const server = buildQuery.data;
+		if (server) untrack(() => update.observe(server));
+	});
+	$effect(() => {
+		update.navigating = !!navigating.type;
+	});
+	$effect(() => {
+		// Reading `state` subscribes to the barrier, navigation and the server build.
+		void update.state;
+		untrack(() => update.evaluate());
+	});
+
+	// A command on its way to the server must land before the tab reloads, even
+	// after the user left the workspace that sent it.
+	onDestroy(barrier.register({ state: () => (work.saving ? 'saving' : 'clear') }));
+	onDestroy(barrier.guard(work));
+
+	// --- routes and access ------------------------------------------------------
+
 	const routeWorkflow = $derived(workflowFromRoute(page.route.id, page.params, page.url));
+	const need = $derived(routeNeed(page.route.id, page.params));
+
+	// A dataset missing from a cached list may simply be new: refetch once
+	// before saying it is unavailable.
+	let confirmedMissing = $state<string | undefined>();
+	const decided = $derived(decideAccess(need, session, catalog));
+	const access = $derived(
+		decided.kind === 'noDataset' && confirmedMissing !== decided.datasetId
+			? ({ kind: 'checking' } as const)
+			: decided
+	);
+	$effect(() => {
+		if (decided.kind !== 'noDataset' || confirmedMissing === decided.datasetId) return;
+		const datasetId = decided.datasetId;
+		untrack(() => {
+			void catalogQuery.refetch().finally(() => (confirmedMissing = datasetId));
+		});
+	});
+
+	let signingOut = $state(false);
+
+	$effect(() => {
+		if (signingOut) return;
+		if (access.kind === 'signIn') {
+			const target = signInPath(page.url);
+			// signInPath() builds an in-app /login path.
+			// eslint-disable-next-line svelte/no-navigation-without-resolve
+			untrack(() => void goto(target, { replace: true }));
+		} else if (page.route.id === '/login' && signedIn) {
+			const next = safeNext(page.url.searchParams.get('next')) ?? '/datasets';
+			// `next` is validated as an in-app path.
+			// eslint-disable-next-line svelte/no-navigation-without-resolve
+			untrack(() => void goto(next, { replace: true }));
+		}
+	});
+
+	$effect(() => {
+		if (need.kind === 'dataset' && access.kind === 'allowed' && owner) {
+			rememberDataset(owner, need.datasetId);
+		}
+	});
 
 	// The one place the tab's route reaches the coordinator. Leaving a workflow,
 	// switching to another or signing out deactivates it; nothing here claims.
 	$effect(() => {
-		const route = signedIn ? routeWorkflow : undefined;
+		const route = signedIn && access.kind === 'allowed' ? routeWorkflow : undefined;
 		untrack(() => work.follow(route));
 	});
+
+	/** A fresh `GET /me`, or `undefined` when the server could not say. */
+	async function rereadSession(): Promise<Session | undefined> {
+		try {
+			return await queryClient.fetchQuery({
+				queryKey: queryKeys.session,
+				queryFn: () => readSession(api),
+				staleTime: 0,
+				retry: false
+			});
+		} catch {
+			return undefined;
+		}
+	}
+
+	async function signOut(): Promise<void> {
+		if (signingOut) return;
+		signingOut = true;
+		try {
+			// Writes on their way land first; then the tab leaves its work while
+			// the session still exists.
+			await work.prepareSessionChange();
+			identity.expectChange();
+			let result = await api.logout();
+			if (!result.ok && isCsrfFailure(result.failure)) {
+				// The token may be stale (another tab rotated the session): read
+				// the current one and try once more.
+				const current = await rereadSession();
+				if (current?.kind === 'signedIn') result = await api.logout();
+			}
+			// A rejected logout is not a sign-out. Only the server's word that no
+			// session exists signs this tab out.
+			const now = result.ok ? undefined : await rereadSession();
+			if (!result.ok && now?.kind !== 'signedOut') {
+				identity.cancelExpectedChange();
+				feedback.toast(shell.signOutFailed, { tone: 'error' });
+				return;
+			}
+			const signedOut: Session = now ?? { kind: 'signedOut', reason: 'unauthenticated' };
+			queryClient.setQueryData(queryKeys.session, () => signedOut);
+			identity.announce();
+			await goto(resolve('/login'));
+		} finally {
+			signingOut = false;
+		}
+	}
+
+	function isCsrfFailure(failure: ApiFailure): boolean {
+		return failure.kind === 'rejected' && failure.envelope.code === 'csrfFailure';
+	}
+
+	// --- overlays -------------------------------------------------------------
+
+	// A shallow navigation changes the address bar but not `page.url`: the
+	// route underneath stays as it was. Overlays read the address bar.
+	const shownUrl = $derived(page.shallow?.url ?? page.url);
+	const overlay = $derived(overlayFrom(shownUrl));
+	let opener: HTMLElement | null = null;
+	/** Where the page was scrolled when an overlay opened; restored when it closes. */
+	let scrolledTo: { x: number; y: number } | undefined;
+
+	function openOverlay(next: Overlay, from?: HTMLElement | null): void {
+		opener =
+			from ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+		if (!overlay) scrolledTo = { x: window.scrollX, y: window.scrollY };
+		// Shallow routing: the route and its workspace stay mounted underneath.
+		// The overlay keeps the current, already resolved path and adds query state.
+		// eslint-disable-next-line svelte/no-navigation-without-resolve
+		void goto(withOverlay(shownUrl, next), { shallow: true, state: { overlay: true } });
+	}
+
+	function closeOverlay(): void {
+		if (!overlayFrom(shownUrl)) return;
+		if (page.state.overlay) history.back();
+		// eslint-disable-next-line svelte/no-navigation-without-resolve
+		else void goto(withOverlay(shownUrl, undefined), { shallow: true, replace: true });
+	}
+
+	// Closing returns to the work as it was, scrolled where the user left it,
+	// whether through Close, Escape or Back.
+	$effect(() => {
+		if (overlay || !scrolledTo) return;
+		const { x, y } = scrolledTo;
+		scrolledTo = undefined;
+		void tick().then(() => requestAnimationFrame(() => window.scrollTo(x, y)));
+	});
+
+	function returnFocus(): HTMLElement | null {
+		const target = opener?.isConnected ? opener : document.getElementById('work-area');
+		opener = null;
+		return target;
+	}
+
+	offerAction('openSettings', {
+		run: () => openOverlay({ kind: 'settings' }),
+		enabled: () => !!signedIn
+	});
+
+	const services: ShellServices = {
+		get session() {
+			return session;
+		},
+		get catalog() {
+			return catalog;
+		},
+		get catalogState() {
+			return catalogQuery.status;
+		},
+		refreshCatalog: () => void catalogQuery.refetch(),
+		identity,
+		stream,
+		live,
+		update,
+		barrier,
+		get serverBuild() {
+			return buildQuery.data;
+		},
+		get serverBuildState() {
+			return buildQuery.status;
+		},
+		refreshServerBuild: () => void buildQuery.refetch(),
+		get signingOut() {
+			return signingOut;
+		},
+		signOut,
+		openOverlay,
+		closeOverlay
+	};
+	provideShell(services);
+
+	onDestroy(() => {
+		stream.disconnect();
+		identity.dispose();
+		update.dispose();
+	});
+
+	function sessionStorageOrUndefined(): Storage | undefined {
+		try {
+			return sessionStorage;
+		} catch {
+			return undefined;
+		}
+	}
 </script>
 
 <a
@@ -49,20 +359,20 @@
 </a>
 
 <div class="flex min-h-dvh flex-col">
-	<AppBar
-		datasetId={signedIn ? page.params.datasetId : undefined}
-		userName={signedIn?.displayName}
-		search={!!signedIn}
-	/>
+	<AppBar />
+	<UpdateNotice />
+	{#if signedIn}<AccountNotice />{/if}
 	<main
 		id="work-area"
 		tabindex="-1"
 		class="flex min-h-0 flex-1 flex-col"
 		aria-label={shell.workArea}
 	>
-		{#if session.isPending}
-			<!-- No skeleton animation: the ground stays still until the session is known. -->
-		{:else if session.isError}
+		{#if need.kind === 'public'}
+			{@render children()}
+		{:else if identity.uncertain}
+			<SessionCheck failed={sessionQuery.isError} retry={() => sessionQuery.refetch()} />
+		{:else if sessionQuery.isError && !session}
 			<div class="p-6">
 				<OutcomeNotice
 					state="danger"
@@ -71,16 +381,20 @@
 					body={workCopy.unreachable.body}
 				>
 					{#snippet actions()}
-						<Button onclick={() => session.refetch()}>{workCopy.retry}</Button>
+						<Button onclick={() => sessionQuery.refetch()}>{workCopy.retry}</Button>
 					{/snippet}
 				</OutcomeNotice>
 			</div>
-		{:else if !signedIn}
-			<SignIn />
-		{:else}
+		{:else if access.kind === 'allowed'}
 			{@render children()}
+		{:else if access.kind === 'noDataset' || access.kind === 'noRole' || access.kind === 'notCreator'}
+			<AccessNotice {access} />
 		{/if}
+		<!-- `checking` and `signIn` render nothing: the ground stays still until the answer. -->
 	</main>
 </div>
 
-{#if signedIn}<CommandSearch />{/if}
+{#if signedIn}
+	<OverlayHost {overlay} onclose={closeOverlay} {returnFocus} />
+	<CommandSearch />
+{/if}

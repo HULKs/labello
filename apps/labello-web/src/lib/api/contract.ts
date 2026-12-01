@@ -11,6 +11,7 @@ import type {
 } from '../../../../../crates/labello-contract/generated/api';
 import recordedBoxObjectJson from '../../../../../crates/labello-contract/fixtures/box-object-responses.json';
 import recordedIngestJson from '../../../../../crates/labello-contract/fixtures/ingest-activity.json';
+import recordedSessionJson from '../../../../../crates/labello-contract/fixtures/session-responses.json';
 
 export type LabelloPaths = paths;
 export type LabelloOperations = operations;
@@ -29,6 +30,11 @@ export type ErrorCode = Schemas['ErrorCode'];
 export type ErrorEnvelope = Schemas['ErrorEnvelope'];
 export type AuthOptions = Schemas['AuthOptions'];
 export type BuildIdentity = Schemas['BuildIdentity'];
+export type SessionInfo = Schemas['SessionInfo'];
+export type SessionAccount = Schemas['SessionAccount'];
+export type DatasetSummary = Schemas['DatasetSummary'];
+export type DatasetRole = Schemas['DatasetRole'];
+export type SessionEvent = Schemas['SessionEvent'];
 
 /**
  * Real server responses recorded by the `labello-api` box-object test. Values
@@ -36,6 +42,13 @@ export type BuildIdentity = Schemas['BuildIdentity'];
  * there. Decode before use: JSON imports widen string literals.
  */
 export const recordedBoxObjectResponses: unknown = recordedBoxObjectJson;
+
+/**
+ * Session and catalog responses recorded by the `labello-api` session fixture
+ * test: `/me` signed in, unauthenticated and expired, `/auth/local-admin` and
+ * `/datasets`. Decode before use.
+ */
+export const recordedSessionResponses: unknown = recordedSessionJson;
 
 export type JobResource = Schemas['JobResource'];
 export type JobProgressEvent = Extract<Schemas['SessionEvent'], { type: 'jobProgress' }>;

@@ -2,9 +2,10 @@
 
 The Svelte 5 and TypeScript client of the frontend rewrite. It is under
 construction and not deployed: the egui client in `apps/labello-wasm` remains
-the product until cutover. Today it implements the bounding-box Objects pass
-slice: acquire, display and confirm, with every acquisition outcome. The
-claimed object's image shows in the shared canvas viewport, view only.
+the product until cutover. Today it implements the session shell, routes and
+identity, and the bounding-box Objects pass slice: acquire, display and
+confirm, with every acquisition outcome. The claimed object's image shows in
+the shared canvas viewport, view only.
 
 ## Stack
 
@@ -24,7 +25,7 @@ claimed object's image shows in the shared canvas viewport, view only.
   session CSRF header and maps failures once. `src/lib/api/decode.ts` checks
   responses at the trust boundary; unknown union members fail the TypeScript
   check until the client handles them.
-- **Server state** uses TanStack Query (session, sign-in options). Lease
+- **Server state** uses TanStack Query. Lease
   commands go through one coordinator per tab,
   `src/lib/work/box-objects.svelte.ts`; routes never claim on mount or release
   on unmount. Opening a work URL reserves nothing: work starts only from
@@ -36,6 +37,73 @@ claimed object's image shows in the shared canvas viewport, view only.
 - **Styling** is Tailwind v4 with shadcn-svelte (Bits UI) components wired to
   the Touchline tokens in `src/app.css`. Dark only. Product strings live in
   `src/lib/strings/en.ts`.
+
+## Shell, routes and identity
+
+- **Routes** (decision 15): `/login`, `/about`, `/datasets`, `/datasets/new`,
+  `/imports/:jobId`, `/datasets/:id` (opens the first screen the roles reach),
+  `/datasets/:id/annotate`, `/review`, `/inspect` and
+  `/datasets/:id/admin/{overview,people,schema,automation,images,snapshots,exports}`.
+  Screens whose content belongs to later packages render a placeholder behind
+  their real gate. `src/lib/navigation/access.ts` decides each gate from the
+  session and `GET /datasets`: Annotate needs annotator, Review reviewer,
+  Inspect any role, Admin data admin, creation routes a server administrator.
+  The client only hides and redirects; every read is authorized by the server,
+  and any 401 makes the shell ask `GET /me` again. An unknown dataset and one
+  without a role read the same.
+- **Deep links survive sign-in.** A signed-out visit to a protected route goes
+  to `/login?next=<path>`; `next` is accepted only as an in-app path
+  (`navigation/next.ts`). GitHub sign-in passes the same path as `returnTo`.
+  The sign-in page shows only the methods `GET /auth/options` advertises;
+  local administrator sign-in appears only when the server offers it, which
+  it does on loopback development servers only.
+- **Statistics and Settings** are overlays held in the address bar
+  (`?stats=<datasetId|all>`, `?settings`) through SvelteKit shallow routing.
+  The route underneath never remounts: Back, Escape and Close all close the
+  overlay, return focus to the control that opened it and restore the page's
+  scroll position. Their content arrives with packages 36 and 40.
+- **Account boundary** (`identity/identity.svelte.ts`). Every read that only
+  one account may see is cached under `['account', userId]`. When the tab's
+  account changes (sign-out, expiry, another tab signing in as someone else),
+  the previous account's queries are cancelled and removed, the work
+  coordinator stops, and the `DraftOwnership` seam is told. Drafts are never
+  deleted for an account change; package 29 implements the seam. Tabs
+  announce their own sign-in and sign-out on a BroadcastChannel that carries
+  no identity. A sibling at once hides every account-scoped screen, the
+  account menu and the dataset pill, suspends its work and the event stream,
+  and shows a neutral "Checking your session…" until a `GET /me` read after
+  the announcement answers. A failing read keeps it there with **Check
+  again**; it never falls back to the account it showed before.
+- **Sign-out** first waits for the work coordinator's writes and leaves its
+  work while the session exists (`SessionGuard.prepareSessionChange`). A
+  `csrfFailure` rejection re-reads `GET /me` for the current token and retries
+  once. Any rejected logout is checked against `GET /me`: only the server's
+  word that no session exists signs the tab out; otherwise it stays signed in
+  and says so.
+- **One event stream per browser** (`live/stream.svelte.ts`, F7). The tab that
+  holds the `labello.session-events` Web Lock opens the only `EventSource` on
+  `/api/events` and relays each event, with its continuity, to the other tabs.
+  When it closes, the next tab takes the lock and connects; the new
+  connection's `resync` makes every tab refetch. Lost frames, a changed server
+  incarnation or an unreadable frame also refetch everything. While the
+  stream is down every tab refreshes its reads every 20 seconds. "Connected"
+  in the app bar means this stream. Without Web Locks or BroadcastChannel each
+  tab connects on its own.
+- **Managed reload** (`build/update.svelte.ts`, AUTH-32). The bundle's build
+  identity comes from `LABELLO_RELEASE_TAG` and `LABELLO_SOURCE_COMMIT` at
+  build time; without them it is a development build that never reloads
+  itself. When `GET /build-information` reports a different known build, the
+  tab waits for the save barrier (writes in flight, input not yet saved on
+  the device) and for navigation to finish, waits a moment, checks again and
+  reloads. It records the target in session storage, so a tab that still
+  differs after reloading shows **Reload now** instead of looping.
+  **Reload now** waits for the same barrier and never unloads over unsaved
+  input. Coordinators register a reactive state with
+  `ShellServices.barrier.register` for the notice, and a `SessionGuard`
+  (`work/session-guard.ts`: `saveBarrier()` and `prepareSessionChange()`)
+  with `barrier.guard`, which every reload awaits. Writes count until they
+  are answered, whatever route is mounted, so leaving the workspace never
+  lets a reload abort a command on its way.
 
 ## Design system and action catalog
 
@@ -211,8 +279,17 @@ production builds, which `npm run check:bundle` enforces.
 | `duplicateReceipt` | The first confirmation commits but its response is lost; the retry reuses the operation ID and gets the original receipt |
 | `errorEnvelope`    | Recorded `forbidden` error envelope                                                                                      |
 | `signedOut`        | Signed out with local sign-in offered                                                                                    |
+| `reviewerOnly`     | Reviewer without the annotator role in `ds`                                                                              |
+| `twoAccounts`      | Signed out; each local sign-in alternates between an annotator and a server administrator                                |
+| `buildUpdate`      | A newer server build appears, through a stream `resync`, while a confirmation is still saving                            |
+| `buildStuck`       | The server reports a newer build even after the reload                                                                   |
+| `logoutRejected`   | Every sign-out is rejected with `csrfFailure`; the tab rechecks `GET /me` and stays signed in                            |
 
-Every scenario starts from `crates/labello-contract/fixtures/box-object-responses.json`,
+Scenario session state lives in localStorage, so every tab of one browser
+sees the same signed-in account, as with a real server. `npm run test:e2e`
+starts the dev server with `LABELLO_RELEASE_TAG=scenario-web` so the build
+scenarios can differ from it; the other scenarios report a development build.
+Work outcomes start from `crates/labello-contract/fixtures/box-object-responses.json`,
 which the `labello-api` box-object test records from the real server. Scenario
 sessions use a placeholder CSRF value; no fixture or test carries a credential.
 
@@ -235,7 +312,9 @@ context. Authenticated seeding runs inside the page, so the CSRF value never
 reaches Playwright's call logs. The journey signs in,
 seeds one box through the current administration routes, then acquires,
 displays and confirms it across a stale revision and replays the committed
-confirmation. Two more journeys hold the automatic acquire after a
+confirmation. The shell journeys follow a deep link through sign-in, watch a
+role removal close a screen through the real event stream, sign out, and hand
+the stream from one tab to another. Two more journeys hold the automatic acquire after a
 confirmation, leave through the Labello link and come back with Back or open a
 different workflow, then release it and check that the live region stays
 empty.

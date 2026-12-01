@@ -3,7 +3,8 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { recorded } from '#lib/dev/fixtures.js';
 import { scenarioCsrfToken, scenarioHandlers, scenarioSelection } from '#lib/dev/scenarios.js';
-import { createLabelloApi } from './client.js';
+import { createLabelloApi, githubSignInHref } from './client.js';
+import { decodeSessionEvent } from './decode.js';
 
 const server = setupServer();
 const baseUrl = 'http://labello.test/api';
@@ -100,5 +101,66 @@ describe('generated box-object operations', () => {
 			ok: false,
 			failure: { kind: 'unexpected', status }
 		});
+	});
+});
+
+describe('generated session operations', () => {
+	it('read the session, the dataset list and the build through the contract', async () => {
+		server.use(...scenarioHandlers('claimed'));
+		const client = api();
+		const session = await client.session();
+		expect(session.ok && session.value.account.userId).toBe('scenario-annotator');
+		const datasets = await client.datasets();
+		expect(datasets.ok && datasets.value.map((dataset) => dataset.datasetId)).toEqual([
+			'ds',
+			'archive'
+		]);
+		expect(await client.buildInformation()).toEqual({
+			ok: true,
+			value: { releaseTag: null, sourceCommit: null }
+		});
+	});
+
+	it('answer a signed-out session read with the unauthenticated envelope and no 401 hook', async () => {
+		server.use(...scenarioHandlers('signedOut'));
+		const unauthorized: unknown[] = [];
+		const client = createLabelloApi({ baseUrl, onUnauthorized: (f) => unauthorized.push(f) });
+		const result = await client.session();
+		expect(result.ok || result.failure).toMatchObject({
+			kind: 'rejected',
+			status: 401,
+			envelope: { code: 'unauthenticated' }
+		});
+		expect(unauthorized).toEqual([]);
+		// Any other 401 tells the shell to revalidate the session.
+		await client.datasets();
+		expect(unauthorized).toHaveLength(1);
+	});
+
+	it('sign out with the session CSRF token', async () => {
+		server.use(...scenarioHandlers('claimed'));
+		expect(await createLabelloApi({ baseUrl }).logout()).toMatchObject({
+			ok: false,
+			failure: { status: 401, envelope: { code: 'csrfFailure' } }
+		});
+		expect(await api().logout()).toEqual({ ok: true, value: undefined });
+	});
+
+	it('point GitHub sign-in back at an in-app path on this origin', () => {
+		expect(githubSignInHref('/datasets/ds/annotate?workflow=w', 'http://app.test')).toBe(
+			'/api/auth/github/login?returnTo=http%3A%2F%2Fapp.test%2Fdatasets%2Fds%2Fannotate%3Fworkflow%3Dw'
+		);
+	});
+});
+
+describe('stream frames', () => {
+	it('decode known events and reject anything else', () => {
+		expect(decodeSessionEvent('{"type":"datasetChanged","datasetId":"ds"}')).toEqual({
+			type: 'datasetChanged',
+			datasetId: 'ds'
+		});
+		expect(decodeSessionEvent('{"type":"datasetChanged"}')).toBeUndefined();
+		expect(decodeSessionEvent('{"type":"somethingNew"}')).toBeUndefined();
+		expect(decodeSessionEvent('not json')).toBeUndefined();
 	});
 });

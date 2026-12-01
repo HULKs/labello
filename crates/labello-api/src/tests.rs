@@ -1003,6 +1003,7 @@ include!("tests/workflow.rs");
 include!("tests/workflow_items.rs");
 include!("tests/review_workspace.rs");
 include!("tests/box_objects.rs");
+include!("tests/session_fixtures.rs");
 include!("tests/logging_redaction.rs");
 include!("tests/deployment_readiness.rs");
 include!("tests/previews.rs");

@@ -1,6 +1,7 @@
 import type { ApiFailure, LabelloApi } from '#lib/api/client.js';
 import type { BoxObjectItem, ClaimBlockReason, ErrorEnvelope } from '#lib/api/contract.js';
 import { work as copy } from '#lib/strings/en.js';
+import type { SessionGuard } from './session-guard.js';
 
 export interface WorkflowSelection {
 	datasetId: string;
@@ -76,10 +77,17 @@ const obsolete: unique symbol = Symbol('obsolete');
  * work on screen, announce anything in a workspace the user moved to, or act
  * on a workflow the user left.
  */
-export class BoxObjectsWork {
+export class BoxObjectsWork implements SessionGuard {
 	view = $state<WorkView>(inactive);
 	/** Polite status for the shell's live region. */
 	status = $state('');
+	/**
+	 * Commands sent and not yet answered, whatever the view or route shows
+	 * now. Deactivating makes their answers obsolete but never forgets them:
+	 * the server may still commit them, so a reload must wait.
+	 */
+	#inFlight = $state(0);
+	#drained: (() => void)[] = [];
 
 	#api: LabelloApi;
 	#scheduler: Scheduler;
@@ -104,6 +112,37 @@ export class BoxObjectsWork {
 
 	get selection(): WorkflowSelection | undefined {
 		return this.#active;
+	}
+
+	/** Whether a command is on its way to the server. Reactive. */
+	get saving(): boolean {
+		return this.#inFlight > 0;
+	}
+
+	/** Resolves once every sent command has its answer. Nothing here is unsaved input. */
+	async saveBarrier(): Promise<boolean> {
+		while (this.#inFlight > 0) {
+			await new Promise<void>((resolve) => this.#drained.push(resolve));
+		}
+		return true;
+	}
+
+	/** Wait for sent commands, then leave the active workflow. Leases expire on the server. */
+	async prepareSessionChange(): Promise<void> {
+		await this.saveBarrier();
+		if (this.#active) this.#deactivate();
+	}
+
+	/** Count `pending` as in flight until it settles, regardless of epochs. */
+	#send<T>(pending: Promise<T>): Promise<T> {
+		this.#inFlight += 1;
+		return pending.finally(() => {
+			this.#inFlight -= 1;
+			if (this.#inFlight > 0) return;
+			const waiting = this.#drained;
+			this.#drained = [];
+			for (const resolve of waiting) resolve();
+		});
 	}
 
 	/**
@@ -230,7 +269,9 @@ export class BoxObjectsWork {
 		this.view = { kind: 'acquiring' };
 		const result = await this.#resume(
 			epoch,
-			this.#api.acquireBoxObject({ datasetId: selection.datasetId, taskId: selection.taskId })
+			this.#send(
+				this.#api.acquireBoxObject({ datasetId: selection.datasetId, taskId: selection.taskId })
+			)
 		);
 		if (result === obsolete) return;
 		if (!result.ok) {
@@ -265,12 +306,14 @@ export class BoxObjectsWork {
 		if (!selection) return;
 		const result = await this.#resume(
 			epoch,
-			this.#api.displayBoxObject({
-				datasetId: selection.datasetId,
-				taskId: item.taskId,
-				imageId: item.imageId,
-				assignmentId: item.assignmentId
-			})
+			this.#send(
+				this.#api.displayBoxObject({
+					datasetId: selection.datasetId,
+					taskId: item.taskId,
+					imageId: item.imageId,
+					assignmentId: item.assignmentId
+				})
+			)
 		);
 		if (result === obsolete) return;
 		if (!result.ok) {
@@ -292,16 +335,18 @@ export class BoxObjectsWork {
 		this.#setConfirmation({ kind: 'sending', operationId });
 		const result = await this.#resume(
 			epoch,
-			this.#api.confirmBoxObject({
-				operationId,
-				expectedRevision: item.revision,
-				target: {
-					datasetId: selection.datasetId,
-					taskId: item.taskId,
-					imageId: item.imageId,
-					assignmentId: item.assignmentId
-				}
-			})
+			this.#send(
+				this.#api.confirmBoxObject({
+					operationId,
+					expectedRevision: item.revision,
+					target: {
+						datasetId: selection.datasetId,
+						taskId: item.taskId,
+						imageId: item.imageId,
+						assignmentId: item.assignmentId
+					}
+				})
+			)
 		);
 		if (result === obsolete) return;
 		if (result.ok) {

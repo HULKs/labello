@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
+	import { resolve } from '$app/paths';
 	import type { ApiFailure } from '#lib/api/client.js';
 	import { work as copy, start } from '#lib/strings/en.js';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
@@ -17,12 +19,15 @@
 	let {
 		work,
 		selection,
-		imageFetch
+		imageFetch,
+		chooser
 	}: {
 		work: BoxObjectsWork;
 		selection: WorkflowSelection | undefined;
 		/** How the claimed image is fetched; the same-origin API by default. */
 		imageFetch?: ImageFetch;
+		/** Shown in the canvas well while the route names no workflow. */
+		chooser?: Snippet;
 	} = $props();
 
 	const taskId = $derived(selection?.taskId ?? '');
@@ -89,11 +94,15 @@
 		class={['flex min-h-0 flex-1 flex-col bg-lb-ground', !claimed && 'px-6 py-8 sm:px-10 sm:py-12']}
 	>
 		{#if !selection}
-			<OutcomeNotice state="pending" title={start.title} body={start.body}>
-				{#snippet actions()}
-					<Button href="/">{start.choose}</Button>
-				{/snippet}
-			</OutcomeNotice>
+			{#if chooser}
+				{@render chooser()}
+			{:else}
+				<OutcomeNotice state="pending" title={start.title} body={start.body}>
+					{#snippet actions()}
+						<Button href={resolve('/datasets')}>{start.choose}</Button>
+					{/snippet}
+				</OutcomeNotice>
+			{/if}
 		{:else if !started}
 			<OutcomeNotice state="pending" title={copy.notStarted.title} body={copy.notStarted.body}>
 				{#snippet actions()}

@@ -7522,6 +7522,250 @@
         }
       }
     },
+    "/me": {
+      "get": {
+        "description": "The signed-in account and its CSRF token. No cookie answers `unauthenticated`; a cookie for an ended session answers `sessionExpired`.",
+        "operationId": "currentSession",
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Current session",
+            "headers": {
+              "Cache-Control": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "description": "The signed-in account and its CSRF token. No cookie answers `unauthenticated`; a cookie for an ended session answers `sessionExpired`.",
+        "operationId": "currentSessionHead",
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Current session",
+            "headers": {
+              "Cache-Control": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/auth/local-admin": {
+      "post": {
+        "description": "Development sign-in as the configured local administrator. Requires an allowed Origin; answers 404 when the server does not offer it.",
+        "operationId": "localAdminLogin",
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "New session",
+            "headers": {
+              "Cache-Control": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Set-Cookie": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/datasets": {
+      "get": {
+        "operationId": "listDatasets",
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DatasetSummary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "listDatasetsHead",
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/auth/github/callback": {
       "get": {
         "operationId": "githubCallback",
@@ -10982,6 +11226,46 @@
               "status"
             ]
           }
+        ]
+      },
+      "DatasetRole": {
+        "description": "A role in one dataset. `adjudicator` is retired: it is still reported for\n accounts that hold it, and grants no current workflow.",
+        "type": "string",
+        "enum": [
+          "annotator",
+          "reviewer",
+          "adjudicator",
+          "data_admin"
+        ]
+      },
+      "DatasetSummary": {
+        "description": "A dataset the session can open. Bootstrap administrators also see\n datasets where they hold no role, with an empty `roles` list.",
+        "type": "object",
+        "properties": {
+          "datasetId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DatasetRole"
+            }
+          },
+          "totalImages": {
+            "description": "Saturates at the unsigned 32-bit limit.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "datasetId",
+          "name",
+          "roles",
+          "totalImages"
         ]
       },
       "DecimalU64": {
@@ -14989,6 +15273,44 @@
           "users"
         ]
       },
+      "SessionAccount": {
+        "type": "object",
+        "properties": {
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "githubLogin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "githubUserId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "userId": {
+            "description": "Stable internal identity. Drafts and caches are owned by this ID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "displayName",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
       "SessionEvent": {
         "description": "JSON carried in the data field of an EventSource message.",
         "oneOf": [
@@ -15131,6 +15453,31 @@
               "type"
             ]
           }
+        ]
+      },
+      "SessionInfo": {
+        "description": "The signed-in account and its session-bound CSRF token.\n\n `Debug` redacts the token so it can never reach a log line.",
+        "type": "object",
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/SessionAccount"
+          },
+          "canCreateDatasets": {
+            "description": "Server-level permission to create and import datasets.",
+            "type": "boolean"
+          },
+          "csrfToken": {
+            "type": "string"
+          },
+          "prelabelAvailable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "account",
+          "canCreateDatasets",
+          "prelabelAvailable",
+          "csrfToken"
         ]
       },
       "SnapshotCatalog": {

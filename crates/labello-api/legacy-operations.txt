@@ -1,5 +1,4 @@
 GET /auth/github/login
-GET /datasets
 GET /datasets/{dataset_id}
 GET /datasets/{dataset_id}/admin
 GET /datasets/{dataset_id}/assignments/availability
@@ -35,10 +34,8 @@ GET /imports/{import_id}/diagnostics
 GET /imports/{import_id}/plan
 GET /keybindings
 GET /keybindings/legacy
-GET /me
 GET /stats
 HEAD /auth/github/login
-HEAD /datasets
 HEAD /datasets/{dataset_id}
 HEAD /datasets/{dataset_id}/admin
 HEAD /datasets/{dataset_id}/assignments/availability
@@ -74,9 +71,7 @@ HEAD /imports/{import_id}/diagnostics
 HEAD /imports/{import_id}/plan
 HEAD /keybindings
 HEAD /keybindings/legacy
-HEAD /me
 HEAD /stats
-POST /auth/local-admin
 POST /datasets
 POST /datasets/{dataset_id}/assignments/complete
 POST /datasets/{dataset_id}/assignments/release

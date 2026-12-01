@@ -708,6 +708,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The signed-in account and its CSRF token. No cookie answers `unauthenticated`; a cookie for an ended session answers `sessionExpired`. */
+        get: operations["currentSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        /** @description The signed-in account and its CSRF token. No cookie answers `unauthenticated`; a cookie for an ended session answers `sessionExpired`. */
+        head: operations["currentSessionHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/local-admin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Development sign-in as the configured local administrator. Requires an allowed Origin; answers 404 when the server does not offer it. */
+        post: operations["localAdminLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listDatasets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["listDatasetsHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/auth/github/callback": {
         parameters: {
             query?: never;
@@ -1431,6 +1482,26 @@ export interface components {
             previous?: components["schemas"]["ProgressSample"] | null;
             /** @constant */
             status: "unavailable";
+        };
+        /**
+         * @description A role in one dataset. `adjudicator` is retired: it is still reported for
+         *      accounts that hold it, and grants no current workflow.
+         * @enum {string}
+         */
+        DatasetRole: "annotator" | "reviewer" | "adjudicator" | "data_admin";
+        /**
+         * @description A dataset the session can open. Bootstrap administrators also see
+         *      datasets where they hold no role, with an empty `roles` list.
+         */
+        DatasetSummary: {
+            datasetId: string;
+            name: string;
+            roles: components["schemas"]["DatasetRole"][];
+            /**
+             * Format: uint32
+             * @description Saturates at the unsigned 32-bit limit.
+             */
+            totalImages: number;
         };
         /** @description Full-width unsigned counters travel as decimal strings in the HTTP contract. */
         DecimalU64: string;
@@ -2420,6 +2491,17 @@ export interface components {
         ServerPresence: {
             users: components["schemas"]["PresentUser"][];
         };
+        SessionAccount: {
+            /** Format: date-time */
+            createdAt: string;
+            displayName: string;
+            githubLogin?: string | null;
+            githubUserId?: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description Stable internal identity. Drafts and caches are owned by this ID. */
+            userId: string;
+        };
         /** @description JSON carried in the data field of an EventSource message. */
         SessionEvent: {
             /** @constant */
@@ -2456,6 +2538,18 @@ export interface components {
         } | {
             /** @constant */
             type: "heartbeat";
+        };
+        /**
+         * @description The signed-in account and its session-bound CSRF token.
+         *
+         *      `Debug` redacts the token so it can never reach a log line.
+         */
+        SessionInfo: {
+            account: components["schemas"]["SessionAccount"];
+            /** @description Server-level permission to create and import datasets. */
+            canCreateDatasets: boolean;
+            csrfToken: string;
+            prelabelAvailable: boolean;
         };
         SnapshotCatalog: {
             included: string[];
@@ -6245,6 +6339,180 @@ export interface operations {
         };
     };
     authOptionsHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    currentSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current session */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionInfo"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    currentSessionHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current session */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    localAdminLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description New session */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    "Set-Cookie": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionInfo"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listDatasets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetSummary"][];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listDatasetsHead: {
         parameters: {
             query?: never;
             header?: never;
