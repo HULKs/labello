@@ -369,3 +369,5 @@ attribution. Accepted predictions retain their original geometry, model
 identity, execution and trust fields. A historical reviewer-correction export
 decision binds its omission reason or inclusion to the completion event ID.
 A new completion has its own export decision.
+
+A migrated reopened approval or rejection can be corrected while its captured review work is pending. When an object correction regenerates a migration confirmation, the next Overview decision reviews the current hash and retires the captured confirmation for that task. Object approvals remain version-specific.

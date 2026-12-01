@@ -72,6 +72,12 @@ pub(super) async fn capture(root: &Path) -> Result<Capture> {
     let repo = DatasetRepository::new(root);
     // The online config and index readers can start a migration on v2.
     let config: DatasetConfig = toml::from_str(&fs::read_to_string(repo.dataset_path())?)?;
+    if !matches!(config.schema_version, 3 | 4) || config.review_policy_version != 1 {
+        eprintln!(
+            "Finish schema and review-policy normalization with the deployed release before capturing replay."
+        );
+        return Err("unavailable normalized generation".into());
+    }
     let index: ImagesIndex = match fs::File::open(repo.images_index_path()) {
         Ok(file) => serde_json::from_reader(file)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => ImagesIndex::default(),

@@ -5454,12 +5454,32 @@ async fn overview_revisits_canonical_migration_with_its_own_lease_through_replay
 
 #[tokio::test]
 async fn excluded_workflow_review_correction_persists_and_retries_without_legacy_context() {
+    excluded_review_correction(false).await;
+}
+
+#[tokio::test]
+async fn cutover_correction_retires_regenerated_overview() {
+    excluded_review_correction(true).await;
+}
+
+async fn excluded_review_correction(cutover: bool) {
     use labello_domain::{
         CorrectionId, MigrationReviewCorrection, ReviewCorrectionChange,
         ReviewCorrectionSubmission, WorkflowSelection, WorkflowVariant,
     };
     let f = excluded_review_fixture().await;
-    let repo = &f.repository;
+    let upgraded;
+    let repo = if cutover {
+        f.repository
+            .assign_next_image(&f.reviewers[0], &f.task_id, AssignmentKind::Review)
+            .await
+            .unwrap()
+            .unwrap();
+        upgraded = conversion::upgrade(&f).await;
+        upgraded.as_ref()
+    } else {
+        &f.repository
+    };
     let selection = WorkflowSelection {
         task_id: f.task_id.clone(),
         kind: AssignmentKind::Annotation,
@@ -5570,7 +5590,7 @@ async fn excluded_workflow_review_correction_persists_and_retries_without_legacy
             &f.reviewers[0],
             &WorkflowSelection {
                 variant: WorkflowVariant::Overview,
-                ..review_selection
+                ..review_selection.clone()
             },
             &[],
         )
@@ -5618,6 +5638,21 @@ async fn excluded_workflow_review_correction_persists_and_retries_without_legacy
     assert_eq!(
         repo.rebuild_image_state(&f.image_id).await.unwrap(),
         completed
+    );
+    assert!(completed.pending_cutover_review(&f.task_id).is_none());
+    assert_eq!(repo.task_completion_counts().await.unwrap()[&f.task_id], 1);
+    assert!(
+        repo.claim_workflow_item(
+            &f.reviewers[0],
+            &labello_domain::WorkflowSelection {
+                variant: WorkflowVariant::Overview,
+                ..review_selection
+            },
+            &[]
+        )
+        .await
+        .unwrap()
+        .is_none()
     );
     let contributors = repo.dataset_stats().await.unwrap().contributors.unwrap();
     assert_eq!(

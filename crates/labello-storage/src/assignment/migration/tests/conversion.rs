@@ -5,7 +5,7 @@ use labello_contract::jobs::{ConvertTask, JobOutcome, JobPhase};
 use std::sync::Arc;
 use uuid::Uuid;
 
-async fn upgrade(f: &Fixture) -> Arc<DatasetRepository> {
+pub(super) async fn upgrade(f: &Fixture) -> Arc<DatasetRepository> {
     let report = f.repository.upgrade_v4().await.unwrap();
     for (task, images) in &report.ambiguous_images {
         for image in images {

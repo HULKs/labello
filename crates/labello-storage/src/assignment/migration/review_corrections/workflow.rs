@@ -108,7 +108,7 @@ impl DatasetRepository {
             || state.review_target_fingerprint(task) != submission.target_fingerprint
             || !state.review_targets(task)?.contains(target)
             || !state.task_states.get(context.task_id).is_some_and(|s| {
-                s.status == TaskStatus::Submitted
+                state.review_work_eligible(context.task_id)
                     || (captured.source_assignment_id.is_some()
                         && s.status == TaskStatus::Completed)
             })

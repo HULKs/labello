@@ -44,6 +44,8 @@ struct Journal {
 
 #[derive(Serialize, Deserialize)]
 struct ColourJournal {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
     target: String,
     #[serde(flatten)]
     migration: labello_domain::class_palette::ColourMigration,
@@ -486,6 +488,9 @@ impl DatasetRepository {
                 kill_boundary("published-cache");
             }
             if config.schema_version == 4
+                && !journal
+                    .as_ref()
+                    .is_some_and(|j| j.phase == Phase::Active && j.work.is_none())
                 && read_json::<ImageState>(&self.state_path(id)).await? != state
             {
                 return Err(invalid("v4 image cache differs from authoritative replay"));
@@ -745,6 +750,7 @@ impl DatasetRepository {
                 file_hash(&staged).await?
             };
             journal.colours = Some(ColourJournal {
+                source: Some(current.clone()),
                 target,
                 migration,
                 complete: false,
@@ -988,29 +994,62 @@ impl DatasetRepository {
         upgraded: &DatasetRepository,
         additional_exports: &[labello_domain::ExportOptions],
     ) -> StorageResult<()> {
-        let before = self.load_dataset_config().await?;
+        let baseline = DatasetRepository::new(self.root());
         let upgraded = DatasetRepository::new(upgraded.root());
         let journal = upgraded
             .v4_journal()
             .await?
             .ok_or_else(|| invalid("missing v4 generation"))?;
         upgraded.validate_activation(&journal).await?;
-        if file_hash(&self.dataset_path()).await? != journal.source_config
-            || optional_hash(&self.images_index_path()).await? != journal.source_index
-            || optional_hash(&self.schema_path()).await? != journal.source_schema
+        let work = journal
+            .work
+            .as_ref()
+            .ok_or_else(|| invalid("missing work journal"))?;
+        let active = work.active_source.as_ref();
+        let mut verify_colours = active.is_none();
+        let (config, index, schema) = if let Some(active) = active {
+            let source = baseline
+                .v4_journal()
+                .await?
+                .filter(|j| {
+                    j.phase == Phase::Active && j.dataset == journal.dataset && j.work.is_none()
+                })
+                .ok_or_else(|| invalid("expected a pre-checkpoint active v4 baseline"))?;
+            verify_colours = source.colours.is_none_or(|record| !record.complete);
+            let config = if verify_colours {
+                journal
+                    .colours
+                    .as_ref()
+                    .and_then(|record| record.source.as_ref())
+                    .ok_or_else(|| invalid("missing pre-colour generation"))?
+            } else {
+                &active.config
+            };
+            (config, Some(&active.index), Some(&work.schema_source))
+        } else {
+            (
+                &journal.source_config,
+                journal.source_index.as_ref(),
+                journal.source_schema.as_ref(),
+            )
+        };
+        if &file_hash(&baseline.dataset_path()).await? != config
+            || optional_hash(&baseline.images_index_path()).await?.as_ref() != index
+            || optional_hash(&baseline.schema_path()).await?.as_ref() != schema
         {
             return Err(invalid(
                 "rehearsal artifacts differ from migration generation",
             ));
         }
+        if active.is_some() {
+            // Only this rehearsal reader can open the pinned pre-checkpoint copy.
+            baseline.v4_active.store(true, Ordering::Release);
+            baseline.migration_complete.store(true, Ordering::Release);
+        }
+        let before = baseline.load_dataset_config().await?;
         let source_files = inventory(self.root(), true)?;
         let mut candidate_files = inventory(upgraded.root(), true)?;
-        for (image, record) in &journal
-            .work
-            .as_ref()
-            .ok_or_else(|| invalid("missing work journal"))?
-            .images
-        {
+        for (image, record) in &work.images {
             let path = Path::new(paths::ANNOTATIONS_DIR)
                 .join(image.as_str())
                 .join(paths::EVENTS_FILE);
@@ -1064,7 +1103,8 @@ impl DatasetRepository {
         upgraded.v4_active.store(true, Ordering::Release);
         upgraded.migration_complete.store(true, Ordering::Release);
         let after = upgraded.load_dataset_config().await?;
-        if before.schema_version != 3
+        let source_version = if active.is_some() { 4 } else { 3 };
+        if before.schema_version != source_version
             || after.schema_version != 4
             || before.dataset_id != after.dataset_id
         {
@@ -1072,47 +1112,52 @@ impl DatasetRepository {
                 "expected matching legacy and upgraded rehearsal copies",
             ));
         }
-        if self.load_import_manifests().await? != upgraded.load_import_manifests().await? {
+        if baseline.load_import_manifests().await? != upgraded.load_import_manifests().await? {
             return Err(invalid("committed import manifests differ"));
         }
         let mut original = DatasetConfig::from_metadata(&before);
-        let expected = labello_domain::class_palette::migrate_colours(&mut original.label_classes);
-        if !journal
-            .colours
-            .as_ref()
-            .is_some_and(|record| record.migration == expected)
-        {
-            return Err(invalid(
-                "recorded colour replacements differ from rehearsal",
-            ));
-        }
         let mut next = DatasetConfig::from_metadata(&after);
-        let record = next
-            .migration_history
-            .pop()
-            .ok_or_else(|| invalid("missing upgrade record"))?;
-        if (record.from_version, record.to_version) != (3, 4) {
-            return Err(invalid("unexpected migration record"));
+        if verify_colours {
+            let expected =
+                labello_domain::class_palette::migrate_colours(&mut original.label_classes);
+            if !journal
+                .colours
+                .as_ref()
+                .is_some_and(|record| record.migration == expected)
+            {
+                return Err(invalid(
+                    "recorded colour replacements differ from rehearsal",
+                ));
+            }
         }
-        next.schema_version = original.schema_version;
-        next.pose_templates.clear();
+        if active.is_none() {
+            let record = next
+                .migration_history
+                .pop()
+                .ok_or_else(|| invalid("missing upgrade record"))?;
+            if (record.from_version, record.to_version) != (3, 4) {
+                return Err(invalid("unexpected migration record"));
+            }
+            next.schema_version = original.schema_version;
+            next.pose_templates.clear();
+        }
         if original != next {
             return Err(invalid("dataset configuration changed across upgrade"));
         }
         let cut = now();
-        if self.v4_report().await? != journal.report
-            || self.compute_dataset_stats_at(cut).await?
+        if baseline.v4_report().await? != *active.map_or(&journal.report, |g| &g.report)
+            || baseline.compute_dataset_stats_at(cut).await?
                 != upgraded.compute_dataset_stats_at(cut).await?
-            || self.task_completion_counts().await? != upgraded.task_completion_counts().await?
-            || self.task_annotation_counts().await? != upgraded.task_annotation_counts().await?
+            || baseline.task_completion_counts().await? != upgraded.task_completion_counts().await?
+            || baseline.task_annotation_counts().await? != upgraded.task_annotation_counts().await?
         {
             return Err(invalid(
                 "replay, statistics or completeness differ on rehearsal copy",
             ));
         }
         let mut next_index = upgraded.load_images_index().await?;
-        next_index.schema_version = 3;
-        if next_index != self.load_images_index().await? {
+        next_index.schema_version = before.schema_version;
+        if next_index != baseline.load_images_index().await? {
             return Err(invalid("index membership changed"));
         }
         use labello_domain::{ExportClassSelection, ExportOptions, ExportProfile, ExportSplit};
@@ -1138,7 +1183,7 @@ impl DatasetRepository {
             }
         }
         for options in selections {
-            let previous = crate::export::rehearsal_manifest(self, options.clone()).await?;
+            let previous = crate::export::rehearsal_manifest(&baseline, options.clone()).await?;
             let mut next = crate::export::rehearsal_manifest(&upgraded, options).await?;
             for row in next["images"]
                 .as_array_mut()

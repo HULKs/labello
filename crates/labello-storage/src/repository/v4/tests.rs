@@ -1005,36 +1005,78 @@ async fn sigkill_converges_to_identical_work_event_and_preserves_original_bytes(
 
 #[tokio::test]
 async fn earlier_active_root_requires_a_fresh_activation_after_work_upgrade() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = fixture(directory.path(), 3).await;
-    repo.upgrade_v4().await.unwrap();
-    repo.activate_v4().await.unwrap();
-    let live = DatasetRepository::new(directory.path());
-    let mut config = live.load_dataset_config().await.unwrap();
-    config.name = "Saved after activation".into();
-    live.save_dataset(&config).await.unwrap();
+    for pre_colour in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = fixture(directory.path(), 3).await;
+        repo.upgrade_v4().await.unwrap();
+        repo.activate_v4().await.unwrap();
+        let live = DatasetRepository::new(directory.path());
+        let mut config = live.load_dataset_config().await.unwrap();
+        config.name = "Saved after activation".into();
+        live.save_dataset(&config).await.unwrap();
 
-    let mut journal = live.v4_journal().await.unwrap().unwrap();
-    journal.work = None;
-    record_phase(&repo.v4_directory().join(JOURNAL), &journal)
-        .await
-        .unwrap();
-    let offline = DatasetRepository::new(directory.path());
-    assert!(offline.load_dataset().await.is_err());
-    offline.upgrade_v4().await.unwrap();
-    assert!(
-        DatasetRepository::new(directory.path())
-            .load_dataset()
+        let mut index = live.load_images_index().await.unwrap();
+        let mut added = index.detached_by_hash.values().next().unwrap().clone();
+        added.image_id = "img_added".into();
+        added.blake3 = "b".repeat(64);
+        index.detached_by_hash.insert(added.blake3.clone(), added);
+        live.save_images_index(&index).await.unwrap();
+
+        let mut journal = live.v4_journal().await.unwrap().unwrap();
+        if pre_colour {
+            journal.colours = None;
+            let mut raw: DatasetConfig = read_toml(&repo.dataset_path()).await.unwrap();
+            raw.label_classes.push(labello_domain::LabelClass {
+                class_id: "person".into(),
+                name: "Person".into(),
+                color: "#ffffff".into(),
+                description: None,
+            });
+            let mut task: DatasetConfig =
+                toml::from_str(include_str!("../../../tests/fixtures/dataset-pose-v4.toml"))
+                    .unwrap();
+            let mut task = task.tasks.pop().unwrap();
+            task.annotation_type = AnnotationType::BoundingBox;
+            task.skeleton = None;
+            task.class_ids = vec!["person".into()];
+            raw.tasks.push(task);
+            write_toml_atomic(&repo.dataset_path(), &raw).await.unwrap();
+        }
+        journal.work = None;
+        record_phase(&repo.v4_directory().join(JOURNAL), &journal)
             .await
-            .is_err()
-    );
-    offline.activate_v4().await.unwrap();
-    assert_eq!(
-        DatasetRepository::new(directory.path())
-            .load_dataset_config()
-            .await
-            .unwrap()
-            .name,
-        config.name
-    );
+            .unwrap();
+        let offline = DatasetRepository::new(directory.path());
+        assert!(offline.load_dataset().await.is_err());
+        let baseline_dir = tempfile::tempdir().unwrap();
+        for entry in walkdir::WalkDir::new(directory.path()) {
+            let entry = entry.unwrap();
+            let path = baseline_dir
+                .path()
+                .join(entry.path().strip_prefix(directory.path()).unwrap());
+            if entry.file_type().is_dir() {
+                std::fs::create_dir_all(path).unwrap();
+            } else {
+                std::fs::copy(entry.path(), path).unwrap();
+            }
+        }
+        let baseline = DatasetRepository::new(baseline_dir.path());
+        offline.upgrade_v4().await.unwrap();
+        assert!(
+            DatasetRepository::new(directory.path())
+                .load_dataset()
+                .await
+                .is_err()
+        );
+        baseline.verify_v4_copy(&offline, &[]).await.unwrap();
+        offline.activate_v4().await.unwrap();
+        assert_eq!(
+            DatasetRepository::new(directory.path())
+                .load_dataset_config()
+                .await
+                .unwrap()
+                .name,
+            config.name
+        );
+    }
 }

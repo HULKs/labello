@@ -275,6 +275,13 @@ including its final newline convention. Replay rebuilds each affected cache
 before the writer publishes `work.complete`. A restart reuses the recorded
 suffixes. A completed root keeps the original checkpoint after subsequent work.
 
+Rehearsal pins the normalized source generation. For an active v4 dataset
+without a work checkpoint, the verifier uses the recorded configuration, index,
+pre-checkpoint schema and current replay report. If the upgrade also replaces
+class colors, it checks the baseline against the recorded pre-color configuration.
+It opens a private reader on the matching baseline copy to compare statistics,
+completeness and exports.
+
 The read-only `report` command hashes each raw event log and every successive
 replayed state in image ID order. It includes index entries in
 `detachedByHash` and histories under `annotations/` outside the index.

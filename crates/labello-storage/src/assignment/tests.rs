@@ -5099,12 +5099,21 @@ async fn d15_return_reason_available_on_reopened_work() {
 
 #[tokio::test]
 async fn cutover_releases_whole_pass_and_reopened_revision_to_review_queue() {
-    for (revision, partial) in [(false, false), (false, true), (true, false)] {
+    use labello_contract::annotation_work::{AnnotationIntent, EditorChange, EditorGeometry};
+    use labello_contract::review_work::ReviewChange;
+    for (decision, partial, correct) in [
+        (None, false, false),
+        (None, true, false),
+        (Some(ReviewDecision::Approved), false, false),
+        (Some(ReviewDecision::Approved), false, true),
+        (Some(ReviewDecision::Rejected), false, true),
+        (Some(ReviewDecision::Rejected), false, false),
+    ] {
         let (_temp, repo, image, task, annotator, reviewers) =
-            correction_repo(AnnotationType::BoundingBox, false).await;
+            correction_repo(AnnotationType::BoundingBox, true).await;
         let original = claim_review(&repo, &image, &task, &reviewers[0]).await;
-        if revision {
-            finalize_test_review(&repo, &original, ReviewDecision::Approved).await;
+        if let Some(decision) = &decision {
+            finalize_test_review(&repo, &original, decision.clone()).await;
             repo.reopen_review_assignment(&reviewers[0], &original.assignment_id, &image, &task)
                 .await
                 .unwrap();
@@ -5177,7 +5186,7 @@ async fn cutover_releases_whole_pass_and_reopened_revision_to_review_queue() {
             .await
             .unwrap();
         let ItemClaim::Claimed(item) = result else {
-            panic!("unclaimable work revision={revision} partial={partial}");
+            panic!("unclaimable work decision={decision:?} partial={partial}");
         };
         let tab = Workspace("review".into());
         let lease = WorkspaceLease {
@@ -5188,6 +5197,25 @@ async fn cutover_releases_whole_pass_and_reopened_revision_to_review_queue() {
             .display_workspace_item(&reviewers[0], review_context(&item.assignment), &lease)
             .await
             .unwrap();
+        let intent = if correct {
+            AnnotationIntent::SubmitCorrection {
+                changes: vec![ReviewChange::Annotation {
+                    change: EditorChange::Edit {
+                        annotation_id: "ann_1".into(),
+                        expected_version: 1,
+                        geometry: EditorGeometry::Box {
+                            x: 0.3,
+                            y: 0.3,
+                            width: 0.2,
+                            height: 0.2,
+                        },
+                    },
+                }],
+                comment: None,
+            }
+        } else {
+            AnnotationIntent::ApproveUnchanged
+        };
         let result = cold
             .annotation_command(
                 None,
@@ -5196,7 +5224,7 @@ async fn cutover_releases_whole_pass_and_reopened_revision_to_review_queue() {
                 &lease,
                 &item.revision,
                 "approve",
-                &labello_contract::annotation_work::AnnotationIntent::ApproveUnchanged,
+                &intent,
             )
             .await
             .unwrap();
@@ -5208,7 +5236,13 @@ async fn cutover_releases_whole_pass_and_reopened_revision_to_review_queue() {
         if partial {
             assert!(after.pending_cutover_review(&task).is_none());
         }
-        if revision {
+        if correct {
+            assert_eq!(
+                after.current_annotation(&"ann_1".into()).unwrap().version,
+                2
+            );
+        }
+        if decision == Some(ReviewDecision::Approved) {
             let prior = before
                 .reviews
                 .iter()

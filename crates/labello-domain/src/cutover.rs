@@ -236,15 +236,25 @@ impl ImageState {
         let Some(pass) = work.reviews.get_mut(task) else {
             return;
         };
-        if !pass.targets.contains(target) {
+        // A correction regenerates the migration confirmation. Its hash pins the
+        // review decision, but both hashes refer to the same outstanding Overview.
+        let captured = if matches!(target, ReviewTarget::MigrationConfirmation { .. }) {
+            pass.targets.iter().find(|prior| {
+                matches!(prior,
+                ReviewTarget::MigrationConfirmation { task_id, .. } if task_id == task)
+            })
+        } else {
+            pass.targets.get(target)
+        };
+        let Some(captured) = captured.cloned() else {
             return;
-        }
+        };
         for prior in &self.reviews {
-            if prior.target == *target && pass.replaces.contains(&prior.review_id) {
+            if prior.target == captured && pass.replaces.contains(&prior.review_id) {
                 self.superseded_review_ids.insert(prior.review_id.clone());
             }
         }
-        pass.targets.remove(target);
+        pass.targets.remove(&captured);
         if pass.targets.is_empty() {
             work.reviews.remove(task);
         }
