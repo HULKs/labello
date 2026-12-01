@@ -86,20 +86,21 @@ impl LabelloApp {
                 .filter(|a| a.task_id == assignment.task_id)
             {
                 let old = state.current_annotation(&annotation.annotation_id);
+                let geometry = self.draft_geometry(annotation);
                 let change = match old {
                     Some(old) if annotation.deleted => Change::Remove {
                         annotation_id: old.annotation_id.clone(),
                         expected_version: old.version,
                     },
-                    Some(old) if annotation.geometry != old.geometry => Change::Edit {
+                    Some(old) if geometry != old.geometry => Change::Edit {
                         annotation_id: old.annotation_id.clone(),
                         expected_version: old.version,
-                        geometry: annotation.geometry.clone(),
+                        geometry,
                     },
                     None if !annotation.deleted => Change::Add {
                         annotation_id: annotation.annotation_id.clone(),
                         class_id: annotation.class_id.clone(),
-                        geometry: annotation.geometry.clone(),
+                        geometry,
                     },
                     _ => continue,
                 };

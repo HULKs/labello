@@ -25,8 +25,11 @@ workflow that has review disabled.
 
 Drag to draw a box or place the skeleton's ordered keypoints. Box corners and edges
 resize it; dragging inside moves it. Use Visible or Occluded for positioned points
-when permitted, or Not present for an optional point without coordinates. A whole
-skeleton counts as one item regardless of its number of keypoints.
+when permitted, or Not present for an optional point without coordinates. Not
+present also works on an optional first point before anything is placed; the next
+placement then starts at the following point. A saved draft keeps a point marked
+Not present distinct from one not yet answered, so the next worker resumes both
+correctly. A whole skeleton counts as one item regardless of its number of keypoints.
 
 Autosave preserves unfinished geometry. Skip saves partial work and releases it
 for another worker. Confirm remains at the bottom right, including compact layouts.

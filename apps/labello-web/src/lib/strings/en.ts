@@ -498,3 +498,148 @@ export const editors = {
 	schemaMismatch: (name: string) =>
 		`${name} changed format on the server. Reload Labello to edit it.`
 } as const;
+
+type PoseSlotState = 'positioned' | 'occluded' | 'absent' | 'unanswered';
+
+function joinNames(names: readonly string[]): string {
+	if (names.length <= 1) return names.join('');
+	return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+const poseStateNames = {
+	positioned: 'Visible',
+	occluded: 'Occluded',
+	absent: 'Not present',
+	unanswered: 'Unanswered'
+} as const satisfies Record<PoseSlotState, string>;
+
+/** The pose editor, its point list and its canvas description (decision 05). */
+export const pose = {
+	stateNames: poseStateNames,
+	placingNext: 'Placing next',
+	placingOccluded: 'Placing next, occluded',
+	optional: 'optional',
+	poses: 'Poses',
+	points: 'Points',
+	anyOrder: 'Any order',
+	noPoses: 'No poses on this image yet.',
+	newPose: 'New pose',
+	newPoseHint: 'Answer any point to start a new pose.',
+	poseCount: (count: number) =>
+		count === 0 ? 'No poses.' : count === 1 ? '1 pose.' : `${count} poses.`,
+	selected: (name: string, ordinal: number, total: number) =>
+		`${name} selected, ${ordinal} of ${total}.`,
+	answered: (answered: number, total: number) => `${answered} of ${total} points answered`,
+	pointsOf: (name: string) => `Points of ${name}`,
+	answerGroup: (label: string) => `${label} answer`,
+	clear: 'Clear answer',
+	placeHelp: 'Click the point on the image, press Enter on the image, or choose an answer.',
+	help: 'Comma and period choose a point on the image. H switches Visible and Occluded. N marks an optional point Not present. Points on top of each other: the nearest one is picked.',
+	requiredReason: 'Required points need a position.',
+	templateUnavailable: 'This pose uses a template revision that is not available here.',
+	unreadable: (count: number) =>
+		count === 1
+			? 'One pose could not be read against its template and is not shown.'
+			: `${count} poses could not be read against their templates and are not shown.`,
+	links: {
+		companion: (label: string) => `Linked to ${label}`,
+		imported: (label: string) => `Imported from ${label}`,
+		generated: (label: string) => `Generated from ${label}`,
+		migration: (label: string) => `Converted from ${label}`
+	},
+	activePoint: (label: string, state: string, occluded: boolean) =>
+		state === poseStateNames.unanswered
+			? occluded
+				? `${label} is next, to be placed as occluded.`
+				: `${label} is next.`
+			: `${label} is active, ${state.toLowerCase()}.`,
+	/**
+	 * "9 points visible, Left knee occluded, Right hand not present, Left hand
+	 * unanswered." Up to three names per state, counts beyond that.
+	 */
+	summary: (slots: readonly { label: string; state: PoseSlotState }[]) => {
+		const parts: string[] = [];
+		const named = (state: PoseSlotState, word: string) => {
+			const names = slots.filter((slot) => slot.state === state).map((slot) => slot.label);
+			if (!names.length) return;
+			parts.push(
+				names.length > 3 || state === 'positioned'
+					? `${names.length} ${names.length === 1 ? 'point' : 'points'} ${word}`
+					: `${joinNames(names)} ${word}`
+			);
+		};
+		named('positioned', 'visible');
+		named('occluded', 'occluded');
+		named('absent', 'not present');
+		named('unanswered', 'unanswered');
+		return parts.length ? `${parts.join(', ')}.` : '';
+	},
+	keys: 'Click or press Enter to place the next point. Comma and period choose another point. Arrow keys move a placed point, Shift with an arrow moves it 10 pixels.'
+} as const;
+
+export type ComparisonMode = 'proposed' | 'original' | 'overlay';
+
+/** Review comparison of original and proposed geometry (decision 06 REV-11, A5). */
+export const comparison = {
+	label: 'Compare',
+	modes: {
+		proposed: 'Proposed',
+		original: 'Original',
+		overlay: 'Overlay'
+	} satisfies Record<ComparisonMode, string>,
+	showing: {
+		proposed: 'Showing proposed geometry.',
+		original: 'Showing the submission before correction.',
+		overlay: 'Showing proposed geometry, with the original dotted behind changed objects.'
+	} satisfies Record<ComparisonMode, string>,
+	changes: 'Changes',
+	noChanges: 'No changes. The proposal matches the submission.',
+	count: (count: number) => (count === 1 ? '1 change' : `${count} changes`),
+	kinds: {
+		added: 'Added',
+		edited: 'Edited',
+		removed: 'Removed',
+		disposition: 'Disposition'
+	},
+	show: 'Show',
+	showName: (name: string) => `Show ${name}`,
+	box: {
+		at: (width: number, height: number, x: number, y: number) =>
+			`${width} × ${height} at ${x}, ${y}`,
+		spokenAt: (width: number, height: number, x: number, y: number) =>
+			`${width} by ${height} pixels at ${x}, ${y}`,
+		field: (field: 'left' | 'top' | 'width' | 'height', from: number, to: number) =>
+			`${{ left: 'Left', top: 'Top', width: 'Width', height: 'Height' }[field]} ${from} → ${to} px`,
+		spokenField: (field: 'left' | 'top' | 'width' | 'height', from: number, to: number) =>
+			`${field} from ${from} to ${to} pixels`,
+		unchanged: 'No visible change'
+	},
+	pose: {
+		points: (answered: number, total: number) => `${answered} of ${total} points answered`,
+		moved: (label: string, distance: number) => `${label} moved ${distance} px`,
+		spokenMoved: (label: string, distance: number) => `${label} moved ${distance} pixels`,
+		state: (label: string, from: string, to: string) => `${label} ${from} → ${to}`,
+		spokenState: (label: string, from: string, to: string) =>
+			`${label} from ${from.toLowerCase()} to ${to.toLowerCase()}`,
+		more: (count: number) => `and ${count} more`,
+		template: 'Template revision changed'
+	},
+	disposition: {
+		pending: 'Pending',
+		annotated: 'Annotated',
+		excluded: 'Excluded',
+		skeleton: 'Skeleton proposed',
+		exclude: (reason: string) => `Excluded: ${reason}`,
+		guide: (id: string) => `Guide ${id}`,
+		reasons: {
+			noValidSkeleton: 'No valid skeleton',
+			insufficientVisibleFeatures: 'Too few visible features',
+			invalidSourceBox: 'Invalid source box',
+			duplicateSourceObject: 'Duplicate source object',
+			objectNotPresent: 'Object not present',
+			other: 'Other'
+		}
+	},
+	canvasLabel: 'Review comparison',
+	unknownObject: 'Unknown object'
+} as const;

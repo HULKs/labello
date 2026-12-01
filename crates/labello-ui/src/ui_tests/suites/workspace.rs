@@ -4442,7 +4442,6 @@ fn three_optional_landmarks() -> Rc<SpyApi> {
 }
 
 #[test]
-#[ignore = "package 31 allows an optional first landmark to be absent"]
 fn d10_skip_first_landmark_then_place_second() {
     let mut harness = loaded_work_harness(three_optional_landmarks());
     harness.state_mut().skip_keypoint();
@@ -4457,7 +4456,6 @@ fn d10_skip_first_landmark_then_place_second() {
 }
 
 #[test]
-#[ignore = "package 16 carries answered slots in the server draft"]
 fn d09_pose_geometry_distinguishes_skip_from_unanswered() {
     let mut harness = loaded_work_harness(three_optional_landmarks());
     let app = harness.state_mut();
