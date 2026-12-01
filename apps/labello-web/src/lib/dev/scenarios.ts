@@ -220,6 +220,25 @@ function sessionUnreachableHere(): boolean {
 	}
 }
 
+/**
+ * Set `labello.dev.hold.<name>` in one tab's session storage to hold that
+ * tab's `me`, `logout` or `confirm` requests until it is removed. A held `/me`
+ * answers with the session as it was when the request arrived, as a server
+ * that read it before another tab signed out would.
+ */
+export const holdKey = (name: 'me' | 'logout' | 'confirm') => `labello.dev.hold.${name}`;
+
+async function heldHere(name: Parameters<typeof holdKey>[0]): Promise<void> {
+	const held = () => {
+		try {
+			return sessionStorage.getItem(holdKey(name)) !== null;
+		} catch {
+			return false;
+		}
+	};
+	while (held()) await delay(50);
+}
+
 interface SessionOptions {
 	signedInAtStart?: boolean;
 	/** Reject every logout as the server rejects a request with a stale CSRF token. */
@@ -245,9 +264,10 @@ function sessionHandlers(options: SessionOptions, events = new ScenarioEvents())
 		return index === null ? undefined : accounts[index % accounts.length];
 	};
 	return [
-		http.get(api('/me'), () => {
+		http.get(api('/me'), async () => {
 			if (sessionUnreachableHere()) return HttpResponse.error();
 			const account = current();
+			await heldHere('me');
 			return account
 				? HttpResponse.json(sessionInfo(account), { headers: { 'cache-control': 'no-store' } })
 				: envelope(401, unauthenticated);
@@ -262,7 +282,8 @@ function sessionHandlers(options: SessionOptions, events = new ScenarioEvents())
 				headers: { 'cache-control': 'no-store' }
 			});
 		}),
-		http.post(api('/logout'), ({ request }) => {
+		http.post(api('/logout'), async ({ request }) => {
+			await heldHere('logout');
 			if (
 				current() &&
 				(options.rejectLogout || request.headers.get('x-csrf-token') !== scenarioCsrfToken)
@@ -358,6 +379,7 @@ function oneObjectQueue(options: QueueOptions = {}): HttpHandler[] {
 					? HttpResponse.json({ ...recorded.duplicateReceipt, operationId: committed })
 					: envelope(409, recorded.conflict);
 			}
+			await heldHere('confirm');
 			confirmAttempts += 1;
 			const policy = (await options.confirm?.(command, confirmAttempts)) ?? 'commit';
 			if (policy !== 'commit') return policy;

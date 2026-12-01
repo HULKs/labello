@@ -43,13 +43,15 @@
 	const localLogin = createMutation(() => ({
 		mutationFn: async (): Promise<SessionInfo> => {
 			shell.identity.expectChange();
-			const result: ApiResult<SessionInfo> = await api.localAdminLogin();
+			// A session change in flight holds every reload until it settles.
+			const result: ApiResult<SessionInfo> = await shell.barrier.track(api.localAdminLogin());
 			if (!result.ok) throw new Error(result.failure.kind);
 			return result.value;
 		},
+		onError: () => shell.identity.cancelExpectedChange(),
 		onSuccess: (info) => {
 			// The shell sees the session, purges any previous account and follows `next`.
-			const session: Session = { kind: 'signedIn', info };
+			const session: Session = shell.identity.stamp({ kind: 'signedIn', info });
 			queryClient.setQueryData(queryKeys.session, () => session);
 			shell.identity.announce();
 		}

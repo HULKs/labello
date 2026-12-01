@@ -1,7 +1,12 @@
 import type { ApiFailure, LabelloApi } from '#lib/api/client.js';
 import type { BoxObjectItem, ClaimBlockReason, ErrorEnvelope } from '#lib/api/contract.js';
 import { work as copy } from '#lib/strings/en.js';
-import type { SessionGuard } from './session-guard.js';
+import {
+	guardCleared,
+	type BarrierState,
+	type GuardResult,
+	type SessionGuard
+} from './session-guard.js';
 
 export interface WorkflowSelection {
 	datasetId: string;
@@ -119,18 +124,24 @@ export class BoxObjectsWork implements SessionGuard {
 		return this.#inFlight > 0;
 	}
 
+	/** `saving` while a command is on its way; this coordinator holds no unsaved input. */
+	state(): BarrierState {
+		return this.#inFlight > 0 ? 'saving' : 'clear';
+	}
+
 	/** Resolves once every sent command has its answer. Nothing here is unsaved input. */
-	async saveBarrier(): Promise<boolean> {
+	async saveBarrier(): Promise<GuardResult> {
 		while (this.#inFlight > 0) {
 			await new Promise<void>((resolve) => this.#drained.push(resolve));
 		}
-		return true;
+		return guardCleared;
 	}
 
 	/** Wait for sent commands, then leave the active workflow. Leases expire on the server. */
-	async prepareSessionChange(): Promise<void> {
-		await this.saveBarrier();
-		if (this.#active) this.#deactivate();
+	async prepareSessionChange(): Promise<GuardResult> {
+		const result = await this.saveBarrier();
+		if (result.ok && this.#active) this.#deactivate();
+		return result;
 	}
 
 	/** Count `pending` as in flight until it settles, regardless of epochs. */

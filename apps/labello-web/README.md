@@ -71,11 +71,17 @@ the shared canvas viewport, view only.
   announce their own sign-in and sign-out on a BroadcastChannel that carries
   no identity. A sibling at once hides every account-scoped screen, the
   account menu and the dataset pill, suspends its work and the event stream,
-  and shows a neutral "Checking your session…" until a `GET /me` read after
-  the announcement answers. A failing read keeps it there with **Check
-  again**; it never falls back to the account it showed before.
+  and shows a neutral "Checking your session…". Each announcement starts a
+  new session epoch: every account-scoped query is cancelled and dropped, and
+  only a `GET /me` request started in the current epoch can end the check. An
+  answer to an older request, however late, is discarded and the server is
+  asked again. A failing read keeps it there with **Check again**; it never
+  falls back to the account it showed before.
 - **Sign-out** first waits for the work coordinator's writes and leaves its
-  work while the session exists (`SessionGuard.prepareSessionChange`). A
+  work while the session exists (`SessionGuard.prepareSessionChange`). If that
+  takes longer than 15 seconds, or the coordinator reports unsaved or unknown
+  work, a dialog lets the user keep waiting (or stay signed in) or sign out
+  anyway; nothing is dropped without that choice. A
   `csrfFailure` rejection re-reads `GET /me` for the current token and retries
   once. Any rejected logout is checked against `GET /me`: only the server's
   word that no session exists signs the tab out; otherwise it stays signed in
@@ -97,13 +103,17 @@ the shared canvas viewport, view only.
   the device) and for navigation to finish, waits a moment, checks again and
   reloads. It records the target in session storage, so a tab that still
   differs after reloading shows **Reload now** instead of looping.
-  **Reload now** waits for the same barrier and never unloads over unsaved
-  input. Coordinators register a reactive state with
-  `ShellServices.barrier.register` for the notice, and a `SessionGuard`
-  (`work/session-guard.ts`: `saveBarrier()` and `prepareSessionChange()`)
-  with `barrier.guard`, which every reload awaits. Writes count until they
-  are answered, whatever route is mounted, so leaving the workspace never
-  lets a reload abort a command on its way.
+  **Reload now** waits for the same barrier. A guard that reports unsaved or
+  unknown work, or a wait longer than 15 seconds, turns the notice into a
+  choice: keep waiting, or **Reload anyway** (unsaved changes may be lost).
+  Coordinators register a `SessionGuard` with `barrier.guard`
+  (`work/session-guard.ts`): a reactive `state()` for the notice, and
+  `saveBarrier()` and `prepareSessionChange()`, which resolve
+  `{ ok: true }` or `{ ok: false, reason: 'unsaved' | 'failed' }`; a rejection
+  counts as `failed`. Writes count until they are answered, whatever route is
+  mounted, so leaving the workspace never lets a reload abort a command on
+  its way. Session mutations (sign-out, local sign-in) are tracked with
+  `barrier.track`, so neither reload path unloads one in flight.
 
 ## Design system and action catalog
 
@@ -284,6 +294,10 @@ production builds, which `npm run check:bundle` enforces.
 | `buildUpdate`      | A newer server build appears, through a stream `resync`, while a confirmation is still saving                            |
 | `buildStuck`       | The server reports a newer build even after the reload                                                                   |
 | `logoutRejected`   | Every sign-out is rejected with `csrfFailure`; the tab rechecks `GET /me` and stays signed in                            |
+
+Tests hold a tab's `GET /me`, `POST /logout` or box confirmation by setting
+`labello.dev.hold.me`, `.logout` or `.confirm` in that tab's session storage
+(a held `/me` answers with the session as it was when it arrived).
 
 Scenario session state lives in localStorage, so every tab of one browser
 sees the same signed-in account, as with a real server. `npm run test:e2e`

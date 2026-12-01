@@ -249,6 +249,23 @@ export const shell = {
 	signOut: 'Sign out',
 	signingOut: 'Signing out',
 	signOutFailed: 'Couldn’t sign out, so you’re still signed in. Try again.',
+	/** Sign-out is held by work that is not known to be saved; the user decides. */
+	signOutHold: {
+		title: 'Sign out before your work is saved?',
+		anyway: 'Sign out anyway',
+		stalled: {
+			body: 'Still saving… Your work hasn’t reached the server yet. Signing out now may lose changes that aren’t saved.',
+			stay: 'Keep waiting'
+		},
+		unsaved: {
+			body: 'Some changes in this tab aren’t saved yet. Signing out now may lose them.',
+			stay: 'Stay signed in'
+		},
+		failed: {
+			body: 'Labello couldn’t confirm that your work is saved. Signing out now may lose changes that aren’t saved yet.',
+			stay: 'Stay signed in'
+		}
+	},
 	signIn: 'Sign in',
 	sessionCheck: {
 		title: 'Checking your session…',
@@ -303,6 +320,16 @@ export const update = {
 		'Labello was updated. This tab reloads once your changes are saved on this device.',
 	blocked: 'This tab still runs the previous version of Labello.',
 	reloadNow: 'Reload now',
+	/** The reload is held by work that is not known to be saved; the user decides. */
+	held: {
+		stalled: 'Still saving… Reloading now may lose changes that aren’t saved yet.',
+		unsaved: 'Some changes in this tab aren’t saved yet, so Labello didn’t reload.',
+		failed: 'Labello couldn’t confirm that your work is saved, so it didn’t reload.'
+	},
+	keepWaiting: 'Keep waiting',
+	keepWorking: 'Keep working',
+	reloadAnyway: 'Reload anyway',
+	reloadAnywayHint: 'Unsaved changes may be lost.',
 	details: 'About this update'
 };
 

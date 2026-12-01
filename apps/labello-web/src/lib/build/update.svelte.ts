@@ -1,14 +1,21 @@
 import type { BuildIdentity } from '#lib/api/contract.js';
-import type { SessionGuard } from '#lib/work/session-guard.js';
+import {
+	guardCleared,
+	settleGuard,
+	stallAfter,
+	type GuardFailure,
+	type BarrierState,
+	type GuardResult,
+	type SessionGuard
+} from '#lib/work/session-guard.js';
 import { buildKey, buildsDiffer } from './identity.js';
 
 /**
- * Whether reloading now would lose work. `saving`: a write is on its way to
- * the server or to device storage. `unsaved`: input exists that is not yet
- * saved on this device. Draft storage (package 29) and every command
- * coordinator report here; the reload waits until all are clear.
+ * Whether reloading now would lose work (see `SessionGuard`). Draft storage
+ * and every command coordinator report here; the reload waits until all are
+ * clear.
  */
-export type BarrierState = 'clear' | 'saving' | 'unsaved';
+export type { BarrierState };
 
 export interface BarrierParticipant {
 	/** Read reactive state here, so the barrier re-evaluates when it changes. */
@@ -20,11 +27,30 @@ const weight: Record<BarrierState, number> = { clear: 0, saving: 1, unsaved: 2 }
 /**
  * Everything a reload must wait for. Participants report a reactive state
  * for the notice; guards are awaited right before any reload, managed or
- * manual, so a write sent a moment ago still lands first.
+ * manual, so a write sent a moment ago still lands first. Session mutations
+ * (sign-in, sign-out, an account switch) are tracked here too: unloading the
+ * page in the middle of one would leave the session in an unknown state.
  */
 export class SaveBarrier {
 	#participants = $state<BarrierParticipant[]>([]);
 	#guards: SessionGuard[] = [];
+	#mutations = $state(0);
+	#mutationsSettled: (() => void)[] = [];
+
+	/**
+	 * Hold every reload until `pending` settles, whatever its outcome. Returns
+	 * `pending` unchanged.
+	 */
+	track<T>(pending: Promise<T>): Promise<T> {
+		this.#mutations += 1;
+		return pending.finally(() => {
+			this.#mutations -= 1;
+			if (this.#mutations > 0) return;
+			const waiting = this.#mutationsSettled;
+			this.#mutationsSettled = [];
+			for (const resolve of waiting) resolve();
+		});
+	}
 
 	register(participant: BarrierParticipant): () => void {
 		this.#participants = [...this.#participants, participant];
@@ -33,23 +59,63 @@ export class SaveBarrier {
 		};
 	}
 
-	/** A coordinator whose writes must land before the page unloads. */
+	/**
+	 * A coordinator whose writes must land before the page unloads. Its
+	 * `state()` counts as a participant's.
+	 */
 	guard(guard: SessionGuard): () => void {
 		this.#guards = [...this.#guards, guard];
+		const unregister = this.register(guard);
 		return () => {
 			this.#guards = this.#guards.filter((entry) => entry !== guard);
+			unregister();
 		};
 	}
 
-	/** Wait for every guard's writes. `false` when one holds input not yet saved. */
-	async drain(): Promise<boolean> {
-		const results = await Promise.all(this.#guards.map((guard) => guard.saveBarrier()));
-		return results.every(Boolean) && this.state === 'clear';
+	/**
+	 * Wait for every guard's writes and every tracked session mutation. A
+	 * guard's failure (or rejection) and input not yet saved come back as an
+	 * explicit result; it never resolves `ok` over them.
+	 */
+	async drain(): Promise<GuardResult> {
+		for (;;) {
+			const [results] = await Promise.all([
+				Promise.all(this.#guards.map((guard) => settleGuard(() => guard.saveBarrier()))),
+				this.#settled()
+			]);
+			const failure = results.find((result) => !result.ok);
+			if (failure) return failure;
+			const state = this.state;
+			if (state === 'unsaved') return { ok: false, reason: 'unsaved' };
+			if (state === 'clear') return guardCleared;
+			// A write began while draining: wait for it too.
+			await this.#leaves('saving');
+		}
 	}
 
-	/** The most restrictive participant's state. */
+	async #settled(): Promise<void> {
+		while (this.#mutations > 0) {
+			await new Promise<void>((resolve) => this.#mutationsSettled.push(resolve));
+		}
+	}
+
+	/** Resolves once `state` is no longer `from`. */
+	#leaves(from: BarrierState): Promise<void> {
+		return new Promise((resolve) => {
+			const stop = $effect.root(() => {
+				$effect(() => {
+					if (this.state !== from) {
+						queueMicrotask(() => stop());
+						resolve();
+					}
+				});
+			});
+		});
+	}
+
+	/** The most restrictive participant's state; `saving` while a session mutation runs. */
 	get state(): BarrierState {
-		let state: BarrierState = 'clear';
+		let state: BarrierState = this.#mutations > 0 ? 'saving' : 'clear';
 		for (const participant of this.#participants) {
 			const next = participant.state();
 			if (weight[next] > weight[state]) state = next;
@@ -64,7 +130,15 @@ export type UpdateState =
 	| { kind: 'waiting'; reason: BarrierState | 'navigating' }
 	| { kind: 'reloading' }
 	/** This tab already reloaded for this build and still runs another one. */
-	| { kind: 'blocked' };
+	| { kind: 'blocked' }
+	/**
+	 * The reload is held and the user chooses: wait longer, or reload anyway.
+	 * `stalled`: a save has not settled for `stallAfter`. `unsaved`, `failed`:
+	 * the user asked to reload, and a guard reported unsaved or unknown work.
+	 */
+	| { kind: 'held'; reason: HoldReason };
+
+export type HoldReason = 'stalled' | GuardFailure;
 
 export interface UpdateInputs {
 	client: BuildIdentity;
@@ -97,6 +171,8 @@ export interface UpdateEnvironment {
 	storage?: KeyValueStore;
 	reload: () => void;
 	after?: (ms: number, run: () => void) => () => void;
+	/** The timer that offers the choice after `stallAfter`; real time by default. */
+	stall?: (ms: number, run: () => void) => () => void;
 }
 
 const attemptKey = 'labello.build.reloadTarget';
@@ -119,9 +195,14 @@ export class BuildUpdate {
 	/** The user asked to reload; it happens once the barrier drains. */
 	#requested = $state(false);
 	/** A managed reload is waiting for the guards. */
-	#draining = false;
+	#draining = $state(false);
+	/** A save has held the reload for `stallAfter`; the user is offered a choice. */
+	#stalled = $state(false);
+	/** The user asked to reload and a guard refused. */
+	#refused = $state<GuardFailure | undefined>();
 	#env: UpdateEnvironment;
 	#cancel: (() => void) | undefined;
+	#cancelStall: (() => void) | undefined;
 
 	constructor(env: UpdateEnvironment) {
 		this.#env = env;
@@ -130,6 +211,8 @@ export class BuildUpdate {
 
 	get state(): UpdateState {
 		if (this.#reloading) return { kind: 'reloading' };
+		if (this.#refused) return { kind: 'held', reason: this.#refused };
+		if (this.#stalled) return { kind: 'held', reason: 'stalled' };
 		if (this.#requested) {
 			const barrier = this.#env.barrier.state;
 			return { kind: 'waiting', reason: barrier === 'clear' ? 'saving' : barrier };
@@ -151,14 +234,19 @@ export class BuildUpdate {
 
 	/** Re-evaluate. The shell calls this from an effect that reads `state`. */
 	evaluate(): void {
-		const ready =
-			decideUpdate({
-				client: this.#env.client,
-				server: this.server,
-				attempted: this.#attempted,
-				barrier: this.#env.barrier.state,
-				navigating: this.navigating
-			}).kind === 'reloading';
+		const decided = decideUpdate({
+			client: this.#env.client,
+			server: this.server,
+			attempted: this.#attempted,
+			barrier: this.#env.barrier.state,
+			navigating: this.navigating
+		});
+		this.#watchStall(
+			this.#requested ||
+				this.#draining ||
+				(decided.kind === 'waiting' && decided.reason === 'saving')
+		);
+		const ready = decided.kind === 'reloading';
 		if (!ready) {
 			this.#cancel?.();
 			this.#cancel = undefined;
@@ -180,7 +268,7 @@ export class BuildUpdate {
 			this.#draining = true;
 			void this.#env.barrier
 				.drain()
-				.then((clear) => {
+				.then(({ ok: clear }) => {
 					// Writes may have started or the navigation moved while draining.
 					const settled = decideUpdate({
 						client: this.#env.client,
@@ -197,25 +285,69 @@ export class BuildUpdate {
 
 	/**
 	 * The user chose to reload now, from the notice or About. It still waits
-	 * for writes on their way, and does not unload over unsaved input.
+	 * for writes and session changes on their way, and does not unload over
+	 * unsaved input: a guard's refusal is shown as a choice instead.
 	 */
 	async reloadNow(): Promise<void> {
 		if (this.#requested || this.#reloading) return;
+		this.#refused = undefined;
 		this.#requested = true;
 		try {
-			if (!(await this.#env.barrier.drain()) || this.#reloading) return;
-			if (this.server && buildsDiffer(this.#env.client, this.server)) {
-				this.#remember(buildKey(this.server));
+			const result = await this.#env.barrier.drain();
+			if (this.#reloading) return;
+			if (!result.ok) {
+				this.#refused = result.reason;
+				return;
 			}
-			this.#reloading = true;
-			this.#env.reload();
+			this.#unload();
 		} finally {
 			this.#requested = false;
+			this.#stalled = false;
 		}
+	}
+
+	/** The user chose to keep waiting; the choice comes back after another `stallAfter`. */
+	keepWaiting(): void {
+		this.#stalled = false;
+		this.#refused = undefined;
+		this.#cancelStall?.();
+		this.#cancelStall = undefined;
+	}
+
+	/** The user accepted that work not yet saved may be lost. */
+	reloadAnyway(): void {
+		if (this.#reloading) return;
+		this.#refused = undefined;
+		this.#stalled = false;
+		this.#unload();
 	}
 
 	dispose(): void {
 		this.#cancel?.();
+		this.#cancelStall?.();
+	}
+
+	#unload(): void {
+		if (this.server && buildsDiffer(this.#env.client, this.server)) {
+			this.#remember(buildKey(this.server));
+		}
+		this.#reloading = true;
+		this.#env.reload();
+	}
+
+	/** While a save holds the reload, offer the choice once it has held for `stallAfter`. */
+	#watchStall(holding: boolean): void {
+		if (!holding) {
+			this.#cancelStall?.();
+			this.#cancelStall = undefined;
+			if (this.#stalled) this.#stalled = false;
+			return;
+		}
+		if (this.#stalled || this.#cancelStall) return;
+		this.#cancelStall = (this.#env.stall ?? defaultAfter)(stallAfter, () => {
+			this.#cancelStall = undefined;
+			this.#stalled = true;
+		});
 	}
 
 	#reload(target: BuildIdentity): void {

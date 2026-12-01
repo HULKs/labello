@@ -8,11 +8,14 @@
 	/**
 	 * The managed reload (AUTH-32). While it waits for the save barrier it says
 	 * why; if this tab already reloaded for this build it offers the reload by
-	 * hand instead of looping.
+	 * hand instead of looping. When a save holds the reload too long, or the
+	 * user asked to reload over work not known to be saved, the user chooses:
+	 * keep waiting, or reload and accept that unsaved changes may be lost.
 	 */
 	const shell = useShell();
 	const state = $derived(shell.update.state);
 	const message = $derived.by(() => {
+		if (state.kind === 'held') return copy.held[state.reason];
 		if (state.kind === 'blocked') return copy.blocked;
 		if (state.kind === 'waiting' || state.kind === 'reloading') {
 			return state.kind === 'waiting' && state.reason === 'unsaved'
@@ -31,11 +34,32 @@
 			data-update-state={state.kind}
 		>
 			<span class="flex min-w-0 flex-1 items-center gap-3">
-				<StateGlyph state={state.kind === 'blocked' ? 'warning' : 'progress'} />
-				<span class="text-sm text-lb-ink">{message}</span>
+				<StateGlyph
+					state={state.kind === 'blocked' || state.kind === 'held' ? 'warning' : 'progress'}
+				/>
+				<span class="text-sm text-lb-ink">
+					{message}
+					{#if state.kind === 'held'}
+						<span id="reload-anyway-hint" class="text-lb-muted">{copy.reloadAnywayHint}</span>
+					{/if}
+				</span>
 			</span>
-			<span class="flex items-center gap-2">
-				<Button variant="link" size="sm" href={resolve('/about')}>{copy.details}</Button>
+			<span class="flex flex-wrap items-center gap-2">
+				{#if state.kind === 'held'}
+					<Button size="sm" onclick={() => shell.update.keepWaiting()}>
+						{state.reason === 'stalled' ? copy.keepWaiting : copy.keepWorking}
+					</Button>
+					<Button
+						size="sm"
+						variant="danger"
+						aria-describedby="reload-anyway-hint"
+						onclick={() => shell.update.reloadAnyway()}
+					>
+						{copy.reloadAnyway}
+					</Button>
+				{:else}
+					<Button variant="link" size="sm" href={resolve('/about')}>{copy.details}</Button>
+				{/if}
 				{#if state.kind === 'blocked'}
 					<Button size="sm" onclick={() => shell.update.reloadNow()}>{copy.reloadNow}</Button>
 				{/if}

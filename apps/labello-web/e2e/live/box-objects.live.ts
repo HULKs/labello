@@ -219,12 +219,10 @@ test('acquires, displays and confirms a real box object across a stale revision'
 test('shows the real Data Saver preview and swaps in original detail without moving the view', async ({
 	page
 }) => {
-	await page.goto('/');
-	await page.getByRole('button', { name: 'Sign in as local administrator' }).click();
-	await expect(page.getByRole('heading', { name: 'Open a workflow' })).toBeVisible();
+	await signIn(page);
 	const datasetId = 'e2e-canvas';
 	await seedOneObject(page, datasetId, { width: 1600, height: 1200 });
-	await page.getByLabel('Dataset ID').fill(datasetId);
+	await openWorkflowForm(page, datasetId);
 	await page.getByLabel('Workflow ID').fill(taskId);
 	await page.getByRole('button', { name: 'Start labeling' }).click();
 	await expect(page.getByRole('heading', { name: 'Box drawn by an annotator' })).toBeVisible();

@@ -53,10 +53,13 @@ export interface IdentityOptions {
  * the draft seam is told so drafts stay with their owner.
  *
  * Changes this tab causes (sign in, sign out) are announced to sibling tabs.
- * A sibling becomes `uncertain` at once: the shell hides every account read
- * and suspends work until a `GET /me` answer read after the announcement
- * reaches `observe`. A failing read keeps it uncertain; it never falls back
- * to the account it showed before.
+ * Every announcement a sibling receives starts a new session epoch. The
+ * sibling becomes `uncertain` at once: the shell hides every account read,
+ * suspends work, and cancels and drops every account-scoped query. Only a
+ * `GET /me` request *started* in the current epoch (see `read`) can end the
+ * uncertainty; an answer to a request started earlier is discarded however
+ * late it arrives, and the server is asked again. A failing read keeps the
+ * tab uncertain; it never falls back to the account it showed before.
  */
 export class Identity {
 	/** The account this tab's caches belong to. */
@@ -64,8 +67,10 @@ export class Identity {
 	notice = $state<AccountNotice | undefined>();
 	/** Another tab changed the session and the server has not yet said who is signed in. */
 	uncertain = $state(false);
-	/** When the tab became uncertain; only answers read after it may end that. */
-	#uncertainSince = 0;
+	/** Incremented by every session-change announcement this tab receives. */
+	#epoch = 0;
+	/** The epoch each session answer's request started in (see `read`, `stamp`). */
+	#epochs = new WeakMap<Session, number>();
 
 	#queryClient: QueryClient;
 	#channel: BroadcastPort | undefined;
@@ -86,26 +91,67 @@ export class Identity {
 		this.#drafts = options.drafts ?? keepDrafts;
 		this.#onChange = options.onChange;
 		this.#channel?.addEventListener('message', this.#listener);
+		// The epoch is stamped on the answer object. Structural sharing would
+		// hand back the previous, older-stamped object for an equal answer.
+		queryClient.setQueryDefaults(queryKeys.session, { structuralSharing: false });
+	}
+
+	/** The current session epoch. */
+	get epoch(): number {
+		return this.#epoch;
 	}
 
 	/**
-	 * Pass every session answer here, in order, with the time it was read
-	 * (the query's `dataUpdatedAt`). Only an answer read after the tab became
-	 * uncertain ends the uncertainty, and only after the previous account's
-	 * reads are purged.
+	 * Run a `GET /me` read, stamping its answer with the epoch the request
+	 * started in. Every session read goes through here.
 	 */
-	observe(session: Session, readAt?: number): void {
-		this.#apply(session);
-		if (this.uncertain && readAt !== undefined && readAt >= this.#uncertainSince) {
-			this.uncertain = false;
-		}
+	async read(request: () => Promise<Session>): Promise<Session> {
+		const epoch = this.#epoch;
+		const session = await request();
+		return this.#stampAt({ ...session }, epoch);
 	}
 
-	/** Hide the account and ask the server who is signed in now. */
+	/**
+	 * Stamp an answer this tab learned now, outside `read` (its own sign-in or
+	 * sign-out), with the current epoch.
+	 */
+	stamp(session: Session): Session {
+		return this.#stampAt({ ...session }, this.#epoch);
+	}
+
+	/**
+	 * Pass every session answer here, in order. An answer whose request
+	 * started before the latest announcement is discarded and the server is
+	 * asked again. A current answer is applied (the previous account's reads
+	 * purged first) and ends any uncertainty. Unstamped answers count as the
+	 * first epoch's.
+	 */
+	observe(session: Session): void {
+		if ((this.#epochs.get(session) ?? 0) < this.#epoch) {
+			if (this.uncertain) this.revalidate();
+			return;
+		}
+		this.#apply(session);
+		this.uncertain = false;
+	}
+
+	/**
+	 * Start a new epoch: hide the account, cancel and drop every account read
+	 * (none may render an answer requested before now), and ask the server who
+	 * is signed in.
+	 */
 	suspend(): void {
+		this.#epoch += 1;
 		this.uncertain = true;
-		this.#uncertainSince = Date.now();
+		const queryKey = ['account'] as const;
+		void this.#queryClient.cancelQueries({ queryKey });
+		this.#queryClient.removeQueries({ queryKey });
 		this.revalidate();
+	}
+
+	#stampAt(session: Session, epoch: number): Session {
+		this.#epochs.set(session, epoch);
+		return session;
 	}
 
 	#apply(session: Session): void {

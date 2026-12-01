@@ -9,7 +9,7 @@
 	import { provideApi, provideShell, provideWork, type ShellServices } from '#lib/app-context.js';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
 	import { clientBuild, reloadPage } from '#lib/build/identity.js';
-	import { BuildUpdate, SaveBarrier } from '#lib/build/update.svelte.js';
+	import { BuildUpdate, SaveBarrier, type HoldReason } from '#lib/build/update.svelte.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
 	import { Identity, openSessionChannel } from '#lib/identity/identity.svelte.js';
 	import { readSession, sessionOwner, type Session } from '#lib/identity/session.js';
@@ -23,7 +23,9 @@
 	import { shell, work as workCopy } from '#lib/strings/en.js';
 	import { BoxObjectsWork } from '#lib/work/box-objects.svelte.js';
 	import { workflowFromRoute } from '#lib/work/route.js';
+	import { settleGuard, stallAfter, within, type GuardResult } from '#lib/work/session-guard.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
 	import OutcomeNotice from '#lib/components/work/OutcomeNotice.svelte';
 	import CommandSearch from '#lib/components/actions/CommandSearch.svelte';
 	import AccessNotice from './AccessNotice.svelte';
@@ -61,7 +63,10 @@
 
 	const sessionQuery = createQuery(() => ({
 		queryKey: queryKeys.session,
-		queryFn: (): Promise<Session> => readSession(api),
+		// Stamped with the epoch the request started in: an answer to a request
+		// sent before another tab's session change can never confirm the next one.
+		queryFn: (): Promise<Session> => identity.read(() => readSession(api)),
+		structuralSharing: false,
 		staleTime: 60_000,
 		refetchOnWindowFocus: true
 	}));
@@ -73,8 +78,7 @@
 
 	$effect(() => {
 		const current = sessionQuery.data;
-		const readAt = sessionQuery.dataUpdatedAt;
-		if (current) untrack(() => identity.observe(current, readAt));
+		if (current) untrack(() => identity.observe(current));
 	});
 
 	const catalogQuery = createQuery(() => ({
@@ -152,7 +156,6 @@
 
 	// A command on its way to the server must land before the tab reloads, even
 	// after the user left the workspace that sent it.
-	onDestroy(barrier.register({ state: () => (work.saving ? 'saving' : 'clear') }));
 	onDestroy(barrier.guard(work));
 
 	// --- routes and access ------------------------------------------------------
@@ -178,6 +181,7 @@
 	});
 
 	let signingOut = $state(false);
+	let stay = $state<HTMLElement | null>(null);
 
 	$effect(() => {
 		if (signingOut) return;
@@ -212,7 +216,7 @@
 		try {
 			return await queryClient.fetchQuery({
 				queryKey: queryKeys.session,
-				queryFn: () => readSession(api),
+				queryFn: () => identity.read(() => readSession(api)),
 				staleTime: 0,
 				retry: false
 			});
@@ -226,31 +230,79 @@
 		signingOut = true;
 		try {
 			// Writes on their way land first; then the tab leaves its work while
-			// the session still exists.
-			await work.prepareSessionChange();
+			// the session still exists. Work that is not safe is never dropped
+			// without the user's say.
+			if (!(await readyToSignOut())) return;
 			identity.expectChange();
-			let result = await api.logout();
-			if (!result.ok && isCsrfFailure(result.failure)) {
-				// The token may be stale (another tab rotated the session): read
-				// the current one and try once more.
-				const current = await rereadSession();
-				if (current?.kind === 'signedIn') result = await api.logout();
-			}
-			// A rejected logout is not a sign-out. Only the server's word that no
-			// session exists signs this tab out.
-			const now = result.ok ? undefined : await rereadSession();
-			if (!result.ok && now?.kind !== 'signedOut') {
+			// A reload, managed or by hand, waits for the sign-out to settle.
+			const signedOut = await barrier.track(logOut());
+			if (!signedOut) {
 				identity.cancelExpectedChange();
 				feedback.toast(shell.signOutFailed, { tone: 'error' });
 				return;
 			}
-			const signedOut: Session = now ?? { kind: 'signedOut', reason: 'unauthenticated' };
 			queryClient.setQueryData(queryKeys.session, () => signedOut);
 			identity.announce();
 			await goto(resolve('/login'));
 		} finally {
 			signingOut = false;
 		}
+	}
+
+	/** `POST /logout`, then the session it left: `undefined` while one still exists. */
+	async function logOut(): Promise<Session | undefined> {
+		let result = await api.logout();
+		if (!result.ok && isCsrfFailure(result.failure)) {
+			// The token may be stale (another tab rotated the session): read
+			// the current one and try once more.
+			const current = await rereadSession();
+			if (current?.kind === 'signedIn') result = await api.logout();
+		}
+		if (result.ok) return identity.stamp({ kind: 'signedOut', reason: 'unauthenticated' });
+		// A rejected logout is not a sign-out. Only the server's word that no
+		// session exists signs this tab out.
+		const now = await rereadSession();
+		return now?.kind === 'signedOut' ? now : undefined;
+	}
+
+	/** Why sign-out is waiting on the user, while it is. */
+	let signOutHold = $state<HoldReason | undefined>();
+	let answerHold: ((proceed: boolean) => void) | undefined;
+
+	function askSignOut(reason: HoldReason): Promise<boolean> {
+		return new Promise((settle) => {
+			signOutHold = reason;
+			answerHold = (proceed) => {
+				signOutHold = undefined;
+				answerHold = undefined;
+				settle(proceed);
+			};
+		});
+	}
+
+	/**
+	 * Wait for the work coordinator to leave its work. After `stallAfter` the
+	 * user may sign out anyway; if the coordinator reports unsaved or unknown
+	 * work, the user decides. `true` to proceed with the sign-out.
+	 */
+	async function readyToSignOut(): Promise<boolean> {
+		const prepared = settleGuard(() => work.prepareSessionChange());
+		let result: GuardResult | undefined;
+		while (!result) {
+			const waited = await within(prepared, stallAfter);
+			if (waited.settled) {
+				result = waited.value;
+				break;
+			}
+			const choice = await Promise.race([askSignOut('stalled'), prepared]);
+			if (choice === true) return true;
+			if (choice !== false) {
+				// The work settled while the question was open: it no longer applies.
+				answerHold?.(false);
+				result = choice;
+			}
+		}
+		return result.ok || (await askSignOut(result.reason));
 	}
 
 	function isCsrfFailure(failure: ApiFailure): boolean {
@@ -397,4 +449,21 @@
 {#if signedIn}
 	<OverlayHost {overlay} onclose={closeOverlay} {returnFocus} />
 	<CommandSearch />
+{/if}
+
+{#if signOutHold}
+	{@const copy = shell.signOutHold[signOutHold]}
+	<Dialog
+		bind:open={() => !!signOutHold, (open) => !open && answerHold?.(false)}
+		title={shell.signOutHold.title}
+		description={copy.body}
+		initialFocus={() => stay}
+	>
+		{#snippet footer()}
+			<Button bind:ref={stay} onclick={() => answerHold?.(false)}>{copy.stay}</Button>
+			<Button variant="dangerFilled" onclick={() => answerHold?.(true)}>
+				{shell.signOutHold.anyway}
+			</Button>
+		{/snippet}
+	</Dialog>
 {/if}

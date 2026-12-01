@@ -1,5 +1,5 @@
-import { QueryClient } from '@tanstack/svelte-query';
-import { describe, expect, it } from 'vitest';
+import { QueryClient, QueryObserver } from '@tanstack/svelte-query';
+import { describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '#lib/query.js';
 import { Identity, type AccountChange, type BroadcastPort } from './identity.svelte.js';
 import type { Session } from './session.js';
@@ -122,15 +122,15 @@ describe('the account boundary', () => {
 		expect(queryClient.getQueryState(queryKeys.session)?.isInvalidated).toBe(true);
 	});
 
-	it('stays uncertain after a sibling’s change until an answer read afterwards arrives', () => {
+	it('stays uncertain after a sibling’s change until an answer requested afterwards arrives', async () => {
 		const { identity, receive } = setup();
-		identity.observe(signedIn('a'), 1);
+		identity.observe(await identity.read(() => Promise.resolve(signedIn('a'))));
 		receive({ type: 'sessionChanged' });
 		expect(identity.uncertain).toBe(true);
-		// An answer read before the announcement says nothing about now.
-		identity.observe(signedIn('a'), 1);
+		// An answer requested before the announcement says nothing about now.
+		identity.observe(signedIn('a'));
 		expect(identity.uncertain).toBe(true);
-		identity.observe(signedIn('b'), Date.now());
+		identity.observe(await identity.read(() => Promise.resolve(signedIn('b'))));
 		expect(identity.uncertain).toBe(false);
 		expect(identity.owner).toBe('b');
 		expect(identity.notice).toEqual({
@@ -138,5 +138,53 @@ describe('the account boundary', () => {
 			previousName: 'Name a',
 			nextName: 'Name b'
 		});
+	});
+
+	it('never confirms with a /me answer whose request started before the announcement', async () => {
+		const { queryClient, identity, receive } = setup();
+		// The tab's first GET /me is held at the server while another tab signs out.
+		let release: (session: Session) => void = () => {};
+		let reads = 0;
+		const observer = new QueryObserver(queryClient, {
+			queryKey: queryKeys.session,
+			queryFn: () =>
+				identity.read(() => {
+					reads += 1;
+					return reads === 1
+						? new Promise<Session>((resolve) => (release = resolve))
+						: new Promise<Session>(() => {});
+				})
+		});
+		const seen: Session[] = [];
+		const stop = observer.subscribe((result) => {
+			if (result.data && seen.at(-1) !== result.data) {
+				seen.push(result.data);
+				identity.observe(result.data);
+			}
+		});
+		await vi.waitFor(() => expect(reads).toBe(1));
+
+		receive({ type: 'sessionChanged' });
+		expect(identity.uncertain).toBe(true);
+		// The late answer names the account the other tab just signed out.
+		release(signedIn('a'));
+		await vi.waitFor(() => expect(seen).toHaveLength(1));
+		expect(identity.uncertain).toBe(true);
+		expect(identity.owner).toBeUndefined();
+		// …and the server is asked again, with a request of the new epoch.
+		await vi.waitFor(() => expect(reads).toBe(2));
+		stop();
+	});
+
+	it('drops every account read when a sibling’s change starts a new epoch', () => {
+		const { queryClient, identity, receive } = setup();
+		identity.observe(signedIn('a'));
+		queryClient.setQueryData(queryKeys.datasets('a'), ['requested before the change']);
+		queryClient.setQueryData(queryKeys.authOptions, { githubOauth: true });
+		const before = identity.epoch;
+		receive({ type: 'sessionChanged' });
+		expect(identity.epoch).toBe(before + 1);
+		expect(queryClient.getQueryData(queryKeys.datasets('a'))).toBeUndefined();
+		expect(queryClient.getQueryData(queryKeys.authOptions)).toEqual({ githubOauth: true });
 	});
 });

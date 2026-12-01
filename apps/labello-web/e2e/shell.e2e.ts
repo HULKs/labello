@@ -284,6 +284,63 @@ test.describe('account changes', () => {
 		await expect(second.getByRole('heading', { name: 'Pitch frames' })).toHaveCount(0);
 	});
 
+	test('a /me answer requested before another tab signed out never confirms the session', async ({
+		context
+	}) => {
+		const first = await context.newPage();
+		await first.goto('/datasets?scenario=twoAccounts');
+		await signInLocally(first);
+		await expect(accountButton(first, 'Scenario annotator')).toBeVisible();
+
+		// The second tab's first GET /me reaches the server now, but its answer is held.
+		const second = await context.newPage();
+		const reads = counter(second, /\/api\/me$/);
+		await second.addInitScript(() => sessionStorage.setItem('labello.dev.hold.me', '1'));
+		await second.goto('/datasets?scenario=twoAccounts');
+		await expect.poll(() => reads.count).toBeGreaterThan(0);
+
+		await signOut(first, 'Scenario annotator');
+		await expect(second.getByTestId('session-check')).toBeVisible();
+		// Only the held answer, naming the signed-out account, could end the check now.
+		await second.evaluate(() => {
+			sessionStorage.setItem('labello.dev.unreachableSession', '1');
+			sessionStorage.removeItem('labello.dev.hold.me');
+		});
+		await expect(second.getByText('Couldn’t check your session')).toBeVisible({
+			timeout: 15_000
+		});
+		await expect(accountButton(second, 'Scenario annotator')).toHaveCount(0);
+		await expect(second.getByRole('heading', { name: 'Pitch frames' })).toHaveCount(0);
+
+		await second.evaluate(() => sessionStorage.removeItem('labello.dev.unreachableSession'));
+		await second.getByRole('button', { name: 'Check again' }).click();
+		await expect(second).toHaveURL(/\/login\?next=%2Fdatasets/);
+		await expect(accountButton(second, 'Scenario annotator')).toHaveCount(0);
+	});
+
+	test('sign-out waiting on a save that does not settle lets the user choose', async ({ page }) => {
+		test.setTimeout(60_000);
+		await page.goto('/datasets/ds/annotate?workflow=bounding_box:pixel&scenario=claimed');
+		await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
+		const confirm = page.getByRole('button', { name: 'Confirm & next' });
+		await expect(confirm).toHaveAttribute('aria-disabled', 'false');
+		await page.evaluate(() => sessionStorage.setItem('labello.dev.hold.confirm', '1'));
+		await confirm.click();
+
+		await accountButton(page, 'Scenario annotator').click();
+		await page.getByRole('menuitem', { name: 'Sign out' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Sign out before your work is saved?' });
+		await expect(dialog).toBeVisible({ timeout: 20_000 });
+		await expect(dialog.getByText('Still saving…')).toBeVisible();
+		await dialog.getByRole('button', { name: 'Keep waiting' }).click();
+		await expect(dialog).toHaveCount(0);
+		await expect(page).toHaveURL(/\/annotate/);
+
+		// Once the confirmation lands, the sign-out goes ahead by itself.
+		await page.evaluate(() => sessionStorage.removeItem('labello.dev.hold.confirm'));
+		await expect(page).toHaveURL(/\/login$/);
+	});
+
 	test('a rejected sign-out keeps the tab signed in', async ({ page }) => {
 		const logout = counter(page, /\/api\/logout$/);
 		const me = counter(page, /\/api\/me$/);
@@ -349,6 +406,31 @@ test.describe('a newer server build', () => {
 		await page.getByRole('button', { name: 'Reload now' }).click();
 		expect(events).toEqual(['load']);
 		await expect.poll(() => events, { timeout: 10_000 }).toEqual(['load', 'confirmed', 'load']);
+	});
+
+	test('reloading by hand waits for a sign-out on its way', async ({ page }) => {
+		const events: string[] = [];
+		page.on('load', () => events.push('load'));
+		page.on('response', (response) => {
+			if (response.url().endsWith('/api/logout')) events.push('signedOut');
+		});
+		await page.goto('/datasets?scenario=buildStuck');
+		await expect(page.getByRole('button', { name: 'Reload now' })).toBeVisible({
+			timeout: 10_000
+		});
+		expect(events).toEqual(['load', 'load']);
+
+		await page.evaluate(() => sessionStorage.setItem('labello.dev.hold.logout', '1'));
+		await accountButton(page, 'Scenario annotator').click();
+		await page.getByRole('menuitem', { name: 'Sign out' }).click();
+		await page.getByRole('button', { name: 'Reload now' }).click();
+		await page.waitForTimeout(1_000);
+		expect(events).toEqual(['load', 'load']);
+
+		await page.evaluate(() => sessionStorage.removeItem('labello.dev.hold.logout'));
+		await expect
+			.poll(() => events, { timeout: 10_000 })
+			.toEqual(['load', 'load', 'signedOut', 'load']);
 	});
 
 	test('a tab that already reloaded for a build offers the reload instead of looping', async ({
