@@ -68,6 +68,25 @@ impl EventLogEntry {
             if annotation.geometry.as_skeleton().is_none() {
                 return Ok(None);
             }
+            if correction.is_none()
+                && self.actor_role == DatasetRole::DataAdmin
+                && matches!(annotation.revision_source, RevisionSource::Human { .. })
+            {
+                let previous = state
+                    .pose_history
+                    .as_ref()
+                    .and_then(|history| history.annotations.get(&annotation.annotation_id))
+                    .and_then(|versions| versions.last_key_value())
+                    .map(|(_, revision)| revision.clone());
+                let revision = match previous {
+                    Some(revision) => revision,
+                    None => revision_for(&annotation.task_id)?,
+                };
+                return Ok(Some(PoseFacts::Annotations {
+                    assignment_id: None,
+                    revisions: [(annotation.annotation_id.clone(), revision)].into(),
+                }));
+            }
             let kind = if matches!(
                 annotation.revision_source,
                 RevisionSource::ReviewerCorrection { .. }

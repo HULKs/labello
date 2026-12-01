@@ -104,7 +104,25 @@ impl PoseHistory {
                     RevisionSource::ReviewerCorrection { .. } => AssignmentKind::Review,
                     _ => AssignmentKind::Annotation,
                 };
-                self.validate_authoring_revision(event, assignments, annotation, kind)?;
+                if event.actor_role == DatasetRole::DataAdmin
+                    && event.actor_user_id == annotation.author_user_id
+                    && matches!(annotation.revision_source, RevisionSource::Human { .. })
+                    && let Some(PoseFacts::Annotations {
+                        assignment_id: None,
+                        revisions,
+                    }) = facts
+                {
+                    if let Some((_, previous)) = self
+                        .annotations
+                        .get(&annotation.annotation_id)
+                        .and_then(|versions| versions.last_key_value())
+                        && revisions.get(&annotation.annotation_id) != Some(previous)
+                    {
+                        return Err(invalid("repair changed the annotation template pin"));
+                    }
+                } else {
+                    self.validate_authoring_revision(event, assignments, annotation, kind)?;
+                }
                 return self.record_annotations(facts, std::slice::from_ref(annotation));
             }
             EventPayload::ReviewerCorrectionRecorded {

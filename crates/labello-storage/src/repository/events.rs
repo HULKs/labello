@@ -128,9 +128,9 @@ impl DatasetRepository {
             return Ok(());
         }
         for event in events {
-            if event.schema_version == 4 && self.artifact_version() != 4 {
+            if event.schema_version != self.artifact_version() {
                 return Err(StorageError::InvalidAssignment(
-                    "v4 writer is inactive".into(),
+                    "event version differs from the active dataset version".into(),
                 ));
             }
             event.validate_write_version()?;

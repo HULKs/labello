@@ -761,3 +761,63 @@ async fn conversion_start_requires_the_previewed_guides_configuration_and_templa
         assert!(jobs.list().await.unwrap().is_empty());
     }
 }
+
+#[tokio::test]
+async fn consecutive_conversions_on_one_image_replay_every_prefix() {
+    let f = fixture(ReviewWorkflow::Approval, 2).await;
+    let repo = upgrade(&f).await;
+    let original = repo.load_events(&f.image_id).await.unwrap();
+    for destination in ["pose-first", "pose-second"] {
+        let jobs = ConversionJobs::new(f._temp.path(), ChangeFeed::default());
+        let mut request = input(&f, true);
+        request.destination_task = destination.into();
+        let preview = jobs
+            .preview(&repo, &request, &"admin".into())
+            .await
+            .unwrap();
+        let job = jobs
+            .start(
+                repo.clone(),
+                request,
+                &preview.revision,
+                Uuid::new_v4(),
+                "admin".into(),
+            )
+            .await
+            .unwrap();
+        jobs.shutdown().await;
+        assert_eq!(
+            jobs.get(job.id.parse().unwrap())
+                .await
+                .unwrap()
+                .resource
+                .outcome,
+            Some(JobOutcome::Completed)
+        );
+    }
+    let events = repo.load_events(&f.image_id).await.unwrap();
+    let appended = &events[original.len()..];
+    assert!(
+        appended
+            .iter()
+            .all(|event| event.schema_version == labello_domain::POSE_SCHEMA_VERSION)
+    );
+    assert_eq!(
+        appended
+            .iter()
+            .filter(|event| matches!(event.payload, EventPayload::ConversionStarted { .. }))
+            .count(),
+        2
+    );
+    let mut state = ImageState::new(f.image_id.clone());
+    for (index, event) in events.iter().enumerate() {
+        state.apply_event(event).unwrap();
+        let replay = rebuild_state(f.image_id.clone(), &events[..=index]).unwrap();
+        assert_eq!(state, replay);
+        assert_eq!(
+            blake3::hash(&serde_json::to_vec(&state).unwrap()),
+            blake3::hash(&serde_json::to_vec(&replay).unwrap())
+        );
+    }
+    assert_eq!(state, repo.load_image_state(&f.image_id).await.unwrap());
+}

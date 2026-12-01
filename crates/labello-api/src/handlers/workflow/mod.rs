@@ -775,7 +775,7 @@ pub(crate) async fn apply_annotation_batch(
                 payload.clone(),
             );
             image_state
-                .apply_event(&event)
+                .preview_command_payload(&event)
                 .map_err(|error| ApiError::BadRequest(error.to_string()))?;
         }
         payloads.push(payload);
@@ -1345,7 +1345,7 @@ pub(crate) async fn append_admin_repair_event(
     let timestamp = labello_domain::now();
     let payload = construct_annotation_mutation(&actor, &image_state, timestamp, request.payload)?;
     image_state
-        .apply_event(&labello_domain::EventLogEntry::new(
+        .preview_command_payload(&labello_domain::EventLogEntry::new(
             image_state.current_sequence + 1,
             image_id.clone(),
             actor.user_id.clone(),

@@ -297,12 +297,20 @@ and recovery behavior.
 
 ## V4 pose events
 
+Activation selects the version for every new event in the dataset, including
+the first write to an image with only legacy history. Existing event bytes stay
+intact. The repository binds the version and pose facts before replaying and
+publishing a batch. New-dataset import initializes its own v3 history before
+any upgrade.
+
 A v4 event can carry a top-level `pose` field. On a pose workflow assignment
 opening it captures the structural revision. The first draft on a fingerprint-proven legacy assignment records the pin on its lease renewal before recording the draft in the same transaction. On an annotation creation,
 correction or compact import it associates each pose annotation ID with its
 revision in that event. Authored versions and corrections must cite an active authoring
 assignment whose lease expires after the event timestamp and use its pinned
-revision. Imports omit the assignment. Replay keeps the association by
+revision. Imports and human geometry repairs by a data administrator omit the
+assignment. A repair preserves the object's last recorded template revision,
+or uses the task's current revision when the object has no pin. Replay keeps the association by
 annotation ID and version. Each final skeleton must have the pinned slot order and obey its
 visibility and optionality rules.
 
