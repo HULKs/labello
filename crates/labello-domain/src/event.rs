@@ -37,6 +37,8 @@ pub enum EventType {
     Workflow,
     WorkReturnedToReview,
     #[schemars(skip)]
+    WorkItemsMigrated,
+    #[schemars(skip)]
     ConversionStarted,
     MigrationCompanionLinked,
     AnnotationVersionCreated,
@@ -69,6 +71,7 @@ impl std::fmt::Display for EventType {
         f.write_str(match self {
             Self::Workflow => "workflow",
             Self::WorkReturnedToReview => "work_returned_to_review",
+            Self::WorkItemsMigrated => "work_items_migrated",
             Self::ConversionStarted => "conversion_started",
             Self::MigrationCompanionLinked => "migration_companion_linked",
             Self::AnnotationVersionCreated => "annotation_version_created",
@@ -106,6 +109,10 @@ pub enum EventPayload {
     WorkReturnedToReview {
         request: Box<crate::ReturnToReviewRequest>,
         tasks: Vec<crate::TaskDefinition>,
+    },
+    #[schemars(skip)]
+    WorkItemsMigrated {
+        work: Box<crate::CutoverWork>,
     },
     #[schemars(skip)]
     ConversionStarted {
@@ -219,6 +226,7 @@ impl EventPayload {
         match self {
             Self::Workflow { .. } => EventType::Workflow,
             Self::WorkReturnedToReview { .. } => EventType::WorkReturnedToReview,
+            Self::WorkItemsMigrated { .. } => EventType::WorkItemsMigrated,
             Self::ConversionStarted { .. } => EventType::ConversionStarted,
             Self::MigrationCompanionLinked { .. } => EventType::MigrationCompanionLinked,
             Self::AnnotationVersionCreated { .. } => EventType::AnnotationVersionCreated,
@@ -262,6 +270,8 @@ pub struct EventLogEntry {
     pub payload: EventPayload,
     #[schemars(skip)]
     pub pose: Option<crate::PoseFacts>,
+    /// Task used to fingerprint the state before an item-queue correction batch.
+    pub correction_task: Option<Box<crate::TaskDefinition>>,
     /// Server-selected query policy used to validate this event. Absent in historical events.
     pub bounding_box_visibility: Option<crate::BoundingBoxVisibility>,
 }

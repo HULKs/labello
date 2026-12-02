@@ -148,12 +148,7 @@ impl DatasetRepository {
         remaining_workflows: usize,
     ) -> StorageResult<labello_domain::ClaimRank> {
         let pending = match kind {
-            AssignmentKind::Review
-                if state
-                    .task_states
-                    .get(&task.task_id)
-                    .is_some_and(|s| s.status == TaskStatus::Submitted) =>
-            {
+            AssignmentKind::Review if state.review_work_eligible(&task.task_id) => {
                 state.workflow_pending_reviews(task)?.len()
             }
             AssignmentKind::Annotation
@@ -224,10 +219,7 @@ fn candidates(
         }
         AssignmentKind::Review
             if task.review.workflow == ReviewWorkflow::Approval
-                && state
-                    .task_states
-                    .get(&task.task_id)
-                    .is_some_and(|s| s.status == TaskStatus::Submitted) =>
+                && state.review_work_eligible(&task.task_id) =>
         {
             let pending = state.workflow_pending_reviews(task)?;
             let targets = match selection.variant {
@@ -452,7 +444,7 @@ impl DatasetRepository {
         if !task.enabled
             || task.review.workflow != ReviewWorkflow::Approval
             || !state.task_states.get(assignment.task_id).is_some_and(|s| {
-                s.status == TaskStatus::Submitted
+                state.review_work_eligible(assignment.task_id)
                     || (context.source_assignment_id.is_some() && s.status == TaskStatus::Completed)
             })
             || context.review_target.as_ref() != Some(&review.target)
@@ -877,10 +869,7 @@ impl DatasetRepository {
             let has_lease = state.assignments.iter().any(|a| owned(&state, a));
             let eligible = match selection.kind {
                 AssignmentKind::Annotation => state.assignment_eligible(&task.task_id),
-                AssignmentKind::Review => state
-                    .task_states
-                    .get(&task.task_id)
-                    .is_some_and(|s| s.status == TaskStatus::Submitted),
+                AssignmentKind::Review => state.review_work_eligible(&task.task_id),
                 AssignmentKind::LegacyAdjudication => false,
             };
             if has_lease || eligible {
@@ -1370,10 +1359,7 @@ impl DatasetRepository {
         let eligible = if selection.kind == AssignmentKind::Annotation {
             state.assignment_eligible(&task.task_id)
         } else {
-            state
-                .task_states
-                .get(&task.task_id)
-                .is_some_and(|s| s.status == TaskStatus::Submitted)
+            state.review_work_eligible(&task.task_id)
         };
         if !eligible {
             return Ok(false);
@@ -1526,7 +1512,7 @@ impl DatasetRepository {
             }
         } else {
             if !state.task_states.get(context.task_id).is_some_and(|s| {
-                s.status == TaskStatus::Submitted
+                state.review_work_eligible(context.task_id)
                     || (captured.source_assignment_id.is_some()
                         && s.status == TaskStatus::Completed)
             }) || captured.review_target.as_ref().is_none_or(|target| {
@@ -1817,4 +1803,71 @@ impl DatasetRepository {
         .await?;
         Ok(event_id)
     }
+}
+
+/// Check the first reachable queue of each migrated pass through the candidate
+/// selection used by acquisition. Overview becomes reachable after Objects.
+pub(crate) fn verify_cutover_queue(
+    state: &ImageState,
+    config: &labello_domain::DatasetConfig,
+) -> StorageResult<()> {
+    let Some(work) = &state.cutover_work else {
+        return Ok(());
+    };
+    let invalid = || StorageError::AssignmentConflict("migrated work is not claimable".into());
+    let queues = work
+        .reviews
+        .iter()
+        .filter(|(_, work)| !work.targets.is_empty())
+        .map(|(id, _)| (id, AssignmentKind::Review))
+        .chain(
+            work.migration_passes
+                .keys()
+                .map(|id| (id, AssignmentKind::Annotation)),
+        );
+    for (task_id, kind) in queues {
+        let task = config
+            .tasks
+            .iter()
+            .find(|t| t.task_id == *task_id)
+            .ok_or_else(invalid)?;
+        let role = role_for_kind(&kind);
+        if !config
+            .role_assignments
+            .iter()
+            .any(|a| a.dataset_id == config.dataset_id && a.has_role(&role))
+        {
+            return Err(invalid());
+        }
+        let mut selection = WorkflowSelection {
+            task_id: task_id.clone(),
+            kind,
+            variant: WorkflowVariant::Objects,
+        };
+        let mut available = candidates(state, task, &selection)?;
+        if available.is_empty() {
+            selection.variant = WorkflowVariant::Overview;
+            available = candidates(state, task, &selection)?;
+        }
+        if available.is_empty()
+            || !available
+                .iter()
+                .all(|context| claimable(state, &selection, context, labello_domain::now()))
+        {
+            return Err(invalid());
+        }
+        if let Some(expected) = work.reviews.get(task_id) {
+            let object_targets = expected
+                .targets
+                .iter()
+                .filter(|target| {
+                    WorkflowItem::from_review_target(target).variant() == WorkflowVariant::Objects
+                })
+                .count();
+            if selection.variant == WorkflowVariant::Objects && available.len() != object_targets {
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(())
 }

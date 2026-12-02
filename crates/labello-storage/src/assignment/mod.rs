@@ -34,6 +34,7 @@ mod revision;
 mod transaction;
 mod workflow;
 pub use workflow::commands::CommandResult;
+pub(crate) use workflow::verify_cutover_queue;
 pub(crate) use workflow::workspace::DisplayFocuses;
 pub use workflow::workspace::{DisplayFocus, Workspace, WorkspaceLease};
 

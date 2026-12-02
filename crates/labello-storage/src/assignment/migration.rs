@@ -1691,6 +1691,7 @@ impl DatasetRepository {
                 0,
                 primary_id,
                 now,
+                None,
             )
             .await?;
         command_result(state, context.task_id, None, Some(assignment), None)
@@ -1944,6 +1945,7 @@ impl DatasetRepository {
             primary_index,
             primary_id,
             timestamp,
+            None,
         )
         .await
     }
@@ -1958,6 +1960,7 @@ impl DatasetRepository {
         primary_index: usize,
         primary_id: &EventId,
         timestamp: Timestamp,
+        correction_task: Option<&TaskDefinition>,
     ) -> StorageResult<ImageState> {
         if payloads.iter().any(|payload| {
             matches!(
@@ -1976,7 +1979,7 @@ impl DatasetRepository {
                 let event_id = if index == primary_index {
                     primary_id.clone()
                 } else {
-                    EventId::new(format!("{}_{index}", primary_id.as_str()))
+                    primary_id.batch_member(index)
                 };
                 match &mut payload {
                     EventPayload::MigrationDispositionChanged { disposition, .. } => {
@@ -2000,6 +2003,9 @@ impl DatasetRepository {
                     payload,
                 );
                 event.event_id = event_id;
+                if index == 0 {
+                    event.correction_task = correction_task.cloned().map(Box::new);
+                }
                 event
             })
             .collect::<Vec<_>>();

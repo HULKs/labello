@@ -60,6 +60,11 @@ impl ImageState {
             });
         }
         event.validate_shape()?;
+        let target_fingerprint = event
+            .correction_task
+            .as_ref()
+            .map(|task| self.review_target_fingerprint(task));
+        let correction_input = self.correction_input(event);
         match &event.payload {
             EventPayload::Workflow { event: workflow } => {
                 self.apply_workflow_event(workflow, event)?;
@@ -71,6 +76,7 @@ impl ImageState {
                         .insert(task.clone(), event.event_sequence);
                 }
             }
+            EventPayload::WorkItemsMigrated { work } => self.apply_cutover(work, event)?,
             EventPayload::ConversionStarted { selection } => {
                 self.apply_conversion(selection, event)?
             }
@@ -381,6 +387,7 @@ impl ImageState {
         for task_id in crate::review::submitted_review_tasks(event) {
             self.capture_review_round(task_id, event);
         }
+        self.advance_correction_batch(event, correction_input, target_fingerprint);
         self.observe_workflow_contribution(event);
         self.current_sequence = event.event_sequence;
         Ok(())

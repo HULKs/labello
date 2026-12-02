@@ -111,6 +111,16 @@ impl ImageId {
 }
 
 impl EventId {
+    pub fn batch_member(&self, index: usize) -> Self {
+        Self::new(format!("{self}_{index}"))
+    }
+
+    pub fn batch_position(&self) -> Option<(&str, usize)> {
+        let (receipt, suffix) = self.as_str().rsplit_once('_')?;
+        let index = suffix.parse::<usize>().ok()?;
+        (index.to_string() == suffix).then_some((receipt, index))
+    }
+
     pub fn generate() -> Self {
         Self::new(format!("evt_{}", uuid::Uuid::now_v7().simple()))
     }

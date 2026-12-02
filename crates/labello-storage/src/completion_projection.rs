@@ -59,10 +59,9 @@ impl ImageCompletion {
                             AssignmentKind::Annotation => {
                                 state.assignment_eligible(&assignment.task_id)
                             }
-                            AssignmentKind::Review => state
-                                .task_states
-                                .get(&assignment.task_id)
-                                .is_some_and(|task| task.status == TaskStatus::Submitted),
+                            AssignmentKind::Review => {
+                                state.review_work_eligible(&assignment.task_id)
+                            }
                             AssignmentKind::LegacyAdjudication => false,
                         }
                 })

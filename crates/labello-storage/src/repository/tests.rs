@@ -404,7 +404,7 @@ async fn snapshot_replays_events_and_omits_images_auth_and_keybindings() {
     // BLAKE3 of the pretty-printed v3 bundle, including its trailing newline.
     assert_eq!(
         blake3::hash(&schema).to_hex().as_str(),
-        "8829e17247a6b56b8b0e8e5562eb28b0903385192bcbfc710524be2b3d4b3eaf"
+        "28d371f1215bfa37022e300bbfe9db4e16a3f27520e49cf3455a1f46b443cc3a"
     );
     let image_id = ImageId::from("img_1");
     repo.save_images_index(&ImagesIndex {

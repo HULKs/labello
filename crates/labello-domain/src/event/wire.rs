@@ -17,6 +17,8 @@ struct EventLogEntryWire {
     pose: Option<crate::PoseFacts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bounding_box_visibility: Option<crate::BoundingBoxVisibility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    correction_task: Option<Box<crate::TaskDefinition>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -49,6 +51,8 @@ pub struct EventLogEntryV3WireSchema {
     pub payload: EventPayload,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bounding_box_visibility: Option<crate::BoundingBoxVisibility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correction_task: Option<Box<crate::TaskDefinition>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -128,6 +132,7 @@ impl From<EventLogEntryWire> for EventLogEntry {
             actor_role: wire.actor_role,
             timestamp: wire.timestamp,
             payload: wire.payload,
+            correction_task: wire.correction_task,
             pose: wire.pose,
             bounding_box_visibility: wire.bounding_box_visibility,
         }
@@ -146,6 +151,7 @@ impl From<&EventLogEntry> for EventLogEntryWire {
             actor_role: entry.actor_role.clone(),
             timestamp: entry.timestamp,
             payload: entry.payload.clone(),
+            correction_task: entry.correction_task.clone(),
             pose: entry.pose.clone(),
             bounding_box_visibility: entry.bounding_box_visibility,
         }
@@ -205,8 +211,10 @@ impl<'de> Deserialize<'de> for EventLogEntry {
             u32::try_from(schema_version).map_err(D::Error::custom)?,
         )
         .map_err(D::Error::custom)?;
-        if value.pointer("/payload/kind").and_then(|v| v.as_str()) == Some("conversion_started")
-            && schema_version != u64::from(crate::POSE_SCHEMA_VERSION)
+        if matches!(
+            value.pointer("/payload/kind").and_then(|v| v.as_str()),
+            Some("conversion_started" | "work_items_migrated")
+        ) && schema_version != u64::from(crate::POSE_SCHEMA_VERSION)
         {
             return Err(D::Error::custom("conversion selection requires v4"));
         }

@@ -105,17 +105,12 @@ impl DatasetRepository {
         if captured.task_fingerprint != labello_domain::workflow_task_fingerprint(task)
             || !state.workflow_seen.contains_key(context.assignment_id)
             || state.review_round(context.task_id) != Some(&submission.round)
-            || state.review_target_fingerprint(task) != submission.target_fingerprint
             || !state.review_targets(task)?.contains(target)
             || !state.task_states.get(context.task_id).is_some_and(|s| {
-                s.status == TaskStatus::Submitted
+                state.review_work_eligible(context.task_id)
                     || (captured.source_assignment_id.is_some()
                         && s.status == TaskStatus::Completed)
             })
-            || submission
-                .changes
-                .iter()
-                .any(|change| !state.workflow_correction_in_scope(&captured.item, change))
         {
             return Err(conflict("correction does not match the current queue item"));
         }
@@ -142,6 +137,9 @@ impl DatasetRepository {
                 None,
             )
         });
+        state
+            .validate_correction_inputs(task, Some(target), &submission)
+            .map_err(|error| conflict(error.to_string()))?;
         let mut next = state.clone();
         let mut payloads = Vec::new();
         for change in &submission.changes {
@@ -244,6 +242,7 @@ impl DatasetRepository {
             primary_index,
             &primary,
             now,
+            Some(task),
         )
         .await
     }

@@ -100,6 +100,14 @@ appends version/delete/disposition/companion events, renewed migration confirmat
 where needed, cancelled competing leases, and this receipt in one atomic log
 replacement. The receipt stores the immutable submission, rejected old-round
 review, completed assignment and `Submitted` task state with no final outcome.
+A submission may change each annotation ID or migration object group only once.
+The writer and replay enforce this across all change kinds. A canonical skeleton
+change must name its migration object group. New item-queue correction batches
+record the current task definition in `correctionTask` on their first event.
+Replay uses that definition and the image state before the first change (including
+a guide companion change) to check the receipt's target fingerprint. Older
+item-queue batches omit the definition and retain their historical replay rules.
+Whole-image review uses the fingerprint recorded when the assignment opened.
 Replay applies the rejection to the captured round before creating the fresh round.
 Derived `reviewCorrectionSubmissions` supports exact retries; missing historical
 fields default empty. Existing `ReviewerCorrectionRecorded` events retain their
@@ -274,6 +282,15 @@ resume them. `ItemConfirmed` binds the final annotation/review version, finishes
 that item and supplies once-only score attribution. It does not finish a pending
 Overview. A later receipt clears an earlier edit proposal logically; its audit
 record remains. Review correction receipts preserve approvals for unchanged targets.
+For correction commands, each event before the receipt carries the receipt ID
+with a zero-based ordinal suffix. The actor and timestamp are constant across
+the transaction. Replay retains each affected target's input on its first
+mutation, including its version and prior geometry or disposition. The
+receipt must account for the complete set of affected targets in the reviewed
+task. A derived companion in the guide task is a side effect of the skeleton
+change. The same domain validator checks the writer's inputs and these
+replayed inputs. Replay also checks the actual resulting versions, geometry
+and exclusions. The receipt clears the intermediate evidence.
 
 Replay validates ownership, role, displayed state, item scope and sequence before
 applying each event. Cache projection version 3 also distinguishes empty edit
@@ -349,3 +366,25 @@ annotation lease it closes the lease and checks each guide against the latest
 pass's recorded guide and disposition versions. Outstanding pass items retain
 their disposition and receive a revisit dependency. Current work-item commands
 append the existing audited disposition, geometry and confirmation events.
+
+## Work migration at cutover
+
+The offline upgrade appends a v4 `work_items_migrated` event to each affected
+image. Its ID derives from the dataset, image, source-log digest and migrated
+records. The event uses the final source event's timestamp. Historical events,
+review IDs, annotation versions, authors and scoring events keep their original
+bytes. The migration itself grants no contribution credit.
+
+The event closes whole-image leases and records unfinished review targets.
+A reopened revision retains the IDs of the decisions it can replace. Confirming
+a current item supersedes the corresponding prior decision. Migration passes
+use the same visit transfer as in-place conversion. Their existing guide and
+disposition versions determine which objects still require a visit.
+
+Missing-object records retain their review IDs, rounds, locations and
+attribution. Accepted predictions retain their original geometry, model
+identity, execution and trust fields. A historical reviewer-correction export
+decision binds its omission reason or inclusion to the completion event ID.
+A new completion has its own export decision.
+
+A migrated reopened approval or rejection can be corrected while its captured review work is pending. When an object correction regenerates a migration confirmation, the next Overview decision reviews the current hash and retires the captured confirmation for that task. Object approvals remain version-specific.

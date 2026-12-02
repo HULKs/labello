@@ -405,10 +405,12 @@ and verify a full-root backup, including private controls, auth and image bytes.
 Run the migration with the candidate release. Build the operator binary with
 `cargo build --release --locked -p labello-storage --bin labello-upgrade`.
 
-1. Work on a disposable clone of the backup. Allow the existing release to
-   finish any v2-to-v3 and review-policy migration on that clone, then stop it.
-   Make two copies of that same stopped datasets root, keeping each dataset
-   beside its own copy of the private `.labello-server` tree.
+1. Preserve the verified raw backup. On a disposable clone, use the deployed
+   release to open each dataset and finish any v2-to-v3 and review-policy
+   migrations. Stop the writer. [Capture replay with the deployed release](#capture-replay-with-the-deployed-release)
+   from this normalized generation. Make both rehearsal copies from that same
+   stopped root, keeping each dataset beside its copy of the private
+   `.labello-server` tree.
 2. Run `labello-upgrade report DATASET` on the baseline. Retain its counts,
    replay digest, ambiguous task/image pairs and target revision digests.
 3. Run `labello-upgrade upgrade CANDIDATE_DATASET`. Repeat the command after
@@ -441,11 +443,15 @@ Run the migration with the candidate release. Build the operator binary with
    task/class selection. The export comparison includes payload hashes and
    omissions. Pass an optional fourth argument naming a JSON array of
    `ExportOptions` to compare production-specific split or multi-class selections.
-5. During cutover, close ingress and repeat the rehearsed upgrade for every
-   dataset after the deployment journal records candidate access to the root.
+5. During cutover, close ingress. Repeat normalization and capture with the
+   deployed release for each dataset, then keep the writer stopped. Once the
+   deployment journal records candidate access to the root, run the rehearsed
+   upgrade on that exact generation.
    Repeat the approved mapping commands on that dataset and reconcile the reports.
+   Require `work.complete` in the journal. Compare the old-release capture
+   with a fresh replay of this stopped production dataset.
    After the release operator accepts the results, run
-   `labello-upgrade activate DATASET` for each dataset. Start the service
+   `labello-upgrade activate DATASET BASELINE_CAPTURE` for each dataset. Start the service
    behind maintenance, verify release identity and perform the admission checks.
 
 Use the v4-aware deployment manager throughout cutover and recovery. Before
@@ -461,3 +467,39 @@ the upgraded root with all post-backup writes. Restore the verified pre-cutover
 full-root backup, select the previous compatible release and check its dataset
 inventory behind maintenance. Reconcile post-backup work from the preserved
 copy before reopening ingress. Keep existing snapshots.
+
+#### Capture replay with the deployed release
+
+Use the deployed server's source commit for the baseline executable. Build the
+same capture driver against both releases so each uses its own event decoder,
+review policy, export eligibility and scoring implementation. From the candidate
+checkout, set `DEPLOYED_SHA` to the verified commit from the deployed release.
+Store captures outside the datasets root.
+
+```sh
+mkdir -p target/scratch
+capture_source=$(mktemp -d -p target/scratch)
+git archive "$DEPLOYED_SHA" | tar -x -C "$capture_source"
+mkdir -p "$capture_source/crates/labello-storage/src/bin"
+cp -R crates/labello-storage/src/bin/replay "$capture_source/crates/labello-storage/src/bin/"
+cp crates/labello-storage/src/bin/labello-replay-capture.rs "$capture_source/crates/labello-storage/src/bin/"
+CARGO_TARGET_DIR="$PWD/target" cargo build --release --locked --manifest-path "$capture_source/Cargo.toml" -p labello-storage --bin labello-replay-capture
+cp target/release/labello-replay-capture "$capture_source/old-capture"
+"$capture_source/old-capture" "$STOPPED_DATASET_COPY" > "$BASELINE_CAPTURE"
+CARGO_TARGET_DIR="$PWD/target" cargo build --release --locked -p labello-storage --bin labello-replay-capture
+target/release/labello-replay-capture "$UPGRADED_DATASET_COPY" > "$CANDIDATE_CAPTURE"
+target/release/labello-replay-capture compare "$BASELINE_CAPTURE" "$CANDIDATE_CAPTURE"
+```
+
+Capture the normalized v3 source or the current active v4 source before upgrading
+it. A pre-checkpoint v4 baseline must include its active journal, current
+configuration, index and schema. The driver replays
+the image logs directly. It reads historical scoring windows without opening a
+new window or loading cached image states. Comparison prints the baseline and candidate
+population sizes and counts of missing, added or changed rows. Each image's
+workflow digest includes its effective reviews and export omission reason.
+Object-version digests cover geometry, identity, attribution and provenance.
+Repeat against each stopped production dataset before admission. If a command
+fails or a category has any mismatches, keep the service stopped, retain both
+captures and investigate on fresh copies of the verified backup. Complete the
+export manifest comparison in the maintenance procedure as well.
