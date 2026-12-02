@@ -89,6 +89,8 @@ pub use missing_objects::{
     MissingObjectRejection, validate_missing_object_locations,
 };
 
+mod correction_inputs;
+pub use correction_inputs::CorrectionBatch;
 mod corrections;
 mod policy;
 mod revision;

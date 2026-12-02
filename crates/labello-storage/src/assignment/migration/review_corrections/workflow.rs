@@ -112,10 +112,6 @@ impl DatasetRepository {
                     || (captured.source_assignment_id.is_some()
                         && s.status == TaskStatus::Completed)
             })
-            || submission
-                .changes
-                .iter()
-                .any(|change| !state.workflow_correction_in_scope(&captured.item, change))
         {
             return Err(conflict("correction does not match the current queue item"));
         }
@@ -142,9 +138,9 @@ impl DatasetRepository {
                 None,
             )
         });
-        if !ReviewCorrectionChange::targets_are_unique(&submission.changes) {
-            return Err(conflict("each correction target may occur only once"));
-        }
+        state
+            .validate_correction_inputs(task, Some(target), &submission.changes)
+            .map_err(|error| conflict(error.to_string()))?;
         let mut next = state.clone();
         let mut payloads = Vec::new();
         for change in &submission.changes {

@@ -60,6 +60,7 @@ impl ImageState {
             });
         }
         event.validate_shape()?;
+        let correction_input = self.correction_input(event);
         match &event.payload {
             EventPayload::Workflow { event: workflow } => {
                 self.apply_workflow_event(workflow, event)?;
@@ -382,6 +383,7 @@ impl ImageState {
         for task_id in crate::review::submitted_review_tasks(event) {
             self.capture_review_round(task_id, event);
         }
+        self.advance_correction_batch(event, correction_input);
         self.observe_workflow_contribution(event);
         self.current_sequence = event.event_sequence;
         Ok(())

@@ -1976,7 +1976,7 @@ impl DatasetRepository {
                 let event_id = if index == primary_index {
                     primary_id.clone()
                 } else {
-                    EventId::new(format!("{}_{index}", primary_id.as_str()))
+                    primary_id.batch_member(index)
                 };
                 match &mut payload {
                     EventPayload::MigrationDispositionChanged { disposition, .. } => {

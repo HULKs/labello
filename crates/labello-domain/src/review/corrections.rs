@@ -97,28 +97,8 @@ impl ReviewCorrectionSubmission {
         task: &crate::TaskId,
         actor: &crate::UserId,
         timestamp: crate::Timestamp,
+        inputs: &super::correction_inputs::CorrectionInputs,
     ) -> bool {
-        if !ReviewCorrectionChange::targets_are_unique(&self.changes) {
-            return false;
-        }
-        // A disposition change already accounts for its reserved skeleton's
-        // new version or tombstone. An ordinary change cannot claim it again.
-        let changed_groups: std::collections::BTreeSet<_> = self
-            .changes
-            .iter()
-            .filter_map(|change| match change {
-                ReviewCorrectionChange::MigrationObject {
-                    object_group_id, ..
-                } => Some(object_group_id),
-                _ => None,
-            })
-            .collect();
-        let ordinary_target = |annotation: &crate::AnnotationVersion| {
-            annotation
-                .object_group_id
-                .as_ref()
-                .is_none_or(|group| !changed_groups.contains(group))
-        };
         let authored = |annotation: &crate::AnnotationVersion| {
             !annotation.deleted
                 && &annotation.task_id == task
@@ -134,8 +114,7 @@ impl ReviewCorrectionSubmission {
             } => state
                 .current_annotation(annotation_id)
                 .is_some_and(|annotation| {
-                    ordinary_target(annotation)
-                        && authored(annotation)
+                    authored(annotation)
                         && expected_version.checked_add(1) == Some(annotation.version)
                         && &annotation.geometry == geometry
                 }),
@@ -146,8 +125,7 @@ impl ReviewCorrectionSubmission {
             } => state
                 .current_annotation(annotation_id)
                 .is_some_and(|annotation| {
-                    ordinary_target(annotation)
-                        && authored(annotation)
+                    authored(annotation)
                         && annotation.version == 1
                         && &annotation.class_id == class_id
                         && &annotation.geometry == geometry
@@ -158,8 +136,7 @@ impl ReviewCorrectionSubmission {
             } => state
                 .current_annotation(annotation_id)
                 .is_some_and(|annotation| {
-                    ordinary_target(annotation)
-                        && &annotation.task_id == task
+                    &annotation.task_id == task
                         && annotation.deleted
                         && annotation.version == *expected_version
                 }),
@@ -177,12 +154,15 @@ impl ReviewCorrectionSubmission {
                 };
                 // Deleting a canonical skeleton first reopens its disposition;
                 // recording the exclusion then advances it once more.
-                let advances = disposition
-                    .disposition_version
-                    .checked_sub(*expected_disposition_version);
-                if advances != Some(1)
-                    && !(advances == Some(2)
-                        && matches!(replacement, MigrationReviewCorrection::Exclude { .. }))
+                let advances = if matches!(replacement, MigrationReviewCorrection::Exclude { .. })
+                    && inputs.had_skeleton(object_group_id)
+                {
+                    2
+                } else {
+                    1
+                };
+                if expected_disposition_version.checked_add(advances)
+                    != Some(disposition.disposition_version)
                 {
                     return false;
                 }

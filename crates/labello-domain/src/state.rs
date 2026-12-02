@@ -30,6 +30,9 @@ pub struct ImageState {
     /// Derived-cache generation; authoritative event schema remains version 3.
     #[serde(default)]
     pub review_projection_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub correction_batch: Option<crate::CorrectionBatch>,
     pub annotations: BTreeMap<AnnotationId, Vec<AnnotationVersion>>,
     pub reviews: Vec<ReviewRecord>,
     #[serde(default)]
@@ -146,6 +149,7 @@ impl ImageState {
             bounding_box_visibility: None,
             pose_history: None,
             review_projection_version: 3,
+            correction_batch: None,
             annotations: BTreeMap::new(),
             reviews: Vec::new(),
             review_rounds: BTreeMap::new(),

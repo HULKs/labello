@@ -427,7 +427,10 @@ impl DatasetRepository {
                         }
                     };
                 observe_pose_geometry(&event.payload, config, &state, &mut observe);
+                // The pinned report predates in-flight receipt validation evidence.
+                let pending = state.correction_batch.take();
                 let bytes = serde_json::to_vec(&state).with_json_path(&path)?;
+                state.correction_batch = pending;
                 digest.update(blake3::hash(&bytes).as_bytes());
                 events += 1;
             }

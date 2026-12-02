@@ -9,6 +9,11 @@ impl ImageState {
         task_state: &TaskState,
         event: &EventLogEntry,
     ) -> DomainResult<()> {
+        let scope = self
+            .workflow_assignments
+            .get(&assignment.assignment_id)
+            .and_then(|c| c.review_target.as_ref());
+        self.validate_correction_batch(&assignment.task_id, scope, submission, event)?;
         if self
             .workflow_assignments
             .contains_key(&assignment.assignment_id)
@@ -62,12 +67,6 @@ impl ImageState {
             || assignment.updated_at != event.timestamp
             || review.timestamp != event.timestamp
             || review.comment != submission.reason
-            || !submission.matches_applied_changes(
-                self,
-                &assignment.task_id,
-                &event.actor_user_id,
-                event.timestamp,
-            )
         {
             return Err(invalid());
         }

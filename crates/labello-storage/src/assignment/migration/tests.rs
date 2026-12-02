@@ -5746,9 +5746,10 @@ async fn review_skeleton_exclusion(cutover: bool) {
                     })
                 );
             }
-            repo.submit_review_corrections(
+            receipt_mutations::check(
+                repo,
                 reviewer,
-                context(&assignment),
+                &assignment,
                 ReviewCorrectionSubmission {
                     correction_id: CorrectionId::generate(),
                     round: state.review_round(&f.task_id).unwrap().clone(),
@@ -5763,8 +5764,7 @@ async fn review_skeleton_exclusion(cutover: bool) {
                     reason: None,
                 },
             )
-            .await
-            .unwrap();
+            .await;
         }
         let state = repo.load_image_state(&f.image_id).await.unwrap();
         assert!(state.current_annotation(skeleton_id).unwrap().deleted);
@@ -5832,33 +5832,39 @@ async fn excluded_review_fixture() -> Fixture {
 }
 
 async fn submitted_review_fixture(excluded: bool) -> Fixture {
-    let f = fixture(ReviewWorkflow::Approval, 1).await;
+    submitted_review_objects(excluded, 1).await
+}
+
+async fn submitted_review_objects(excluded: bool, count: usize) -> Fixture {
+    let f = fixture(ReviewWorkflow::Approval, count).await;
     let repo = &f.repository;
     let object = claim_annotator(&f).await;
-    let before = repo.load_image_state(&f.image_id).await.unwrap();
-    if excluded {
-        repo.exclude_migration_target(
-            &f.annotator,
-            context(&object),
-            None,
-            &expectation(&before, &f.task_id, &f.targets[0]),
-            MigrationExclusionReason::ObjectNotPresent,
-            None,
-            "exclude-object",
-        )
-        .await
-        .unwrap();
-    } else {
-        repo.save_migration_skeleton(
-            &f.annotator,
-            context(&object),
-            None,
-            &expectation(&before, &f.task_id, &f.targets[0]),
-            skeleton(0.4),
-            "save-skeleton",
-        )
-        .await
-        .unwrap();
+    for (index, target) in f.targets.iter().enumerate() {
+        let before = repo.load_image_state(&f.image_id).await.unwrap();
+        if excluded {
+            repo.exclude_migration_target(
+                &f.annotator,
+                context(&object),
+                None,
+                &expectation(&before, &f.task_id, target),
+                MigrationExclusionReason::ObjectNotPresent,
+                None,
+                &format!("exclude-{index}"),
+            )
+            .await
+            .unwrap();
+        } else {
+            repo.save_migration_skeleton(
+                &f.annotator,
+                context(&object),
+                None,
+                &expectation(&before, &f.task_id, target),
+                skeleton(0.4),
+                &format!("save-{index}"),
+            )
+            .await
+            .unwrap();
+        }
     }
     let state = repo.load_image_state(&f.image_id).await.unwrap();
     let target_hash = &state.migration_target_sets[&f.task_id].target_set_hash;
@@ -6426,3 +6432,4 @@ async fn workspace_review_migration_exclusion_projects_source_and_proposal() {
     ));
 }
 mod conversion;
+mod receipt_mutations;
