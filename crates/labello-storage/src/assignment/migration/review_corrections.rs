@@ -2,7 +2,6 @@ use super::*;
 use labello_domain::{
     MigrationReviewCorrection, ReviewCorrectionChange, ReviewCorrectionSubmission,
 };
-use std::collections::BTreeSet;
 mod workflow;
 
 impl DatasetRepository {
@@ -115,7 +114,9 @@ impl DatasetRepository {
         }
         let mut next = state.clone();
         let mut payloads = Vec::new();
-        let mut seen = BTreeSet::new();
+        if !ReviewCorrectionChange::targets_are_unique(&submission.changes) {
+            return Err(conflict("each correction target may occur only once"));
+        }
         let primary = command_event_id(
             user_id,
             context.assignment_id,
@@ -123,19 +124,6 @@ impl DatasetRepository {
             None,
         );
         for change in &submission.changes {
-            let identity = match change {
-                ReviewCorrectionChange::Edit { annotation_id, .. }
-                | ReviewCorrectionChange::Add { annotation_id, .. }
-                | ReviewCorrectionChange::Remove { annotation_id, .. } => {
-                    format!("annotation:{annotation_id}")
-                }
-                ReviewCorrectionChange::MigrationObject {
-                    object_group_id, ..
-                } => format!("group:{object_group_id}"),
-            };
-            if !seen.insert(identity) {
-                return Err(conflict("each correction target may occur only once"));
-            }
             plan_review_change(
                 &mut next,
                 &mut payloads,

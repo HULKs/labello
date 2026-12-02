@@ -54,6 +54,21 @@ pub enum MigrationReviewCorrection {
     },
 }
 
+impl ReviewCorrectionChange {
+    pub fn targets_are_unique(changes: &[Self]) -> bool {
+        let mut annotations = std::collections::BTreeSet::new();
+        let mut groups = std::collections::BTreeSet::new();
+        changes.iter().all(|change| match change {
+            Self::Add { annotation_id, .. }
+            | Self::Edit { annotation_id, .. }
+            | Self::Remove { annotation_id, .. } => annotations.insert(annotation_id),
+            Self::MigrationObject {
+                object_group_id, ..
+            } => groups.insert(object_group_id),
+        })
+    }
+}
+
 impl ReviewCorrectionSubmission {
     pub fn validate(&self) -> crate::DomainResult<()> {
         self.correction_id
@@ -83,6 +98,27 @@ impl ReviewCorrectionSubmission {
         actor: &crate::UserId,
         timestamp: crate::Timestamp,
     ) -> bool {
+        if !ReviewCorrectionChange::targets_are_unique(&self.changes) {
+            return false;
+        }
+        // A disposition change already accounts for its reserved skeleton's
+        // new version or tombstone. An ordinary change cannot claim it again.
+        let changed_groups: std::collections::BTreeSet<_> = self
+            .changes
+            .iter()
+            .filter_map(|change| match change {
+                ReviewCorrectionChange::MigrationObject {
+                    object_group_id, ..
+                } => Some(object_group_id),
+                _ => None,
+            })
+            .collect();
+        let ordinary_target = |annotation: &crate::AnnotationVersion| {
+            annotation
+                .object_group_id
+                .as_ref()
+                .is_none_or(|group| !changed_groups.contains(group))
+        };
         let authored = |annotation: &crate::AnnotationVersion| {
             !annotation.deleted
                 && &annotation.task_id == task
@@ -98,7 +134,8 @@ impl ReviewCorrectionSubmission {
             } => state
                 .current_annotation(annotation_id)
                 .is_some_and(|annotation| {
-                    authored(annotation)
+                    ordinary_target(annotation)
+                        && authored(annotation)
                         && expected_version.checked_add(1) == Some(annotation.version)
                         && &annotation.geometry == geometry
                 }),
@@ -109,7 +146,8 @@ impl ReviewCorrectionSubmission {
             } => state
                 .current_annotation(annotation_id)
                 .is_some_and(|annotation| {
-                    authored(annotation)
+                    ordinary_target(annotation)
+                        && authored(annotation)
                         && annotation.version == 1
                         && &annotation.class_id == class_id
                         && &annotation.geometry == geometry
@@ -120,7 +158,8 @@ impl ReviewCorrectionSubmission {
             } => state
                 .current_annotation(annotation_id)
                 .is_some_and(|annotation| {
-                    &annotation.task_id == task
+                    ordinary_target(annotation)
+                        && &annotation.task_id == task
                         && annotation.deleted
                         && annotation.version == *expected_version
                 }),
@@ -176,5 +215,73 @@ impl ReviewCorrectionSubmission {
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn correction_identity_is_shared_across_changes_to_the_same_target() {
+        let geometry = AnnotationGeometry::BoundingBox(crate::BoundingBox {
+            x: 0.1,
+            y: 0.1,
+            width: 0.2,
+            height: 0.2,
+        });
+        let add = ReviewCorrectionChange::Add {
+            annotation_id: "one".into(),
+            class_id: "person".into(),
+            geometry: geometry.clone(),
+        };
+        let edit = ReviewCorrectionChange::Edit {
+            annotation_id: "one".into(),
+            expected_version: 1,
+            geometry,
+        };
+        let remove = ReviewCorrectionChange::Remove {
+            annotation_id: "one".into(),
+            expected_version: 1,
+        };
+        let exclude = ReviewCorrectionChange::MigrationObject {
+            object_group_id: "one".into(),
+            expected_disposition_version: 1,
+            replacement: MigrationReviewCorrection::Exclude {
+                reason: MigrationExclusionReason::ObjectNotPresent,
+                note: None,
+            },
+        };
+        let pose = ReviewCorrectionChange::MigrationObject {
+            object_group_id: "one".into(),
+            expected_disposition_version: 2,
+            replacement: MigrationReviewCorrection::Skeleton {
+                skeleton: crate::SkeletonGeometry { keypoints: vec![] },
+            },
+        };
+        for changes in [
+            [add, edit, remove].as_slice(),
+            [exclude.clone(), pose].as_slice(),
+        ] {
+            for first in changes {
+                for second in changes {
+                    assert!(!ReviewCorrectionChange::targets_are_unique(&[
+                        first.clone(),
+                        second.clone()
+                    ]));
+                }
+            }
+        }
+        assert!(ReviewCorrectionChange::targets_are_unique(&[
+            exclude,
+            ReviewCorrectionChange::Remove {
+                annotation_id: "one".into(),
+                expected_version: 1
+            },
+            ReviewCorrectionChange::Remove {
+                annotation_id: "two".into(),
+                expected_version: 1
+            },
+        ]));
     }
 }

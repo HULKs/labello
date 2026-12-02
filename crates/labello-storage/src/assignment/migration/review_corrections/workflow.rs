@@ -142,6 +142,9 @@ impl DatasetRepository {
                 None,
             )
         });
+        if !ReviewCorrectionChange::targets_are_unique(&submission.changes) {
+            return Err(conflict("each correction target may occur only once"));
+        }
         let mut next = state.clone();
         let mut payloads = Vec::new();
         for change in &submission.changes {

@@ -100,6 +100,9 @@ appends version/delete/disposition/companion events, renewed migration confirmat
 where needed, cancelled competing leases, and this receipt in one atomic log
 replacement. The receipt stores the immutable submission, rejected old-round
 review, completed assignment and `Submitted` task state with no final outcome.
+A submission may change each annotation ID or migration object group only once.
+The writer and replay enforce this across all change kinds. A canonical skeleton
+change must name its migration object group.
 Replay applies the rejection to the captured round before creating the fresh round.
 Derived `reviewCorrectionSubmissions` supports exact retries; missing historical
 fields default empty. Existing `ReviewerCorrectionRecorded` events retain their

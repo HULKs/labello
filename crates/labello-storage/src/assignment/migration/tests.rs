@@ -5778,24 +5778,52 @@ async fn review_skeleton_exclusion(cutover: bool) {
         for boundary in 0..=events.len() {
             rebuild_state(f.image_id.clone(), &events[..boundary]).unwrap();
         }
-        let receipt = events
-            .iter_mut()
-            .rev()
-            .find_map(|e| match &mut e.payload {
-                EventPayload::ReviewCorrectionSubmitted { submission, .. } => Some(submission),
-                _ => None,
-            })
+        let receipt_index = events
+            .iter()
+            .rposition(|e| matches!(e.payload, EventPayload::ReviewCorrectionSubmitted { .. }))
             .unwrap();
+        let mut prefix = rebuild_state(f.image_id.clone(), &events[..receipt_index]).unwrap();
+        let mut duplicate = events[receipt_index].clone();
+        let EventPayload::ReviewCorrectionSubmitted { submission, .. } = &mut duplicate.payload
+        else {
+            unreachable!()
+        };
+        submission.changes.push(submission.changes[0].clone());
+        assert!(
+            prefix.clone().apply_event(&duplicate).is_err(),
+            "replayed duplicate exclusion"
+        );
+
+        // The same deletion cannot also be claimed as an ordinary annotation removal.
+        let mut aliased = events[receipt_index].clone();
+        let EventPayload::ReviewCorrectionSubmitted { submission, .. } = &mut aliased.payload
+        else {
+            unreachable!()
+        };
+        submission.changes.push(ReviewCorrectionChange::Remove {
+            annotation_id: skeleton_id.clone(),
+            expected_version: state.current_annotation(skeleton_id).unwrap().version,
+        });
+        assert!(
+            prefix.clone().apply_event(&aliased).is_err(),
+            "replayed canonical skeleton removal twice"
+        );
+
+        let receipt = &mut events[receipt_index];
+        let EventPayload::ReviewCorrectionSubmitted { submission, .. } = &mut receipt.payload
+        else {
+            unreachable!()
+        };
         let ReviewCorrectionChange::MigrationObject {
             expected_disposition_version,
             ..
-        } = &mut receipt.changes[0]
+        } = &mut submission.changes[0]
         else {
             panic!("expected migration object correction")
         };
         // Claiming just the exclusion step omits the deletion of the reviewed skeleton.
         *expected_disposition_version += 1;
-        assert!(rebuild_state(f.image_id.clone(), &events).is_err());
+        assert!(prefix.apply_event(receipt).is_err());
     }
 }
 

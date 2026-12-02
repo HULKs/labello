@@ -117,6 +117,7 @@ impl ImageState {
             )
         };
         if edits.changes.len() > 10_000
+            || !ReviewCorrectionChange::targets_are_unique(&edits.changes)
             || edits
                 .reason
                 .as_ref()
@@ -124,12 +125,11 @@ impl ImageState {
         {
             return Err(invalid());
         }
-        let mut identities = std::collections::BTreeSet::new();
         for change in &edits.changes {
             if !self.workflow_correction_in_scope(item, change) {
                 return Err(invalid());
             }
-            let (identity, geometry) = match change {
+            let geometry = match change {
                 ReviewCorrectionChange::Add {
                     annotation_id,
                     class_id,
@@ -142,10 +142,7 @@ impl ImageState {
                     if self.current_annotation(annotation_id).is_some() {
                         return Err(invalid());
                     }
-                    (
-                        format!("annotation:{annotation_id}"),
-                        Some(geometry.clone()),
-                    )
+                    Some(geometry.clone())
                 }
                 ReviewCorrectionChange::Edit {
                     annotation_id,
@@ -161,12 +158,11 @@ impl ImageState {
                     }) {
                         return Err(invalid());
                     }
-                    let geometry = if let ReviewCorrectionChange::Edit { geometry, .. } = change {
+                    if let ReviewCorrectionChange::Edit { geometry, .. } = change {
                         Some(geometry.clone())
                     } else {
                         None
-                    };
-                    (format!("annotation:{annotation_id}"), geometry)
+                    }
                 }
                 ReviewCorrectionChange::MigrationObject {
                     object_group_id,
@@ -181,7 +177,7 @@ impl ImageState {
                     {
                         return Err(invalid());
                     }
-                    let geometry = match replacement {
+                    match replacement {
                         MigrationReviewCorrection::Skeleton { skeleton } => {
                             Some(AnnotationGeometry::Skeleton(skeleton.clone()))
                         }
@@ -191,13 +187,9 @@ impl ImageState {
                             }
                             None
                         }
-                    };
-                    (format!("migration:{object_group_id}"), geometry)
+                    }
                 }
             };
-            if !identities.insert(identity) {
-                return Err(invalid());
-            }
             if let Some(geometry) = geometry {
                 geometry.validate()?;
             }
