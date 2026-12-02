@@ -21,7 +21,11 @@ pub(crate) struct FocusHistory {
 pub(crate) const FOCUS_JOURNAL: &str = ".labello/scoring/windows.jsonl";
 
 impl FocusHistory {
-    async fn load(root: &std::path::Path, current_rule: u32) -> StorageResult<Self> {
+    async fn load(
+        root: &std::path::Path,
+        current_rule: u32,
+        #[cfg(test)] pause: Option<tests::RecoveryPause>,
+    ) -> StorageResult<Self> {
         let legacy = root.join(".labello/scoring/focus-v1.json");
         let mut history: Self = if tokio::fs::try_exists(&legacy).await.with_path(&legacy)? {
             read_json(&legacy).await?
@@ -77,6 +81,11 @@ impl FocusHistory {
                 .await
                 .with_path(&path)?;
             if !suffix.is_empty() {
+                #[cfg(test)]
+                if let Some((started, resume)) = pause {
+                    started.notify_one();
+                    resume.notified().await;
+                }
                 file.set_len(suffix.start as u64).await.with_path(&path)?;
             }
             file.sync_all().await.with_path(&path)?;
@@ -138,7 +147,25 @@ impl DatasetRepository {
         let mut cached = self.scoring.clone().lock_owned().await;
         let path = self.root().join(FOCUS_JOURNAL);
         if cached.is_none() {
-            *cached = Some(FocusHistory::load(self.root(), FOCUS_YIELD_RULE).await?);
+            let root = self.root().to_path_buf();
+            #[cfg(test)]
+            let pause = tests::PAUSE_RECOVERY.try_with(Clone::clone).ok();
+            // The truncate can outlive a cancelled filesystem future. Keep the
+            // guard in the recovery task through both the file and directory sync.
+            cached = tokio::spawn(async move {
+                *cached = Some(
+                    FocusHistory::load(
+                        &root,
+                        FOCUS_YIELD_RULE,
+                        #[cfg(test)]
+                        pause,
+                    )
+                    .await?,
+                );
+                StorageResult::Ok(cached)
+            })
+            .await
+            .map_err(|error| StorageError::BackgroundTask(error.to_string()))??;
         }
         let history = cached.as_ref().expect("focus history loaded");
         if history

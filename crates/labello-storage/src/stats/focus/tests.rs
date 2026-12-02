@@ -5,6 +5,8 @@ use labello_domain::{
 };
 
 type Signal = std::sync::Arc<tokio::sync::Notify>;
+pub(super) type RecoveryPause = (Signal, Signal);
+tokio::task_local! {pub(super) static PAUSE_RECOVERY: RecoveryPause;}
 tokio::task_local! {pub(super) static PAUSE_PUBLICATION: (Signal, Signal);}
 
 async fn fixture(directory: &std::path::Path, timestamp: Timestamp) -> DatasetRepository {
@@ -196,6 +198,56 @@ async fn legacy_winner_survives_rollout_and_yield_breaks_backlog_tie_at_midnight
     assert_eq!(repo.scoring_focus(midnight).await.unwrap(), next);
 }
 
+#[tokio::test]
+async fn cancelled_reader_holds_scoring_lock_until_journal_recovery_finishes() {
+    let directory = tempfile::tempdir().unwrap();
+    let timestamp = "2026-01-03T00:00:00Z".parse().unwrap();
+    let repo = fixture(directory.path(), timestamp).await;
+    let initial = repo.scoring_focus(timestamp).await.unwrap();
+    let boundary = initial[0].ends_at;
+    let path = directory.path().join(FOCUS_JOURNAL);
+    let mut torn = tokio::fs::read(&path).await.unwrap();
+    torn.extend_from_slice(b"{");
+    tokio::fs::write(&path, torn).await.unwrap();
+
+    let repo = DatasetRepository::new(directory.path());
+    let reader = repo.clone();
+    let started = Signal::default();
+    let resume = Signal::default();
+    let request = tokio::spawn(
+        PAUSE_RECOVERY.scope((started.clone(), resume.clone()), async move {
+            reader.scoring_focus(timestamp).await
+        }),
+    );
+    started.notified().await;
+    request.abort();
+    assert!(request.await.unwrap_err().is_cancelled());
+
+    assert!(
+        repo.scoring.try_lock().is_err(),
+        "recovery released its lock"
+    );
+    let writer = repo.scoring_focus(boundary);
+    tokio::pin!(writer);
+    tokio::select! {
+        biased;
+        result = &mut writer => panic!("writer finished during recovery: {result:?}"),
+        () = std::future::ready(()) => {}
+    }
+    resume.notify_one();
+    let committed = writer.await.unwrap();
+    assert_eq!(committed.len(), 2);
+    assert_eq!(committed[0], initial[0]);
+    assert_eq!(committed[1].starts_at, boundary);
+    // Inspect disk directly: scoring_focus could regenerate a lost window.
+    let journal = std::fs::read_to_string(path).unwrap();
+    let persisted: Vec<FocusWindow> = journal
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(persisted, committed);
+}
+
 tokio::task_local! {pub(super) static INTERRUPT: usize;}
 
 #[tokio::test]
@@ -246,12 +298,12 @@ async fn bumped_reader_accepts_all_prior_rules_and_recovers_torn_tail() {
     let torn_journal = [&bytes[..], b"{\"startsAt\""].concat();
     tokio::fs::write(&path, &torn_journal).await.unwrap();
     assert!(matches!(
-        FocusHistory::load(directory.path(), 2).await,
+        FocusHistory::load(directory.path(), 2, None).await,
         Err(StorageError::UnsupportedFocusRule)
     ));
     assert_eq!(torn_journal, tokio::fs::read(&path).await.unwrap());
 
-    let history = FocusHistory::load(directory.path(), 3).await.unwrap();
+    let history = FocusHistory::load(directory.path(), 3, None).await.unwrap();
     assert_eq!(
         history
             .windows
