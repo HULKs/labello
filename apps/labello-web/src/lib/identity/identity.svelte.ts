@@ -44,7 +44,21 @@ export interface IdentityOptions {
 	drafts?: DraftOwnership;
 	/** Runs after the previous account's cache is purged, before anything renders as the next one. */
 	onChange?: (change: AccountChange) => void;
+	/**
+	 * Per-tab storage (sessionStorage) that survives the GitHub sign-in round
+	 * trip, so the returning tab can announce the sign-in it started.
+	 */
+	storage?: TabStorage;
 }
+
+export interface TabStorage {
+	getItem(key: string): string | null;
+	setItem(key: string, value: string): void;
+	removeItem(key: string): void;
+}
+
+/** Set when this tab leaves for GitHub sign-in; read by the shell the tab returns to. */
+const signInMarker = 'labello.session.signInStarted';
 
 /**
  * Owns the tab's account boundary. Every session answer passes through
@@ -76,6 +90,7 @@ export class Identity {
 	#channel: BroadcastPort | undefined;
 	#drafts: DraftOwnership;
 	#onChange: IdentityOptions['onChange'];
+	#storage: TabStorage | undefined;
 	#observed = false;
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- display names for notices, never rendered directly
 	#names = new Map<string, string>();
@@ -90,6 +105,7 @@ export class Identity {
 		this.#channel = options.channel;
 		this.#drafts = options.drafts ?? keepDrafts;
 		this.#onChange = options.onChange;
+		this.#storage = options.storage;
 		this.#channel?.addEventListener('message', this.#listener);
 		// The epoch is stamped on the answer object. Structural sharing would
 		// hand back the previous, older-stamped object for an equal answer.
@@ -133,6 +149,45 @@ export class Identity {
 		}
 		this.#apply(session);
 		this.uncertain = false;
+		this.#finishExternalSignIn(session);
+	}
+
+	/**
+	 * This tab changed the session itself and is about to apply the result.
+	 * Start a new epoch and cancel any session read in flight first, so an
+	 * answer requested before the change can never overwrite it. Stamp the
+	 * result with `stamp` afterwards.
+	 */
+	beginLocalChange(): void {
+		this.#epoch += 1;
+		void this.#queryClient.cancelQueries({ queryKey: queryKeys.session });
+	}
+
+	/**
+	 * This tab is leaving to sign in elsewhere (GitHub). The shell it returns
+	 * to announces the result to sibling tabs, which cannot otherwise know.
+	 */
+	expectExternalSignIn(): void {
+		try {
+			this.#storage?.setItem(signInMarker, '1');
+		} catch {
+			// Without storage, siblings learn of the sign-in on their next read.
+		}
+	}
+
+	#finishExternalSignIn(session: Session): void {
+		try {
+			if (this.#storage?.getItem(signInMarker) === null || !this.#storage) return;
+			this.#storage.removeItem(signInMarker);
+		} catch {
+			return;
+		}
+		if (session.kind === 'signedIn') this.announce();
+	}
+
+	/** The display name last seen for `userId`, or the ID itself. */
+	nameOf(userId: string): string {
+		return this.#names.get(userId) ?? userId;
 	}
 
 	/**

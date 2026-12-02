@@ -46,7 +46,8 @@
 		channel: openSessionChannel(),
 		// The previous account's cache is already purged here. Its leases are not
 		// released for it: the workspace stops acting, and the server lets them expire.
-		onChange: () => work.follow(undefined)
+		onChange: () => work.follow(undefined),
+		storage: sessionStorageOrUndefined()
 	});
 
 	const api = provideApi(
@@ -225,56 +226,123 @@
 		}
 	}
 
+	/**
+	 * The session a sign-out was asked for. It stays bound to that account
+	 * across every wait and retry: another tab may switch this browser to a
+	 * different account meanwhile, and that account is never signed out
+	 * without being named to the user.
+	 */
+	interface SignOutTarget {
+		owner: string;
+		name: string;
+		csrfToken: string;
+	}
+
+	function currentTarget(): SignOutTarget | undefined {
+		if (identity.uncertain) return undefined;
+		const current = sessionQuery.data;
+		if (current?.kind !== 'signedIn') return undefined;
+		const { account, csrfToken } = current.info;
+		return { owner: account.userId, name: account.displayName, csrfToken };
+	}
+
+	/** Who is signed in now, read again if another tab changed the session meanwhile. */
+	async function settledTarget(): Promise<SignOutTarget | undefined> {
+		if (identity.uncertain) {
+			const now = await rereadSession();
+			if (now) identity.observe(now);
+		}
+		return currentTarget();
+	}
+
 	async function signOut(): Promise<void> {
 		if (signingOut) return;
+		let target = currentTarget();
+		if (!target) return;
 		signingOut = true;
 		try {
 			// Writes on their way land first; then the tab leaves its work while
 			// the session still exists. Work that is not safe is never dropped
 			// without the user's say.
 			if (!(await readyToSignOut())) return;
-			identity.expectChange();
-			// A reload, managed or by hand, waits for the sign-out to settle.
-			const signedOut = await barrier.track(logOut());
-			if (!signedOut) {
-				identity.cancelExpectedChange();
-				feedback.toast(shell.signOutFailed, { tone: 'error' });
+			for (;;) {
+				// The account may have changed while this tab waited.
+				const now = await settledTarget();
+				if (!now) return;
+				if (now.owner !== target.owner) {
+					if (!(await askSignOut({ reason: 'accountChanged', name: now.name }))) return;
+				}
+				target = now;
+				identity.expectChange();
+				// A reload, managed or by hand, waits for the sign-out to settle.
+				const outcome = await barrier.track(logOut(target));
+				if (outcome.kind === 'changed') continue;
+				if (outcome.kind === 'failed') {
+					identity.cancelExpectedChange();
+					feedback.toast(shell.signOutFailed, { tone: 'error' });
+					return;
+				}
+				// No session read started before the sign-out may overwrite it.
+				identity.beginLocalChange();
+				const signedOut = identity.stamp(outcome.session);
+				queryClient.setQueryData(queryKeys.session, () => signedOut);
+				identity.announce();
+				await goto(resolve('/login'));
 				return;
 			}
-			queryClient.setQueryData(queryKeys.session, () => signedOut);
-			identity.announce();
-			await goto(resolve('/login'));
 		} finally {
 			signingOut = false;
 		}
 	}
 
-	/** `POST /logout`, then the session it left: `undefined` while one still exists. */
-	async function logOut(): Promise<Session | undefined> {
-		let result = await api.logout();
+	type LogOutOutcome =
+		| { kind: 'signedOut'; session: Session }
+		/** Another account is signed in now; nothing was signed out. */
+		| { kind: 'changed' }
+		| { kind: 'failed' };
+
+	/** `POST /logout` for `target`'s session only. */
+	async function logOut(target: SignOutTarget): Promise<LogOutOutcome> {
+		let result = await api.logout(target.csrfToken);
 		if (!result.ok && isCsrfFailure(result.failure)) {
-			// The token may be stale (another tab rotated the session): read
-			// the current one and try once more.
+			// The token may be stale (another tab rotated the session): read the
+			// current one and try once more, but only for the same account.
 			const current = await rereadSession();
-			if (current?.kind === 'signedIn') result = await api.logout();
+			if (current?.kind === 'signedIn') {
+				if (current.info.account.userId !== target.owner) {
+					identity.cancelExpectedChange();
+					identity.observe(current);
+					return { kind: 'changed' };
+				}
+				result = await api.logout(current.info.csrfToken);
+			}
 		}
-		if (result.ok) return identity.stamp({ kind: 'signedOut', reason: 'unauthenticated' });
+		if (result.ok)
+			return { kind: 'signedOut', session: { kind: 'signedOut', reason: 'unauthenticated' } };
 		// A rejected logout is not a sign-out. Only the server's word that no
 		// session exists signs this tab out.
 		const now = await rereadSession();
-		return now?.kind === 'signedOut' ? now : undefined;
+		if (now?.kind === 'signedOut') return { kind: 'signedOut', session: now };
+		if (now?.kind === 'signedIn' && now.info.account.userId !== target.owner) {
+			identity.cancelExpectedChange();
+			identity.observe(now);
+			return { kind: 'changed' };
+		}
+		return { kind: 'failed' };
 	}
 
-	/** Why sign-out is waiting on the user, while it is. */
-	let signOutHold = $state<HoldReason | undefined>();
-	let answerHold: ((proceed: boolean) => void) | undefined;
+	/** A question sign-out is waiting on, while it is. */
+	type SignOutQuestion = { reason: HoldReason } | { reason: 'accountChanged'; name: string };
+	let signOutQuestion = $state<SignOutQuestion | undefined>();
+	let answerQuestion: ((proceed: boolean) => void) | undefined;
 
-	function askSignOut(reason: HoldReason): Promise<boolean> {
+	function askSignOut(question: SignOutQuestion): Promise<boolean> {
+		answerQuestion?.(false);
 		return new Promise((settle) => {
-			signOutHold = reason;
-			answerHold = (proceed) => {
-				signOutHold = undefined;
-				answerHold = undefined;
+			signOutQuestion = question;
+			answerQuestion = (proceed) => {
+				signOutQuestion = undefined;
+				answerQuestion = undefined;
 				settle(proceed);
 			};
 		});
@@ -294,16 +362,37 @@
 				result = waited.value;
 				break;
 			}
-			const choice = await Promise.race([askSignOut('stalled'), prepared]);
+			const choice = await Promise.race([askSignOut({ reason: 'stalled' }), prepared]);
 			if (choice === true) return true;
 			if (choice !== false) {
 				// The work settled while the question was open: it no longer applies.
-				answerHold?.(false);
+				answerQuestion?.(false);
 				result = choice;
 			}
 		}
-		return result.ok || (await askSignOut(result.reason));
+		return result.ok || (await askSignOut({ reason: result.reason }));
 	}
+
+	const questionCopy = $derived.by(() => {
+		const question = signOutQuestion;
+		if (!question) return undefined;
+		if (question.reason === 'accountChanged') {
+			const copy = shell.signOutChanged;
+			return {
+				title: copy.title(question.name),
+				body: copy.body(question.name),
+				stay: copy.stay,
+				proceed: copy.proceed(question.name)
+			};
+		}
+		const copy = shell.signOutHold[question.reason];
+		return {
+			title: shell.signOutHold.title,
+			body: copy.body,
+			stay: copy.stay,
+			proceed: shell.signOutHold.anyway
+		};
+	});
 
 	function isCsrfFailure(failure: ApiFailure): boolean {
 		return failure.kind === 'rejected' && failure.envelope.code === 'csrfFailure';
@@ -451,18 +540,17 @@
 	<CommandSearch />
 {/if}
 
-{#if signOutHold}
-	{@const copy = shell.signOutHold[signOutHold]}
+{#if questionCopy}
 	<Dialog
-		bind:open={() => !!signOutHold, (open) => !open && answerHold?.(false)}
-		title={shell.signOutHold.title}
-		description={copy.body}
+		bind:open={() => !!signOutQuestion, (open) => !open && answerQuestion?.(false)}
+		title={questionCopy.title}
+		description={questionCopy.body}
 		initialFocus={() => stay}
 	>
 		{#snippet footer()}
-			<Button bind:ref={stay} onclick={() => answerHold?.(false)}>{copy.stay}</Button>
-			<Button variant="dangerFilled" onclick={() => answerHold?.(true)}>
-				{shell.signOutHold.anyway}
+			<Button bind:ref={stay} onclick={() => answerQuestion?.(false)}>{questionCopy.stay}</Button>
+			<Button variant="dangerFilled" onclick={() => answerQuestion?.(true)}>
+				{questionCopy.proceed}
 			</Button>
 		{/snippet}
 	</Dialog>

@@ -76,12 +76,21 @@ the shared canvas viewport, view only.
   only a `GET /me` request started in the current epoch can end the check. An
   answer to an older request, however late, is discarded and the server is
   asked again. A failing read keeps it there with **Check again**; it never
-  falls back to the account it showed before.
+  falls back to the account it showed before. A change this tab makes itself
+  (sign-out, local sign-in) also starts a new epoch and cancels its own
+  session read in flight before the result is applied, so a late answer
+  cannot undo it. A GitHub sign-in leaves a marker in the tab's session
+  storage; the shell the tab returns to announces the sign-in on its first
+  answer, so sibling tabs learn of it too.
 - **Sign-out** first waits for the work coordinator's writes and leaves its
   work while the session exists (`SessionGuard.prepareSessionChange`). If that
   takes longer than 15 seconds, or the coordinator reports unsaved or unknown
   work, a dialog lets the user keep waiting (or stay signed in) or sign out
-  anyway; nothing is dropped without that choice. A
+  anyway; nothing is dropped without that choice. The sign-out stays bound
+  to the account it was asked for: `POST /logout` carries that session's
+  CSRF token, and if another tab switched the browser to another account
+  meanwhile, nothing is sent and the user is asked whether to sign out the
+  account now shown, by name. A
   `csrfFailure` rejection re-reads `GET /me` for the current token and retries
   once. Any rejected logout is checked against `GET /me`: only the server's
   word that no session exists signs the tab out; otherwise it stays signed in
@@ -110,7 +119,10 @@ the shared canvas viewport, view only.
   (`work/session-guard.ts`): a reactive `state()` for the notice, and
   `saveBarrier()` and `prepareSessionChange()`, which resolve
   `{ ok: true }` or `{ ok: false, reason: 'unsaved' | 'failed' }`; a rejection
-  counts as `failed`. Writes count until they are answered, whatever route is
+  counts as `failed`, as does `undefined` or any malformed answer. Every
+  implementation runs the shared contract tests in
+  `work/session-guard.contract.ts` (`sessionGuardContract(name, harness)`).
+  Writes count until they are answered, whatever route is
   mounted, so leaving the workspace never lets a reload abort a command on
   its way. Session mutations (sign-out, local sign-in) are tracked with
   `barrier.track`, so neither reload path unloads one in flight.
@@ -294,6 +306,7 @@ production builds, which `npm run check:bundle` enforces.
 | `buildUpdate`      | A newer server build appears, through a stream `resync`, while a confirmation is still saving                            |
 | `buildStuck`       | The server reports a newer build even after the reload                                                                   |
 | `logoutRejected`   | Every sign-out is rejected with `csrfFailure`; the tab rechecks `GET /me` and stays signed in                            |
+| `githubSignIn`     | Signed out with GitHub sign-in advertised; the mocked OAuth round trip signs in at once and returns to `returnTo`        |
 
 Tests hold a tab's `GET /me`, `POST /logout` or box confirmation by setting
 `labello.dev.hold.me`, `.logout` or `.confirm` in that tab's session storage

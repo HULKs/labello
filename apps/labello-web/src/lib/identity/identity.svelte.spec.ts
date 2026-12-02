@@ -187,4 +187,63 @@ describe('the account boundary', () => {
 		expect(queryClient.getQueryData(queryKeys.datasets('a'))).toBeUndefined();
 		expect(queryClient.getQueryData(queryKeys.authOptions)).toEqual({ githubOauth: true });
 	});
+
+	it('never lets a session read started before this tab’s own change overwrite it', async () => {
+		const { queryClient, identity } = setup();
+		let release: (session: Session) => void = () => {};
+		const observer = new QueryObserver(queryClient, {
+			queryKey: queryKeys.session,
+			queryFn: () => identity.read(() => new Promise<Session>((resolve) => (release = resolve)))
+		});
+		const stop = observer.subscribe((result) => {
+			if (result.data) identity.observe(result.data);
+		});
+		identity.observe(signedIn('a'));
+		// A background read starts as A; then this tab signs out.
+		void observer.refetch();
+		await Promise.resolve();
+		identity.beginLocalChange();
+		const signedOutNow = identity.stamp(signedOut);
+		queryClient.setQueryData(queryKeys.session, () => signedOutNow);
+		identity.observe(signedOutNow);
+		expect(identity.owner).toBeUndefined();
+
+		release(signedIn('a'));
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(queryClient.getQueryData(queryKeys.session)).toBe(signedOutNow);
+		// Even delivered, an answer requested before the change is discarded.
+		identity.observe(signedIn('a'));
+		expect(identity.owner).toBeUndefined();
+		stop();
+	});
+
+	it('announces a sign-in completed elsewhere once, when the tab returns', () => {
+		const values = new Map<string, string>();
+		const storage = {
+			getItem: (key: string) => values.get(key) ?? null,
+			setItem: (key: string, value: string) => void values.set(key, value),
+			removeItem: (key: string) => void values.delete(key)
+		};
+		const posted: unknown[] = [];
+		const channel: BroadcastPort = {
+			postMessage: (message) => posted.push(message),
+			addEventListener: () => {},
+			removeEventListener: () => {},
+			close: () => {}
+		};
+		new Identity(new QueryClient(), { channel, storage }).expectExternalSignIn();
+		// The tab comes back from GitHub with a fresh shell.
+		const returned = new Identity(new QueryClient(), { channel, storage });
+		returned.observe(signedIn('a'));
+		expect(posted).toEqual([{ type: 'sessionChanged' }]);
+		returned.observe(signedIn('a'));
+		expect(posted).toHaveLength(1);
+
+		// A failed sign-in clears the marker without telling anyone.
+		const failed = new Identity(new QueryClient(), { channel, storage });
+		failed.expectExternalSignIn();
+		failed.observe(signedOut);
+		expect(posted).toHaveLength(1);
+		expect(values.size).toBe(0);
+	});
 });

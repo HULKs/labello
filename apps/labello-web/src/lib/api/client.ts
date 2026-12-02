@@ -55,7 +55,12 @@ export interface LabelloApi {
 	authOptions(): Promise<ApiResult<AuthOptions>>;
 	/** Development-only sign-in; the server offers it only on loopback. */
 	localAdminLogin(): Promise<ApiResult<SessionInfo>>;
-	logout(): Promise<ApiResult<void>>;
+	/**
+	 * `csrfToken` binds the request to the session it was read from: if another
+	 * tab changed the session meanwhile, the server rejects it with
+	 * `csrfFailure` instead of ending the other account's session.
+	 */
+	logout(csrfToken?: string): Promise<ApiResult<void>>;
 	datasets(): Promise<ApiResult<DatasetSummary[]>>;
 	buildInformation(): Promise<ApiResult<BuildIdentity>>;
 	acquireBoxObject(body: AcquireBoxObject): Promise<ApiResult<AcquireOutcome>>;
@@ -119,6 +124,8 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 	const csrf: Middleware = {
 		onRequest({ request }) {
 			if (!unsafeMethods.has(request.method)) return request;
+			// A caller that bound the request to one session keeps its token.
+			if (request.headers.has('x-csrf-token')) return request;
 			const token = options.csrfToken?.();
 			if (token) request.headers.set('x-csrf-token', token);
 			return request;
@@ -139,7 +146,15 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 		session: () => settle(() => client.GET('/me'), decodeSessionInfo),
 		authOptions: () => settle(() => client.GET('/auth/options'), decodeAuthOptions),
 		localAdminLogin: () => settle(() => client.POST('/auth/local-admin'), decodeSessionInfo),
-		logout: () => settle(() => client.POST('/logout'), nothing),
+		logout: (csrfToken) =>
+			settle(
+				() =>
+					client.POST(
+						'/logout',
+						csrfToken ? { headers: { 'x-csrf-token': csrfToken } } : undefined
+					),
+				nothing
+			),
 		datasets: () => watched(settle(() => client.GET('/datasets'), decodeDatasets)),
 		buildInformation: () => settle(() => client.GET('/build-information'), decodeBuildIdentity),
 		acquireBoxObject: (body) =>

@@ -266,6 +266,10 @@ export class BuildUpdate {
 			});
 			if (decided.kind !== 'reloading' || this.#draining) return;
 			this.#draining = true;
+			// The shell re-evaluates only when `state` changes, and draining
+			// does not change it: arm the choice here, or a guard that never
+			// settles would hold the reload without one.
+			this.#watchStall(true);
 			void this.#env.barrier
 				.drain()
 				.then(({ ok: clear }) => {
@@ -279,7 +283,10 @@ export class BuildUpdate {
 					});
 					if (clear && settled.kind === 'reloading' && this.server) this.#reload(this.server);
 				})
-				.finally(() => (this.#draining = false));
+				.finally(() => {
+					this.#draining = false;
+					this.evaluate();
+				});
 		});
 	}
 
@@ -292,6 +299,7 @@ export class BuildUpdate {
 		if (this.#requested || this.#reloading) return;
 		this.#refused = undefined;
 		this.#requested = true;
+		this.#watchStall(true);
 		try {
 			const result = await this.#env.barrier.drain();
 			if (this.#reloading) return;
@@ -302,7 +310,7 @@ export class BuildUpdate {
 			this.#unload();
 		} finally {
 			this.#requested = false;
-			this.#stalled = false;
+			this.#watchStall(this.#draining);
 		}
 	}
 
@@ -312,6 +320,7 @@ export class BuildUpdate {
 		this.#refused = undefined;
 		this.#cancelStall?.();
 		this.#cancelStall = undefined;
+		if (this.#requested || this.#draining) this.#watchStall(true);
 	}
 
 	/** The user accepted that work not yet saved may be lost. */

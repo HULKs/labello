@@ -341,6 +341,77 @@ test.describe('account changes', () => {
 		await expect(page).toHaveURL(/\/login$/);
 	});
 
+	test('a session read started before this tab signs out never overwrites it', async ({ page }) => {
+		const reads = counter(page, /\/api\/me$/);
+		const firstRead = page.waitForResponse((response) => response.url().endsWith('/api/me'));
+		await page.goto('/login?scenario=twoAccounts');
+		await firstRead;
+		// From now on this tab's GET /me answers are held, as of when they arrive.
+		await page.evaluate(() => sessionStorage.setItem('labello.dev.hold.me', '1'));
+		const before = reads.count;
+		await signInLocally(page);
+		await expect(accountButton(page, 'Scenario annotator')).toBeVisible();
+		// A background read leaves while the annotator is signed in, and waits.
+		await expect.poll(() => reads.count).toBeGreaterThan(before);
+
+		await signOut(page, 'Scenario annotator');
+		await page.evaluate(() => sessionStorage.removeItem('labello.dev.hold.me'));
+		await page.waitForTimeout(1_000);
+		await expect(page).toHaveURL(/\/login$/);
+		await expect(accountButton(page, 'Scenario annotator')).toHaveCount(0);
+		await expect(page.getByRole('heading', { name: 'Sign in to Labello' })).toBeVisible();
+	});
+
+	test('a sign-out never signs out the account another tab switched to meanwhile', async ({
+		context
+	}) => {
+		const first = await context.newPage();
+		const logouts = counter(first, /\/api\/logout$/);
+		await first.goto('/datasets/ds/annotate?workflow=bounding_box:pixel&scenario=twoAccounts');
+		await signInLocally(first);
+		await expect(accountButton(first, 'Scenario annotator')).toBeVisible();
+		await first.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
+		const confirm = first.getByRole('button', { name: 'Confirm & next' });
+		await expect(confirm).toHaveAttribute('aria-disabled', 'false');
+		// The sign-out waits on a confirmation that is still on its way.
+		await first.evaluate(() => sessionStorage.setItem('labello.dev.hold.confirm', '1'));
+		await confirm.click();
+		await accountButton(first, 'Scenario annotator').click();
+		await first.getByRole('menuitem', { name: 'Sign out' }).click();
+
+		// Meanwhile another tab switches the browser to a different account.
+		const second = await context.newPage();
+		await second.goto('/datasets?scenario=twoAccounts');
+		await signOut(second, 'Scenario annotator');
+		await signInLocally(second);
+		await expect(accountButton(second, 'Scenario admin')).toBeVisible();
+
+		await first.evaluate(() => sessionStorage.removeItem('labello.dev.hold.confirm'));
+		const dialog = first.getByRole('dialog', { name: 'Sign out Scenario admin?' });
+		await expect(dialog).toBeVisible();
+		expect(logouts.count).toBe(0);
+		await dialog.getByRole('button', { name: 'Stay signed in' }).click();
+		await expect(accountButton(first, 'Scenario admin')).toBeVisible();
+		await second.reload();
+		await expect(accountButton(second, 'Scenario admin')).toBeVisible();
+		expect(logouts.count).toBe(0);
+	});
+
+	test('a GitHub sign-in tells the other tabs when it returns', async ({ context }) => {
+		const second = await context.newPage();
+		await second.goto('/datasets?scenario=githubSignIn');
+		await expect(second).toHaveURL(/\/login/);
+
+		const first = await context.newPage();
+		await first.goto('/datasets?scenario=githubSignIn');
+		// The scenario completes the OAuth round trip at once and returns here.
+		await first.getByRole('link', { name: 'Sign in with GitHub' }).click();
+		await expect(accountButton(first, 'Scenario annotator')).toBeVisible();
+
+		await expect(accountButton(second, 'Scenario annotator')).toBeVisible();
+		await expect(second).toHaveURL(/\/datasets/);
+	});
+
 	test('a rejected sign-out keeps the tab signed in', async ({ page }) => {
 		const logout = counter(page, /\/api\/logout$/);
 		const me = counter(page, /\/api\/me$/);

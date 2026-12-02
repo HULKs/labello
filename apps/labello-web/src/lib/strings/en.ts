@@ -249,6 +249,14 @@ export const shell = {
 	signOut: 'Sign out',
 	signingOut: 'Signing out',
 	signOutFailed: 'Couldn’t sign out, so you’re still signed in. Try again.',
+	/** Another tab switched this browser to a different account while sign-out waited. */
+	signOutChanged: {
+		title: (name: string) => `Sign out ${name}?`,
+		body: (name: string) =>
+			`While Labello was getting ready to sign out, this browser switched to ${name} in another tab. Nothing was signed out.`,
+		stay: 'Stay signed in',
+		proceed: (name: string) => `Sign out ${name}`
+	},
 	/** Sign-out is held by work that is not known to be saved; the user decides. */
 	signOutHold: {
 		title: 'Sign out before your work is saved?',

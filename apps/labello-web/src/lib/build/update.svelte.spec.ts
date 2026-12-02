@@ -223,6 +223,42 @@ describe('the save barrier', () => {
 		expect(barrier.state).toBe('clear');
 	});
 
+	it('offers the choice when a managed reload’s guard never settles', async () => {
+		const barrier = new SaveBarrier();
+		// The guard reports clear, but its final barrier never answers.
+		barrier.guard({
+			state: () => 'clear',
+			saveBarrier: () => new Promise<GuardResult>(() => {}),
+			prepareSessionChange: () => Promise.resolve(guardCleared)
+		});
+		const stalls: (() => void)[] = [];
+		let reloads = 0;
+		const update = new BuildUpdate({
+			client,
+			barrier,
+			storage: memory(),
+			reload: () => (reloads += 1),
+			after: (_ms, run) => {
+				run();
+				return () => {};
+			},
+			stall: (_ms, run) => {
+				stalls.push(run);
+				return () => {};
+			}
+		});
+		update.observe(next);
+		// One evaluation, as the shell's effect makes: the settle timer starts draining.
+		update.evaluate();
+		expect(stalls).toHaveLength(1);
+		stalls[0]!();
+		expect(update.state).toEqual({ kind: 'held', reason: 'stalled' });
+		await Promise.resolve();
+		expect(reloads).toBe(0);
+		update.reloadAnyway();
+		expect(reloads).toBe(1);
+	});
+
 	it('offers a choice when a save never settles, and keeps waiting if asked', () => {
 		const barrier = new SaveBarrier();
 		void barrier.track(new Promise<void>(() => {}));

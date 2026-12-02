@@ -51,6 +51,8 @@
 		onError: () => shell.identity.cancelExpectedChange(),
 		onSuccess: (info) => {
 			// The shell sees the session, purges any previous account and follows `next`.
+			// No session read started before the sign-in may overwrite it.
+			shell.identity.beginLocalChange();
 			const session: Session = shell.identity.stamp({ kind: 'signedIn', info });
 			queryClient.setQueryData(queryKeys.session, () => session);
 			shell.identity.announce();
@@ -100,6 +102,7 @@
 					variant="primary"
 					href={githubSignInHref(next ?? '/datasets')}
 					data-sveltekit-reload
+					onclick={() => shell.identity.expectExternalSignIn()}
 				>
 					{signIn.github}
 				</Button>

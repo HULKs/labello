@@ -30,7 +30,8 @@ export const scenarioNames = [
 	'twoAccounts',
 	'buildUpdate',
 	'buildStuck',
-	'logoutRejected'
+	'logoutRejected',
+	'githubSignIn'
 ] as const;
 
 export type ScenarioName = (typeof scenarioNames)[number];
@@ -48,7 +49,8 @@ export const scenarioDescriptions: Record<ScenarioName, string> = {
 	twoAccounts: 'Each local sign-in alternates between two accounts',
 	buildUpdate: 'A new server build appears while a confirmation is saving',
 	buildStuck: 'The server keeps reporting a newer build after a reload',
-	logoutRejected: 'Sign-out is rejected by request verification'
+	logoutRejected: 'Sign-out is rejected by request verification',
+	githubSignIn: 'Signed out; GitHub sign-in returns at once, signed in'
 };
 
 export function isScenarioName(value: unknown): value is ScenarioName {
@@ -243,6 +245,8 @@ interface SessionOptions {
 	signedInAtStart?: boolean;
 	/** Reject every logout as the server rejects a request with a stale CSRF token. */
 	rejectLogout?: boolean;
+	/** Advertise GitHub sign-in and complete it at once, as the callback would. */
+	githubOauth?: boolean;
 	accounts?: ScenarioAccount[];
 	build?: () => BuildIdentity;
 	scenario: ScenarioName;
@@ -273,8 +277,19 @@ function sessionHandlers(options: SessionOptions, events = new ScenarioEvents())
 				: envelope(401, unauthenticated);
 		}),
 		http.get(api('/auth/options'), () =>
-			HttpResponse.json({ githubOauth: false, localAdminLogin: true })
+			HttpResponse.json({ githubOauth: options.githubOauth ?? false, localAdminLogin: true })
 		),
+		...(options.githubOauth
+			? [
+					// The whole OAuth round trip: sign in, then land on `returnTo`.
+					http.get(api('/auth/github/login'), ({ request }) => {
+						const { logins } = state.get();
+						state.set({ signedIn: logins, logins: logins + 1 });
+						const returnTo = new URL(request.url).searchParams.get('returnTo') ?? '/';
+						return new HttpResponse(null, { status: 302, headers: { location: returnTo } });
+					})
+				]
+			: []),
 		http.post(api('/auth/local-admin'), () => {
 			const { logins } = state.get();
 			state.set({ signedIn: logins, logins: logins + 1 });
@@ -457,5 +472,7 @@ export function scenarioHandlers(name: ScenarioName): HttpHandler[] {
 			return [...session({ build: () => scenarioNextBuild }), ...oneObjectQueue()];
 		case 'logoutRejected':
 			return [...session({ rejectLogout: true }), ...oneObjectQueue()];
+		case 'githubSignIn':
+			return [...session({ signedInAtStart: false, githubOauth: true }), ...oneObjectQueue()];
 	}
 }

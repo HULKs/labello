@@ -18,45 +18,56 @@ export type GuardResult = { ok: true } | { ok: false; reason: GuardFailure };
 export const guardCleared: GuardResult = { ok: true };
 
 /**
- * What the shell needs from the tab's work coordinator around session and
- * build changes. Today's `BoxObjectsWork` implements it; the package 29
- * coordinator implements the same two members, so whichever lands second
- * only rewires the shell.
+ * The contract between the shell and the tab's work coordinator around
+ * session and build changes. It is the one shared definition: today's
+ * `BoxObjectsWork` and the package 29 coordinator both implement it, and
+ * `sessionGuardContract` (`session-guard.contract.ts`) checks any
+ * implementation against it.
  *
- * Both wait on writes the coordinator has sent, independently of which
- * route or workspace is mounted: leaving the workspace never cancels a
- * command that is already on its way. Neither proceeds over unsaved work on
- * its own: it reports `{ ok: false }` and the shell asks the user.
+ * - `state()` is reactive and reports what the guard holds right now; the
+ *   shell's save barrier shows it and holds the managed reload while it is
+ *   not `clear`.
+ * - `saveBarrier()` resolves once no write the coordinator sent is in
+ *   flight, independently of which route or workspace is mounted: leaving
+ *   the workspace never cancels a command already on its way.
+ * - `prepareSessionChange()` runs before this tab signs out: it waits for
+ *   writes, then leaves the tab's work while the session still exists. On
+ *   `{ ok: false }` the work stays in place.
+ *
+ * Both hooks always resolve a `GuardResult`. Neither proceeds over unsaved
+ * work on its own: it reports `{ ok: false }` and the shell asks the user.
+ * The shell fails closed: a rejection, `undefined` or any other value counts
+ * as `{ ok: false, reason: 'failed' }`.
  */
 export interface SessionGuard {
-	/** What the guard holds right now. Reactive: read it in an effect or derived. */
 	state(): BarrierState;
-	/** Resolves once no write is in flight, or says why the page must not unload. */
 	saveBarrier(): Promise<GuardResult>;
-	/**
-	 * Before this tab changes the session (sign-out): wait for writes, then
-	 * leave the tab's work while the session still exists. On `{ ok: false }`
-	 * the work is left in place.
-	 */
 	prepareSessionChange(): Promise<GuardResult>;
 }
 
+/** Whether `value` is a well-formed `GuardResult`. */
+export function isGuardResult(value: unknown): value is GuardResult {
+	if (typeof value !== 'object' || value === null) return false;
+	const result = value as { ok?: unknown; reason?: unknown };
+	return (
+		result.ok === true ||
+		(result.ok === false && (result.reason === 'unsaved' || result.reason === 'failed'))
+	);
+}
+
+const failed: GuardResult = { ok: false, reason: 'failed' };
+
 /**
- * Await a guard call and turn a rejection into an explicit failure, so a
- * coordinator that reports unsaved work by throwing (or fails unexpectedly)
- * is never read as clear.
+ * Await a guard call and fail closed: a rejection or anything but a
+ * well-formed `GuardResult` is `failed`, never clear.
  */
 export async function settleGuard(call: () => Promise<GuardResult>): Promise<GuardResult> {
 	try {
-		const result = await call();
-		return result?.ok === true || result?.ok === false ? result : { ok: false, reason: 'failed' };
-	} catch (error) {
-		return { ok: false, reason: isUnsavedWork(error) ? 'unsaved' : 'failed' };
+		const result: unknown = await call();
+		return isGuardResult(result) ? result : failed;
+	} catch {
+		return failed;
 	}
-}
-
-function isUnsavedWork(error: unknown): boolean {
-	return error instanceof Error && error.name === 'UnsavedWorkError';
 }
 
 /** How long a wait may run before the user is offered a choice. */
