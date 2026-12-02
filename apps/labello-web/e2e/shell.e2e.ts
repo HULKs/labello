@@ -424,28 +424,6 @@ test.describe('account changes', () => {
 		await expect(accountButton(first, 'Scenario annotator')).toHaveCount(0);
 	});
 
-	test('a tab that finds a new account tells the others, without having started the sign-in', async ({
-		context
-	}) => {
-		const waiting = await context.newPage();
-		await waiting.goto('/datasets?scenario=githubSignIn');
-		await expect(waiting).toHaveURL(/\/login/);
-		// The sign-in completes outside any tab (another window, or a flow
-		// abandoned and finished later): the browser is signed in now.
-		await waiting.evaluate(() =>
-			localStorage.setItem(
-				'labello.dev.scenarioSession.githubSignIn',
-				JSON.stringify({ signedIn: 0, logins: 1 })
-			)
-		);
-
-		const returned = await context.newPage();
-		await returned.goto('/datasets?scenario=githubSignIn');
-		await expect(accountButton(returned, 'Scenario annotator')).toBeVisible();
-		await expect(accountButton(waiting, 'Scenario annotator')).toBeVisible();
-		await expect(waiting).toHaveURL(/\/datasets/);
-	});
-
 	test('a sign-out never signs out the account another tab switched to meanwhile', async ({
 		context
 	}) => {

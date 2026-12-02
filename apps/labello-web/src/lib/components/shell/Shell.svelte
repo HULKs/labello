@@ -47,7 +47,7 @@
 		// The previous account's cache is already purged here. Its leases are not
 		// released for it: the workspace stops acting, and the server lets them expire.
 		onChange: () => work.follow(undefined),
-		shared: localStorageOrUndefined()
+		tabStorage: sessionStorageOrUndefined()
 	});
 
 	const api = provideApi(
@@ -255,12 +255,15 @@
 	/**
 	 * Read `GET /me` until an answer of the current epoch decides the tab's
 	 * identity. A sibling may announce a change while the read is on its way
-	 * (it found the change before this tab recorded it): the newer epoch makes
+	 * (each sibling that observes the change announces it): the newer epoch makes
 	 * the answer stale or cancels the read, so it is read again in that epoch.
 	 * `undefined` when the server could not say within the epoch it was asked in.
+	 * Each sibling announces at most once per change it observes, so the
+	 * epochs stop advancing; the bound only guards against a session that
+	 * keeps changing.
 	 */
 	async function settleSession(): Promise<Session | undefined> {
-		for (let attempt = 0; attempt < 5; attempt += 1) {
+		for (let attempt = 0; attempt < 20; attempt += 1) {
 			const epoch = identity.epoch;
 			const now = await rereadSession();
 			if (now) identity.observe(now);
@@ -494,14 +497,6 @@
 		identity.dispose();
 		update.dispose();
 	});
-
-	function localStorageOrUndefined(): Storage | undefined {
-		try {
-			return localStorage;
-		} catch {
-			return undefined;
-		}
-	}
 
 	function sessionStorageOrUndefined(): Storage | undefined {
 		try {

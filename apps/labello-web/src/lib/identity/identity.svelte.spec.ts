@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '#lib/query.js';
 import {
 	Identity,
-	lastAccountKey,
+	lastObservedKey,
 	type AccountChange,
 	type BroadcastPort,
 	type IdentityOptions
@@ -31,7 +31,7 @@ function signedIn(userId: string): Session {
 const signedOut: Session = { kind: 'signedOut', reason: 'unauthenticated' };
 const expired: Session = { kind: 'signedOut', reason: 'sessionExpired' };
 
-function setup(options: Pick<IdentityOptions, 'shared'> = {}) {
+function setup(options: Pick<IdentityOptions, 'tabStorage'> = {}) {
 	const queryClient = new QueryClient();
 	const changes: AccountChange[] = [];
 	const owners: [string | undefined, string | undefined][] = [];
@@ -243,63 +243,56 @@ describe('the account boundary', () => {
 		stop();
 	});
 
-	it('announces an account the browser’s tabs have not seen yet, once', () => {
+	it('announces each change of its own observation, never its first answer', () => {
+		const { identity, posted } = setup();
+		identity.observe(signedIn('a'));
+		expect(posted).toHaveLength(0);
+		identity.observe(signedIn('a'));
+		expect(posted).toHaveLength(0);
+		// A to B and back to A: each change is announced, however far apart.
+		identity.observe(signedIn('b'));
+		identity.observe(signedIn('a'));
+		identity.observe(expired);
+		expect(posted).toHaveLength(3);
+	});
+
+	it('keeps its last observation across its own navigations, and works without storage', () => {
 		const values = new Map<string, string>();
-		const shared = {
+		const tabStorage = {
 			getItem: (key: string) => values.get(key) ?? null,
 			setItem: (key: string, value: string) => void values.set(key, value)
 		};
-		const posted: unknown[] = [];
-		const channel: BroadcastPort = {
-			postMessage: (message) => posted.push(message),
-			addEventListener: () => {},
-			removeEventListener: () => {},
-			close: () => {}
-		};
-		const first = new Identity(new QueryClient(), { channel, shared });
-		first.observe(signedOut);
-		expect(values.get(lastAccountKey)).toBe('');
-		posted.length = 0;
+		const before = setup({ tabStorage });
+		before.identity.observe(signedOut);
+		expect(values.get(lastObservedKey)).toBe('');
+		// The tab comes back from the GitHub round trip signed in.
+		const after = setup({ tabStorage });
+		after.identity.observe(signedIn('a'));
+		expect(after.posted).toEqual([{ type: 'sessionChanged' }]);
 
-		// A tab comes back signed in, with nothing to say it started the sign-in.
-		const returned = new Identity(new QueryClient(), { channel, shared });
-		returned.observe(signedIn('a'));
-		expect(values.get(lastAccountKey)).toBe('a');
-		expect(posted).toEqual([{ type: 'sessionChanged' }]);
-		// Siblings read the same account and stay quiet.
-		new Identity(new QueryClient(), { channel, shared }).observe(signedIn('a'));
-		returned.observe(signedIn('a'));
-		expect(posted).toHaveLength(1);
+		const throwing = {
+			getItem: (): string | null => {
+				throw new Error('SecurityError');
+			},
+			setItem: () => {
+				throw new Error('QuotaExceededError');
+			}
+		};
+		const { identity, posted } = setup({ tabStorage: throwing });
+		identity.observe(signedOut);
+		identity.observe(signedIn('a'));
+		identity.observe(signedIn('a'));
+		identity.observe(signedIn('b'));
+		expect(posted).toHaveLength(2);
 	});
 
-	it('does not announce twice a change it already announced', async () => {
-		const values = new Map<string, string>([[lastAccountKey, 'a']]);
-		const shared = {
-			getItem: (key: string) => values.get(key) ?? null,
-			setItem: (key: string, value: string) => void values.set(key, value)
-		};
-		const { identity, posted } = setup({ shared });
+	it('does not announce twice the answer to its own announced mutation', async () => {
+		const { identity, posted } = setup();
 		identity.observe(signedIn('a'));
 		await identity.changed();
 		identity.announce();
 		identity.observe(await identity.read(() => Promise.resolve(signedOut)));
-		expect(values.get(lastAccountKey)).toBe('');
 		expect(posted).toEqual([{ type: 'sessionChanged' }]);
-	});
-
-	it('announces each later change of the account, even within one epoch', async () => {
-		const values = new Map<string, string>([[lastAccountKey, 'a']]);
-		const shared = {
-			getItem: (key: string) => values.get(key) ?? null,
-			setItem: (key: string, value: string) => void values.set(key, value)
-		};
-		const { identity, posted } = setup({ shared });
-		identity.observe(signedIn('a'));
-		// This tab signs out: one announcement for the mutation and its answer.
-		await identity.changed();
-		identity.announce();
-		identity.observe(await identity.read(() => Promise.resolve(signedOut)));
-		expect(posted).toHaveLength(1);
 		// Same epoch: a sign-in made elsewhere, found by a focus refetch, is announced.
 		identity.observe(await identity.read(() => Promise.resolve(signedIn('b'))));
 		expect(posted).toHaveLength(2);
@@ -309,30 +302,73 @@ describe('the account boundary', () => {
 		expect(posted).toHaveLength(3);
 	});
 
-	for (const [name, shared] of [
-		['absent', undefined],
-		[
-			'throwing',
-			{
-				getItem: () => {
-					throw new Error('SecurityError');
+	it('announces a later expiry after its own mutation’s read failed', async () => {
+		const { identity, posted } = setup();
+		identity.observe(signedIn('a'));
+		posted.length = 0;
+		// A rejected sign-out: announced, then its /me read fails.
+		await identity.changed();
+		identity.announce();
+		await expect(identity.read(() => Promise.reject(new Error('offline')))).rejects.toThrow();
+		expect(posted).toHaveLength(1);
+		// A sibling's read confirms A; then A expires, and this tab's next read finds it.
+		identity.observe(await identity.read(() => Promise.resolve(expired)));
+		expect(identity.notice).toEqual({ kind: 'expired' });
+		expect(posted).toHaveLength(2);
+	});
+
+	it('lets one change cost at most one announcement per tab', async () => {
+		let server: Session = signedIn('a');
+		const listeners = new Map<number, (event: MessageEvent) => void>();
+		const posts: number[] = [];
+		const tabs = [0, 1, 2].map((index) => {
+			const queryClient = new QueryClient();
+			const channel: BroadcastPort = {
+				postMessage: (data) => {
+					posts.push(index);
+					for (const [other, listener] of listeners) {
+						if (other !== index) setTimeout(() => listener({ data } as MessageEvent), 0);
+					}
 				},
-				setItem: () => {
-					throw new Error('SecurityError');
-				}
-			}
-		]
-	] as const) {
-		it(`still announces changes when shared storage is ${name}`, () => {
-			const { identity, posted } = setup(shared ? { shared } : {});
-			identity.observe(signedOut);
-			const baseline = posted.length;
-			identity.observe(signedIn('a'));
-			expect(posted).toHaveLength(baseline + 1);
-			identity.observe(signedIn('a'));
-			expect(posted).toHaveLength(baseline + 1);
-			identity.observe(signedIn('b'));
-			expect(posted).toHaveLength(baseline + 2);
+				addEventListener: (_type, listener) => void listeners.set(index, listener),
+				removeEventListener: () => void listeners.delete(index),
+				close: () => void listeners.delete(index)
+			};
+			const identity = new Identity(queryClient, { channel });
+			const observer = new QueryObserver(queryClient, {
+				queryKey: queryKeys.session,
+				queryFn: () => identity.read(() => Promise.resolve(server)),
+				structuralSharing: false
+			});
+			const stop = observer.subscribe((result) => {
+				if (result.data) identity.observe(result.data);
+			});
+			return { identity, stop };
 		});
-	}
+		const quiet = async () => {
+			await vi.waitFor(() => expect(tabs.every((tab) => !tab.identity.uncertain)).toBe(true));
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		};
+		await vi.waitFor(() => expect(tabs.every((tab) => tab.identity.owner === 'a')).toBe(true));
+		expect(posts).toHaveLength(0);
+
+		// Tab 0 signs out: its own announcement, then each sibling's, and then silence.
+		server = signedOut;
+		await tabs[0]!.identity.changed();
+		tabs[0]!.identity.announce();
+		await quiet();
+		expect(tabs.every((tab) => tab.identity.owner === undefined)).toBe(true);
+		expect(posts.length).toBeLessThanOrEqual(3);
+		expect(posts.filter((tab) => tab === 0)).toHaveLength(1);
+
+		// A sign-in found by one tab's own read reaches the others, as boundedly.
+		posts.length = 0;
+		server = signedIn('b');
+		tabs[2]!.identity.revalidate();
+		await quiet();
+		expect(tabs.every((tab) => tab.identity.owner === 'b')).toBe(true);
+		expect(posts.length).toBeGreaterThanOrEqual(1);
+		expect(posts.length).toBeLessThanOrEqual(3);
+		for (const tab of tabs) tab.stop();
+	});
 });

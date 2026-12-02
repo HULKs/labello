@@ -81,14 +81,17 @@ the shared canvas viewport, view only.
   response says, is treated like a sibling's announcement
   (`ShellServices.sessionChanged`). It starts a new epoch, is announced, and
   the tab adopts only a `/me` read started after the mutation settled. Every
-  tab also records the account it last read in localStorage
-  (`labello.session.lastAccount`); a tab whose `/me` names a different one
-  updates it and announces, so siblings follow a sign-in made anywhere
-  (GitHub in this tab or a new one, or a flow finished later). Each distinct
-  change is announced once, however many happen in one epoch; only the
-  answer to the tab's own announced mutation is not announced again. Where
-  localStorage is unavailable or throws, the tab compares with the account
-  it last observed itself and still announces every change.
+  tab also remembers the account it last read (in memory, mirrored to its
+  own sessionStorage so the GitHub OAuth round trip keeps it) and announces
+  whenever its own observation changes, so siblings follow a change found
+  anywhere: a GitHub sign-in returning, a focus refetch, an expiry. No value
+  is shared between tabs. This cannot storm: each tab announces at most
+  once per change it observes, and a sibling that hears one only re-reads
+  `/me`. Only the first successful answer to the tab's own announced
+  mutation, in that mutation's epoch, is not announced again; a failed read
+  or a newer epoch ends that, so a later change still is. A tab opened fresh
+  has nothing to compare its first answer with and stays quiet; its
+  siblings learn of an account change found only there on their next read.
 - **Sign-out** first waits for the work coordinator's writes and leaves its
   work while the session exists (`SessionGuard.prepareSessionChange`). If that
   takes longer than 15 seconds, or the coordinator reports unsaved or unknown

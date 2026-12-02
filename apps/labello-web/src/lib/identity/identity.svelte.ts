@@ -45,20 +45,20 @@ export interface IdentityOptions {
 	/** Runs after the previous account's cache is purged, before anything renders as the next one. */
 	onChange?: (change: AccountChange) => void;
 	/**
-	 * Storage every tab of the browser shares (localStorage). It holds the
-	 * account the browser's tabs last observed, so a tab that finds another
-	 * one tells its siblings.
+	 * This tab's own storage (sessionStorage), so the account it last observed
+	 * survives the tab's own full-page navigations, such as the GitHub OAuth
+	 * round trip. Never shared with other tabs; optional and best effort.
 	 */
-	shared?: SharedStorage;
+	tabStorage?: TabStorage;
 }
 
-export interface SharedStorage {
+export interface TabStorage {
 	getItem(key: string): string | null;
 	setItem(key: string, value: string): void;
 }
 
-/** The account any tab of this browser last read from `GET /me`; empty when signed out. */
-export const lastAccountKey = 'labello.session.lastAccount';
+/** The account this tab last read from `GET /me`; empty when signed out. */
+export const lastObservedKey = 'labello.session.lastObserved';
 
 /**
  * Owns the tab's account boundary. Every session answer passes through
@@ -77,10 +77,16 @@ export const lastAccountKey = 'labello.session.lastAccount';
  * late it arrives. A failing read keeps the tab uncertain; it never falls
  * back to the account it showed before.
  *
- * Every applied answer is compared with the account the browser's tabs last
- * observed (`shared`). A tab that finds a different one records it and
- * announces it, so siblings follow a sign-in made anywhere: GitHub in this
- * tab, a new tab, or an abandoned flow completed later.
+ * Every applied answer is compared with the account this tab last observed.
+ * When the tab's own observation changes, it announces it, so siblings
+ * follow a change found anywhere: a GitHub sign-in returning to this tab, a
+ * focus refetch that finds another account, an expiry.
+ *
+ * This cannot storm. A tab announces at most once per change it observes
+ * itself. A sibling that hears an announcement only re-reads `/me`, and
+ * announces only if its own observation then changes, which happens once per
+ * real change. So with N tabs, one change produces at most N announcements,
+ * and none follows once every tab has observed it.
  */
 export class Identity {
 	/** The account this tab's caches belong to. */
@@ -91,11 +97,12 @@ export class Identity {
 	/** Incremented by every session change this tab makes or hears of. */
 	#epoch = 0;
 	/**
-	 * This tab announced a session mutation of its own whose `/me` answer is
-	 * still to come: that answer's change is already announced.
+	 * The epoch of this tab's own announced session mutation, whose first
+	 * successful `/me` answer is not announced again. It lapses when that read
+	 * fails or a newer epoch starts, so a later, unrelated change still is.
 	 */
-	#announcedAhead = false;
-	/** The account this tab last observed; stands in when shared storage is unavailable. */
+	#announcedEpoch: number | undefined;
+	/** The account this tab last observed (empty when signed out); undefined before its first answer. */
 	#lastObserved: string | undefined;
 	/** The epoch each session answer's request started in (see `read`, `stamp`). */
 	#epochs = new WeakMap<Session, number>();
@@ -104,7 +111,7 @@ export class Identity {
 	#channel: BroadcastPort | undefined;
 	#drafts: DraftOwnership;
 	#onChange: IdentityOptions['onChange'];
-	#shared: SharedStorage | undefined;
+	#tabStorage: TabStorage | undefined;
 	#observed = false;
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- display names for notices, never rendered directly
 	#names = new Map<string, string>();
@@ -121,7 +128,12 @@ export class Identity {
 		this.#channel = options.channel;
 		this.#drafts = options.drafts ?? keepDrafts;
 		this.#onChange = options.onChange;
-		this.#shared = options.shared;
+		this.#tabStorage = options.tabStorage;
+		try {
+			this.#lastObserved = this.#tabStorage?.getItem(lastObservedKey) ?? undefined;
+		} catch {
+			// Without it, the tab only compares answers it read since loading.
+		}
 		this.#channel?.addEventListener('message', this.#listener);
 		// The epoch is stamped on the answer object. Structural sharing would
 		// hand back the previous, older-stamped object for an equal answer.
@@ -139,7 +151,14 @@ export class Identity {
 	 */
 	async read(request: () => Promise<Session>): Promise<Session> {
 		const epoch = this.#epoch;
-		const session = await request();
+		let session: Session;
+		try {
+			session = await request();
+		} catch (error) {
+			// The mutation's read failed: whatever is found later is announced.
+			if (this.#announcedEpoch === epoch) this.#announcedEpoch = undefined;
+			throw error;
+		}
 		return this.#stampAt({ ...session }, epoch);
 	}
 
@@ -190,30 +209,26 @@ export class Identity {
 	}
 
 	/**
-	 * Record the account this answer names and announce it when it differs
-	 * from the account last observed: by any tab (shared storage), or by this
-	 * tab when shared storage is unavailable or fails. Each distinct change is
-	 * announced once, however many happen in one epoch; only the answer to
-	 * this tab's own announced mutation is not announced again.
+	 * Record the account this answer names and announce it when this tab's
+	 * own observation changed. The first answer after loading is no change.
+	 * Only the first answer to this tab's own announced mutation, in that
+	 * mutation's epoch, is not announced again.
 	 */
 	#share(session: Session): void {
 		const value = sessionOwner(session) ?? '';
-		let previous = this.#lastObserved;
-		try {
-			const stored = this.#shared?.getItem(lastAccountKey);
-			if (typeof stored === 'string') previous = stored;
-		} catch {
-			// Fall back to what this tab observed.
-		}
+		const previous = this.#lastObserved;
 		this.#lastObserved = value;
 		try {
-			this.#shared?.setItem(lastAccountKey, value);
+			this.#tabStorage?.setItem(lastObservedKey, value);
 		} catch {
-			// Siblings still hear the announcement below.
+			// This tab still compares in memory.
 		}
-		const announcedAhead = this.#announcedAhead;
-		this.#announcedAhead = false;
-		if (previous !== value && !announcedAhead) this.#post();
+		const epoch = this.#epochs.get(session) ?? 0;
+		const announced = this.#announcedEpoch !== undefined && this.#announcedEpoch === epoch;
+		if (this.#announcedEpoch !== undefined && this.#announcedEpoch <= epoch) {
+			this.#announcedEpoch = undefined;
+		}
+		if (previous !== undefined && previous !== value && !announced) this.#post();
 	}
 
 	#stampAt(session: Session, epoch: number): Session {
@@ -278,7 +293,7 @@ export class Identity {
 	 * announced a second time.
 	 */
 	announce(): void {
-		this.#announcedAhead = true;
+		this.#announcedEpoch = this.#epoch;
 		this.#post();
 	}
 
