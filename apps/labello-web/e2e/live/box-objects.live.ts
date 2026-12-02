@@ -165,17 +165,29 @@ async function seedOneObject(page: Page, datasetId: string, size = { width: 8, h
 	});
 }
 
+/** Sign in from the entry point, which sends a signed-out visitor to sign in first. */
+async function signIn(page: Page) {
+	await page.goto('/');
+	await expect(page).toHaveURL(/\/login$/);
+	await page.getByRole('button', { name: 'Sign in as local administrator' }).click();
+	await expect(page.getByRole('heading', { name: 'Datasets', level: 1 })).toBeVisible();
+}
+
+/** Open the dataset's Annotate screen, which offers the workflow form while no workflow is chosen. */
+async function openWorkflowForm(page: Page, datasetId: string) {
+	await page.goto(`/datasets/${datasetId}/annotate`);
+	await expect(page.getByRole('heading', { name: 'Open a workflow' })).toBeVisible();
+}
+
 test('acquires, displays and confirms a real box object across a stale revision', async ({
 	page
 }) => {
-	await page.goto('/');
-	await page.getByRole('button', { name: 'Sign in as local administrator' }).click();
-	await expect(page.getByRole('heading', { name: 'Open a workflow' })).toBeVisible();
+	await signIn(page);
 	const datasetId = 'e2e';
 	await seedOneObject(page, datasetId);
 
+	await openWorkflowForm(page, datasetId);
 	const displayed = page.waitForResponse('**/api/work/box-objects/display');
-	await page.getByLabel('Dataset ID').fill(datasetId);
 	await page.getByLabel('Workflow ID').fill(taskId);
 	await page.getByRole('button', { name: 'Start labeling' }).click();
 	await expect(page.getByRole('heading', { name: 'Box drawn by an annotator' })).toBeVisible();
@@ -207,12 +219,10 @@ test('acquires, displays and confirms a real box object across a stale revision'
 test('shows the real Data Saver preview and swaps in original detail without moving the view', async ({
 	page
 }) => {
-	await page.goto('/');
-	await page.getByRole('button', { name: 'Sign in as local administrator' }).click();
-	await expect(page.getByRole('heading', { name: 'Open a workflow' })).toBeVisible();
+	await signIn(page);
 	const datasetId = 'e2e-canvas';
 	await seedOneObject(page, datasetId, { width: 1600, height: 1200 });
-	await page.getByLabel('Dataset ID').fill(datasetId);
+	await openWorkflowForm(page, datasetId);
 	await page.getByLabel('Workflow ID').fill(taskId);
 	await page.getByRole('button', { name: 'Start labeling' }).click();
 	await expect(page.getByRole('heading', { name: 'Box drawn by an annotator' })).toBeVisible();
@@ -262,9 +272,7 @@ async function navigateInApp(page: Page, href: string) {
 
 for (const leave of ['Back', 'a different workflow'] as const) {
 	test(`a held next acquire announces nothing after leaving for ${leave}`, async ({ page }) => {
-		await page.goto('/');
-		await page.getByRole('button', { name: 'Sign in as local administrator' }).click();
-		await expect(page.getByRole('heading', { name: 'Open a workflow' })).toBeVisible();
+		await signIn(page);
 		const datasetId = leave === 'Back' ? 'e2e-back' : 'e2e-elsewhere';
 		await seedOneObject(page, datasetId);
 
@@ -283,7 +291,7 @@ for (const leave of ['Back', 'a different workflow'] as const) {
 			});
 		});
 
-		await page.getByLabel('Dataset ID').fill(datasetId);
+		await openWorkflowForm(page, datasetId);
 		await page.getByLabel('Workflow ID').fill(taskId);
 		await page.getByRole('button', { name: 'Start labeling' }).click();
 		const confirm = page.getByRole('button', { name: 'Confirm & next' });
@@ -294,7 +302,7 @@ for (const leave of ['Back', 'a different workflow'] as const) {
 		await expect(status).toHaveText('Confirmed. Finding the next object.');
 
 		await page.getByRole('link', { name: 'Labello' }).click();
-		await expect(page.getByRole('heading', { name: 'Open a workflow' })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Datasets', level: 1 })).toBeVisible();
 		if (leave === 'Back') await page.goBack();
 		else await navigateInApp(page, `/datasets/${datasetId}/annotate?workflow=bounding_box:other`);
 		const idle = page.getByRole('heading', { name: 'Nothing reserved for you yet' });

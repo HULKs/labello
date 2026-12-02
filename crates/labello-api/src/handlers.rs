@@ -8,8 +8,8 @@ use axum::{
     response::IntoResponse,
 };
 use labello_client::{
-    CreateDatasetRequest, DatasetSummary, DatasetUser, ImageExplorerQuery, SessionInfo,
-    SetDatasetRolesRequest, UpdateDatasetConfigRequest,
+    CreateDatasetRequest, DatasetUser, ImageExplorerQuery, SetDatasetRolesRequest,
+    UpdateDatasetConfigRequest,
 };
 use labello_contract::AuthOptions;
 use labello_domain::{
@@ -107,7 +107,7 @@ async fn auth_options(State(state): State<ApiState>) -> Json<AuthOptions> {
 async fn local_admin_login(
     State(state): State<ApiState>,
     headers: HeaderMap,
-) -> ApiResult<impl IntoResponse> {
+) -> ApiResult<axum::response::Response> {
     let user_id = state
         .local_admin_user_id()
         .cloned()
@@ -147,22 +147,23 @@ async fn local_admin_login(
             ),
             (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
         ],
-        Json(SessionInfo {
-            can_create_datasets: state.is_bootstrap_admin(&account.user_id),
-            prelabel_available: state.prelabel_available(),
-            account,
-            csrf_token: session.csrf,
-        }),
-    ))
+        Json(session_info(&state, account, session.csrf)),
+    )
+        .into_response())
 }
 
-async fn me(State(state): State<ApiState>, headers: HeaderMap) -> ApiResult<impl IntoResponse> {
+async fn me(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+) -> ApiResult<axum::response::Response> {
+    // No cookie means signed out; a cookie the store no longer knows is an
+    // ended session, so the client can tell the user why they were signed out.
     let cookie_token = session_token(&headers)
         .ok_or_else(|| ApiError::Unauthorized("login required".to_string()))?;
     let session = state
         .server_store
         .session(&cookie_token)?
-        .ok_or_else(|| ApiError::Unauthorized("login required".to_string()))?;
+        .ok_or(ApiError::SessionExpired)?;
     let account = session.account;
     tracing::info!(
         event = "auth.completed",
@@ -172,13 +173,46 @@ async fn me(State(state): State<ApiState>, headers: HeaderMap) -> ApiResult<impl
     );
     Ok((
         [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
-        Json(SessionInfo {
-            can_create_datasets: state.is_bootstrap_admin(&account.user_id),
-            prelabel_available: state.prelabel_available(),
-            account,
-            csrf_token: session.csrf_token,
-        }),
-    ))
+        Json(session_info(&state, account, session.csrf_token)),
+    )
+        .into_response())
+}
+
+fn session_info(
+    state: &ApiState,
+    account: labello_domain::UserAccount,
+    csrf_token: String,
+) -> labello_contract::session::SessionInfo {
+    // The wire timestamps keep the domain's serialized form.
+    let timestamp = |value: &labello_domain::Timestamp| {
+        serde_json::to_value(value)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    };
+    labello_contract::session::SessionInfo {
+        can_create_datasets: state.is_bootstrap_admin(&account.user_id),
+        prelabel_available: state.prelabel_available(),
+        account: labello_contract::session::SessionAccount {
+            user_id: account.user_id.to_string(),
+            display_name: account.display_name,
+            github_user_id: account.github_user_id,
+            github_login: account.github_login,
+            created_at: timestamp(&account.created_at),
+            updated_at: timestamp(&account.updated_at),
+        },
+        csrf_token,
+    }
+}
+
+fn wire_role(role: &DatasetRole) -> labello_contract::session::DatasetRole {
+    use labello_contract::session::DatasetRole as Wire;
+    match role {
+        DatasetRole::Annotator => Wire::Annotator,
+        DatasetRole::Reviewer => Wire::Reviewer,
+        DatasetRole::LegacyAdjudicator => Wire::Adjudicator,
+        DatasetRole::DataAdmin => Wire::DataAdmin,
+    }
 }
 
 async fn logout(
@@ -420,7 +454,7 @@ async fn create_dataset_inner(
 async fn list_datasets(
     State(state): State<ApiState>,
     headers: HeaderMap,
-) -> ApiResult<Json<Vec<DatasetSummary>>> {
+) -> ApiResult<Json<Vec<labello_contract::session::DatasetSummary>>> {
     let actor = actor_from_headers(&state, &headers)?;
     let mut summaries = Vec::new();
     tokio::fs::create_dir_all(state.datasets_root())
@@ -501,11 +535,11 @@ async fn list_datasets(
                 0
             }
         };
-        summaries.push(DatasetSummary {
-            dataset_id: metadata.dataset_id,
+        summaries.push(labello_contract::session::DatasetSummary {
+            dataset_id: metadata.dataset_id.to_string(),
             name: metadata.name,
-            roles,
-            total_images,
+            roles: roles.iter().map(wire_role).collect(),
+            total_images: u32::try_from(total_images).unwrap_or(u32::MAX),
         });
     }
     Ok(Json(summaries))

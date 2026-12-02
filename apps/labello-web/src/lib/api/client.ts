@@ -4,18 +4,25 @@ import type {
 	AcquireOutcome,
 	AuthOptions,
 	BoxObjectItem,
+	BuildIdentity,
 	ConfirmBoxObject,
 	ConfirmationReceipt,
+	DatasetSummary,
 	ErrorEnvelope,
 	LabelloPaths,
+	SessionInfo,
 	WorkItemTarget
 } from './contract.js';
 import {
 	ContractMismatch,
 	decodeAcquireOutcome,
+	decodeAuthOptions,
 	decodeBoxObjectItem,
+	decodeBuildIdentity,
+	decodeDatasets,
 	decodeErrorEnvelope,
-	decodeReceipt
+	decodeReceipt,
+	decodeSessionInfo
 } from './decode.js';
 
 /** Why a request produced no usable result. */
@@ -35,10 +42,27 @@ export interface LabelloApiOptions {
 	fetch?: (request: Request) => Promise<Response>;
 	/** Session-bound CSRF token, sent on every unsafe request. */
 	csrfToken?: () => string | undefined;
+	/**
+	 * Called when a request other than the session read is answered 401, so
+	 * the shell can revalidate who is signed in. Never receives the request.
+	 */
+	onUnauthorized?: (failure: ApiFailure) => void;
 }
 
 export interface LabelloApi {
+	/** `GET /me`. A 401 is an answer here: the visitor is signed out. */
+	session(): Promise<ApiResult<SessionInfo>>;
 	authOptions(): Promise<ApiResult<AuthOptions>>;
+	/** Development-only sign-in; the server offers it only on loopback. */
+	localAdminLogin(): Promise<ApiResult<SessionInfo>>;
+	/**
+	 * `csrfToken` binds the request to the session it was read from: if another
+	 * tab changed the session meanwhile, the server rejects it with
+	 * `csrfFailure` instead of ending the other account's session.
+	 */
+	logout(csrfToken?: string): Promise<ApiResult<void>>;
+	datasets(): Promise<ApiResult<DatasetSummary[]>>;
+	buildInformation(): Promise<ApiResult<BuildIdentity>>;
 	acquireBoxObject(body: AcquireBoxObject): Promise<ApiResult<AcquireOutcome>>;
 	displayBoxObject(target: WorkItemTarget): Promise<ApiResult<BoxObjectItem>>;
 	confirmBoxObject(body: ConfirmBoxObject): Promise<ApiResult<ConfirmationReceipt>>;
@@ -79,14 +103,14 @@ async function settle<T>(
 	}
 }
 
-function decodeAuthOptions(value: unknown): AuthOptions {
-	if (typeof value === 'object' && value !== null) {
-		const { githubOauth, localAdminLogin } = value as Record<string, unknown>;
-		if (typeof githubOauth === 'boolean' && typeof localAdminLogin === 'boolean') {
-			return { githubOauth, localAdminLogin };
-		}
-	}
-	throw new ContractMismatch('auth options');
+const nothing = (): void => undefined;
+
+/**
+ * The GitHub sign-in navigation. It leaves the app, so it is a link and not
+ * a fetch; `returnTo` carries only this origin and an in-app path.
+ */
+export function githubSignInHref(next: string, origin = location.origin, baseUrl = '/api'): string {
+	return `${baseUrl}/auth/github/login?${new URLSearchParams({ returnTo: `${origin}${next}` })}`;
 }
 
 /** Typed operations generated from the Rust contract, with failures mapped once. */
@@ -99,20 +123,49 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 	});
 	const csrf: Middleware = {
 		onRequest({ request }) {
+			if (!unsafeMethods.has(request.method)) return request;
+			// A caller that bound the request to one session keeps its token.
+			if (request.headers.has('x-csrf-token')) return request;
 			const token = options.csrfToken?.();
-			if (token && unsafeMethods.has(request.method)) request.headers.set('x-csrf-token', token);
+			if (token) request.headers.set('x-csrf-token', token);
 			return request;
 		}
 	};
 	client.use(csrf);
 
+	// Every 401 outside the session read means the session may have changed.
+	async function watched<T>(pending: Promise<ApiResult<T>>): Promise<ApiResult<T>> {
+		const result = await pending;
+		if (!result.ok && 'status' in result.failure && result.failure.status === 401) {
+			options.onUnauthorized?.(result.failure);
+		}
+		return result;
+	}
+
 	return {
+		session: () => settle(() => client.GET('/me'), decodeSessionInfo),
 		authOptions: () => settle(() => client.GET('/auth/options'), decodeAuthOptions),
+		localAdminLogin: () => settle(() => client.POST('/auth/local-admin'), decodeSessionInfo),
+		logout: (csrfToken) =>
+			settle(
+				() =>
+					client.POST(
+						'/logout',
+						csrfToken ? { headers: { 'x-csrf-token': csrfToken } } : undefined
+					),
+				nothing
+			),
+		datasets: () => watched(settle(() => client.GET('/datasets'), decodeDatasets)),
+		buildInformation: () => settle(() => client.GET('/build-information'), decodeBuildIdentity),
 		acquireBoxObject: (body) =>
-			settle(() => client.POST('/work/box-objects/acquire', { body }), decodeAcquireOutcome),
+			watched(
+				settle(() => client.POST('/work/box-objects/acquire', { body }), decodeAcquireOutcome)
+			),
 		displayBoxObject: (body) =>
-			settle(() => client.POST('/work/box-objects/display', { body }), decodeBoxObjectItem),
+			watched(
+				settle(() => client.POST('/work/box-objects/display', { body }), decodeBoxObjectItem)
+			),
 		confirmBoxObject: (body) =>
-			settle(() => client.POST('/work/box-objects/confirm', { body }), decodeReceipt)
+			watched(settle(() => client.POST('/work/box-objects/confirm', { body }), decodeReceipt))
 	};
 }

@@ -48,6 +48,7 @@ async fn local_admin_login_is_not_found_when_disabled() {
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response_json(response).await["code"], "notFound");
 }
 
 #[tokio::test]
@@ -495,7 +496,10 @@ async fn session_survives_state_recreation_and_logout_invalidates_it() {
     assert!(!cleared.contains("Secure"));
     assert!(cleared.contains("Max-Age=0"));
 
+    // An ended session and a missing cookie are distinct codes, so the client
+    // can say why the user was signed out.
     let expired = app
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/me")
@@ -506,6 +510,17 @@ async fn session_survives_state_recreation_and_logout_invalidates_it() {
         .await
         .unwrap();
     assert_eq!(expired.status(), StatusCode::UNAUTHORIZED);
+    let id = expired.headers()["x-request-id"].to_str().unwrap().to_owned();
+    let error = response_json(expired).await;
+    assert_eq!(error["code"], "sessionExpired");
+    assert_eq!(error["requestId"], id);
+
+    let anonymous = app
+        .oneshot(Request::builder().uri("/me").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response_json(anonymous).await["code"], "unauthenticated");
 }
 
 #[tokio::test]

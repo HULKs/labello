@@ -19,6 +19,9 @@ export default defineConfig({
 		command: `npx vite dev --port ${port} --strictPort`,
 		url: `http://127.0.0.1:${port}/`,
 		reuseExistingServer: false,
-		timeout: 120_000
+		timeout: 120_000,
+		// A release identity for the bundle, so the build-update scenarios can
+		// report a newer server build. Other scenarios report a development build.
+		env: { LABELLO_RELEASE_TAG: 'scenario-web' }
 	}
 });

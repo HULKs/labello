@@ -63,11 +63,22 @@ async fn internal_errors_are_sanitized_and_correlated() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    let request_id = response.headers()["x-request-id"].to_str().unwrap();
-    uuid::Uuid::parse_str(request_id).unwrap();
+    let request_id = response.headers()["x-request-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    uuid::Uuid::parse_str(&request_id).unwrap();
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(body, json!({ "error": "internal server error" }));
+    assert_eq!(
+        body,
+        json!({
+            "code": "internalError",
+            "message": "Internal server error",
+            "fieldErrors": [],
+            "requestId": request_id,
+        })
+    );
     let body = body.to_string();
     assert!(!body.contains("do-not-expose-this-sentinel"));
     assert!(!body.contains(temp.path().to_string_lossy().as_ref()));
@@ -395,9 +406,21 @@ async fn default_filter_captures_one_redacted_diagnostic_for_all_failure_owners(
             .unwrap()
             .contains(broken.path().to_str().unwrap())
     );
+    let request_id = response.headers()["x-request-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
     let body: Value =
         serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
-    assert_eq!(body, json!({"error":"internal server error"}));
+    assert_eq!(
+        body,
+        json!({
+            "code": "internalError",
+            "message": "Internal server error",
+            "fieldErrors": [],
+            "requestId": request_id,
+        })
+    );
 }
 
 #[tokio::test]

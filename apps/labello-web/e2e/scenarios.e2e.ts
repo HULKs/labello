@@ -55,26 +55,24 @@ test('a work URL in a fresh tab reserves nothing until Start labeling', async ({
 	expect(sent.acquire).toBe(1);
 });
 
-test('the start form is the intent: it opens the workflow with its next object', async ({
+test('the workflow form is the intent: it opens the workflow with its next object', async ({
 	page
 }) => {
 	const sent = commands(page);
-	await page.goto('/?scenario=claimed');
-	await page.getByLabel('Dataset ID').fill('ds');
+	await page.goto('/datasets/ds/annotate?scenario=claimed');
 	await page.getByLabel('Workflow ID').fill('bounding_box:pixel');
 	await page.getByRole('button', { name: 'Start labeling' }).click();
 	await expect(page.getByRole('heading', { name: 'Box drawn by an annotator' })).toBeVisible();
 	expect(sent.acquire).toBe(1);
 });
 
-test.describe('the start form submits only for a press the gate admits', () => {
+test.describe('the workflow form submits only for a press the gate admits', () => {
 	const workspaceHeading = (page: Page) =>
 		page.getByRole('heading', { name: 'Box drawn by an annotator' });
 
 	test('Space on Start labeling starts on its keydown, once', async ({ page }) => {
 		const sent = commands(page);
-		await page.goto('/?scenario=claimed');
-		await page.getByLabel('Dataset ID').fill('ds');
+		await page.goto('/datasets/ds/annotate?scenario=claimed');
 		await page.getByLabel('Workflow ID').fill('bounding_box:pixel');
 		await startLabeling(page).focus();
 		await page.keyboard.down('Space');
@@ -88,28 +86,26 @@ test.describe('the start form submits only for a press the gate admits', () => {
 
 	test('a Space press that began on an unfilled form starts nothing', async ({ page }) => {
 		const sent = commands(page);
-		await page.goto('/?scenario=claimed');
-		await page.getByLabel('Dataset ID').fill('ds');
+		await page.goto('/datasets/ds/annotate?scenario=claimed');
 		await startLabeling(page).focus();
 		await page.keyboard.down('Space');
 		await page.getByLabel('Workflow ID').fill('bounding_box:pixel');
 		await startLabeling(page).focus();
 		await page.keyboard.up('Space');
 		await page.waitForTimeout(300);
-		await expect(page).toHaveURL(/\/\?scenario=claimed$/);
+		await expect(page).toHaveURL(/\/datasets\/ds\/annotate\?scenario=claimed$/);
 		expect(sent.acquire).toBe(0);
 	});
 
 	test('a mouse press that began on an unfilled form starts nothing', async ({ page }) => {
 		const sent = commands(page);
-		await page.goto('/?scenario=claimed');
-		await page.getByLabel('Dataset ID').fill('ds');
+		await page.goto('/datasets/ds/annotate?scenario=claimed');
 		await startLabeling(page).hover();
 		await page.mouse.down();
 		await page.getByLabel('Workflow ID').fill('bounding_box:pixel');
 		await page.mouse.up();
 		await page.waitForTimeout(300);
-		await expect(page).toHaveURL(/\/\?scenario=claimed$/);
+		await expect(page).toHaveURL(/\/datasets\/ds\/annotate\?scenario=claimed$/);
 		expect(sent.acquire).toBe(0);
 
 		// A fresh click, begun with both fields filled, starts work.
@@ -118,10 +114,9 @@ test.describe('the start form submits only for a press the gate admits', () => {
 		expect(sent.acquire).toBe(1);
 	});
 
-	test('Enter in a field starts work once', async ({ page }) => {
+	test('Enter in the field starts work once', async ({ page }) => {
 		const sent = commands(page);
-		await page.goto('/?scenario=claimed');
-		await page.getByLabel('Dataset ID').fill('ds');
+		await page.goto('/datasets/ds/annotate?scenario=claimed');
 		await page.getByLabel('Workflow ID').fill('bounding_box:pixel');
 		await page.getByLabel('Workflow ID').press('Enter');
 		await expect(workspaceHeading(page)).toBeVisible();
@@ -194,7 +189,7 @@ test('leaving during retryLater stops the automatic checks', async ({ page }) =>
 	await expect(page.getByRole('heading', { name: 'Objects are almost ready' })).toBeVisible();
 	expect(sent.acquire).toBe(1);
 	await page.getByRole('link', { name: 'Labello' }).click();
-	await expect(page.getByRole('heading', { name: 'Open a workflow' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Datasets', level: 1 })).toBeVisible();
 	// The first automatic check would run after two seconds.
 	await page.waitForTimeout(3_000);
 	expect(sent.acquire).toBe(1);
@@ -203,8 +198,10 @@ test('leaving during retryLater stops the automatic checks', async ({ page }) =>
 test('signs in through local login, then starts labeling', async ({ page }) => {
 	const sent = commands(page);
 	await page.goto(`${workspace}&scenario=signedOut`);
+	await expect(page).toHaveURL(/\/login\?next=/);
 	await page.getByRole('button', { name: 'Sign in as local administrator' }).click();
-	await expect(page.getByText('Signed in as Scenario annotator')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Account: Scenario annotator' })).toBeVisible();
+	await expect(page).toHaveURL(/\/datasets\/ds\/annotate\?workflow=/);
 	await expect(page.getByRole('heading', { name: 'Nothing reserved for you yet' })).toBeVisible();
 	expect(sent.acquire).toBe(0);
 	await startLabeling(page).click();

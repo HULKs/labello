@@ -1,11 +1,17 @@
 import type {
 	AcquireOutcome,
+	AuthOptions,
 	BoxObjectItem,
+	BuildIdentity,
 	ClaimBlockReason,
 	ConfirmationReceipt,
+	DatasetRole,
+	DatasetSummary,
 	ErrorCode,
 	ErrorEnvelope,
-	ObjectSource
+	ObjectSource,
+	SessionEvent,
+	SessionInfo
 } from './contract.js';
 
 /** A response that does not match the generated contract. */
@@ -140,4 +146,112 @@ export function decodeErrorEnvelope(value: unknown): ErrorEnvelope {
 			};
 		})
 	};
+}
+
+function flag(value: unknown, what: string): boolean {
+	if (typeof value !== 'boolean') throw new ContractMismatch(what);
+	return value;
+}
+
+function optionalText(value: unknown, what: string): string | null {
+	if (value === null || value === undefined) return null;
+	return text(value, what);
+}
+
+export function decodeAuthOptions(value: unknown): AuthOptions {
+	const options = record(value, 'auth options');
+	return {
+		githubOauth: flag(options.githubOauth, 'auth options'),
+		localAdminLogin: flag(options.localAdminLogin, 'auth options')
+	};
+}
+
+/** The CSRF value stays in memory; nothing here logs or stores it. */
+export function decodeSessionInfo(value: unknown): SessionInfo {
+	const session = record(value, 'session');
+	const account = record(session.account, 'session account');
+	const csrfToken = text(session.csrfToken, 'session');
+	if (!csrfToken) throw new ContractMismatch('session');
+	return {
+		account: {
+			userId: text(account.userId, 'session account'),
+			displayName: text(account.displayName, 'session account'),
+			githubLogin: optionalText(account.githubLogin, 'session account'),
+			githubUserId: optionalText(account.githubUserId, 'session account'),
+			createdAt: text(account.createdAt, 'session account'),
+			updatedAt: text(account.updatedAt, 'session account')
+		},
+		canCreateDatasets: flag(session.canCreateDatasets, 'session'),
+		prelabelAvailable: flag(session.prelabelAvailable, 'session'),
+		csrfToken
+	};
+}
+
+const datasetRoles: Record<DatasetRole, true> = {
+	annotator: true,
+	reviewer: true,
+	adjudicator: true,
+	data_admin: true
+};
+
+export function decodeDatasets(value: unknown): DatasetSummary[] {
+	if (!Array.isArray(value)) throw new ContractMismatch('dataset list');
+	return value.map((entry) => {
+		const dataset = record(entry, 'dataset summary');
+		if (!Array.isArray(dataset.roles)) throw new ContractMismatch('dataset summary');
+		const totalImages = dataset.totalImages;
+		if (typeof totalImages !== 'number' || !Number.isSafeInteger(totalImages) || totalImages < 0) {
+			throw new ContractMismatch('dataset summary');
+		}
+		return {
+			datasetId: text(dataset.datasetId, 'dataset summary'),
+			name: text(dataset.name, 'dataset summary'),
+			roles: dataset.roles.map((role) => member(role, datasetRoles, 'dataset role')),
+			totalImages
+		};
+	});
+}
+
+export function decodeBuildIdentity(value: unknown): BuildIdentity {
+	const build = record(value, 'build identity');
+	if (!('releaseTag' in build) || !('sourceCommit' in build)) {
+		throw new ContractMismatch('build identity');
+	}
+	return {
+		releaseTag: optionalText(build.releaseTag, 'build identity'),
+		sourceCommit: optionalText(build.sourceCommit, 'build identity')
+	};
+}
+
+// Every event kind the stream can carry. A new kind in Rust fails the
+// TypeScript check here until the shell decides what it invalidates.
+const sessionEventTypes: Record<SessionEvent['type'], true> = {
+	resync: true,
+	datasetChanged: true,
+	datasetJobsChanged: true,
+	jobProgress: true,
+	importProgress: true,
+	importsChanged: true,
+	preferencesChanged: true,
+	heartbeat: true
+};
+
+/**
+ * Decode one stream frame. Only the type is checked strictly; kind-specific
+ * payloads are read by their consumers, which decode their own fields.
+ * Returns `undefined` for anything the contract does not describe.
+ */
+export function decodeSessionEvent(data: string): SessionEvent | undefined {
+	let value: unknown;
+	try {
+		value = JSON.parse(data);
+	} catch {
+		return undefined;
+	}
+	if (typeof value !== 'object' || value === null) return undefined;
+	const { type, datasetId } = value as Record<string, unknown>;
+	if (typeof type !== 'string' || !Object.hasOwn(sessionEventTypes, type)) return undefined;
+	if ((type === 'datasetChanged' || type === 'datasetJobsChanged') && typeof datasetId !== 'string')
+		return undefined;
+	return value as SessionEvent;
 }

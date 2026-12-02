@@ -1,4 +1,4 @@
-import type { ClaimBlockReason, ErrorCode, ObjectSource } from '#lib/api/contract.js';
+import type { ClaimBlockReason, DatasetRole, ErrorCode, ObjectSource } from '#lib/api/contract.js';
 
 /**
  * English product strings (F1). Components read copy from here so a later
@@ -231,8 +231,224 @@ export const shell = {
 	searchActions: (keys: string) => `Search actions (${keys})`,
 	workArea: 'Work area',
 	datasetNav: 'Dataset',
+	datasets: 'Datasets',
+	destination: {
+		annotate: 'Annotate',
+		review: 'Review',
+		inspect: 'Inspect',
+		admin: 'Admin'
+	},
 	annotate: 'Annotate',
-	signedInAs: (name: string) => `Signed in as ${name}`
+	signedInAs: (name: string) => `Signed in as ${name}`,
+	openMenu: 'Open navigation',
+	navigation: 'Navigation',
+	statistics: 'Statistics',
+	settings: 'Settings',
+	about: 'About Labello',
+	account: (name: string) => `Account: ${name}`,
+	signOut: 'Sign out',
+	signingOut: 'Signing out',
+	signOutFailed: 'Couldn’t sign out, so you’re still signed in. Try again.',
+	/** Another tab switched this browser to a different account while sign-out waited. */
+	signOutChanged: {
+		title: (name: string) => `Sign out ${name}?`,
+		body: (name: string) =>
+			`While Labello was getting ready to sign out, this browser switched to ${name} in another tab. Nothing was signed out.`,
+		stay: 'Stay signed in',
+		proceed: (name: string) => `Sign out ${name}`
+	},
+	/** Sign-out is held by work that is not known to be saved; the user decides. */
+	signOutHold: {
+		title: 'Sign out before your work is saved?',
+		anyway: 'Sign out anyway',
+		stalled: {
+			body: 'Still saving… Your work hasn’t reached the server yet. Signing out now may lose changes that aren’t saved.',
+			stay: 'Keep waiting'
+		},
+		unsaved: {
+			body: 'Some changes in this tab aren’t saved yet. Signing out now may lose them.',
+			stay: 'Stay signed in'
+		},
+		failed: {
+			body: 'Labello couldn’t confirm that your work is saved. Signing out now may lose changes that aren’t saved yet.',
+			stay: 'Stay signed in'
+		}
+	},
+	signIn: 'Sign in',
+	sessionCheck: {
+		title: 'Checking your session…',
+		body: 'The account in this browser changed in another tab. Labello is asking the server who is signed in.',
+		failedTitle: 'Couldn’t check your session',
+		failedBody:
+			'The account in this browser changed in another tab, and the server didn’t answer. Check your connection, then try again.',
+		retry: 'Check again'
+	}
+};
+
+export const connection = {
+	label: (status: string) => `Connection: ${status}`,
+	status: {
+		connecting: {
+			title: 'Connecting',
+			body: 'Labello is opening its live connection to the server.'
+		},
+		connected: {
+			title: 'Connected',
+			body: 'Changes from other people and other tabs appear here as they happen.'
+		},
+		reconnecting: {
+			title: 'Reconnecting',
+			body: 'The live connection dropped. Until it is back, Labello checks the server for changes every 20 seconds.'
+		},
+		offline: {
+			title: 'Not connected',
+			body: 'Labello can’t reach the server’s live connection. It checks for changes every 20 seconds and reconnects by itself.'
+		}
+	} satisfies Record<string, Notice>
+};
+
+export const account = {
+	expired: {
+		title: 'Your session ended',
+		body: 'Sign in again to continue where you left off. Unsaved changes stay on this device for your account.'
+	} satisfies Notice,
+	signedOutElsewhere: {
+		title: 'You signed out in another tab',
+		body: 'Sign in again to continue. Unsaved changes stay on this device for your account.'
+	} satisfies Notice,
+	switched: (previous: string, next: string): Notice => ({
+		title: `You’re now signed in as ${next}`,
+		body: `Another tab signed in with a different account. Unsaved changes by ${previous} stay on this device for ${previous}.`
+	})
+};
+
+export const update = {
+	waiting: 'Labello was updated. This tab reloads as soon as your work is saved.',
+	waitingUnsaved:
+		'Labello was updated. This tab reloads once your changes are saved on this device.',
+	blocked: 'This tab still runs the previous version of Labello.',
+	reloadNow: 'Reload now',
+	/** The reload is held by work that is not known to be saved; the user decides. */
+	held: {
+		stalled: 'Still saving… Reloading now may lose changes that aren’t saved yet.',
+		unsaved: 'Some changes in this tab aren’t saved yet, so Labello didn’t reload.',
+		failed: 'Labello couldn’t confirm that your work is saved, so it didn’t reload.'
+	},
+	keepWaiting: 'Keep waiting',
+	keepWorking: 'Keep working',
+	reloadAnyway: 'Reload anyway',
+	reloadAnywayHint: 'Unsaved changes may be lost.',
+	details: 'About this update'
+};
+
+export const about = {
+	title: 'About Labello',
+	body: 'The version of this app and of the server it talks to. Include both when you report a problem.',
+	web: 'This app',
+	server: 'Server',
+	release: 'Release',
+	commit: 'Commit',
+	development: 'Development build',
+	unknown: 'Not recorded',
+	loading: 'Checking the server',
+	unavailable: 'Couldn’t reach the server to read its version.',
+	retry: 'Check again',
+	mismatch: {
+		title: 'This app and the server are different versions',
+		body: 'Reload to get the version that matches the server. Labello waits for your work to be saved first.'
+	} satisfies Notice,
+	copy: 'Copy build details',
+	copied: 'Build details copied.',
+	copyFailed: 'Your browser blocked copying. Select the details below and copy them yourself.',
+	manualCopy: 'Build details',
+	backToWork: 'Back to Labello'
+};
+
+export const catalog = {
+	title: 'Datasets',
+	body: 'Choose a dataset to work on. You see the datasets where you have a role.',
+	images: (count: number) => `${formatCount(count)} ${count === 1 ? 'image' : 'images'}`,
+	roles: {
+		annotator: 'Annotator',
+		reviewer: 'Reviewer',
+		adjudicator: 'Adjudicator (retired)',
+		data_admin: 'Data admin'
+	} satisfies Record<DatasetRole, string>,
+	rolesLabel: 'Your roles',
+	noRoles: 'No role yet',
+	lastOpened: 'Last opened',
+	newDataset: 'New dataset',
+	actionsFor: (name: string) => `Open ${name}`,
+	statisticsFor: (name: string) => `Statistics for ${name}`,
+	empty: {
+		title: 'No datasets yet',
+		body: 'Ask a dataset administrator to add you to a dataset. It appears here once you have a role.'
+	} satisfies Notice,
+	emptyCreator: {
+		title: 'No datasets yet',
+		body: 'Create the first dataset from images on the server, or import one with existing labels.'
+	} satisfies Notice,
+	failed: {
+		title: 'Couldn’t load your datasets',
+		body: 'Check your connection, then try again.'
+	} satisfies Notice,
+	stale: 'Couldn’t refresh the list. It may be out of date.',
+	retry: 'Try again'
+};
+
+export const access = {
+	noDataset: (datasetId: string): Notice => ({
+		title: 'This dataset isn’t available to you',
+		body: `You have no role in a dataset called “${datasetId}”, or it doesn’t exist. Check the address, or choose a dataset from the list.`
+	}),
+	noRole: (destination: string, dataset: string, role: string): Notice => ({
+		title: `${destination} isn’t open to you in ${dataset}`,
+		body: `${destination} needs the ${role} role in this dataset. Ask a dataset administrator for it.`
+	}),
+	noRoleAtAll: (dataset: string): Notice => ({
+		title: `You have no role in ${dataset} yet`,
+		body: 'Ask a dataset administrator to give you a role in this dataset.'
+	}),
+	notCreator: {
+		title: 'Only server administrators can create datasets',
+		body: 'Ask the server operator to create the dataset, or to make you a server administrator.'
+	} satisfies Notice,
+	toDatasets: 'Go to datasets',
+	roleFor: {
+		annotate: 'annotator',
+		review: 'reviewer',
+		inspect: 'any',
+		admin: 'data admin'
+	}
+};
+
+export const overlays = {
+	statistics: 'Statistics',
+	statisticsScope: (scope: string) => (scope === 'all' ? 'All datasets' : scope),
+	statisticsPending:
+		'Progress, leaderboards and daily activity appear here in a later version of this client.',
+	settings: 'Settings',
+	settingsPending:
+		'Your keyboard shortcuts and preferences appear here in a later version of this client.'
+};
+
+export const pending = {
+	body: (screen: string) =>
+		`${screen} isn’t built yet in this client. Use the current Labello app for it until then.`,
+	review: 'Review',
+	inspect: 'Inspect',
+	admin: (section: string) => `Admin: ${section}`,
+	adminSections: {
+		overview: 'Overview',
+		people: 'People',
+		schema: 'Schema',
+		automation: 'Automation',
+		images: 'Images',
+		snapshots: 'Snapshots',
+		exports: 'Exports'
+	},
+	newDataset: 'New dataset',
+	importJob: 'Import'
 };
 
 export const signIn = {
@@ -243,12 +459,15 @@ export const signIn = {
 	github: 'Sign in with GitHub',
 	noMethod:
 		'No sign-in method is configured on this server. Ask the server operator to enable GitHub sign-in.',
-	failed: 'Couldn’t sign in. Check that the Labello server is running, then try again.'
+	failed: 'Couldn’t sign in. Check that the Labello server is running, then try again.',
+	optionsFailed: 'Couldn’t reach the server to see how to sign in.',
+	retry: 'Try again',
+	continuesTo: 'After signing in, you continue where you were.'
 };
 
 export const start = {
 	title: 'Open a workflow',
-	body: 'Enter the dataset and the workflow you want to label.',
+	body: 'Enter the workflow you want to label in this dataset.',
 	dataset: 'Dataset ID',
 	workflow: 'Workflow ID',
 	open: actionCopy.startWork.label,
@@ -647,3 +866,10 @@ export const comparison = {
 	canvasLabel: 'Review comparison',
 	unknownObject: 'Unknown object'
 } as const;
+
+export const notFound = {
+	title: 'This page doesn’t exist',
+	failedTitle: 'This page couldn’t open',
+	body: 'Check the address, or start again from your datasets.',
+	home: 'Go to datasets'
+};

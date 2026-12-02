@@ -12,6 +12,14 @@ import { msw } from 'msw/vite';
 const apiOrigin = process.env.LABELLO_API_ORIGIN ?? 'http://127.0.0.1:8080';
 const contractRoot = fileURLToPath(new URL('../../crates/labello-contract', import.meta.url));
 
+// The bundle's build identity (F10). Release builds set both; anything else is a
+// development build, which never reloads itself on a server mismatch.
+const releaseValue = (name: string): string | null => process.env[name]?.trim() || null;
+const buildIdentity = {
+	releaseTag: releaseValue('LABELLO_RELEASE_TAG'),
+	sourceCommit: releaseValue('LABELLO_SOURCE_COMMIT')
+};
+
 const sameOriginApi: Record<string, ProxyOptions> = {
 	'/api': {
 		target: apiOrigin,
@@ -26,6 +34,7 @@ const sameOriginApi: Record<string, ProxyOptions> = {
 const mockServiceWorker: Plugin = { ...msw({ mode: 'worker-only' }), apply: 'serve' };
 
 export default defineConfig({
+	define: { __LABELLO_BUILD__: JSON.stringify(buildIdentity) },
 	plugins: [
 		mockServiceWorker,
 		tailwindcss(),

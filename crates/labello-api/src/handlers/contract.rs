@@ -111,6 +111,49 @@ pub(super) fn logout(op: TransformOperation<'_>) -> TransformOperation<'_> {
         .response::<413, Json<ErrorEnvelope>>()
 }
 
+fn no_store() -> Value {
+    json!({"required":true,"schema":{"type":"string","const":"no-store"}})
+}
+
+pub(super) fn session(op: TransformOperation<'_>) -> TransformOperation<'_> {
+    op.id("currentSession")
+        .description(
+            "The signed-in account and its CSRF token. No cookie answers `unauthenticated`; \
+             a cookie for an ended session answers `sessionExpired`.",
+        )
+        .security_requirement("session")
+        .response_with::<200, Json<labello_contract::session::SessionInfo>, _>(|mut response| {
+            response.inner().headers.insert(
+                "Cache-Control".into(),
+                serde_json::from_value(no_store()).unwrap(),
+            );
+            response.description("Current session")
+        })
+        .response::<401, Json<ErrorEnvelope>>()
+}
+
+pub(super) fn local_admin_login(op: TransformOperation<'_>) -> TransformOperation<'_> {
+    op.id("localAdminLogin")
+        .description(
+            "Development sign-in as the configured local administrator. Requires an allowed \
+             Origin; answers 404 when the server does not offer it.",
+        )
+        .response_with::<200, Json<labello_contract::session::SessionInfo>, _>(|mut response| {
+            let headers = &mut response.inner().headers;
+            headers.insert(
+                "Cache-Control".into(),
+                serde_json::from_value(no_store()).unwrap(),
+            );
+            headers.insert(
+                "Set-Cookie".into(),
+                serde_json::from_value(header_schema()).unwrap(),
+            );
+            response.description("New session")
+        })
+        .response::<401, Json<ErrorEnvelope>>()
+        .response::<404, Json<ErrorEnvelope>>()
+}
+
 pub(super) fn tutorial_image(mut op: TransformOperation<'_>) -> TransformOperation<'_> {
     let binary = json!({"schema":{"type":"string","format":"binary"}});
     op.inner_mut().responses = Some(serde_json::from_value(json!({

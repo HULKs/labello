@@ -18,6 +18,10 @@ JSON field names and enum wire values are defined by:
 - versioned `labello-domain` types for persisted workflow, dataset, snapshot,
   and offline artifacts.
 
+`SessionInfo` and `DatasetSummary` for `GET /me`, `POST /auth/local-admin` and
+`GET /datasets` are wire types in `crates/labello-contract/src/session.rs`, with
+the same JSON as before; `adjudicator` is reported as a retired role.
+
 Type names in the route tables refer to those definitions. JSON uses each
 type's Serde contract; callers must not infer field names from Rust identifiers.
 Binary image/preview and snapshot-file responses are identified explicitly.
@@ -39,6 +43,10 @@ Dataset access is role-based:
 
 All unsafe methods (`POST`, `PUT`, `PATCH`, and `DELETE`) pass CSRF middleware.
 When a session cookie is present, the request must have exactly one `x-csrf-token` matching the session.
+A cookie for an ended session fails with `sessionExpired` before the token is checked; a
+wrong or missing token fails with `csrfFailure` and leaves the session active. Both are 401,
+so a client must not treat a rejected `POST /logout` as a sign-out: it reads `GET /me`
+(which also returns the current token) before deciding.
 A supplied `Origin` must match the configured allowlist; native clients may omit it. `/auth/local-admin` is the
 middleware exception, but independently requires an allowed `Origin`. OAuth
 state and its flow cookie are validated at the callback. The flow cookie is
@@ -119,9 +127,9 @@ redacted logs. Clients must display the `x-request-id`, not raw internal state.
 | `POST /auth/local-admin` | Public, allowed origin, feature enabled | No body → `SessionInfo` plus session cookie |
 | `GET /auth/github/login` | Public, OAuth enabled | `OAuthLoginRequest` query → temporary provider redirect plus flow cookie |
 | `GET /auth/github/callback` | Public, valid OAuth state/flow cookie | `OAuthCallbackRequest` query → configured browser redirect plus session cookie |
-| `GET /me` | Session | No input → `SessionInfo`, `Cache-Control: no-store` |
+| `GET /me` | Session | No input → `SessionInfo`, `Cache-Control: no-store`. Without a cookie it answers 401 `unauthenticated`; a cookie for an ended or unknown session answers 401 `sessionExpired` |
 | `POST /logout` | Session optional; CSRF when cookie present | No body needed (4 KiB limit) → 204 plus expired session cookie |
-| `GET /datasets` | Session | No input → `DatasetSummary[]` filtered to accessible datasets |
+| `GET /datasets` | Session | No input → `DatasetSummary[]` filtered to accessible datasets; bootstrap administrators also see datasets where they hold no role, with empty `roles` |
 | `GET /datasets/{dataset_id}/configuration` | Data admin | Editable configuration and membership, including opaque `expectedRevision` |
 | `PUT /datasets/{dataset_id}/configuration` | Data admin, CSRF | Complete staged configuration and membership with `expectedRevision` → committed configuration. A stale save returns 409 with field differences in the standard envelope. |
 | `GET /datasets/{dataset_id}/schema-preview` | Source data admin | Portable classes and tasks plus `sourceRevision` |

@@ -13,7 +13,9 @@ import { BoxObjectsWork } from './box-objects.svelte.js';
  */
 const commands = ['start', 'checkAgain', 'reload', 'confirm'] as const;
 /** Members that read state or report the route; they send nothing. */
-const reads = ['view', 'status', 'selection', 'isActive', 'viewFor', 'follow'] as const;
+const reads = ['view', 'status', 'selection', 'saving', 'isActive', 'viewFor', 'follow'] as const;
+/** The shell's session and reload barriers (`SessionGuard`). They are not workflow decisions. */
+const direct = ['state', 'saveBarrier', 'prepareSessionChange'] as const;
 
 const src = fileURLToPath(new URL('../../', import.meta.url));
 const call = new RegExp(`\\b(\\w+)\\.(${commands.join('|')})\\s*\\(`, 'g');
@@ -45,7 +47,7 @@ describe('workflow command routing', () => {
 			...Object.keys(work),
 			...Object.getOwnPropertyNames(Object.getPrototypeOf(work))
 		].filter((name) => name !== 'constructor');
-		expect([...members].sort()).toEqual([...commands, ...reads].sort());
+		expect([...members].sort()).toEqual([...commands, ...reads, ...direct].sort());
 	});
 
 	it('recognises a direct call and a routed one', () => {
