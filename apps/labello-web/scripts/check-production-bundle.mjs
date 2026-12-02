@@ -14,7 +14,9 @@ const forbidden = [
 	'Development scenarios',
 	'Labello component gallery',
 	'Touchline components',
-	'Labello canvas harness'
+	'Labello canvas harness',
+	'Labello pose harness',
+	'Labello comparison harness'
 ];
 
 /**

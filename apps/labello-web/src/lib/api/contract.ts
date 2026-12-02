@@ -65,3 +65,15 @@ export type EditorGeometry = Schemas['EditorGeometry'];
 export type EditorAnnotation = Schemas['EditorAnnotation'];
 export type EditorChange = Schemas['EditorChange'];
 export { default as recordedCapabilities } from '../../../../../crates/labello-contract/tests/fixtures/capabilities.json';
+
+// Pose editing (package 31): pinned templates and four-state slots, and the
+// review projection's original and proposed geometry with its change list.
+export type EditorSlot = Schemas['EditorSlot'];
+export type EditorTemplate = Schemas['EditorTemplate'];
+export type AnnotationEditor = Schemas['AnnotationEditor'];
+export type ReviewWorkspace = Schemas['ReviewWorkspace'];
+export type ReviewChange = Schemas['ReviewChange'];
+export type ProposedAnnotation = Schemas['ProposedAnnotation'];
+export type OriginalDisposition = Schemas['OriginalDisposition'];
+export type DispositionProposal = Schemas['DispositionProposal'];
+export type ExclusionCategory = Schemas['ExclusionCategory'];
