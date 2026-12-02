@@ -14,6 +14,7 @@ import type {
 	WorkspaceTarget
 } from '#lib/api/contract.js';
 import { syntheticFetch } from './canvas/synthetic.js';
+import { DataWorld, type WorldOptions } from './data-world.js';
 import { recorded, recordedWork } from './fixtures.js';
 
 /**
@@ -40,7 +41,10 @@ export const scenarioNames = [
 	'buildUpdate',
 	'buildStuck',
 	'logoutRejected',
-	'githubSignIn'
+	'githubSignIn',
+	'dataAdmin',
+	'inspectStale',
+	'inspectUnknown'
 ] as const;
 
 export type ScenarioName = (typeof scenarioNames)[number];
@@ -61,7 +65,10 @@ export const scenarioDescriptions: Record<ScenarioName, string> = {
 	buildUpdate: 'A new server build appears while a confirmation is saving',
 	buildStuck: 'The server keeps reporting a newer build after a reload',
 	logoutRejected: 'Sign-out is rejected by request verification',
-	githubSignIn: 'Signed out; GitHub sign-in returns at once, signed in'
+	githubSignIn: 'Signed out; GitHub sign-in returns at once, signed in',
+	dataAdmin: 'Data admin of Robot boxes, a server administrator',
+	inspectStale: 'Data admin; the first return to review finds the image changed',
+	inspectUnknown: 'Data admin; the first return to review is saved but its answer is lost'
 };
 
 export function isScenarioName(value: unknown): value is ScenarioName {
@@ -600,10 +607,29 @@ export function createScenarioControls(): ScenarioControls {
 	};
 }
 
+const worldDatasets: WorldOptions['datasets'] = [
+	{ datasetId: 'ds', name: 'Pitch frames', images: 240 },
+	{ datasetId: 'archive', name: 'Archive 2025', images: 1_204 },
+	{ datasetId: 'robots', name: 'Robot boxes', images: 96 }
+];
+
+/** Dataset content for the feature screens: the same world behind every scenario. */
+function dataHandlers(name: ScenarioName): HttpHandler[] {
+	return new DataWorld({
+		datasets: worldDatasets,
+		staleFirstReturn: name === 'inspectStale',
+		loseFirstReturn: name === 'inspectUnknown'
+	}).handlers();
+}
+
 export function scenarioHandlers(
 	name: ScenarioName,
 	controls: ScenarioControls = createScenarioControls()
 ): HttpHandler[] {
+	return [...baseHandlers(name, controls), ...dataHandlers(name)];
+}
+
+function baseHandlers(name: ScenarioName, controls: ScenarioControls): HttpHandler[] {
 	const session = (options: Omit<SessionOptions, 'scenario'> = {}, events?: ScenarioEvents) =>
 		sessionHandlers({ ...options, scenario: name }, events);
 	const server = (options: ServerOptions = {}) => workServer(options, controls);
@@ -658,5 +684,9 @@ export function scenarioHandlers(
 			return [...session({ rejectLogout: true }), ...server()];
 		case 'githubSignIn':
 			return [...session({ signedInAtStart: false, githubOauth: true }), ...server()];
+		case 'dataAdmin':
+		case 'inspectStale':
+		case 'inspectUnknown':
+			return [...session({ accounts: [administrator] }), ...server()];
 	}
 }

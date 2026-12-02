@@ -195,6 +195,18 @@ export const actionCopy = {
 		description: 'Switch between the proposed objects and the submission before correction.'
 	},
 	reset: { label: 'Reset', description: 'Discard your changes to this image.' },
+	nextImage: {
+		label: 'Next image',
+		description: 'Open the next image in this list.'
+	},
+	previousImage: {
+		label: 'Previous image',
+		description: 'Open the previous image in this list.'
+	},
+	returnToReview: {
+		label: 'Return to review',
+		description: 'Reopen completed workflows on this image for a new review, with a reason.'
+	},
 	searchActions: {
 		label: 'Search actions',
 		description: 'Find any action you can take here and its shortcut.'
@@ -1054,4 +1066,196 @@ export const notFound = {
 	failedTitle: 'This page couldn’t open',
 	body: 'Check the address, or start again from your datasets.',
 	home: 'Go to datasets'
+};
+
+const utcFormat = new Intl.DateTimeFormat('en-GB', {
+	timeZone: 'UTC',
+	year: 'numeric',
+	month: 'short',
+	day: 'numeric',
+	hour: '2-digit',
+	minute: '2-digit'
+});
+
+/** Instants as `2 Dec 2026, 09:12 UTC`: the server's day boundaries are UTC. */
+export function formatUtc(instant: string): string {
+	const date = new Date(instant);
+	return Number.isNaN(date.getTime()) ? instant : `${utcFormat.format(date)} UTC`;
+}
+
+const byteUnits = ['bytes', 'KB', 'MB', 'GB', 'TB'] as const;
+
+/** Byte sizes in decimal units with one decimal: `184.2 KB`. */
+export function formatBytes(bytes: number): string {
+	let value = bytes;
+	let unit = 0;
+	while (value >= 1000 && unit < byteUnits.length - 1) {
+		value /= 1000;
+		unit += 1;
+	}
+	return unit === 0 ? `${formatCount(value)} bytes` : `${value.toFixed(1)} ${byteUnits[unit]}`;
+}
+
+/** An event or action identifier read as words: `task_submitted` → `Task submitted`. */
+export function humanize(identifier: string): string {
+	const words = identifier
+		.replace(/([a-z])([A-Z])/g, '$1 $2')
+		.replace(/[_:-]+/g, ' ')
+		.trim()
+		.toLowerCase();
+	return words ? words[0]!.toUpperCase() + words.slice(1) : identifier;
+}
+
+export const inspect = {
+	title: 'Inspect',
+	results: 'Images',
+	search: 'Search images',
+	searchPlaceholder: 'Image ID, hash or path',
+	workflow: 'Workflow',
+	allWorkflows: 'All workflows',
+	status: 'Status',
+	anyStatus: 'Any status',
+	statuses: {
+		pending: 'Pending',
+		in_progress: 'In progress',
+		submitted: 'Awaiting review',
+		needs_correction: 'Needs correction',
+		completed: 'Completed'
+	} as Record<string, string>,
+	statusName: (value: string) => inspect.statuses[value] ?? value,
+	sort: 'Sort',
+	sorts: { path: 'Path', lastChange: 'Last change', status: 'Status' } as const,
+	order: 'Order',
+	ascending: 'Ascending',
+	descending: 'Descending',
+	sortLabel: (sort: string, descending: boolean) =>
+		`Sort: ${sort.toLowerCase()}, ${descending ? 'descending' : 'ascending'}`,
+	moreFilters: 'More filters',
+	moreFiltersCount: (count: number) => (count ? `More filters (${count})` : 'More filters'),
+	className: 'Class',
+	anyClass: 'Any class',
+	classNeedsWorkflow: 'Choose a workflow first. Classes match within it.',
+	actor: 'Changed by',
+	actorHelp: 'Account ID of the person who recorded the change.',
+	action: 'Change',
+	actionHelp: 'Event type, such as task_submitted.',
+	from: 'Changed from (UTC)',
+	until: 'Changed until (UTC)',
+	untilBeforeFrom: 'Choose a day on or after the first day.',
+	eventHelp: 'Actor, change and dates must all match one recorded event. Days are UTC.',
+	clearFilters: 'Clear filters',
+	apply: 'Apply',
+	view: 'View',
+	grid: 'Grid',
+	table: 'Table',
+	count: (total: number) => `${formatCount(total)} ${total === 1 ? 'image' : 'images'}`,
+	counting: 'Counting images…',
+	loadingMore: 'Loading images…',
+	empty: {
+		title: 'No images match',
+		body: 'Change or clear the filters to see more images.'
+	} satisfies Notice,
+	emptyDataset: {
+		title: 'This dataset has no images yet',
+		body: 'Images appear here after a data admin adds them to the dataset.'
+	} satisfies Notice,
+	failed: {
+		title: 'Images couldn’t be loaded',
+		body: 'The server didn’t answer. Check your connection and try again.'
+	} satisfies Notice,
+	retry: 'Retry',
+	restarted: 'The image list changed while you were browsing. It now starts from the top.',
+	changed: 'Images in this dataset changed since the list loaded.',
+	refresh: 'Refresh',
+	columns: {
+		image: 'Image',
+		imageId: 'Image ID',
+		size: 'Size',
+		bytes: 'File size',
+		path: 'Path',
+		workflows: 'Workflows'
+	},
+	tableCaption: 'Images in this dataset',
+	adminColumnsLoading: 'Loading…',
+	tileName: (fileName: string, selected: boolean) =>
+		selected ? `${fileName}, selected` : fileName,
+	detail: {
+		region: 'Image details',
+		close: 'Close image',
+		imageId: 'Image ID',
+		size: 'Size',
+		bytes: 'File size',
+		path: 'Path',
+		knownPaths: (count: number) =>
+			`Show all ${formatCount(count)} known ${count === 1 ? 'path' : 'paths'}`,
+		duplicatePaths: 'Duplicate files',
+		workflowStatus: 'Workflow status',
+		noWorkflows: 'No workflows are configured.',
+		outsideResults: 'Not in the current results',
+		outsideResultsBody:
+			'This image doesn’t match the filters. It stays open until you choose another.',
+		absent: {
+			title: 'This image isn’t in the dataset',
+			body: 'It may have been removed, or the link is mistyped. Choose an image from the list.'
+		} satisfies Notice,
+		forbidden: {
+			title: 'You can’t open this image',
+			body: 'Your roles in this dataset no longer include it. Ask a dataset administrator.'
+		} satisfies Notice,
+		failed: {
+			title: 'This image couldn’t be loaded',
+			body: 'The server didn’t answer. Try again.'
+		} satisfies Notice,
+		overlaysUnavailable:
+			'Overlays aren’t available in this client yet. The image shows without annotations.'
+	},
+	history: {
+		title: 'History',
+		count: (count: number) => `${formatCount(count)} ${count === 1 ? 'event' : 'events'}`,
+		empty: 'Nothing has been recorded for this image yet.',
+		earlier: 'Show earlier events',
+		loading: 'Loading history…',
+		failed: 'History couldn’t be loaded.',
+		sequence: (sequence: string) => `#${sequence}`,
+		decision: (decision: string) => `Decision: ${decision}`,
+		reason: (reason: string) => `“${reason}”`,
+		reviews: (count: number) => `${formatCount(count)} ${count === 1 ? 'review' : 'reviews'}`,
+		exclusion: (category: string) => `Excluded: ${category}`
+	},
+	returnDialog: {
+		title: 'Return to review',
+		body: 'Reopen completed workflows on this image for a new review. Geometry and earlier decisions stay as they are.',
+		workflows: 'Workflows to return',
+		noCompleted: 'No workflow on this image is completed, so nothing can be returned.',
+		reason: 'Reason',
+		reasonHelp: 'Reviewers see this reason. At most 2,000 bytes.',
+		submit: 'Return to review',
+		sending: 'Returning…',
+		problems: {
+			noWorkflow: 'Choose at least one workflow.',
+			tooManyWorkflows: 'Choose at most 100 workflows.',
+			noReason: 'Enter a reason.',
+			reasonTooLong: 'The reason is longer than 2,000 bytes.'
+		},
+		stale: {
+			title: 'This image changed',
+			body: 'Someone changed this image since you opened it. Check the workflows below, then return it again. Your reason is kept.'
+		} satisfies Notice,
+		changed: (workflow: string, before: string, after: string) =>
+			`${workflow}: ${before} → ${after}`,
+		unchanged: 'The selected workflows are unchanged.',
+		reconfirm: 'Return again',
+		unknown: {
+			title: 'We couldn’t tell whether the return was saved',
+			body: 'The connection dropped before the server answered. Retry sends the same return, so it can’t be applied twice.'
+		} satisfies Notice,
+		retry: 'Retry',
+		rejected:
+			'The server refused this return. A workflow may not be completed any more, or someone is working on it.',
+		edit: 'Change selection',
+		done: 'Returned to review.',
+		unavailable: 'Only reviewers and data admins can return workflows.',
+		noDetails:
+			'Workflow status is shown only to data admins, so this client can’t offer a return yet.'
+	}
 };

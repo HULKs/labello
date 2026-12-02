@@ -19,7 +19,8 @@ export type ActionContext =
 	| 'annotateWorkspace'
 	| 'annotateImage'
 	| 'annotateNoImage'
-	| 'review';
+	| 'review'
+	| 'inspect';
 
 export type BindingId =
 	| 'next_image'
@@ -63,6 +64,7 @@ export type ActionGroup =
 	| 'keypoints'
 	| 'view'
 	| 'review'
+	| 'inspect'
 	| 'app';
 
 /**
@@ -367,6 +369,10 @@ const specs = {
 	// A5: the Proposed / Original comparison toggle uses O.
 	toggleOriginal: { shortcuts: ['O'], context: 'review', group: 'review', overflow: 6 },
 	reset: { context: 'workImage', group: 'editing', overflow: 26, destructive: true },
+	// Inspect (package 35). Image navigation follows the gallery convention.
+	nextImage: { shortcuts: ['J'], context: 'inspect', group: 'inspect', overflow: 1 },
+	previousImage: { shortcuts: ['K'], context: 'inspect', group: 'inspect', overflow: 2 },
+	returnToReview: { context: 'inspect', group: 'inspect', overflow: 3 },
 	searchActions: {
 		shortcuts: ['Primary+K'],
 		context: 'global',
@@ -421,7 +427,14 @@ export function contextsOverlap(a: ActionContext, b: ActionContext): boolean {
 			'annotateNoImage',
 			'review'
 		],
-		workImage: ['workWorkspace', 'workImage', 'annotateWorkspace', 'annotateImage', 'review'],
+		workImage: [
+			'workWorkspace',
+			'workImage',
+			'annotateWorkspace',
+			'annotateImage',
+			'review',
+			'inspect'
+		],
 		annotateWorkspace: [
 			'workWorkspace',
 			'workImage',
@@ -431,7 +444,9 @@ export function contextsOverlap(a: ActionContext, b: ActionContext): boolean {
 		],
 		annotateImage: ['workWorkspace', 'workImage', 'annotateWorkspace', 'annotateImage'],
 		annotateNoImage: ['workWorkspace', 'annotateWorkspace', 'annotateNoImage'],
-		review: ['workWorkspace', 'workImage', 'review']
+		review: ['workWorkspace', 'workImage', 'review'],
+		// Inspect shares the image view tools (Fit, original detail) with work.
+		inspect: ['workImage', 'inspect']
 	};
 	return overlapping[a].includes(b);
 }

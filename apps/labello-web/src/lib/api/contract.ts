@@ -122,3 +122,17 @@ export type ProposedAnnotation = Schemas['ProposedAnnotation'];
 export type OriginalDisposition = Schemas['OriginalDisposition'];
 export type DispositionProposal = Schemas['DispositionProposal'];
 export type ExclusionCategory = Schemas['ExclusionCategory'];
+
+// Inspection (package 35).
+export type InspectionPage = Schemas['InspectionPage'];
+export type InspectionQuery = Schemas['InspectionQuery'];
+export type InspectionSort = Schemas['InspectionSort'];
+export type InspectionTile = Schemas['InspectionTile'];
+export type InspectionMetadata = Schemas['InspectionMetadata'];
+export type InspectionReturn = Schemas['InspectionReturn'];
+export type InspectionReturnResult = Schemas['InspectionReturnResult'];
+export type TimelinePage = Schemas['TimelinePage'];
+export type TimelineQuery = Schemas['TimelineQuery'];
+export type TimelineRow = Schemas['TimelineRow'];
+export type Configuration = Schemas['Configuration'];
+export { default as recordedInspectionEvent } from '../../../../../crates/labello-contract/fixtures/inspection-event.json';

@@ -377,6 +377,37 @@ verifies. `npm run test:e2e` captures the gallery at desktop, iPad, phone,
 200% zoom, 320×568 and 320×320, and checks that the page never scrolls
 horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
 
+## Inspect
+
+`/datasets/:id/inspect` browses every image of a dataset in a grid or a table
+(`src/lib/components/inspect/`, decision 12).
+
+- **URL state.** Search, workflow, status, class, event actor and change, the
+  UTC day range, sort, view and the selected image live in the address bar
+  (`inspect/filters.ts`). Return reasons never do. Back closes an open image
+  and returns to the same list position; leaving the route and coming back
+  restores it through a SvelteKit snapshot.
+- **Bounded window.** `inspect/window.svelte.ts` pages forward with the
+  server's opaque cursor and keeps tiles only near the viewport (eight pages
+  by default). Every page's cursor is remembered, so scrolling back reloads an
+  evicted page directly. A stale cursor or a changed index generation starts
+  the list again from the top and says so. A dataset change on the event
+  stream offers **Refresh** instead of moving the list.
+- **Image detail.** The shared viewport shows the Data Saver preview with
+  **Fit** and **Load original detail** (`L`). **Next image** (`J`) and
+  **Previous image** (`K`) step through the list. Data admins see dimensions,
+  file size, all known paths and workflow status, and the table's admin
+  columns, read per visible row. Every member sees the paged history. A linked
+  image outside the current results is shown and marked; an absent or
+  forbidden image has its own notice.
+- **Return to review** (`inspect/return.svelte.ts`) sends 1–100 completed
+  workflows and a reason of at most 2,000 bytes. A stale image keeps the
+  reason, shows what changed and needs a new confirmation with a new request
+  ID; a lost answer retries the identical request. The typed reason survives a
+  reload in session storage.
+- Overlays are not drawn yet: the contract has no member read of an image's
+  current annotations.
+
 ## Content Security Policy
 
 `build/index.html` boots the app with an inline `<script>` that SvelteKit
@@ -435,6 +466,9 @@ production builds, which `npm run check:bundle` enforces.
 | `buildStuck`       | The server reports a newer build even after the reload                                                                   |
 | `logoutRejected`   | Every sign-out is rejected with `csrfFailure`; the tab rechecks `GET /me` and stays signed in                            |
 | `githubSignIn`     | Signed out with GitHub sign-in advertised; the mocked OAuth round trip signs in at once and returns to `returnTo`        |
+| `dataAdmin`        | A server administrator who is data admin of `robots`                                                                     |
+| `inspectStale`     | As `dataAdmin`; the first return to review finds the image changed by someone else                                       |
+| `inspectUnknown`   | As `dataAdmin`; the first return to review is saved but its answer is lost                                               |
 
 Tests hold a tab's `GET /me`, `POST /logout`, local sign-in or box
 confirmation by setting `labello.dev.hold.me`, `.logout`, `.login` or
@@ -457,6 +491,11 @@ returns a replacement assignment at generation 2. In scenario mode,
 `/work/command` (`commandsOffline`), add latency, or hold draft-save answers
 after the server committed them. Scenario sessions use a placeholder CSRF value; no
 fixture or test carries a credential.
+
+Every scenario also serves the same synthetic dataset content for the feature
+screens (`src/lib/dev/data-world.ts`): `ds` with 240 images, `archive` with
+1,204 and `robots` with 96, three workflows, status, history and
+configuration.
 
 ## Live mode
 
