@@ -1,28 +1,34 @@
 import createClient, { type Middleware } from 'openapi-fetch';
 import type {
-	AcquireBoxObject,
-	AcquireOutcome,
+	AcquireWorkspaceItem,
+	AnnotationCommand,
+	AnnotationCommandOutcome,
 	AuthOptions,
-	BoxObjectItem,
 	BuildIdentity,
-	ConfirmBoxObject,
-	ConfirmationReceipt,
 	DatasetSummary,
 	ErrorEnvelope,
 	LabelloPaths,
 	SessionInfo,
-	WorkItemTarget
+	TakeoverResult,
+	WorkspaceDeparture,
+	WorkspaceItem,
+	WorkspaceOutcome,
+	WorkspaceTarget,
+	WorkspaceToken
 } from './contract.js';
 import {
 	ContractMismatch,
-	decodeAcquireOutcome,
 	decodeAuthOptions,
-	decodeBoxObjectItem,
 	decodeBuildIdentity,
+	decodeCommandOutcome,
 	decodeDatasets,
 	decodeErrorEnvelope,
-	decodeReceipt,
-	decodeSessionInfo
+	decodeNothing,
+	decodeSessionInfo,
+	decodeTakeover,
+	decodeWorkspaceItem,
+	decodeWorkspaceOutcome,
+	decodeWorkspaceToken
 } from './decode.js';
 
 /** Why a request produced no usable result. */
@@ -63,9 +69,14 @@ export interface LabelloApi {
 	logout(csrfToken?: string): Promise<ApiResult<void>>;
 	datasets(): Promise<ApiResult<DatasetSummary[]>>;
 	buildInformation(): Promise<ApiResult<BuildIdentity>>;
-	acquireBoxObject(body: AcquireBoxObject): Promise<ApiResult<AcquireOutcome>>;
-	displayBoxObject(target: WorkItemTarget): Promise<ApiResult<BoxObjectItem>>;
-	confirmBoxObject(body: ConfirmBoxObject): Promise<ApiResult<ConfirmationReceipt>>;
+	/** A fresh workspace handle for this document (`POST /workspaces`). */
+	openWorkspace(): Promise<ApiResult<WorkspaceToken>>;
+	acquireWork(body: AcquireWorkspaceItem): Promise<ApiResult<WorkspaceOutcome>>;
+	displayWork(target: WorkspaceTarget): Promise<ApiResult<WorkspaceItem>>;
+	takeOverWork(target: WorkspaceTarget): Promise<ApiResult<TakeoverResult>>;
+	releaseWork(target: WorkspaceTarget): Promise<ApiResult<null>>;
+	leaveWork(body: WorkspaceDeparture): Promise<ApiResult<null>>;
+	workCommand(body: AnnotationCommand): Promise<ApiResult<AnnotationCommandOutcome>>;
 }
 
 const unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -157,15 +168,17 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 			),
 		datasets: () => watched(settle(() => client.GET('/datasets'), decodeDatasets)),
 		buildInformation: () => settle(() => client.GET('/build-information'), decodeBuildIdentity),
-		acquireBoxObject: (body) =>
-			watched(
-				settle(() => client.POST('/work/box-objects/acquire', { body }), decodeAcquireOutcome)
-			),
-		displayBoxObject: (body) =>
-			watched(
-				settle(() => client.POST('/work/box-objects/display', { body }), decodeBoxObjectItem)
-			),
-		confirmBoxObject: (body) =>
-			watched(settle(() => client.POST('/work/box-objects/confirm', { body }), decodeReceipt))
+		openWorkspace: () => watched(settle(() => client.POST('/workspaces'), decodeWorkspaceToken)),
+		acquireWork: (body) =>
+			watched(settle(() => client.POST('/work/acquire', { body }), decodeWorkspaceOutcome)),
+		displayWork: (body) =>
+			watched(settle(() => client.POST('/work/display', { body }), decodeWorkspaceItem)),
+		takeOverWork: (body) =>
+			watched(settle(() => client.POST('/work/takeover', { body }), decodeTakeover)),
+		releaseWork: (body) =>
+			watched(settle(() => client.POST('/work/release', { body }), decodeNothing)),
+		leaveWork: (body) => watched(settle(() => client.POST('/work/leave', { body }), decodeNothing)),
+		workCommand: (body) =>
+			watched(settle(() => client.POST('/work/command', { body }), decodeCommandOutcome))
 	};
 }

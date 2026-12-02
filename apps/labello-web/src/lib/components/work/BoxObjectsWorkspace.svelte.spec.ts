@@ -1,13 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { createLabelloApi, type ApiResult } from '#lib/api/client.js';
-import type { AcquireOutcome } from '#lib/api/contract.js';
-import { recorded } from '#lib/dev/fixtures.js';
+import type { WorkspaceOutcome } from '#lib/api/contract.js';
+import { recorded, recordedWork } from '#lib/dev/fixtures.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import { scenarioCsrfToken, scenarioSelection, type ScenarioName } from '#lib/dev/scenarios.js';
 import { canvas as canvasCopy, start, work as copy } from '#lib/strings/en.js';
-import { BoxObjectsWork } from '#lib/work/box-objects.svelte.js';
+import { WorkCoordinator, type StrandedInput } from '#lib/work/coordinator.svelte.js';
+import { MemoryDrafts } from '#lib/test/memory-drafts.js';
 import WithActions from '#lib/test/WithActions.svelte';
 import BoxObjectsWorkspace from './BoxObjectsWorkspace.svelte';
 
@@ -15,14 +16,18 @@ async function mount(
 	scenario: ScenarioName,
 	options: {
 		start?: boolean;
-		holdAcquire?: (call: number) => Promise<ApiResult<AcquireOutcome>> | undefined;
+		holdAcquire?: (call: number) => Promise<ApiResult<WorkspaceOutcome>> | undefined;
+		drafts?: MemoryDrafts;
+		search?: boolean;
 	} = {}
 ) {
 	const seen: string[] = [];
+	const bodies: string[] = [];
 	const fetch = scenarioFetch(scenario);
 	const api = createLabelloApi({
-		fetch: (request) => {
+		fetch: async (request) => {
 			seen.push(new URL(request.url).pathname);
+			if (request.method === 'POST') bodies.push(await request.clone().text());
 			return fetch(request);
 		},
 		csrfToken: () => scenarioCsrfToken
@@ -31,33 +36,52 @@ async function mount(
 	const imageFetch = (url: string, init: { signal: AbortSignal }) =>
 		fetch(new Request(new URL(url, location.origin), init));
 	let acquires = 0;
-	const work = new BoxObjectsWork({
-		...api,
-		acquireBoxObject: (body) => options.holdAcquire?.(++acquires) ?? api.acquireBoxObject(body)
-	});
-	work.follow(scenarioSelection);
+	const drafts = options.drafts ?? new MemoryDrafts();
+	const work = new WorkCoordinator(
+		{
+			...api,
+			acquireWork: (body) => options.holdAcquire?.(++acquires) ?? api.acquireWork(body)
+		},
+		{ drafts: () => drafts, channel: () => undefined }
+	);
+	work.follow(scenarioSelection, 'scenario-annotator');
 	if (options.start ?? true) work.start(scenarioSelection);
 	const rendered = await render(WithActions, {
 		component: BoxObjectsWorkspace,
-		inner: { work, selection: scenarioSelection, imageFetch }
+		inner: { work, selection: scenarioSelection, imageFetch },
+		search: options.search ?? false
 	});
 	// The workspace renders inside an action scope, as in the shell.
 	const screen = {
-		rerender: (props: { work: BoxObjectsWork; selection: typeof scenarioSelection | undefined }) =>
+		rerender: (props: { work: WorkCoordinator; selection: typeof scenarioSelection | undefined }) =>
 			rendered.rerender({ component: BoxObjectsWorkspace, inner: { ...props, imageFetch } })
 	};
 	const sent = (path: string) => seen.filter((seenPath) => seenPath.endsWith(path)).length;
-	return { work, screen, sent };
+	const confirms = () => bodies.filter((body) => body.includes('"kind":"confirm"')).length;
+	return { work, screen, sent, confirms, drafts };
 }
 
+const source = recordedWork.claimed.item.source ?? recorded.claimed.source;
+
+/** An earlier session's record of the object, as recovery lists it. */
+function earlier(id: string, x: number): StrandedInput {
+	return {
+		id,
+		origin: 'earlierSession',
+		selection: { ...scenarioSelection },
+		imageId: 'img-a',
+		object: 'annotation:ann-1',
+		assignmentId: `assignment-${id}`,
+		geometry: { kind: 'box', x, y: 0.1, width: 0.4, height: 0.4 },
+		device: { key: `key-${id}`, revision: `revision-${id}` }
+	};
+}
 const confirmButton = () => page.getByRole('button', { name: copy.confirm });
 
 describe('box-object workspace', () => {
 	it('names the claimed object and confirms it with the Space shortcut', async () => {
 		await mount('claimed');
-		await expect
-			.element(page.getByRole('heading', { name: copy.source(recorded.claimed.source) }))
-			.toBeVisible();
+		await expect.element(page.getByRole('heading', { name: copy.source(source) })).toBeVisible();
 		const button = confirmButton();
 		await expect.element(button).toHaveAttribute('aria-disabled', 'false');
 		await expect.element(button).toHaveAttribute('aria-keyshortcuts', 'Space');
@@ -128,6 +152,143 @@ describe('box-object workspace', () => {
 		await expect.element(page.getByRole('heading', { name: copy.empty.title })).toBeVisible();
 	});
 
+	it('locks the box while a lost confirmation’s outcome is unknown', async () => {
+		await mount('duplicateReceipt');
+		const left = page.getByLabelText(copy.box.left);
+		await left.fill('20');
+		await confirmButton().click();
+		await expect
+			.element(page.getByRole('alert').filter({ hasText: copy.confirmUnreachable }))
+			.toBeVisible();
+		await expect.element(left).toBeDisabled();
+		await expect.element(left).toHaveValue('20.0');
+	});
+
+	it('lists every unsettled entry, oldest first, until it is copied or discarded', async () => {
+		const { work } = await mount('otherTab');
+		await expect.element(page.getByRole('heading', { name: copy.takeover.title })).toBeVisible();
+		let sequence = 0;
+		const entry = (
+			imageId: string,
+			x: number,
+			origin: StrandedInput['origin'] = 'takeover'
+		): StrandedInput => ({
+			id: `draft/${imageId}#${(sequence += 1)}`,
+			origin,
+			selection: { ...scenarioSelection },
+			imageId,
+			object: 'annotation:ann-1',
+			assignmentId: `assignment-${imageId}`,
+			geometry: { kind: 'box', x, y: 0.1, width: 0.4, height: 0.4 }
+		});
+		work.stranded = [entry('img-a', 0.39)];
+		const panel = page.getByTestId('stranded-changes');
+		const only = { takeover: true, earlier: false };
+		await expect
+			.element(panel.getByRole('heading', { name: copy.stranded.title(1, only) }))
+			.toBeVisible();
+		await expect
+			.element(panel.getByTestId('stranded-values'))
+			.toHaveTextContent('Left 39.0%, Top 10.0%, Width 40.0%, Height 40.0%');
+		// Later strands and an earlier session's record are added, never replacing one shown.
+		work.stranded = [
+			...work.stranded,
+			entry('img-a', 0.45),
+			entry('img-a', 0.41, 'earlierSession')
+		];
+		const both = { takeover: true, earlier: true };
+		await expect
+			.element(panel.getByRole('heading', { name: copy.stranded.title(3, both) }))
+			.toBeVisible();
+		const values = panel.getByTestId('stranded-values');
+		const lefts = () => values.elements().map((value) => value.textContent?.trim().split(',')[0]);
+		await vi.waitFor(() => expect(lefts()).toEqual(['Left 39.0%', 'Left 45.0%', 'Left 41.0%']));
+		await expect
+			.element(panel.getByText(copy.stranded.entry('img-a', 'earlierSession')))
+			.toBeVisible();
+		// The read-only notice and Take over stay available beside it.
+		await expect.element(page.getByRole('button', { name: 'Take over' })).toBeVisible();
+		expect(work.hasUnsavedInput).toBe(true);
+		expect(work.leavingLosesInput).toBe(true);
+		await panel.getByRole('button', { name: 'Discard my changes' }).click();
+		await page.getByRole('dialog').getByRole('button', { name: 'Discard them' }).click();
+		await expect.element(panel).not.toBeInTheDocument();
+		expect(work.hasUnsavedInput).toBe(false);
+		expect(work.leavingLosesInput).toBe(false);
+	});
+
+	it('discards from command search exactly what its confirmation listed, keeping later arrivals', async () => {
+		const drafts = new MemoryDrafts();
+		const { work } = await mount('otherTab', { drafts, search: true });
+		await expect.element(page.getByRole('heading', { name: copy.takeover.title })).toBeVisible();
+		for (const id of ['a', 'b']) drafts.records.set(`key-${id}`, { revision: `revision-${id}` });
+		work.stranded = [earlier('a', 0.39)];
+		const panel = page.getByTestId('stranded-changes');
+		await expect.element(panel).toBeVisible();
+
+		await userEvent.keyboard('{Control>}k{/Control}');
+		await expect.element(page.getByRole('dialog', { name: 'Search actions' })).toBeVisible();
+		await userEvent.keyboard('Discard my changes');
+		await expect.element(page.getByRole('option', { name: /Discard my changes/ })).toBeVisible();
+		await userEvent.keyboard('{Enter}');
+		const ask = page.getByRole('dialog', { name: copy.stranded.discard.title(1) });
+		await expect.element(ask).toBeVisible();
+		await expect
+			.element(ask.getByText('Left 39.0%, Top 10.0%, Width 40.0%, Height 40.0%'))
+			.toBeVisible();
+		// Nothing goes before the user confirms.
+		expect(work.stranded.map((entry) => entry.id)).toEqual(['a']);
+
+		// Another tab's newer edit arrives while the confirmation is open.
+		work.stranded = [...work.stranded, earlier('b', 0.41)];
+		await expect.element(ask.getByText(copy.stranded.discard.arrived(1))).toBeVisible();
+		await expect.element(ask.getByText(/Left 41\.0%/)).not.toBeInTheDocument();
+		await ask.getByRole('button', { name: 'Discard them' }).click();
+		await expect.element(ask).not.toBeInTheDocument();
+		expect(work.stranded.map((entry) => entry.id)).toEqual(['b']);
+		await vi.waitFor(() => expect([...drafts.records.keys()]).toEqual(['key-b']));
+		await expect.element(panel.getByText(/Left 41\.0%/)).toBeVisible();
+	});
+
+	it('lists a row below the fold in the discard confirmation, and Keep them discards nothing', async () => {
+		const { work } = await mount('otherTab');
+		await expect.element(page.getByRole('heading', { name: copy.takeover.title })).toBeVisible();
+		work.stranded = Array.from({ length: 30 }, (_, index) => earlier(`row-${index}`, index / 100));
+		const panel = page.getByTestId('stranded-changes');
+		const rows = panel.getByTestId('stranded-values');
+		await vi.waitFor(() => expect(rows.elements()).toHaveLength(30));
+		const last = rows.elements().at(-1);
+		expect(last && last.getBoundingClientRect().top).toBeGreaterThan(window.innerHeight);
+
+		await panel.getByRole('button', { name: 'Discard my changes' }).click();
+		const ask = page.getByRole('dialog', { name: copy.stranded.discard.title(30) });
+		await expect.element(ask).toBeVisible();
+		const listed = ask.getByTestId('discard-list').getByRole('listitem');
+		await vi.waitFor(() => expect(listed.elements()).toHaveLength(30));
+		await expect
+			.element(ask.getByText('Left 29.0%, Top 10.0%, Width 40.0%, Height 40.0%'))
+			.toBeInTheDocument();
+		await ask.getByRole('button', { name: copy.stranded.discard.cancel }).click();
+		await expect.element(ask).not.toBeInTheDocument();
+		expect(work.stranded).toHaveLength(30);
+	});
+
+	it('keeps Confirm unavailable after a failed recovery scan until the device is checked again', async () => {
+		const drafts = new MemoryDrafts();
+		drafts.fail('others');
+		const { confirms, work } = await mount('claimed', { drafts });
+		await vi.waitFor(() => expect(work.draft?.recovery).toBe('failed'), { timeout: 3000 });
+		const notice = page.getByTestId('recovery-failed');
+		await expect.element(notice.getByText(copy.recoveryFailed.title)).toBeVisible();
+		await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'true');
+		await userEvent.keyboard(' ');
+		await new Promise((done) => setTimeout(done, 50));
+		expect(confirms()).toBe(0);
+		await notice.getByRole('button', { name: 'Check this device again' }).click();
+		await expect.element(notice).not.toBeInTheDocument();
+		await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'false');
+	});
+
 	it('reserves nothing on a work URL until Start labeling is pressed', async () => {
 		const { sent } = await mount('claimed', { start: false });
 		const notice = page
@@ -140,10 +301,9 @@ describe('box-object workspace', () => {
 			.toHaveAccessibleDescription(`${copy.notStartedReason} ${copy.confirmShortcutHint}`);
 		await userEvent.keyboard(' ');
 		expect(sent('/acquire')).toBe(0);
+		expect(sent('/workspaces')).toBe(0);
 		await notice.getByRole('button', { name: start.open }).click();
-		await expect
-			.element(page.getByRole('heading', { name: copy.source(recorded.claimed.source) }))
-			.toBeVisible();
+		await expect.element(page.getByRole('heading', { name: copy.source(source) })).toBeVisible();
 		expect(sent('/acquire')).toBe(1);
 	});
 
@@ -153,17 +313,17 @@ describe('box-object workspace', () => {
 	] as const)(
 		'cannot confirm the previous object %s without a workflow',
 		async (_when, followed) => {
-			const { work, screen, sent } = await mount('claimed');
+			const { work, screen, confirms } = await mount('claimed');
 			await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'false');
 			await screen.rerender({ work, selection: undefined });
-			if (followed) work.follow(undefined);
+			if (followed) work.follow(undefined, 'scenario-annotator');
 			await expect.element(page.getByRole('heading', { name: start.title })).toBeVisible();
 			await expect.element(page.getByRole('link', { name: start.choose })).toBeVisible();
 			await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'true');
 			await userEvent.keyboard(' ');
 			await confirmButton().click({ force: true });
 			await new Promise((done) => setTimeout(done, 50));
-			expect(sent('/confirm')).toBe(0);
+			expect(confirms()).toBe(0);
 		}
 	);
 
@@ -173,21 +333,23 @@ describe('box-object workspace', () => {
 	] as const)(
 		'keeps the live region quiet when a held next acquire answers after the visitor %s',
 		async (_where, destination) => {
-			let answer: (value: ApiResult<AcquireOutcome>) => void = () => {};
-			const held = new Promise<ApiResult<AcquireOutcome>>((resolve) => (answer = resolve));
+			let answer: (value: ApiResult<WorkspaceOutcome>) => void = () => {};
+			const held = new Promise<ApiResult<WorkspaceOutcome>>((resolve) => (answer = resolve));
 			const { work, screen } = await mount('claimed', {
 				holdAcquire: (call) => (call === 2 ? held : undefined)
 			});
 			const status = page.getByTestId('work-status');
 			await confirmButton().click();
-			await expect.element(status).toHaveTextContent(copy.confirmedNext);
+			await expect.element(page.getByRole('heading', { name: copy.empty.title })).toBeVisible();
+			await page.getByRole('button', { name: copy.checkAgain }).click();
+			await expect.element(status).toHaveTextContent(copy.confirmed);
 
 			// The Labello link leaves the workflow ...
 			await screen.rerender({ work, selection: undefined });
-			work.follow(undefined);
+			work.follow(undefined, 'scenario-annotator');
 			// ... and Back, or another workflow's link, shows an idle workspace.
 			await screen.rerender({ work, selection: { ...destination } });
-			work.follow({ ...destination });
+			work.follow({ ...destination }, 'scenario-annotator');
 			await expect
 				.element(page.getByRole('heading', { name: copy.notStarted.title }))
 				.toBeVisible();
@@ -202,4 +364,67 @@ describe('box-object workspace', () => {
 				.toBeVisible();
 		}
 	);
+
+	it('shows another tab’s object read-only and takes it over with one decision', async () => {
+		await mount('otherTab');
+		const notice = page
+			.getByRole('status')
+			.filter({ has: page.getByRole('heading', { name: copy.takeover.title }) });
+		await expect.element(notice).toBeVisible();
+		await expect
+			.element(page.getByRole('group', { name: copy.box.legend }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(confirmButton())
+			.toHaveAccessibleDescription(`${copy.readOnlyReason} ${copy.confirmShortcutHint}`);
+		await notice.getByRole('button', { name: 'Take over' }).click();
+		await expect.element(page.getByLabelText(copy.box.left)).toBeEnabled();
+		await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'false');
+	});
+
+	it('says "Saved on this device" only after the device commit', async () => {
+		const drafts = new MemoryDrafts();
+		await mount('claimed', { drafts });
+		const left = page.getByLabelText(copy.box.left);
+		await expect.element(left).toBeEnabled();
+		drafts.hold();
+		await left.fill('20');
+		const status = page.getByTestId('save-status');
+		await expect.element(status).toHaveTextContent(copy.save.deviceSaving);
+		drafts.release();
+		await expect.element(status).toHaveTextContent(copy.save.device);
+	});
+
+	it('blocks editing after a failed device read until Retry, without deciding silently (D12)', async () => {
+		const drafts = new MemoryDrafts();
+		drafts.fail('read');
+		await mount('claimed', { drafts });
+		const dialog = page.getByRole('dialog', { name: copy.protection.title });
+		await expect.element(dialog).toBeVisible();
+		await expect.element(page.getByLabelText(copy.box.left)).toBeDisabled();
+		await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'true');
+		// Retry is the primary, least destructive choice and takes focus.
+		const retry = dialog.getByRole('button', { name: copy.retry });
+		await expect.element(retry).toHaveFocus();
+		await retry.click();
+		await expect.element(dialog).not.toBeInTheDocument();
+		await expect.element(page.getByLabelText(copy.box.left)).toBeEnabled();
+		expect(drafts.calls.filter((call) => call === 'read')).toHaveLength(2);
+	});
+
+	it('keeps the protection choice after Escape and continues unprotected only on request', async () => {
+		const drafts = new MemoryDrafts();
+		drafts.fail('read');
+		await mount('claimed', { drafts });
+		const dialog = page.getByRole('dialog', { name: copy.protection.title });
+		await expect.element(dialog).toBeVisible();
+		await userEvent.keyboard('{Escape}');
+		await expect.element(dialog).not.toBeInTheDocument();
+		await expect.element(page.getByLabelText(copy.box.left)).toBeDisabled();
+		const inline = page.getByRole('alert').filter({ hasText: copy.protection.title });
+		await inline.getByRole('button', { name: 'Continue without local protection' }).click();
+		await expect.element(page.getByLabelText(copy.box.left)).toBeEnabled();
+		await page.getByLabelText(copy.box.left).fill('20');
+		await expect.element(page.getByTestId('save-status')).toHaveTextContent(copy.save.unprotected);
+	});
 });

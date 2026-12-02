@@ -1,20 +1,27 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { resolve } from '$app/paths';
 	import type { ApiFailure } from '#lib/api/client.js';
+	import type { BoxGeometry, WorkspaceItem } from '#lib/api/contract.js';
 	import { work as copy, start } from '#lib/strings/en.js';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
+	import { findFeedback } from '#lib/feedback/feedback.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
 	import OfferedActionButton from '#lib/components/actions/OfferedActionButton.svelte';
 	import type {
-		BoxObjectsWork,
 		ItemIdentity,
+		WorkCoordinator,
 		WorkflowSelection
-	} from '#lib/work/box-objects.svelte.js';
+	} from '#lib/work/coordinator.svelte.js';
 	import type { ImageFetch } from '#lib/canvas/image-source.svelte.js';
+	import BoxFields from './BoxFields.svelte';
+	import DraftDecisions from './DraftDecisions.svelte';
 	import ObjectImage from './ObjectImage.svelte';
 	import OutcomeNotice from './OutcomeNotice.svelte';
+	import SaveStatus from './SaveStatus.svelte';
+	import StrandedChanges from './StrandedChanges.svelte';
+	import WorkGuard from './WorkGuard.svelte';
 
 	let {
 		work,
@@ -22,7 +29,7 @@
 		imageFetch,
 		chooser
 	}: {
-		work: BoxObjectsWork;
+		work: WorkCoordinator;
 		selection: WorkflowSelection | undefined;
 		/** How the claimed image is fetched; the same-origin API by default. */
 		imageFetch?: ImageFetch;
@@ -30,26 +37,38 @@
 		chooser?: Snippet;
 	} = $props();
 
+	const feedback = findFeedback();
 	const taskId = $derived(selection?.taskId ?? '');
 	// The coordinator decides whether this route's workflow is the one it holds;
 	// anything else renders as idle, so no decision reaches an object not on screen.
 	const view = $derived(work.viewFor(selection));
+	const draft = $derived(work.draftFor(selection));
 	const started = $derived(work.isActive(selection));
 	const claimed = $derived(view.kind === 'claimed' ? view : undefined);
+	const readOnly = $derived(view.kind === 'readOnly' ? view : undefined);
+	const shown = $derived<WorkspaceItem | undefined>(claimed?.item ?? readOnly?.item);
 	const target = $derived<ItemIdentity | undefined>(
-		claimed && selection
-			? {
-					selection,
-					imageId: claimed.item.imageId,
-					assignmentId: claimed.item.assignmentId
-				}
+		shown && selection
+			? { selection, imageId: shown.imageId, assignmentId: shown.assignmentId }
 			: undefined
 	);
 	const confirmation = $derived(claimed?.confirmation);
+	const editable = $derived(work.editable(target));
+	const protecting = $derived(
+		draft?.protection === 'reading' ||
+			draft?.protection === 'readFailed' ||
+			!!draft?.conflict ||
+			draft?.recovery === 'scanning' ||
+			draft?.recovery === 'failed'
+	);
 	const canConfirm = $derived(
-		!!claimed?.displayed && confirmation?.kind !== 'sending' && confirmation?.kind !== 'conflict'
+		!!claimed?.displayed &&
+			!protecting &&
+			confirmation?.kind !== 'sending' &&
+			confirmation?.kind !== 'conflict'
 	);
 	const sending = $derived(confirmation?.kind === 'sending');
+	const unprotected = $derived(draft?.protection === 'declined');
 
 	function failureNotice(failure: ApiFailure) {
 		if (failure.kind === 'rejected') {
@@ -70,6 +89,36 @@
 		return id.length > 24 ? `${id.slice(0, 12)}…${id.slice(-8)}` : id;
 	}
 
+	const serverProblem = $derived.by(() => {
+		if (!draft || draft.sequence <= draft.serverSequence) return undefined;
+		const failure = draft.serverFailure;
+		if (draft.serverStatus === 'unreachable') {
+			return unprotected ? copy.save.serverUnreachableUnprotected : copy.save.serverUnreachable;
+		}
+		if (draft.serverStatus !== 'failed') return undefined;
+		if (failure?.kind === 'blocked' && failure.reason === 'requiresUpgradedDataset') {
+			return copy.save.upgradeRequired;
+		}
+		return unprotected ? copy.save.serverFailedUnprotected : copy.save.serverFailed;
+	});
+
+	// "Restored unsaved changes" with Discard, as an undoable toast (8 s).
+	let announcedRestore = 0;
+	$effect(() => {
+		const restored = draft?.restored ?? 0;
+		if (restored <= announcedRestore) return;
+		announcedRestore = restored;
+		untrack(() => {
+			const restoredTarget = target;
+			feedback?.toast(copy.restored, {
+				action: {
+					label: copy.discard,
+					run: () => work.discardRestored(restoredTarget)
+				}
+			});
+		});
+	});
+
 	// The catalogue's Confirm & next: Space by default, once per fresh press, and
 	// never while typing, in a menu or dialog, or when Space activates a focused control.
 	offerAction('confirmAndNext', {
@@ -79,20 +128,26 @@
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col" data-testid="box-objects-workspace" data-view={view.kind}>
-	<!-- Context bar: pass and workflow -->
+	<!-- Context bar: pass, workflow and save state -->
 	<div class="flex h-14 shrink-0 items-center gap-3 border-b border-lb-rule bg-lb-surface px-4">
 		<h1 class="text-lg font-semibold text-lb-ink">{copy.pass}</h1>
 		{#if taskId}
-			<span class="truncate font-mono text-sm text-lb-muted" title={taskId}>
+			<span class="min-w-0 flex-1 truncate font-mono text-sm text-lb-muted" title={taskId}>
 				{copy.workflowLabel(taskId)}
 			</span>
 		{/if}
+		<!-- The save state never truncates; the workflow ID gives way first. -->
+		<span class="ml-auto shrink-0"><SaveStatus {draft} /></span>
 	</div>
 
-	<!-- Canvas well. The claimed image shows in the shared viewport; the editor arrives with package 32. -->
+	<!-- Canvas well: the object's image in the shared viewport, then its details and the interim box fields. -->
 	<div
-		class={['flex min-h-0 flex-1 flex-col bg-lb-ground', !claimed && 'px-6 py-8 sm:px-10 sm:py-12']}
+		class={[
+			'flex min-h-0 flex-1 flex-col bg-lb-ground',
+			!shown && 'gap-8 px-6 py-8 sm:px-10 sm:py-12'
+		]}
 	>
+		{#if !shown}<StrandedChanges {work} {selection} />{/if}
 		{#if !selection}
 			{#if chooser}
 				{@render chooser()}
@@ -111,30 +166,62 @@
 			</OutcomeNotice>
 		{:else if view.kind === 'idle' || view.kind === 'acquiring'}
 			<p role="status" class="text-lb-muted">{copy.acquiring}</p>
-		{:else if claimed}
+		{:else if shown}
 			<section aria-labelledby="item-title" class="flex min-h-0 flex-1 flex-col">
-				{#if claimed.displayed && selection}
+				{#if selection && (readOnly || claimed?.displayed)}
 					<ObjectImage
 						datasetId={selection.datasetId}
-						imageId={claimed.item.imageId}
+						imageId={shown.imageId}
 						fetch={imageFetch}
 						class="min-h-0 flex-1"
 					/>
 				{/if}
 				<div
-					class="flex shrink-0 flex-col gap-3 border-t border-lb-rule bg-lb-surface px-4 py-3 sm:flex-row sm:items-baseline sm:gap-6"
+					class="flex max-h-[60%] shrink-0 flex-col gap-4 overflow-y-auto border-t border-lb-rule bg-lb-surface px-4 py-3"
 				>
-					<h2 id="item-title" class="text-lg font-bold">{copy.source(claimed.item.source)}</h2>
-					<dl class="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
-						<dt class="text-lb-muted">{copy.imageLabel}</dt>
-						<dd class="truncate font-mono text-lb-ink" title={claimed.item.imageId}>
-							{shortenId(claimed.item.imageId)}
-						</dd>
-						<dt class="text-lb-muted">{copy.objectLabel}</dt>
-						<dd class="truncate font-mono text-lb-ink">{copy.sourceId(claimed.item.source)}</dd>
-					</dl>
-					{#if !claimed.displayed}
+					<StrandedChanges {work} {selection} />
+					<div class="flex flex-col gap-3 sm:flex-row sm:items-baseline sm:gap-6">
+						{#if shown.source}
+							<h2 id="item-title" class="text-lg font-bold">{copy.source(shown.source)}</h2>
+						{/if}
+						<dl class="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+							<dt class="text-lb-muted">{copy.imageLabel}</dt>
+							<dd class="truncate font-mono text-lb-ink" title={shown.imageId}>
+								{shortenId(shown.imageId)}
+							</dd>
+							{#if shown.source}
+								<dt class="text-lb-muted">{copy.objectLabel}</dt>
+								<dd class="truncate font-mono text-lb-ink">{copy.sourceId(shown.source)}</dd>
+							{/if}
+						</dl>
+					</div>
+					{#if readOnly}
+						<OutcomeNotice
+							state="pending"
+							title={copy.takeover.title}
+							body={readOnly.takeover.kind === 'lost' ? copy.takeover.lost : copy.takeover.body}
+						>
+							{#snippet actions()}
+								<OfferedActionButton
+									id="takeOver"
+									variant="primary"
+									busy={readOnly.takeover.kind === 'sending'}
+									run={() => target && work.takeOver(target)}
+								/>
+								<OfferedActionButton id="checkForWork" run={() => work.checkAgain(selection)} />
+							{/snippet}
+						</OutcomeNotice>
+					{:else if claimed && !claimed.displayed}
 						<p role="status" class="text-lb-muted">{copy.opening}</p>
+					{:else if draft?.protection === 'reading'}
+						<p role="status" class="text-lb-muted">{copy.protection.reading}</p>
+					{/if}
+					{#if draft && !readOnly}
+						<BoxFields
+							geometry={draft.local}
+							disabled={!editable}
+							onchange={(geometry: BoxGeometry) => work.edit(target, geometry)}
+						/>
 					{/if}
 				</div>
 			</section>
@@ -185,7 +272,25 @@
 	<div
 		class="flex min-h-16 shrink-0 flex-wrap items-center justify-end gap-3 border-t border-lb-rule bg-lb-surface px-4 py-2"
 	>
-		<div class="mr-auto min-w-0 flex-1 basis-64" aria-live="assertive">
+		<div class="mr-auto flex min-w-0 flex-1 basis-64 flex-col gap-2" aria-live="assertive">
+			<WorkGuard {work} {selection} />
+			<DraftDecisions {work} {draft} {target} />
+			{#if draft?.device === 'failed' && draft.sequence > draft.deviceSequence}
+				<div class="flex flex-wrap items-center gap-3" role="alert">
+					<p class="text-sm text-lb-ink">{copy.device.failed}</p>
+					<OfferedActionButton
+						id="retryDeviceSave"
+						size="sm"
+						run={() => work.retryDeviceSave(target)}
+					/>
+				</div>
+			{/if}
+			{#if serverProblem}
+				<div class="flex flex-wrap items-center gap-3" role="alert">
+					<p class="text-sm text-lb-ink">{serverProblem}</p>
+					<OfferedActionButton id="retrySave" size="sm" run={() => work.retrySave(target)} />
+				</div>
+			{/if}
 			{#if confirmation?.kind === 'conflict'}
 				<div class="flex flex-wrap items-center gap-3" role="alert">
 					<p class="text-sm text-lb-ink">{copy.conflict}</p>
@@ -205,6 +310,8 @@
 						run={() => work.confirm(target)}
 					/>
 				</div>
+			{:else if confirmation?.kind === 'blocked'}
+				<p class="text-sm text-lb-ink" role="alert">{copy.commandBlocked[confirmation.reason]}</p>
 			{:else if confirmation?.kind === 'failed'}
 				{@const notice = failureNotice(confirmation.failure)}
 				<p class="text-sm text-lb-ink" role="alert">
@@ -215,7 +322,11 @@
 				</p>
 			{:else if !claimed && selection}
 				<p class="text-sm text-lb-faint" id="confirm-unavailable">
-					{started ? copy.unavailableReason : copy.notStartedReason}
+					{readOnly
+						? copy.readOnlyReason
+						: started
+							? copy.unavailableReason
+							: copy.notStartedReason}
 				</p>
 			{/if}
 		</div>

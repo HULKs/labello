@@ -1,9 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
-import { createLabelloApi } from '#lib/api/client.js';
-import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
-import { scenarioCsrfToken, scenarioSelection } from '#lib/dev/scenarios.js';
-import { BoxObjectsWork } from './box-objects.svelte.js';
-import { sessionGuardContract } from './session-guard.contract.js';
+import { describe, expect, it } from 'vitest';
 import { isGuardResult, settleGuard, type GuardResult } from './session-guard.js';
 
 describe('settling a guard call', () => {
@@ -26,39 +21,5 @@ describe('settling a guard call', () => {
 	});
 });
 
-sessionGuardContract('BoxObjectsWork', () => {
-	const gates: (() => void)[] = [];
-	let holdConfirm = false;
-	const fetch = scenarioFetch('claimed');
-	const api = createLabelloApi({
-		baseUrl: 'http://labello.test/api',
-		csrfToken: () => scenarioCsrfToken,
-		fetch: async (request) => {
-			if (holdConfirm && request.url.endsWith('/confirm')) {
-				await new Promise<void>((resolve) => gates.push(resolve));
-			}
-			return fetch(request);
-		}
-	});
-	const work = new BoxObjectsWork(api, { operationId: () => 'op-contract' });
-	return {
-		guard: work,
-		async startWrite() {
-			work.follow(scenarioSelection);
-			work.start(scenarioSelection);
-			await vi.waitFor(() => {
-				expect(work.view.kind === 'claimed' && work.view.displayed).toBe(true);
-			});
-			const view = work.view;
-			if (view.kind !== 'claimed') throw new Error('No object to confirm');
-			holdConfirm = true;
-			work.confirm({
-				selection: scenarioSelection,
-				imageId: view.item.imageId,
-				assignmentId: view.item.assignmentId
-			});
-			await vi.waitFor(() => expect(gates).toHaveLength(1));
-			return () => gates.shift()?.();
-		}
-	};
-});
+// The work coordinator runs `sessionGuardContract` through `workSessionGuard`
+// in coordinator.spec.ts.

@@ -21,9 +21,10 @@
 	import { overlayFrom, withOverlay, type Overlay } from '#lib/navigation/overlays.js';
 	import { queryKeys } from '#lib/query.js';
 	import { shell, work as workCopy } from '#lib/strings/en.js';
-	import { BoxObjectsWork } from '#lib/work/box-objects.svelte.js';
+	import { WorkCoordinator } from '#lib/work/coordinator.svelte.js';
+	import { workSessionGuard } from '#lib/work/session-barrier.js';
 	import { workflowFromRoute } from '#lib/work/route.js';
-	import { settleGuard, stallAfter, within, type GuardResult } from '#lib/work/session-guard.js';
+	import { stallAfter, within, type GuardResult } from '#lib/work/session-guard.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Dialog } from '#lib/components/ui/dialog/index.js';
 	import OutcomeNotice from '#lib/components/work/OutcomeNotice.svelte';
@@ -60,7 +61,7 @@
 			onUnauthorized: () => identity.revalidate()
 		})
 	);
-	const work = provideWork(new BoxObjectsWork(api));
+	const work = provideWork(new WorkCoordinator(api));
 
 	const sessionQuery = createQuery(() => ({
 		queryKey: queryKeys.session,
@@ -157,7 +158,8 @@
 
 	// A command on its way to the server must land before the tab reloads, even
 	// after the user left the workspace that sent it.
-	onDestroy(barrier.guard(work));
+	const sessionGuard = workSessionGuard(work);
+	onDestroy(barrier.guard(sessionGuard));
 
 	// --- routes and access ------------------------------------------------------
 
@@ -205,11 +207,12 @@
 		}
 	});
 
-	// The one place the tab's route reaches the coordinator. Leaving a workflow,
-	// switching to another or signing out deactivates it; nothing here claims.
+	// The one place the tab's route and account reach the coordinator. Leaving a
+	// workflow, switching to another or signing out deactivates it; nothing here
+	// claims. Before a logout request, call `work.prepareSessionChange()`.
 	$effect(() => {
 		const route = signedIn && access.kind === 'allowed' ? routeWorkflow : undefined;
-		untrack(() => work.follow(route));
+		untrack(() => work.follow(route, owner));
 	});
 
 	/** A fresh `GET /me`, or `undefined` when the server could not say. */
@@ -368,7 +371,7 @@
 	 * work, the user decides. `true` to proceed with the sign-out.
 	 */
 	async function readyToSignOut(): Promise<boolean> {
-		const prepared = settleGuard(() => work.prepareSessionChange());
+		const prepared = sessionGuard.prepareSessionChange();
 		let result: GuardResult | undefined;
 		while (!result) {
 			const waited = await within(prepared, stallAfter);

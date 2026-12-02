@@ -1,4 +1,10 @@
-import type { ClaimBlockReason, DatasetRole, ErrorCode, ObjectSource } from '#lib/api/contract.js';
+import type {
+	AnnotationBlockReason,
+	ClaimBlockReason,
+	DatasetRole,
+	ErrorCode,
+	ObjectSource
+} from '#lib/api/contract.js';
 
 /**
  * English product strings (F1). Components read copy from here so a later
@@ -57,6 +63,62 @@ export const actionCopy = {
 	retryConfirmation: {
 		label: 'Retry confirmation',
 		description: 'Send the confirmation that did not reach the server again.'
+	},
+	takeOver: {
+		label: 'Take over',
+		description: 'Edit here the object open in another tab; that tab becomes read-only.'
+	},
+	retrySave: {
+		label: 'Retry saving',
+		description: 'Send your unsaved changes to the server again.'
+	},
+	retryDraftRead: {
+		label: 'Read saved changes again',
+		description: 'Read this device’s saved changes for this object again.'
+	},
+	continueUnprotected: {
+		label: 'Continue without local protection',
+		description:
+			'Edit without saving changes on this device. Unsaved changes are lost if the page closes.'
+	},
+	retryDeviceSave: {
+		label: 'Save on this device',
+		description: 'Try again to save your changes on this device.'
+	},
+	discardRestored: {
+		label: 'Discard',
+		description: 'Discard the unsaved changes restored from this device.'
+	},
+	keepMyChanges: {
+		label: 'Keep my changes',
+		description: 'Use the changes saved on this device instead of the current version.'
+	},
+	useCurrentVersion: {
+		label: 'Use current version',
+		description: 'Discard the changes saved on this device and use the current version.'
+	},
+	copyMyChanges: {
+		label: 'Copy my changes',
+		description:
+			'Copy the box values waiting here, unsaved or from an earlier session, to enter them again.'
+	},
+	discardMyChanges: {
+		label: 'Discard my changes',
+		description:
+			'Let go of the box values waiting here; an earlier session’s copy is deleted from this device.'
+	},
+	confirmDiscard: {
+		label: 'Discard them',
+		description: 'Discard exactly the changes the confirmation lists.'
+	},
+	retryRecoveryScan: {
+		label: 'Check this device again',
+		description: 'Look again for changes this device saved for this object in earlier sessions.'
+	},
+	continueWithoutRecovery: {
+		label: 'Continue without them',
+		description:
+			'Continue without changes this device may hold from earlier sessions. They stay on this device.'
 	},
 	previous: { label: 'Previous', description: 'Go back to the image you worked on before.' },
 	skip: {
@@ -489,9 +551,21 @@ export const work = {
 	reload: actionCopy.reloadObject.label,
 	confirmed: 'Confirmed.',
 	confirmedNext: 'Confirmed. Finding the next object.',
+	laterEditKept:
+		'Confirmed as sent. A later change to that object is kept on this device and offered if it opens again.',
 	imageLabel: 'Image',
 	objectLabel: 'Object',
 	unavailableReason: 'Nothing to confirm yet',
+	readOnlyReason: 'Take over to confirm in this tab',
+	discard: 'Discard',
+	commandBlocked: {
+		independentReviewerRequired:
+			'Another reviewer is available for this image. Labello opens independent work first.',
+		noSubstantiveChanges: 'Nothing changed. Approve the submission instead.',
+		requiresUpgradedDataset:
+			'This change needs an upgraded dataset. Ask a dataset administrator to upgrade it.',
+		historyBoundary: 'There is no earlier image to go back to.'
+	} satisfies Record<AnnotationBlockReason, string>,
 	notStartedReason: 'Start labeling to get an object',
 	notStarted: {
 		title: 'Nothing reserved for you yet',
@@ -627,7 +701,115 @@ export const work = {
 		title: 'Couldn’t reach the server',
 		body: 'Check your connection, then try again.'
 	} satisfies Notice,
-	reference: (requestId: string) => `Reference ${requestId}`
+	reference: (requestId: string) => `Reference ${requestId}`,
+	box: {
+		legend: 'Box position',
+		help: 'Percent of the image width and height, from the top left corner.',
+		left: 'Left',
+		top: 'Top',
+		width: 'Width',
+		height: 'Height',
+		unit: '%',
+		readOnly: 'Read-only here'
+	},
+	/** Save state, from the strongest true statement (CST-10/20). */
+	save: {
+		clean: '',
+		deviceSaving: 'Saving on this device',
+		device: 'Saved on this device',
+		server: 'Saved to server',
+		deviceFailed: 'Couldn’t save on this device',
+		unprotected: 'Not saved on this device',
+		serverSaving: 'Saving to server',
+		serverUnreachable:
+			'Couldn’t reach the server. Your changes are saved on this device. Labello retries automatically.',
+		serverUnreachableUnprotected:
+			'Couldn’t reach the server, and this device isn’t saving your changes. Keep this page open until Labello reconnects.',
+		serverFailed: 'Couldn’t save to the server. Your changes are saved on this device.',
+		serverFailedUnprotected: 'Couldn’t save to the server. Your changes exist only on this page.',
+		upgradeRequired:
+			'The server can’t store this change until the dataset is upgraded. Your changes are saved on this device.'
+	},
+	device: {
+		failed:
+			'Couldn’t save your changes on this device. They are still on this page; Labello retries automatically.',
+		failedStatus: 'Couldn’t save on this device.'
+	},
+	protection: {
+		reading: 'Checking this device for unsaved changes',
+		title: 'Cannot protect this draft',
+		body: 'Labello couldn’t read this device’s saved changes for this object, so it can’t keep your new edits safe here. Retry reading them, or continue and rely on the server alone.',
+		consequence:
+			'If you continue, changes not yet saved to the server are lost when this page closes.',
+		declinedStatus: 'Continuing without saving on this device.'
+	},
+	recoveryFailed: {
+		title: 'Couldn’t check this device for earlier changes',
+		body: 'This device may hold changes to this object from an earlier session. Confirming waits until Labello can check, or until you continue without them.'
+	},
+	restored: 'Restored unsaved changes',
+	conflictDraft: {
+		title: 'Keep your unsaved changes?',
+		body: 'This object changed on the server after you last edited it on this device. Keep your changes to replace the current version, or use the current version and discard yours.'
+	},
+	/** Input another tab's takeover left saved nowhere (F6). */
+	stranded: {
+		title: (count: number, origins: { takeover: boolean; earlier: boolean }) =>
+			origins.takeover && origins.earlier
+				? `${count} changes to copy or discard`
+				: origins.earlier
+					? count === 1
+						? 'Changes from an earlier session'
+						: `${count} changes from earlier sessions`
+					: count === 1
+						? 'A change wasn’t saved'
+						: `${count} changes weren’t saved`,
+		body: (origins: { takeover: boolean; earlier: boolean }) =>
+			origins.takeover && origins.earlier
+				? 'Some changes weren’t saved when another tab took over, and this device kept others from an earlier session. None of them are applied here. Copy the values to enter them again, or discard them.'
+				: origins.earlier
+					? 'This device kept changes to this object that never reached the server. They aren’t applied here. Copy the values to enter them again, or discard them.'
+					: 'Another tab took these objects over before your changes were saved on this device or on the server. Copy the values to enter them again there, or discard them.',
+		/** Names one entry; the image ID is what the annotator can find again. */
+		entry: (imageId: string, origin: 'takeover' | 'earlierSession') =>
+			origin === 'takeover'
+				? `Box on image ${imageId}, not saved`
+				: `Box on image ${imageId}, from an earlier session`,
+		status: 'Another tab took this object over. Your last change wasn’t saved.',
+		/** Discarding asks first and names exactly what goes. */
+		discard: {
+			title: (count: number) =>
+				count === 1 ? 'Discard this change?' : `Discard these ${count} changes?`,
+			body: 'These box values are removed from this page, and copies from earlier sessions are deleted from this device. You can’t undo this.',
+			cancel: 'Keep them',
+			arrived: (count: number) =>
+				count === 1
+					? '1 more change arrived since you opened this. It isn’t discarded and stays in the list.'
+					: `${count} more changes arrived since you opened this. They aren’t discarded and stay in the list.`
+		},
+		copied: 'Copied the box values',
+		copyFailed: 'Couldn’t copy. Select the values and copy them yourself.',
+		values: (box: { x: number; y: number; width: number; height: number }) => {
+			const percent = (value: number) => `${(Math.round(value * 1000) / 10).toFixed(1)}%`;
+			return `Left ${percent(box.x)}, Top ${percent(box.y)}, Width ${percent(box.width)}, Height ${percent(box.height)}`;
+		}
+	},
+	takeover: {
+		title: 'Open in another tab',
+		body: 'You’re working on this object in another tab or window. Take over to edit it here; the other tab becomes read-only.',
+		lost: 'Another tab took this object first. Check again to see where it is now.',
+		movedAway: 'This object is now open in another tab.',
+		done: 'You can edit this object here now.'
+	},
+	leaving: {
+		waiting: 'Finishing your last change before leaving',
+		title: 'Leave with unsaved changes?',
+		body: 'Your latest changes aren’t saved on this device or on the server. Leaving discards them.',
+		pending:
+			'Some changes haven’t reached the server or are waiting for you to keep, copy or discard them. If you leave, they stay on this device and come back only if this object is handed to you again.',
+		stay: 'Stay',
+		leave: 'Leave anyway'
+	}
 };
 
 export const queueChoices = {

@@ -68,7 +68,14 @@ describe('action catalogue', () => {
 
 	it('makes every workflow command a completion action without a shortcut', () => {
 		const workflow = actionIds.filter((id) => catalog[id].group === 'workflow');
-		expect(workflow).toEqual(['startWork', 'checkForWork', 'reloadObject', 'retryConfirmation']);
+		expect(workflow).toEqual([
+			'startWork',
+			'checkForWork',
+			'reloadObject',
+			'retryConfirmation',
+			'takeOver',
+			'retrySave'
+		]);
 		for (const id of workflow)
 			expect(catalog[id]).toMatchObject({ completion: true, shortcuts: [] });
 	});

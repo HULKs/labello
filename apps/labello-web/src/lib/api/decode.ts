@@ -1,8 +1,23 @@
 import type {
 	AcquireOutcome,
+	AnnotationAction,
+	AnnotationBlockReason,
+	AnnotationCommandOutcome,
+	AnnotationDraft,
+	AnnotationEditor,
 	AuthOptions,
 	BoxObjectItem,
 	BuildIdentity,
+	EditorAnnotation,
+	EditorBlock,
+	EditorChange,
+	EditorGeometry,
+	TakeoverResult,
+	WorkPass,
+	WorkspaceItem,
+	WorkspaceOutcome,
+	WorkspaceTarget,
+	WorkspaceToken,
 	ClaimBlockReason,
 	ConfirmationReceipt,
 	DatasetRole,
@@ -254,4 +269,256 @@ export function decodeSessionEvent(data: string): SessionEvent | undefined {
 	if ((type === 'datasetChanged' || type === 'datasetJobsChanged') && typeof datasetId !== 'string')
 		return undefined;
 	return value as SessionEvent;
+}
+
+// Tab-scoped work. The editor parts this client renders are checked field by
+// field; the review projection, pose template and suppressed list belong to
+// the review and pose packages and are only checked for shape here.
+
+const workPasses: Record<WorkPass, true> = { objects: true, overview: true };
+
+const editorBlocks: Record<EditorBlock, true> = {
+	displayRequired: true,
+	ownedByAnotherWorkspace: true,
+	migrationCommandRequired: true
+};
+
+const annotationActions: Record<AnnotationAction, true> = {
+	resolveGuide: true,
+	confirmSuggestion: true,
+	confirmSuggestionDeletion: true,
+	saveDraft: true,
+	confirm: true,
+	skip: true,
+	previous: true,
+	forward: true,
+	leave: true
+};
+
+const annotationBlockReasons: Record<AnnotationBlockReason, true> = {
+	independentReviewerRequired: true,
+	noSubstantiveChanges: true,
+	requiresUpgradedDataset: true,
+	historyBoundary: true
+};
+
+function list<T>(value: unknown, what: string, decode: (entry: unknown) => T): T[] {
+	if (!Array.isArray(value)) throw new ContractMismatch(what);
+	return value.map(decode);
+}
+
+function finite(value: unknown, what: string): number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) throw new ContractMismatch(what);
+	return value;
+}
+
+/** A JavaScript-safe unsigned 64-bit integer carried as a decimal string. */
+function decimal(value: unknown, what: string): string {
+	const digits = text(value, what);
+	if (!/^(0|[1-9][0-9]{0,19})$/.test(digits)) throw new ContractMismatch(what);
+	return digits;
+}
+
+function optionalShape<T>(value: unknown, what: string): T | null {
+	if (value === undefined || value === null) return null;
+	return record(value, what) as T;
+}
+
+export function decodeGeometry(value: unknown): EditorGeometry {
+	const geometry = record(value, 'editor geometry');
+	switch (geometry.kind) {
+		case 'box':
+			return {
+				kind: 'box',
+				x: finite(geometry.x, 'box geometry'),
+				y: finite(geometry.y, 'box geometry'),
+				width: finite(geometry.width, 'box geometry'),
+				height: finite(geometry.height, 'box geometry')
+			};
+		case 'pose':
+			return {
+				kind: 'pose',
+				templateRevision: text(geometry.templateRevision, 'pose geometry'),
+				slots: list(geometry.slots, 'pose geometry', (slot) =>
+					record(slot, 'pose slot')
+				) as Extract<EditorGeometry, { kind: 'pose' }>['slots']
+			};
+		default:
+			throw new ContractMismatch('editor geometry');
+	}
+}
+
+function editorAnnotation(value: unknown): EditorAnnotation {
+	const annotation = record(value, 'editor annotation');
+	return {
+		annotationId: text(annotation.annotationId, 'editor annotation'),
+		classId: text(annotation.classId, 'editor annotation'),
+		geometry: decodeGeometry(annotation.geometry),
+		version: finite(annotation.version, 'editor annotation')
+	};
+}
+
+function annotationDraft(value: unknown): AnnotationDraft | null {
+	if (value === undefined || value === null) return null;
+	const draft = record(value, 'annotation draft');
+	switch (draft.kind) {
+		case 'object':
+			return { kind: 'object', geometry: decodeGeometry(draft.geometry) };
+		case 'overview':
+			return {
+				kind: 'overview',
+				changes: list(draft.changes, 'overview draft', (change) =>
+					record(change, 'overview change')
+				) as EditorChange[]
+			};
+		default:
+			throw new ContractMismatch('annotation draft');
+	}
+}
+
+function annotationEditor(value: unknown): AnnotationEditor | null {
+	if (value === undefined || value === null) return null;
+	const editor = record(value, 'annotation editor');
+	const history = record(editor.history, 'history cursor');
+	const preview = record(editor.preview, 'preview reference');
+	return {
+		kindId: text(editor.kindId, 'annotation editor'),
+		kindRevision: finite(editor.kindRevision, 'annotation editor'),
+		annotations: list(editor.annotations, 'annotation editor', editorAnnotation),
+		suggestions: list(editor.suggestions, 'annotation editor', (entry) => {
+			const suggestion = record(entry, 'editor suggestion');
+			return {
+				suggestionId: text(suggestion.suggestionId, 'editor suggestion'),
+				classId: text(suggestion.classId, 'editor suggestion'),
+				geometry: decodeGeometry(suggestion.geometry)
+			};
+		}),
+		suppressed: list(editor.suppressed, 'annotation editor', (entry) =>
+			record(entry, 'suppressed annotation')
+		) as AnnotationEditor['suppressed'],
+		blocked: list(editor.blocked, 'annotation editor', (entry) =>
+			member(entry, editorBlocks, 'editor block')
+		),
+		capabilities: list(editor.capabilities, 'annotation editor', (entry) =>
+			member(entry, annotationActions, 'annotation action')
+		),
+		classIds: list(editor.classIds, 'annotation editor', (entry) => text(entry, 'class ID')),
+		draft: annotationDraft(editor.draft),
+		history: {
+			previous: flag(history.previous, 'history cursor'),
+			forward: flag(history.forward, 'history cursor')
+		},
+		preview: {
+			datasetId: text(preview.datasetId, 'preview reference'),
+			imageId: text(preview.imageId, 'preview reference')
+		},
+		template: optionalShape(editor.template, 'editor template'),
+		review: optionalShape(editor.review, 'review workspace')
+	};
+}
+
+export function decodeWorkspaceToken(value: unknown): WorkspaceToken {
+	return { workspaceToken: text(record(value, 'workspace').workspaceToken, 'workspace') };
+}
+
+export function decodeWorkspaceItem(value: unknown): WorkspaceItem {
+	const item = record(value, 'workspace item');
+	return {
+		assignmentId: text(item.assignmentId, 'workspace item'),
+		imageId: text(item.imageId, 'workspace item'),
+		taskId: text(item.taskId, 'workspace item'),
+		generation: decimal(item.generation, 'lease generation'),
+		revision: text(item.revision, 'workspace item'),
+		writable: flag(item.writable, 'workspace item'),
+		variant: member(item.variant, workPasses, 'work pass'),
+		source: item.source === undefined || item.source === null ? null : objectSource(item.source),
+		editor: annotationEditor(item.editor)
+	};
+}
+
+export function decodeWorkspaceOutcome(value: unknown): WorkspaceOutcome {
+	const outcome = record(value, 'workspace outcome');
+	switch (outcome.outcome) {
+		case 'claimed':
+			return { outcome: 'claimed', item: decodeWorkspaceItem(outcome.item) };
+		case 'empty':
+			return { outcome: 'empty' };
+		case 'retryLater':
+			return { outcome: 'retryLater' };
+		case 'blocked':
+			return { outcome: 'blocked', reason: member(outcome.reason, blockReasons, 'blocked reason') };
+		default:
+			throw new ContractMismatch('workspace outcome');
+	}
+}
+
+export function decodeTakeover(value: unknown): TakeoverResult {
+	const result = record(value, 'takeover');
+	return {
+		assignmentId: text(result.assignmentId, 'takeover'),
+		generation: decimal(result.generation, 'lease generation')
+	};
+}
+
+function decodeTarget(value: unknown): WorkspaceTarget {
+	const target = record(value, 'workspace target');
+	const item = record(target.item, 'workspace target');
+	return {
+		workspaceToken: text(target.workspaceToken, 'workspace target'),
+		generation: decimal(target.generation, 'lease generation'),
+		kind: member(target.kind, { annotation: true, review: true }, 'work kind'),
+		item: {
+			datasetId: text(item.datasetId, 'workspace target'),
+			taskId: text(item.taskId, 'workspace target'),
+			imageId: text(item.imageId, 'workspace target'),
+			assignmentId: text(item.assignmentId, 'workspace target')
+		}
+	};
+}
+
+export function decodeCommandOutcome(value: unknown): AnnotationCommandOutcome {
+	const outcome = record(value, 'command outcome');
+	switch (outcome.outcome) {
+		case 'committed':
+			return { outcome: 'committed', receipt: decodeReceipt(outcome.receipt) };
+		case 'confirmed':
+			return {
+				outcome: 'confirmed',
+				receipt: decodeReceipt(outcome.receipt),
+				next: decodeWorkspaceOutcome(outcome.next)
+			};
+		case 'navigated':
+			return {
+				outcome: 'navigated',
+				receipt: decodeReceipt(outcome.receipt),
+				target: decodeTarget(outcome.target)
+			};
+		case 'reviewed':
+			return {
+				outcome: 'reviewed',
+				receipt: decodeReceipt(outcome.receipt),
+				requiredNextPass:
+					outcome.requiredNextPass === undefined || outcome.requiredNextPass === null
+						? null
+						: member(outcome.requiredNextPass, workPasses, 'work pass')
+			};
+		case 'blocked':
+			return {
+				outcome: 'blocked',
+				reason: member(outcome.reason, annotationBlockReasons, 'command block reason')
+			};
+		default:
+			throw new ContractMismatch('command outcome');
+	}
+}
+
+/** Commands that answer 200 with an empty JSON body. */
+export function decodeNothing(value: unknown): null {
+	const empty =
+		value === null ||
+		value === undefined ||
+		value === '' ||
+		(typeof value === 'object' && Object.keys(value).length === 0);
+	if (!empty) throw new ContractMismatch('empty');
+	return null;
 }
