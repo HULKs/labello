@@ -16,8 +16,11 @@ and exclusions. Use the implementation report as a set of claims to challenge.
 Read the remote base and head SHAs and inspect the merge-base diff. Inspect the
 exact head in a detached checkout in your own clean worktree. If switching
 would disturb existing work, extract a fresh source copy into a new empty
-directory with `git archive <sha> | tar -x -C <dir>`. Use the original clone
-for history and comparisons. Never create extra git worktrees or remove
+directory with `git archive <sha> | tar -x -C <dir>`. Use the archive for source inspection.
+Run Git-dependent checks (`scripts/docs.py check`, `verify.sh changed` and
+`classify`) only at a clean checkout root where `git rev-parse HEAD` matches
+the reviewed SHA. Otherwise record them as not run. A check that inspected
+zero files cannot pass. Never create extra git worktrees or remove
 worktrees or files. Preserve any unrelated edits.
 
 ## Build the acceptance matrix
@@ -55,6 +58,10 @@ the head moved, reassess the diff and evidence at the new SHA. An earlier
 green run or local success cannot satisfy the gate. A failed required check
 blocks integration. Pending, absent, cancelled or inaccessible checks leave
 the gate unverified.
+
+For an authorized issue handoff, verify that the PR author is assigned to
+both the issue and PR and both project items are `In review`. Record this
+criterion in the verdict matrix. Skip it for issue-free packages.
 
 Lead with blocking findings, affected files and impact. Include the acceptance
 matrix, commands, run links, head and base SHAs, residual risks and omissions.

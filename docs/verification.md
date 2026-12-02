@@ -360,8 +360,8 @@ boundaries do not waive verification or independent acceptance:
 | --- | --- |
 | Analyze or independently verify | Reconstruct the issue, PR or package contract and report findings and an evidence-backed verdict. |
 | Package existing changes | Verify the exact scope and publish the draft. Report implementation failures to the owner. |
-| Implement and publish | Own scoped fixes through the requested endpoint. An explicit draft-only request ends at **Awaiting CI**. |
-| Publish a roadmap package | Use the orchestrator's brief and the package decisions, target the integration branch, wait for exact-head Testing, and follow the brief on draft or ready state. |
+| Implement and publish | Own scoped fixes through the requested endpoint. A request to open a PR ends at **Awaiting CI**. |
+| Publish a roadmap package | Use the orchestrator's brief and the package decisions, target the integration branch and follow the brief on the CI wait and draft or ready state. |
 | Implement an existing issue end to end | Implement, publish, fix CI failures and hand the green PR to independent review. |
 | Ready an existing draft | Verify exact-head Testing, complete authorized metadata updates and read back the handoff. |
 

@@ -48,9 +48,11 @@ Use the package identifier or linked issue as applicable. Mark irrelevant
 checklist items inapplicable and explain why. Include the visual evidence
 when opening the PR. Check that the remote base and head match.
 
-Open the PR as a draft awaiting CI. If the brief explicitly ends at draft
-publication, read back its state and report the pending check. Otherwise wait
-for the required hosted `Testing` check on the exact pushed head.
+For a request to package changes or open a PR, publish a new draft marked
+**Awaiting CI**, read back its state and finish. Never convert an existing
+ready PR to draft without authorization. Wait for hosted `Testing` on the
+exact pushed head only for an end-to-end issue, a ready-for-review handoff,
+or a brief that requests the wait.
 
 - An earlier success is stale. Pending is not green. On a head change inspect
   the new diff and verification evidence before following the new check.
@@ -58,7 +60,7 @@ for the required hosted `Testing` check on the exact pushed head.
   in-scope cause, repeat verification, update the PR and gate the new SHA.
   Otherwise report the failed job, run link and head to the owner.
 - Report a missing, cancelled or inaccessible check when no run or safe retry
-  remains available. Leave the PR draft and identify the missing evidence.
+  remains available. Preserve the PR state and identify the missing evidence.
 
 ## Read back the handoff
 
