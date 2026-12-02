@@ -1,4 +1,4 @@
-import type { WorkflowSelection } from './box-objects.svelte.js';
+import type { WorkflowSelection } from './coordinator.svelte.js';
 
 /** The route id of the Objects workspace. */
 export const annotateRouteId = '/datasets/[datasetId]/annotate';

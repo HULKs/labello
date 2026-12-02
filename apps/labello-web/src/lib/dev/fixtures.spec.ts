@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { recordedBoxObjectResponses } from '#lib/api/contract.js';
+import {
+	recordedBoxObjectResponses,
+	recordedCommandOutcomes,
+	recordedWorkspaceResponses
+} from '#lib/api/contract.js';
 import { ContractMismatch, decodeErrorEnvelope } from '#lib/api/decode.js';
-import { decodeRecordedResponses, recorded } from './fixtures.js';
+import {
+	decodeRecordedCommands,
+	decodeRecordedResponses,
+	decodeRecordedWorkspace,
+	recorded,
+	recordedCommands,
+	recordedWork
+} from './fixtures.js';
 
 describe('recorded box-object responses', () => {
 	it('decode into the generated contract types', () => {
@@ -41,5 +52,30 @@ describe('recorded box-object responses', () => {
 		expect(() => decodeErrorEnvelope({ ...validation, code: 'invalidRequest' })).toThrow(
 			ContractMismatch
 		);
+	});
+
+	it('decode the recorded workspace and command responses', () => {
+		expect(recordedWork.claimed.item).toMatchObject({ writable: true, generation: '1' });
+		expect(recordedWork.otherTab.item).toMatchObject({ writable: false, generation: '1' });
+		expect(recordedWork.otherTab.item.editor?.blocked).toEqual(['ownedByAnotherWorkspace']);
+		expect(recordedWork.takeover.generation).toBe('2');
+		expect(recordedCommands.committed.receipt.operationId).toBe('skip');
+		expect(recordedCommands.confirmedRetry.next).toEqual({ outcome: 'retryLater' });
+		expect(recordedCommands.requiresUpgradedDataset.reason).toBe('requiresUpgradedDataset');
+	});
+
+	it('reject workspace drift: unsafe generations and unknown editor blocks', () => {
+		const drifted = structuredClone(recordedWorkspaceResponses) as {
+			takeover: { generation: unknown };
+			otherTab: { item: { editor: { blocked: unknown[] } } };
+		};
+		drifted.takeover.generation = 2;
+		expect(() => decodeRecordedWorkspace(drifted)).toThrow(ContractMismatch);
+		drifted.takeover.generation = '2';
+		drifted.otherTab.item.editor.blocked = ['somethingNew'];
+		expect(() => decodeRecordedWorkspace(drifted)).toThrow(ContractMismatch);
+		const commands = structuredClone(recordedCommandOutcomes) as Record<string, unknown>;
+		commands.committed = { outcome: 'committed' };
+		expect(() => decodeRecordedCommands(commands)).toThrow(ContractMismatch);
 	});
 });

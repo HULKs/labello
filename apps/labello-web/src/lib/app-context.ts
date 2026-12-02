@@ -7,10 +7,10 @@ import type { Session } from '#lib/identity/session.js';
 import type { LiveEvents } from '#lib/live/invalidation.js';
 import type { SessionStream } from '#lib/live/stream.svelte.js';
 import type { Overlay } from '#lib/navigation/overlays.js';
-import type { BoxObjectsWork } from '#lib/work/box-objects.svelte.js';
+import type { WorkCoordinator } from '#lib/work/coordinator.svelte.js';
 
 const apiKey = Symbol('labello-api');
-const workKey = Symbol('labello-box-objects-work');
+const workKey = Symbol('labello-work-coordinator');
 
 export function provideApi(api: LabelloApi): LabelloApi {
 	return setContext(apiKey, api);
@@ -23,12 +23,12 @@ export function useApi(): LabelloApi {
 }
 
 /** One coordinator per browser tab, owned by the shell, so routes never claim on mount. */
-export function provideWork(work: BoxObjectsWork): BoxObjectsWork {
+export function provideWork(work: WorkCoordinator): WorkCoordinator {
 	return setContext(workKey, work);
 }
 
-export function useWork(): BoxObjectsWork {
-	const work = getContext<BoxObjectsWork | undefined>(workKey);
+export function useWork(): WorkCoordinator {
+	const work = getContext<WorkCoordinator | undefined>(workKey);
 	if (!work) throw new Error('The work coordinator is not provided');
 	return work;
 }

@@ -1,4 +1,17 @@
-import { isScenarioName, scenarioHandlers, type ScenarioName } from './scenarios.js';
+import {
+	createScenarioControls,
+	isScenarioName,
+	scenarioHandlers,
+	type ScenarioControls,
+	type ScenarioName
+} from './scenarios.js';
+
+declare global {
+	interface Window {
+		/** Development scenario mode only: network conditions for tests. */
+		labelloScenario?: ScenarioControls;
+	}
+}
 
 const storageKey = 'labello.dev.scenario';
 
@@ -36,7 +49,9 @@ export async function startScenarioMode(): Promise<void> {
 	const choice = requested === 'live' ? null : isScenarioName(requested) ? requested : stored();
 	if (!isScenarioName(choice)) return;
 	const { setupWorker } = await import('msw/browser');
-	const worker = setupWorker(...scenarioHandlers(choice));
+	const controls = createScenarioControls();
+	window.labelloScenario = controls;
+	const worker = setupWorker(...scenarioHandlers(choice, controls));
 	await worker.start({ onUnhandledFrame: 'bypass', quiet: true });
 	active = choice;
 }

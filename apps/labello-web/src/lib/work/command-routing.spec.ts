@@ -3,7 +3,8 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { LabelloApi } from '#lib/api/client.js';
-import { BoxObjectsWork } from './box-objects.svelte.js';
+import { MemoryDrafts } from '#lib/test/memory-drafts.js';
+import { WorkCoordinator } from './coordinator.svelte.js';
 
 /**
  * Workflow commands reach the coordinator only through the action registry,
@@ -11,11 +12,48 @@ import { BoxObjectsWork } from './box-objects.svelte.js';
  * fresh press). A component that calls a command directly, as Retry once did,
  * fails here.
  */
-const commands = ['start', 'checkAgain', 'reload', 'confirm'] as const;
-/** Members that read state or report the route; they send nothing. */
-const reads = ['view', 'status', 'selection', 'saving', 'isActive', 'viewFor', 'follow'] as const;
-/** The shell's session and reload barriers (`SessionGuard`). They are not workflow decisions. */
-const direct = ['state', 'saveBarrier', 'prepareSessionChange'] as const;
+const commands = [
+	'start',
+	'checkAgain',
+	'reload',
+	'confirm',
+	'takeOver',
+	'retrySave',
+	'retryProtection',
+	'continueWithoutProtection',
+	'retryRecovery',
+	'continueWithoutRecovery',
+	'retryDeviceSave',
+	'discardRestored',
+	'resolveConflict',
+	'copyStranded',
+	'discardStranded'
+] as const;
+/** Members that read state or report the route and account; they send nothing. */
+const reads = [
+	'view',
+	'draft',
+	'status',
+	'selection',
+	'isActive',
+	'viewFor',
+	'draftFor',
+	'editable',
+	'hasUnsavedInput',
+	'leavingLosesInput',
+	'state',
+	'barrierState',
+	'stranded',
+	'strandedText',
+	'busy',
+	'follow'
+] as const;
+/**
+ * Members called by the editor and the shell's lifecycle rather than by an
+ * activation: a local edit (autosave follows), and the navigation, unload and
+ * sign-out barriers. They are not workflow decisions.
+ */
+const direct = ['edit', 'settle', 'saveBarrier', 'prepareSessionChange'] as const;
 
 const src = fileURLToPath(new URL('../../', import.meta.url));
 const call = new RegExp(`\\b(\\w+)\\.(${commands.join('|')})\\s*\\(`, 'g');
@@ -42,7 +80,10 @@ function sources(): string[] {
 
 describe('workflow command routing', () => {
 	it('classifies every coordinator member as a command or a read', () => {
-		const work = new BoxObjectsWork({} as LabelloApi);
+		const work = new WorkCoordinator({} as LabelloApi, {
+			drafts: () => new MemoryDrafts(),
+			channel: () => undefined
+		});
 		const members = [
 			...Object.keys(work),
 			...Object.getOwnPropertyNames(Object.getPrototypeOf(work))
@@ -61,7 +102,7 @@ describe('workflow command routing', () => {
 
 	it('sends workflow commands only from action run handlers', () => {
 		const coordinatorUsers = sources().filter((path) =>
-			/\buseWork\b|\bBoxObjectsWork\b/.test(readFileSync(path, 'utf8'))
+			/\buseWork\b|\bWorkCoordinator\b/.test(readFileSync(path, 'utf8'))
 		);
 		expect(coordinatorUsers.length).toBeGreaterThan(0);
 		const offenders = coordinatorUsers.flatMap((path) =>

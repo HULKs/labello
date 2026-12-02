@@ -142,6 +142,21 @@ const specs = {
 		overflow: 32,
 		completion: true
 	},
+	takeOver: { context: 'workWorkspace', group: 'workflow', overflow: 33, completion: true },
+	retrySave: { context: 'workImage', group: 'workflow', overflow: 34, completion: true },
+	// Draft protection on this device (decision 13, D12). Local choices, no server command.
+	retryDraftRead: { context: 'workImage', group: 'editing', overflow: 35 },
+	continueUnprotected: { context: 'workImage', group: 'editing', overflow: 36 },
+	retryDeviceSave: { context: 'workImage', group: 'editing', overflow: 37 },
+	discardRestored: { context: 'workImage', group: 'editing', overflow: 38 },
+	keepMyChanges: { context: 'workImage', group: 'editing', overflow: 39 },
+	useCurrentVersion: { context: 'workImage', group: 'editing', overflow: 42 },
+	copyMyChanges: { context: 'workWorkspace', group: 'editing', overflow: 43 },
+	discardMyChanges: { context: 'workWorkspace', group: 'editing', overflow: 44 },
+	retryRecoveryScan: { context: 'workImage', group: 'editing', overflow: 45 },
+	continueWithoutRecovery: { context: 'workImage', group: 'editing', overflow: 46 },
+	// Offered only inside the discard confirmation, for exactly the entries it lists.
+	confirmDiscard: { context: 'workWorkspace', group: 'editing', overflow: 47 },
 	previous: {
 		shortcuts: ['ArrowLeft'],
 		binding: 'previous_image',

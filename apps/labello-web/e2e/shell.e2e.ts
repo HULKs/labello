@@ -105,8 +105,8 @@ test.describe('sign-in', () => {
 
 test.describe('Statistics and Settings overlays', () => {
 	test('Back closes Statistics and keeps the same object underneath', async ({ page }) => {
-		const acquire = counter(page, /\/api\/work\/box-objects\/acquire$/);
-		const display = counter(page, /\/api\/work\/box-objects\/display$/);
+		const acquire = counter(page, /\/api\/work\/acquire$/);
+		const display = counter(page, /\/api\/work\/display$/);
 		await page.goto('/datasets/ds/annotate?workflow=bounding_box:pixel&scenario=claimed');
 		await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
 		const object = page.getByRole('heading', { name: 'Box drawn by an annotator' });
@@ -563,7 +563,7 @@ test.describe('a newer server build', () => {
 		const events: string[] = [];
 		page.on('load', () => events.push('load'));
 		page.on('response', (response) => {
-			if (response.url().endsWith('/api/work/box-objects/confirm')) events.push('confirmed');
+			if (response.url().endsWith('/api/work/command')) events.push('confirmed');
 		});
 		await page.goto('/datasets/ds/annotate?workflow=bounding_box:pixel&scenario=buildUpdate');
 		await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
@@ -585,10 +585,10 @@ test.describe('a newer server build', () => {
 		const events: string[] = [];
 		page.on('load', () => events.push('load'));
 		page.on('response', (response) => {
-			if (response.url().endsWith('/api/work/box-objects/confirm')) events.push('confirmed');
+			if (response.url().endsWith('/api/work/command')) events.push('confirmed');
 		});
 		page.on('requestfailed', (request) => {
-			if (request.url().endsWith('/api/work/box-objects/confirm')) events.push('aborted');
+			if (request.url().endsWith('/api/work/command')) events.push('aborted');
 		});
 		await page.goto('/datasets/ds/annotate?workflow=bounding_box:pixel&scenario=buildUpdate');
 		await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
@@ -599,7 +599,8 @@ test.describe('a newer server build', () => {
 		await page.getByRole('link', { name: 'About this update' }).click();
 		await expect(page.getByRole('heading', { name: 'About Labello' })).toBeVisible();
 		await page.getByRole('button', { name: 'Reload now' }).click();
-		expect(events).toEqual(['load']);
+		// Leaving the workspace itself waits for the confirmation in flight
+		// (pending navigation), so it may have landed already; it never aborts.
 		await expect.poll(() => events, { timeout: 10_000 }).toEqual(['load', 'confirmed', 'load']);
 	});
 

@@ -3,9 +3,11 @@
 The Svelte 5 and TypeScript client of the frontend rewrite. It is under
 construction and not deployed: the egui client in `apps/labello-wasm` remains
 the product until cutover. Today it implements the session shell, routes and
-identity, and the bounding-box Objects pass slice: acquire, display and
-confirm, with every acquisition outcome. The claimed object's image shows in
-the shared canvas viewport, view only.
+identity, and the bounding-box Objects pass slice on the tab-scoped work
+routes: acquire, display, take over, edit the box with keyboard fields, save
+drafts on this device and on the server, and confirm, with every acquisition
+outcome. The claimed object's image shows in the shared canvas viewport, view
+only.
 
 ## Stack
 
@@ -25,15 +27,17 @@ the shared canvas viewport, view only.
   session CSRF header and maps failures once. `src/lib/api/decode.ts` checks
   responses at the trust boundary; unknown union members fail the TypeScript
   check until the client handles them.
-- **Server state** uses TanStack Query. Lease
-  commands go through one coordinator per tab,
-  `src/lib/work/box-objects.svelte.ts`; routes never claim on mount or release
-  on unmount. Opening a work URL reserves nothing: work starts only from
-  **Start labeling**. The shell reports the route to the coordinator, and
-  leaving the workflow cancels automatic checks and ignores late answers:
-  nothing a late answer would have changed, including the live-region
-  announcement, reaches the workspace the user moved to. The workspace shows,
-  and decides on, only the object of the workflow on the current route.
+- **Server state** uses TanStack Query. Every
+  command that changes a lease or work item goes through one coordinator per
+  tab, `src/lib/work/coordinator.svelte.ts` (see
+  [Work commands and drafts](#work-commands-and-drafts)); routes never claim
+  on mount or release on unmount. Opening a work URL reserves nothing: work
+  starts only from **Start labeling**. The shell reports the route and the
+  signed-in user to the coordinator, and leaving the workflow cancels
+  automatic checks and ignores late answers: nothing a late answer would have
+  changed, including the live-region announcement, reaches the workspace the
+  user moved to. The workspace shows, and decides on, only the object of the
+  workflow on the current route.
 - **Styling** is Tailwind v4 with shadcn-svelte (Bits UI) components wired to
   the Touchline tokens in `src/app.css`. Dark only. Product strings live in
   `src/lib/strings/en.ts`.
@@ -143,66 +147,111 @@ the shared canvas viewport, view only.
   its way. Session mutations (sign-out, local sign-in) are tracked with
   `barrier.track`, so neither reload path unloads one in flight.
 
-## Design system and action catalog
+## Work commands and drafts
 
-The Touchline tokens in `src/app.css` follow
-`docs/archive/plans/frontend-rewrite/design/design-system.md`: `--lb-` custom
-properties first, then the shadcn-svelte slots that point at them, then both
-exposed to Tailwind through `@theme inline`. Atkinson Hyperlegible Next and
-Mono are self-hosted from `@fontsource-variable` packages, so the bundle loads
-no third-party font and a future CSP needs no font origin.
+The coordinator implements decision 13 and F6 over `/workspaces` and
+`/work/*` (`docs/api.md`, Tab-scoped work):
 
-- `src/lib/components/ui/` holds the shared components on Bits UI: buttons,
-  segmented controls, the dropdown menu, dialogs and drawers, tooltips,
-  popovers, the table, form fields, toasts and live regions, the touchline,
-  the completion grid, class chips and state glyphs.
-- `src/lib/design/palette.ts` builds the renderer palette once per dataset
-  revision: class colours, glyphs, the black halo and the canvas stroke forms.
-  Class chips read the same object as the overlay will.
-- `src/lib/actions/catalog.ts` is the one action catalogue: ID, glossary name,
-  description, default shortcuts, context and overflow priority, keyed to the
-  server's persisted keybinding IDs. Screens offer actions through the
-  registry in `registry.svelte.ts`; buttons (`ActionButton`), the More menu
-  (`ActionMenu`), the overflowing bar (`ActionBar`), command search
-  (`CommandSearch`, Ctrl+K or ⌘K) and the keyboard all read it, and every
-  activation goes through `ActionRegistry.activate`. Text fields, menus and
-  dialogs suppress workspace shortcuts; a drawer accepts only its own toggle.
-- Completion actions follow one activation contract, enforced by
-  `activation-gate.ts`. They are the decisions that advance (Confirm & next
-  and its variants) and every other control that sends a workflow command:
-  Start labeling, Check again, Reload object and Retry confirmation.
-  - Keyboard: a focused button's Enter or Space, or the action's shortcut,
-    acts on a fresh keydown only. Auto-repeat and held keys never act, and a
-    key release never does: completion buttons cancel the browser's own key
-    click.
-  - Pointer: a mouse, touch or pen click acts only for its own press, and only
-    if that press began while the action was available.
-  - All clear: once a completion fires, the next one is admitted only after
-    every key and pointer press that was down at any moment since has been
-    released. Held or overlapping presses confirm at most one item; release
-    everything and press again.
-  - Buttons, shortcuts, command search, the More menu, form submission,
-    scripts and assistive technology all take this path, with the press that
-    started them. A form submits for the press being handled: Enter in a
-    field on its fresh keydown, Space on the submit button on its keydown
-    rather than its release, a click only for a press that began while the
-    form could start. An activation without a press needs only an available
-    action and a clear gate.
-    Components never call the work coordinator's commands directly; a unit
-    test (`command-routing.spec.ts`) fails if one does.
-  - A key whose keyup is lost does not hold the gate forever: window blur and
-    a hidden page forget every press. On Apple platforms with Meta keyup
-    suppression (macOS, and iPadOS with a hardware keyboard), releasing Meta
-    ends the keys pressed while Meta was held, which never get a keyup there;
-    other held keys stay down.
-- Product strings, including action names, live in `src/lib/strings/en.ts`.
+- **One visit, one workspace.** Starting a workflow opens a workspace handle
+  for this document. Leaving the workflow sends `/work/leave` for exactly that
+  handle, with the leases it took over, and retires it; the next visit opens a
+  fresh one. Commands of a visit run one at a time in its own lane, so a draft
+  save reaches the server before the confirmation or departure queued after
+  it. A departed visit's lane finishes on its own: a claim still being
+  answered is released by the departure behind it, and a hung answer never
+  blocks the next visit.
+- **Exact leases.** Every command names the lease generation it holds. A
+  conflict answer (409) is resolved by displaying again: if the lease moved,
+  the view shows where the object is now. An object another tab of the same
+  account holds is shown read-only with **Take over**, which sends the
+  observed generation. Every later command uses both the assignment ID and the
+  generation the takeover returns: a legacy assignment is replaced by a new
+  one. The server lease is the only fence: the device holds no reservation,
+  so nothing expires or has to be handed back. Tabs announce a takeover on a
+  `BroadcastChannel` (identifiers only), so the other tab turns read-only at
+  once; a tab that misses the notice is refused by the server, and whatever
+  it writes lands only under its own, stale lease.
+- **Operation IDs.** A command whose answer was lost is resent unchanged,
+  with the same operation ID and expected revision, before anything newer, so
+  its outcome is learned rather than guessed. Revisions change with every
+  display and commit; the next command displays again first. While a
+  confirmation's outcome is unknown the box is locked, so **Retry** never
+  sends anything other than what is shown. Its receipt deletes only the
+  device record it covers; a newer record is kept and offered when the
+  object opens again.
+- **Late acknowledgements.** A draft-save answer is matched to its lease and
+  edit generation. It records how far the server got and never replaces newer
+  local edits.
+- **Device drafts.** `src/lib/drafts/` is a new IndexedDB schema
+  (`labello-drafts`, F5); egui records are never read (A6). A record's key
+  is the server origin, user, dataset, task, kind, pass, image, object, and
+  the lease: assignment and generation (schema 2). A tab writes only under
+  its own lease and reads back only that key. A record the server has not
+  acknowledged is never deleted or overwritten implicitly: only an
+  acknowledgement or receipt covering that revision, or the user's
+  **Discard**, removes it. There is no sweep. The database version is
+  bumped with every incompatible layout, so an older build can't open it
+  or run its cleanup over these records. Schema 1 records are kept,
+  never read as drafts, and offered for recovery when they decode. Records
+  are bounded to 8 MiB. Every write and conditional delete is a single
+  transaction that resolves on commit (D11).
+- **Restoring.** After the server confirms the exact item, the record of
+  that exact lease is restored automatically when its server content still
+  matches, with an undoable **Restored unsaved changes** toast offering
+  **Discard**. Content that moved on needs an explicit choice: **Keep my
+  changes** or **Use current version**. A failed read leaves the item
+  uneditable behind **Cannot protect this draft** with **Retry** or
+  **Continue without local protection**; nothing continues silently (D12).
+- **Recovery.** On every claim and redisplay, unsynced records of the same
+  object under any other lease, including schema 1 records, are listed under
+  **Changes from an earlier session**: after a takeover, a reload that took
+  the object over, or a reassignment. They are never applied on their own.
+  **Copy my changes** copies them and keeps the records; **Discard my
+  changes**, from the panel or command search, first opens a confirmation
+  listing every entry it covers with its values, as they were when it
+  opened; confirming deletes exactly those revisions. Entries that arrive
+  meanwhile are named in the dialog and kept. Copy copies the entries
+  listed when it runs. If the scan fails, **Couldn’t
+  check this device for earlier changes** offers **Check this device
+  again** or **Continue without them**; until one succeeds or is chosen,
+  confirming is unavailable and leaving asks first, also while a scan
+  runs.
+- **Save state.** The context bar says **Saved on this device** only after the
+  IndexedDB commit and **Saved to server** only after the server acknowledged
+  the latest edit. Leaving the workflow waits for a save or confirmation in
+  flight, then continues. Leaving gives the assignment up, so it asks first
+  while the server lacks an edit (even one this device holds), a draft
+  conflict is open (also after Escape), or any entry is still listed.
+  Closing or reloading the tab warns only for input not yet saved on this
+  device.
+- **Takeover with input saved nowhere.** When another tab takes the object
+  over while this tab has input that is neither on the device nor on the
+  server, it stays on screen, read-only, in the same list. Entries are
+  append-only, identified by record key and a sequence number, so a second
+  takeover adds an entry instead of replacing one; only the user's **Copy**
+  or **Discard** removes them. The panel acts on every entry it shows, since
+  one action ID has one handler. The unload warning stays until the user
+  chooses.
+- **Seams for the shell.** `follow(route, userId)` reports the route and
+  account; a different account drops the view and keeps the previous owner's
+  drafts. Call `prepareSessionChange()` before a logout request so the tab
+  leaves its work while the session exists, and `saveBarrier()` before a
+  managed build reload. The shell registers `workSessionGuard(work)`
+  (`src/lib/work/session-barrier.ts`) with `barrier.guard`; it implements
+  package 28's `SessionGuard`
+  (`src/lib/work/session-guard.ts`): `state()` (`clear`, `saving` or
+  `unsaved`), and `saveBarrier()` and `prepareSessionChange()` resolving to
+  `{ ok: true }` or `{ ok: false, reason: 'unsaved' | 'failed' }`, never by
+  throwing. `unsaved` changes nothing: the shell asks or stays. Both wait
+  until the queue is fully drained: no save (with its revision refresh),
+  confirmation or recovery scan queued or running, no device write, and no
+  edit waiting to be sent, including those queued while they wait. Called
+  with a bound (8 s by default), they resolve `failed` if it passes first;
+  through `workSessionGuard` they are unbounded, because the shell bounds
+  the wait itself and then offers to keep waiting.
 
-In development, `/dev/gallery` shows every component with sample content and
-live sample actions. It renders without the session shell. Production builds
-answer 404 there and drop the gallery module, which `npm run check:bundle`
-verifies. `npm run test:e2e` captures the gallery at desktop, iPad, phone,
-200% zoom, 320×568 and 320×320, and checks that the page never scrolls
-horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
+Until the canvas tool lands, the box is edited with four keyboard fields in
+percent of the image (`BoxFields.svelte`).
 
 ## Canvas and the box editor
 
@@ -267,6 +316,67 @@ scale + offset`); the image, the overlay and hit testing all use it, so
   (`LABELLO_CANVAS_PERF_COUNTS`, `LABELLO_CANVAS_PERF_CLAIMS`,
   `LABELLO_CANVAS_PERF_OUT`). Package 42 qualifies the numbers.
 
+## Design system and action catalog
+
+The Touchline tokens in `src/app.css` follow
+`docs/archive/plans/frontend-rewrite/design/design-system.md`: `--lb-` custom
+properties first, then the shadcn-svelte slots that point at them, then both
+exposed to Tailwind through `@theme inline`. Atkinson Hyperlegible Next and
+Mono are self-hosted from `@fontsource-variable` packages, so the bundle loads
+no third-party font and a future CSP needs no font origin.
+
+- `src/lib/components/ui/` holds the shared components on Bits UI: buttons,
+  segmented controls, the dropdown menu, dialogs and drawers, tooltips,
+  popovers, the table, form fields, toasts and live regions, the touchline,
+  the completion grid, class chips and state glyphs.
+- `src/lib/design/palette.ts` builds the renderer palette once per dataset
+  revision: class colours, glyphs, the black halo and the canvas stroke forms.
+  Class chips read the same object as the overlay will.
+- `src/lib/actions/catalog.ts` is the one action catalogue: ID, glossary name,
+  description, default shortcuts, context and overflow priority, keyed to the
+  server's persisted keybinding IDs. Screens offer actions through the
+  registry in `registry.svelte.ts`; buttons (`ActionButton`), the More menu
+  (`ActionMenu`), the overflowing bar (`ActionBar`), command search
+  (`CommandSearch`, Ctrl+K or ⌘K) and the keyboard all read it, and every
+  activation goes through `ActionRegistry.activate`. Text fields, menus and
+  dialogs suppress workspace shortcuts; a drawer accepts only its own toggle.
+- Completion actions follow one activation contract, enforced by
+  `activation-gate.ts`. They are the decisions that advance (Confirm & next
+  and its variants) and every other control that sends a workflow command:
+  Start labeling, Check again, Reload object and Retry confirmation.
+  - Keyboard: a focused button's Enter or Space, or the action's shortcut,
+    acts on a fresh keydown only. Auto-repeat and held keys never act, and a
+    key release never does: completion buttons cancel the browser's own key
+    click.
+  - Pointer: a mouse, touch or pen click acts only for its own press, and only
+    if that press began while the action was available.
+  - All clear: once a completion fires, the next one is admitted only after
+    every key and pointer press that was down at any moment since has been
+    released. Held or overlapping presses confirm at most one item; release
+    everything and press again.
+  - Buttons, shortcuts, command search, the More menu, form submission,
+    scripts and assistive technology all take this path, with the press that
+    started them. A form submits for the press being handled: Enter in a
+    field on its fresh keydown, Space on the submit button on its keydown
+    rather than its release, a click only for a press that began while the
+    form could start. An activation without a press needs only an available
+    action and a clear gate.
+    Components never call the work coordinator's commands directly; a unit
+    test (`command-routing.spec.ts`) fails if one does.
+  - A key whose keyup is lost does not hold the gate forever: window blur and
+    a hidden page forget every press. On Apple platforms with Meta keyup
+    suppression (macOS, and iPadOS with a hardware keyboard), releasing Meta
+    ends the keys pressed while Meta was held, which never get a keyup there;
+    other held keys stay down.
+- Product strings, including action names, live in `src/lib/strings/en.ts`.
+
+In development, `/dev/gallery` shows every component with sample content and
+live sample actions. It renders without the session shell. Production builds
+answer 404 there and drop the gallery module, which `npm run check:bundle`
+verifies. `npm run test:e2e` captures the gallery at desktop, iPad, phone,
+200% zoom, 320×568 and 320×320, and checks that the page never scrolls
+horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
+
 ## Content Security Policy
 
 `build/index.html` boots the app with an inline `<script>` that SvelteKit
@@ -311,10 +421,12 @@ production builds, which `npm run check:bundle` enforces.
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
 | `claimed`          | One object to confirm, then the queue is empty                                                                           |
 | `empty`            | No objects need confirming                                                                                               |
-| `blocked`          | Recorded `workflowDisabled` reason                                                                                       |
+| `blocked`          | Recorded `imbalanceLimit` reason                                                                                         |
 | `retryLater`       | Objects still being prepared                                                                                             |
 | `conflict`         | The first confirmation has a stale revision; reload, then confirm                                                        |
 | `duplicateReceipt` | The first confirmation commits but its response is lost; the retry reuses the operation ID and gets the original receipt |
+| `lostSave`         | The first draft save commits but its response is lost; the retry resends it unchanged and gets the original receipt      |
+| `otherTab`         | Another tab holds the object; it is read-only until Take over                                                            |
 | `errorEnvelope`    | Recorded `forbidden` error envelope                                                                                      |
 | `signedOut`        | Signed out with local sign-in offered                                                                                    |
 | `reviewerOnly`     | Reviewer without the annotator role in `ds`                                                                              |
@@ -334,9 +446,17 @@ Scenario session state lives in localStorage, so every tab of one browser
 sees the same signed-in account, as with a real server. `npm run test:e2e`
 starts the dev server with `LABELLO_RELEASE_TAG=scenario-web` so the build
 scenarios can differ from it; the other scenarios report a development build.
-Work outcomes start from `crates/labello-contract/fixtures/box-object-responses.json`,
-which the `labello-api` box-object test records from the real server. Scenario
-sessions use a placeholder CSRF value; no fixture or test carries a credential.
+Each scenario runs a small model of the tab-scoped work routes seeded from
+`crates/labello-contract/fixtures/workspace-responses.json` and
+`box-object-responses.json`, which the `labello-api` tests record from the real
+server: one writing workspace per assignment, lease generations, revisions
+that change with every display and commit, and operation IDs that return
+their original answer. Like the server, a takeover of a legacy assignment
+returns a replacement assignment at generation 2. In scenario mode,
+`window.labelloScenario` lets a test take the network offline, fail only
+`/work/command` (`commandsOffline`), add latency, or hold draft-save answers
+after the server committed them. Scenario sessions use a placeholder CSRF value; no
+fixture or test carries a credential.
 
 ## Live mode
 
@@ -359,7 +479,11 @@ seeds one box through the current administration routes, then acquires,
 displays and confirms it across a stale revision and replays the committed
 confirmation. The shell journeys follow a deep link through sign-in, watch a
 role removal close a screen through the real event stream, sign out, and hand
-the stream from one tab to another. Two more journeys hold the automatic acquire after a
+the stream from one tab to another. Two more journeys hold the acquisition after a
 confirmation, leave through the Labello link and come back with Back or open a
 different workflow, then release it and check that the live region stays
 empty.
+`e2e/live/drafts.live.ts` covers two tabs with takeover and recovery of
+the other lease's record, a lost network and a reload, a late acknowledgement, pending
+navigation, the unload barrier, and a failed initial draft read. Each journey
+seeds its own dataset, so they can repeat against one server.

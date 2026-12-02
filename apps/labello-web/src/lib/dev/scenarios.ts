@@ -1,21 +1,28 @@
 import { delay, http, HttpResponse, sse, type HttpHandler } from 'msw';
 import type {
-	BoxObjectItem,
+	AcquireWorkspaceItem,
+	AnnotationCommand,
+	BoxGeometry,
 	BuildIdentity,
-	ConfirmBoxObject,
 	DatasetSummary,
 	ErrorEnvelope,
 	SessionEvent,
-	SessionInfo
+	SessionInfo,
+	WorkspaceDeparture,
+	WorkspaceItem,
+	WorkspaceOutcome,
+	WorkspaceTarget
 } from '#lib/api/contract.js';
 import { syntheticFetch } from './canvas/synthetic.js';
-import { recorded } from './fixtures.js';
+import { recorded, recordedWork } from './fixtures.js';
 
 /**
- * Named scenarios for development, component tests and the Playwright smoke
- * test. Each one starts from the responses the real server recorded in
- * `crates/labello-contract/fixtures`, so the client is exercised against
- * the wire format the Rust contract test pins.
+ * Named scenarios for development, component tests and the Playwright
+ * scenario journeys. Each one runs a small model of the tab-scoped work
+ * routes (`/workspaces`, `/work/*`) seeded from the responses the real server
+ * recorded in `crates/labello-contract/fixtures`: one writing workspace per
+ * assignment, lease generations, revisions that change with every display
+ * and commit, and operation IDs that return their original answer.
  */
 export const scenarioNames = [
 	'claimed',
@@ -24,6 +31,8 @@ export const scenarioNames = [
 	'retryLater',
 	'conflict',
 	'duplicateReceipt',
+	'lostSave',
+	'otherTab',
 	'errorEnvelope',
 	'signedOut',
 	'reviewerOnly',
@@ -43,6 +52,8 @@ export const scenarioDescriptions: Record<ScenarioName, string> = {
 	retryLater: 'Objects still being prepared',
 	conflict: 'Object changed before confirming',
 	duplicateReceipt: 'Confirmation lost, retry gets the same receipt',
+	lostSave: 'First draft save lost, retry gets the same receipt',
+	otherTab: 'Object open in another tab, take over to edit',
 	errorEnvelope: 'No annotator role in the dataset',
 	signedOut: 'Signed out with local sign-in offered',
 	reviewerOnly: 'Reviewer without the annotator role',
@@ -62,8 +73,33 @@ export const scenarioCsrfToken = 'scenario-csrf-placeholder';
 
 export const scenarioSelection = {
 	datasetId: 'ds',
-	taskId: recorded.claimed.taskId
+	taskId: recordedWork.claimed.item.taskId
 } as const;
+
+/**
+ * Network conditions a test can change while a scenario runs. In the
+ * browser, scenario mode exposes them as `window.labelloScenario`
+ * (development builds only).
+ */
+export interface ScenarioControls {
+	/** Every work request fails as a lost connection would. */
+	offline: boolean;
+	/** Extra latency before each work answer, in milliseconds. */
+	delayMs: number;
+	/**
+	 * Commit draft saves on arrival but hold their answers until
+	 * `releaseSaves()`: a late acknowledgement.
+	 */
+	holdSaves: boolean;
+	/**
+	 * Every `/work/command` fails as a lost connection would, while the other
+	 * work routes (display, leave) still answer.
+	 */
+	commandsOffline: boolean;
+	releaseSaves(): void;
+	/** Draft saves the server committed so far. */
+	committedSaves(): number;
+}
 
 const api = (path: string) => `*/api${path}`;
 
@@ -327,11 +363,6 @@ function envelope(status: number, body: ErrorEnvelope) {
 	return HttpResponse.json(body, { status, headers: { 'x-request-id': body.requestId } });
 }
 
-function claimedItem(revision = recorded.claimed.revision): BoxObjectItem {
-	const { outcome: _claimed, ...item } = recorded.claimed;
-	return { ...item, revision };
-}
-
 // Mirrors the server's response to an unsafe request without a valid CSRF token.
 const csrfRejected: ErrorEnvelope = {
 	code: 'csrfFailure',
@@ -339,19 +370,6 @@ const csrfRejected: ErrorEnvelope = {
 	fieldErrors: [],
 	requestId: 'scenario-csrf'
 };
-
-type ConfirmPolicy = (
-	command: ConfirmBoxObject,
-	attempt: number
-) => Response | 'commit' | Promise<Response | 'commit'>;
-
-interface QueueOptions {
-	/** Revision returned by each successive display acknowledgement. */
-	displayRevisions?: string[];
-	confirm?: ConfirmPolicy;
-	/** Commit the first confirmation but drop its response, as a lost connection would. */
-	loseFirstResponse?: boolean;
-}
 
 /** The claimed object's image: a drawn frame with the server's preview headers. */
 function imageHandlers(): HttpHandler[] {
@@ -364,89 +382,258 @@ function imageHandlers(): HttpHandler[] {
 	];
 }
 
-/** One claimable object that leaves the queue empty once confirmed. */
-function oneObjectQueue(options: QueueOptions = {}): HttpHandler[] {
-	const revisions = options.displayRevisions ?? [recorded.claimed.revision];
-	let displays = 0;
-	let confirmAttempts = 0;
-	let committed: string | undefined;
-	let currentRevision = revisions[0];
+interface ServerOptions {
+	/** Answer acquisitions with this outcome instead of the object. */
+	acquire?: () => Response;
+	/** Another workspace holds the object when the scenario starts. */
+	heldElsewhere?: boolean;
+	/** Another tab displays the object right before the first confirmation. */
+	renewBeforeFirstConfirm?: boolean;
+	/** Commit the first confirmation but drop its answer. */
+	loseFirstConfirm?: boolean;
+	/** Commit the first draft save but drop its answer. */
+	loseFirstSave?: boolean;
+	/** Runs before a confirmation commits, such as a release landing meanwhile. */
+	beforeConfirm?: () => Promise<void>;
+}
+
+interface Remembered {
+	body: string;
+	answer: unknown;
+}
+
+const hex = (value: number | bigint) => value.toString(16).padStart(32, '0');
+
+/** One claimable object behind the tab-scoped work routes. */
+function workServer(options: ServerOptions, controls: ScenarioControls): HttpHandler[] {
+	const recordedItem = recordedWork.claimed.item;
+	const annotation = recordedItem.editor?.annotations[0];
+	if (!annotation || annotation.geometry.kind !== 'box') {
+		throw new Error('The recorded claim has no box annotation');
+	}
+	const item = {
+		/** The server replaces a legacy assignment on its first takeover. */
+		assignmentId: recordedItem.assignmentId,
+		sequence: 0,
+		generation: 1n,
+		holder: options.heldElsewhere ? 'another-tab' : (undefined as string | undefined),
+		draft: null as BoxGeometry | null,
+		done: false
+	};
+	let workspaces = 0;
+	let replacements = 0;
+	const departed = new Set<string>();
+	const operations = new Map<string, Remembered>();
+	let confirms = 0;
+	let saves = 0;
+	let releaseHeld: (() => void)[] = [];
+	controls.releaseSaves = () => {
+		const waiting = releaseHeld;
+		releaseHeld = [];
+		for (const release of waiting) release();
+	};
+	controls.committedSaves = () => saves;
+
+	const revision = () => hex(item.sequence) + hex(item.generation);
+	const projection = (writable: boolean): WorkspaceItem => ({
+		...recordedItem,
+		assignmentId: item.assignmentId,
+		generation: item.generation.toString(),
+		revision: revision(),
+		writable,
+		editor: recordedItem.editor && {
+			...recordedItem.editor,
+			draft: item.draft ? { kind: 'object', geometry: item.draft } : null,
+			blocked: writable ? [] : ['ownedByAnotherWorkspace']
+		}
+	});
+	const conflict = () => envelope(409, recorded.conflict);
+	const holds = (target: WorkspaceTarget) =>
+		!item.done &&
+		target.item.assignmentId === item.assignmentId &&
+		target.workspaceToken === item.holder &&
+		target.generation === item.generation.toString();
+
+	async function network(): Promise<Response | undefined> {
+		if (controls.delayMs > 0) await new Promise((done) => setTimeout(done, controls.delayMs));
+		return controls.offline ? HttpResponse.error() : undefined;
+	}
+
 	return [
 		...imageHandlers(),
-		http.post(api('/work/box-objects/acquire'), () =>
-			HttpResponse.json(committed ? recorded.empty : recorded.claimed)
-		),
-		http.post(api('/work/box-objects/display'), () => {
-			currentRevision = revisions[Math.min(displays, revisions.length - 1)];
-			displays += 1;
-			return HttpResponse.json(claimedItem(currentRevision));
+		http.post(api('/workspaces'), async () => {
+			const lost = await network();
+			if (lost) return lost;
+			workspaces += 1;
+			return HttpResponse.json({ workspaceToken: `scenario-workspace-${workspaces}` });
 		}),
-		http.post(api('/work/box-objects/confirm'), async ({ request }) => {
+		http.post(api('/work/acquire'), async ({ request }) => {
+			const lost = await network();
+			if (lost) return lost;
+			const { selection } = (await request.json()) as AcquireWorkspaceItem;
+			if (departed.has(selection.workspaceToken)) return conflict();
+			if (options.acquire) return options.acquire();
+			if (item.done) return HttpResponse.json({ outcome: 'empty' } satisfies WorkspaceOutcome);
+			item.holder ??= selection.workspaceToken;
+			const writable = item.holder === selection.workspaceToken;
+			return HttpResponse.json({
+				outcome: 'claimed',
+				item: projection(writable)
+			} satisfies WorkspaceOutcome);
+		}),
+		http.post(api('/work/display'), async ({ request }) => {
+			const lost = await network();
+			if (lost) return lost;
+			const target = (await request.json()) as WorkspaceTarget;
+			if (!holds(target)) return conflict();
+			// Displaying renews the lease, which changes the revision.
+			item.sequence += 1;
+			return HttpResponse.json(projection(true));
+		}),
+		http.post(api('/work/takeover'), async ({ request }) => {
+			const lost = await network();
+			if (lost) return lost;
+			const target = (await request.json()) as WorkspaceTarget;
+			if (
+				item.done ||
+				target.item.assignmentId !== item.assignmentId ||
+				target.generation !== item.generation.toString()
+			) {
+				return conflict();
+			}
+			if (item.assignmentId.startsWith('tab_')) {
+				item.generation += 1n;
+			} else {
+				// Like the server: a legacy assignment moves to a fenced replacement at generation 2.
+				replacements += 1;
+				item.assignmentId = `tab_scenario-${replacements}`;
+				item.generation = 2n;
+			}
+			item.holder = target.workspaceToken;
+			item.sequence += 1;
+			return HttpResponse.json({
+				assignmentId: item.assignmentId,
+				generation: item.generation.toString()
+			});
+		}),
+		http.post(api('/work/command'), async ({ request }) => {
 			if (request.headers.get('x-csrf-token') !== scenarioCsrfToken) {
 				return envelope(401, csrfRejected);
 			}
-			const command = (await request.json()) as ConfirmBoxObject;
-			if (committed !== undefined) {
-				// Identical retries return the original receipt; anything else conflicts.
-				return command.operationId === committed
-					? HttpResponse.json({ ...recorded.duplicateReceipt, operationId: committed })
-					: envelope(409, recorded.conflict);
+			const lost = await network();
+			if (lost) return lost;
+			if (controls.commandsOffline) return HttpResponse.error();
+			const text = await request.text();
+			const command = JSON.parse(text) as AnnotationCommand;
+			const remembered = operations.get(command.operationId);
+			if (remembered) {
+				// Identical retries return the original answer; anything else conflicts.
+				if (remembered.body !== text) return conflict();
+				const answer = remembered.answer as { outcome: string };
+				return HttpResponse.json(
+					answer.outcome === 'confirmed' ? { ...answer, next: { outcome: 'retryLater' } } : answer
+				);
 			}
-			await heldHere('confirm');
-			confirmAttempts += 1;
-			const policy = (await options.confirm?.(command, confirmAttempts)) ?? 'commit';
-			if (policy !== 'commit') return policy;
-			if (command.expectedRevision !== currentRevision) return envelope(409, recorded.conflict);
-			committed = command.operationId;
-			if (options.loseFirstResponse && confirmAttempts === 1) return HttpResponse.error();
-			return HttpResponse.json({ ...recorded.duplicateReceipt, operationId: committed });
+			const { intent } = command;
+			if (intent.kind === 'confirm' || intent.kind === 'confirmSuggestion') {
+				confirms += 1;
+				if (options.renewBeforeFirstConfirm && confirms === 1) item.sequence += 1;
+			}
+			if (!holds(command.target) || command.expectedRevision !== revision()) return conflict();
+			const receipt = {
+				operationId: command.operationId,
+				eventId: `${recordedWork.receipt.eventId}-${operations.size + 1}`
+			};
+			if (intent.kind === 'saveDraft') {
+				if (intent.draft.kind !== 'object' || intent.draft.geometry.kind !== 'box') {
+					return conflict();
+				}
+				item.draft = intent.draft.geometry;
+				item.sequence += 1;
+				saves += 1;
+				const answer = { outcome: 'committed', receipt };
+				operations.set(command.operationId, { body: text, answer });
+				if (options.loseFirstSave && saves === 1) return HttpResponse.error();
+				if (controls.holdSaves) await new Promise<void>((done) => releaseHeld.push(done));
+				return HttpResponse.json(answer);
+			}
+			if (intent.kind === 'confirm' || intent.kind === 'confirmSuggestion') {
+				await heldHere('confirm');
+				await options.beforeConfirm?.();
+				item.done = true;
+				item.holder = undefined;
+				item.sequence += 1;
+				const answer = { outcome: 'confirmed', receipt, next: { outcome: 'empty' } };
+				operations.set(command.operationId, { body: text, answer });
+				if (options.loseFirstConfirm && confirms === 1) return HttpResponse.error();
+				return HttpResponse.json(answer);
+			}
+			return conflict();
+		}),
+		http.post(api('/work/leave'), async ({ request }) => {
+			const lost = await network();
+			if (lost) return lost;
+			const departure = (await request.json()) as WorkspaceDeparture;
+			if (item.holder === departure.workspaceToken) item.holder = undefined;
+			departed.add(departure.workspaceToken);
+			return HttpResponse.json(null);
+		}),
+		http.post(api('/work/release'), async ({ request }) => {
+			const lost = await network();
+			if (lost) return lost;
+			const target = (await request.json()) as WorkspaceTarget;
+			if (!holds(target)) return conflict();
+			item.holder = undefined;
+			return HttpResponse.json(null);
 		})
 	];
 }
 
-function acquireOnly(response: () => Response): HttpHandler[] {
-	return [http.post(api('/work/box-objects/acquire'), response)];
+export function createScenarioControls(): ScenarioControls {
+	return {
+		offline: false,
+		delayMs: 0,
+		holdSaves: false,
+		commandsOffline: false,
+		releaseSaves: () => {},
+		committedSaves: () => 0
+	};
 }
 
-const refreshedRevision = 'f'.repeat(64);
-
-export function scenarioHandlers(name: ScenarioName): HttpHandler[] {
+export function scenarioHandlers(
+	name: ScenarioName,
+	controls: ScenarioControls = createScenarioControls()
+): HttpHandler[] {
 	const session = (options: Omit<SessionOptions, 'scenario'> = {}, events?: ScenarioEvents) =>
 		sessionHandlers({ ...options, scenario: name }, events);
+	const server = (options: ServerOptions = {}) => workServer(options, controls);
 	switch (name) {
 		case 'claimed':
-			return [...session(), ...oneObjectQueue()];
+			return [...session(), ...server()];
 		case 'empty':
-			return [...session(), ...acquireOnly(() => HttpResponse.json(recorded.empty))];
+			return [...session(), ...server({ acquire: () => HttpResponse.json(recorded.empty) })];
 		case 'blocked':
-			return [...session(), ...acquireOnly(() => HttpResponse.json(recorded.blocked))];
+			return [...session(), ...server({ acquire: () => HttpResponse.json(recorded.blocked) })];
 		case 'retryLater':
-			return [...session(), ...acquireOnly(() => HttpResponse.json(recorded.retryLater))];
+			return [...session(), ...server({ acquire: () => HttpResponse.json(recorded.retryLater) })];
 		case 'conflict':
-			// Another tab displayed the object again, so the first revision is stale.
-			return [
-				...session(),
-				...oneObjectQueue({
-					displayRevisions: [recorded.claimed.revision, refreshedRevision],
-					confirm: (command, attempt) =>
-						attempt === 1 && command.expectedRevision === recorded.claimed.revision
-							? envelope(409, recorded.conflict)
-							: 'commit'
-				})
-			];
+			return [...session(), ...server({ renewBeforeFirstConfirm: true })];
 		case 'duplicateReceipt':
-			// The first confirmation commits, but its response never arrives.
-			return [...session(), ...oneObjectQueue({ loseFirstResponse: true })];
+			return [...session(), ...server({ loseFirstConfirm: true })];
+		case 'lostSave':
+			return [...session(), ...server({ loseFirstSave: true })];
+		case 'otherTab':
+			return [...session(), ...server({ heldElsewhere: true })];
 		case 'errorEnvelope':
-			return [...session(), ...acquireOnly(() => envelope(403, recorded.errorEnvelope))];
+			return [...session(), ...server({ acquire: () => envelope(403, recorded.errorEnvelope) })];
 		case 'signedOut':
-			return [...session({ signedInAtStart: false }), ...oneObjectQueue()];
+			return [...session({ signedInAtStart: false }), ...server()];
 		case 'reviewerOnly':
-			return [...session({ accounts: [reviewer] }), ...oneObjectQueue()];
+			return [...session({ accounts: [reviewer] }), ...server()];
 		case 'twoAccounts':
 			return [
 				...session({ signedInAtStart: false, accounts: [annotator, administrator] }),
-				...oneObjectQueue()
+				...server()
 			];
 		case 'buildUpdate': {
 			// The release lands while a confirmation is still on its way: the
@@ -456,21 +643,20 @@ export function scenarioHandlers(name: ScenarioName): HttpHandler[] {
 			let released = false;
 			return [
 				...session({ build: () => (released ? scenarioNextBuild : scenarioClientBuild) }, events),
-				...oneObjectQueue({
-					confirm: async (): Promise<'commit'> => {
+				...server({
+					beforeConfirm: async () => {
 						released = true;
 						events.broadcast({ type: 'resync' });
 						await delay(1_500);
-						return 'commit';
 					}
 				})
 			];
 		}
 		case 'buildStuck':
-			return [...session({ build: () => scenarioNextBuild }), ...oneObjectQueue()];
+			return [...session({ build: () => scenarioNextBuild }), ...server()];
 		case 'logoutRejected':
-			return [...session({ rejectLogout: true }), ...oneObjectQueue()];
+			return [...session({ rejectLogout: true }), ...server()];
 		case 'githubSignIn':
-			return [...session({ signedInAtStart: false, githubOauth: true }), ...oneObjectQueue()];
+			return [...session({ signedInAtStart: false, githubOauth: true }), ...server()];
 	}
 }

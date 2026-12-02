@@ -1,8 +1,9 @@
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { recorded } from '#lib/dev/fixtures.js';
+import { recorded, recordedWork } from '#lib/dev/fixtures.js';
 import { scenarioCsrfToken, scenarioHandlers, scenarioSelection } from '#lib/dev/scenarios.js';
+import type { WorkspaceTarget } from './contract.js';
 import { createLabelloApi, githubSignInHref } from './client.js';
 import { decodeSessionEvent } from './decode.js';
 
@@ -15,49 +16,105 @@ afterAll(() => server.close());
 
 const api = () => createLabelloApi({ baseUrl, csrfToken: () => scenarioCsrfToken });
 
-describe('generated box-object operations', () => {
+const selection = (workspaceToken: string) =>
+	({
+		selection: { ...scenarioSelection, kind: 'annotation', variant: 'objects', workspaceToken }
+	}) as const;
+
+describe('generated workspace operations', () => {
 	it.each(['empty', 'blocked', 'retryLater'] as const)(
 		'decode the recorded %s acquisition outcome',
 		async (scenario) => {
 			server.use(...scenarioHandlers(scenario));
-			const result = await api().acquireBoxObject(scenarioSelection);
+			const result = await api().acquireWork(selection('tab'));
 			expect(result).toEqual({ ok: true, value: recorded[scenario] });
 		}
 	);
 
-	it('acquire, display and confirm a claimed object with the session CSRF token', async () => {
+	it('open a workspace, acquire, display, save a draft and confirm with the session CSRF token', async () => {
 		server.use(...scenarioHandlers('claimed'));
 		const client = api();
-		const acquired = await client.acquireBoxObject(scenarioSelection);
-		expect(acquired).toEqual({ ok: true, value: recorded.claimed });
-		const { outcome: _claimed, ...item } = recorded.claimed;
-		const target = { datasetId: scenarioSelection.datasetId, ...item };
-		const displayed = await client.displayBoxObject({
-			datasetId: target.datasetId,
-			taskId: item.taskId,
-			imageId: item.imageId,
-			assignmentId: item.assignmentId
+		const opened = await client.openWorkspace();
+		if (!opened.ok) throw new Error('expected a workspace');
+		const token = opened.value.workspaceToken;
+		const acquired = await client.acquireWork(selection(token));
+		if (!acquired.ok || acquired.value.outcome !== 'claimed') throw new Error('expected a claim');
+		const { item } = acquired.value;
+		expect(item).toMatchObject({
+			assignmentId: recordedWork.claimed.item.assignmentId,
+			writable: true
 		});
-		expect(displayed).toEqual({ ok: true, value: item });
-		const receipt = await client.confirmBoxObject({
-			operationId: 'operation-1',
-			expectedRevision: item.revision,
-			target: {
-				datasetId: target.datasetId,
+		const target: WorkspaceTarget = {
+			workspaceToken: token,
+			generation: item.generation,
+			kind: 'annotation',
+			item: {
+				datasetId: scenarioSelection.datasetId,
 				taskId: item.taskId,
 				imageId: item.imageId,
 				assignmentId: item.assignmentId
 			}
+		};
+		const displayed = await client.displayWork(target);
+		if (!displayed.ok) throw new Error('expected a display');
+		expect(displayed.value.revision).not.toBe(item.revision);
+		const geometry = { kind: 'box', x: 0.2, y: 0.2, width: 0.4, height: 0.4 } as const;
+		const saved = await client.workCommand({
+			target,
+			expectedRevision: displayed.value.revision,
+			operationId: 'save-1',
+			intent: { kind: 'saveDraft', draft: { kind: 'object', geometry } }
 		});
-		expect(receipt).toEqual({
+		expect(saved).toMatchObject({ ok: true, value: { outcome: 'committed' } });
+		const redisplayed = await client.displayWork(target);
+		if (!redisplayed.ok) throw new Error('expected a display');
+		expect(redisplayed.value.editor?.draft).toEqual({ kind: 'object', geometry });
+		const confirmed = await client.workCommand({
+			target,
+			expectedRevision: redisplayed.value.revision,
+			operationId: 'confirm-1',
+			intent: { kind: 'confirm', changes: [] }
+		});
+		expect(confirmed).toMatchObject({
 			ok: true,
-			value: { eventId: recorded.duplicateReceipt.eventId, operationId: 'operation-1' }
+			value: {
+				outcome: 'confirmed',
+				receipt: { operationId: 'confirm-1' },
+				next: { outcome: 'empty' }
+			}
+		});
+		expect(await client.leaveWork({ ...selection(token).selection, transferred: {} })).toEqual({
+			ok: true,
+			value: null
+		});
+	});
+
+	it('take over another workspace’s lease with the observed generation', async () => {
+		server.use(...scenarioHandlers('otherTab'));
+		const client = api();
+		const opened = await client.openWorkspace();
+		if (!opened.ok) throw new Error('expected a workspace');
+		const acquired = await client.acquireWork(selection(opened.value.workspaceToken));
+		if (!acquired.ok || acquired.value.outcome !== 'claimed') throw new Error('expected a claim');
+		expect(acquired.value.item.writable).toBe(false);
+		expect(acquired.value.item.editor?.blocked).toEqual(['ownedByAnotherWorkspace']);
+		const { item } = acquired.value;
+		const result = await client.takeOverWork({
+			workspaceToken: opened.value.workspaceToken,
+			generation: item.generation,
+			kind: 'annotation',
+			item: { ...scenarioSelection, imageId: item.imageId, assignmentId: item.assignmentId }
+		});
+		expect(result).toEqual({
+			ok: true,
+			// The legacy assignment moves to a fenced replacement, as on the server.
+			value: { assignmentId: 'tab_scenario-1', generation: recordedWork.takeover.generation }
 		});
 	});
 
 	it('map the recorded error envelope to a rejected failure with its request ID', async () => {
 		server.use(...scenarioHandlers('errorEnvelope'));
-		const result = await api().acquireBoxObject(scenarioSelection);
+		const result = await api().acquireWork(selection('tab'));
 		expect(result).toEqual({
 			ok: false,
 			failure: { kind: 'rejected', status: 403, envelope: recorded.errorEnvelope }
@@ -66,10 +123,16 @@ describe('generated box-object operations', () => {
 
 	it('omit the CSRF header without a session and surface the rejection', async () => {
 		server.use(...scenarioHandlers('claimed'));
-		const result = await createLabelloApi({ baseUrl }).confirmBoxObject({
+		const result = await createLabelloApi({ baseUrl }).workCommand({
 			operationId: 'operation-1',
-			expectedRevision: recorded.claimed.revision,
-			target: { ...scenarioSelection, imageId: 'img', assignmentId: 'a' }
+			expectedRevision: recordedWork.claimed.item.revision,
+			intent: { kind: 'confirm', changes: [] },
+			target: {
+				workspaceToken: 'tab',
+				generation: '1',
+				kind: 'annotation',
+				item: { ...scenarioSelection, imageId: 'img', assignmentId: 'a' }
+			}
 		});
 		expect(result.ok).toBe(false);
 		expect(!result.ok && result.failure.kind === 'rejected' && result.failure.envelope.code).toBe(
@@ -78,8 +141,8 @@ describe('generated box-object operations', () => {
 	});
 
 	it('report a lost connection as unreachable', async () => {
-		server.use(http.post('*/api/work/box-objects/acquire', () => HttpResponse.error()));
-		expect(await api().acquireBoxObject(scenarioSelection)).toEqual({
+		server.use(http.post('*/api/work/acquire', () => HttpResponse.error()));
+		expect(await api().acquireWork(selection('tab'))).toEqual({
 			ok: false,
 			failure: { kind: 'unreachable' }
 		});
@@ -87,17 +150,22 @@ describe('generated box-object operations', () => {
 
 	it.each([
 		['an unknown outcome', 200, { outcome: 'somethingNew' }],
+		[
+			'an unsafe lease generation',
+			200,
+			{ ...recordedWork.claimed, item: { ...recordedWork.claimed.item, generation: '1e3' } }
+		],
 		['a legacy error body', 500, { error: 'safe public message' }],
 		['a non-JSON body', 502, 'Bad Gateway']
 	])('report %s as unexpected', async (_label, status, body) => {
 		server.use(
-			http.post('*/api/work/box-objects/acquire', () =>
+			http.post('*/api/work/acquire', () =>
 				typeof body === 'string'
 					? new HttpResponse(body, { status })
 					: HttpResponse.json(body, { status })
 			)
 		);
-		expect(await api().acquireBoxObject(scenarioSelection)).toEqual({
+		expect(await api().acquireWork(selection('tab'))).toEqual({
 			ok: false,
 			failure: { kind: 'unexpected', status }
 		});

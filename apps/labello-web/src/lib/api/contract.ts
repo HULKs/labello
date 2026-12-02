@@ -12,6 +12,8 @@ import type {
 import recordedBoxObjectJson from '../../../../../crates/labello-contract/fixtures/box-object-responses.json';
 import recordedIngestJson from '../../../../../crates/labello-contract/fixtures/ingest-activity.json';
 import recordedSessionJson from '../../../../../crates/labello-contract/fixtures/session-responses.json';
+import recordedWorkspaceJson from '../../../../../crates/labello-contract/fixtures/workspace-responses.json';
+import recordedCommandJson from '../../../../../crates/labello-contract/fixtures/annotation-command-outcomes.json';
 
 export type LabelloPaths = paths;
 export type LabelloOperations = operations;
@@ -50,6 +52,38 @@ export const recordedBoxObjectResponses: unknown = recordedBoxObjectJson;
  */
 export const recordedSessionResponses: unknown = recordedSessionJson;
 
+// Tab-scoped work (`/workspaces`, `/work/*`): one writing tab per assignment (F6).
+export type WorkKind = Schemas['WorkKind'];
+export type WorkPass = Schemas['WorkPass'];
+export type WorkspaceToken = Schemas['WorkspaceToken'];
+export type WorkspaceSelection = Schemas['WorkspaceSelection'];
+export type AcquireWorkspaceItem = Schemas['AcquireWorkspaceItem'];
+export type WorkspaceOutcome = Schemas['WorkspaceOutcome'];
+export type WorkspaceItem = Schemas['WorkspaceItem'];
+export type WorkspaceTarget = Schemas['WorkspaceTarget'];
+export type WorkspaceDeparture = Schemas['WorkspaceDeparture'];
+export type TakeoverResult = Schemas['TakeoverResult'];
+export type AnnotationCommand = Schemas['AnnotationCommand'];
+export type AnnotationIntent = Schemas['AnnotationIntent'];
+export type AnnotationCommandOutcome = Schemas['AnnotationCommandOutcome'];
+export type AnnotationBlockReason = Schemas['AnnotationBlockReason'];
+export type AnnotationEditor = Schemas['AnnotationEditor'];
+export type AnnotationDraft = Schemas['AnnotationDraft'];
+export type AnnotationAction = Schemas['AnnotationAction'];
+export type EditorAnnotation = Schemas['EditorAnnotation'];
+export type EditorSuggestion = Schemas['EditorSuggestion'];
+export type EditorBlock = Schemas['EditorBlock'];
+export type EditorChange = Schemas['EditorChange'];
+export type EditorGeometry = Schemas['EditorGeometry'];
+export type BoxGeometry = Extract<EditorGeometry, { kind: 'box' }>;
+
+/**
+ * Real workspace and annotation command responses recorded by the
+ * `labello-api` workflow item tests, with per-run IDs normalized there.
+ */
+export const recordedWorkspaceResponses: unknown = recordedWorkspaceJson;
+export const recordedCommandOutcomes: unknown = recordedCommandJson;
+
 export type JobResource = Schemas['JobResource'];
 export type JobProgressEvent = Extract<Schemas['SessionEvent'], { type: 'jobProgress' }>;
 export const recordedIngestActivity: unknown = recordedIngestJson;
@@ -74,16 +108,14 @@ export type QueueChoices = Schemas['QueueChoices'];
 export type CapabilityManifest = Schemas['CapabilityManifest'];
 export type KindCapability = Schemas['KindCapability'];
 export type KindKey = Schemas['KindKey'];
-export type EditorGeometry = Schemas['EditorGeometry'];
-export type EditorAnnotation = Schemas['EditorAnnotation'];
-export type EditorChange = Schemas['EditorChange'];
+// EditorGeometry, EditorAnnotation and EditorChange are exported with the annotation editor above.
 export { default as recordedCapabilities } from '../../../../../crates/labello-contract/tests/fixtures/capabilities.json';
 
 // Pose editing (package 31): pinned templates and four-state slots, and the
 // review projection's original and proposed geometry with its change list.
 export type EditorSlot = Schemas['EditorSlot'];
 export type EditorTemplate = Schemas['EditorTemplate'];
-export type AnnotationEditor = Schemas['AnnotationEditor'];
+// AnnotationEditor is exported with the annotation editor above.
 export type ReviewWorkspace = Schemas['ReviewWorkspace'];
 export type ReviewChange = Schemas['ReviewChange'];
 export type ProposedAnnotation = Schemas['ProposedAnnotation'];

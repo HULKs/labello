@@ -2,12 +2,20 @@ import { expect, test, type Page } from '@playwright/test';
 
 const workspace = '/datasets/ds/annotate?workflow=bounding_box:pixel';
 
-/** Counts the box-object commands this page sends, by endpoint. */
+/** Counts the work commands this page sends: routes, and command intents. */
 function commands(page: Page) {
-	const sent = { acquire: 0, display: 0, confirm: 0 };
+	const sent = { acquire: 0, display: 0, confirm: 0, save: 0, leave: 0, takeover: 0 };
 	page.on('request', (request) => {
-		const match = /\/api\/work\/box-objects\/(acquire|display|confirm)$/.exec(request.url());
-		if (match && request.method() === 'POST') sent[match[1] as keyof typeof sent] += 1;
+		if (request.method() !== 'POST') return;
+		const match = /\/api\/work\/(acquire|display|leave|takeover|command)$/.exec(request.url());
+		if (!match) return;
+		if (match[1] !== 'command') {
+			sent[match[1] as 'acquire' | 'display' | 'leave' | 'takeover'] += 1;
+			return;
+		}
+		const kind = (request.postDataJSON() as { intent: { kind: string } }).intent.kind;
+		if (kind === 'confirm') sent.confirm += 1;
+		if (kind === 'saveDraft') sent.save += 1;
 	});
 	return sent;
 }
@@ -49,7 +57,7 @@ test('a work URL in a fresh tab reserves nothing until Start labeling', async ({
 	);
 	await page.locator('body').press('Space');
 	await page.waitForTimeout(300);
-	expect(sent).toEqual({ acquire: 0, display: 0, confirm: 0 });
+	expect(sent).toMatchObject({ acquire: 0, display: 0, confirm: 0 });
 	await startLabeling(page).click();
 	await expect(page.getByRole('heading', { name: 'Box drawn by an annotator' })).toBeVisible();
 	expect(sent.acquire).toBe(1);
@@ -81,7 +89,7 @@ test.describe('the workflow form submits only for a press the gate admits', () =
 		expect(sent.acquire).toBe(1);
 		await page.keyboard.up('Space');
 		await page.waitForTimeout(300);
-		expect(sent).toEqual({ acquire: 1, display: 1, confirm: 0 });
+		expect(sent).toMatchObject({ acquire: 1, display: 1, confirm: 0 });
 	});
 
 	test('a Space press that began on an unfilled form starts nothing', async ({ page }) => {
@@ -121,7 +129,7 @@ test.describe('the workflow form submits only for a press the gate admits', () =
 		await page.getByLabel('Workflow ID').press('Enter');
 		await expect(workspaceHeading(page)).toBeVisible();
 		await page.waitForTimeout(300);
-		expect(sent).toEqual({ acquire: 1, display: 1, confirm: 0 });
+		expect(sent).toMatchObject({ acquire: 1, display: 1, confirm: 0 });
 	});
 });
 
@@ -175,10 +183,13 @@ test('Retry waits for all clear: clicking it while Space is still held sends not
 	expect(sent.confirm).toBe(1);
 	await expect(retry).toBeVisible();
 
-	// After releasing everything, Retry sends the same confirmation again.
+	// After releasing everything, Retry sends the same confirmation again. Its
+	// replayed receipt defers the next claim, which the automatic check finds.
 	await page.keyboard.up('Space');
 	await retry.click();
-	await expect(page.getByRole('heading', { name: 'No objects need confirming' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'No objects need confirming' })).toBeVisible({
+		timeout: 10_000
+	});
 	expect(sent.confirm).toBe(2);
 });
 

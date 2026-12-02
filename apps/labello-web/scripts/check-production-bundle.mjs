@@ -12,6 +12,8 @@ const forbidden = [
 	'labello.dev.scenario',
 	'scenario-csrf-placeholder',
 	'Development scenarios',
+	'labelloScenario',
+	'scenario-workspace-',
 	'Labello component gallery',
 	'Touchline components',
 	'Labello canvas harness',
