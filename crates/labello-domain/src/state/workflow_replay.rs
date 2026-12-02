@@ -5,6 +5,48 @@ fn invalid(reason: &str) -> DomainError {
 }
 
 impl ImageState {
+    fn applied_correction_in_scope(
+        &self,
+        context: &WorkflowAssignmentContext,
+        change: &ReviewCorrectionChange,
+    ) -> bool {
+        let (
+            Some(ReviewTarget::AnnotationVersion {
+                annotation_id,
+                version,
+            }),
+            ReviewCorrectionChange::MigrationObject {
+                object_group_id,
+                expected_disposition_version,
+                replacement: MigrationReviewCorrection::Exclude { .. },
+            },
+        ) = (&context.review_target, change)
+        else {
+            return self.workflow_correction_in_scope(&context.item, change);
+        };
+
+        // Deletion keeps the captured version and reopens its disposition.
+        // The exclusion advances the same disposition a second time.
+        let Some(deleted) = self.current_annotation(annotation_id) else {
+            return false;
+        };
+        deleted.deleted
+            && deleted.version == *version
+            && deleted.object_group_id.as_ref() == Some(object_group_id)
+            && self
+                .migration_target(&deleted.task_id, object_group_id)
+                .is_ok_and(|target| target.reserved_skeleton_annotation_id == *annotation_id)
+            && self
+                .migration_dispositions
+                .get(&deleted.task_id)
+                .and_then(|items| items.get(object_group_id))
+                .is_some_and(|item| {
+                    item.disposition_version
+                        .checked_sub(*expected_disposition_version)
+                        == Some(2)
+                })
+    }
+
     pub(super) fn apply_workflow_correction(
         &mut self,
         assignment: &Assignment,
@@ -49,7 +91,7 @@ impl ImageState {
             || submission
                 .changes
                 .iter()
-                .any(|change| !self.workflow_correction_in_scope(&context.item, change))
+                .any(|change| !self.applied_correction_in_scope(context, change))
             || !submission.matches_applied_changes(
                 self,
                 &assignment.task_id,

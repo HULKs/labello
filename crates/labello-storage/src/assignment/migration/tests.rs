@@ -5673,22 +5673,165 @@ async fn excluded_review_correction(cutover: bool) {
     );
 }
 
+#[tokio::test]
+async fn plain_objects_review_can_exclude_a_claimed_skeleton() {
+    review_skeleton_exclusion(false).await;
+}
+
+#[tokio::test]
+async fn cutover_objects_review_can_exclude_a_claimed_skeleton() {
+    review_skeleton_exclusion(true).await;
+}
+
+async fn review_skeleton_exclusion(cutover: bool) {
+    use labello_domain::{
+        CorrectionId, MigrationReviewCorrection, ReviewCorrectionChange,
+        ReviewCorrectionSubmission, WorkflowSelection, WorkflowVariant,
+    };
+    for initially_excluded in [false, true] {
+        let f = submitted_review_fixture(initially_excluded).await;
+        let upgraded;
+        let repo = if cutover {
+            f.repository
+                .assign_next_image(&f.reviewers[0], &f.task_id, AssignmentKind::Review)
+                .await
+                .unwrap()
+                .unwrap();
+            upgraded = conversion::upgrade(&f).await;
+            upgraded.as_ref()
+        } else {
+            &f.repository
+        };
+        let selection = WorkflowSelection {
+            task_id: f.task_id.clone(),
+            kind: AssignmentKind::Review,
+            variant: WorkflowVariant::Objects,
+        };
+        let metadata = repo.load_dataset().await.unwrap();
+        let task = metadata.task(&f.task_id).unwrap();
+        let group = &f.targets[0].object_group_id;
+        let skeleton_id = &f.targets[0].reserved_skeleton_annotation_id;
+        let mut corrections = Vec::new();
+        if initially_excluded {
+            corrections.push((
+                &f.reviewers[0],
+                MigrationReviewCorrection::Skeleton {
+                    skeleton: skeleton(0.5),
+                },
+            ));
+        }
+        corrections.push((
+            &f.reviewers[1],
+            MigrationReviewCorrection::Exclude {
+                reason: MigrationExclusionReason::ObjectNotPresent,
+                note: None,
+            },
+        ));
+        for (reviewer, replacement) in corrections {
+            let assignment = repo
+                .claim_workflow_item(reviewer, &selection, &[])
+                .await
+                .unwrap()
+                .unwrap();
+            let state = repo
+                .display_workflow_item(reviewer, context(&assignment))
+                .await
+                .unwrap();
+            if matches!(replacement, MigrationReviewCorrection::Exclude { .. }) {
+                assert_eq!(
+                    state.workflow_assignments[&assignment.assignment_id].review_target,
+                    Some(ReviewTarget::AnnotationVersion {
+                        annotation_id: skeleton_id.clone(),
+                        version: state.current_annotation(skeleton_id).unwrap().version
+                    })
+                );
+            }
+            repo.submit_review_corrections(
+                reviewer,
+                context(&assignment),
+                ReviewCorrectionSubmission {
+                    correction_id: CorrectionId::generate(),
+                    round: state.review_round(&f.task_id).unwrap().clone(),
+                    target_fingerprint: state.review_target_fingerprint(task),
+                    changes: vec![ReviewCorrectionChange::MigrationObject {
+                        object_group_id: group.clone(),
+                        expected_disposition_version: state.migration_dispositions[&f.task_id]
+                            [group]
+                            .disposition_version,
+                        replacement,
+                    }],
+                    reason: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        let state = repo.load_image_state(&f.image_id).await.unwrap();
+        assert!(state.current_annotation(skeleton_id).unwrap().deleted);
+        assert!(
+            matches!(&state.migration_dispositions[&f.task_id][group].status,
+            MigrationDispositionStatus::Excluded { exclusion } if exclusion.reason == MigrationExclusionReason::ObjectNotPresent)
+        );
+        assert!(state.workflow_pending_reviews(task).unwrap().is_empty());
+        assert_eq!(repo.rebuild_image_state(&f.image_id).await.unwrap(), state);
+        let mut events = repo.load_events(&f.image_id).await.unwrap();
+        for boundary in 0..=events.len() {
+            rebuild_state(f.image_id.clone(), &events[..boundary]).unwrap();
+        }
+        let receipt = events
+            .iter_mut()
+            .rev()
+            .find_map(|e| match &mut e.payload {
+                EventPayload::ReviewCorrectionSubmitted { submission, .. } => Some(submission),
+                _ => None,
+            })
+            .unwrap();
+        let ReviewCorrectionChange::MigrationObject {
+            expected_disposition_version,
+            ..
+        } = &mut receipt.changes[0]
+        else {
+            panic!("expected migration object correction")
+        };
+        // Claiming just the exclusion step omits the deletion of the reviewed skeleton.
+        *expected_disposition_version += 1;
+        assert!(rebuild_state(f.image_id.clone(), &events).is_err());
+    }
+}
+
 async fn excluded_review_fixture() -> Fixture {
+    submitted_review_fixture(true).await
+}
+
+async fn submitted_review_fixture(excluded: bool) -> Fixture {
     let f = fixture(ReviewWorkflow::Approval, 1).await;
     let repo = &f.repository;
     let object = claim_annotator(&f).await;
     let before = repo.load_image_state(&f.image_id).await.unwrap();
-    repo.exclude_migration_target(
-        &f.annotator,
-        context(&object),
-        None,
-        &expectation(&before, &f.task_id, &f.targets[0]),
-        MigrationExclusionReason::ObjectNotPresent,
-        None,
-        "exclude-object",
-    )
-    .await
-    .unwrap();
+    if excluded {
+        repo.exclude_migration_target(
+            &f.annotator,
+            context(&object),
+            None,
+            &expectation(&before, &f.task_id, &f.targets[0]),
+            MigrationExclusionReason::ObjectNotPresent,
+            None,
+            "exclude-object",
+        )
+        .await
+        .unwrap();
+    } else {
+        repo.save_migration_skeleton(
+            &f.annotator,
+            context(&object),
+            None,
+            &expectation(&before, &f.task_id, &f.targets[0]),
+            skeleton(0.4),
+            "save-skeleton",
+        )
+        .await
+        .unwrap();
+    }
     let state = repo.load_image_state(&f.image_id).await.unwrap();
     let target_hash = &state.migration_target_sets[&f.task_id].target_set_hash;
     let state_hash = state.current_migration_state_hash(&f.task_id).unwrap();

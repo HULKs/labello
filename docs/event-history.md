@@ -274,6 +274,11 @@ resume them. `ItemConfirmed` binds the final annotation/review version, finishes
 that item and supplies once-only score attribution. It does not finish a pending
 Overview. A later receipt clears an earlier edit proposal logically; its audit
 record remains. Review correction receipts preserve approvals for unchanged targets.
+When a reviewer excludes a canonical skeleton, the command checks the claimed
+annotation while its disposition is still annotated. The receipt follows the
+deletion and exclusion events. Replay checks the deleted version against the
+captured target and the reserved skeleton ID for that object group. Deletion
+and exclusion each advance the disposition version once.
 
 Replay validates ownership, role, displayed state, item scope and sequence before
 applying each event. Cache projection version 3 also distinguishes empty edit
