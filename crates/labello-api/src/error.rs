@@ -104,6 +104,9 @@ impl IntoResponse for ApiError {
             });
         use labello_contract::ErrorCode;
         let code = match self {
+            Self::Storage(labello_storage::StorageError::UnsupportedFocusRule) => {
+                Some(ErrorCode::UnsupportedFocusRule)
+            }
             Self::Storage(labello_storage::StorageError::StaleInspectionSequence) => {
                 Some(ErrorCode::StaleInspectionSequence)
             }

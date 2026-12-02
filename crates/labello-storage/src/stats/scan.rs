@@ -114,7 +114,11 @@ impl DatasetRepository {
             &focus,
         );
         stats.scoring_version = Some(labello_domain::stats::scoring::SCORING_VERSION);
-        stats.scoring_focus = focus.last().cloned();
+        stats.scoring_focus = focus
+            .iter()
+            .rev()
+            .find(|window| window.contains(timestamp))
+            .cloned();
         Ok(stats)
     }
 }

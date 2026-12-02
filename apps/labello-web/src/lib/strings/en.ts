@@ -371,6 +371,10 @@ export const work = {
 			title: 'The image list changed',
 			body: 'Reload the first page to continue browsing.'
 		},
+		unsupportedFocusRule: {
+			title: 'This server cannot read the stored focus rule',
+			body: 'Ask a server administrator to check the dataset’s scoring history.'
+		},
 		archiveTooLarge: {
 			title: 'This export is too large to download',
 			body: 'The export is bigger than the server allows. Ask a server administrator to raise the export size limit.'

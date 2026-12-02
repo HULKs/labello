@@ -1730,9 +1730,23 @@
                                       "null"
                                     ],
                                     "properties": {
+                                      "boostPercent": {
+                                        "type": "integer",
+                                        "format": "uint8",
+                                        "default": 25,
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
+                                      },
                                       "endsAt": {
                                         "type": "string",
                                         "format": "date-time"
+                                      },
+                                      "ruleVersion": {
+                                        "type": "integer",
+                                        "format": "uint32",
+                                        "default": 1,
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0.0
                                       },
                                       "startsAt": {
                                         "type": "string",
@@ -2446,9 +2460,23 @@
                                 "null"
                               ],
                               "properties": {
+                                "boostPercent": {
+                                  "type": "integer",
+                                  "format": "uint8",
+                                  "default": 25,
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
                                 "endsAt": {
                                   "type": "string",
                                   "format": "date-time"
+                                },
+                                "ruleVersion": {
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "default": 1,
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
                                 },
                                 "startsAt": {
                                   "type": "string",
@@ -3330,6 +3358,50 @@
                     "data": {
                       "type": "object",
                       "properties": {
+                        "focusWindows": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "boostPercent": {
+                                  "type": "integer",
+                                  "format": "uint8",
+                                  "default": 25,
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "endsAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "ruleVersion": {
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "default": 1,
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0.0
+                                },
+                                "startsAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "taskId": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "endsAt",
+                                "startsAt"
+                              ]
+                            }
+                          },
+                          "default": {}
+                        },
                         "scoringVersion": {
                           "type": [
                             "integer",
@@ -3908,9 +3980,23 @@
                         "null"
                       ],
                       "properties": {
+                        "boostPercent": {
+                          "type": "integer",
+                          "format": "uint8",
+                          "default": 25,
+                          "maximum": 9007199254740991,
+                          "minimum": 0.0
+                        },
                         "endsAt": {
                           "type": "string",
                           "format": "date-time"
+                        },
+                        "ruleVersion": {
+                          "type": "integer",
+                          "format": "uint32",
+                          "default": 1,
+                          "maximum": 9007199254740991,
+                          "minimum": 0.0
                         },
                         "startsAt": {
                           "type": "string",
@@ -11444,6 +11530,7 @@
           "methodNotAllowed",
           "payloadTooLarge",
           "archiveTooLarge",
+          "unsupportedFocusRule",
           "staleInspectionCursor",
           "staleInspectionSequence",
           "busy",

@@ -129,8 +129,24 @@ impl DatasetRepository {
         kind: &AssignmentKind,
     ) -> StorageResult<labello_domain::ClaimRank> {
         let (outside_full_coverage, remaining_workflows) = self
-            .scheduling_distance(metadata, state, &task.task_id)
+            .scheduling_distance(metadata, state, Some(&task.task_id))
             .await?;
+        Self::item_rank(
+            state,
+            task,
+            kind,
+            outside_full_coverage,
+            remaining_workflows,
+        )
+    }
+
+    pub(crate) fn item_rank(
+        state: &ImageState,
+        task: &TaskDefinition,
+        kind: &AssignmentKind,
+        outside_full_coverage: bool,
+        remaining_workflows: usize,
+    ) -> StorageResult<labello_domain::ClaimRank> {
         let pending = match kind {
             AssignmentKind::Review
                 if state
@@ -1338,41 +1354,50 @@ impl DatasetRepository {
             let state = self
                 .workflow_polling_state(image, metadata.bounding_box_visibility)
                 .await?;
-            let eligible = if selection.kind == AssignmentKind::Annotation {
-                state.assignment_eligible(&task.task_id)
-            } else {
-                state
-                    .task_states
-                    .get(&task.task_id)
-                    .is_some_and(|s| s.status == TaskStatus::Submitted)
-            };
-            if !eligible {
-                continue;
-            }
-            let has_objects = if selection.kind == AssignmentKind::Annotation {
-                state
-                    .workflow_preparations
-                    .get(&task.task_id)
-                    .is_some_and(|p| !p.objects.is_empty())
-            } else {
-                !state.review_object_targets(task)?.is_empty()
-            };
-            let allocated = state.assignments.iter().any(|assignment| {
-                assignment.task_id == task.task_id
-                    && assignment.kind == selection.kind
-                    && state
-                        .workflow_assignments
-                        .get(&assignment.assignment_id)
-                        .is_some_and(|c| c.item.variant() == WorkflowVariant::Objects)
-                    && (state.workflow_seen.contains_key(&assignment.assignment_id)
-                        || (assignment.status == AssignmentStatus::Active
-                            && !assignment_is_expired(assignment, labello_domain::now())))
-            });
-            if has_objects && allocated {
+            if Self::awaiting_overview(&state, task, selection, labello_domain::now())? {
                 images.insert(image.clone());
             }
         }
         Ok(images)
+    }
+
+    fn awaiting_overview(
+        state: &ImageState,
+        task: &TaskDefinition,
+        selection: &WorkflowSelection,
+        sampled_at: labello_domain::Timestamp,
+    ) -> StorageResult<bool> {
+        let eligible = if selection.kind == AssignmentKind::Annotation {
+            state.assignment_eligible(&task.task_id)
+        } else {
+            state
+                .task_states
+                .get(&task.task_id)
+                .is_some_and(|s| s.status == TaskStatus::Submitted)
+        };
+        if !eligible {
+            return Ok(false);
+        }
+        let has_objects = if selection.kind == AssignmentKind::Annotation {
+            state
+                .workflow_preparations
+                .get(&task.task_id)
+                .is_some_and(|p| !p.objects.is_empty())
+        } else {
+            !state.review_object_targets(task)?.is_empty()
+        };
+        let allocated = state.assignments.iter().any(|assignment| {
+            assignment.task_id == task.task_id
+                && assignment.kind == selection.kind
+                && state
+                    .workflow_assignments
+                    .get(&assignment.assignment_id)
+                    .is_some_and(|c| c.item.variant() == WorkflowVariant::Objects)
+                && (state.workflow_seen.contains_key(&assignment.assignment_id)
+                    || (assignment.status == AssignmentStatus::Active
+                        && !assignment_is_expired(assignment, sampled_at)))
+        });
+        Ok(has_objects && allocated)
     }
 
     /// Called when an item is displayed, never for claim/prefetch alone.

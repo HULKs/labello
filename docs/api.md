@@ -182,9 +182,11 @@ activity; an absent field means contributor statistics are unavailable.
 `DatasetStats.scoringVersion = 1` advertises contribution scoring. Each history
 row adds a defaultable `score` object: `labels` is a count, and `labeling`,
 `reviewing`, `deductions`, and `corrections` are integer hundredths of a point.
-Net points are labeling + reviewing + corrections - deductions. Optional
-`scoringFocus` contains `startsAt`, `endsAt`, and nullable `taskId`; an expired
-selection must not be advertised as active. Missing scoring support is distinct
+Net points are labeling + reviewing + corrections - deductions. The optional
+`scoringFocus` contains `startsAt`, `endsAt`, and a nullable winning `taskId`.
+Its `ruleVersion` identifies backlog selection (1) or marginal yield (2).
+Labels in the winning task earn the recorded `boostPercent` (25). The focus
+expires at `endsAt`. Missing scoring support is distinct
 from zero points. Policy and historical credit are defined in
 [Contribution scoring](scoring.md). These fields use the existing authenticated,
 dataset-authorized statistics endpoint.
@@ -1074,7 +1076,12 @@ scores, daily tiers and focus are unavailable. Activity counts remain readable.
   unrated contributors. Score ranking uses signed hundredths.
 - `GET /statistics/chart` requires inclusive UTC `start` and `end` spanning up
   to 366 days. An optional `userId` selects one contributor. The response
-  includes totals and the displayed opening score before the range, daily and cumulative components, compressed
+  includes recorded focus windows by dataset ID in `focusWindows` for the
+  requested UTC dates. Each entry carries the actual winner, rule version and
+  label boost. If the server cannot interpret a stored focus rule version,
+  the request returns HTTP 500 with code `unsupportedFocusRule` and no field errors.
+  The series includes totals and the displayed opening score
+  before the range, daily and cumulative components, compressed
   score, activity intensity and dataset throughput. Missing dates have zero
   daily activity and retain the preceding cumulative values.
 

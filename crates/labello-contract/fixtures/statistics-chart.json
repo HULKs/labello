@@ -6,6 +6,17 @@
   "unit": "confirmed items, score hundredths, active human-revision annotations and recorded reviews",
   "scope": "example",
   "data": {
+    "focusWindows": {
+      "example": [
+        {
+          "ruleVersion": 2,
+          "boostPercent": 25,
+          "startsAt": "2026-06-02T08:00:00Z",
+          "endsAt": "2026-06-02T08:20:00Z",
+          "taskId": "boxes"
+        }
+      ]
+    },
     "series": {
       "totalActivity": 0,
       "opening": {

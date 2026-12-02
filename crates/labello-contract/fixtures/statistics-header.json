@@ -14,7 +14,13 @@
   "creditedObjects": 0,
   "multiplierPercent": 100,
   "nextTierAt": 100,
-  "focus": null,
+  "focus": {
+    "ruleVersion": 2,
+    "boostPercent": 25,
+    "startsAt": "2026-06-02T08:00:00Z",
+    "endsAt": "2026-06-02T08:20:00Z",
+    "taskId": "boxes"
+  },
   "scoringStatus": "supported",
   "policyVersion": 1,
   "unit": "confirmed items",

@@ -64,12 +64,21 @@ used.
 
 ## Focus workflow
 
-Each fixed UTC 20-minute interval selects the enabled task with the most images
-still needing annotation. Submitted/completed tasks and excluded import coverage
-are excluded from its backlog. The calculation replays event prefixes preceding
-the interval boundary using the current task definition and image membership.
-All classes in a task share its bonus. A tie retains the previous winner if it
-is still tied, otherwise task ID order decides. Zero backlog selects no task.
+Each UTC 20-minute window records its selection rule, winning annotation task
+and label boost (25% of base). Existing windows without a rule version retain
+their version-1 backlog winner. New windows use rule 2. For each enabled task,
+rank eligible images using annotation claim order and sum the exact marginal
+weights of the first eight distinct images. An image with `d` unfinished
+workflows contributes `1 / 4^(d-1)` divided by the remaining annotation items
+(including Overview), halved when approval follows. Images outside full
+coverage contribute zero. Preparation and repair blockers are ineligible.
+Focus uses the annotation queue’s open opportunities, including its visibility policy, lease deadlines and pending-Overview cap at the boundary.
+A tie retains the previous winner if still tied, then uses task ID order.
+Zero yield selects no task.
+
+Selection uses the event sequence prefix preceding the interval boundary and
+the indexed images and workflow definitions at selection. Later edits leave
+recorded winners and their awards intact.
 
 The first statistics request or annotation submission needing an interval records
 its selection durably. The first activation starts at that request/submission
@@ -95,16 +104,14 @@ must not be credited to the administrator who imported them. Focus bonuses begin
 at activation; past focus selections are never inferred from today's backlog.
 
 Per-image event logs remain untouched. Score totals are derived, cached with
-statistics, and rebuildable. The private `.labello/scoring/focus-v1.json` file
-is authoritative bonus history with its own policy version. Its replacement uses
-the repository's synced atomic publication, serialized across repository clones.
-Submission and offline-sync transactions publish it before events using a new
-selection can commit; raw event writes and historical policy upgrades do not
-activate scoring. Interrupted
-publication may leave an unused selection or temporary file, but cannot commit a
-submission whose selection was lost. Malformed or unsupported history fails
-closed; restore it from backup, never delete it as a cache. Snapshots include this
-file, and full-root backups preserve it. No root schema-version bump or historical
+statistics, and rebuildable. Existing selections in `.labello/scoring/focus-v1.json` remain
+byte-for-byte intact. New selections append to `.labello/scoring/windows.jsonl`
+under the same writer lock. Submission and offline-sync transactions wait for
+the record and directory to sync before committing events that use the selection.
+On restart, a complete newline-terminated record supplies the recorded winner.
+Recovery discards an incomplete final write. Malformed complete records and
+unknown policy versions fail closed. Snapshots and full-root backups include
+both files when present. No root schema-version bump or historical
 event migration is required.
 
 ## Leaderboard

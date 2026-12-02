@@ -1571,7 +1571,7 @@ export interface components {
         /** @enum {string} */
         EffectiveDecision: "approved" | "rejected";
         /** @enum {string} */
-        ErrorCode: "validation" | "sessionExpired" | "csrfFailure" | "methodNotAllowed" | "payloadTooLarge" | "archiveTooLarge" | "staleInspectionCursor" | "staleInspectionSequence" | "busy" | "unauthenticated" | "forbidden" | "notFound" | "conflict" | "internalError";
+        ErrorCode: "validation" | "sessionExpired" | "csrfFailure" | "methodNotAllowed" | "payloadTooLarge" | "archiveTooLarge" | "unsupportedFocusRule" | "staleInspectionCursor" | "staleInspectionSequence" | "busy" | "unauthenticated" | "forbidden" | "notFound" | "conflict" | "internalError";
         ErrorEnvelope: {
             code: components["schemas"]["ErrorCode"];
             fieldErrors: components["schemas"]["FieldError"][];
@@ -3451,8 +3451,18 @@ export interface operations {
                                         reviewerCorrections: number;
                                     };
                                     scoringFocus?: {
+                                        /**
+                                         * Format: uint8
+                                         * @default 25
+                                         */
+                                        boostPercent?: number;
                                         /** Format: date-time */
                                         endsAt: string;
+                                        /**
+                                         * Format: uint32
+                                         * @default 1
+                                         */
+                                        ruleVersion?: number;
                                         /** Format: date-time */
                                         startsAt: string;
                                         taskId?: string | null;
@@ -3708,8 +3718,18 @@ export interface operations {
                                     reviewerCorrections: number;
                                 };
                                 scoringFocus?: {
+                                    /**
+                                     * Format: uint8
+                                     * @default 25
+                                     */
+                                    boostPercent?: number;
                                     /** Format: date-time */
                                     endsAt: string;
+                                    /**
+                                     * Format: uint32
+                                     * @default 1
+                                     */
+                                    ruleVersion?: number;
                                     /** Format: date-time */
                                     startsAt: string;
                                     taskId?: string | null;
@@ -3969,6 +3989,26 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: {
+                            /** @default {} */
+                            focusWindows?: {
+                                [key: string]: {
+                                    /**
+                                     * Format: uint8
+                                     * @default 25
+                                     */
+                                    boostPercent?: number;
+                                    /** Format: date-time */
+                                    endsAt: string;
+                                    /**
+                                     * Format: uint32
+                                     * @default 1
+                                     */
+                                    ruleVersion?: number;
+                                    /** Format: date-time */
+                                    startsAt: string;
+                                    taskId?: string | null;
+                                }[];
+                            };
                             /** Format: uint32 */
                             scoringVersion?: number | null;
                             series?: {
@@ -4163,8 +4203,18 @@ export interface operations {
                         datasetId: string;
                         /** @default null */
                         focus?: {
+                            /**
+                             * Format: uint8
+                             * @default 25
+                             */
+                            boostPercent?: number;
                             /** Format: date-time */
                             endsAt: string;
+                            /**
+                             * Format: uint32
+                             * @default 1
+                             */
+                            ruleVersion?: number;
                             /** Format: date-time */
                             startsAt: string;
                             taskId?: string | null;

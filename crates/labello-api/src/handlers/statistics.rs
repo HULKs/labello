@@ -268,6 +268,17 @@ pub(super) async fn chart(
     let dataset = q.dataset_id.as_deref();
     let rows = sources(&state, &actor, dataset).await?;
     let stats = combined(&rows, dataset);
+    let sampled_at = labello_domain::now();
+    let mut focus_windows = BTreeMap::new();
+    for (metadata, dataset_stats) in &rows {
+        if dataset_stats.scoring_status() == ScoringStatus::Supported {
+            let windows = state
+                .repo(&metadata.dataset_id)?
+                .scoring_focus_range(sampled_at, start, end)
+                .await?;
+            focus_windows.insert(metadata.dataset_id.clone(), windows);
+        }
+    }
     let series = chart_series(&stats, q.user_id.map(UserId::from).as_ref(), start, end);
     let scoring_status = stats.scoring_status();
     let throughput = stats
@@ -283,8 +294,9 @@ pub(super) async fn chart(
         dataset,
         scoring_status,
         StatisticsChart::UNIT,
-        labello_domain::now(),
+        sampled_at,
         StatisticsChart {
+            focus_windows,
             series,
             throughput,
             scoring_version: stats.scoring_version,

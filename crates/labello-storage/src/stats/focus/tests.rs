@@ -4,11 +4,13 @@ use labello_domain::{
     ReviewConfig, SCHEMA_VERSION, TaskDefinition, TaskId, TutorialContent,
 };
 
-#[tokio::test]
-async fn focus_is_persisted_across_restart_changes_only_at_boundary_and_rejects_corruption() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = DatasetRepository::new(directory.path());
-    let timestamp: Timestamp = "2026-01-02T12:03:00Z".parse().unwrap();
+type Signal = std::sync::Arc<tokio::sync::Notify>;
+pub(super) type RecoveryPause = (Signal, Signal);
+tokio::task_local! {pub(super) static PAUSE_RECOVERY: RecoveryPause;}
+tokio::task_local! {pub(super) static PAUSE_PUBLICATION: (Signal, Signal);}
+
+async fn fixture(directory: &std::path::Path, timestamp: Timestamp) -> DatasetRepository {
+    let repo = DatasetRepository::new(directory);
     let mut metadata = DatasetMetadata::new(DatasetId::from("dataset"), "Dataset", timestamp);
     for id in ["a", "b"] {
         metadata.tasks.push(TaskDefinition {
@@ -50,6 +52,14 @@ async fn focus_is_persisted_across_restart_changes_only_at_boundary_and_rejects_
     })
     .await
     .unwrap();
+    repo
+}
+
+#[tokio::test]
+async fn focus_is_persisted_across_restart_changes_only_at_boundary_and_rejects_corruption() {
+    let directory = tempfile::tempdir().unwrap();
+    let timestamp: Timestamp = "2026-01-02T12:03:00Z".parse().unwrap();
+    let repo = fixture(directory.path(), timestamp).await;
     let feed = crate::changes::ChangeFeed::default();
     let mut notices = feed.subscribe();
     let repo = repo.with_change_feed(feed, DatasetId::from("dataset"));
@@ -93,12 +103,7 @@ async fn focus_is_persisted_across_restart_changes_only_at_boundary_and_rejects_
     assert_eq!(next[1].starts_at, boundary);
     assert_eq!(next[0], initial[0]);
     let snapshot = reopened.create_snapshot().await.unwrap();
-    assert!(
-        snapshot
-            .files
-            .iter()
-            .any(|file| file.path == ".labello/scoring/focus-v1.json")
-    );
+    assert!(snapshot.files.iter().any(|file| file.path == FOCUS_JOURNAL));
     let path = directory.path().join(".labello/scoring/focus-v1.json");
     crate::fsjson::write_json_atomic(&path, &serde_json::json!({"version":99,"windows":[]}))
         .await
@@ -109,4 +114,311 @@ async fn focus_is_persisted_across_restart_changes_only_at_boundary_and_rejects_
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn legacy_winner_survives_rollout_and_yield_breaks_backlog_tie_at_midnight() {
+    let directory = tempfile::tempdir().unwrap();
+    let before: Timestamp = "2026-01-02T23:59:59.999999999Z".parse().unwrap();
+    let midnight: Timestamp = "2026-01-03T00:00:00Z".parse().unwrap();
+    let repo = fixture(directory.path(), before).await;
+    let mut config = repo.load_dataset().await.unwrap();
+    // One image, two unfinished tasks, one Overview each. Rule 2 scores
+    // a at 1/8 (approval follows) and b at 1/4. Rule 1 retains tied a.
+    config.tasks[1].review.workflow = labello_domain::ReviewWorkflow::None;
+    repo.save_dataset(&config).await.unwrap();
+    let path = directory.path().join(".labello/scoring/focus-v1.json");
+    crate::fsjson::write_json_atomic(
+        &path,
+        &serde_json::json!({
+            "version": 1, "windows": [{
+                "startsAt":"2026-01-02T23:40:00Z", "endsAt":midnight, "taskId":"a"
+            }]
+        }),
+    )
+    .await
+    .unwrap();
+    let bytes = tokio::fs::read(&path).await.unwrap();
+    let legacy = repo.scoring_focus(before).await.unwrap();
+    assert_eq!(legacy[0].rule_version, 1);
+    assert_eq!(legacy[0].task_id, Some("a".into()));
+    assert_eq!(bytes, tokio::fs::read(&path).await.unwrap());
+    let started = Signal::default();
+    let resume = Signal::default();
+    let writer = repo.clone();
+    let request = tokio::spawn(
+        PAUSE_PUBLICATION.scope((started.clone(), resume.clone()), async move {
+            writer.scoring_focus(midnight).await
+        }),
+    );
+    started.notified().await;
+    request.abort();
+    assert!(request.await.unwrap_err().is_cancelled());
+    config.tasks[1].enabled = false;
+    repo.save_dataset(&config).await.unwrap();
+    resume.notify_one();
+    let next = repo.scoring_focus(midnight).await.unwrap();
+    assert_eq!(next[0], legacy[0]);
+    assert_eq!(next[1].starts_at, midnight);
+    assert_eq!(next[1].rule_version, FOCUS_YIELD_RULE);
+    assert_eq!(next[1].task_id, Some("b".into()));
+
+    assert_eq!(bytes, tokio::fs::read(&path).await.unwrap());
+    let snapshot = repo.create_snapshot().await.unwrap();
+    let bytes = repo
+        .snapshot_file(&snapshot.snapshot_id, ".labello/scoring/focus-v1.json")
+        .await
+        .unwrap();
+    assert_eq!(bytes, tokio::fs::read(&path).await.unwrap());
+    let journal_snapshot = repo
+        .snapshot_file(&snapshot.snapshot_id, FOCUS_JOURNAL)
+        .await
+        .unwrap();
+    assert_eq!(
+        journal_snapshot,
+        tokio::fs::read(directory.path().join(FOCUS_JOURNAL))
+            .await
+            .unwrap()
+    );
+    let day = midnight.date_naive();
+    assert_eq!(
+        repo.scoring_focus_range(midnight, day, day).await.unwrap(),
+        next[1..]
+    );
+    assert_eq!(
+        repo.compute_dataset_stats_at(before)
+            .await
+            .unwrap()
+            .scoring_focus,
+        Some(legacy[0].clone())
+    );
+
+    drop(repo);
+    let repo = DatasetRepository::new(directory.path());
+    assert_eq!(repo.scoring_focus(midnight).await.unwrap(), next);
+}
+
+#[tokio::test]
+async fn cancelled_reader_holds_scoring_lock_until_journal_recovery_finishes() {
+    let directory = tempfile::tempdir().unwrap();
+    let timestamp = "2026-01-03T00:00:00Z".parse().unwrap();
+    let repo = fixture(directory.path(), timestamp).await;
+    let initial = repo.scoring_focus(timestamp).await.unwrap();
+    let boundary = initial[0].ends_at;
+    let path = directory.path().join(FOCUS_JOURNAL);
+    let mut torn = tokio::fs::read(&path).await.unwrap();
+    torn.extend_from_slice(b"{");
+    tokio::fs::write(&path, torn).await.unwrap();
+
+    let repo = DatasetRepository::new(directory.path());
+    let reader = repo.clone();
+    let started = Signal::default();
+    let resume = Signal::default();
+    let request = tokio::spawn(
+        PAUSE_RECOVERY.scope((started.clone(), resume.clone()), async move {
+            reader.scoring_focus(timestamp).await
+        }),
+    );
+    started.notified().await;
+    request.abort();
+    assert!(request.await.unwrap_err().is_cancelled());
+
+    assert!(
+        repo.scoring.try_lock().is_err(),
+        "recovery released its lock"
+    );
+    let writer = repo.scoring_focus(boundary);
+    tokio::pin!(writer);
+    tokio::select! {
+        biased;
+        result = &mut writer => panic!("writer finished during recovery: {result:?}"),
+        () = std::future::ready(()) => {}
+    }
+    resume.notify_one();
+    let committed = writer.await.unwrap();
+    assert_eq!(committed.len(), 2);
+    assert_eq!(committed[0], initial[0]);
+    assert_eq!(committed[1].starts_at, boundary);
+    // Inspect disk directly: scoring_focus could regenerate a lost window.
+    let journal = std::fs::read_to_string(path).unwrap();
+    let persisted: Vec<FocusWindow> = journal
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(persisted, committed);
+}
+
+tokio::task_local! {pub(super) static INTERRUPT: usize;}
+
+#[tokio::test]
+async fn restart_after_each_journal_publication_step() {
+    let timestamp = "2026-01-03T00:00:00Z".parse().unwrap();
+    for step in 0..4 {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = fixture(directory.path(), timestamp).await;
+        assert!(
+            INTERRUPT
+                .scope(step, repo.scoring_focus(timestamp))
+                .await
+                .is_err()
+        );
+        let mut config = repo.load_dataset().await.unwrap();
+        config.tasks[0].enabled = false;
+        repo.save_dataset(&config).await.unwrap();
+        let reopened = DatasetRepository::new(directory.path());
+        let windows = reopened.scoring_focus(timestamp).await.unwrap();
+        assert_eq!(windows.len(), 1);
+        let winner = if step == 0 { "b" } else { "a" };
+        assert_eq!(windows[0].task_id, Some(winner.into()));
+    }
+}
+
+#[tokio::test]
+async fn bumped_reader_accepts_all_prior_rules_and_recovers_torn_tail() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(FOCUS_JOURNAL);
+    tokio::fs::create_dir_all(path.parent().unwrap())
+        .await
+        .unwrap();
+    let mut bytes = Vec::new();
+    for (rule, minute) in [(1, "00"), (2, "20"), (3, "40")] {
+        let starts_at: Timestamp = format!("2026-01-03T00:{minute}:00Z").parse().unwrap();
+        bytes.extend(
+            serde_json::to_vec(&FocusWindow {
+                starts_at,
+                ends_at: starts_at + std::time::Duration::from_secs(1200),
+                task_id: Some("a".into()),
+                rule_version: rule,
+                boost_percent: 25,
+            })
+            .unwrap(),
+        );
+        bytes.push(b'\n');
+    }
+    let torn_journal = [&bytes[..], b"{\"startsAt\""].concat();
+    tokio::fs::write(&path, &torn_journal).await.unwrap();
+    assert!(matches!(
+        FocusHistory::load(directory.path(), 2, None).await,
+        Err(StorageError::UnsupportedFocusRule)
+    ));
+    assert_eq!(torn_journal, tokio::fs::read(&path).await.unwrap());
+
+    let history = FocusHistory::load(directory.path(), 3, None).await.unwrap();
+    assert_eq!(
+        history
+            .windows
+            .iter()
+            .map(|w| w.rule_version)
+            .collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    assert_eq!(bytes, tokio::fs::read(&path).await.unwrap());
+}
+
+#[tokio::test]
+async fn midnight_focus_matches_annotation_queue_across_generated_datasets() {
+    use labello_domain::*;
+    let before: Timestamp = "2026-01-02T23:59:00Z".parse().unwrap();
+    let midnight = "2026-01-03T00:00:00Z".parse().unwrap();
+    let mut seed = 981_333_u32;
+    let mut draw = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed >> 16
+    };
+    for case in 0..32 {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = fixture(directory.path(), before).await;
+        let mut config = repo.load_dataset().await.unwrap();
+        let user: UserId = "reader".into();
+        config.role_assignments.push(DatasetRoleAssignment {
+            dataset_id: config.dataset_id.clone(),
+            user_id: user.clone(),
+            roles: [DatasetRole::Annotator].into(),
+            assigned_at: before,
+            assigned_by: None,
+        });
+        config.bounding_box_visibility.iou_threshold = 1.0;
+        repo.save_dataset(&config).await.unwrap();
+        let legacy = directory.path().join(".labello/scoring/focus-v1.json");
+        crate::fsjson::write_json_atomic(
+            &legacy,
+            &serde_json::json!({"version":1,"windows":[
+                {"startsAt":"2026-01-02T23:40:00Z","endsAt":midnight,"taskId":"b"}
+            ]}),
+        )
+        .await
+        .unwrap();
+        let mut events = Vec::new();
+        for (i, task) in config.tasks.iter_mut().enumerate() {
+            let approval = if case == 0 { i == 0 } else { draw() % 2 == 0 };
+            task.review.workflow = if approval {
+                ReviewWorkflow::Approval
+            } else {
+                ReviewWorkflow::None
+            };
+            let boxes = if case == 0 {
+                2 * i
+            } else {
+                (draw() % 6) as usize
+            };
+            for j in 0..boxes {
+                events.push(EventLogEntry::new(
+                    events.len() as u64 + 1,
+                    "image".into(),
+                    user.clone(),
+                    DatasetRole::Annotator,
+                    before,
+                    EventPayload::AnnotationVersionCreated {
+                        annotation: AnnotationVersion::native(
+                            format!("box-{i}-{j}").into(),
+                            task.task_id.clone(),
+                            task.class_ids[0].clone(),
+                            AnnotationType::BoundingBox,
+                            AnnotationGeometry::BoundingBox(BoundingBox {
+                                x: 0.1 + 0.01 * j as f32,
+                                y: 0.1,
+                                width: 0.2,
+                                height: 0.2,
+                            }),
+                            user.clone(),
+                            before,
+                        ),
+                        previous_version: None,
+                        reason: None,
+                    },
+                ));
+            }
+        }
+        if !events.is_empty() {
+            repo.append_events_atomic(&"image".into(), &events)
+                .await
+                .unwrap();
+        }
+        config.bounding_box_visibility.iou_threshold = if case == 0 {
+            0.5
+        } else {
+            (draw() % 101) as f32 / 100.0
+        };
+        repo.save_dataset(&config).await.unwrap();
+        let queues = repo
+            .role_queues(&user, AssignmentKind::Annotation)
+            .await
+            .unwrap();
+        if case == 0 {
+            assert_eq!(queues.opportunities.len(), 2);
+            assert!(
+                queues
+                    .opportunities
+                    .iter()
+                    .all(|(yield_, _)| yield_.display_value() == 0.125)
+            );
+        }
+        let (_, best) = queues
+            .opportunities
+            .iter()
+            .max_by_key(|(score, op)| (score, op.task_id == "b"))
+            .unwrap();
+        let windows = repo.scoring_focus(midnight).await.unwrap();
+        assert_eq!(windows[1].task_id.as_ref().unwrap().as_str(), best.task_id);
+    }
 }

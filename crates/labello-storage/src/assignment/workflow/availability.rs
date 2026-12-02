@@ -69,6 +69,48 @@ impl DatasetRepository {
             && !self
                 .has_independent_workflow_review(&metadata, user)
                 .await?;
+        let queues = self
+            .queues_at(
+                &metadata,
+                &mut states,
+                kind,
+                Some(user),
+                sampled_at,
+                exception,
+            )
+            .await?;
+        let expires_at = states
+            .iter()
+            .flat_map(|s| &s.assignments)
+            .filter(|a| a.status == AssignmentStatus::Active)
+            .map(|a| {
+                a.expires_at
+                    .unwrap_or_else(|| lease_expiration(a.updated_at))
+            })
+            .filter(|expiry| *expiry > sampled_at)
+            .min();
+        cache
+            .workflow_store(key, generation, expires_at, queues.clone())
+            .await;
+        Ok(queues)
+    }
+
+    pub(crate) async fn queues_at(
+        &self,
+        metadata: &DatasetMetadata,
+        states: &mut [std::sync::Arc<ImageState>],
+        kind: AssignmentKind,
+        user: Option<&UserId>,
+        sampled_at: labello_domain::Timestamp,
+        exception: bool,
+    ) -> StorageResult<RoleQueues> {
+        for state in states.iter_mut() {
+            if state.bounding_box_visibility != Some(metadata.bounding_box_visibility) {
+                std::sync::Arc::make_mut(state).bounding_box_visibility =
+                    Some(metadata.bounding_box_visibility);
+            }
+        }
+        let states = &*states;
         let mut queues = RoleQueues {
             switch_dwell: metadata.workflow_queue.switch_dwell,
             ..Default::default()
@@ -88,16 +130,19 @@ impl DatasetRepository {
                         .is_ok_and(|targets| !targets.is_empty())
                 })
             };
-            let digest = labello_domain::workflow_prelabel_digest(&metadata, task);
+            let digest = labello_domain::workflow_prelabel_digest(metadata, task);
             let object_selection = WorkflowSelection {
                 task_id: task.task_id.clone(),
                 kind: kind.clone(),
                 variant: WorkflowVariant::Objects,
             };
             let restricted = if let Some(limit) = metadata.workflow_queue.max_pending_overviews {
-                let images = self
-                    .workflow_images_awaiting_overview(&metadata, task, &object_selection)
-                    .await?;
+                let mut images = std::collections::BTreeSet::new();
+                for state in states {
+                    if Self::awaiting_overview(state, task, &object_selection, sampled_at)? {
+                        images.insert(state.image_id.clone());
+                    }
+                }
                 (images.len() >= limit).then_some(images)
             } else {
                 None
@@ -135,7 +180,7 @@ impl DatasetRepository {
                 let mut capped = false;
                 let mut pending_objects = false;
                 let mut preparation = None;
-                for state in &states {
+                for state in states {
                     let state = state.as_ref();
                     let mut prepared_state;
                     let state = if kind == AssignmentKind::Annotation
@@ -144,7 +189,7 @@ impl DatasetRepository {
                     {
                         prepared_state = state.clone();
                         let mut initial = initial_preparation(state, task);
-                        if labello_domain::workflow_prelabel_config(&metadata, task).is_some() {
+                        if labello_domain::workflow_prelabel_config(metadata, task).is_some() {
                             initial.status = WorkflowPreparationStatus::Pending;
                         }
                         prepared_state
@@ -186,7 +231,11 @@ impl DatasetRepository {
                     }
                     for context in candidates(state, task, &selection)? {
                         if context.review_target.as_ref().is_some_and(|target| {
-                            !state.workflow_independent_reviewer(&context.item, target, user)
+                            !state.workflow_independent_reviewer(
+                                &context.item,
+                                target,
+                                user.expect("review queues require a user"),
+                            )
                         }) && !exception
                         {
                             continue;
@@ -202,9 +251,9 @@ impl DatasetRepository {
                         let owned = state.assignments.iter().any(|a| {
                             a.task_id == task.task_id
                                 && a.kind == kind
-                                && a.assigned_to == *user
+                                && Some(&a.assigned_to) == user
                                 && a.status == AssignmentStatus::Active
-                                && !assignment_is_expired(a, labello_domain::now())
+                                && !assignment_is_expired(a, sampled_at)
                                 && state
                                     .workflow_assignments
                                     .get(&a.assignment_id)
@@ -221,13 +270,20 @@ impl DatasetRepository {
                                         && !assignment_is_expired(a, sampled_at)
                                 })
                             {
-                                let rank = self.claim_rank(&metadata, state, task, &kind).await?;
+                                let (outside, remaining) = self
+                                    .scheduling_distance(
+                                        metadata,
+                                        state,
+                                        user.map(|_| &task.task_id),
+                                    )
+                                    .await?;
+                                let rank = Self::item_rank(state, task, &kind, outside, remaining)?;
                                 available_images += 1;
                                 last_workflow_images += u32::from(
                                     !rank.outside_full_coverage && rank.remaining_workflows == 1,
                                 );
                                 leading.insert((rank, state.image_id.clone(), variant));
-                                if leading.len() > 8 {
+                                if leading.len() > labello_domain::QueueYield::SAMPLE_IMAGES {
                                     leading.pop_last();
                                 }
                             }
@@ -283,19 +339,6 @@ impl DatasetRepository {
                 ));
             }
         }
-        let expires_at = states
-            .iter()
-            .flat_map(|s| &s.assignments)
-            .filter(|a| a.status == AssignmentStatus::Active)
-            .map(|a| {
-                a.expires_at
-                    .unwrap_or_else(|| lease_expiration(a.updated_at))
-            })
-            .filter(|expiry| *expiry > sampled_at)
-            .min();
-        cache
-            .workflow_store(key, generation, expires_at, queues.clone())
-            .await;
         Ok(queues)
     }
 }

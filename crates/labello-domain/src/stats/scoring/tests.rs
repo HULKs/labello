@@ -171,6 +171,8 @@ fn prelabel_provenance_survives_edits_and_focus_expires_at_exact_boundary() {
     save(&mut events, label, time());
     submit(&mut events, time());
     let focus = FocusWindow {
+        rule_version: 1,
+        boost_percent: 25,
         starts_at: time(),
         ends_at: time() + chrono::Duration::minutes(20),
         task_id: Some(TaskId::from("boxes")),
@@ -182,6 +184,37 @@ fn prelabel_provenance_survives_edits_and_focus_expires_at_exact_boundary() {
     let day = &result[&UserId::from("author")].history[0].score;
     assert_eq!(day.labels, 2);
     assert_eq!(day.labeling, 2500 + 2200);
+}
+
+#[test]
+fn legacy_award_bytes_survive_later_edits_and_a_new_selection_rule() {
+    let mut events = Vec::new();
+    let mut label = annotation("original");
+    save(&mut events, label.clone(), time());
+    submit(&mut events, time());
+    let legacy: FocusWindow = serde_json::from_value(serde_json::json!({
+        "startsAt": time(), "endsAt": time() + chrono::Duration::minutes(20), "taskId": "boxes"
+    }))
+    .unwrap();
+    let award = |events: &[_], windows: &[_]| {
+        let result = scores(events, windows);
+        let day = &result[&UserId::from("author")].history[0].score;
+        assert_eq!(day.labeling, 2700);
+        serde_json::to_vec(day).unwrap()
+    };
+    let original = award(&events, std::slice::from_ref(&legacy));
+    let tomorrow = time() + chrono::Duration::days(1);
+    label.version += 1;
+    save(&mut events, label, tomorrow);
+    submit(&mut events, tomorrow);
+    let new = FocusWindow {
+        rule_version: FOCUS_YIELD_RULE,
+        boost_percent: FOCUS_BOOST_PERCENT,
+        starts_at: tomorrow,
+        ends_at: tomorrow + chrono::Duration::minutes(20),
+        task_id: Some("other".into()),
+    };
+    assert_eq!(award(&events, &[legacy, new]), original);
 }
 
 #[test]
@@ -388,6 +421,8 @@ fn combining_image_projections_preserves_global_daily_tiers_and_focus() {
         combined.extend(&contribution);
     }
     let focus = [FocusWindow {
+        rule_version: 1,
+        boost_percent: 25,
         starts_at: time(),
         ends_at: time() + std::time::Duration::from_secs(1200),
         task_id: Some(TaskId::from("boxes")),

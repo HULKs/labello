@@ -63,13 +63,24 @@ pub enum Pair {
 }
 
 #[derive(Debug, PartialEq)]
-struct Workflow {
-    task: TaskDefinition,
+pub(crate) struct Workflow {
+    pub(crate) task: TaskDefinition,
     digest: Option<String>,
 }
 
 impl Workflow {
-    fn classify(&self, state: &ImageState, events: &[EventLogEntry]) -> Pair {
+    pub(crate) fn enabled(config: &DatasetMetadata) -> Vec<Self> {
+        config
+            .tasks
+            .iter()
+            .filter(|task| task.enabled)
+            .map(|task| Workflow {
+                task: task.clone(),
+                digest: workflow_prelabel_digest(config, task),
+            })
+            .collect()
+    }
+    pub(crate) fn classify(&self, state: &ImageState, events: &[EventLogEntry]) -> Pair {
         let task = &self.task;
         match (task.annotation_type.kind().evidence)(state, task, events) {
             None => return Pair::Complete,
@@ -113,15 +124,7 @@ struct Model {
 
 impl Model {
     fn new(config: &DatasetMetadata) -> Self {
-        let workflows: Vec<_> = config
-            .tasks
-            .iter()
-            .filter(|task| task.enabled)
-            .map(|task| Workflow {
-                task: task.clone(),
-                digest: workflow_prelabel_digest(config, task),
-            })
-            .collect();
+        let workflows = Workflow::enabled(config);
         let counts = ProgressSample {
             revision: DecimalU64(0),
             sampled_at: String::new(),
@@ -253,7 +256,7 @@ impl DatasetRepository {
         &self,
         config: &DatasetMetadata,
         state: &ImageState,
-        task: &TaskId,
+        live_task: Option<&TaskId>,
     ) -> StorageResult<(bool, usize)> {
         let enabled = config.tasks.iter().filter(|t| t.enabled);
         // Only a terminal pair requires the event log to establish evidence.
@@ -268,7 +271,9 @@ impl DatasetRepository {
                 .any(|t| !state.included_in_completion_denominator(&t.task_id));
             return Ok((outside, enabled.count()));
         }
-        if let Some(distance) = self.candidate_distance(&state.image_id, task) {
+        if let Some(distance) =
+            live_task.and_then(|task| self.candidate_distance(&state.image_id, task))
+        {
             return Ok((distance.outside_full_coverage, distance.remaining));
         }
         let events = self.load_events(&state.image_id).await?;
