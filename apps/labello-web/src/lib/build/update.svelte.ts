@@ -246,7 +246,9 @@ export class BuildUpdate {
 				this.#draining ||
 				(decided.kind === 'waiting' && decided.reason === 'saving')
 		);
-		const ready = decided.kind === 'reloading';
+		// A guard refused: the user chooses (`keepWaiting` or `reloadAnyway`);
+		// the managed reload never retries on its own.
+		const ready = decided.kind === 'reloading' && !this.#refused;
 		if (!ready) {
 			this.#cancel?.();
 			this.#cancel = undefined;
@@ -272,7 +274,11 @@ export class BuildUpdate {
 			this.#watchStall(true);
 			void this.#env.barrier
 				.drain()
-				.then(({ ok: clear }) => {
+				.then((result) => {
+					if (!result.ok) {
+						this.#refused = result.reason;
+						return;
+					}
 					// Writes may have started or the navigation moved while draining.
 					const settled = decideUpdate({
 						client: this.#env.client,
@@ -281,7 +287,7 @@ export class BuildUpdate {
 						barrier: this.#env.barrier.state,
 						navigating: this.navigating
 					});
-					if (clear && settled.kind === 'reloading' && this.server) this.#reload(this.server);
+					if (settled.kind === 'reloading' && this.server) this.#reload(this.server);
 				})
 				.finally(() => {
 					this.#draining = false;

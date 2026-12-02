@@ -45,20 +45,20 @@ export interface IdentityOptions {
 	/** Runs after the previous account's cache is purged, before anything renders as the next one. */
 	onChange?: (change: AccountChange) => void;
 	/**
-	 * Per-tab storage (sessionStorage) that survives the GitHub sign-in round
-	 * trip, so the returning tab can announce the sign-in it started.
+	 * Storage every tab of the browser shares (localStorage). It holds the
+	 * account the browser's tabs last observed, so a tab that finds another
+	 * one tells its siblings.
 	 */
-	storage?: TabStorage;
+	shared?: SharedStorage;
 }
 
-export interface TabStorage {
+export interface SharedStorage {
 	getItem(key: string): string | null;
 	setItem(key: string, value: string): void;
-	removeItem(key: string): void;
 }
 
-/** Set when this tab leaves for GitHub sign-in; read by the shell the tab returns to. */
-const signInMarker = 'labello.session.signInStarted';
+/** The account any tab of this browser last read from `GET /me`; empty when signed out. */
+export const lastAccountKey = 'labello.session.lastAccount';
 
 /**
  * Owns the tab's account boundary. Every session answer passes through
@@ -66,14 +66,21 @@ const signInMarker = 'labello.session.signInStarted';
  * cancelled and removed before the next account's screens can read them, and
  * the draft seam is told so drafts stay with their owner.
  *
- * Changes this tab causes (sign in, sign out) are announced to sibling tabs.
- * Every announcement a sibling receives starts a new session epoch. The
- * sibling becomes `uncertain` at once: the shell hides every account read,
- * suspends work, and cancels and drops every account-scoped query. Only a
+ * Identity comes only from `GET /me`. A session mutation this tab made
+ * (sign-in, sign-out, whatever its outcome) and an announcement from a
+ * sibling tab are treated alike (`changed`): a new session epoch starts, the
+ * tab becomes `uncertain` (the shell hides every account read, suspends work
+ * and shows "Checking your session…"), every account-scoped query and any
+ * session read in flight are cancelled, and the server is asked again. Only a
  * `GET /me` request *started* in the current epoch (see `read`) can end the
  * uncertainty; an answer to a request started earlier is discarded however
- * late it arrives, and the server is asked again. A failing read keeps the
- * tab uncertain; it never falls back to the account it showed before.
+ * late it arrives. A failing read keeps the tab uncertain; it never falls
+ * back to the account it showed before.
+ *
+ * Every applied answer is compared with the account the browser's tabs last
+ * observed (`shared`). A tab that finds a different one records it and
+ * announces it, so siblings follow a sign-in made anywhere: GitHub in this
+ * tab, a new tab, or an abandoned flow completed later.
  */
 export class Identity {
 	/** The account this tab's caches belong to. */
@@ -81,8 +88,10 @@ export class Identity {
 	notice = $state<AccountNotice | undefined>();
 	/** Another tab changed the session and the server has not yet said who is signed in. */
 	uncertain = $state(false);
-	/** Incremented by every session-change announcement this tab receives. */
+	/** Incremented by every session change this tab makes or hears of. */
 	#epoch = 0;
+	/** The epoch in which this tab last announced a change itself. */
+	#announced = -1;
 	/** The epoch each session answer's request started in (see `read`, `stamp`). */
 	#epochs = new WeakMap<Session, number>();
 
@@ -90,14 +99,16 @@ export class Identity {
 	#channel: BroadcastPort | undefined;
 	#drafts: DraftOwnership;
 	#onChange: IdentityOptions['onChange'];
-	#storage: TabStorage | undefined;
+	#shared: SharedStorage | undefined;
 	#observed = false;
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- display names for notices, never rendered directly
 	#names = new Map<string, string>();
-	/** Set while this tab itself signs in or out, so it shows no notice for its own change. */
-	#expected = false;
+	/** The change this tab is making itself, so it shows no notice for it. */
+	#expected: 'signedIn' | 'signedOut' | undefined;
 	#listener = (event: MessageEvent) => {
-		if ((event.data as { type?: unknown } | null)?.type === sessionChanged.type) this.suspend();
+		if ((event.data as { type?: unknown } | null)?.type === sessionChanged.type) {
+			void this.changed();
+		}
 	};
 
 	constructor(queryClient: QueryClient, options: IdentityOptions = {}) {
@@ -105,7 +116,7 @@ export class Identity {
 		this.#channel = options.channel;
 		this.#drafts = options.drafts ?? keepDrafts;
 		this.#onChange = options.onChange;
-		this.#storage = options.storage;
+		this.#shared = options.shared;
 		this.#channel?.addEventListener('message', this.#listener);
 		// The epoch is stamped on the answer object. Structural sharing would
 		// hand back the previous, older-stamped object for an equal answer.
@@ -128,61 +139,22 @@ export class Identity {
 	}
 
 	/**
-	 * Stamp an answer this tab learned now, outside `read` (its own sign-in or
-	 * sign-out), with the current epoch.
-	 */
-	stamp(session: Session): Session {
-		return this.#stampAt({ ...session }, this.#epoch);
-	}
-
-	/**
 	 * Pass every session answer here, in order. An answer whose request
-	 * started before the latest announcement is discarded and the server is
-	 * asked again. A current answer is applied (the previous account's reads
-	 * purged first) and ends any uncertainty. Unstamped answers count as the
-	 * first epoch's.
+	 * started before the latest change is discarded and the server is asked
+	 * again. A current answer is applied (the previous account's reads purged
+	 * first) and ends any uncertainty. Unstamped answers count as the first
+	 * epoch's.
 	 */
 	observe(session: Session): void {
 		if ((this.#epochs.get(session) ?? 0) < this.#epoch) {
-			if (this.uncertain) this.revalidate();
+			// Ask again, unless a read of the current epoch is already on its way.
+			const reading = this.#queryClient.isFetching({ queryKey: queryKeys.session }) > 0;
+			if (this.uncertain && !reading) this.revalidate();
 			return;
 		}
 		this.#apply(session);
 		this.uncertain = false;
-		this.#finishExternalSignIn(session);
-	}
-
-	/**
-	 * This tab changed the session itself and is about to apply the result.
-	 * Start a new epoch and cancel any session read in flight first, so an
-	 * answer requested before the change can never overwrite it. Stamp the
-	 * result with `stamp` afterwards.
-	 */
-	beginLocalChange(): void {
-		this.#epoch += 1;
-		void this.#queryClient.cancelQueries({ queryKey: queryKeys.session });
-	}
-
-	/**
-	 * This tab is leaving to sign in elsewhere (GitHub). The shell it returns
-	 * to announces the result to sibling tabs, which cannot otherwise know.
-	 */
-	expectExternalSignIn(): void {
-		try {
-			this.#storage?.setItem(signInMarker, '1');
-		} catch {
-			// Without storage, siblings learn of the sign-in on their next read.
-		}
-	}
-
-	#finishExternalSignIn(session: Session): void {
-		try {
-			if (this.#storage?.getItem(signInMarker) === null || !this.#storage) return;
-			this.#storage.removeItem(signInMarker);
-		} catch {
-			return;
-		}
-		if (session.kind === 'signedIn') this.announce();
+		this.#share(session);
 	}
 
 	/** The display name last seen for `userId`, or the ID itself. */
@@ -191,17 +163,38 @@ export class Identity {
 	}
 
 	/**
-	 * Start a new epoch: hide the account, cancel and drop every account read
-	 * (none may render an answer requested before now), and ask the server who
-	 * is signed in.
+	 * The session may have changed: this tab completed a session mutation, or
+	 * a sibling announced one. Start a new epoch, hide the account, cancel and
+	 * drop every account read and any session read in flight (none may render
+	 * an answer requested before now), then ask the server who is signed in.
+	 * Resolves once the new read has been asked for.
 	 */
-	suspend(): void {
+	async changed(): Promise<void> {
 		this.#epoch += 1;
 		this.uncertain = true;
-		const queryKey = ['account'] as const;
-		void this.#queryClient.cancelQueries({ queryKey });
-		this.#queryClient.removeQueries({ queryKey });
-		this.revalidate();
+		const account = ['account'] as const;
+		this.#queryClient.removeQueries({ queryKey: account });
+		// A cancelled read must settle before a new one can start: until then
+		// the query would hand the cancelled request back instead.
+		await Promise.all([
+			this.#queryClient.cancelQueries({ queryKey: account }),
+			this.#queryClient.cancelQueries({ queryKey: queryKeys.session })
+		]);
+		// A read on its way now started after the cancellation, in this epoch.
+		if (this.#queryClient.isFetching({ queryKey: queryKeys.session }) === 0) this.revalidate();
+	}
+
+	/** Record the account this answer names for every tab; announce it if it is new. */
+	#share(session: Session): void {
+		const value = sessionOwner(session) ?? '';
+		try {
+			if (!this.#shared || this.#shared.getItem(lastAccountKey) === value) return;
+			this.#shared.setItem(lastAccountKey, value);
+		} catch {
+			return;
+		}
+		// A change this tab already announced needs no second announcement.
+		if (this.#announced !== this.#epoch) this.announce();
 	}
 
 	#stampAt(session: Session, epoch: number): Session {
@@ -221,8 +214,8 @@ export class Identity {
 		this.owner = next;
 		if (previous !== undefined) this.#purge(previous);
 		this.#drafts.ownerChanged(previous, next);
-		const expected = this.#expected;
-		this.#expected = false;
+		const expecting = this.#expected;
+		this.#expected = undefined;
 		let change: AccountChange;
 		if (previous === undefined) {
 			change = { kind: 'signedIn', next: next! };
@@ -230,9 +223,12 @@ export class Identity {
 		} else if (next === undefined) {
 			const expired = session.kind === 'signedOut' && session.reason === 'sessionExpired';
 			change = { kind: 'signedOut', previous, expired };
+			const expected = expecting === 'signedOut';
 			if (!expected) this.notice = expired ? { kind: 'expired' } : { kind: 'signedOutElsewhere' };
 		} else {
 			change = { kind: 'switched', previous, next };
+			// Signing in over another account is expected; a sign-out that ends on another account is not.
+			const expected = expecting === 'signedIn';
 			this.notice = expected
 				? undefined
 				: {
@@ -245,20 +241,21 @@ export class Identity {
 	}
 
 	/**
-	 * This tab is about to change the session itself: the next change it
-	 * observes needs no notice, and siblings are told once it happened.
+	 * This tab is about to sign in or out itself: if `GET /me` then shows that
+	 * change, it needs no notice. Any other change still explains itself.
 	 */
-	expectChange(): void {
-		this.#expected = true;
+	expectChange(kind: 'signedIn' | 'signedOut'): void {
+		this.#expected = kind;
 	}
 
 	/** The change this tab started did not happen (a rejected sign-out). */
 	cancelExpectedChange(): void {
-		this.#expected = false;
+		this.#expected = undefined;
 	}
 
 	/** Tell sibling tabs to ask the server who is signed in. */
 	announce(): void {
+		this.#announced = this.#epoch;
 		this.#channel?.postMessage(sessionChanged);
 	}
 

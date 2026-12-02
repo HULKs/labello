@@ -76,12 +76,15 @@ the shared canvas viewport, view only.
   only a `GET /me` request started in the current epoch can end the check. An
   answer to an older request, however late, is discarded and the server is
   asked again. A failing read keeps it there with **Check again**; it never
-  falls back to the account it showed before. A change this tab makes itself
-  (sign-out, local sign-in) also starts a new epoch and cancels its own
-  session read in flight before the result is applied, so a late answer
-  cannot undo it. A GitHub sign-in leaves a marker in the tab's session
-  storage; the shell the tab returns to announces the sign-in on its first
-  answer, so sibling tabs learn of it too.
+  falls back to the account it showed before. **Identity comes only from
+  `GET /me`**: a sign-out or local sign-in this tab makes, whatever its
+  response says, is treated like a sibling's announcement
+  (`ShellServices.sessionChanged`). It starts a new epoch, is announced, and
+  the tab adopts only a `/me` read started after the mutation settled. Every
+  tab also records the account it last read in localStorage
+  (`labello.session.lastAccount`); a tab whose `/me` names a different one
+  updates it and announces, so siblings follow a sign-in made anywhere
+  (GitHub in this tab or a new one, or a flow finished later).
 - **Sign-out** first waits for the work coordinator's writes and leaves its
   work while the session exists (`SessionGuard.prepareSessionChange`). If that
   takes longer than 15 seconds, or the coordinator reports unsaved or unknown
@@ -90,11 +93,11 @@ the shared canvas viewport, view only.
   to the account it was asked for: `POST /logout` carries that session's
   CSRF token, and if another tab switched the browser to another account
   meanwhile, nothing is sent and the user is asked whether to sign out the
-  account now shown, by name. A
-  `csrfFailure` rejection re-reads `GET /me` for the current token and retries
-  once. Any rejected logout is checked against `GET /me`: only the server's
-  word that no session exists signs the tab out; otherwise it stays signed in
-  and says so.
+  account now shown, by name. A `csrfFailure` rejection re-reads `GET /me`
+  for the current token and retries once, for the same account only. After
+  the request settles, successful or not, the tab reads `GET /me` again: only
+  the server's word that no session exists signs the tab out; if the same
+  account is still signed in, it says the sign-out failed.
 - **One event stream per browser** (`live/stream.svelte.ts`, F7). The tab that
   holds the `labello.session-events` Web Lock opens the only `EventSource` on
   `/api/events` and relays each event, with its continuity, to the other tabs.
@@ -308,9 +311,11 @@ production builds, which `npm run check:bundle` enforces.
 | `logoutRejected`   | Every sign-out is rejected with `csrfFailure`; the tab rechecks `GET /me` and stays signed in                            |
 | `githubSignIn`     | Signed out with GitHub sign-in advertised; the mocked OAuth round trip signs in at once and returns to `returnTo`        |
 
-Tests hold a tab's `GET /me`, `POST /logout` or box confirmation by setting
-`labello.dev.hold.me`, `.logout` or `.confirm` in that tab's session storage
-(a held `/me` answers with the session as it was when it arrived).
+Tests hold a tab's `GET /me`, `POST /logout`, local sign-in or box
+confirmation by setting `labello.dev.hold.me`, `.logout`, `.login` or
+`.confirm` in that tab's session storage. Each answers as of its arrival: a
+held `/me` with the session it read then, and a held sign-out or sign-in has
+already changed the session and only its response waits.
 
 Scenario session state lives in localStorage, so every tab of one browser
 sees the same signed-in account, as with a real server. `npm run test:e2e`

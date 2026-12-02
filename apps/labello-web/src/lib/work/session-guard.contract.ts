@@ -60,8 +60,9 @@ export function sessionGuardContract(
 			const prepared = guard.prepareSessionChange();
 			expect(await stillPending(prepared)).toBe(true);
 			release();
+			// The write succeeded: nothing stands in the way of the session change.
 			const result: unknown = await prepared;
-			expect(isGuardResult(result)).toBe(true);
+			expect(isGuardResult(result) && result).toEqual({ ok: true });
 		});
 	});
 }

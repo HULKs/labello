@@ -51,6 +51,12 @@ export interface ShellServices {
 	refreshServerBuild(): void;
 	readonly signingOut: boolean;
 	signOut(): Promise<void>;
+	/**
+	 * Call after any session mutation settles, successful or not: the tab
+	 * re-reads `GET /me` under a new epoch and tells sibling tabs. Resolves
+	 * with that answer, or `undefined` when the server could not say.
+	 */
+	sessionChanged(): Promise<Session | undefined>;
 	openOverlay(overlay: Overlay, opener?: HTMLElement | null): void;
 	closeOverlay(): void;
 }

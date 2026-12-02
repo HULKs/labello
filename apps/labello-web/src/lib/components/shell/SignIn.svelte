@@ -1,10 +1,9 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
+	import { createMutation, createQuery } from '@tanstack/svelte-query';
 	import { githubSignInHref, type ApiResult } from '#lib/api/client.js';
 	import type { SessionInfo } from '#lib/api/contract.js';
 	import { useApi, useShell } from '#lib/app-context.js';
-	import type { Session } from '#lib/identity/session.js';
 	import { safeNext } from '#lib/navigation/next.js';
 	import { queryKeys } from '#lib/query.js';
 	import { account, signIn } from '#lib/strings/en.js';
@@ -19,7 +18,6 @@
 	 */
 	const api = useApi();
 	const shell = useShell();
-	const queryClient = useQueryClient();
 
 	const next = $derived(safeNext(page.url.searchParams.get('next')));
 	const notice = $derived(shell.identity.notice);
@@ -40,23 +38,23 @@
 		}
 	}));
 
+	/**
+	 * The sign-in response never decides who is signed in: whatever it says,
+	 * the shell re-reads `GET /me` and adopts only that answer, then follows
+	 * `next`. A reload waits for both.
+	 */
 	const localLogin = createMutation(() => ({
-		mutationFn: async (): Promise<SessionInfo> => {
-			shell.identity.expectChange();
-			// A session change in flight holds every reload until it settles.
-			const result: ApiResult<SessionInfo> = await shell.barrier.track(api.localAdminLogin());
-			if (!result.ok) throw new Error(result.failure.kind);
-			return result.value;
-		},
-		onError: () => shell.identity.cancelExpectedChange(),
-		onSuccess: (info) => {
-			// The shell sees the session, purges any previous account and follows `next`.
-			// No session read started before the sign-in may overwrite it.
-			shell.identity.beginLocalChange();
-			const session: Session = shell.identity.stamp({ kind: 'signedIn', info });
-			queryClient.setQueryData(queryKeys.session, () => session);
-			shell.identity.announce();
-		}
+		mutationFn: () =>
+			shell.barrier.track(
+				(async () => {
+					shell.identity.expectChange('signedIn');
+					const result: ApiResult<SessionInfo> = await api.localAdminLogin();
+					const now = await shell.sessionChanged();
+					if (!result.ok) throw new Error(result.failure.kind);
+					if (now?.kind !== 'signedIn') throw new Error('notSignedIn');
+				})()
+			),
+		onError: () => shell.identity.cancelExpectedChange()
 	}));
 </script>
 
@@ -102,7 +100,6 @@
 					variant="primary"
 					href={githubSignInHref(next ?? '/datasets')}
 					data-sveltekit-reload
-					onclick={() => shell.identity.expectExternalSignIn()}
 				>
 					{signIn.github}
 				</Button>

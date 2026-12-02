@@ -223,6 +223,50 @@ describe('the save barrier', () => {
 		expect(barrier.state).toBe('clear');
 	});
 
+	it('shows the choice when a managed reload is refused, and never retries by itself', async () => {
+		const barrier = new SaveBarrier();
+		let barriers = 0;
+		barrier.guard({
+			state: () => 'clear',
+			saveBarrier: () => {
+				barriers += 1;
+				return Promise.resolve({ ok: false, reason: 'failed' });
+			},
+			prepareSessionChange: () => Promise.resolve(guardCleared)
+		});
+		const settles: (() => void)[] = [];
+		let reloads = 0;
+		const update = new BuildUpdate({
+			client,
+			barrier,
+			storage: memory(),
+			reload: () => (reloads += 1),
+			after: (_ms, run) => {
+				settles.push(run);
+				return () => settles.splice(settles.indexOf(run), 1);
+			},
+			stall: () => () => {}
+		});
+		update.observe(next);
+		update.evaluate();
+		settles.shift()!();
+		await vi.waitFor(() => expect(update.state).toEqual({ kind: 'held', reason: 'failed' }));
+		// Every later evaluation, as the shell's effect makes them, stays put.
+		for (let round = 0; round < 3; round += 1) update.evaluate();
+		expect(settles).toHaveLength(0);
+		expect(barriers).toBe(1);
+		expect(reloads).toBe(0);
+
+		// Waiting is the user's choice: one more attempt, refused again, asks again.
+		update.keepWaiting();
+		update.evaluate();
+		settles.shift()!();
+		await vi.waitFor(() => expect(update.state).toEqual({ kind: 'held', reason: 'failed' }));
+		expect(barriers).toBe(2);
+		update.reloadAnyway();
+		expect(reloads).toBe(1);
+	});
+
 	it('offers the choice when a managed reload’s guard never settles', async () => {
 		const barrier = new SaveBarrier();
 		// The guard reports clear, but its final barrier never answers.

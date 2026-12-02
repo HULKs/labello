@@ -224,11 +224,12 @@ function sessionUnreachableHere(): boolean {
 
 /**
  * Set `labello.dev.hold.<name>` in one tab's session storage to hold that
- * tab's `me`, `logout` or `confirm` requests until it is removed. A held `/me`
- * answers with the session as it was when the request arrived, as a server
- * that read it before another tab signed out would.
+ * tab's `me`, `logout`, `login` (local sign-in) or `confirm` requests until
+ * it is removed. Each answers as of when the request arrived: a held `/me`
+ * with the session it read then, and a held sign-out or sign-in has already
+ * changed the session, as a server that committed it but answered late.
  */
-export const holdKey = (name: 'me' | 'logout' | 'confirm') => `labello.dev.hold.${name}`;
+export const holdKey = (name: 'me' | 'logout' | 'login' | 'confirm') => `labello.dev.hold.${name}`;
 
 async function heldHere(name: Parameters<typeof holdKey>[0]): Promise<void> {
 	const held = () => {
@@ -290,23 +291,20 @@ function sessionHandlers(options: SessionOptions, events = new ScenarioEvents())
 					})
 				]
 			: []),
-		http.post(api('/auth/local-admin'), () => {
+		http.post(api('/auth/local-admin'), async () => {
 			const { logins } = state.get();
 			state.set({ signedIn: logins, logins: logins + 1 });
-			return HttpResponse.json(sessionInfo(current()!), {
-				headers: { 'cache-control': 'no-store' }
-			});
+			const signedIn = sessionInfo(current()!);
+			await heldHere('login');
+			return HttpResponse.json(signedIn, { headers: { 'cache-control': 'no-store' } });
 		}),
 		http.post(api('/logout'), async ({ request }) => {
-			await heldHere('logout');
-			if (
+			const rejected =
 				current() &&
-				(options.rejectLogout || request.headers.get('x-csrf-token') !== scenarioCsrfToken)
-			) {
-				return envelope(401, csrfRejected);
-			}
-			state.set({ ...state.get(), signedIn: null });
-			return new HttpResponse(null, { status: 204 });
+				(options.rejectLogout || request.headers.get('x-csrf-token') !== scenarioCsrfToken);
+			if (!rejected) state.set({ ...state.get(), signedIn: null });
+			await heldHere('logout');
+			return rejected ? envelope(401, csrfRejected) : new HttpResponse(null, { status: 204 });
 		}),
 		http.get(api('/datasets'), async () => {
 			const account = current();

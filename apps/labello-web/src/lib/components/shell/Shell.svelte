@@ -47,7 +47,7 @@
 		// The previous account's cache is already purged here. Its leases are not
 		// released for it: the workspace stops acting, and the server lets them expire.
 		onChange: () => work.follow(undefined),
-		storage: sessionStorageOrUndefined()
+		shared: localStorageOrUndefined()
 	});
 
 	const api = provideApi(
@@ -255,6 +255,21 @@
 		return currentTarget();
 	}
 
+	/**
+	 * After any session mutation this tab made, successful or not: start a new
+	 * epoch, tell sibling tabs, and read who is signed in now. Only that
+	 * answer, from a request started after the mutation settled, decides the
+	 * tab's identity; until it arrives the tab shows "Checking your session…".
+	 * `undefined` when the server could not say.
+	 */
+	async function sessionChanged(): Promise<Session | undefined> {
+		await identity.changed();
+		identity.announce();
+		const now = await rereadSession();
+		if (now) identity.observe(now);
+		return identity.uncertain ? undefined : now;
+	}
+
 	async function signOut(): Promise<void> {
 		if (signingOut) return;
 		let target = currentTarget();
@@ -267,27 +282,26 @@
 			if (!(await readyToSignOut())) return;
 			for (;;) {
 				// The account may have changed while this tab waited.
-				const now = await settledTarget();
-				if (!now) return;
-				if (now.owner !== target.owner) {
-					if (!(await askSignOut({ reason: 'accountChanged', name: now.name }))) return;
+				const current = await settledTarget();
+				if (!current) return;
+				if (current.owner !== target.owner) {
+					if (!(await askSignOut({ reason: 'accountChanged', name: current.name }))) return;
 				}
-				target = now;
-				identity.expectChange();
-				// A reload, managed or by hand, waits for the sign-out to settle.
-				const outcome = await barrier.track(logOut(target));
-				if (outcome.kind === 'changed') continue;
-				if (outcome.kind === 'failed') {
-					identity.cancelExpectedChange();
-					feedback.toast(shell.signOutFailed, { tone: 'error' });
+				target = current;
+				identity.expectChange('signedOut');
+				// A reload, managed or by hand, waits for the sign-out and the read after it.
+				const sent = await barrier.track(logOut(target));
+				const now = await barrier.track(sessionChanged());
+				if (now?.kind === 'signedOut') {
+					await goto(resolve('/login'));
 					return;
 				}
-				// No session read started before the sign-out may overwrite it.
-				identity.beginLocalChange();
-				const signedOut = identity.stamp(outcome.session);
-				queryClient.setQueryData(queryKeys.session, () => signedOut);
-				identity.announce();
-				await goto(resolve('/login'));
+				identity.cancelExpectedChange();
+				// Another account is signed in now: it is never signed out unnamed.
+				if (sent === 'changed') continue;
+				if (now?.kind === 'signedIn' && now.info.account.userId === target.owner) {
+					feedback.toast(shell.signOutFailed, { tone: 'error' });
+				}
 				return;
 			}
 		} finally {
@@ -295,40 +309,21 @@
 		}
 	}
 
-	type LogOutOutcome =
-		| { kind: 'signedOut'; session: Session }
-		/** Another account is signed in now; nothing was signed out. */
-		| { kind: 'changed' }
-		| { kind: 'failed' };
-
-	/** `POST /logout` for `target`'s session only. */
-	async function logOut(target: SignOutTarget): Promise<LogOutOutcome> {
-		let result = await api.logout(target.csrfToken);
-		if (!result.ok && isCsrfFailure(result.failure)) {
-			// The token may be stale (another tab rotated the session): read the
-			// current one and try once more, but only for the same account.
-			const current = await rereadSession();
-			if (current?.kind === 'signedIn') {
-				if (current.info.account.userId !== target.owner) {
-					identity.cancelExpectedChange();
-					identity.observe(current);
-					return { kind: 'changed' };
-				}
-				result = await api.logout(current.info.csrfToken);
-			}
-		}
-		if (result.ok)
-			return { kind: 'signedOut', session: { kind: 'signedOut', reason: 'unauthenticated' } };
-		// A rejected logout is not a sign-out. Only the server's word that no
-		// session exists signs this tab out.
-		const now = await rereadSession();
-		if (now?.kind === 'signedOut') return { kind: 'signedOut', session: now };
-		if (now?.kind === 'signedIn' && now.info.account.userId !== target.owner) {
-			identity.cancelExpectedChange();
-			identity.observe(now);
-			return { kind: 'changed' };
-		}
-		return { kind: 'failed' };
+	/**
+	 * `POST /logout` for `target`'s session only. Its outcome is never taken
+	 * as the tab's identity: the caller reads `GET /me` afterwards.
+	 * `changed`: another account is signed in now, so nothing was retried.
+	 */
+	async function logOut(target: SignOutTarget): Promise<'sent' | 'changed'> {
+		const result = await api.logout(target.csrfToken);
+		if (result.ok || !isCsrfFailure(result.failure)) return 'sent';
+		// The token may be stale (another tab rotated the session): read the
+		// current one and try once more, but only for the same account.
+		const current = await rereadSession();
+		if (current?.kind !== 'signedIn') return 'sent';
+		if (current.info.account.userId !== target.owner) return 'changed';
+		await api.logout(current.info.csrfToken);
+		return 'sent';
 	}
 
 	/** A question sign-out is waiting on, while it is. */
@@ -472,6 +467,7 @@
 			return signingOut;
 		},
 		signOut,
+		sessionChanged,
 		openOverlay,
 		closeOverlay
 	};
@@ -482,6 +478,14 @@
 		identity.dispose();
 		update.dispose();
 	});
+
+	function localStorageOrUndefined(): Storage | undefined {
+		try {
+			return localStorage;
+		} catch {
+			return undefined;
+		}
+	}
 
 	function sessionStorageOrUndefined(): Storage | undefined {
 		try {

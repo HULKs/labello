@@ -1,7 +1,13 @@
 import { QueryClient, QueryObserver } from '@tanstack/svelte-query';
 import { describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '#lib/query.js';
-import { Identity, type AccountChange, type BroadcastPort } from './identity.svelte.js';
+import {
+	Identity,
+	lastAccountKey,
+	type AccountChange,
+	type BroadcastPort,
+	type IdentityOptions
+} from './identity.svelte.js';
 import type { Session } from './session.js';
 
 function signedIn(userId: string): Session {
@@ -25,7 +31,7 @@ function signedIn(userId: string): Session {
 const signedOut: Session = { kind: 'signedOut', reason: 'unauthenticated' };
 const expired: Session = { kind: 'signedOut', reason: 'sessionExpired' };
 
-function setup() {
+function setup(options: Pick<IdentityOptions, 'shared'> = {}) {
 	const queryClient = new QueryClient();
 	const changes: AccountChange[] = [];
 	const owners: [string | undefined, string | undefined][] = [];
@@ -38,6 +44,7 @@ function setup() {
 		close: () => listeners.clear()
 	};
 	const identity = new Identity(queryClient, {
+		...options,
 		channel,
 		drafts: { ownerChanged: (previous, next) => owners.push([previous, next]) },
 		onChange: (change) => changes.push(change)
@@ -89,11 +96,23 @@ describe('the account boundary', () => {
 	it('shows no notice for a change this tab made itself', () => {
 		const { identity } = setup();
 		identity.observe(signedIn('a'));
-		identity.expectChange();
+		identity.expectChange('signedOut');
 		identity.observe(signedOut);
 		expect(identity.notice).toBeUndefined();
 		identity.observe(signedOut);
 		expect(identity.notice).toBeUndefined();
+	});
+
+	it('explains a switch that /me shows instead of this tab’s own sign-out', () => {
+		const { identity } = setup();
+		identity.observe(signedIn('a'));
+		identity.expectChange('signedOut');
+		identity.observe(signedIn('b'));
+		expect(identity.notice).toEqual({
+			kind: 'switched',
+			previousName: 'Name a',
+			nextName: 'Name b'
+		});
 	});
 
 	it('explains a sign-out another tab made', () => {
@@ -118,8 +137,9 @@ describe('the account boundary', () => {
 		expect(posted).toEqual([{ type: 'sessionChanged' }]);
 		queryClient.setQueryData(queryKeys.session, signedIn('a'));
 		receive({ type: 'sessionChanged' });
-		await Promise.resolve();
-		expect(queryClient.getQueryState(queryKeys.session)?.isInvalidated).toBe(true);
+		await vi.waitFor(() =>
+			expect(queryClient.getQueryState(queryKeys.session)?.isInvalidated).toBe(true)
+		);
 	});
 
 	it('stays uncertain after a sibling’s change until an answer requested afterwards arrives', async () => {
@@ -166,13 +186,17 @@ describe('the account boundary', () => {
 
 		receive({ type: 'sessionChanged' });
 		expect(identity.uncertain).toBe(true);
-		// The late answer names the account the other tab just signed out.
+		// The held read is cancelled and the server is asked again, in the new epoch…
+		await vi.waitFor(() => expect(reads).toBe(2));
+		// …so the late answer, naming the account the other tab signed out, goes nowhere.
 		release(signedIn('a'));
-		await vi.waitFor(() => expect(seen).toHaveLength(1));
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(seen).toHaveLength(0);
 		expect(identity.uncertain).toBe(true);
 		expect(identity.owner).toBeUndefined();
-		// …and the server is asked again, with a request of the new epoch.
-		await vi.waitFor(() => expect(reads).toBe(2));
+		// Delivered anyway, it would still be discarded as older than the change.
+		identity.observe(signedIn('a'));
+		expect(identity.uncertain).toBe(true);
 		stop();
 	});
 
@@ -188,41 +212,42 @@ describe('the account boundary', () => {
 		expect(queryClient.getQueryData(queryKeys.authOptions)).toEqual({ githubOauth: true });
 	});
 
-	it('never lets a session read started before this tab’s own change overwrite it', async () => {
+	it('adopts only a /me read started after this tab’s own session change', async () => {
 		const { queryClient, identity } = setup();
-		let release: (session: Session) => void = () => {};
+		const answers: ((session: Session) => void)[] = [];
 		const observer = new QueryObserver(queryClient, {
 			queryKey: queryKeys.session,
-			queryFn: () => identity.read(() => new Promise<Session>((resolve) => (release = resolve)))
+			queryFn: () => identity.read(() => new Promise<Session>((resolve) => answers.push(resolve)))
 		});
 		const stop = observer.subscribe((result) => {
 			if (result.data) identity.observe(result.data);
 		});
-		identity.observe(signedIn('a'));
-		// A background read starts as A; then this tab signs out.
-		void observer.refetch();
-		await Promise.resolve();
-		identity.beginLocalChange();
-		const signedOutNow = identity.stamp(signedOut);
-		queryClient.setQueryData(queryKeys.session, () => signedOutNow);
-		identity.observe(signedOutNow);
-		expect(identity.owner).toBeUndefined();
+		await vi.waitFor(() => expect(answers).toHaveLength(1));
+		answers[0]!(signedIn('a'));
+		await vi.waitFor(() => expect(identity.owner).toBe('a'));
 
-		release(signedIn('a'));
+		// A background read leaves as A; then this tab's sign-out settles.
+		void observer.refetch();
+		await vi.waitFor(() => expect(answers).toHaveLength(2));
+		await identity.changed();
+		expect(identity.uncertain).toBe(true);
+		await vi.waitFor(() => expect(answers).toHaveLength(3));
+		answers[1]!(signedIn('a'));
 		await new Promise((resolve) => setTimeout(resolve, 10));
-		expect(queryClient.getQueryData(queryKeys.session)).toBe(signedOutNow);
-		// Even delivered, an answer requested before the change is discarded.
-		identity.observe(signedIn('a'));
-		expect(identity.owner).toBeUndefined();
+		expect(identity.uncertain).toBe(true);
+		expect(identity.owner).toBe('a');
+		// Only the read started after the change decides.
+		answers[2]!(signedIn('b'));
+		await vi.waitFor(() => expect(identity.owner).toBe('b'));
+		expect(identity.uncertain).toBe(false);
 		stop();
 	});
 
-	it('announces a sign-in completed elsewhere once, when the tab returns', () => {
+	it('announces an account the browser’s tabs have not seen yet, once', () => {
 		const values = new Map<string, string>();
-		const storage = {
+		const shared = {
 			getItem: (key: string) => values.get(key) ?? null,
-			setItem: (key: string, value: string) => void values.set(key, value),
-			removeItem: (key: string) => void values.delete(key)
+			setItem: (key: string, value: string) => void values.set(key, value)
 		};
 		const posted: unknown[] = [];
 		const channel: BroadcastPort = {
@@ -231,19 +256,34 @@ describe('the account boundary', () => {
 			removeEventListener: () => {},
 			close: () => {}
 		};
-		new Identity(new QueryClient(), { channel, storage }).expectExternalSignIn();
-		// The tab comes back from GitHub with a fresh shell.
-		const returned = new Identity(new QueryClient(), { channel, storage });
-		returned.observe(signedIn('a'));
-		expect(posted).toEqual([{ type: 'sessionChanged' }]);
-		returned.observe(signedIn('a'));
-		expect(posted).toHaveLength(1);
+		const first = new Identity(new QueryClient(), { channel, shared });
+		first.observe(signedOut);
+		expect(values.get(lastAccountKey)).toBe('');
+		posted.length = 0;
 
-		// A failed sign-in clears the marker without telling anyone.
-		const failed = new Identity(new QueryClient(), { channel, storage });
-		failed.expectExternalSignIn();
-		failed.observe(signedOut);
+		// A tab comes back signed in, with nothing to say it started the sign-in.
+		const returned = new Identity(new QueryClient(), { channel, shared });
+		returned.observe(signedIn('a'));
+		expect(values.get(lastAccountKey)).toBe('a');
+		expect(posted).toEqual([{ type: 'sessionChanged' }]);
+		// Siblings read the same account and stay quiet.
+		new Identity(new QueryClient(), { channel, shared }).observe(signedIn('a'));
+		returned.observe(signedIn('a'));
 		expect(posted).toHaveLength(1);
-		expect(values.size).toBe(0);
+	});
+
+	it('does not announce twice a change it already announced', async () => {
+		const values = new Map<string, string>([[lastAccountKey, 'a']]);
+		const shared = {
+			getItem: (key: string) => values.get(key) ?? null,
+			setItem: (key: string, value: string) => void values.set(key, value)
+		};
+		const { identity, posted } = setup({ shared });
+		identity.observe(signedIn('a'));
+		await identity.changed();
+		identity.announce();
+		identity.observe(await identity.read(() => Promise.resolve(signedOut)));
+		expect(values.get(lastAccountKey)).toBe('');
+		expect(posted).toEqual([{ type: 'sessionChanged' }]);
 	});
 });
