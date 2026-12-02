@@ -16,6 +16,7 @@ import type {
 import { syntheticFetch } from './canvas/synthetic.js';
 import { DataWorld, type WorldOptions } from './data-world.js';
 import { recorded, recordedWork } from './fixtures.js';
+import { statsHandlers } from './stats-world.js';
 
 /**
  * Named scenarios for development, component tests and the Playwright
@@ -44,7 +45,9 @@ export const scenarioNames = [
 	'githubSignIn',
 	'dataAdmin',
 	'inspectStale',
-	'inspectUnknown'
+	'inspectUnknown',
+	'statsBuilding',
+	'statsUnsupported'
 ] as const;
 
 export type ScenarioName = (typeof scenarioNames)[number];
@@ -68,7 +71,9 @@ export const scenarioDescriptions: Record<ScenarioName, string> = {
 	githubSignIn: 'Signed out; GitHub sign-in returns at once, signed in',
 	dataAdmin: 'Data admin of Robot boxes, a server administrator',
 	inspectStale: 'Data admin; the first return to review finds the image changed',
-	inspectUnknown: 'Data admin; the first return to review is saved but its answer is lost'
+	inspectUnknown: 'Data admin; the first return to review is saved but its answer is lost',
+	statsBuilding: 'Data admin; image counts are still updating, then the dataset grows',
+	statsUnsupported: 'Data admin; scores use a scoring version the server can’t read'
 };
 
 export function isScenarioName(value: unknown): value is ScenarioName {
@@ -619,7 +624,15 @@ function dataHandlers(name: ScenarioName): HttpHandler[] {
 		datasets: worldDatasets,
 		staleFirstReturn: name === 'inspectStale',
 		loseFirstReturn: name === 'inspectUnknown'
-	}).handlers();
+	})
+		.handlers()
+		.concat(
+			statsHandlers({
+				datasets: worldDatasets,
+				progressBuilding: name === 'statsBuilding',
+				unsupportedScoring: name === 'statsUnsupported'
+			})
+		);
 }
 
 export function scenarioHandlers(
@@ -687,6 +700,8 @@ function baseHandlers(name: ScenarioName, controls: ScenarioControls): HttpHandl
 		case 'dataAdmin':
 		case 'inspectStale':
 		case 'inspectUnknown':
+		case 'statsBuilding':
+		case 'statsUnsupported':
 			return [...session({ accounts: [administrator] }), ...server()];
 	}
 }

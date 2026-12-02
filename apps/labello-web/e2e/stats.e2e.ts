@@ -1,0 +1,166 @@
+import { expect, test, type Page } from '@playwright/test';
+import { contentOverflow, viewports } from './viewports.js';
+
+const statistics = (page: Page) => page.getByRole('dialog', { name: 'Statistics' });
+
+test.describe('statistics', () => {
+	test.use({ viewport: { width: 1440, height: 1000 } });
+
+	test('leads with fully labeled images, then what is left and the secondary pair share', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&stats=robots');
+		const dialog = statistics(page);
+		await expect(dialog.getByTestId('progress-headline')).toHaveText(
+			/14\s*of 96 images fully labeled\s*14% of images/
+		);
+		await expect(dialog.getByText('25 images have one workflow left.')).toBeVisible();
+		await expect(dialog.getByTestId('progress-pairs')).toContainText(
+			'eligible image–workflow pairs complete'
+		);
+		const histogram = dialog.getByRole('table', { name: 'Images by how many workflows are left' });
+		await expect(histogram.getByRole('row', { name: /One workflow left 25/ })).toBeVisible();
+		await expect(histogram.getByRole('row', { name: /Outside full coverage 2/ })).toBeVisible();
+		await expect(dialog.getByText('2 images are outside full coverage.')).toBeVisible();
+
+		// Last blockers carry the workflow's name from the members' summary read.
+		const blockers = dialog.getByRole('table', {
+			name: 'Last workflow left, by workflow and next action'
+		});
+		await expect(blockers.getByRole('link', { name: 'Ball boxes' })).toHaveAttribute(
+			'href',
+			'/datasets/robots/inspect?workflow=bounding_box%3Aball'
+		);
+		await expect(dialog.getByTestId('blocker-totals')).toContainText('25 images');
+	});
+
+	test('the touchline on Inspect opens the same Progress', async ({ page }) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
+		const rail = page.getByRole('button', {
+			name: 'Dataset progress: 14 of 96 images fully labeled. Open details'
+		});
+		await rail.click();
+		await page.getByRole('link', { name: 'Open progress' }).click();
+		await expect(page).toHaveURL(/[?&]stats=robots/);
+		await expect(statistics(page).getByTestId('progress-headline')).toContainText('14');
+	});
+
+	test('keeps the last count while updating and explains a grown dataset', async ({ page }) => {
+		await page.goto('/datasets/robots/inspect?scenario=statsBuilding&stats=robots');
+		const dialog = statistics(page);
+		await expect(
+			dialog.getByRole('status').filter({ hasText: 'Updating image counts' })
+		).toBeVisible();
+		await expect(dialog.getByTestId('progress-headline')).toContainText('of 116 images');
+		await expect(dialog.getByTestId('denominator')).toHaveText(
+			/grew from 96 to 116 images, so the share of fully labeled images can drop/,
+			{ timeout: 10_000 }
+		);
+	});
+
+	test('switches scope to every accessible dataset and back through a row', async ({ page }) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&stats=robots');
+		const dialog = statistics(page);
+		await dialog.getByLabel('Statistics scope').selectOption('all');
+		await expect(page).toHaveURL(/[?&]stats=all/);
+		const table = dialog.getByRole('table', { name: 'Workflow assignment completion by dataset' });
+		await table.getByRole('link', { name: 'Robot boxes' }).click();
+		await expect(page).toHaveURL(/[?&]stats=robots/);
+		await expect(dialog.getByTestId('progress-headline')).toBeVisible();
+	});
+
+	test('shows the podium with its tie, exact points and pages of exact ranks', async ({ page }) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&stats=robots');
+		const dialog = statistics(page);
+		await dialog.getByRole('tab', { name: 'Leaderboard' }).click();
+		const podium = dialog.getByTestId('podium');
+		await expect(podium.getByRole('listitem')).toHaveCount(3);
+		await expect(podium.getByRole('listitem').nth(2)).toContainText('Third');
+		await expect(dialog.getByText('and 2 more tied')).toBeVisible();
+		await podium.getByRole('listitem').first().getByText('Exact points').click();
+		await expect(podium.getByText('4,123.00 points')).toBeVisible();
+
+		const table = dialog.getByRole('table', { name: 'Ranking' });
+		// Three people share rank 3 by exact points.
+		await expect(table.getByRole('row', { name: /^3 .*Jonas Kranz/ })).toBeVisible();
+		await expect(table.getByRole('row', { name: /^3 .*Mara Roth/ })).toBeVisible();
+		await expect(table.getByRole('row', { name: /Scenario admin \(You\)/ })).toBeVisible();
+		await expect(dialog.getByText('1–25 of 37')).toBeVisible();
+		await dialog.getByRole('button', { name: 'Next page' }).click();
+		await expect(dialog.getByText('26–37 of 37')).toBeVisible();
+		await expect(table.getByRole('row', { name: /^26 / })).toBeVisible();
+
+		await dialog.getByLabel('Ranked by').selectOption('acceptance');
+		await expect(dialog.getByText('1–25 of 37')).toBeVisible();
+		await expect(table.getByRole('row', { name: /Mara Roth 100\.0% 199 of 199/ })).toBeVisible();
+	});
+
+	test('a score the server cannot read says so, and other rankings still work', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=statsUnsupported&stats=robots');
+		const dialog = statistics(page);
+		await dialog.getByRole('tab', { name: 'Leaderboard' }).click();
+		await expect(dialog.getByRole('heading', { name: 'Scores can’t be shown' })).toBeVisible();
+		await dialog.getByLabel('Ranked by').selectOption('labeled');
+		await expect(dialog.getByTestId('podium')).toContainText('640');
+	});
+
+	test('activity has a chart, units and a daily table for every day', async ({ page }) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&stats=robots');
+		const dialog = statistics(page);
+		await dialog.getByRole('tab', { name: 'Activity' }).click();
+		await expect(
+			dialog.getByRole('img', { name: /Daily confirmed items over 30 days/ })
+		).toBeVisible();
+		const table = dialog.getByRole('table', { name: 'Activity by UTC day' });
+		await expect(table.getByRole('row')).toHaveCount(31);
+		await expect(table.getByRole('columnheader', { name: 'Revisions' })).toBeVisible();
+		await expect(
+			dialog.getByTestId('activity-tab').getByText('Server day 2026-06-02 (UTC)', { exact: false })
+		).toBeVisible();
+		await dialog.getByRole('radio', { name: '7 days' }).click();
+		await expect(table.getByRole('row')).toHaveCount(8);
+		await expect(table.getByRole('row').nth(1)).toContainText('2026-06-02');
+	});
+
+	test('keyboard: tabs move with arrow keys and Escape returns focus to the opener', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
+		const opener = page.getByRole('banner').getByRole('button', { name: 'Statistics' });
+		await opener.click();
+		const dialog = statistics(page);
+		await dialog.getByRole('tab', { name: 'Progress' }).focus();
+		await page.keyboard.press('ArrowRight');
+		await expect(dialog.getByRole('tab', { name: 'Leaderboard' })).toBeFocused();
+		await page.keyboard.press('Enter');
+		await expect(dialog.getByTestId('leaderboard-tab')).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(dialog).toHaveCount(0);
+		await expect(opener).toBeFocused();
+	});
+});
+
+for (const viewport of viewports) {
+	test.describe(`statistics at ${viewport.name}`, () => {
+		test.use({
+			viewport: { width: viewport.width, height: viewport.height },
+			deviceScaleFactor: viewport.deviceScaleFactor
+		});
+
+		test('every view fits without horizontal scrolling', async ({ page }) => {
+			await page.goto('/datasets/robots/inspect?scenario=dataAdmin&stats=robots');
+			const dialog = statistics(page);
+			await expect(dialog.getByTestId('progress-headline')).toBeVisible();
+			const overflow = () => page.evaluate(contentOverflow, '[role="dialog"]');
+			expect(await overflow()).toBeLessThanOrEqual(0);
+			await dialog.getByRole('tab', { name: 'Leaderboard' }).click();
+			await expect(dialog.getByTestId('podium')).toBeVisible();
+			expect(await overflow()).toBeLessThanOrEqual(0);
+			await dialog.getByRole('tab', { name: 'Activity' }).click();
+			await expect(dialog.getByTestId('activity-tab').getByText('Daily activity')).toBeVisible();
+			expect(await overflow()).toBeLessThanOrEqual(0);
+		});
+	});
+}

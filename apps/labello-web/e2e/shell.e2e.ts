@@ -116,7 +116,7 @@ test.describe('Statistics and Settings overlays', () => {
 		await statistics.click();
 		const dialog = page.getByRole('dialog', { name: 'Statistics' });
 		await expect(dialog).toBeVisible();
-		await expect(dialog.getByText('Pitch frames')).toBeVisible();
+		await expect(dialog.locator('p', { hasText: 'Pitch frames' })).toBeVisible();
 		await expect(page).toHaveURL(/[?&]stats=ds/);
 
 		await page.goBack();

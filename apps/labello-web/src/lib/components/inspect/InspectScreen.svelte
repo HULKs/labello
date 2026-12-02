@@ -25,6 +25,7 @@
 	import { cn } from '#lib/utils.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Notice from '#lib/components/data/Notice.svelte';
+	import DatasetTouchline from '#lib/components/stats/DatasetTouchline.svelte';
 	import AdminCells from './AdminCells.svelte';
 	import ImageDetail from './ImageDetail.svelte';
 	import InspectFilterBar from './InspectFilterBar.svelte';
@@ -244,6 +245,7 @@
 	style:height="max(28rem, calc(100dvh - {top}px))"
 	bind:clientWidth={width}
 >
+	<DatasetTouchline {datasetId} />
 	<h1 class="sr-only">{copy.title}</h1>
 	<InspectFilterBar
 		filters={location.filters}

@@ -499,8 +499,8 @@ export const access = {
 export const overlays = {
 	statistics: 'Statistics',
 	statisticsScope: (scope: string) => (scope === 'all' ? 'All datasets' : scope),
-	statisticsPending:
-		'Progress, leaderboards and daily activity appear here in a later version of this client.',
+	statisticsDescription:
+		'Image completeness, the leaderboard and daily activity, sampled by the server.',
 	settings: 'Settings',
 	settingsPending:
 		'Your keyboard shortcuts and preferences appear here in a later version of this client.'
@@ -1257,5 +1257,215 @@ export const inspect = {
 		unavailable: 'Only reviewers and data admins can return workflows.',
 		noDetails:
 			'Workflow status is shown only to data admins, so this client can’t offer a return yet.'
+	}
+};
+
+const plural = (count: number, one: string, many: string) =>
+	`${formatCount(count)} ${count === 1 ? one : many}`;
+
+/** Statistics overlay (package 36). Units follow decision 11: never a bare number. */
+export const stats = {
+	scope: 'Statistics scope',
+	allDatasets: 'All accessible datasets',
+	views: 'Statistics views',
+	tabs: { progress: 'Progress', leaderboard: 'Leaderboard', activity: 'Activity' },
+	description: 'Image completeness, the leaderboard and daily activity, sampled by the server.',
+	sampled: (instant: string) => `Updated ${formatUtc(instant)}`,
+	serverDay: (day: string) => `Server day ${day} (UTC)`,
+	failed: {
+		title: 'Statistics couldn’t be loaded',
+		body: 'The server didn’t answer. Check your connection and try again.'
+	} satisfies Notice,
+	retry: 'Retry',
+	loading: 'Loading statistics…',
+	progress: {
+		headline: (complete: number, total: number) =>
+			`${formatCount(complete)} of ${plural(total, 'image', 'images')} fully labeled`,
+		headlineRest: (total: number) => `of ${plural(total, 'image', 'images')} fully labeled`,
+		headlineLabel: 'Fully labeled images',
+		percent: (value: number) => `${value}% of images`,
+		oneLeft: (count: number) =>
+			count === 1
+				? '1 image has one workflow left.'
+				: `${formatCount(count)} images have one workflow left.`,
+		updating: 'Updating image counts',
+		updatingFirst: {
+			title: 'Counting images',
+			body: 'The server is reading every image’s history. Counts appear in a moment.'
+		} satisfies Notice,
+		unavailable: {
+			title: 'Image counts are out of date',
+			body: 'The last count failed. These numbers are from the previous count; the server retries on its own.'
+		} satisfies Notice,
+		unavailableFirst: {
+			title: 'Image counts aren’t available',
+			body: 'The server couldn’t count this dataset’s images. It retries on its own.'
+		} satisfies Notice,
+		denominator: (from: number, to: number) =>
+			to > from
+				? `The dataset grew from ${formatCount(from)} to ${formatCount(to)} images, so the share of fully labeled images can drop while work continues.`
+				: `The dataset shrank from ${formatCount(from)} to ${formatCount(to)} images.`,
+		noImages: {
+			title: 'This dataset has no images yet',
+			body: 'Completeness appears once images are added.'
+		} satisfies Notice,
+		noWorkflows: {
+			title: 'No workflow is enabled',
+			body: 'An image is fully labeled when every enabled workflow is done. Enable a workflow to start counting.'
+		} satisfies Notice,
+		histogram: 'Images by workflows left',
+		histogramCaption: 'Images by how many workflows are left',
+		buckets: {
+			done: 'Fully labeled',
+			one: 'One workflow left',
+			two: 'Two left',
+			more: 'Three or more left',
+			outside: 'Outside full coverage',
+			unknown: 'History unreadable',
+			unconfigured: 'No enabled workflow'
+		},
+		imagesUnit: (count: number) => plural(count, 'image', 'images'),
+		pairs: (completed: number, eligible: number) =>
+			`${formatCount(completed)} of ${formatCount(eligible)} eligible image–workflow pairs complete`,
+		pairsPercent: (percent: number) => `${percent.toFixed(2)}% of workflow assignments complete`,
+		pairsNone: 'No image–workflow pair is eligible yet.',
+		enabled: (count: number) => plural(count, 'workflow enabled', 'workflows enabled'),
+		repair: (count: number) => plural(count, 'image needs repair', 'images need repair'),
+		lastBlockers: 'Last workflow on an image',
+		lastBlockersBody:
+			'Images where this is the only workflow left. Finishing these completes whole images.',
+		lastBlockersCaption: 'Last workflow left, by workflow and next action',
+		noLastBlockers: 'No image is one workflow away from done.',
+		columns: {
+			workflow: 'Workflow',
+			images: 'Images',
+			needsLabeling: 'Needs labeling',
+			needsReview: 'Needs review',
+			preparation: 'Preparing',
+			repair: 'Repair'
+		},
+		allWorkflows: 'All workflows',
+		outside: (count: number) => `${plural(count, 'image is', 'images are')} outside full coverage.`,
+		outsideBody:
+			'A workflow was excluded on them, with a reason. They count toward the total but can’t become fully labeled until that changes.',
+		showInInspect: 'Show in Inspect',
+		unknown: (count: number) =>
+			`${plural(count, 'image has', 'images have')} a history the server couldn’t read.`,
+		unknownBody: 'A data admin can repair them. They count toward the total.',
+		nextAction: 'What unfinished images need next',
+		nextActions: {
+			labelingOnly: 'Labeling only',
+			reviewOnly: 'Review only',
+			mixed: 'Labeling and review',
+			waitingForPreparation: 'Waiting for preparation',
+			needsRepair: 'Repair'
+		} as Record<string, string>,
+		gridDeferred:
+			'A square per image needs a per-image completeness read the server doesn’t offer yet.',
+		datasetsCaption: 'Workflow assignment completion by dataset',
+		datasetColumn: 'Dataset',
+		completeColumn: 'Complete',
+		eligibleColumn: 'Eligible pairs',
+		shareColumn: 'Share',
+		openDataset: (name: string) => `Show ${name}`,
+		perWorkflowCaption: 'Workflow assignment completion by workflow',
+		notEligible: 'Nothing eligible'
+	},
+	leaderboard: {
+		metric: 'Ranked by',
+		metrics: {
+			score: 'Score',
+			labeled: 'Labeled',
+			reviewed: 'Reviewed',
+			acceptance: 'Acceptance',
+			streak: 'Streak'
+		} as Record<string, string>,
+		units: {
+			score: 'points',
+			labeled: 'confirmed items',
+			reviewed: 'confirmed items',
+			acceptance: 'of decisions received accepted',
+			streak: 'UTC days in a row'
+		} as Record<string, string>,
+		unitNote: {
+			score: 'Points are shown compressed (square root). Exact points are in each row.',
+			labeled: 'Confirmed items: labeled items that passed review or needed none.',
+			reviewed: 'Confirmed items: review decisions that stand.',
+			acceptance: 'Accepted share of the review decisions each person received.',
+			streak: 'Consecutive UTC days with confirmed labeling, across accessible datasets.'
+		} as Record<string, string>,
+		period: 'Period',
+		periods: {
+			today: 'Today',
+			week: 'Last 7 days',
+			month: 'Last month',
+			quarter: 'Last quarter',
+			year: 'Last year',
+			overall: 'All time'
+		} as Record<string, string>,
+		podium: 'Podium',
+		place: (rank: number) => ['First', 'Second', 'Third'][rank - 1] ?? `Rank ${rank}`,
+		tied: (count: number) => `and ${plural(count, 'more', 'more')} tied`,
+		tiedLabel: (count: number) =>
+			`${plural(count, 'more person shares', 'more people share')} the last podium place`,
+		exact: 'Exact points',
+		caption: 'Ranking',
+		columns: { rank: 'Rank', name: 'Name', value: 'Value', exact: 'Exact' },
+		unranked: '—',
+		unrankedNote: 'People with no decisions received have no acceptance rank.',
+		empty: {
+			title: 'No one is ranked yet',
+			body: 'Rankings appear once someone has confirmed work in this period.'
+		} satisfies Notice,
+		unsupported: {
+			title: 'Scores can’t be shown',
+			body: 'This dataset’s scores were recorded under a newer scoring version than this server reads. Labeled, reviewed, acceptance and streak still work.'
+		} satisfies Notice,
+		page: (first: number, last: number, total: number) =>
+			`${formatCount(first)}–${formatCount(last)} of ${formatCount(total)}`,
+		previous: 'Previous page',
+		next: 'Next page',
+		you: 'You'
+	},
+	activity: {
+		range: 'Range',
+		ranges: {
+			'7': '7 days',
+			'30': '30 days',
+			'90': '90 days',
+			'365': 'Year'
+		} as Record<string, string>,
+		mine: 'My activity',
+		team: 'Everyone',
+		who: 'Whose activity',
+		chart: 'Daily activity',
+		chartLabel: (labeled: number, reviewed: number, days: number) =>
+			`Daily confirmed items over ${plural(days, 'day', 'days')}: ${formatCount(labeled)} labeled and ${formatCount(reviewed)} reviewed in total. The table below lists every day.`,
+		legendLabeled: 'Labeled (confirmed items)',
+		legendReviewed: 'Reviewed (confirmed items)',
+		tableCaption: 'Activity by UTC day',
+		columns: {
+			day: 'Day (UTC)',
+			labeled: 'Labeled',
+			reviewed: 'Reviewed',
+			accepted: 'Accepted',
+			rejected: 'Rejected',
+			score: 'Score',
+			annotations: 'Revisions',
+			reviews: 'Reviews'
+		},
+		units: {
+			items: 'Labeled, reviewed, accepted and rejected count confirmed items.',
+			score: 'Score is the compressed cumulative score at the end of each day.',
+			throughput:
+				'Revisions and reviews count active human-revision annotations and recorded reviews, by anyone.'
+		},
+		streak: (days: number) =>
+			`${plural(days, 'day', 'days')} labeling streak, across accessible datasets`,
+		opening: (score: number) => `Score before this range: ${formatCount(score)}`,
+		throughput: 'Dataset throughput',
+		throughputCaption: 'Active human-revision annotations and recorded reviews by UTC day',
+		empty: 'Nothing was recorded in this range.',
+		focus: (count: number) => plural(count, 'focus window', 'focus windows')
 	}
 };

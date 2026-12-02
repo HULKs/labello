@@ -17,9 +17,9 @@ export const pageOverflow = () =>
  * Horizontal overflow of the screen below the app bar: how far any element
  * inside `main` reaches past the viewport. The app bar is the shell's.
  */
-export const contentOverflow = () => {
+export const contentOverflow = (root: string | void) => {
 	const width = document.documentElement.clientWidth;
-	const main = document.querySelector('main') ?? document.body;
+	const main = document.querySelector(root || 'main') ?? document.body;
 	let widest = 0;
 	for (const element of main.querySelectorAll('*')) {
 		const box = element.getBoundingClientRect();

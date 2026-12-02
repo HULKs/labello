@@ -136,3 +136,17 @@ export type TimelineQuery = Schemas['TimelineQuery'];
 export type TimelineRow = Schemas['TimelineRow'];
 export type Configuration = Schemas['Configuration'];
 export { default as recordedInspectionEvent } from '../../../../../crates/labello-contract/fixtures/inspection-event.json';
+
+// Statistics and completeness (package 36).
+export type DatasetProgress = Schemas['DatasetProgress'];
+export type ProgressSample = Schemas['ProgressSample'];
+export type ActionCounts = Schemas['ActionCounts'];
+export type StatisticsPeriod = Schemas['Period'];
+export type StatisticsSummary =
+	operations['statisticsSummary']['responses'][200]['content']['application/json'];
+export type RankingQuery = NonNullable<operations['statisticsRankings']['parameters']['query']>;
+export type RankingMetric = NonNullable<RankingQuery['metric']>;
+export type ChartQuery = Schemas['ChartQuery'];
+export { default as recordedDatasetProgress } from '../../../../../crates/labello-contract/fixtures/dataset-progress.json';
+export { default as recordedStatisticsRanking } from '../../../../../crates/labello-contract/fixtures/statistics-ranking.json';
+export { default as recordedStatisticsChart } from '../../../../../crates/labello-contract/fixtures/statistics-chart.json';

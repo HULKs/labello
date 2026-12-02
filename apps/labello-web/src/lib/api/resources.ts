@@ -1,6 +1,12 @@
 import type { Client } from 'openapi-fetch';
 import type {
+	ChartQuery,
 	Configuration,
+	DatasetProgress,
+	RankingQuery,
+	StatisticsChart,
+	StatisticsRanking,
+	StatisticsSummary,
 	InspectionMetadata,
 	InspectionPage,
 	InspectionQuery,
@@ -36,6 +42,24 @@ const decodeMetadata = shaped<InspectionMetadata>('inspection metadata', {
 	workflowStatus: 'object'
 });
 const decodeReturn = shaped<InspectionReturnResult>('inspection return', { sequence: 'string' });
+const scoped = {
+	policyVersion: 'number',
+	sampledAt: 'string',
+	scope: 'string',
+	scoringStatus: 'string',
+	serverDay: 'string',
+	unit: 'string'
+} as const;
+const decodeProgress = shaped<DatasetProgress>('dataset progress', { status: 'string' });
+const decodeSummary = shaped<StatisticsSummary>('statistics summary', {
+	...scoped,
+	data: 'object'
+});
+const decodeRanking = shaped<StatisticsRanking>('statistics ranking', {
+	...scoped,
+	data: 'object?'
+});
+const decodeChart = shaped<StatisticsChart>('statistics chart', { ...scoped, data: 'object' });
 const decodeConfiguration = shaped<Configuration>('configuration', {
 	expectedRevision: 'string',
 	name: 'string',
@@ -60,6 +84,14 @@ export interface Resources {
 			imageId: string,
 			body: InspectionReturn
 		): Promise<ApiResult<InspectionReturnResult>>;
+	};
+	stats: {
+		/** Whole-image completeness of one dataset, sampled by a background scan. */
+		progress(datasetId: string): Promise<ApiResult<DatasetProgress>>;
+		/** Eligible pair completion; without a dataset, across every accessible one. */
+		summary(datasetId: string | null): Promise<ApiResult<StatisticsSummary>>;
+		rankings(query: RankingQuery): Promise<ApiResult<StatisticsRanking>>;
+		chart(query: ChartQuery): Promise<ApiResult<StatisticsChart>>;
 	};
 	admin: {
 		/** Data admins only: the editable configuration, with workflow and class names. */
@@ -112,6 +144,34 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 						decodeReturn
 					)
 				)
+		},
+		stats: {
+			progress: (dataset_id) =>
+				watched(
+					settle(
+						() =>
+							client.GET('/datasets/{dataset_id}/progress', {
+								params: { path: { dataset_id } }
+							}),
+						decodeProgress
+					)
+				),
+			summary: (datasetId) =>
+				watched(
+					settle(
+						() =>
+							client.GET('/statistics/summary', {
+								params: { query: datasetId ? { datasetId } : {} }
+							}),
+						decodeSummary
+					)
+				),
+			rankings: (query) =>
+				watched(
+					settle(() => client.GET('/statistics/rankings', { params: { query } }), decodeRanking)
+				),
+			chart: (query) =>
+				watched(settle(() => client.GET('/statistics/chart', { params: { query } }), decodeChart))
 		},
 		admin: {
 			configuration: (dataset_id) =>

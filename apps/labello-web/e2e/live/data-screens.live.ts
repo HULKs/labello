@@ -36,3 +36,42 @@ test('Inspect lists real images, opens one with its history and flags a linked i
 	await expect(page.getByTestId('outside-results')).toContainText('Not in the current results');
 	expect(await ok(page, 'GET', `/datasets/${datasetId}/inspect/${ids[0]}/timeline`)).toBeTruthy();
 });
+
+test('Statistics counts real images, ranks and lists activity from the server reads', async ({
+	page
+}) => {
+	await signIn(page);
+	const datasetId = 'stats-live';
+	await seedDataset(page, datasetId, 3);
+
+	await page.goto(`/datasets/${datasetId}/inspect?stats=${datasetId}`);
+	const dialog = page.getByRole('dialog', { name: 'Statistics' });
+	// The first read starts the server's scan; the view polls until it is ready.
+	await expect(dialog.getByTestId('progress-headline')).toContainText(
+		'0 of 3 images fully labeled',
+		{ timeout: 15_000 }
+	);
+	await expect(dialog.getByText('3 images have one workflow left.')).toBeVisible();
+	await expect(dialog.getByTestId('progress-pairs')).toContainText(
+		'0 of 3 eligible image–workflow pairs complete'
+	);
+	await expect(
+		dialog
+			.getByRole('table', { name: 'Last workflow left, by workflow and next action' })
+			.getByRole('link', { name: 'Ball boxes' })
+	).toBeVisible();
+
+	await dialog.getByRole('tab', { name: 'Leaderboard' }).click();
+	await expect(dialog.getByRole('heading', { name: 'No one is ranked yet' })).toBeVisible();
+	await dialog.getByRole('tab', { name: 'Activity' }).click();
+	// No one has confirmed work yet, so the server sends no daily series.
+	await expect(dialog.getByText('Nothing was recorded in this range.')).toBeVisible();
+
+	await dialog.getByLabel('Statistics scope').selectOption('all');
+	await dialog.getByRole('tab', { name: 'Progress' }).click();
+	await expect(
+		dialog
+			.getByRole('table', { name: 'Workflow assignment completion by dataset' })
+			.getByRole('link', { name: 'Live stats-live' })
+	).toBeVisible();
+});

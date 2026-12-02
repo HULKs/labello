@@ -408,6 +408,33 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
 - Overlays are not drawn yet: the contract has no member read of an image's
   current annotations.
 
+## Statistics
+
+`?stats=<datasetId|all>` opens Statistics over any route
+(`src/lib/components/stats/`, decisions A1 and 11). The scope select replaces
+the overlay's URL state.
+
+- **Progress** leads with whole images: “N of M images fully labeled” from
+  `GET /datasets/:id/progress`, the workflows-left histogram, images outside
+  full coverage or with unreadable history, and the last workflow per image
+  split by next action, each row linking to Inspect. The eligible
+  image–workflow pair percentage from the summary is secondary. A running scan
+  keeps the previous sample and says “Updating image counts”; the view polls
+  until ready and explains a changed image count. Across all datasets there
+  is no image count, so the view lists pair completion per dataset.
+- **Leaderboard** shows the server's podium with “and N tied”, exact points on
+  demand, and paged rows with exact rank, value and unit. An unreadable
+  scoring version hides scores only.
+- **Activity** charts daily confirmed items with a daily table holding every
+  value, and dataset throughput when scoped to one dataset. Days are UTC and
+  the server day decides the range.
+- The **touchline** on Inspect shares the progress read and opens Progress.
+- Reads sit under the dataset's (or the account's dataset list) query key, so
+  `datasetChanged` and `resync` revalidate them, and they refresh after UTC
+  midnight. The browser computes no score.
+- The per-image completeness grid is not shown: the contract has no
+  per-image completeness read.
+
 ## Content Security Policy
 
 `build/index.html` boots the app with an inline `<script>` that SvelteKit
@@ -469,6 +496,8 @@ production builds, which `npm run check:bundle` enforces.
 | `dataAdmin`        | A server administrator who is data admin of `robots`                                                                     |
 | `inspectStale`     | As `dataAdmin`; the first return to review finds the image changed by someone else                                       |
 | `inspectUnknown`   | As `dataAdmin`; the first return to review is saved but its answer is lost                                               |
+| `statsBuilding`    | As `dataAdmin`; image counts are still updating, then the dataset grows by 20 images                                     |
+| `statsUnsupported` | As `dataAdmin`; scores use a scoring version the server can't read                                                       |
 
 Tests hold a tab's `GET /me`, `POST /logout`, local sign-in or box
 confirmation by setting `labello.dev.hold.me`, `.logout`, `.login` or
@@ -495,7 +524,7 @@ fixture or test carries a credential.
 Every scenario also serves the same synthetic dataset content for the feature
 screens (`src/lib/dev/data-world.ts`): `ds` with 240 images, `archive` with
 1,204 and `robots` with 96, three workflows, status, history and
-configuration.
+configuration, with statistics derived from them (`src/lib/dev/stats-world.ts`).
 
 ## Live mode
 
