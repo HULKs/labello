@@ -286,4 +286,53 @@ describe('the account boundary', () => {
 		expect(values.get(lastAccountKey)).toBe('');
 		expect(posted).toEqual([{ type: 'sessionChanged' }]);
 	});
+
+	it('announces each later change of the account, even within one epoch', async () => {
+		const values = new Map<string, string>([[lastAccountKey, 'a']]);
+		const shared = {
+			getItem: (key: string) => values.get(key) ?? null,
+			setItem: (key: string, value: string) => void values.set(key, value)
+		};
+		const { identity, posted } = setup({ shared });
+		identity.observe(signedIn('a'));
+		// This tab signs out: one announcement for the mutation and its answer.
+		await identity.changed();
+		identity.announce();
+		identity.observe(await identity.read(() => Promise.resolve(signedOut)));
+		expect(posted).toHaveLength(1);
+		// Same epoch: a sign-in made elsewhere, found by a focus refetch, is announced.
+		identity.observe(await identity.read(() => Promise.resolve(signedIn('b'))));
+		expect(posted).toHaveLength(2);
+		identity.observe(await identity.read(() => Promise.resolve(signedIn('b'))));
+		expect(posted).toHaveLength(2);
+		identity.observe(await identity.read(() => Promise.resolve(signedOut)));
+		expect(posted).toHaveLength(3);
+	});
+
+	for (const [name, shared] of [
+		['absent', undefined],
+		[
+			'throwing',
+			{
+				getItem: () => {
+					throw new Error('SecurityError');
+				},
+				setItem: () => {
+					throw new Error('SecurityError');
+				}
+			}
+		]
+	] as const) {
+		it(`still announces changes when shared storage is ${name}`, () => {
+			const { identity, posted } = setup(shared ? { shared } : {});
+			identity.observe(signedOut);
+			const baseline = posted.length;
+			identity.observe(signedIn('a'));
+			expect(posted).toHaveLength(baseline + 1);
+			identity.observe(signedIn('a'));
+			expect(posted).toHaveLength(baseline + 1);
+			identity.observe(signedIn('b'));
+			expect(posted).toHaveLength(baseline + 2);
+		});
+	}
 });

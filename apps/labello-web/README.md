@@ -84,7 +84,11 @@ the shared canvas viewport, view only.
   tab also records the account it last read in localStorage
   (`labello.session.lastAccount`); a tab whose `/me` names a different one
   updates it and announces, so siblings follow a sign-in made anywhere
-  (GitHub in this tab or a new one, or a flow finished later).
+  (GitHub in this tab or a new one, or a flow finished later). Each distinct
+  change is announced once, however many happen in one epoch; only the
+  answer to the tab's own announced mutation is not announced again. Where
+  localStorage is unavailable or throws, the tab compares with the account
+  it last observed itself and still announces every change.
 - **Sign-out** first waits for the work coordinator's writes and leaves its
   work while the session exists (`SessionGuard.prepareSessionChange`). If that
   takes longer than 15 seconds, or the coordinator reports unsaved or unknown
@@ -93,9 +97,11 @@ the shared canvas viewport, view only.
   to the account it was asked for: `POST /logout` carries that session's
   CSRF token, and if another tab switched the browser to another account
   meanwhile, nothing is sent and the user is asked whether to sign out the
-  account now shown, by name. A `csrfFailure` rejection re-reads `GET /me`
-  for the current token and retries once, for the same account only. After
-  the request settles, successful or not, the tab reads `GET /me` again: only
+  account now shown, by name. After every logout response, the first
+  `csrfFailure` rejection included, the tab crosses the full session-change
+  boundary (new epoch, cancelled reads, announcement, fresh `GET /me`). A
+  `csrfFailure` then retries once with that fresh answer's token, for the
+  same account only, and the boundary runs again: only
   the server's word that no session exists signs the tab out; if the same
   account is still signed in, it says the sign-out failed.
 - **One event stream per browser** (`live/stream.svelte.ts`, F7). The tab that

@@ -90,8 +90,13 @@ export class Identity {
 	uncertain = $state(false);
 	/** Incremented by every session change this tab makes or hears of. */
 	#epoch = 0;
-	/** The epoch in which this tab last announced a change itself. */
-	#announced = -1;
+	/**
+	 * This tab announced a session mutation of its own whose `/me` answer is
+	 * still to come: that answer's change is already announced.
+	 */
+	#announcedAhead = false;
+	/** The account this tab last observed; stands in when shared storage is unavailable. */
+	#lastObserved: string | undefined;
 	/** The epoch each session answer's request started in (see `read`, `stamp`). */
 	#epochs = new WeakMap<Session, number>();
 
@@ -184,17 +189,31 @@ export class Identity {
 		if (this.#queryClient.isFetching({ queryKey: queryKeys.session }) === 0) this.revalidate();
 	}
 
-	/** Record the account this answer names for every tab; announce it if it is new. */
+	/**
+	 * Record the account this answer names and announce it when it differs
+	 * from the account last observed: by any tab (shared storage), or by this
+	 * tab when shared storage is unavailable or fails. Each distinct change is
+	 * announced once, however many happen in one epoch; only the answer to
+	 * this tab's own announced mutation is not announced again.
+	 */
 	#share(session: Session): void {
 		const value = sessionOwner(session) ?? '';
+		let previous = this.#lastObserved;
 		try {
-			if (!this.#shared || this.#shared.getItem(lastAccountKey) === value) return;
-			this.#shared.setItem(lastAccountKey, value);
+			const stored = this.#shared?.getItem(lastAccountKey);
+			if (typeof stored === 'string') previous = stored;
 		} catch {
-			return;
+			// Fall back to what this tab observed.
 		}
-		// A change this tab already announced needs no second announcement.
-		if (this.#announced !== this.#epoch) this.announce();
+		this.#lastObserved = value;
+		try {
+			this.#shared?.setItem(lastAccountKey, value);
+		} catch {
+			// Siblings still hear the announcement below.
+		}
+		const announcedAhead = this.#announcedAhead;
+		this.#announcedAhead = false;
+		if (previous !== value && !announcedAhead) this.#post();
 	}
 
 	#stampAt(session: Session, epoch: number): Session {
@@ -253,9 +272,17 @@ export class Identity {
 		this.#expected = undefined;
 	}
 
-	/** Tell sibling tabs to ask the server who is signed in. */
+	/**
+	 * Tell sibling tabs to ask the server who is signed in, after a session
+	 * mutation of this tab's own. The `/me` answer that follows is then not
+	 * announced a second time.
+	 */
 	announce(): void {
-		this.#announced = this.#epoch;
+		this.#announcedAhead = true;
+		this.#post();
+	}
+
+	#post(): void {
 		this.#channel?.postMessage(sessionChanged);
 	}
 

@@ -468,6 +468,68 @@ test.describe('account changes', () => {
 		await expect(second).toHaveURL(/\/datasets/);
 	});
 
+	test('a rejected sign-out re-reads the session in a new epoch before retrying', async ({
+		context
+	}) => {
+		const first = await context.newPage();
+		const logouts = counter(first, /\/api\/logout$/);
+		await first.goto('/datasets?scenario=logoutRejected');
+		await expect(accountButton(first, 'Scenario annotator')).toBeVisible();
+		const second = await context.newPage();
+		const siblingReads = counter(second, /\/api\/me$/);
+		await second.goto('/datasets?scenario=logoutRejected');
+		await expect(accountButton(second, 'Scenario annotator')).toBeVisible();
+		const before = siblingReads.count;
+
+		// The first tab's next GET /me is held across the CSRF rejection.
+		await first.evaluate(() => sessionStorage.setItem('labello.dev.hold.me', '1'));
+		await accountButton(first, 'Scenario annotator').click();
+		await first.getByRole('menuitem', { name: 'Sign out' }).click();
+		// The rejection is a session change: the tab checks, the sibling re-reads,
+		// and the retry waits for a fresh answer.
+		await expect(first.getByTestId('session-check')).toBeVisible();
+		await expect.poll(() => siblingReads.count).toBeGreaterThan(before);
+		await first.waitForTimeout(500);
+		expect(logouts.count).toBe(1);
+
+		await first.evaluate(() => sessionStorage.removeItem('labello.dev.hold.me'));
+		await expect(
+			first.getByRole('list', { name: 'Notifications' }).getByText('Couldn’t sign out')
+		).toBeVisible();
+		expect(logouts.count).toBe(2);
+		await expect(accountButton(first, 'Scenario annotator')).toBeVisible();
+	});
+
+	test('a sign-in found later in the same epoch still reaches the other tabs', async ({
+		context
+	}) => {
+		const first = await context.newPage();
+		await first.clock.install();
+		await first.goto('/datasets?scenario=githubSignIn');
+		await expect(first).toHaveURL(/\/login/);
+		// This tab's own sign-in and sign-out, each announced.
+		await signInLocally(first);
+		await expect(accountButton(first, 'Scenario annotator')).toBeVisible();
+		await signOut(first, 'Scenario annotator');
+
+		const second = await context.newPage();
+		await second.goto('/datasets?scenario=githubSignIn');
+		await expect(second).toHaveURL(/\/login/);
+		// Signed in outside both tabs.
+		await first.evaluate(() =>
+			localStorage.setItem(
+				'labello.dev.scenarioSession.githubSignIn',
+				JSON.stringify({ signedIn: 0, logins: 2 })
+			)
+		);
+		// The first tab reads GET /me again when it regains focus, in the epoch
+		// of its own sign-out.
+		await first.clock.fastForward('02:00');
+		await first.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+		await expect(accountButton(first, 'Scenario annotator')).toBeVisible();
+		await expect(accountButton(second, 'Scenario annotator')).toBeVisible();
+	});
+
 	test('a rejected sign-out keeps the tab signed in', async ({ page }) => {
 		const logout = counter(page, /\/api\/logout$/);
 		const me = counter(page, /\/api\/me$/);

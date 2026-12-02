@@ -290,8 +290,7 @@
 				target = current;
 				identity.expectChange('signedOut');
 				// A reload, managed or by hand, waits for the sign-out and the read after it.
-				const sent = await barrier.track(logOut(target));
-				const now = await barrier.track(sessionChanged());
+				const { sent, now } = await barrier.track(logOut(target));
 				if (now?.kind === 'signedOut') {
 					await goto(resolve('/login'));
 					return;
@@ -310,20 +309,24 @@
 	}
 
 	/**
-	 * `POST /logout` for `target`'s session only. Its outcome is never taken
-	 * as the tab's identity: the caller reads `GET /me` afterwards.
-	 * `changed`: another account is signed in now, so nothing was retried.
+	 * `POST /logout` for `target`'s session only. No response is ever taken as
+	 * the tab's identity: after every response, the first rejection included,
+	 * the full session-change boundary runs (`sessionChanged`) and `now` is
+	 * the fresh `GET /me` answer after the last one. `changed`: another
+	 * account is signed in now, so nothing was retried.
 	 */
-	async function logOut(target: SignOutTarget): Promise<'sent' | 'changed'> {
+	async function logOut(
+		target: SignOutTarget
+	): Promise<{ sent: 'sent' | 'changed'; now: Session | undefined }> {
 		const result = await api.logout(target.csrfToken);
-		if (result.ok || !isCsrfFailure(result.failure)) return 'sent';
-		// The token may be stale (another tab rotated the session): read the
-		// current one and try once more, but only for the same account.
-		const current = await rereadSession();
-		if (current?.kind !== 'signedIn') return 'sent';
-		if (current.info.account.userId !== target.owner) return 'changed';
-		await api.logout(current.info.csrfToken);
-		return 'sent';
+		const now = await sessionChanged();
+		if (result.ok || !isCsrfFailure(result.failure)) return { sent: 'sent', now };
+		// The token may be stale (another tab rotated the session): with the
+		// fresh answer's token, try once more, but only for the same account.
+		if (now?.kind !== 'signedIn') return { sent: 'sent', now };
+		if (now.info.account.userId !== target.owner) return { sent: 'changed', now };
+		await api.logout(now.info.csrfToken);
+		return { sent: 'sent', now: await sessionChanged() };
 	}
 
 	/** A question sign-out is waiting on, while it is. */
