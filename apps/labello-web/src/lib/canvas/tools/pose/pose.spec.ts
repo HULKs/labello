@@ -554,6 +554,106 @@ describe('pose editor slot entry', () => {
 		expect(editor.activeSlot).toBe(1);
 	});
 
+	it('keeps every Not present across save → restore → skip → save (D09)', () => {
+		// Each case: the saved slots, where a restored cursor must land, and the
+		// slot skipped there. The legacy client lost an absence at the tail.
+		const cases: { saved: EditorSlot[]; cursor: number; after: string[]; next: number | null }[] = [
+			{
+				// Absent first: the restored cursor passes over it.
+				saved: [
+					{ state: 'absent' },
+					{ state: 'positioned', x: 0.5, y: 0.5 },
+					{ state: 'unanswered' },
+					{ state: 'unanswered' }
+				],
+				cursor: 2,
+				after: ['absent', 'positioned', 'absent', 'unanswered'],
+				next: 3
+			},
+			{
+				// Absent last answered, before an open slot.
+				saved: [
+					{ state: 'positioned', x: 0.2, y: 0.2 },
+					{ state: 'positioned', x: 0.5, y: 0.5 },
+					{ state: 'absent' },
+					{ state: 'unanswered' }
+				],
+				cursor: 3,
+				after: ['positioned', 'positioned', 'absent', 'absent'],
+				next: null
+			}
+		];
+		for (const { saved, cursor, after, next } of cases) {
+			const geometry = { kind: 'pose' as const, templateRevision: template.revision, slots: saved };
+			const restore = (wire: typeof geometry, version: number) => {
+				const projection = poseDraftFromProjection(
+					{
+						annotations: [{ annotationId: 'p', classId: 'robot', version, geometry: wire }],
+						template: poseVectors.template
+					},
+					image,
+					{ labels: (id) => poseVectors.labels[id] }
+				);
+				const { editor } = editorFor();
+				editor.load(projection.draft);
+				editor.select('p');
+				return { editor, baseline: projection.draft };
+			};
+			// Restore: answers read back exactly, cursor on the first open slot.
+			const first = restore(geometry, 1);
+			expect(first.editor.selected?.slots.map((slot) => slot.state)).toEqual(
+				saved.map((slot) => slot.state)
+			);
+			expect(first.editor.activeSlot).toBe(cursor);
+			// Skip: N on the restored cursor.
+			expect(first.editor.markNotPresent()).toBe(true);
+			expect(first.editor.activeSlot ?? null).toBe(next);
+			// Save: the change carries both absences.
+			const result = poseChangesFrom(first.baseline, first.editor.draft, image);
+			expect(result.ok).toBe(true);
+			const [change] = result.ok ? result.changes : [];
+			expect(change).toMatchObject({ kind: 'edit', annotationId: 'p', expectedVersion: 1 });
+			const resaved = (change as { geometry: typeof geometry }).geometry;
+			expect(resaved.slots.map((slot) => slot.state)).toEqual(after);
+			// And a second restore still tells them from unanswered.
+			const second = restore(resaved, 2);
+			expect(second.editor.selected?.slots.map((slot) => slot.state)).toEqual(after);
+			expect(second.editor.activeSlot ?? null).toBe(next);
+		}
+	});
+
+	it('marks an optional first point Not present on an empty pose with N (D10)', () => {
+		const { editor } = editorFor();
+		expect(editor.creating).toBe(true);
+		expect(editor.activeSlot).toBe(0);
+		expect(editor.canMarkNotPresent).toBe(true);
+		// N is the markNotPresent catalogue action (offerPoseActions); e2e presses the key.
+		expect(editor.markNotPresent()).toBe(true);
+		expect(wireSlots(editor)?.map((slot) => slot.state)).toEqual([
+			'absent',
+			'unanswered',
+			'unanswered',
+			'unanswered'
+		]);
+		expect(editor.activeSlot).toBe(1);
+		// The required neck cannot be Not present.
+		expect(editor.canMarkNotPresent).toBe(false);
+	});
+
+	it('records Visible for an explicit list choice even with Occluded armed', () => {
+		const { editor } = editorFor();
+		editor.visible = { x: 0, y: 0, width: image.width, height: image.height };
+		expect(editor.toggleOccluded()).toBe(true);
+		expect(editor.placeOccluded).toBe(true);
+		expect(editor.show(0)).toBe(true);
+		expect(editor.draft.objects[0]?.slots[0]?.state).toBe('positioned');
+		expect(editor.placeOccluded).toBe(false);
+		// Armed placement still applies to Enter and the pointer.
+		editor.toggleOccluded();
+		editor.keydown({ key: 'Enter', shiftKey: false } as KeyboardEvent, frame());
+		expect(editor.draft.objects[0]?.slots[1]?.state).toBe('occluded');
+	});
+
 	it('starts each new pose with its own ID when the selected pose is finished', () => {
 		const { editor } = editorFor();
 		for (const [x, y] of [

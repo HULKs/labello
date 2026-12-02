@@ -192,6 +192,47 @@ describe('comparison renderer', () => {
 		expect(root.querySelector('[data-compare-id="r2"]')).not.toBeNull();
 	});
 
+	it('draws the original and the proposed pose for a same-ID disposition correction', async () => {
+		const pose = (noseX: number) => ({
+			kind: 'pose' as const,
+			templateRevision: goldenTemplate.revision,
+			slots: [
+				{ state: 'positioned' as const, x: noseX, y: 0.3 },
+				{ state: 'positioned' as const, x: 0.3, y: 0.4 },
+				{ state: 'absent' as const },
+				{ state: 'unanswered' as const }
+			]
+		});
+		const corrected = comparisonScene(
+			{
+				originals: [{ annotationId: 's1', classId: 'robot', version: 3, geometry: pose(0.3) }],
+				review: {
+					changes: [
+						{
+							kind: 'disposition',
+							objectGroupId: 'g1',
+							expectedVersion: 1,
+							replacement: { kind: 'skeleton', geometry: pose(0.34) }
+						}
+					],
+					proposal: [{ annotationId: 's1', classId: 'robot', geometry: pose(0.34) }],
+					dispositions: [{ objectGroupId: 'g1', version: 1, status: { kind: 'pending' } }]
+				}
+			},
+			{ original: image, templates: templateCatalog([goldenTemplate]) },
+			(id) => palette.byId.get(id)?.name
+		);
+		const screen = await render(ComparisonOverlay, {
+			scene: corrected,
+			mode: 'overlay',
+			frame,
+			palette
+		});
+		const root = screen.container;
+		expect(root.querySelector('[data-ghost="true"][data-compare-id="s1"]')).not.toBeNull();
+		expect(root.querySelector('[data-layer="proposed"][data-compare-id="s1"]')).not.toBeNull();
+	});
+
 	it('lists changes with words and named Show buttons', async () => {
 		const shown: string[] = [];
 		const screen = await render(ChangeList, {

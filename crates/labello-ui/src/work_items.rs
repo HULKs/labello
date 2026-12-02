@@ -95,7 +95,7 @@ impl LabelloApp {
                     .annotations
                     .iter()
                     .find(|a| self.annotation_matches_selected_workflow(a))
-                    .map(|a| self.draft_geometry(a))
+                    .map(|a| a.geometry.clone())
             })?;
         Some(labello_client::SaveWorkflowDraftRequest {
             assignment: labello_client::AssignmentActionRequest {

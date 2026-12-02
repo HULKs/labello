@@ -237,14 +237,6 @@ impl LabelloApp {
             let AnnotationGeometry::Skeleton(skeleton) = &mut annotation.geometry else {
                 return;
             };
-            // A resumed draft omits its unanswered slots; restore their placeholders.
-            for missing in spec.keypoints.iter().skip(skeleton.keypoints.len()) {
-                skeleton.keypoints.push(KeypointAnnotation {
-                    name: missing.name.clone(),
-                    state: KeypointState::Absent,
-                    point: None,
-                });
-            }
             if let Some(keypoint) = skeleton.keypoints.get_mut(keypoint_index) {
                 keypoint.state = if hidden {
                     KeypointState::Hidden
@@ -294,9 +286,7 @@ impl LabelloApp {
                 point: None,
             })
             .collect::<Vec<_>>();
-        // Optional slots skipped before the first placement stay absent (D10).
-        let start = self.work.skeleton_keypoint_index.min(keypoint_count.saturating_sub(1));
-        let Some(first) = keypoints.get_mut(start) else {
+        let Some(first) = keypoints.first_mut() else {
             self.runtime.error =
                 Some("Skeleton workflows require at least one keypoint".to_string());
             return;
@@ -331,13 +321,11 @@ impl LabelloApp {
         self.work.selected_annotation = Some(annotation_id.clone());
         self.work.canvas.select_keypoint(Some(crate::canvas::KeypointSelection {
             annotation_id: annotation_id.clone(),
-            keypoint_index: start,
+            keypoint_index: 0,
         }));
-        if start + 1 < keypoint_count {
+        if keypoint_count > 1 {
             self.work.active_skeleton = Some(annotation_id);
-            self.work.skeleton_keypoint_index = start + 1;
-        } else {
-            self.work.skeleton_keypoint_index = 0;
+            self.work.skeleton_keypoint_index = 1;
         }
         self.work.next_keypoint_hidden = false;
         self.mark_edited();
@@ -359,19 +347,12 @@ impl LabelloApp {
         else {
             return;
         };
-        if !allow_absent {
+        if !allow_absent || self.work.active_skeleton.is_none() {
             return;
         }
         if required {
             self.runtime.error =
                 Some("This keypoint is required and cannot be marked absent.".to_string());
-            return;
-        }
-        if self.work.active_skeleton.is_none() {
-            // No pose yet: the next placement starts after the skipped optional slot (D10).
-            self.work.skeleton_keypoint_index =
-                (self.work.skeleton_keypoint_index + 1) % keypoint_count.max(1);
-            self.work.next_keypoint_hidden = false;
             return;
         }
         self.record_edit();
@@ -561,24 +542,5 @@ impl LabelloApp {
         self.work.edit_generation = self.work.edit_generation.wrapping_add(1);
         self.work.save_status = SaveStatus::Dirty;
         self.work.last_edit_at = Some(Instant::now());
-    }
-
-    /// The geometry a draft save carries. An active skeleton omits its slots
-    /// from the cursor on: they are unanswered, while a skipped slot before
-    /// the cursor stays explicitly absent (D09).
-    pub(crate) fn draft_geometry(
-        &self,
-        annotation: &labello_domain::AnnotationVersion,
-    ) -> AnnotationGeometry {
-        match &annotation.geometry {
-            AnnotationGeometry::Skeleton(skeleton)
-                if self.work.active_skeleton.as_ref() == Some(&annotation.annotation_id) =>
-            {
-                let mut skeleton = skeleton.clone();
-                skeleton.keypoints.truncate(self.work.skeleton_keypoint_index);
-                AnnotationGeometry::Skeleton(skeleton)
-            }
-            geometry => geometry.clone(),
-        }
     }
 }

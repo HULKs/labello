@@ -366,6 +366,17 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 		return this.answer(index, this.#placement(at));
 	}
 
+	/**
+	 * Set a slot Visible, keeping its position, or placing it in the view. An
+	 * explicit choice: it ignores Occluded armed with H (and `answer` disarms it).
+	 */
+	show(index: number): boolean {
+		const slot = this.activeSlots[index];
+		if (!slot) return false;
+		const at = hasPoint(slot) ? slot.point : this.#viewCentre();
+		return at ? this.answer(index, { state: 'positioned', point: at }) : false;
+	}
+
 	/** Set a slot Occluded, keeping its position, or placing it in the view. */
 	occlude(index: number): boolean {
 		const slot = this.activeSlots[index];

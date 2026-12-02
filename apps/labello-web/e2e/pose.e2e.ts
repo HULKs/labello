@@ -177,6 +177,39 @@ test.describe('pose tool', () => {
 		]);
 	});
 
+	for (const via of ['point list', 'N shortcut'] as const)
+		test(`marks an optional first point Not present on an empty pose by ${via} (D10)`, async ({
+			page
+		}) => {
+			await ready(page, '/dev/pose?scene=empty&size=800x600');
+			if (via === 'point list') await page.getByRole('radio', { name: 'Not present' }).click();
+			else {
+				await page.getByTestId('viewport').focus();
+				await page.keyboard.press('n');
+			}
+			const result = await state(page);
+			expectSlots(result.wire[0]?.geometry?.slots, [
+				{ state: 'absent' },
+				{ state: 'unanswered' },
+				{ state: 'unanswered' },
+				{ state: 'unanswered' }
+			]);
+			expect(result.active).toBe(1);
+			await expect(
+				page.getByTestId('point-list').locator('li[aria-current="true"]')
+			).toHaveAttribute('data-slot-index', '1');
+		});
+
+	test('Visible from the point list stays Visible with Occluded armed', async ({ page }) => {
+		await ready(page, '/dev/pose?scene=empty&size=800x600');
+		await page.getByTestId('viewport').focus();
+		await page.keyboard.press('h');
+		await expect(page.getByTestId('point-tag')).toContainText('occluded');
+		await page.getByRole('radio', { name: 'Visible' }).click();
+		const slots = (await state(page)).wire[0]?.geometry?.slots;
+		expect(slots?.[0]?.state).toBe('positioned');
+	});
+
 	test('the nearest keypoint wins where marks overlap', async ({ page }) => {
 		await ready(page, '/dev/pose?scene=golden&size=800x600');
 		// a's nose is at 200,200 and b's at 210,200 on screen; 207 is nearer to b.

@@ -88,6 +88,25 @@ function proposalLabel(
 	return words ? `${copy.disposition.skeleton}, ${words}` : copy.disposition.skeleton;
 }
 
+/** Structural equality of wire values, independent of object key order. */
+function sameValue(a: unknown, b: unknown): boolean {
+	if (a === b) return true;
+	if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+	if (Array.isArray(a) !== Array.isArray(b)) return false;
+	const left = a as Record<string, unknown>;
+	const right = b as Record<string, unknown>;
+	const keys = Object.keys(left);
+	if (keys.length !== Object.keys(right).length) return false;
+	return keys.every((key) => Object.hasOwn(right, key) && sameValue(left[key], right[key]));
+}
+
+function sameContent(
+	before: Pick<EditorAnnotation, 'classId' | 'geometry'>,
+	after: Pick<EditorAnnotation, 'classId' | 'geometry'>
+): boolean {
+	return before.classId === after.classId && sameValue(before.geometry, after.geometry);
+}
+
 export function comparisonScene(
 	input: ComparisonInput,
 	context: DecodeContext,
@@ -126,8 +145,17 @@ export function comparisonScene(
 		const name = canvasCopy.objectName(className(classId) ?? canvasCopy.unknownClass, ordinal);
 		const original = decode(before?.geometry, context, kinds);
 		const proposed = decode(after?.geometry, context, kinds);
+		// A disposition correction replaces a migration skeleton under the same
+		// annotation ID with no annotation change, so compare content, not IDs.
 		const status =
-			changed.get(id) ?? (before && !after ? 'removed' : !before && after ? 'added' : 'unchanged');
+			changed.get(id) ??
+			(before && !after
+				? 'removed'
+				: !before && after
+					? 'added'
+					: before && after && !sameContent(before, after)
+						? 'edited'
+						: 'unchanged');
 		return {
 			id,
 			classId,

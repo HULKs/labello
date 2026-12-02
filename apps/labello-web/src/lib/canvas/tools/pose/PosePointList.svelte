@@ -45,7 +45,7 @@
 	}
 
 	function choose(index: number, answer: Answer) {
-		if (answer === 'positioned') editor.place(index);
+		if (answer === 'positioned') editor.show(index);
 		else if (answer === 'occluded') editor.occlude(index);
 		else editor.answer(index, { state: 'absent' });
 	}

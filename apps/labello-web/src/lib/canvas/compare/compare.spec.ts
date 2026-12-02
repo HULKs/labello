@@ -161,6 +161,71 @@ describe('comparison scene', () => {
 		expect(unknown.changes[3]!.name).toBe('Robot 3');
 	});
 
+	it('marks a disposition correction under the same annotation ID as edited', () => {
+		// The server keeps the reserved skeleton ID when a reviewer replaces an
+		// annotated migration skeleton: no annotation change, same ID.
+		const migrated = pose([
+			{ state: 'positioned', x: 0.3, y: 0.3 },
+			{ state: 'positioned', x: 0.3, y: 0.4 },
+			{ state: 'absent' },
+			{ state: 'unanswered' }
+		]);
+		const corrected = pose([
+			{ state: 'positioned', x: 0.33, y: 0.3 },
+			{ state: 'positioned', x: 0.3, y: 0.4 },
+			{ state: 'absent' },
+			{ state: 'unanswered' }
+		]);
+		const same = comparisonScene(
+			{
+				originals: [{ annotationId: 's1', classId: 'robot', version: 3, geometry: migrated }],
+				review: {
+					changes: [
+						{
+							kind: 'disposition',
+							objectGroupId: 'g1',
+							expectedVersion: 1,
+							replacement: { kind: 'skeleton', geometry: corrected }
+						}
+					],
+					proposal: [{ annotationId: 's1', classId: 'robot', geometry: corrected }],
+					dispositions: [{ objectGroupId: 'g1', version: 1, status: { kind: 'pending' } }]
+				}
+			},
+			context,
+			className
+		);
+		const [s1] = same.objects;
+		expect(s1).toMatchObject({ id: 's1', status: 'edited' });
+		expect(s1!.original).toMatchObject({ kind: 'pose' });
+		expect(s1!.proposed).toMatchObject({ kind: 'pose' });
+		expect(s1!.original).not.toEqual(s1!.proposed);
+		// Key order on the wire does not make identical content an edit.
+		const reordered = comparisonScene(
+			{
+				originals: [{ annotationId: 's1', classId: 'robot', version: 3, geometry: migrated }],
+				review: {
+					changes: [],
+					proposal: [
+						{
+							geometry: {
+								slots: migrated.slots,
+								templateRevision: migrated.templateRevision,
+								kind: 'pose'
+							},
+							classId: 'robot',
+							annotationId: 's1'
+						}
+					],
+					dispositions: []
+				}
+			},
+			context,
+			className
+		);
+		expect(reordered.objects[0]!.status).toBe('unchanged');
+	});
+
 	it('brings changed objects into view by their geometry', () => {
 		expect(objectBounds(scene.objects[0]!)).toEqual({ x: 200, y: 100, width: 100, height: 202 });
 		expect(objectBounds(scene.objects[3]!)).toMatchObject({ x: 100, y: 50 });
