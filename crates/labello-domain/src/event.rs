@@ -270,6 +270,8 @@ pub struct EventLogEntry {
     pub payload: EventPayload,
     #[schemars(skip)]
     pub pose: Option<crate::PoseFacts>,
+    /// Task used to fingerprint the state before an item-queue correction batch.
+    pub correction_task: Option<Box<crate::TaskDefinition>>,
     /// Server-selected query policy used to validate this event. Absent in historical events.
     pub bounding_box_visibility: Option<crate::BoundingBoxVisibility>,
 }

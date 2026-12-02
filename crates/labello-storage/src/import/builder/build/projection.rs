@@ -273,6 +273,7 @@ impl<'a> ImageProjection<'a> {
             migration_target_sets,
         };
         let event = EventLogEntry {
+            correction_task: None,
             pose: None,
             bounding_box_visibility: None,
             schema_version: SCHEMA_VERSION,

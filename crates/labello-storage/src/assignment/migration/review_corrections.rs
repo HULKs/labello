@@ -97,7 +97,6 @@ impl DatasetRepository {
             || captured.round != submission.round
             || state.review_round(context.task_id) != Some(&submission.round)
             || captured.target_fingerprint != submission.target_fingerprint
-            || state.review_target_fingerprint(task) != submission.target_fingerprint
         {
             return Err(conflict("correction targets or task configuration changed"));
         }
@@ -115,7 +114,7 @@ impl DatasetRepository {
         let mut next = state.clone();
         let mut payloads = Vec::new();
         state
-            .validate_correction_inputs(task, None, &submission.changes)
+            .validate_correction_inputs(task, None, &submission)
             .map_err(|error| conflict(error.to_string()))?;
         let primary = command_event_id(
             user_id,

@@ -106,13 +106,20 @@ impl CorrectionInputs {
         &self,
         task: &TaskId,
         scope: Option<&ReviewTarget>,
-        changes: &[ReviewCorrectionChange],
+        expected_fingerprint: Option<&str>,
+        submission: &ReviewCorrectionSubmission,
     ) -> DomainResult<()> {
         let invalid = || {
             DomainError::InvalidReviewerCorrection(
                 "correction does not match the reviewed targets and their input versions".into(),
             )
         };
+        let changes = &submission.changes;
+        if expected_fingerprint.is_some_and(|expected| expected != submission.target_fingerprint) {
+            return Err(DomainError::InvalidReviewerCorrection(
+                "correction target fingerprint is stale".into(),
+            ));
+        }
         if changes.len() != self.annotations.len() + self.groups.len()
             || !ReviewCorrectionChange::targets_are_unique(changes)
         {
@@ -213,6 +220,8 @@ pub struct CorrectionBatch {
     next_index: usize,
     actor: UserId,
     timestamp: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target_fingerprint: Option<String>,
     tasks: BTreeMap<TaskId, CorrectionInputs>,
 }
 
@@ -221,11 +230,11 @@ impl ImageState {
         &self,
         definition: &TaskDefinition,
         scope: Option<&ReviewTarget>,
-        changes: &[ReviewCorrectionChange],
+        submission: &ReviewCorrectionSubmission,
     ) -> DomainResult<()> {
         let task = &definition.task_id;
         let mut inputs = CorrectionInputs::default();
-        for change in changes {
+        for change in &submission.changes {
             match change {
                 ReviewCorrectionChange::Add { annotation_id, .. }
                 | ReviewCorrectionChange::Edit { annotation_id, .. }
@@ -248,7 +257,12 @@ impl ImageState {
                 }
             }
         }
-        inputs.validate(task, scope, changes)
+        inputs.validate(
+            task,
+            scope,
+            Some(&self.review_target_fingerprint(definition)),
+            submission,
+        )
     }
 
     pub(crate) fn validate_correction_batch(
@@ -258,7 +272,7 @@ impl ImageState {
         submission: &ReviewCorrectionSubmission,
         event: &EventLogEntry,
     ) -> DomainResult<()> {
-        let inputs = self
+        let batch = self
             .correction_batch
             .as_ref()
             .filter(|batch| {
@@ -266,13 +280,15 @@ impl ImageState {
                     && batch.actor == event.actor_user_id
                     && batch.timestamp == event.timestamp
             })
-            .and_then(|batch| batch.tasks.get(task))
             .ok_or_else(|| {
                 DomainError::InvalidReviewerCorrection(
                     "correction has no matching event batch".into(),
                 )
             })?;
-        inputs.validate(task, scope, &submission.changes)?;
+        let inputs = batch.tasks.get(task).ok_or_else(|| {
+            DomainError::InvalidReviewerCorrection("correction has no matching task changes".into())
+        })?;
+        inputs.validate(task, scope, batch.target_fingerprint.as_deref(), submission)?;
         if !submission.matches_applied_changes(
             self,
             task,
@@ -334,6 +350,7 @@ impl ImageState {
         &mut self,
         event: &EventLogEntry,
         observed: Option<(TaskId, CorrectionInputs)>,
+        target_fingerprint: Option<String>,
     ) {
         let previous = self.correction_batch.take();
         if event.actor_role != DatasetRole::Reviewer {
@@ -354,6 +371,7 @@ impl ImageState {
             _ if index == 0 => CorrectionBatch {
                 receipt: EventId::from(receipt),
                 next_index: 0,
+                target_fingerprint,
                 actor: event.actor_user_id.clone(),
                 timestamp: event.timestamp,
                 tasks: BTreeMap::new(),
@@ -369,7 +387,7 @@ impl ImageState {
                 first.groups.entry(id).or_insert(before);
             }
         }
-        if !batch.tasks.is_empty() {
+        if batch.target_fingerprint.is_some() || !batch.tasks.is_empty() {
             batch.next_index = index + 1;
             self.correction_batch = Some(batch);
         }

@@ -283,7 +283,9 @@ It opens a private reader on the matching baseline copy to compare statistics,
 completeness and exports.
 
 A cache written at an event boundary inside a review correction retains the
-target inputs observed so far in `correctionBatch`. The receipt consumes them.
+target inputs observed so far in `correctionBatch`. For new item-queue batches
+this includes the target fingerprint computed before the first change. The
+receipt consumes these inputs.
 These intermediate facts are derived from the event prefix. The v4 rehearsal
 digest omits this field to preserve comparisons with previously pinned reports.
 

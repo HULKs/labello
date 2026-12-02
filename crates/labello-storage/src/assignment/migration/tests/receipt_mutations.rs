@@ -80,7 +80,38 @@ fn variants(changes: &[Change], before: &ImageState, task: &TaskId) -> Vec<Vec<C
                 variants.push(sibling);
                 (annotation_id, 1)
             }
-            _ => unreachable!("fixture starts with a migration change or addition"),
+            Change::Edit {
+                annotation_id,
+                expected_version,
+                ..
+            }
+            | Change::Remove {
+                annotation_id,
+                expected_version,
+            } => {
+                for version in [expected_version - 1, expected_version + 1] {
+                    let mut bumped = changes.to_vec();
+                    match &mut bumped[i] {
+                        Change::Edit {
+                            expected_version, ..
+                        }
+                        | Change::Remove {
+                            expected_version, ..
+                        } => *expected_version = version,
+                        _ => unreachable!(),
+                    }
+                    variants.push(bumped);
+                }
+                let mut sibling = changes.to_vec();
+                match &mut sibling[i] {
+                    Change::Edit { annotation_id, .. } | Change::Remove { annotation_id, .. } => {
+                        *annotation_id = targets[0].reserved_skeleton_annotation_id.clone();
+                    }
+                    _ => unreachable!(),
+                }
+                variants.push(sibling);
+                (annotation_id, *expected_version)
+            }
         };
         for replacement in [
             Change::Edit {
@@ -153,19 +184,36 @@ pub(super) async fn check(
         .await
         .unwrap();
     let events = repo.load_events(&assignment.image_id).await.unwrap();
+    // Historical item-queue writers did not include a task definition. Their
+    // original receipts must still produce exactly the same completed state.
+    let mut historical = events.clone();
+    for event in &mut historical {
+        event.correction_task = None;
+    }
+    assert_eq!(
+        rebuild_state(assignment.image_id.clone(), &historical).unwrap(),
+        result
+    );
     let (receipt, effects) = events.split_last().unwrap();
     let prefix = rebuild_state(assignment.image_id.clone(), effects).unwrap();
     // A cached intermediate prefix must retain enough information to check the receipt.
     let prefix: ImageState = serde_json::from_slice(&serde_json::to_vec(&prefix).unwrap()).unwrap();
-    for changes in variants(&submission.changes, &before, &assignment.task_id) {
+    let mut stale = submission.clone();
+    stale.target_fingerprint = "0".repeat(64);
+    let candidates = variants(&submission.changes, &before, &assignment.task_id)
+        .into_iter()
+        .map(|changes| ReviewCorrectionSubmission {
+            changes,
+            ..submission.clone()
+        })
+        .chain([stale]);
+    for candidate in candidates {
         let isolated = copy_dataset(baseline.path());
         let live = DatasetRepository::new(isolated.path());
-        let mut candidate = submission.clone();
-        candidate.changes.clone_from(&changes);
         let committed = live
             .submit_review_corrections(user, context(assignment), candidate.clone())
             .await;
-        if submission.changes.len() == 2 && changes.len() == 1 {
+        if submission.changes.len() == 2 && candidate.changes.len() == 1 {
             assert!(committed.is_ok(), "a subset is a valid separate command");
         }
         let live_matches =
@@ -178,15 +226,15 @@ pub(super) async fn check(
         else {
             panic!("missing receipt")
         };
-        **recorded = candidate;
+        **recorded = candidate.clone();
         let replayed = prefix.clone().apply_event(&forged).is_ok();
         assert_eq!(
             replayed, live_matches,
-            "command/replay mismatch for {changes:?}"
+            "command/replay mismatch for {candidate:?}"
         );
         assert_eq!(
             replayed,
-            changes == submission.changes,
+            candidate == submission,
             "incorrect receipt accepted or original rejected"
         );
     }
@@ -285,5 +333,54 @@ async fn mixed_overview_receipt_must_account_for_every_object_change() {
             },
         )
         .await;
+
+        // The discovery now has its own Objects review. Start each receipt
+        // from the same claim so both ordinary change kinds see version one.
+        selection.variant = WorkflowVariant::Objects;
+        let user = &f.reviewers[0];
+        let item = repo
+            .claim_workflow_item(user, &selection, &[])
+            .await
+            .unwrap()
+            .unwrap();
+        let state = repo
+            .display_workflow_item(user, context(&item))
+            .await
+            .unwrap();
+        let id = AnnotationId::from("discovered");
+        assert_eq!(
+            state.workflow_assignments[&item.assignment_id].review_target,
+            Some(ReviewTarget::AnnotationVersion {
+                annotation_id: id.clone(),
+                version: 1
+            })
+        );
+        for change in [
+            Change::Edit {
+                annotation_id: id.clone(),
+                expected_version: 1,
+                geometry: AnnotationGeometry::Skeleton(skeleton(0.8)),
+            },
+            Change::Remove {
+                annotation_id: id,
+                expected_version: 1,
+            },
+        ] {
+            let copy = copy_dataset(repo.root());
+            let branch = DatasetRepository::new(copy.path());
+            check(
+                &branch,
+                user,
+                &item,
+                ReviewCorrectionSubmission {
+                    correction_id: CorrectionId::generate(),
+                    round: state.review_round(&f.task_id).unwrap().clone(),
+                    target_fingerprint: state.review_target_fingerprint(task),
+                    changes: vec![change],
+                    reason: None,
+                },
+            )
+            .await;
+        }
     }
 }

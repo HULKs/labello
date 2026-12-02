@@ -102,7 +102,12 @@ replacement. The receipt stores the immutable submission, rejected old-round
 review, completed assignment and `Submitted` task state with no final outcome.
 A submission may change each annotation ID or migration object group only once.
 The writer and replay enforce this across all change kinds. A canonical skeleton
-change must name its migration object group.
+change must name its migration object group. New item-queue correction batches
+record the current task definition in `correctionTask` on their first event.
+Replay uses that definition and the image state before the first change (including
+a guide companion change) to check the receipt's target fingerprint. Older
+item-queue batches omit the definition and retain their historical replay rules.
+Whole-image review uses the fingerprint recorded when the assignment opened.
 Replay applies the rejection to the captured round before creating the fresh round.
 Derived `reviewCorrectionSubmissions` supports exact retries; missing historical
 fields default empty. Existing `ReviewerCorrectionRecorded` events retain their

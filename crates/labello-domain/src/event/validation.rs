@@ -20,6 +20,7 @@ impl EventLogEntry {
             actor_role,
             timestamp,
             payload,
+            correction_task: None,
             pose: None,
             bounding_box_visibility: None,
         }
@@ -27,6 +28,7 @@ impl EventLogEntry {
 
     pub fn validate_write_version(&self) -> crate::DomainResult<()> {
         crate::validate_event_schema_version(self.schema_version)?;
+        self.validate_correction_task()?;
         if self.schema_version == crate::POSE_SCHEMA_VERSION
             || self.pose.is_some()
             || matches!(
@@ -39,8 +41,22 @@ impl EventLogEntry {
         Ok(())
     }
 
+    fn validate_correction_task(&self) -> crate::DomainResult<()> {
+        if self.correction_task.is_some()
+            && (self.schema_version < 3
+                || self.actor_role != DatasetRole::Reviewer
+                || !matches!(self.event_id.batch_position(), Some((_, 0))))
+        {
+            return Err(crate::DomainError::InvalidReviewerCorrection(
+                "correction task must open a reviewer batch".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn validate_shape(&self) -> crate::DomainResult<()> {
         crate::validate_event_schema_version(self.schema_version)?;
+        self.validate_correction_task()?;
         if matches!(
             self.event_type,
             EventType::ConversionStarted | EventType::WorkItemsMigrated
