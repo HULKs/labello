@@ -219,20 +219,25 @@ describe('box editor', () => {
 });
 
 describe('editor registry', () => {
-	it('edits bounding boxes from the recorded descriptor', () => {
+	it('edits bounding boxes and poses from the recorded descriptors', () => {
 		const kinds = resolveKinds(manifest);
 		expect(kinds.map((kind) => [kind.capability.key.id, kind.status])).toEqual([
 			['bounding_box', 'editable'],
-			['skeleton', 'readOnly']
+			['skeleton', 'editable']
 		]);
 		expect(editingFor(manifest, 'bounding_box')).toMatchObject({
 			status: 'editable',
 			editor: { geometry: 'box' }
 		});
+		expect(editingFor(manifest, 'skeleton')).toMatchObject({
+			status: 'editable',
+			editor: { geometry: 'pose' }
+		});
 	});
 
 	it('lists kinds without a bundled editor read-only, with a reason', () => {
-		expect(editingFor(manifest, 'skeleton')).toMatchObject({
+		const boxesOnly = bundledEditors.filter((module) => module.geometry === 'box');
+		expect(editingFor(manifest, 'skeleton', boxesOnly)).toMatchObject({
 			status: 'readOnly',
 			reason: 'unknownKind',
 			message: 'Skeleton can be viewed but not edited in this version of Labello.'

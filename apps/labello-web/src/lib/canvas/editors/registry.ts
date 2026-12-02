@@ -15,6 +15,7 @@
 import type { CapabilityManifest, KindCapability } from '#lib/api/contract.js';
 import { editors as copy } from '#lib/strings/en.js';
 import { boxEditorModule } from '../tools/box/module.js';
+import { poseEditorModule } from '../tools/pose/module.js';
 import type { RegisteredEditor } from './module.js';
 
 export * from './module.js';
@@ -25,8 +26,8 @@ export type KindEditing =
 	| { status: 'editable'; capability: KindCapability; editor: RegisteredEditor }
 	| { status: 'readOnly'; capability: KindCapability; reason: ReadOnlyReason; message: string };
 
-/** Editors bundled with this build. The pose tool (package 31) registers here. */
-export const bundledEditors: readonly RegisteredEditor[] = [boxEditorModule];
+/** Editors bundled with this build. */
+export const bundledEditors: readonly RegisteredEditor[] = [boxEditorModule, poseEditorModule];
 
 function draftFields(schema: unknown): string[] | undefined {
 	if (typeof schema !== 'object' || schema === null) return undefined;

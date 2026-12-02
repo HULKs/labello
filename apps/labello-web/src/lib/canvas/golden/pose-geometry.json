@@ -1,0 +1,432 @@
+{
+	"$comment": "Pose golden vectors (package 31). Points are original pixels of a 1600 x 1200 image shown at scale 0.5 in an 800 x 600 viewport, so screen = image / 2. Hit tolerance is CSS pixels: 12 for mouse and pen, 22 for touch. Expected slots are the EditorSlot wire values.",
+	"version": 1,
+	"image": {
+		"width": 1600,
+		"height": 1200
+	},
+	"container": {
+		"width": 800,
+		"height": 600
+	},
+	"template": {
+		"revision": "golden-pose-r1",
+		"keypoints": ["nose", "neck", "left-hand", "right-hand"],
+		"required": ["neck"],
+		"edges": [
+			["nose", "neck"],
+			["neck", "left-hand"],
+			["neck", "right-hand"]
+		],
+		"allowHidden": true,
+		"allowAbsent": true
+	},
+	"labels": {
+		"nose": "Nose",
+		"neck": "Neck",
+		"left-hand": "Left hand",
+		"right-hand": "Right hand"
+	},
+	"poses": [
+		{
+			"id": "a",
+			"classId": "robot",
+			"role": "editable",
+			"template": "golden-pose-r1",
+			"version": 1,
+			"slots": [
+				{
+					"state": "positioned",
+					"point": {
+						"x": 400,
+						"y": 400
+					}
+				},
+				{
+					"state": "positioned",
+					"point": {
+						"x": 400,
+						"y": 500
+					}
+				},
+				{
+					"state": "unanswered"
+				},
+				{
+					"state": "unanswered"
+				}
+			]
+		},
+		{
+			"id": "b",
+			"classId": "robot",
+			"role": "editable",
+			"template": "golden-pose-r1",
+			"version": 1,
+			"slots": [
+				{
+					"state": "positioned",
+					"point": {
+						"x": 420,
+						"y": 400
+					}
+				},
+				{
+					"state": "occluded",
+					"point": {
+						"x": 800,
+						"y": 500
+					}
+				},
+				{
+					"state": "absent"
+				},
+				{
+					"state": "unanswered"
+				}
+			]
+		},
+		{
+			"id": "c",
+			"classId": "ball",
+			"role": "context",
+			"template": "golden-pose-r1",
+			"slots": [
+				{
+					"state": "positioned",
+					"point": {
+						"x": 1200,
+						"y": 300
+					}
+				},
+				{
+					"state": "unanswered"
+				},
+				{
+					"state": "unanswered"
+				},
+				{
+					"state": "unanswered"
+				}
+			]
+		}
+	],
+	"hits": [
+		{
+			"name": "the nearest keypoint wins over the first match",
+			"selected": null,
+			"point": {
+				"x": 414,
+				"y": 400
+			},
+			"pointer": "mouse",
+			"canPlace": true,
+			"expect": {
+				"kind": "point",
+				"id": "b",
+				"index": 0
+			}
+		},
+		{
+			"name": "the nearest keypoint wins over the selected pose",
+			"selected": "a",
+			"point": {
+				"x": 414,
+				"y": 400
+			},
+			"pointer": "mouse",
+			"canPlace": true,
+			"expect": {
+				"kind": "point",
+				"id": "b",
+				"index": 0
+			}
+		},
+		{
+			"name": "an exact tie goes to the selected pose",
+			"selected": "a",
+			"point": {
+				"x": 410,
+				"y": 400
+			},
+			"pointer": "mouse",
+			"canPlace": true,
+			"expect": {
+				"kind": "point",
+				"id": "a",
+				"index": 0
+			}
+		},
+		{
+			"name": "an exact tie without selection goes to the top pose",
+			"selected": null,
+			"point": {
+				"x": 410,
+				"y": 400
+			},
+			"pointer": "mouse",
+			"canPlace": true,
+			"expect": {
+				"kind": "point",
+				"id": "b",
+				"index": 0
+			}
+		},
+		{
+			"name": "occluded keypoints are hit",
+			"selected": null,
+			"point": {
+				"x": 806,
+				"y": 496
+			},
+			"pointer": "mouse",
+			"canPlace": true,
+			"expect": {
+				"kind": "point",
+				"id": "b",
+				"index": 1
+			}
+		},
+		{
+			"name": "context poses are never hit",
+			"selected": null,
+			"point": {
+				"x": 1200,
+				"y": 300
+			},
+			"pointer": "mouse",
+			"canPlace": true,
+			"expect": {
+				"kind": "place"
+			}
+		},
+		{
+			"name": "beyond 12 CSS pixels a mouse press places",
+			"selected": "a",
+			"point": {
+				"x": 400,
+				"y": 430
+			},
+			"pointer": "mouse",
+			"canPlace": true,
+			"expect": {
+				"kind": "place"
+			}
+		},
+		{
+			"name": "a finger reaches 22 CSS pixels",
+			"selected": "a",
+			"point": {
+				"x": 400,
+				"y": 430
+			},
+			"pointer": "touch",
+			"canPlace": true,
+			"expect": {
+				"kind": "point",
+				"id": "a",
+				"index": 0
+			}
+		},
+		{
+			"name": "blank space without a slot to place does nothing",
+			"selected": null,
+			"point": {
+				"x": 1000,
+				"y": 1000
+			},
+			"pointer": "pen",
+			"canPlace": false,
+			"expect": {
+				"kind": "none"
+			}
+		}
+	],
+	"sequences": [
+		{
+			"name": "an optional first slot is Not present before anything is placed",
+			"steps": [
+				{
+					"absent": true
+				},
+				{
+					"place": {
+						"x": 500,
+						"y": 600
+					}
+				}
+			],
+			"expect": {
+				"slots": [
+					{
+						"state": "absent"
+					},
+					{
+						"state": "positioned",
+						"x": 0.3125,
+						"y": 0.5
+					},
+					{
+						"state": "unanswered"
+					},
+					{
+						"state": "unanswered"
+					}
+				],
+				"active": 2
+			}
+		},
+		{
+			"name": "slots are answered in any order",
+			"steps": [
+				{
+					"select": 3
+				},
+				{
+					"place": {
+						"x": 700,
+						"y": 500
+					}
+				},
+				{
+					"select": 0
+				},
+				{
+					"occlude": true
+				},
+				{
+					"place": {
+						"x": 600,
+						"y": 300
+					}
+				},
+				{
+					"select": 2
+				},
+				{
+					"absent": true
+				}
+			],
+			"expect": {
+				"slots": [
+					{
+						"state": "occluded",
+						"x": 0.375,
+						"y": 0.25
+					},
+					{
+						"state": "unanswered"
+					},
+					{
+						"state": "absent"
+					},
+					{
+						"state": "positioned",
+						"x": 0.4375,
+						"y": 0.4166666666666667
+					}
+				],
+				"active": 1
+			}
+		},
+		{
+			"name": "all four states on one pose",
+			"steps": [
+				{
+					"place": {
+						"x": 600,
+						"y": 300
+					}
+				},
+				{
+					"occlude": true
+				},
+				{
+					"place": {
+						"x": 600,
+						"y": 400
+					}
+				},
+				{
+					"absent": true
+				}
+			],
+			"expect": {
+				"slots": [
+					{
+						"state": "positioned",
+						"x": 0.375,
+						"y": 0.25
+					},
+					{
+						"state": "occluded",
+						"x": 0.375,
+						"y": 0.3333333333333333
+					},
+					{
+						"state": "absent"
+					},
+					{
+						"state": "unanswered"
+					}
+				],
+				"active": 3
+			}
+		},
+		{
+			"name": "a cleared answer is unanswered again",
+			"steps": [
+				{
+					"place": {
+						"x": 600,
+						"y": 300
+					}
+				},
+				{
+					"select": 2
+				},
+				{
+					"absent": true
+				},
+				{
+					"select": 0
+				},
+				{
+					"clear": true
+				}
+			],
+			"expect": {
+				"slots": [
+					{
+						"state": "unanswered"
+					},
+					{
+						"state": "unanswered"
+					},
+					{
+						"state": "absent"
+					},
+					{
+						"state": "unanswered"
+					}
+				],
+				"active": 0
+			}
+		},
+		{
+			"name": "a required slot is never Not present",
+			"steps": [
+				{
+					"select": 1
+				},
+				{
+					"absent": true
+				}
+			],
+			"expect": {
+				"slots": null,
+				"active": 1
+			}
+		}
+	]
+}
