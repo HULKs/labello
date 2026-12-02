@@ -102,8 +102,12 @@ the shared canvas viewport, view only.
   boundary (new epoch, cancelled reads, announcement, fresh `GET /me`). A
   `csrfFailure` then retries once with that fresh answer's token, for the
   same account only, and the boundary runs again: only
-  the server's word that no session exists signs the tab out; if the same
-  account is still signed in, it says the sign-out failed.
+  the server's word that no session exists signs the tab out, and an
+  explicit sign-out always lands on plain `/login` (only an expired or
+  foreign session adds `next`). If a sibling announces a change while the
+  fresh read is on its way, the read is repeated in the newer epoch rather
+  than given up. If the same account is still signed in, it says the
+  sign-out failed.
 - **One event stream per browser** (`live/stream.svelte.ts`, F7). The tab that
   holds the `labello.session-events` Web Lock opens the only `EventSource` on
   `/api/events` and relays each event, with its continuity, to the other tabs.

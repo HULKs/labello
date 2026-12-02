@@ -246,6 +246,34 @@ test.describe('account changes', () => {
 		await expect(second.getByText('You signed out in another tab')).toHaveCount(0);
 	});
 
+	test('signing out lands on plain /login even when a sibling announces first', async ({
+		context
+	}) => {
+		const first = await context.newPage();
+		await first.goto('/datasets/ds/annotate?scenario=twoAccounts');
+		await signInLocally(first);
+		await expect(accountButton(first, 'Scenario annotator')).toBeVisible();
+
+		const second = await context.newPage();
+		await second.goto('/datasets?scenario=twoAccounts');
+		await expect(accountButton(second, 'Scenario annotator')).toBeVisible();
+
+		// The signing-out tab's GET /me is held, so the sibling reads first,
+		// finds the change unrecorded and announces it: a newer epoch than the
+		// signing-out tab's own read.
+		await second.evaluate(() => sessionStorage.setItem('labello.dev.hold.me', '1'));
+		await accountButton(second, 'Scenario annotator').click();
+		await second.getByRole('menuitem', { name: 'Sign out' }).click();
+		await expect(first.getByText('You signed out in another tab')).toBeVisible();
+		await second.evaluate(() => sessionStorage.removeItem('labello.dev.hold.me'));
+
+		// The explicit sign-out still ends on /login without `next`.
+		await expect(second).toHaveURL(/\/login$/);
+		await second.waitForTimeout(500);
+		await expect(second).toHaveURL(/\/login$/);
+		await expect(second.getByText('You signed out in another tab')).toHaveCount(0);
+	});
+
 	test('a sibling hides the previous account until the server names the next one', async ({
 		context
 	}) => {

@@ -248,11 +248,26 @@
 
 	/** Who is signed in now, read again if another tab changed the session meanwhile. */
 	async function settledTarget(): Promise<SignOutTarget | undefined> {
-		if (identity.uncertain) {
+		if (identity.uncertain) await settleSession();
+		return currentTarget();
+	}
+
+	/**
+	 * Read `GET /me` until an answer of the current epoch decides the tab's
+	 * identity. A sibling may announce a change while the read is on its way
+	 * (it found the change before this tab recorded it): the newer epoch makes
+	 * the answer stale or cancels the read, so it is read again in that epoch.
+	 * `undefined` when the server could not say within the epoch it was asked in.
+	 */
+	async function settleSession(): Promise<Session | undefined> {
+		for (let attempt = 0; attempt < 5; attempt += 1) {
+			const epoch = identity.epoch;
 			const now = await rereadSession();
 			if (now) identity.observe(now);
+			if (!identity.uncertain) return queryClient.getQueryData<Session>(queryKeys.session);
+			if (identity.epoch === epoch) return undefined;
 		}
-		return currentTarget();
+		return undefined;
 	}
 
 	/**
@@ -265,9 +280,7 @@
 	async function sessionChanged(): Promise<Session | undefined> {
 		await identity.changed();
 		identity.announce();
-		const now = await rereadSession();
-		if (now) identity.observe(now);
-		return identity.uncertain ? undefined : now;
+		return settleSession();
 	}
 
 	async function signOut(): Promise<void> {
