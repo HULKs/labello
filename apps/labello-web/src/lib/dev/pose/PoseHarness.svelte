@@ -8,16 +8,25 @@
 	import type { Size } from '#lib/canvas/geometry.js';
 	import { ImageSource } from '#lib/canvas/image-source.svelte.js';
 	import { offerPoseActions } from '#lib/canvas/tools/pose/actions.svelte.js';
-	import { poseToWire } from '#lib/canvas/tools/pose/codec.js';
+	import {
+		poseChangesFrom,
+		poseDraftFromProjection,
+		poseToWire
+	} from '#lib/canvas/tools/pose/codec.js';
 	import type { PoseEditor } from '#lib/canvas/tools/pose/editor.svelte.js';
 	import type { PoseDraft } from '#lib/canvas/tools/pose/model.js';
 	import PoseObjectList from '#lib/canvas/tools/pose/PoseObjectList.svelte';
 	import PosePointList from '#lib/canvas/tools/pose/PosePointList.svelte';
 	import type { DraftChange } from '#lib/canvas/types.js';
 	import { ViewportController } from '#lib/canvas/viewport.svelte.js';
-	import { recordedCapabilities, type CapabilityManifest } from '#lib/api/contract.js';
+	import {
+		recordedCapabilities,
+		type CapabilityManifest,
+		type EditorAnnotation
+	} from '#lib/api/contract.js';
 	import { createRendererPalette } from '#lib/design/palette.js';
 	import { canvas as copy } from '#lib/strings/en.js';
+	import { poseVectors } from '#lib/canvas/golden/pose-vectors.js';
 	import { syntheticFetch } from '../canvas/synthetic.js';
 	import { poseHarnessClasses, poseScene, type PoseScene } from './scenes.js';
 
@@ -25,7 +34,8 @@
 	 * Development harness for the pose tool: Playwright enters slots with
 	 * pointer, pen, touch and keyboard here and checks pinned-template
 	 * rendering. Query: size=WxH (fixed viewport), mode=overview|objects|readonly,
-	 * scene=golden|empty|pinned|suggested.
+	 * scene=golden|empty|pinned|suggested, restore=<JSON annotations> (reopens
+	 * a draft saved with `save()` through the production projection codec).
 	 */
 	const query = new URL(location.href).searchParams;
 	const parseSize = (value: string | null): Size | undefined => {
@@ -36,6 +46,19 @@
 	const fixed = parseSize(query.get('size'));
 	const mode = query.get('mode') ?? 'overview';
 	const scene = (query.get('scene') ?? 'golden') as PoseScene;
+	const restored = query.get('restore');
+	// A reopened draft: the saved annotations decoded against the pinned
+	// template exactly as a claim's projection is, with that as the baseline.
+	const baseline: PoseDraft = restored
+		? poseDraftFromProjection(
+				{
+					annotations: JSON.parse(restored) as EditorAnnotation[],
+					template: poseVectors.template
+				},
+				original,
+				{ labels: (id) => poseVectors.labels[id] }
+			).draft
+		: poseScene(scene);
 
 	const manifest = recordedCapabilities as unknown as CapabilityManifest;
 	const editing = editingFor(manifest, 'skeleton');
@@ -48,7 +71,7 @@
 			? editing.editor
 			: bundledEditors.find((entry) => entry.key.id === 'skeleton')!;
 	const editor = module.create({
-		draft: poseScene(scene),
+		draft: baseline,
 		classId: 'robot',
 		canCreate: mode === 'overview',
 		readOnly: mode === 'readonly' || editing?.status !== 'editable',
@@ -78,11 +101,33 @@
 		}));
 	}
 
+	/**
+	 * Save as the draft owner would: every pose through the wire codec, at the
+	 * version it was loaded with (a new pose as the server's first version, 1),
+	 * plus the change list against the loaded baseline.
+	 */
+	function save() {
+		const annotations: EditorAnnotation[] = editor.draft.objects.flatMap((object) => {
+			const geometry = poseToWire(object, original);
+			return geometry
+				? [
+						{
+							annotationId: object.id,
+							classId: object.classId,
+							version: object.version ?? 1,
+							geometry
+						}
+					]
+				: [];
+		});
+		return { annotations, changes: poseChangesFrom(baseline, editor.draft, original) };
+	}
+
 	function load(draft: PoseDraft) {
 		editor.load(draft);
 	}
 
-	const hooks = { editor, controller, source, changes, wire, load, poseScene };
+	const hooks = { editor, controller, source, changes, wire, save, load, poseScene };
 	(window as unknown as { labelloPose: typeof hooks }).labelloPose = hooks;
 	onDestroy(() => {
 		delete (window as unknown as { labelloPose?: typeof hooks }).labelloPose;

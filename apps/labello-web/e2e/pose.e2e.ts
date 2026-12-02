@@ -131,6 +131,122 @@ for (const input of ['mouse', 'pen', 'touch'] as const) {
 	});
 }
 
+interface Saved {
+	annotations: {
+		annotationId: string;
+		classId: string;
+		version: number;
+		geometry: { kind: 'pose'; templateRevision: string; slots: WireSlot[] };
+	}[];
+	changes:
+		| {
+				ok: true;
+				changes: {
+					kind: string;
+					annotationId: string;
+					expectedVersion?: number;
+					geometry?: { slots: WireSlot[] };
+				}[];
+		  }
+		| { ok: false; invalid: string };
+}
+
+/** Saves through the harness's production wire codec, as the draft owner would. */
+function save(page: Page): Promise<Saved> {
+	return page.evaluate(() =>
+		(window as unknown as { labelloPose: { save(): Saved } }).labelloPose.save()
+	);
+}
+
+async function placeAt(page: Page, x: number, y: number) {
+	const at = await origin(page);
+	await page.mouse.move(at.x + x, at.y + y);
+	await page.mouse.down();
+	await page.mouse.up();
+}
+
+const states = (slots: WireSlot[] | undefined) => slots?.map((slot) => slot.state);
+
+// D09: a deliberate Not present must stay distinct from unanswered across a
+// save, a reopen of that saved draft and a further skip. Real input creates
+// every absence; the harness serializes with the production codec and the
+// reopened page decodes it as a claim's projection is decoded.
+test.describe('Not present survives save, reopen, skip and save (D09)', () => {
+	test.use({ viewport: { width: 1280, height: 820 } });
+
+	const cases = [
+		{
+			where: 'first slot',
+			create: async (page: Page) => {
+				// Not present on the optional first point of an empty pose, then the neck.
+				await page.getByRole('radio', { name: 'Not present' }).click();
+				await placeAt(page, 300, 300);
+			},
+			saved: ['absent', 'positioned', 'unanswered', 'unanswered'],
+			resaved: ['absent', 'positioned', 'absent', 'unanswered']
+		},
+		{
+			where: 'last slot',
+			create: async (page: Page) => {
+				await placeAt(page, 300, 300);
+				await placeAt(page, 300, 400);
+				// Choose the right hand by name and press N on the canvas.
+				await row(page, 3).click();
+				await page.getByTestId('viewport').focus();
+				await page.keyboard.press('n');
+			},
+			saved: ['positioned', 'positioned', 'unanswered', 'absent'],
+			resaved: ['positioned', 'positioned', 'absent', 'absent']
+		}
+	];
+
+	for (const { where, create, saved, resaved } of cases)
+		test(`an absence in the ${where}`, async ({ page }) => {
+			await ready(page, '/dev/pose?scene=empty&size=800x600');
+			await create(page);
+			const first = await save(page);
+			expect(first.annotations).toHaveLength(1);
+			expect(states(first.annotations[0]!.geometry.slots)).toEqual(saved);
+
+			// Reopen: a fresh page restored from the serialized draft.
+			const restore = encodeURIComponent(JSON.stringify(first.annotations));
+			await ready(page, `/dev/pose?scene=empty&size=800x600&restore=${restore}`);
+			expect(states((await state(page)).wire[0]?.geometry?.slots)).toEqual(saved);
+			await page
+				.getByTestId('pose-list')
+				.getByRole('option', { name: /Robot 1/ })
+				.click();
+			// The restored cursor passes over the absence to the first open point.
+			const points = page.getByTestId('point-list');
+			await expect(points.locator('li[aria-current="true"]')).toHaveAttribute(
+				'data-slot-index',
+				'2'
+			);
+			const words: Record<string, string> = {
+				positioned: 'Visible',
+				absent: 'Not present',
+				unanswered: 'Unanswered'
+			};
+			await expect(points.locator('li[data-slot-index]')).toHaveText(
+				saved.map((slot, index) => new RegExp(index === 2 ? 'Placing next' : `${words[slot]}\\s*$`))
+			);
+
+			// Skip the open left hand from the canvas, then save again.
+			await page.getByTestId('viewport').focus();
+			await page.keyboard.press('n');
+			const second = await save(page);
+			expect(states(second.annotations[0]!.geometry.slots)).toEqual(resaved);
+			expect(second.changes).toMatchObject({
+				ok: true,
+				changes: [
+					{ kind: 'edit', annotationId: first.annotations[0]!.annotationId, expectedVersion: 1 }
+				]
+			});
+			const change = second.changes.ok ? second.changes.changes[0] : undefined;
+			expect(states(change?.geometry?.slots)).toEqual(resaved);
+		});
+});
+
 test.describe('pose tool', () => {
 	test.use({ viewport: { width: 1280, height: 820 } });
 
