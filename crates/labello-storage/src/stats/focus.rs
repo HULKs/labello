@@ -32,7 +32,7 @@ impl FocusHistory {
             }
         };
         let path = root.join(FOCUS_JOURNAL);
-        if tokio::fs::try_exists(&path).await.with_path(&path)? {
+        let torn_suffix = if tokio::fs::try_exists(&path).await.with_path(&path)? {
             let bytes = tokio::fs::read(&path).await.with_path(&path)?;
             let mut records = bytes.split(|b| *b == b'\n');
             let torn = records.next_back().unwrap_or_default();
@@ -41,21 +41,10 @@ impl FocusHistory {
                     .windows
                     .push(serde_json::from_slice(record).with_json_path(&path)?);
             }
-            // Only the newline commits a complete journal record. Discard a torn
-            // suffix before the next append and sync any record recovered after a kill.
-            let file = tokio::fs::OpenOptions::new()
-                .write(true)
-                .open(&path)
-                .await
-                .with_path(&path)?;
-            if !torn.is_empty() {
-                file.set_len((bytes.len() - torn.len()) as u64)
-                    .await
-                    .with_path(&path)?;
-            }
-            file.sync_all().await.with_path(&path)?;
-            sync_parent(&path).await?;
-        }
+            Some(bytes.len() - torn.len()..bytes.len())
+        } else {
+            None
+        };
         if history
             .windows
             .iter()
@@ -78,6 +67,20 @@ impl FocusHistory {
             return Err(StorageError::InvalidAssignment(
                 "invalid scoring focus history".into(),
             ));
+        }
+        if let Some(suffix) = torn_suffix {
+            // Only the newline commits a complete journal record. Discard a torn
+            // suffix before the next append and sync any record recovered after a kill.
+            let file = tokio::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .await
+                .with_path(&path)?;
+            if !suffix.is_empty() {
+                file.set_len(suffix.start as u64).await.with_path(&path)?;
+            }
+            file.sync_all().await.with_path(&path)?;
+            sync_parent(&path).await?;
         }
         Ok(history)
     }

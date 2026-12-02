@@ -243,9 +243,14 @@ async fn bumped_reader_accepts_all_prior_rules_and_recovers_torn_tail() {
         );
         bytes.push(b'\n');
     }
-    tokio::fs::write(&path, [&bytes[..], b"{\"startsAt\""].concat())
-        .await
-        .unwrap();
+    let torn_journal = [&bytes[..], b"{\"startsAt\""].concat();
+    tokio::fs::write(&path, &torn_journal).await.unwrap();
+    assert!(matches!(
+        FocusHistory::load(directory.path(), 2).await,
+        Err(StorageError::UnsupportedFocusRule)
+    ));
+    assert_eq!(torn_journal, tokio::fs::read(&path).await.unwrap());
+
     let history = FocusHistory::load(directory.path(), 3).await.unwrap();
     assert_eq!(
         history
@@ -255,11 +260,6 @@ async fn bumped_reader_accepts_all_prior_rules_and_recovers_torn_tail() {
             .collect::<Vec<_>>(),
         [1, 2, 3]
     );
-    assert_eq!(bytes, tokio::fs::read(&path).await.unwrap());
-    assert!(matches!(
-        FocusHistory::load(directory.path(), 2).await,
-        Err(StorageError::UnsupportedFocusRule)
-    ));
     assert_eq!(bytes, tokio::fs::read(&path).await.unwrap());
 }
 
