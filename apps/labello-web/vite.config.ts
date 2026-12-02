@@ -61,6 +61,7 @@ export default defineConfig({
 				extends: './vite.config.ts',
 				test: {
 					name: 'component',
+					api: { port: Number(process.env.LABELLO_VITEST_API_PORT ?? 23315) },
 					browser: {
 						enabled: true,
 						provider: playwright(),

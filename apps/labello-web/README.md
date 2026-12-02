@@ -222,9 +222,14 @@ sessions use a placeholder CSRF value; no fixture or test carries a credential.
 `cargo build --locked -p labello-server` from the repository root, or set
 `LABELLO_SERVER_BIN`. The setup writes a configuration with a temporary
 datasets root, loopback development login and the preview origin, starts the
-server, and removes the root afterwards. `LABELLO_E2E_API_PORT` and
-`LABELLO_E2E_WEB_PORT` change the ports (18080 and 4175). The live journeys
-hold a real session, so they record no trace, video or HAR, which would capture
+server, and removes the root afterwards.
+
+The npm test commands use Python 3 to select free loopback ports. Set
+`LABELLO_E2E_API_PORT` and `LABELLO_E2E_WEB_PORT` to pin the live servers,
+`LABELLO_E2E_SCENARIO_PORT` for scenario tests, or `LABELLO_VITEST_API_PORT`
+for component tests.
+
+The live journeys hold a real session, so they record no trace, video or HAR, which would capture
 the CSRF value and session cookie. A failure keeps a screenshot and the error
 context. Authenticated seeding runs inside the page, so the CSRF value never
 reaches Playwright's call logs. The journey signs in,
