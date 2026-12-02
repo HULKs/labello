@@ -18,7 +18,7 @@ export default defineConfig({
 	webServer: {
 		command: `npx vite dev --port ${port} --strictPort`,
 		url: `http://127.0.0.1:${port}/`,
-		reuseExistingServer: !process.env.CI,
+		reuseExistingServer: false,
 		timeout: 120_000
 	}
 });
