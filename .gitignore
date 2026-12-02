@@ -8,3 +8,5 @@
 /scripts/__pycache__/
 
 /.labello-preview-cache/
+/.claude/*
+!/.claude/skills

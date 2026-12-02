@@ -76,7 +76,7 @@ profiles_for_path() {
             # The web client consumes the generated declarations and recorded fixtures.
             printf '%s\n' api web
             ;;
-        *.md|LICENSE|docs/*|.agents/*|.github/pull_request_template.md)
+        *.md|LICENSE|docs/*|.agents/*|.claude/skills|.github/pull_request_template.md)
             printf '%s\n' docs
             ;;
         crates/labello-domain/*)

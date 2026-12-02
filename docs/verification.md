@@ -358,28 +358,24 @@ boundaries do not waive verification or independent acceptance:
 
 | Request | Endpoint and owner |
 | --- | --- |
-| Analyze or review | Findings and evidence; no implementation or publication unless requested |
-| Clean up or implement a change, then open a PR | Finish the authorized edits, verify, then publish a draft marked **Awaiting CI** |
-| Package existing changes as a PR | Verify and publish the prepared scope as a draft marked **Awaiting CI**; report implementation blockers to the caller |
-| Implement an existing issue end to end | Implement, verify, publish, fix CI failures, and complete the CI-gated **Ready for review** handoff |
-| Ready a draft for review | Manage CI state and handoff metadata; return implementation failures to the implementation owner |
-| Independently verify | Audit the requirements, final diff, and evidence; report an acceptance decision separately from implementation |
+| Analyze or independently verify | Reconstruct the issue, PR or package contract and report findings and an evidence-backed verdict. |
+| Package existing changes | Verify the exact scope and publish the draft. Report implementation failures to the owner. |
+| Implement and publish | Own scoped fixes through the requested endpoint. A request to open a PR ends at **Awaiting CI**. |
+| Publish a roadmap package | Use the orchestrator's brief and the package decisions, target the integration branch and follow the brief on the CI wait and draft or ready state. |
+| Implement an existing issue end to end | Implement, publish, fix CI failures and hand the green PR to independent review. |
+| Ready an existing draft | Verify exact-head Testing, complete authorized metadata updates and read back the handoff. |
 
-The repository skills implement these stages:
-[package current changes](../.agents/skills/labello-package-current-changes-as-pr/SKILL.md),
-[open a draft](../.agents/skills/labello-open-draft-pr/SKILL.md),
-[implement an issue](../.agents/skills/labello-implement-issue/SKILL.md),
-[ready for review](../.agents/skills/labello-ready-pr-for-review/SKILL.md), and
-[independent verification](../.agents/skills/labello-verify-issue/SKILL.md).
-Finish edits authorized by the user before entering the packaging stage.
-Publication alone does not authorize CI management, assignments, or project
-transitions. A later request can extend that scope without repeating completed
-preparation when the verified revision and base remain unchanged.
+Use [issue implementation](../.agents/skills/labello-implement-issue/SKILL.md)
+for filed issues and [PR publication](../.agents/skills/labello-publish-pr/SKILL.md)
+for the scope, verification, publication and CI loop. Use
+[independent verification](../.agents/skills/labello-verify-change/SKILL.md)
+for a separate acceptance decision. In unattended work, report a blocker or
+inseparable scope in the final result.
 
-For a PR without an issue, use the user's requirements as its acceptance
-contract and apply issue/project updates only to existing linked items. Do not
-create an issue to satisfy the handoff checklist. Merging, closing issues, and
-marking work accepted require user authorization as well as the gates below.
+For an issue-free PR, use the user or orchestrator brief as the acceptance
+contract. Update status, iteration and assignments only for an existing linked
+issue or project item when the request authorizes it. Merge, issue closure
+and acceptance require user authorization and the gates below.
 
 Before coordinating multiple issues or testing dependent PRs together, follow
 [parallel development](parallel-development.md) for worktree ownership and
@@ -443,15 +439,15 @@ cancelled, or inaccessible check is recorded as not verified.
 
 Within an authorized review handoff, only after exact-head CI success may the
 change become **Ready for review**.
-At that boundary, use the pull-request author as the accountable implementation
-owner and assign the pull request and any linked issue to that user. Keep the
-existing reviewer requests unchanged. Request review as a lifecycle transition
-by moving project items to `In review` and reporting the change as **Ready for
-review**. The agent does not add or remove requested reviewers.
+For authorized assignment updates involving an existing linked issue or
+project item, assign the PR and linked issue, if present, to the PR author.
+Move applicable existing items to `In review` when authorized. Preserve all
+requested reviewers. An integration PR may stay draft after green CI when
+the package brief calls for it.
 
 An independent human or separately instructed verification agent then
-reconstructs the contract from the original issue, audits the final production
-diff and proof bundle, and tries to falsify each claim. High-risk review follows
+reconstructs the contract from the issue, PR brief or roadmap package, audits
+the final diff and proof bundle, and tries to falsify each claim. High-risk review follows
 the complete applicable transaction, failure, recovery, authorization,
 compatibility, and redaction boundaries. Only after that review and all required
 checks pass may an issue be accepted or closed.
