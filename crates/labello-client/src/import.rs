@@ -384,7 +384,7 @@ pub enum ImportDescriptorKind {
     CocoKeypoints,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BrowseServerImportRootRequest {
     #[serde(default)]
@@ -403,14 +403,14 @@ impl fmt::Debug for BrowseServerImportRootRequest {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportSourceBrowseMode {
     Descriptors,
     Images,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BrowseImportSourceRequest {
     #[serde(default)]
@@ -418,6 +418,8 @@ pub struct BrowseImportSourceRequest {
     #[serde(default)]
     pub offset: u32,
     pub mode: ImportSourceBrowseMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<ImportProfile>,
 }
 
 impl fmt::Debug for BrowseImportSourceRequest {
@@ -431,15 +433,16 @@ impl fmt::Debug for BrowseImportSourceRequest {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportBrowseEntryKind {
     Directory,
     File,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[schemars(extend("required" = ["name", "relativePath", "kind", "fileId"]))]
 pub struct ImportBrowseEntry {
     pub name: String,
     pub relative_path: String,
@@ -460,8 +463,9 @@ impl fmt::Debug for ImportBrowseEntry {
     }
 }
 
-#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[schemars(extend("required" = ["relativePath", "entries", "nextOffset"]))]
 pub struct ImportBrowsePage {
     #[serde(default)]
     pub relative_path: String,
@@ -1557,6 +1561,7 @@ mod tests {
             relative_path: "private/release".to_string(),
             offset: 0,
             mode: ImportSourceBrowseMode::Descriptors,
+            profile: None,
         };
         let browse_page = ImportBrowsePage {
             relative_path: "private/release".to_string(),

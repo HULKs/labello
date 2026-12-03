@@ -77,6 +77,68 @@ pub struct PredictionDryRun {
     pub revision: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ScopeAction {
+    Reset,
+    Resume,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ScopeSelection {
+    Dataset {},
+    Workflow {
+        workflow_id: String,
+    },
+    Model {
+        config_id: String,
+    },
+    Intersection {
+        workflow_id: String,
+        config_id: String,
+    },
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PredictionScopeRequest {
+    pub action: ScopeAction,
+    pub scope: ScopeSelection,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChangePredictionScope {
+    #[serde(flatten)]
+    pub request: PredictionScopeRequest,
+    pub revision: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PredictionScopeState {
+    pub workflow_id: String,
+    pub config_id: String,
+    pub paused: bool,
+    pub run_id: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PredictionScopePreview {
+    pub revision: String,
+    pub scopes: Vec<PredictionScopeState>,
+    pub retained_results: u32,
+    pub affected_runs: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

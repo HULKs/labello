@@ -1202,6 +1202,168 @@
         ]
       }
     },
+    "/import-roots/{root_id}/browse": {
+      "post": {
+        "operationId": "browseImportRoot",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "root_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowseServerImportRootRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBrowsePage"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/imports/{import_id}/source/browse": {
+      "post": {
+        "operationId": "browseImportSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowseImportSourceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBrowsePage"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/presence": {
       "get": {
         "operationId": "serverPresence",
@@ -7356,6 +7518,161 @@
         ]
       }
     },
+    "/datasets/{dataset_id}/predictions/scope/preview": {
+      "post": {
+        "operationId": "previewPredictionScope",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PredictionScopeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PredictionScopePreview"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/predictions/scope": {
+      "post": {
+        "operationId": "changePredictionScope",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePredictionScope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "no content"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/datasets/{dataset_id}/predictions/generate": {
       "post": {
         "operationId": "generatePredictions",
@@ -11597,6 +11914,76 @@
           "revision"
         ]
       },
+      "BrowseImportSourceRequest": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/ImportSourceBrowseMode"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "uint32",
+            "default": 0,
+            "minimum": 0
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportProfile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "relativePath": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ]
+      },
+      "BrowseRootPath": {
+        "type": "object",
+        "properties": {
+          "root_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "root_id"
+        ]
+      },
+      "BrowseServerImportRootRequest": {
+        "type": "object",
+        "properties": {
+          "offset": {
+            "type": "integer",
+            "format": "uint32",
+            "default": 0,
+            "minimum": 0
+          },
+          "relativePath": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "additionalProperties": false
+      },
+      "BrowseSourcePath": {
+        "type": "object",
+        "properties": {
+          "import_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "import_id"
+        ]
+      },
       "BuildIdentity": {
         "type": "object",
         "properties": {
@@ -11649,6 +12036,26 @@
         },
         "required": [
           "dataset_id"
+        ]
+      },
+      "ChangePredictionScope": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ScopeAction"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ScopeSelection"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "scope",
+          "revision"
         ]
       },
       "ChangedPath": {
@@ -15099,6 +15506,70 @@
           "provenance"
         ]
       },
+      "ImportBrowseEntry": {
+        "type": "object",
+        "properties": {
+          "fileId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ImportBrowseEntryKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "relativePath": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "relativePath",
+          "kind",
+          "fileId"
+        ]
+      },
+      "ImportBrowseEntryKind": {
+        "type": "string",
+        "enum": [
+          "directory",
+          "file"
+        ]
+      },
+      "ImportBrowsePage": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ImportBrowseEntry"
+            }
+          },
+          "nextOffset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "default": null,
+            "minimum": 0
+          },
+          "relativePath": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "required": [
+          "relativePath",
+          "entries",
+          "nextOffset"
+        ]
+      },
       "ImportCategoryMappingRequest": {
         "type": "object",
         "properties": {
@@ -15696,6 +16167,13 @@
           "skeleton",
           "sourceKeypointNames",
           "namesConfirmed"
+        ]
+      },
+      "ImportSourceBrowseMode": {
+        "type": "string",
+        "enum": [
+          "descriptors",
+          "images"
         ]
       },
       "ImportSourceCapabilities": {
@@ -17426,6 +17904,83 @@
           "configId"
         ]
       },
+      "PredictionScopePreview": {
+        "type": "object",
+        "properties": {
+          "affectedRuns": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "retainedResults": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "revision": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PredictionScopeState"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "scopes",
+          "retainedResults",
+          "affectedRuns"
+        ]
+      },
+      "PredictionScopeRequest": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ScopeAction"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ScopeSelection"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "scope"
+        ]
+      },
+      "PredictionScopeState": {
+        "type": "object",
+        "properties": {
+          "configId": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workflowId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workflowId",
+          "configId",
+          "paused"
+        ]
+      },
       "PredictionSelection": {
         "type": "object",
         "properties": {
@@ -18499,6 +19054,85 @@
           }
         },
         "additionalProperties": false
+      },
+      "ScopeAction": {
+        "type": "string",
+        "enum": [
+          "reset",
+          "resume"
+        ]
+      },
+      "ScopeSelection": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "dataset"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "workflow"
+              },
+              "workflowId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "workflowId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "configId": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "const": "model"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "configId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "configId": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "const": "intersection"
+              },
+              "workflowId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "workflowId",
+              "configId"
+            ]
+          }
+        ]
       },
       "ServerImportRoot": {
         "type": "object",

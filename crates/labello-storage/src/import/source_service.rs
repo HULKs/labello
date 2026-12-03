@@ -199,7 +199,10 @@ impl ImportService {
         let job = self.load_owned_job(import_id, owner).await?;
         if !matches!(
             job.phase,
-            ImportJobPhase::Uploading | ImportJobPhase::Sealed
+            ImportJobPhase::Registering
+                | ImportJobPhase::Uploading
+                | ImportJobPhase::Sealed
+                | ImportJobPhase::AwaitingDecision
         ) {
             return Err(import_error(
                 "job_phase_invalid",

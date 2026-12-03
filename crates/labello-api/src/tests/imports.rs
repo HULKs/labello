@@ -1303,6 +1303,156 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
     }
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn import_browse_pages_stay_within_granted_roots_and_owned_staging_after_restart() {
+    let datasets = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let selected = source.path().join("batch-000");
+    std::fs::create_dir(&selected).unwrap();
+    for index in 0..201 {
+        std::fs::create_dir_all(source.path().join(format!("batch-{index:03}"))).unwrap();
+        std::fs::write(
+            selected.join(format!("descriptor-{index:03}.yaml")),
+            b"fixture",
+        )
+        .unwrap();
+    }
+    std::fs::write(selected.join("instances.json"), b"{}").unwrap();
+    std::fs::write(selected.join("representative.png"), png_bytes(2, 2)).unwrap();
+    std::os::unix::fs::symlink(datasets.path(), source.path().join("outside")).unwrap();
+    let config = labello_storage::ImportConfig {
+        enabled: true,
+        import_roots: vec![labello_storage::ImportRoot {
+            root_id: "permitted".into(),
+            path: source.path().into(),
+            allowed_owners: vec![UserId::from("admin")],
+        }],
+        ..Default::default()
+    };
+    let start = || async {
+        let service = labello_storage::ImportService::new(datasets.path(), config.clone())
+            .await
+            .unwrap();
+        service.recover().await.unwrap();
+        router(
+            ApiState::new(datasets.path())
+                .with_bootstrap_admins([UserId::from("admin"), UserId::from("other-admin")])
+                .with_import_service(service),
+        )
+    };
+    let app = start().await;
+    let root = "/import-roots/permitted/browse";
+    let first = import_json_request(&app, "POST", root, "admin", None, json!({})).await;
+    assert_eq!(first.0, StatusCode::OK);
+    let entries = first.1["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 200);
+    assert_eq!(entries[0]["relativePath"], "batch-000");
+    assert!(
+        entries
+            .iter()
+            .all(|row| row["kind"] == "directory" && row["fileId"].is_null())
+    );
+    let last = import_json_request(
+        &app,
+        "POST",
+        root,
+        "admin",
+        None,
+        json!({"offset":first.1["nextOffset"]}),
+    )
+    .await;
+    assert_eq!(last.1["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(last.1["entries"][0]["relativePath"], "batch-200");
+    assert!(last.1["nextOffset"].is_null());
+    for (actor, path, status) in [
+        ("other-admin", "", StatusCode::FORBIDDEN),
+        ("viewer", "", StatusCode::FORBIDDEN),
+        ("admin", "../escape", StatusCode::UNPROCESSABLE_ENTITY),
+        ("admin", "/absolute", StatusCode::UNPROCESSABLE_ENTITY),
+        ("admin", "outside", StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let response = import_json_request(
+            &app,
+            "POST",
+            root,
+            actor,
+            None,
+            json!({"relativePath":path}),
+        )
+        .await;
+        assert_eq!(response.0, status);
+        assert!(
+            !response
+                .1
+                .to_string()
+                .contains(source.path().to_str().unwrap())
+        );
+        assert!(response.1.get("entries").is_none());
+    }
+
+    let create = import_json_request(&app, "POST", "/jobs/import", "admin", Some("browse-start"),
+        json!({"folderName":"Browse", "profile":"ultralytics_yolo_detect_v1",
+            "source":{"transport":"server_directory","importRootId":"permitted","relativePath":"batch-000"}})).await;
+    assert_eq!(create.0, StatusCode::OK);
+    let route = format!(
+        "/imports/{}/source/browse",
+        create.1["id"].as_str().unwrap()
+    );
+    let mut body = json!({"relativePath":"batch-000","mode":"descriptors"});
+    let page = import_json_request(&app, "POST", &route, "admin", None, body.clone()).await;
+    assert_eq!(page.0, StatusCode::OK);
+    assert_eq!(page.1["entries"].as_array().unwrap().len(), 200);
+    assert_eq!(page.1["nextOffset"], 200);
+    drop(app);
+    let app = start().await;
+    let restart = import_json_request(&app, "POST", &route, "admin", None, body.clone()).await;
+    assert_eq!(restart, page);
+    body["offset"] = page.1["nextOffset"].clone();
+    let last = import_json_request(&app, "POST", &route, "admin", None, body).await;
+    let entries = last.1["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["relativePath"], "batch-000/descriptor-200.yaml");
+    assert!(entries[0]["fileId"].is_string());
+    assert!(last.1["nextOffset"].is_null());
+    for (filter, expected) in [
+        (
+            json!({"mode":"descriptors","profile":"coco_instances_gt_v1"}),
+            "instances.json",
+        ),
+        (json!({"mode":"images"}), "representative.png"),
+    ] {
+        let directory =
+            import_json_request(&app, "POST", &route, "admin", None, filter.clone()).await;
+        assert_eq!(directory.1["entries"][0]["kind"], "directory");
+        let mut filter = filter;
+        filter["relativePath"] = directory.1["entries"][0]["relativePath"].clone();
+        let files = import_json_request(&app, "POST", &route, "admin", None, filter).await;
+        let entries = files.1["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["name"], expected);
+        assert_eq!(entries[0]["kind"], "file");
+        assert!(entries[0]["fileId"].is_string());
+    }
+    for (actor, directory, expected) in [
+        ("admin", "../escape", StatusCode::UNPROCESSABLE_ENTITY),
+        ("other-admin", "", StatusCode::NOT_FOUND),
+        ("viewer", "", StatusCode::FORBIDDEN),
+    ] {
+        let denied = import_json_request(
+            &app,
+            "POST",
+            &route,
+            actor,
+            None,
+            json!({"mode":"images","relativePath":directory}),
+        )
+        .await;
+        assert_eq!(denied.0, expected);
+        assert!(denied.1.get("entries").is_none());
+    }
+}
+
 #[tokio::test]
 async fn server_directory_import_copies_selected_source_and_publishes() {
     let datasets = tempfile::tempdir().unwrap();
@@ -1449,6 +1599,16 @@ async fn server_directory_import_copies_selected_source_and_publishes() {
     )
     .await;
     assert_eq!(preflight.0, StatusCode::OK, "{}", preflight.1);
+    let draft_page = import_json_request(
+        &app,
+        "POST",
+        &format!("/imports/{import_id}/source/browse"),
+        "admin",
+        None,
+        json!({"mode":"descriptors"}),
+    )
+    .await;
+    assert_eq!(draft_page, browsed_source);
     let committed = import_json_request(
         &app,
         "POST",
@@ -1459,6 +1619,16 @@ async fn server_directory_import_copies_selected_source_and_publishes() {
     )
     .await;
     assert_eq!(committed.0, StatusCode::OK, "{}", committed.1);
+    let closed = import_json_request(
+        &app,
+        "POST",
+        &format!("/imports/{import_id}/source/browse"),
+        "admin",
+        None,
+        json!({"mode":"descriptors"}),
+    )
+    .await;
+    assert_eq!(closed.0, StatusCode::CONFLICT);
     let dataset = app
         .oneshot(
             Request::builder()

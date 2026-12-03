@@ -809,13 +809,13 @@ replays its response.
 | --- | --- | --- |
 | `GET /jobs/import/capabilities` | Same import-admin and root grants | Availability, `serverRoots` (ID and display name) and decimal-string `uploadChunkBytes`; responses carry `Cache-Control: private, no-store` |
 | `GET /import-capabilities` | Authorized roots are filtered per actor | No input → `ImportCapabilities` |
-| `POST /import-roots/{root_id}/browse` | Root must be configured for actor | `BrowseServerImportRootRequest` → `ImportBrowsePage` |
+| `POST /import-roots/{root_id}/browse` | Granted opaque root, directories only | `BrowseServerImportRootRequest` → `ImportBrowsePage` |
 | `GET /imports` | Owned jobs only | No input → `ImportJob[]` |
 | `POST /imports` | Idempotent | `CreateImportRequest` → `ImportJob` |
 | `GET /imports/{import_id}` | Owned job | No input → `ImportJob` |
 | `POST /imports/{import_id}/files/register` | Idempotent; 8 MiB body | `RegisterImportFilesRequest` → `RegisterImportFilesResult` |
 | `POST /imports/{import_id}/files/{file_id}/chunks` | Idempotent; advertised chunk limit | Raw bytes plus `upload-offset`, `upload-length`, and full BLAKE3 `digest` headers → `ImportChunkResult` |
-| `POST /imports/{import_id}/source/browse` | Owned job | `BrowseImportSourceRequest` → `ImportBrowsePage` |
+| `POST /imports/{import_id}/source/browse` | Owned editable job, completed files only | `BrowseImportSourceRequest` → `ImportBrowsePage` |
 | `POST /imports/{import_id}/yolo-descriptor/inspect` | Owned job | `InspectYoloDescriptorRequest` → `YoloDescriptorInspection` |
 | `POST /imports/{import_id}/seal` | Idempotent | `SealImportRequest` → `SealImportResult` |
 | `POST /imports/{import_id}/preflight` | Idempotent | `StartImportPreflightRequest` → `ImportJob` |
@@ -824,6 +824,19 @@ replays its response.
 | `GET /imports/{import_id}/diagnostics` | Limit bounded by capabilities | `ImportDiagnosticsQuery` → `ImportDiagnosticsPage` |
 | `POST /imports/{import_id}/commit` | Idempotent; reauthorizes every attempt | `CommitImportRequest` → `CommitImportResult` |
 | `POST /imports/{import_id}/cancel` | Idempotent; not committing/succeeded | `CancelImportRequest` → `CancelImportResult` |
+
+Both generated browse operations require session CSRF and accept up to 1 MiB
+of JSON. Send `relativePath` (default `""`) and `offset` (default `0`).
+Staged browsing also requires `mode` (`descriptors` or `images`). In descriptor
+mode an optional `profile` filters the listing using the edited format. Its
+default is the stored job profile. Browsing leaves the saved profile intact.
+The response contains the directory's `relativePath`, `entries` (name, relative
+path, kind and nullable staged file ID) and nullable `nextOffset`. Follow that
+offset within the same listing, or request offset zero to refresh it. The
+server sorts directories first, then files, each by relative path. Select a
+descriptor by `fileId` and an image representative by `relativePath`.
+A denied root grant returns 403. Another owner's job returns 404, a closed
+job returns 409, and unsafe paths return 422.
 
 ## Dataset export routes
 
@@ -872,13 +885,32 @@ provider and its browser-reported or server-generated trust classification.
 
 Data admins read bound workflows at `GET /datasets/{dataset_id}/predictions`.
 Each row identifies the workflow, annotation kind, model configuration, preparation
-status and latest run. A paused workflow identifies its scope and update time.
+status and latest run. An enabled workflow paused for its selected configuration identifies its scope and update time. Disabled workflows report the disabled blocker.
 On selection changes, post `{workflowIds}` to `/datasets/{dataset_id}/predictions/dry-run`
 for per-workflow counts, reusable predictions, pause scopes, blockers and a revision.
 Post `{selection, revision}` to `/datasets/{dataset_id}/predictions/generate`.
 A changed selection revision returns HTTP 409 with field error `revision.staleRevision`
 before job admission. Successful generation returns a job resource. The session SSE feed delivers job progress and dataset job changes for authorized Activity reads.
 Both POST operations require normal CSRF protection.
+
+Dataset data admins preview a reset or resume with
+`POST /datasets/{dataset_id}/predictions/scope/preview`. The JSON request has
+`action` (`reset` or `resume`) and a `scope` tagged by `kind`. A `dataset`
+scope takes no IDs, `workflow` takes `workflowId`, `model` takes `configId`,
+and `intersection` requires both. Model scopes select a model configuration ID.
+The response gives the opaque `revision`, matching workflow/configuration pairs
+under `scopes`, and the counts `retainedResults` and `affectedRuns`. Both counts
+are zero for resume. Each pair reports `paused`, and nullable `runId` and
+`updatedAt` from its last scope change. A dataset preview includes historical
+pause records even if a workflow's model binding has since changed.
+
+After confirming the reset consequences, post the same action and scope with
+the preview's `revision` to `/datasets/{dataset_id}/predictions/scope`. Both
+routes require cookie-session CSRF protection. Success returns HTTP 204. Read
+the preview and Predictions again to refresh. A stale revision gives HTTP 409
+with field error `revision.staleRevision`. An action with no work to perform
+also gives HTTP 409. An unknown workflow/model intersection gives HTTP 400.
+When the server has no prelabel service, the scope routes return HTTP 422.
 
 `AnnotationBatchRequest.prelabelAcceptances` maps new annotation IDs to exact
 signed evidence. The server verifies it, constructs immutable prelabel origin,

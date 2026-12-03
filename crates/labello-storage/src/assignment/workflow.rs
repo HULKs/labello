@@ -1516,6 +1516,26 @@ impl DatasetRepository {
                     "workflow preparation changed before display".into(),
                 ));
             }
+            if let WorkflowItem::Object {
+                object: WorkflowObject::Prelabel { suggestion_id },
+            } = &captured.item
+                && !state.workflow_item_seen(context.task_id, &captured.item)
+            {
+                let proof = preparation
+                    .prelabels
+                    .iter()
+                    .find(|hint| &hint.suggestion_id == suggestion_id)
+                    .and_then(|hint| hint.evidence.as_deref())
+                    .ok_or_else(|| {
+                        StorageError::AssignmentConflict("prediction evidence missing".into())
+                    })?;
+                self.check_prediction_display(
+                    &metadata.dataset_id,
+                    context.task_id,
+                    &proof.provenance,
+                )
+                .await?;
+            }
         } else {
             if !state.task_states.get(context.task_id).is_some_and(|s| {
                 state.review_work_eligible(context.task_id)

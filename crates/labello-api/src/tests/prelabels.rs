@@ -1176,3 +1176,228 @@ async fn v4_prediction_acceptance_and_offline_writes_replay_every_prefix() {
         replay_every_prefix(&image, &events)
     );
 }
+
+#[tokio::test]
+async fn prediction_scope_changes_are_authorized_revision_pinned_and_preserve_accepted_work() {
+    let f = Fixture::new().await;
+    let service = ApiState::new(f._temp.path()).with_prelabel_service(f.service.clone());
+    let app = production_router(service.clone());
+    let admin = service.create_session("admin".into()).unwrap();
+    let other = service.create_session("other_annotator".into()).unwrap();
+    let call = async |method: &str, path: &str, body: Value, authorized: bool, valid_csrf: bool| {
+        let session = if authorized { &admin } else { &other };
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(
+                header::COOKIE,
+                format!("labello_session={}", session.cookie),
+            )
+            .header(
+                crate::csrf::HEADER,
+                if valid_csrf {
+                    session.csrf.as_str()
+                } else {
+                    "wrong"
+                },
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        app.clone().oneshot(request).await.unwrap()
+    };
+    let list = "/datasets/ds/predictions";
+    let preview = "/datasets/ds/predictions/scope/preview";
+    let apply = "/datasets/ds/predictions/scope";
+    let reset = json!({"action":"reset","scope":{"kind":"intersection","workflowId":"bounding_box:pixel","configId":"model"}});
+    let resume = json!({"action":"resume","scope":{"kind":"model","configId":"model"}});
+    let read = async |input: &Value| {
+        let response = call("POST", preview, input.clone(), true, true).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        response_json(response).await
+    };
+    let change = async |mut input: Value, revision: &Value| {
+        input["revision"] = revision.clone();
+        call("POST", apply, input, true, true).await
+    };
+    for path in [preview, apply] {
+        let mut input = reset.clone();
+        if path == apply {
+            input["revision"] = json!("unexamined");
+        }
+        assert_eq!(
+            call("POST", path, input.clone(), false, true)
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            call("POST", path, input, true, false).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let unknown = json!({"action":"reset","scope":{"kind":"workflow","workflowId":"missing"}});
+    assert_eq!(
+        call("POST", preview, unknown, true, true).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let mut invalid = reset.clone();
+    invalid["scope"] = json!({"kind":"dataset","workflowId":"typo"});
+    assert!(
+        !call("POST", preview, invalid, true, true)
+            .await
+            .status()
+            .is_success()
+    );
+    let initial = read(&reset).await;
+    assert_eq!(initial["retainedResults"], 1);
+    assert_eq!(initial["affectedRuns"], 0);
+    assert_eq!(initial["scopes"][0]["paused"], false);
+    assert_eq!(
+        change(resume.clone(), &read(&resume).await["revision"])
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        change(reset.clone(), &read(&resume).await["revision"])
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+
+    let hint = f.hints().await.suggestions.remove(0);
+    let saved = f.save(&f.batch("accepted", &hint, false, false)).await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let before = f.repo.rebuild_image_state(&f.image()).await.unwrap();
+    let events = f.repo.load_events(&f.image()).await.unwrap();
+    let mut config = f.repo.load_dataset_config().await.unwrap();
+    let mut second = config.prelabel_configs[0].clone();
+    second.config_id = "alternate".into();
+    config.prelabel_configs.push(second);
+    config.tasks[0].prelabel_config_ids.push("alternate".into());
+    f.repo.save_dataset(&config).await.unwrap();
+    assert_eq!(
+        change(reset.clone(), &initial["revision"]).await.status(),
+        StatusCode::CONFLICT
+    );
+    let current = read(&reset).await;
+    assert_eq!(
+        change(reset.clone(), &current["revision"]).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        change(reset.clone(), &current["revision"]).await.status(),
+        StatusCode::CONFLICT
+    );
+    let listed = response_json(call("GET", list, Value::Null, true, true).await).await;
+    assert_eq!(listed[0]["preparation"]["status"], "paused");
+    assert_eq!(
+        listed[0]["preparation"]["scope"],
+        json!({"workflowId":"bounding_box:pixel","configId":"model"})
+    );
+    let all = read(&json!({"action":"reset","scope":{"kind":"dataset"}})).await;
+    let pairs = all["scopes"].as_array().unwrap();
+    assert_eq!(pairs.len(), 2);
+    let paused = pairs.iter().find(|s| s["configId"] == "model").unwrap();
+    assert_eq!(paused["paused"], true);
+    assert!(paused["runId"].is_string() && paused["updatedAt"].is_string());
+    assert_eq!(listed[0]["runId"], paused["runId"]);
+    assert_eq!(listed[0]["updatedAt"], paused["updatedAt"]);
+    assert_eq!(
+        pairs.iter().find(|s| s["configId"] == "alternate").unwrap()["paused"],
+        false
+    );
+    assert_eq!(read(&reset).await["retainedResults"], 0);
+    let plan = read(&resume).await;
+    assert_eq!(
+        change(resume.clone(), &plan["revision"]).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    let listed = response_json(call("GET", list, Value::Null, true, true).await).await;
+    assert_ne!(listed[0]["preparation"]["status"], "paused");
+    assert_eq!(read(&resume).await["scopes"][0]["paused"], false);
+    assert!(
+        f.repo
+            .load_events(&f.image())
+            .await
+            .unwrap()
+            .starts_with(&events)
+    );
+    assert_eq!(
+        f.repo
+            .rebuild_image_state(&f.image())
+            .await
+            .unwrap()
+            .annotations,
+        before.annotations
+    );
+}
+
+#[tokio::test]
+async fn prediction_scope_preview_counts_jobs_and_resumes_a_legacy_pause() {
+    let f = Fixture::new().await;
+    let legacy = "/datasets/ds/prelabel-management";
+    let predictions = "/datasets/ds/predictions";
+    let preview = "/datasets/ds/predictions/scope/preview";
+    let apply = "/datasets/ds/predictions/scope";
+    let task = "bounding_box:pixel";
+    let reset = json!({"action":"reset","scope":{"kind":"workflow","workflowId":task}});
+    let before = response_json(f.request("POST", preview, "admin", reset.clone()).await).await;
+    assert_eq!(before["affectedRuns"], 0);
+    let response = f
+        .request(
+            "POST",
+            legacy,
+            "admin",
+            json!({"action":"preflight","mappings":{}}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stale = reset.clone();
+    stale["revision"] = before["revision"].clone();
+    assert_eq!(
+        f.request("POST", apply, "admin", stale).await.status(),
+        StatusCode::CONFLICT
+    );
+    let current = response_json(f.request("POST", preview, "admin", reset.clone()).await).await;
+    assert_eq!(current["affectedRuns"], 1);
+    let mut command = reset;
+    command["revision"] = current["revision"].clone();
+    assert_eq!(
+        f.request("POST", apply, "admin", command).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    let admin = response_json(f.request("GET", legacy, "admin", Value::Null).await).await;
+    assert!(
+        admin["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["phase"] == "cancelled")
+    );
+    for action in ["resume", "reset"] {
+        let response = f
+            .request(
+                "POST",
+                legacy,
+                "admin",
+                json!({"action":action,"scope":{"taskId":task,"configId":"model"}}),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    let paused = response_json(f.request("GET", predictions, "admin", Value::Null).await).await;
+    assert_eq!(paused[0]["preparation"]["status"], "paused");
+    let mut resume = json!({"action":"resume","scope":{"kind":"dataset"}});
+    let plan = response_json(f.request("POST", preview, "admin", resume.clone()).await).await;
+    assert_eq!(plan["retainedResults"], 0);
+    assert_eq!(plan["affectedRuns"], 0);
+    resume["revision"] = plan["revision"].clone();
+    assert_eq!(
+        f.request("POST", apply, "admin", resume).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    let admin = response_json(f.request("GET", legacy, "admin", Value::Null).await).await;
+    assert_eq!(admin["pausedScopes"], json!([]));
+}
