@@ -45,6 +45,8 @@ async function mount(
 		holdAcquire?: (call: number) => Promise<ApiResult<WorkspaceOutcome>> | undefined;
 		drafts?: MemoryDrafts;
 		search?: boolean;
+		/** Someone else changes the object after it was first displayed. */
+		changes?: boolean;
 	} = {}
 ) {
 	const seen: string[] = [];
@@ -64,10 +66,23 @@ async function mount(
 	const imageFetch = (url: string, init: { signal: AbortSignal }) =>
 		fetch(new Request(new URL(url, location.origin), init));
 	let acquires = 0;
+	let displays = 0;
+	const displayWork: typeof api.displayWork = async (target) => {
+		const result = await api.displayWork(target);
+		displays += 1;
+		if (!options.changes || displays === 1 || !result.ok || !result.value.editor) return result;
+		const { editor } = result.value;
+		const annotations = editor.annotations.map((entry) => ({
+			...entry,
+			version: entry.version + 1
+		}));
+		return { ok: true, value: { ...result.value, editor: { ...editor, annotations } } };
+	};
 	const drafts = options.drafts ?? new MemoryDrafts();
 	const work = new WorkCoordinator(
 		{
 			...api,
+			displayWork,
 			acquireWork: (body) => options.holdAcquire?.(++acquires) ?? api.acquireWork(body)
 		},
 		{ drafts: () => drafts, channel: () => undefined }
@@ -165,7 +180,7 @@ describe('work workspace', () => {
 	});
 
 	it('asks for a reload after a conflict and keeps the primary decision unavailable', async () => {
-		await mount('conflict');
+		await mount('conflict', { changes: true });
 		const button = confirmButton();
 		await expect.element(button).toHaveAttribute('aria-disabled', 'false');
 		await button.click();
