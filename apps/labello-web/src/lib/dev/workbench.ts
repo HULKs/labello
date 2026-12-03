@@ -18,6 +18,7 @@ import type {
 	EditorAnnotation,
 	EditorTemplate,
 	ErrorEnvelope,
+	OriginalDisposition,
 	QueueBoundary,
 	QueueChoices,
 	ReviewChange,
@@ -156,6 +157,12 @@ const reviewWorkspace = recordedReviewWorkspace as unknown as NonNullable<
 	AnnotationEditor['review']
 >;
 
+const excludedDisposition: OriginalDisposition = {
+	objectGroupId: 'group-10',
+	version: 2,
+	status: { kind: 'excluded', reason: 'insufficientVisibleFeatures', note: 'Only an arm shows.' }
+};
+
 interface Seed {
 	id: string;
 	queue: string;
@@ -278,13 +285,18 @@ function seeds(): Seed[] {
 					kindId: 'skeleton',
 					template: poseTemplate,
 					guide: {
-						annotation: robot(`guide-${index + 1}`, box(0.2 + index * 0.35, 0.25, 0.12, 0.34)),
+						annotation: robot(
+							`guide-${index + 1}`,
+							box(0.2 + index * 0.35, 0.25, 0.12, 0.34),
+							index + 1
+						),
 						deleted: false,
 						disposition: { objectGroupId: group, version: 1, status: { kind: 'pending' } },
 						frozenGeometry: box(0.2 + index * 0.35, 0.25, 0.12, 0.34),
 						frozenVersion: 1,
 						outputId: `converted-${index + 1}`,
-						requiresReconciliation: false
+						// The second box was edited after the conversion started.
+						requiresReconciliation: index === 1
 					},
 					preview: { datasetId: workbenchDataset, imageId: 'frame-5' }
 				})
@@ -302,6 +314,38 @@ function seeds(): Seed[] {
 					kindId: 'skeleton',
 					template: poseTemplate,
 					preview: { datasetId: workbenchDataset, imageId: 'frame-6' }
+				})
+			}
+		},
+		{
+			id: 'excluded-review',
+			queue: queueKey('robot-pose', 'review', 'objects'),
+			item: {
+				imageId: 'frame-10',
+				taskId: 'robot-pose',
+				variant: 'objects',
+				source: { kind: 'migration', objectGroupId: 'group-10' },
+				editor: editor({
+					kindId: 'skeleton',
+					template: poseTemplate,
+					guide: {
+						annotation: robot('guide-10', box(0.4, 0.25, 0.14, 0.4)),
+						deleted: false,
+						disposition: excludedDisposition,
+						frozenGeometry: box(0.4, 0.25, 0.14, 0.4),
+						frozenVersion: 1,
+						outputId: 'converted-10',
+						requiresReconciliation: false
+					},
+					review: {
+						...reviewWorkspace,
+						selfReviewException: false,
+						dispositions: [excludedDisposition],
+						operations: reviewWorkspace.operations.map((operation) =>
+							operation.action === 'submitCorrection' ? { ...operation, blocked: null } : operation
+						)
+					},
+					preview: { datasetId: workbenchDataset, imageId: 'frame-10' }
 				})
 			}
 		},

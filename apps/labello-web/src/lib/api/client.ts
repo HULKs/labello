@@ -8,7 +8,6 @@ import type {
 	BuildIdentity,
 	CapabilityManifest,
 	DatasetSummary,
-	ErrorEnvelope,
 	LabelloPaths,
 	QueueBoundary,
 	QueueChoices,
@@ -23,13 +22,11 @@ import type {
 import { decodeDatasetSchema, type DatasetSchema } from './dataset-schema.js';
 import { decodeReasons, type WorkflowReason } from './reasons.js';
 import {
-	ContractMismatch,
 	decodeCapabilities,
 	decodeAuthOptions,
 	decodeBuildIdentity,
 	decodeCommandOutcome,
 	decodeDatasets,
-	decodeErrorEnvelope,
 	decodeNothing,
 	decodeQueueChoices,
 	decodeProgress,
@@ -39,17 +36,10 @@ import {
 	decodeWorkspaceOutcome,
 	decodeWorkspaceToken
 } from './decode.js';
+import { createAdministration, type Administration } from './administration.js';
+import { settle, type ApiFailure, type ApiResult, type Exchange } from './settle.js';
 
-/** Why a request produced no usable result. */
-export type ApiFailure =
-	/** The server answered with the contract's error envelope. */
-	| { kind: 'rejected'; status: number; envelope: ErrorEnvelope }
-	/** No response arrived: offline, DNS, reset connection or an aborted request. */
-	| { kind: 'unreachable' }
-	/** A response arrived that the generated contract does not describe. */
-	| { kind: 'unexpected'; status: number };
-
-export type ApiResult<T> = { ok: true; value: T } | { ok: false; failure: ApiFailure };
+export type { ApiFailure, ApiResult } from './settle.js';
 
 export interface LabelloApiOptions {
 	/** Same-origin API prefix. Tests running outside a browser pass an absolute URL. */
@@ -64,7 +54,7 @@ export interface LabelloApiOptions {
 	onUnauthorized?: (failure: ApiFailure) => void;
 }
 
-export interface LabelloApi {
+export interface LabelloApi extends Administration {
 	/** `GET /me`. A 401 is an answer here: the visitor is signed out. */
 	session(): Promise<ApiResult<SessionInfo>>;
 	authOptions(): Promise<ApiResult<AuthOptions>>;
@@ -99,39 +89,6 @@ export interface LabelloApi {
 }
 
 const unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-
-interface Exchange {
-	data?: unknown;
-	error?: unknown;
-	response: Response;
-}
-
-async function settle<T>(
-	exchange: () => Promise<Exchange>,
-	decode: (value: unknown) => T
-): Promise<ApiResult<T>> {
-	let result: Exchange;
-	try {
-		result = await exchange();
-	} catch {
-		return { ok: false, failure: { kind: 'unreachable' } };
-	}
-	const { response } = result;
-	try {
-		if (response.ok) return { ok: true, value: decode(result.data) };
-		return {
-			ok: false,
-			failure: {
-				kind: 'rejected',
-				status: response.status,
-				envelope: decodeErrorEnvelope(result.error)
-			}
-		};
-	} catch (error) {
-		if (!(error instanceof ContractMismatch)) throw error;
-		return { ok: false, failure: { kind: 'unexpected', status: response.status } };
-	}
-}
 
 const nothing = (): void => undefined;
 
@@ -236,6 +193,7 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 						}),
 					decodeProgress
 				)
-			)
+			),
+		...createAdministration(client, watched)
 	};
 }

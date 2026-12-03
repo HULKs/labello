@@ -330,6 +330,77 @@ describe('scene adapters', () => {
 	});
 });
 
+describe('a pose placed on an excluded box in review', () => {
+	const disposition = {
+		objectGroupId: 'g',
+		version: 2,
+		status: { kind: 'excluded' as const, reason: 'other' as const, note: 'Too dark' }
+	};
+	const excluded = item({
+		source: { kind: 'migration', objectGroupId: 'g' },
+		editor: {
+			kindId: 'skeleton',
+			template: poseTemplate,
+			guide: {
+				annotation: {
+					annotationId: 'b',
+					classId: 'robot',
+					geometry: box(0, 0, 0.5, 0.5),
+					version: 1
+				},
+				deleted: false,
+				disposition,
+				frozenGeometry: box(0, 0, 0.5, 0.5),
+				frozenVersion: 1,
+				outputId: 'reserved',
+				requiresReconciliation: false
+			},
+			review: { dispositions: [disposition], operations: [] } as never
+		}
+	});
+	const reason = {
+		kind: 'disposition' as const,
+		objectGroupId: 'g',
+		expectedVersion: 2,
+		replacement: { kind: 'exclude' as const, reason: 'invalidSourceBox' as const, note: null }
+	};
+
+	it('replaces the box’s disposition instead of adding an annotation', () => {
+		const given = input(excluded, { kind: 'review', changes: [reason], comment: null }, 'review');
+		const scene = poseScene.build(given);
+		expect(scene.focusId).toBe('reserved');
+		// Untouched: the changed reason stays.
+		expect(poseScene.content(given, scene, scene.draft)).toMatchObject({ changes: [reason] });
+		const draft = {
+			...scene.draft,
+			objects: scene.draft.objects.map((object) => ({
+				...object,
+				slots: object.slots.map((slot, index) =>
+					index === 1 ? { state: 'positioned' as const, point: { x: 160, y: 120 } } : slot
+				)
+			}))
+		};
+		const content = poseScene.content(given, scene, draft);
+		expect(content).toMatchObject({
+			kind: 'review',
+			changes: [
+				{
+					kind: 'disposition',
+					objectGroupId: 'g',
+					expectedVersion: 2,
+					replacement: { kind: 'skeleton', geometry: { kind: 'pose' } }
+				}
+			]
+		});
+		// The saved draft draws the same pose again.
+		const again = poseScene.build(input(excluded, content!, 'review'));
+		expect(again.draft.objects[0]?.slots[1]).toEqual({
+			state: 'positioned',
+			point: { x: 160, y: 120 }
+		});
+	});
+});
+
 describe('touchline counts', () => {
 	it('decode the recorded progress reads and fold three or more workflows left together', () => {
 		const reads = (progressFixture as unknown[]).map(decodeProgress);

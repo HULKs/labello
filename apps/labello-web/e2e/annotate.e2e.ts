@@ -298,7 +298,7 @@ test.describe('desktop', () => {
 		page
 	}) => {
 		await open(page, 'Robot pose, Overview');
-		await expect(page.getByRole('button', { name: 'Confirm no objects' })).toBeVisible();
+		await expect(page.getByRole('button', { name: /Submit image/ })).toBeVisible();
 		await page.keyboard.press('n');
 		const points = page.getByTestId('point-list');
 		await expect(points.locator('li').filter({ hasText: 'left hand' })).toContainText(
@@ -319,7 +319,7 @@ test.describe('desktop', () => {
 		await expect(points.locator('li').filter({ hasText: 'left hand' })).toContainText(
 			'Not present'
 		);
-		await expect(page.getByRole('button', { name: 'Submit & next' })).toBeVisible();
+		await expect(page.getByRole('button', { name: /Submit image/ })).toBeVisible();
 	});
 });
 

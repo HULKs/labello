@@ -19,7 +19,8 @@ export type ActionContext =
 	| 'annotateWorkspace'
 	| 'annotateImage'
 	| 'annotateNoImage'
-	| 'review';
+	| 'review'
+	| 'data';
 
 export type BindingId =
 	| 'next_image'
@@ -63,6 +64,7 @@ export type ActionGroup =
 	| 'keypoints'
 	| 'view'
 	| 'review'
+	| 'data'
 	| 'app';
 
 /**
@@ -130,6 +132,33 @@ const specs = {
 		group: 'decision',
 		overflow: 'pinned',
 		completion: true
+	},
+	// Converting a box to a pose (package 34): resolving one source box, and
+	// submitting the whole image once every box is resolved.
+	saveObject: {
+		shortcuts: ['Space'],
+		binding: 'next_image',
+		context: 'workImage',
+		group: 'decision',
+		overflow: 'pinned',
+		completion: true
+	},
+	submitImage: {
+		shortcuts: ['Space'],
+		binding: 'next_image',
+		context: 'workImage',
+		group: 'decision',
+		overflow: 'pinned',
+		completion: true
+	},
+	// Opens the reason; only confirmExclusion records anything.
+	excludeObject: { context: 'workImage', group: 'editing', overflow: 4 },
+	confirmExclusion: {
+		context: 'workImage',
+		group: 'workflow',
+		overflow: 48,
+		completion: true,
+		destructive: true
 	},
 	// Workflow commands on the workspace's notices. No shortcuts: each is
 	// offered only while its control is on screen.
@@ -367,6 +396,9 @@ const specs = {
 	// A5: the Proposed / Original comparison toggle uses O.
 	toggleOriginal: { shortcuts: ['O'], context: 'review', group: 'review', overflow: 6 },
 	reset: { context: 'workImage', group: 'editing', overflow: 26, destructive: true },
+	// Conversion panel (package 34).
+	startConversion: { context: 'data', group: 'data', overflow: 'pinned' },
+	cancelConversion: { context: 'data', group: 'data', overflow: 3 },
 	searchActions: {
 		shortcuts: ['Primary+K'],
 		context: 'global',
@@ -431,7 +463,9 @@ export function contextsOverlap(a: ActionContext, b: ActionContext): boolean {
 		],
 		annotateImage: ['workWorkspace', 'workImage', 'annotateWorkspace', 'annotateImage'],
 		annotateNoImage: ['workWorkspace', 'annotateWorkspace', 'annotateNoImage'],
-		review: ['workWorkspace', 'workImage', 'review']
+		review: ['workWorkspace', 'workImage', 'review'],
+		// Data panels stand alone.
+		data: ['data']
 	};
 	return overlapping[a].includes(b);
 }

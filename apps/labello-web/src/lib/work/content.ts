@@ -60,7 +60,7 @@ export interface ItemContent {
 }
 
 /** An empty pose of the pinned template: every slot unanswered. */
-function emptyPose(item: WorkspaceItem): EditorGeometry | undefined {
+export function emptyPose(item: WorkspaceItem): EditorGeometry | undefined {
 	const template = item.editor?.template;
 	if (!template) return undefined;
 	return {

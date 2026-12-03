@@ -132,7 +132,7 @@ describe('comparison scene', () => {
 				'Robot 3',
 				'Nose moved 12 px, Neck Visible → Occluded, Left hand Unanswered → Not present'
 			],
-			['disposition', 'Guide g7', 'Pending → Excluded: Object not present']
+			['disposition', 'Source box 1', 'Pending → Excluded: Object not present']
 		]);
 		expect(scene.changes[0]!.words.spoken).toBe('height from 186 to 202 pixels');
 		expect(scene.changes[3]!.words.spoken).toContain('Neck from visible to occluded');

@@ -1,0 +1,162 @@
+import { describe, expect, it } from 'vitest';
+import type { ApiResult } from '#lib/api/client.js';
+import {
+	recordedCapabilities,
+	type CapabilityManifest,
+	type ConversionPreview,
+	type JobResource,
+	type StartConversion
+} from '#lib/api/contract.js';
+import { decodeDatasetSchema } from '#lib/api/dataset-schema.js';
+import { workbenchSchema } from '#lib/dev/workbench.js';
+import { ConversionForm, newWorkflow, validId } from './conversion-form.svelte.js';
+
+const manifest = recordedCapabilities as unknown as CapabilityManifest;
+const schema = decodeDatasetSchema(workbenchSchema);
+const preview = (revision: string, pending = 3): ConversionPreview => ({
+	images: 2,
+	pending,
+	annotated: 0,
+	excluded: 0,
+	outstanding: pending,
+	conflicts: 0,
+	blockers: [],
+	revision
+});
+const stale: ApiResult<never> = {
+	ok: false,
+	failure: {
+		kind: 'rejected',
+		status: 409,
+		envelope: {
+			code: 'conflict',
+			fieldErrors: [{ path: 'revision', code: 'staleRevision', params: {} }]
+		} as never
+	}
+};
+
+function form(
+	previews: ConversionPreview[],
+	starts: ApiResult<JobResource>[],
+	sent: StartConversion[] = []
+) {
+	const created = new ConversionForm(
+		'robots',
+		{
+			dryRun: () =>
+				Promise.resolve({
+					ok: true,
+					value: previews.length > 1 ? previews.shift()! : previews[0]!
+				}),
+			start: (body) => {
+				sent.push(body);
+				return Promise.resolve(starts.shift()!);
+			}
+		},
+		() => schema,
+		() => manifest
+	);
+	created.autofill();
+	return created;
+}
+
+describe('conversion form', () => {
+	it('fills in the box workflow under conversion and its pose workflow', () => {
+		const filled = form([preview('1')], []);
+		expect(filled.source).toBe('robot-boxes');
+		expect(filled.destination).toBe('robot-pose');
+		// A class without a pose workflow has nowhere to go.
+		filled.chooseSource('ball-boxes');
+		expect(filled.destination).toBe('');
+		expect(filled.blockedBy).toBe('noDestination');
+	});
+
+	it('offers a free ID for a new workflow and rejects taken and unsafe ones', () => {
+		const filled = form([preview('1')], []);
+		filled.destination = newWorkflow;
+		expect(filled.newId).toBe('robot-boxes-poses');
+		expect(filled.task).toEqual({
+			datasetId: 'robots',
+			sourceTask: 'robot-boxes',
+			destinationTask: 'robot-boxes-poses',
+			copyWorkflow: 'robot-pose'
+		});
+		filled.newId = 'robot-pose';
+		expect(filled.idError).toBe('taken');
+		expect(validId('a/b')).toBe(false);
+		expect(validId('é'.repeat(65))).toBe(false);
+	});
+
+	it('counts again and starts when a stale revision changed nothing', async () => {
+		const sent: StartConversion[] = [];
+		const job = { id: 'job' } as JobResource;
+		const filled = form([preview('1'), preview('2')], [stale, { ok: true, value: job }], sent);
+		await filled.refresh();
+		expect(await filled.submit()).toBe(job);
+		expect(sent.map((body) => body.revision)).toEqual(['1', '2']);
+		expect(sent[0]!.operationId).not.toBe(sent[1]!.operationId);
+	});
+
+	it('shows the new count instead of starting when the boxes changed', async () => {
+		const filled = form([preview('1'), preview('2', 4)], [stale]);
+		await filled.refresh();
+		expect(await filled.submit()).toBeNull();
+		expect(filled.submitState).toBe('changed');
+		expect(filled.preview?.pending).toBe(4);
+	});
+
+	it('retries a lost start as the same operation', async () => {
+		const sent: StartConversion[] = [];
+		const job = { id: 'job' } as JobResource;
+		const filled = form(
+			[preview('1')],
+			[
+				{ ok: false, failure: { kind: 'unreachable' } },
+				{ ok: true, value: job }
+			],
+			sent
+		);
+		await filled.refresh();
+		expect(await filled.submit()).toBeNull();
+		expect(filled.submitState).toBe('failed');
+		expect(await filled.submit()).toBe(job);
+		expect(sent[1]!.operationId).toBe(sent[0]!.operationId);
+	});
+
+	it('resumes a conversion that created its workflow under its original request', async () => {
+		const resumed = {
+			...schema,
+			tasks: [
+				...schema.tasks.map((task) => ({ ...task, guideTaskId: null })),
+				{
+					...schema.tasks.find((task) => task.taskId === 'robot-pose')!,
+					taskId: 'posed',
+					guideTaskId: 'robot-boxes',
+					enabled: false
+				}
+			]
+		};
+		const filled = new ConversionForm(
+			'robots',
+			{
+				dryRun: (task) =>
+					Promise.resolve({
+						ok: true,
+						value:
+							task.copyWorkflow === 'robot-pose'
+								? preview('original')
+								: { ...preview('other', 0), images: 0, blockers: [{ ineligible: 'taken' }] }
+					}),
+				start: () => Promise.reject(new Error('not started'))
+			},
+			() => resumed,
+			() => manifest
+		);
+		filled.autofill();
+		expect(filled.destination).toBe('posed');
+		await filled.refresh();
+		expect(filled.preview?.revision).toBe('original');
+		expect(filled.task?.copyWorkflow).toBe('robot-pose');
+		expect(filled.blockedBy).toBeNull();
+	});
+});

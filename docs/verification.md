@@ -267,6 +267,7 @@ lockfile. The stage runs, from the repository root and then from
 
 ```text
 cargo build --locked -p labello-server
+cargo build --locked -p labello-storage --bins
 npm ci
 npm run check
 npm run lint

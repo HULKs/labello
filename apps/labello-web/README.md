@@ -298,6 +298,26 @@ On a schema v3 dataset the server refuses a changed pose with an explicit
 Not present answer (`requiresUpgradedDataset`); the draft stays on the device
 and the decision bar says so.
 
+## Converting boxes to poses
+
+Admin, Automation holds one panel (`components/conversion/ConversionPanel.svelte`,
+`conversion/conversion-form.svelte.ts`): which boxes, where the poses go, a live
+count with anything that blocks it, and Start conversion. A start whose boxes
+changed is counted again; it goes through silently when the count is the same
+and shows the new count otherwise. A conversion that created its workflow is
+continued by choosing that workflow again.
+
+An annotator then gets one source box at a time in the Objects pass, drawn as
+it was when the conversion started. Four decisions stay distinct: **Save
+object** stores the pose, **Skip for now** keeps partial work and leaves the box
+in the queue, **Exclude object** records a reason, and **Submit image** (the
+Overview pass) concludes the whole image. If the box changed meanwhile, saving
+or excluding confirms its current version. Reviewers change a reason in the
+Inspector, or place the missing pose on the canvas, as part of one correction.
+
+The server accepts a pose only when every point has an answer and one is on the
+image. A scene adapter's `unfinished` says what is missing beside the decision.
+
 ## Canvas and the box editor
 
 `src/lib/canvas/` is the annotation canvas (decision 04). It is a pure editor
@@ -507,7 +527,8 @@ fixture or test carries a credential.
 ## Live mode
 
 `npm run test:e2e:live` expects `target/debug/labello-server`. Build it with
-`cargo build --locked -p labello-server` from the repository root, or set
+`cargo build --locked -p labello-server` and
+`cargo build --locked -p labello-storage --bins` from the repository root, or set
 `LABELLO_SERVER_BIN`. The setup writes a configuration with a temporary
 datasets root, loopback development login and the preview origin, starts the
 server, and removes the root afterwards.

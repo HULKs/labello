@@ -13,7 +13,10 @@ import {
 	templateFromWire,
 	type PoseTemplate
 } from '#lib/canvas/tools/pose/template.js';
-import type { WorkContent } from '../content.js';
+import type { EditorGeometry, ReviewChange } from '#lib/api/contract.js';
+import { hasPoint } from '#lib/canvas/tools/pose/model.js';
+import { unfinishedPose as copy } from '#lib/strings/en.js';
+import { emptyPose, type WorkContent } from '../content.js';
 import {
 	annotationChanges,
 	dispositionChanges,
@@ -101,7 +104,7 @@ function objectsPass(input: SceneInput): Scene<PoseDraft> {
 					slots: decoded.slots,
 					version,
 					...(source.kind === 'migration'
-						? { link: { kind: 'migration' as const, label: 'Converted from a box' } }
+						? { link: { kind: 'migration' as const, label: copy.guideLabel } }
 						: {})
 				}
 			: undefined;
@@ -119,6 +122,54 @@ function objectsPass(input: SceneInput): Scene<PoseDraft> {
 	};
 }
 
+type DispositionChange = Extract<ReviewChange, { kind: 'disposition' }>;
+
+/**
+ * The pose a reviewer may place on a box the annotator excluded (MIG-27). It
+ * is drafted as the box's new disposition, not as an added annotation.
+ */
+function replacementPose(
+	input: SceneInput,
+	pinned: readonly PoseTemplate[]
+): PoseObject | undefined {
+	const editor = input.item.editor!;
+	const guide = editor.guide;
+	if (input.kind !== 'review' || input.item.source?.kind !== 'migration') return undefined;
+	if (!guide || guide.deleted || guide.disposition.status.kind === 'annotated') return undefined;
+	const group = guide.disposition.objectGroupId;
+	const proposed = dispositionChanges(input.local).find(
+		(change): change is DispositionChange => change.objectGroupId === group
+	)?.replacement;
+	const geometry = proposed?.kind === 'skeleton' ? proposed.geometry : emptyPose(input.item);
+	if (geometry?.kind !== 'pose') return undefined;
+	const decoded = poseFromWire(geometry, templateCatalog(pinned), input.original);
+	return (
+		decoded && {
+			id: guide.outputId,
+			classId: guide.annotation.classId,
+			role: input.editable ? 'editable' : 'locked',
+			template: decoded.template.revision,
+			slots: decoded.slots
+		}
+	);
+}
+
+/** Poses the draft excludes: shown, but no longer editable. */
+function excludedPoses(input: SceneInput): Set<string> {
+	const excluded = new Set(
+		dispositionChanges(input.local).flatMap((change) =>
+			change.replacement.kind === 'exclude' ? [change.objectGroupId] : []
+		)
+	);
+	return new Set(
+		(input.item.editor?.review?.dispositions ?? []).flatMap((entry) =>
+			entry.status.kind === 'annotated' && excluded.has(entry.objectGroupId)
+				? [entry.status.annotationId]
+				: []
+		)
+	);
+}
+
 function wholeImage(input: SceneInput): Scene<PoseDraft> {
 	const editor = input.item.editor!;
 	const pinned = templates(input);
@@ -133,9 +184,11 @@ function wholeImage(input: SceneInput): Scene<PoseDraft> {
 			));
 	// A review of one object edits only that object; the others are context.
 	const focusId = reviewedId(input);
+	const excluded = excludedPoses(input);
+	const replacement = replacementPose(input, pinned);
 	const roles = (objects: PoseObject[]) =>
 		objects.map((object) =>
-			focusId === undefined || object.id === focusId
+			(focusId === undefined || object.id === focusId) && !excluded.has(object.id)
 				? object
 				: { ...object, role: 'context' as const }
 		);
@@ -145,35 +198,86 @@ function wholeImage(input: SceneInput): Scene<PoseDraft> {
 	const pin = canCreate ? pinned[0]?.revision : undefined;
 	return {
 		draft: {
-			objects: roles(current.objects).map((object) =>
-				added.has(object.id) ? { ...object, version: undefined } : object
-			),
+			objects: [
+				...roles(current.objects).map((object) =>
+					added.has(object.id) ? { ...object, version: undefined } : object
+				),
+				...(replacement ? [replacement] : [])
+			],
 			templates: pinned,
 			pin
 		},
 		baseline: { objects: roles(baseline.objects), templates: pinned, pin },
-		focusId: current.objects.find((object) => object.id === focusId)?.id,
+		focusId: replacement?.id ?? current.objects.find((object) => object.id === focusId)?.id,
 		canCreate,
 		unreadable: current.unreadable,
 		guides: guides(input)
 	};
 }
 
+/** The draft's disposition changes after editing the pose on an excluded box. */
+function replaced(input: SceneInput, draft: PoseDraft, id: string): ReviewChange[] {
+	const disposition = input.item.editor!.guide!.disposition;
+	const pose = draft.objects.find((object) => object.id === id);
+	const geometry = pose?.slots.some(hasPoint) ? poseToWire(pose, input.original) : undefined;
+	const rest = dispositionChanges(input.local).filter(
+		(change) =>
+			change.objectGroupId !== disposition.objectGroupId ||
+			(!geometry && change.replacement.kind === 'exclude')
+	);
+	return geometry
+		? [
+				...rest,
+				{
+					kind: 'disposition',
+					objectGroupId: disposition.objectGroupId,
+					expectedVersion: disposition.version,
+					replacement: { kind: 'skeleton', geometry }
+				}
+			]
+		: rest;
+}
+
+/** Every pose the draft would write. */
+function poses(local: WorkContent): Extract<EditorGeometry, { kind: 'pose' }>[] {
+	const written = annotationChanges(local).flatMap((change) =>
+		change.kind === 'remove' ? [] : [change.geometry]
+	);
+	const replacements = dispositionChanges(local).flatMap((change) =>
+		change.replacement.kind === 'skeleton' ? [change.replacement.geometry] : []
+	);
+	const own = local.kind === 'pose' || local.kind === 'box' ? [local] : [];
+	return [...own, ...written, ...replacements].filter((geometry) => geometry.kind === 'pose');
+}
+
 export const poseScene: SceneAdapter<PoseDraft> = {
 	kindId: 'skeleton',
 	build: (input) => (draftsOneObject(input) ? objectsPass(input) : wholeImage(input)),
+	unfinished(local) {
+		let left = 0;
+		for (const { slots } of poses(local)) {
+			if (!slots.some((slot) => slot.state === 'positioned' || slot.state === 'occluded'))
+				return copy.noPoint;
+			left += slots.filter((slot) => slot.state === 'unanswered').length;
+		}
+		return left ? copy.unanswered(left) : undefined;
+	},
 	content(input, scene, draft): WorkContent | undefined {
 		if (draftsOneObject(input)) {
 			const focus = draft.objects.find((object) => object.id === scene.focusId);
 			return focus && poseToWire(focus, input.original);
 		}
-		const list = poseChangesFrom(scene.baseline, draft, input.original);
+		const replacement = replacementPose(input, draft.templates);
+		const objects = draft.objects.filter((object) => object.id !== replacement?.id);
+		const list = poseChangesFrom(scene.baseline, { ...draft, objects }, input.original);
 		if (!list.ok) return undefined;
 		if (input.kind === 'review') {
 			return {
 				kind: 'review',
 				changes: [
-					...dispositionChanges(input.local),
+					...(replacement
+						? replaced(input, draft, replacement.id)
+						: dispositionChanges(input.local)),
 					...list.changes.map((change) => ({ kind: 'annotation' as const, change }))
 				],
 				comment: input.local.kind === 'review' ? input.local.comment : null

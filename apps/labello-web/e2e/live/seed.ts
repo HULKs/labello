@@ -4,7 +4,7 @@ import { expect, type Page } from '@playwright/test';
 export const taskId = 'bounding_box:ball';
 
 /** A small opaque RGBA PNG, generated so the test carries no binary fixture. */
-function png(width: number, height: number): Buffer {
+export function png(width: number, height: number): Buffer {
 	const crcTable = Array.from({ length: 256 }, (_, n) => {
 		let c = n;
 		for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;

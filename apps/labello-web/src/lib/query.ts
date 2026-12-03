@@ -27,7 +27,14 @@ export const queryKeys = {
 export function createQueryClient(): QueryClient {
 	return new QueryClient({
 		defaultOptions: {
-			queries: { retry: false, staleTime: 30_000, refetchOnWindowFocus: false }
+			queries: {
+				retry: false,
+				staleTime: 30_000,
+				refetchOnWindowFocus: false,
+				// The adapter otherwise reports only fields read so far, so data that
+				// arrives before a template first reads it would never appear.
+				notifyOnChangeProps: 'all'
+			}
 		}
 	});
 }

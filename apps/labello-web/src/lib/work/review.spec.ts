@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { recordedReviewWorkspace, type ReviewWorkspace } from '#lib/api/contract.js';
 import { workspace } from '#lib/strings/en.js';
-import { commentLimit, hasCorrection, localProposal, reviewBlock, utf8Length } from './review.js';
+import {
+	commentLimit,
+	hasCorrection,
+	localProposal,
+	reviewBlock,
+	utf8Length,
+	withDisposition
+} from './review.js';
 
 const recorded = recordedReviewWorkspace as unknown as ReviewWorkspace;
 const box = (x: number) => ({ kind: 'box', x, y: 0.1, width: 0.2, height: 0.2 }) as const;
@@ -72,6 +79,43 @@ describe('review rules', () => {
 		]);
 		expect(proposal.changes).toHaveLength(3);
 		expect(localProposal(annotations, recorded, undefined).proposal).toEqual(recorded.proposal);
+	});
+
+	it('replace a converted box’s disposition and drop the excluded pose’s other change', () => {
+		const annotated = {
+			objectGroupId: 'g',
+			version: 3,
+			status: { kind: 'annotated' as const, annotationId: 'a', version: 1 }
+		};
+		const local = {
+			kind: 'review' as const,
+			comment: 'why',
+			changes: [
+				{
+					kind: 'annotation' as const,
+					change: {
+						kind: 'edit' as const,
+						annotationId: 'a',
+						expectedVersion: 1,
+						geometry: box(0.2)
+					}
+				}
+			]
+		};
+		const exclude = { kind: 'exclude' as const, reason: 'other' as const, note: 'Mirror image' };
+		const excluded = withDisposition(local, annotated, exclude);
+		expect(excluded.changes).toEqual([
+			{ kind: 'disposition', objectGroupId: 'g', expectedVersion: 3, replacement: exclude }
+		]);
+		expect(excluded.comment).toBe('why');
+		expect(
+			localProposal(
+				[{ annotationId: 'a', classId: 'robot', geometry: box(0.1), version: 1 }],
+				{ ...recorded, dispositions: [annotated] },
+				excluded
+			).proposal
+		).toEqual([]);
+		expect(withDisposition(excluded, annotated, undefined).changes).toEqual([]);
 	});
 
 	it('show return times in UTC', () => {

@@ -5,7 +5,10 @@
  * decide what to show before a command is sent.
  */
 import type {
+	ConversionGuide,
+	DispositionProposal,
 	EditorAnnotation,
+	OriginalDisposition,
 	ReviewAction,
 	ReviewBlock,
 	ReviewWorkspace
@@ -45,7 +48,8 @@ export function reviewBlock(
 export function localProposal(
 	annotations: readonly EditorAnnotation[],
 	review: ReviewWorkspace,
-	local: WorkContent | undefined
+	local: WorkContent | undefined,
+	guide?: ConversionGuide | null
 ): Pick<ReviewWorkspace, 'changes' | 'proposal' | 'dispositions'> {
 	if (local?.kind !== 'review')
 		return {
@@ -53,11 +57,67 @@ export function localProposal(
 			proposal: review.proposal,
 			dispositions: review.dispositions
 		};
+	const replaced = proposedDispositions(local);
+	const excluded = new Set(
+		review.dispositions.flatMap((entry) =>
+			entry.status.kind === 'annotated' && replaced.get(entry.objectGroupId)?.kind === 'exclude'
+				? [entry.status.annotationId]
+				: []
+		)
+	);
+	const proposal = withChanges(annotations, annotationChanges(local))
+		.annotations.filter((entry) => !excluded.has(entry.annotationId))
+		.map(({ annotationId, classId, geometry }) => ({ annotationId, classId, geometry }));
+	const posed = guide && replaced.get(guide.disposition.objectGroupId);
+	if (guide && posed?.kind === 'skeleton') {
+		proposal.push({
+			annotationId: guide.outputId,
+			classId: guide.annotation.classId,
+			geometry: posed.geometry
+		});
+	}
 	return {
 		changes: local.changes,
-		proposal: withChanges(annotations, annotationChanges(local)).annotations.map(
-			({ annotationId, classId, geometry }) => ({ annotationId, classId, geometry })
-		),
+		proposal,
 		dispositions: review.dispositions
 	};
+}
+
+/** The local draft's replacement for a converted box, by its object group. */
+export function proposedDispositions(
+	local: WorkContent | undefined
+): Map<string, DispositionProposal> {
+	return new Map(
+		local?.kind === 'review'
+			? local.changes.flatMap((change) =>
+					change.kind === 'disposition' ? [[change.objectGroupId, change.replacement]] : []
+				)
+			: []
+	);
+}
+
+/**
+ * The draft with a box's disposition replaced, or back as submitted. An
+ * excluded object carries no other change: its pose is removed with it.
+ */
+export function withDisposition(
+	local: ReviewContent,
+	disposition: OriginalDisposition,
+	replacement: DispositionProposal | undefined
+): ReviewContent {
+	const { status, objectGroupId } = disposition;
+	const annotated = status.kind === 'annotated' ? status.annotationId : undefined;
+	const changes = local.changes.filter((change) =>
+		change.kind === 'disposition'
+			? change.objectGroupId !== objectGroupId
+			: !replacement || change.change.annotationId !== annotated
+	);
+	if (replacement)
+		changes.push({
+			kind: 'disposition',
+			objectGroupId,
+			expectedVersion: disposition.version,
+			replacement
+		});
+	return { ...local, changes };
 }

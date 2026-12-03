@@ -48,6 +48,8 @@ export interface SceneAdapter<Draft = unknown> {
 	build(input: SceneInput): Scene<Draft>;
 	/** The content for a committed editor draft, or undefined when the server would reject it. */
 	content(input: SceneInput, scene: Scene<Draft>, draft: Draft): WorkContent | undefined;
+	/** What an object in `local` still lacks before the server accepts a decision with it. */
+	unfinished?(local: WorkContent): string | undefined;
 }
 
 /**

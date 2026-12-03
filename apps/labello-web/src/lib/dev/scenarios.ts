@@ -16,7 +16,12 @@ import type {
 } from '#lib/api/contract.js';
 import { syntheticFetch } from './canvas/synthetic.js';
 import { recorded, recordedWork } from './fixtures.js';
-import { workbenchHandlers, type WorkbenchControls } from './workbench.js';
+import {
+	administrationControls,
+	administrationHandlers,
+	type AdministrationControls
+} from './administration.js';
+import { workbenchDataset, workbenchHandlers, type WorkbenchControls } from './workbench.js';
 
 /**
  * Named scenarios for development, component tests and the Playwright
@@ -105,6 +110,8 @@ export interface ScenarioControls {
 	committedSaves(): number;
 	/** The workbench scenario's server: its commands and preferences. */
 	workbench: WorkbenchControls;
+	/** The workbench scenario's admin sections. */
+	administration: AdministrationControls;
 }
 
 const api = (path: string) => `*/api${path}`;
@@ -644,7 +651,8 @@ export function createScenarioControls(): ScenarioControls {
 		commandsOffline: false,
 		releaseSaves: () => {},
 		committedSaves: () => 0,
-		workbench: { commands: () => [], continueWithOtherWorkflows: false, reset: () => {} }
+		workbench: { commands: () => [], continueWithOtherWorkflows: false, reset: () => {} },
+		administration: administrationControls()
 	};
 }
 
@@ -711,6 +719,7 @@ export function scenarioHandlers(
 				...session({ accounts: [administrator] }),
 				...imageHandlers(),
 				...workbenchHandlers(controls.workbench),
+				...administrationHandlers(workbenchDataset, controls.administration),
 				...readHandlers()
 			];
 	}

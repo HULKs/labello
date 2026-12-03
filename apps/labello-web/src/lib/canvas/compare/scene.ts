@@ -169,7 +169,10 @@ export function comparisonScene(
 	const byId = new Map(objects.map((object) => [object.id, object]));
 
 	const dispositions = new Map(
-		input.review.dispositions.map((disposition) => [disposition.objectGroupId, disposition])
+		input.review.dispositions.map((disposition, index) => [
+			disposition.objectGroupId,
+			{ status: disposition.status, ordinal: index + 1 }
+		])
 	);
 	const changes: ChangeEntry[] = input.review.changes.map((change, index): ChangeEntry => {
 		if (change.kind === 'disposition') {
@@ -178,7 +181,7 @@ export function comparisonScene(
 			return {
 				key: `disposition:${change.objectGroupId}:${index}`,
 				kind: 'disposition',
-				name: copy.disposition.guide(change.objectGroupId),
+				name: copy.disposition.guide(dispositions.get(change.objectGroupId)?.ordinal ?? 1),
 				words: { detail: `${from} → ${to}`, spoken: `from ${from.toLowerCase()} to ${to}` }
 			};
 		}

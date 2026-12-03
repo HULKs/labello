@@ -46,6 +46,30 @@ export const actionCopy = {
 		label: 'Confirm no objects',
 		description: 'Record that this image has no objects of this class, then open the next one.'
 	},
+	saveObject: {
+		label: 'Save object',
+		description: 'Save this box’s pose and open the next object.'
+	},
+	submitImage: {
+		label: 'Submit image',
+		description: 'Submit the whole image once every box is converted or excluded.'
+	},
+	excludeObject: {
+		label: 'Exclude object',
+		description: 'Record why this box gets no pose.'
+	},
+	confirmExclusion: {
+		label: 'Confirm exclusion',
+		description: 'Record the chosen reason and leave this box without a pose.'
+	},
+	startConversion: {
+		label: 'Start conversion',
+		description: 'Make the boxes of the chosen workflow available for posing.'
+	},
+	cancelConversion: {
+		label: 'Cancel conversion',
+		description: 'Stop the running conversion. Finished poses are kept.'
+	},
 	approve: { label: 'Approve', description: 'Approve this submission and open the next one.' },
 	submitCorrection: {
 		label: 'Submit correction',
@@ -1068,7 +1092,7 @@ export const comparison = {
 		excluded: 'Excluded',
 		skeleton: 'Skeleton proposed',
 		exclude: (reason: string) => `Excluded: ${reason}`,
-		guide: (id: string) => `Guide ${id}`,
+		guide: (ordinal: number) => `Source box ${formatCount(ordinal)}`,
 		reasons: {
 			noValidSkeleton: 'No valid skeleton',
 			insufficientVisibleFeatures: 'Too few visible features',
@@ -1208,6 +1232,18 @@ export const workspace = {
 			bytes: (used: number, limit: number) => `${formatCount(used)} of ${formatCount(limit)} bytes`,
 			tooLong: (limit: number) => `Shorten the comment to ${formatCount(limit)} bytes or fewer.`
 		},
+		conversion: {
+			heading: 'Converted boxes',
+			counts: (annotated: number, excluded: number, pending: number) =>
+				[
+					`${formatCount(annotated)} posed`,
+					`${formatCount(excluded)} excluded`,
+					...(pending ? [`${formatCount(pending)} left`] : [])
+				].join(', '),
+			changeReason: 'Change reason',
+			keep: 'Keep as submitted',
+			proposed: 'Your correction'
+		},
 		submitObjects: 'Submit this object’s correction and open the next object.',
 		submitOverview: 'Submit your corrections to this image and open the next image.',
 		blocked: {
@@ -1221,4 +1257,141 @@ export const workspace = {
 				'Another reviewer is available for this image. Labello opens independent work first.'
 		} satisfies Record<ReviewBlock, string>
 	}
+};
+
+/** Why a pose can't be submitted yet: the server needs an answer for every point. */
+export const unfinishedPose = {
+	noPoint: 'Place at least one point.',
+	unanswered: (count: number) =>
+		count === 1 ? 'Answer 1 more point.' : `Answer ${formatCount(count)} more points.`,
+	guideLabel: 'a box'
+};
+
+/** Converting boxes to poses in the annotation workspace (package 34). */
+export const guide = {
+	heading: 'Source box',
+	from: (workflow: string, version: number) => `From ${workflow}, box version ${version}.`,
+	changed: (version: number) =>
+		`The box changed after the conversion started (now version ${version}). The canvas shows the box as it was. Saving or excluding accepts the new version.`,
+	moved: (version: number) =>
+		`The box has been edited since (now version ${version}). The canvas shows the box as it was.`,
+	deleted: 'The box was deleted after the conversion started. This object can only be excluded.',
+	saved: 'A pose is saved for this box. Saving again replaces it.',
+	excluded: (reason: string) => `Excluded: ${reason}.`,
+	skipLabel: 'Skip for now',
+	exclude: {
+		title: 'Exclude this object?',
+		body: 'The box gets no pose. The reason stays in the image’s history, and a reviewer can change it.',
+		correctionBody:
+			'The box gets no pose. This is part of your correction and is sent when you submit it.',
+		category: 'Reason',
+		choose: 'Choose a reason',
+		note: 'Note',
+		noteHelp: (used: number, limit: number) =>
+			`Optional. ${formatCount(used)} of ${formatCount(limit)} bytes.`,
+		noteRequiredHelp: 'Say what the reason is.',
+		noteTooLong: (limit: number) => `Shorten the note to ${formatCount(limit)} bytes or fewer.`,
+		confirm: 'Exclude object'
+	}
+};
+
+/** Admin, Automation: converting a box workflow into poses (package 34). */
+export const conversion = {
+	title: 'Convert boxes to poses',
+	intro:
+		'Annotators pose each box one by one. The boxes stay as they are, and labeling them can continue.',
+	source: 'Boxes from',
+	destination: 'Poses go to',
+	newWorkflow: 'A new workflow',
+	copyFrom: 'Copy points and instructions from',
+	newId: 'New workflow ID',
+	newIdHelp: 'Also its name until you rename it in Schema.',
+	idErrors: {
+		invalid: 'Enter an ID of up to 128 bytes without slashes.',
+		taken: 'A workflow with this ID exists. Choose another ID.'
+	},
+	noSources: {
+		title: 'No boxes to convert',
+		body: 'Converting needs an enabled box workflow with exactly one class. Add one in Schema.'
+	},
+	noDestinations: {
+		title: 'No matching pose workflow',
+		body: (className: string) =>
+			`Add a pose workflow for ${className} in Schema. It defines the points to place.`
+	},
+	loadFailed: 'Couldn’t load this dataset’s workflows.',
+	retry: 'Try again',
+	preview: 'What will be converted',
+	rows: {
+		images: 'Images',
+		boxes: 'Boxes',
+		annotated: 'Already posed',
+		excluded: 'Excluded',
+		outstanding: 'Left to pose',
+		conflicts: 'Boxes changed since'
+	},
+	conflictsHelp:
+		'Annotators see the changed box and confirm it with the pose. Nothing is overwritten.',
+	counting: 'Counting boxes…',
+	counted: 'Up to date.',
+	countFailed: 'Couldn’t count the boxes. Check your connection and try again.',
+	cannotStart: 'This conversion can’t start yet:',
+	blocked: {
+		noSource: 'Choose the boxes to convert.',
+		noDestination: 'Choose where the poses go.',
+		id: 'Fix the new workflow’s ID.',
+		counting: 'Wait for the count.',
+		failed: 'The boxes couldn’t be counted.',
+		blockers: 'Resolve what’s listed above.'
+	},
+	configurationChanged:
+		'One of these workflows changed since its conversion started. Restore its settings to continue.',
+	/** The server's reasons (`conversion_jobs/plan.rs`) in this client's words. */
+	ineligible: (reason: string) => ineligibleReasons[reason] ?? `The server says: ${reason}.`,
+	changed: {
+		title: 'The boxes changed',
+		body: 'The count above is new. Check it, then start again.'
+	},
+	failed: 'The conversion didn’t start. Nothing changed. Try again.',
+	started: 'Conversion started.',
+	runs: 'Conversions',
+	noRuns: 'No conversion has run on this dataset.',
+	runsFailed: 'Couldn’t load the conversions.',
+	progress: (processed: number, total: number | null | undefined) =>
+		total == null
+			? `${formatCount(processed)} images prepared`
+			: `${formatCount(processed)} of ${formatCount(total)} images prepared`,
+	runCounts: (counts: { annotated: number; excluded: number; outstanding: number }) =>
+		`${formatCount(counts.annotated)} posed, ${formatCount(counts.excluded)} excluded, ${formatCount(counts.outstanding)} left`,
+	resume: 'Canceled. Choose the same workflows and start again to continue; finished poses count.',
+	cancelFailed: 'Couldn’t cancel. The conversion may have finished already.',
+	states: {
+		queued: 'Waiting',
+		scanning: 'Preparing',
+		publishing: 'Preparing images',
+		cancelPending: 'Canceling',
+		completed: 'Ready to pose',
+		cancelled: 'Canceled',
+		failed: 'Failed',
+		interrupted: 'Interrupted',
+		inputsChanged: 'Stopped: inputs changed',
+		expired: 'Expired'
+	} as Record<string, string>
+};
+
+const ineligibleReasons: Record<string, string> = {
+	'Upgrade the dataset to v4 before converting a task':
+		'This dataset uses an older storage version. Ask the server operator to upgrade it.',
+	'Map the destination template before conversion':
+		'The pose workflow’s points haven’t been saved in the current format. Save it once in Schema.',
+	'Destination already has annotation work':
+		'The pose workflow already has work of its own. Choose a new workflow instead.',
+	'Destination already uses different guides':
+		'The pose workflow is already being filled from other boxes. Choose a new workflow instead.',
+	'Source and destination must use the same single class':
+		'Both workflows have to use the same single class.',
+	'This task already belongs to a conversion': 'This conversion is already running or finished.',
+	'Select enabled workflows with compatible guide tasks':
+		'Both workflows have to be enabled, and the pose workflow can’t be filled from other boxes.',
+	'Too many guides on one image': 'An image has more boxes than one conversion can hold.'
 };

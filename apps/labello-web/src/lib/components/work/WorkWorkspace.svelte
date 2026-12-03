@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { untrack, type Snippet } from 'svelte';
+	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
+		Ban,
 		ChevronLeft,
 		Fullscreen,
 		Hand,
@@ -13,7 +14,13 @@
 		SkipForward,
 		ZoomIn
 	} from '@lucide/svelte';
-	import type { QueueChoices, WorkKind, WorkspaceItem } from '#lib/api/contract.js';
+	import type {
+		ExclusionCategory,
+		OriginalDisposition,
+		QueueChoices,
+		WorkKind,
+		WorkspaceItem
+	} from '#lib/api/contract.js';
 	import type { ActionId } from '#lib/actions/catalog.js';
 	import { offerAction, useActions } from '#lib/actions/registry.svelte.js';
 	import { offerEditingActions, offerViewportActions } from '#lib/canvas/actions.svelte.js';
@@ -43,7 +50,13 @@
 	import { Touchline } from '#lib/components/ui/touchline/index.js';
 	import { createRendererPalette } from '#lib/design/palette.js';
 	import { findFeedback } from '#lib/feedback/feedback.svelte.js';
-	import { canvas as canvasCopy, start, work as copy, workspace } from '#lib/strings/en.js';
+	import {
+		canvas as canvasCopy,
+		guide as guideCopy,
+		start,
+		work as copy,
+		workspace
+	} from '#lib/strings/en.js';
 	import { itemContent, sameContent, type WorkContent } from '#lib/work/content.js';
 	import {
 		sameSelection,
@@ -56,8 +69,10 @@
 		commentLimit,
 		hasCorrection,
 		localProposal,
+		proposedDispositions,
 		reviewBlock,
-		utf8Length
+		utf8Length,
+		withDisposition
 	} from '#lib/work/review.js';
 	import { fillViewport } from '#lib/work/fill-viewport.js';
 	import { workflowQuery } from '#lib/work/route.js';
@@ -69,6 +84,9 @@
 	} from '#lib/work/workspace-data.svelte.js';
 	import { taskById } from '#lib/api/dataset-schema.js';
 	import { reviewFeedback } from '#lib/api/reasons.js';
+	import DispositionList from './DispositionList.svelte';
+	import ExcludeDialog from './ExcludeDialog.svelte';
+	import GuidePanel from './GuidePanel.svelte';
 	import OutcomeNotice from './OutcomeNotice.svelte';
 	import ReasonList from './ReasonList.svelte';
 	import ReviewPanel from './ReviewPanel.svelte';
@@ -94,8 +112,7 @@
 		datasetId,
 		selection,
 		imageFetch,
-		reads,
-		passExtras
+		reads
 	}: {
 		work: WorkCoordinator;
 		kind: WorkKind;
@@ -105,8 +122,6 @@
 		imageFetch?: ImageFetch;
 		/** The dataset reads; the shell's queries by default. */
 		reads?: WorkspaceReads;
-		/** Extra Inspector content for a pass, such as the migration decisions. */
-		passExtras?: Snippet<[{ item: WorkspaceItem; target: ItemIdentity | undefined }]>;
 	} = $props();
 
 	const feedback = findFeedback();
@@ -258,20 +273,67 @@
 			? reviewBlock(review, reviewChanged ? 'submitCorrection' : 'approveUnchanged')
 			: undefined
 	);
+	// --- conversion: one source box at a time, then the whole image --------------------
+
+	const guide = $derived(editorProjection?.guide ?? undefined);
+	/** The annotator's item is one source box to pose or exclude. */
+	const converting = $derived(kind === 'annotation' && !!guide);
+	const isPrediction = $derived(shown?.source?.kind === 'prelabel');
+	/** Why the object or image can't be decided yet, beside the decision. */
+	const unfinished = $derived(
+		converting && guide?.deleted
+			? guideCopy.deleted
+			: local
+				? adapter?.unfinished?.(local)
+				: undefined
+	);
+	const proposals = $derived(proposedDispositions(local));
+	const dispositions = $derived(review?.dispositions ?? []);
+	let excluding = $state(false);
+	let exclusionChoice = $state.raw<
+		{ reason: ExclusionCategory; note: string | null } | undefined
+	>();
+	let exclusionProblem = $state<string | undefined>();
+	let excluded = $state.raw<OriginalDisposition | undefined>();
+	const exclusion = $derived.by(() => {
+		const proposed = excluded && proposals.get(excluded.objectGroupId);
+		if (proposed?.kind === 'exclude') return proposed;
+		return excluded?.status.kind === 'excluded' ? excluded.status : undefined;
+	});
+
+	function askToExclude(disposition: OriginalDisposition | undefined) {
+		excluded = disposition;
+		excluding = !!disposition;
+	}
+
+	function proposeDisposition(
+		disposition: OriginalDisposition,
+		replacement: Parameters<typeof withDisposition>[2]
+	) {
+		if (local?.kind === 'review')
+			work.edit(target, withDisposition(local, disposition, replacement));
+	}
+
 	const primary = $derived<ActionId>(
 		kind === 'review'
 			? reviewChanged
 				? 'submitCorrection'
 				: 'approve'
-			: pass === 'overview'
-				? objectCount === 0
-					? 'confirmNoObjects'
-					: task?.review === 'approval'
-						? 'submitAndNext'
+			: converting
+				? 'saveObject'
+				: pass === 'overview' && task?.guideTaskId
+					? 'submitImage'
+					: pass === 'overview'
+						? objectCount === 0
+							? 'confirmNoObjects'
+							: task?.review === 'approval'
+								? 'submitAndNext'
+								: 'confirmAndNext'
 						: 'confirmAndNext'
-				: 'confirmAndNext'
 	);
 	const primaries: ActionId[] = [
+		'saveObject',
+		'submitImage',
 		'confirmAndNext',
 		'submitAndNext',
 		'confirmNoObjects',
@@ -283,6 +345,7 @@
 			// A reviewer never decides about an image or object that is not on screen (REV-07).
 			(kind !== 'review' || (!!source.picture && !!editor)) &&
 			!reviewBlocked &&
+			!unfinished &&
 			!(kind === 'review' && reviewChanged && commentTooLong)
 	);
 	for (const id of primaries) {
@@ -301,15 +364,43 @@
 		// On poses N marks a point Not present; a refused mark must never submit instead.
 		enabled: () => canConclude && primary === 'submitCorrection' && !poseEditor
 	});
-	const isPrediction = $derived(shown?.source?.kind === 'prelabel');
 	offerAction('acceptSuggestion', {
 		run: () => work.confirm(target),
-		enabled: () => canDecide && isPrediction
+		enabled: () => canConclude && isPrediction
 	});
 	offerAction('discardSuggestion', {
 		run: () => work.decide(target, { kind: 'deleteSuggestion' }),
 		enabled: () => canDecide && isPrediction
 	});
+	offerAction('excludeObject', {
+		run: () => askToExclude(kind === 'review' ? dispositions[0] : guide?.disposition),
+		// In Overview a reviewer picks the box from the list in the Inspector.
+		enabled: () =>
+			kind === 'review' ? editable && dispositions.length === 1 : canDecide && converting
+	});
+	const choosing = $derived(excluding && !!exclusionChoice);
+	// svelte-ignore state_referenced_locally
+	offerAction(
+		'confirmExclusion',
+		kind === 'review'
+			? {
+					run: () => {
+						if (excluded && exclusionChoice)
+							proposeDisposition(excluded, { kind: 'exclude', ...exclusionChoice });
+						excluding = false;
+					},
+					enabled: () => choosing && editable,
+					disabledReason: () => exclusionProblem
+				}
+			: {
+					run: () => {
+						work.decide(target, { kind: 'exclude', ...exclusionChoice! });
+						excluding = false;
+					},
+					enabled: () => choosing && canDecide,
+					disabledReason: () => exclusionProblem
+				}
+	);
 	offerAction('previous', {
 		run: () => work.decide(target, { kind: 'previous' }),
 		enabled: () => canDecide && !!editorProjection?.history.previous
@@ -338,7 +429,7 @@
 		return comparisonScene(
 			{
 				originals: editorProjection.annotations,
-				review: localProposal(editorProjection.annotations, review, local)
+				review: localProposal(editorProjection.annotations, review, local, guide)
 			},
 			{ original, templates },
 			className
@@ -591,17 +682,19 @@
 	]);
 
 	const unavailable = $derived(
-		claimed && reviewBlocked
-			? workspace.review.blocked[reviewBlocked]
-			: claimed && kind === 'review' && reviewChanged && commentTooLong
-				? workspace.review.comment.tooLong(commentLimit)
-				: claimed || !selection
-					? undefined
-					: readOnly
-						? workspace.unavailable.readOnly
-						: started
-							? workspace.unavailable.waiting
-							: workspace.unavailable.notStarted
+		claimed?.displayed && unfinished
+			? unfinished
+			: claimed && reviewBlocked
+				? workspace.review.blocked[reviewBlocked]
+				: claimed && kind === 'review' && reviewChanged && commentTooLong
+					? workspace.review.comment.tooLong(commentLimit)
+					: claimed || !selection
+						? undefined
+						: readOnly
+							? workspace.unavailable.readOnly
+							: started
+								? workspace.unavailable.waiting
+								: workspace.unavailable.notStarted
 	);
 	const progress = $derived(completionCounts(data.progress.data));
 	const moved = $derived(!!draft && isPrediction && !sameContent(draft.local, draft.original));
@@ -634,7 +727,7 @@
 			{editor}
 			image={source.original}
 			{palette}
-			source={shown.source}
+			source={guide ? undefined : shown.source}
 			{moved}
 			classIds={task?.classIds ?? editorProjection?.classIds ?? []}
 			bind:newClass
@@ -661,6 +754,26 @@
 						</Button>
 					</p>
 				{/if}
+				{#if guide}
+					<GuidePanel
+						{guide}
+						recorded={!review}
+						workflow={taskById(schema, task?.guideTaskId ?? undefined)?.name ??
+							task?.guideTaskId ??
+							''}
+					/>
+				{/if}
+				{#if dispositions.length}
+					<div class="px-4">
+						<DispositionList
+							{dispositions}
+							{proposals}
+							{editable}
+							onexclude={askToExclude}
+							onkeep={(entry: OriginalDisposition) => proposeDisposition(entry, undefined)}
+						/>
+					</div>
+				{/if}
 				{#if review}
 					<ReviewPanel
 						{review}
@@ -672,7 +785,6 @@
 						onshow={showChange}
 					/>
 				{/if}
-				{#if passExtras}{@render passExtras({ item: shown, target })}{/if}
 			{/snippet}
 			{#snippet footer()}
 				<div class="flex flex-wrap gap-2 border-t border-lb-rule px-4 pt-4">
@@ -994,9 +1106,18 @@
 				<ActionButton id="previous" iconOnly={!wide.current}>
 					{#snippet icon()}<ChevronLeft aria-hidden="true" />{/snippet}
 				</ActionButton>
-				<ActionButton id="skip" iconOnly={!wide.current}>
+				<ActionButton
+					id="skip"
+					iconOnly={!wide.current}
+					label={converting ? guideCopy.skipLabel : undefined}
+				>
 					{#snippet icon()}<SkipForward aria-hidden="true" />{/snippet}
 				</ActionButton>
+				{#if converting}
+					<ActionButton id="excludeObject" iconOnly={!wide.current}>
+						{#snippet icon()}<Ban aria-hidden="true" />{/snippet}
+					</ActionButton>
+				{/if}
 			</div>
 			{#if visible}
 				<!-- The bar measures labels in an invisible row; keep that row from widening the page. -->
@@ -1036,6 +1157,14 @@
 		{/if}
 	</div>
 </div>
+
+<ExcludeDialog
+	bind:open={excluding}
+	bind:choice={exclusionChoice}
+	bind:problem={exclusionProblem}
+	body={kind === 'review' ? guideCopy.exclude.correctionBody : guideCopy.exclude.body}
+	initial={exclusion}
+/>
 
 {#if !wide.current}
 	<Drawer

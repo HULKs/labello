@@ -137,3 +137,10 @@ export type VersionReviewReceipt = Schemas['VersionReviewReceipt'];
 export type SuppressedAnnotation = Schemas['SuppressedAnnotation'];
 export type DispositionState = Schemas['DispositionState'];
 export { default as recordedReviewWorkspace } from '../../../../../crates/labello-contract/fixtures/review-workspace.json';
+
+// In-place conversion (package 34).
+export type ConvertTask = Schemas['ConvertTask'];
+export type ConversionPreview = Schemas['ConversionPreview'];
+export type ConversionCounts = Schemas['ConversionCounts'];
+export type ConversionBlocker = Schemas['ConversionBlocker'];
+export type StartConversion = Schemas['StartConversion'];
