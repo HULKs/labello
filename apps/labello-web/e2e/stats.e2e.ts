@@ -147,7 +147,9 @@ test.describe('statistics', () => {
 		page
 	}) => {
 		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
-		const opener = page.getByRole('banner').getByRole('button', { name: 'Statistics' });
+		const opener = page
+			.getByRole('banner')
+			.getByRole('button', { name: 'Statistics', exact: true });
 		await opener.click();
 		const dialog = statistics(page);
 		await dialog.getByRole('tab', { name: 'Progress' }).focus();
