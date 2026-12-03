@@ -18,6 +18,8 @@
 	import BrandMark from './BrandMark.svelte';
 	import ConnectionStatus from './ConnectionStatus.svelte';
 	import NavDrawer from './NavDrawer.svelte';
+	import Presence from './Presence.svelte';
+	import WorkspaceStreak from './WorkspaceStreak.svelte';
 
 	const shell = useShell();
 
@@ -104,6 +106,15 @@
 		{#if signedIn}
 			<ConnectionStatus />
 			<ActivityIndicator />
+			{#key JSON.stringify([signedIn.account.userId, datasetId])}
+				{#if !datasetId || dataset}<Presence userId={signedIn.account.userId} {datasetId} />{/if}
+				{#if dataset}<WorkspaceStreak
+						userId={signedIn.account.userId}
+						datasetId={dataset.datasetId}
+						name={dataset.name}
+						onstatistics={openStatistics}
+					/>{/if}
+			{/key}
 			<Tooltip text={copy.statistics}>
 				{#snippet children(props)}
 					<Button
@@ -136,6 +147,8 @@
 {#if signedIn}
 	<NavDrawer
 		bind:open={drawerOpen}
+		{dataset}
+		userId={signedIn.account.userId}
 		{nav}
 		{current}
 		{href}

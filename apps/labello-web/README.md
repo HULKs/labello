@@ -44,6 +44,14 @@ only.
 
 ## Shell, routes and identity
 
+The signed-in shell lists active lease holders from `GET /presence`. In a
+workspace it shows holders in that dataset. The dataset list shows holders
+within the account’s grants. Avatar requests omit credentials and referrers,
+and fall back to initials. The workspace streak opens Statistics and reports
+both confirmed-item goals, the sampled server UTC day and the last update from
+`GET /datasets/{id}/stats/me`. It moves into the navigation drawer on compact
+screens. A dataset event, reconnect or UTC rollover refreshes the sample.
+
 - **Routes** (decision 15): `/login`, `/about`, `/datasets`, `/datasets/new`,
   `/imports/:jobId`, `/datasets/:id` (opens the first screen the roles reach),
   `/datasets/:id/annotate`, `/review`, `/inspect` and
