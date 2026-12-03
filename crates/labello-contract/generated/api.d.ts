@@ -116,6 +116,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/import-roots/{root_id}/browse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["browseImportRoot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/imports/{import_id}/source/browse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["browseImportSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/images/{image_id}/review-submitters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["imageReviewSubmitters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["imageReviewSubmittersHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/imports/{import_id}/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["importDiagnosticExamples"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["importDiagnosticExamplesHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/presence": {
         parameters: {
             query?: never;
@@ -638,6 +702,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["predictionDryRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/predictions/scope/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["previewPredictionScope"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/predictions/scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["changePredictionScope"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1260,7 +1356,7 @@ export interface components {
             revision?: string | null;
         };
         /** @enum {string} */
-        AnnotationAction: "resolveGuide" | "confirmSuggestion" | "confirmSuggestionDeletion" | "saveDraft" | "confirm" | "skip" | "previous" | "forward" | "leave";
+        AnnotationAction: "createDiscovery" | "editDiscovery" | "removeDiscovery" | "revisitGuide" | "reconcileCompanion" | "resolveGuide" | "confirmSuggestion" | "confirmSuggestionDeletion" | "saveDraft" | "confirm" | "skip" | "previous" | "forward" | "leave";
         /** @enum {string} */
         AnnotationBlockReason: "independentReviewerRequired" | "noSubstantiveChanges" | "requiresUpgradedDataset" | "historyBoundary";
         AnnotationCommand: {
@@ -1285,6 +1381,7 @@ export interface components {
             receipt: components["schemas"]["ConfirmationReceipt"];
             target: components["schemas"]["WorkspaceTarget"];
         } | {
+            discoveryId?: string | null;
             /** @constant */
             outcome: "committed";
             receipt: components["schemas"]["ConfirmationReceipt"];
@@ -1307,6 +1404,7 @@ export interface components {
             blocked: components["schemas"]["EditorBlock"][];
             capabilities: components["schemas"]["AnnotationAction"][];
             classIds: string[];
+            companionGuides?: components["schemas"]["CompanionGuide"][];
             conversion?: components["schemas"]["ImageConversion"] | null;
             draft?: components["schemas"]["AnnotationDraft"] | null;
             guide?: components["schemas"]["ConversionGuide"] | null;
@@ -1321,6 +1419,37 @@ export interface components {
             template?: components["schemas"]["EditorTemplate"] | null;
         };
         AnnotationIntent: {
+            geometry: components["schemas"]["EditorGeometry"];
+            /** @constant */
+            kind: "createDiscovery";
+        } | {
+            annotationId: string;
+            /** Format: uint32 */
+            expectedVersion: number;
+            geometry: components["schemas"]["EditorGeometry"];
+            /** @constant */
+            kind: "editDiscovery";
+        } | {
+            annotationId: string;
+            /** Format: uint32 */
+            expectedVersion: number;
+            /** @constant */
+            kind: "removeDiscovery";
+        } | {
+            /** Format: uint32 */
+            expectedDispositionVersion: number;
+            /** @constant */
+            kind: "revisitGuide";
+            objectGroupId: string;
+        } | {
+            annotationId: string;
+            /** Format: uint32 */
+            expectedBoxVersion?: number | null;
+            /** Format: uint32 */
+            expectedSkeletonVersion: number;
+            /** @constant */
+            kind: "reconcileCompanion";
+        } | {
             disposition: components["schemas"]["DispositionProposal"];
             /** @constant */
             kind: "resolveGuide";
@@ -1409,6 +1538,29 @@ export interface components {
             source: components["schemas"]["ObjectSource"];
             taskId: string;
         };
+        BrowseImportSourceRequest: {
+            mode: components["schemas"]["ImportSourceBrowseMode"];
+            /**
+             * Format: uint32
+             * @default 0
+             */
+            offset?: number;
+            profile?: components["schemas"]["ImportProfile"] | null;
+            /** @default  */
+            relativePath?: string;
+        };
+        BrowseRootPath: {
+            root_id: string;
+        };
+        BrowseServerImportRootRequest: {
+            /**
+             * Format: uint32
+             * @default 0
+             */
+            offset?: number;
+            /** @default  */
+            relativePath?: string;
+        };
         BuildIdentity: {
             releaseTag: string | null;
             sourceCommit: string | null;
@@ -1419,6 +1571,11 @@ export interface components {
         };
         CatalogPath: {
             dataset_id: string;
+        };
+        ChangePredictionScope: {
+            action: components["schemas"]["ScopeAction"];
+            revision: string;
+            scope: components["schemas"]["ScopeSelection"];
         };
         ChangedPath: {
             currentBlake3: string;
@@ -1446,6 +1603,16 @@ export interface components {
         CocoCrowdPolicy: "block" | "incomplete" | "exclude_image_task";
         /** @enum {string} */
         CocoStructurePolicy: "canonical" | "bbox_compatibility";
+        CompanionGuide: {
+            boxAnnotationId: string;
+            /** Format: uint32 */
+            boxVersion: number;
+            edges: string[][];
+            keypoints: components["schemas"]["GuideKeypoint"][];
+            skeletonAnnotationId: string;
+            /** Format: uint32 */
+            skeletonVersion: number;
+        };
         /** @enum {string} */
         CompanionStatus: "derived" | "independent" | "missing";
         CompatibilityOption: {
@@ -2074,6 +2241,8 @@ export interface components {
         };
         EditorSuggestion: {
             classId: string;
+            /** Format: float */
+            confidence: number;
             geometry: components["schemas"]["EditorGeometry"];
             suggestionId: string;
         };
@@ -2222,6 +2391,10 @@ export interface components {
         };
         /** @enum {string} */
         GeometryBoundsPolicy: "reject" | "clip";
+        GuideKeypoint: {
+            name: string;
+            slot: components["schemas"]["EditorSlot"];
+        };
         HistoryCursor: {
             forward: boolean;
             previous: boolean;
@@ -2260,6 +2433,26 @@ export interface components {
             exhaustive: boolean;
             groundTruth: boolean;
             provenance: string;
+        };
+        ImportBrowseEntry: {
+            /** @default null */
+            fileId: string | null;
+            kind: components["schemas"]["ImportBrowseEntryKind"];
+            name: string;
+            relativePath: string;
+        };
+        /** @enum {string} */
+        ImportBrowseEntryKind: "directory" | "file";
+        ImportBrowsePage: {
+            /** @default [] */
+            entries: components["schemas"]["ImportBrowseEntry"][];
+            /**
+             * Format: uint32
+             * @default null
+             */
+            nextOffset: number | null;
+            /** @default  */
+            relativePath: string;
         };
         ImportCategoryMappingRequest: {
             classId: string;
@@ -2303,6 +2496,76 @@ export interface components {
             descriptors: components["schemas"]["DescriptorSuggestion"][];
             suggestedDatasetId: string;
             suggestedName: string;
+        };
+        ImportDiagnostic: {
+            code: string;
+            diagnosticId: string;
+            /**
+             * @default {
+             *       "blocksCommit": false,
+             *       "changesCoverage": false,
+             *       "discardsMetadata": false,
+             *       "requiresAcknowledgement": false
+             *     }
+             */
+            impact?: components["schemas"]["ImportDiagnosticImpact"];
+            /** @default  */
+            safeSummary?: string;
+            severity: components["schemas"]["ImportDiagnosticSeverity"];
+            /** @default null */
+            source?: components["schemas"]["ImportDiagnosticSourceReference"] | null;
+            sourceProfile: components["schemas"]["ImportProfile"];
+        };
+        ImportDiagnosticImpact: {
+            /** @default false */
+            blocksCommit?: boolean;
+            /** @default false */
+            changesCoverage?: boolean;
+            /** @default false */
+            discardsMetadata?: boolean;
+            /** @default false */
+            requiresAcknowledgement?: boolean;
+        };
+        /** @enum {string} */
+        ImportDiagnosticSeverity: "error" | "warning_requires_ack" | "warning" | "info" | "unknown";
+        ImportDiagnosticSourceReference: {
+            /** @default null */
+            annotationId?: string | null;
+            /** @default null */
+            categoryId?: string | null;
+            /**
+             * Format: uint64
+             * @default null
+             */
+            line?: number | null;
+            /** @default null */
+            relativePath?: string | null;
+            /** @default null */
+            sourceImageId?: string | null;
+        };
+        ImportDiagnosticsPage: {
+            /** @default [] */
+            diagnostics?: components["schemas"]["ImportDiagnostic"][];
+            /** @default null */
+            nextCursor?: string | null;
+            /**
+             * Format: uint64
+             * @default 0
+             */
+            total?: number;
+        };
+        ImportDiagnosticsQuery: {
+            /** @default null */
+            code?: string | null;
+            /** @default null */
+            cursor?: string | null;
+            /**
+             * Format: uint32
+             * @default 100
+             */
+            limit?: number;
+            /** @default null */
+            severity?: components["schemas"]["ImportDiagnosticSeverity"] | null;
         };
         ImportDraft: {
             acceptedHash?: string | null;
@@ -2360,6 +2623,9 @@ export interface components {
         };
         /** @enum {string} */
         ImportGeometryPolicy: "direct" | "keypoint_envelope_v1" | "manual_box_guide_v1" | "box_relative_template_v1" | "omit";
+        ImportJobPath: {
+            import_id: string;
+        };
         ImportMappingParameter: {
             name: string;
             /** Format: double */
@@ -2405,6 +2671,8 @@ export interface components {
             sourceKeypointNames: string[];
             targetTaskId: string;
         };
+        /** @enum {string} */
+        ImportSourceBrowseMode: "descriptors" | "images";
         ImportSourceCapabilities: {
             available: boolean;
             serverRoots: components["schemas"]["ServerImportRoot"][];
@@ -2829,6 +3097,25 @@ export interface components {
             configId: string;
             workflowId: string;
         };
+        PredictionScopePreview: {
+            /** Format: uint32 */
+            affectedRuns: number;
+            /** Format: uint32 */
+            retainedResults: number;
+            revision: string;
+            scopes: components["schemas"]["PredictionScopeState"][];
+        };
+        PredictionScopeRequest: {
+            action: components["schemas"]["ScopeAction"];
+            scope: components["schemas"]["ScopeSelection"];
+        };
+        PredictionScopeState: {
+            configId: string;
+            paused: boolean;
+            runId?: string | null;
+            updatedAt?: string | null;
+            workflowId: string;
+        };
         PredictionSelection: {
             workflowIds: string[];
         };
@@ -3078,6 +3365,14 @@ export interface components {
             /** @constant */
             status: "unsupported";
         };
+        /** @description Public presentation for a submission author, scoped to one image and workflow. */
+        ReviewSubmitter: {
+            githubLogin?: string | null;
+            githubUserId?: string | null;
+            imageId: string;
+            taskId: string;
+            userId: string;
+        };
         ReviewWorkspace: {
             changes: components["schemas"]["ReviewChange"][];
             comment?: string | null;
@@ -3093,6 +3388,25 @@ export interface components {
         };
         Scope: {
             datasetId?: string | null;
+        };
+        /** @enum {string} */
+        ScopeAction: "reset" | "resume";
+        ScopeSelection: {
+            /** @constant */
+            kind: "dataset";
+        } | {
+            /** @constant */
+            kind: "workflow";
+            workflowId: string;
+        } | {
+            configId: string;
+            /** @constant */
+            kind: "model";
+        } | {
+            configId: string;
+            /** @constant */
+            kind: "intersection";
+            workflowId: string;
         };
         ServerImportRoot: {
             displayName: string;
@@ -3966,6 +4280,226 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    browseImportRoot: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                root_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowseServerImportRootRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBrowsePage"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    browseImportSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowseImportSourceRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBrowsePage"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    imageReviewSubmitters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewSubmitter"][];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    imageReviewSubmittersHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    importDiagnosticExamples: {
+        parameters: {
+            query?: {
+                code?: string | null;
+                cursor?: string | null;
+                limit?: number;
+                severity?: components["schemas"]["ImportDiagnosticSeverity"] | null;
+            };
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportDiagnosticsPage"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    importDiagnosticExamplesHead: {
+        parameters: {
+            query?: {
+                code?: string | null;
+                cursor?: string | null;
+                limit?: number;
+                severity?: components["schemas"]["ImportDiagnosticSeverity"] | null;
+            };
+            header?: never;
+            path: {
+                import_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -5022,6 +5556,8 @@ export interface operations {
                                     /** Format: int64 */
                                     displayedScore?: number | null;
                                 }[];
+                                /** Format: date */
+                                earliestActivityDay?: string | null;
                                 opening: {
                                     /** Format: uint */
                                     accepted: number;
@@ -6788,6 +7324,97 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PredictionDryRun"];
                 };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    previewPredictionScope: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PredictionScopeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PredictionScopePreview"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    changePredictionScope: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePredictionScope"];
+            };
+        };
+        responses: {
+            /** @description no content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             409: {
                 headers: {

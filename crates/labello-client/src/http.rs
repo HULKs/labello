@@ -583,6 +583,7 @@ mod tests {
                 relative_path: String::new(),
                 offset: 0,
                 mode: crate::ImportSourceBrowseMode::Descriptors,
+                profile: None,
             },
         )
         .await

@@ -66,11 +66,14 @@ async fn migration_pose_item_preserves_prediction_origin_and_updates_its_compani
         class_id: provenance.class_id.clone(),
         confidence: 0.9,
         geometry: geometry.clone(),
-        evidence: Some(Box::new(PrelabelEvidence {
-            provenance: provenance.clone(),
-            predicted_geometry: geometry.clone(),
-            signature: "fixture".into(),
-        })),
+        evidence: Some(Box::new(
+            crate::prelabel::signed_fixture_evidence(
+                f._temp.path(),
+                provenance.clone(),
+                geometry.clone(),
+            )
+            .await,
+        )),
     };
     repo.prepare_workflow_predictions(
         &f.image_id,
@@ -2667,7 +2670,7 @@ async fn fixture_with_skeleton_spec(
     skeleton_spec: SkeletonSpec,
 ) -> Fixture {
     let temp = tempfile::tempdir().unwrap();
-    let repository = DatasetRepository::new(temp.path());
+    let repository = DatasetRepository::new(temp.path().join("ds"));
     let image_id = ImageId::from("img_1");
     let guide_task_id = TaskId::from("bounding_box:person");
     let task_id = TaskId::from("skeleton:person");
@@ -4006,7 +4009,7 @@ async fn direct_revisit_non_adjacent_save_returns_to_full_image_and_replays_retr
         .await
         .unwrap();
     assert_eq!(retry.image_state, saved.image_state);
-    let fresh = DatasetRepository::new(fixture._temp.path())
+    let fresh = DatasetRepository::new(fixture.repository.root())
         .rebuild_image_state(&fixture.image_id)
         .await
         .unwrap();
@@ -4270,7 +4273,7 @@ async fn latest_historical_pass_recovers_after_restart_without_reopening_older_p
         MigrationCursor::FullImage
     );
 
-    let restarted = DatasetRepository::new(fixture._temp.path());
+    let restarted = DatasetRepository::new(fixture.repository.root());
     assert_eq!(
         restarted
             .rebuild_image_state(&fixture.image_id)
@@ -4379,7 +4382,7 @@ async fn latest_historical_pass_recovers_after_restart_without_reopening_older_p
         rebuild_state(fixture.image_id.clone(), &events[..end]).unwrap();
     }
     assert_eq!(
-        DatasetRepository::new(fixture._temp.path())
+        DatasetRepository::new(fixture.repository.root())
             .rebuild_image_state(&fixture.image_id)
             .await
             .unwrap(),
@@ -5901,7 +5904,7 @@ async fn export_excluded_review_browser_fixture() {
             }
         }
     }
-    copy_tree(f._temp.path(), &destination);
+    copy_tree(f.repository.root(), &destination);
 }
 
 #[tokio::test]

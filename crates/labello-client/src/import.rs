@@ -384,7 +384,7 @@ pub enum ImportDescriptorKind {
     CocoKeypoints,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BrowseServerImportRootRequest {
     #[serde(default)]
@@ -403,14 +403,14 @@ impl fmt::Debug for BrowseServerImportRootRequest {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportSourceBrowseMode {
     Descriptors,
     Images,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BrowseImportSourceRequest {
     #[serde(default)]
@@ -418,6 +418,8 @@ pub struct BrowseImportSourceRequest {
     #[serde(default)]
     pub offset: u32,
     pub mode: ImportSourceBrowseMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<ImportProfile>,
 }
 
 impl fmt::Debug for BrowseImportSourceRequest {
@@ -431,15 +433,16 @@ impl fmt::Debug for BrowseImportSourceRequest {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportBrowseEntryKind {
     Directory,
     File,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[schemars(extend("required" = ["name", "relativePath", "kind", "fileId"]))]
 pub struct ImportBrowseEntry {
     pub name: String,
     pub relative_path: String,
@@ -460,8 +463,9 @@ impl fmt::Debug for ImportBrowseEntry {
     }
 }
 
-#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[schemars(extend("required" = ["relativePath", "entries", "nextOffset"]))]
 pub struct ImportBrowsePage {
     #[serde(default)]
     pub relative_path: String,
@@ -655,7 +659,9 @@ pub struct ImportOutputEstimate {
     pub required_free_bytes: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportDiagnosticSeverity {
     Error,
@@ -667,7 +673,7 @@ pub enum ImportDiagnosticSeverity {
     Unknown,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportDiagnosticImpact {
     #[serde(default)]
@@ -680,7 +686,7 @@ pub struct ImportDiagnosticImpact {
     pub discards_metadata: bool,
 }
 
-#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportDiagnosticSourceReference {
     #[serde(default)]
@@ -692,6 +698,7 @@ pub struct ImportDiagnosticSourceReference {
     #[serde(default)]
     pub annotation_id: Option<String>,
     #[serde(default)]
+    #[schemars(range(max = 9007199254740991_u64))]
     pub line: Option<u64>,
 }
 
@@ -754,7 +761,7 @@ pub struct ImportPreflightReport {
     pub required_acknowledgements: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportDiagnosticsQuery {
     #[serde(default)]
@@ -782,7 +789,7 @@ fn default_diagnostic_page_size() -> u32 {
     100
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportDiagnostic {
     pub diagnostic_id: String,
@@ -797,7 +804,7 @@ pub struct ImportDiagnostic {
     pub source: Option<ImportDiagnosticSourceReference>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportDiagnosticsPage {
     #[serde(default)]
@@ -805,6 +812,7 @@ pub struct ImportDiagnosticsPage {
     #[serde(default)]
     pub next_cursor: Option<String>,
     #[serde(default)]
+    #[schemars(range(max = 9007199254740991_u64))]
     pub total: u64,
 }
 
@@ -1557,6 +1565,7 @@ mod tests {
             relative_path: "private/release".to_string(),
             offset: 0,
             mode: ImportSourceBrowseMode::Descriptors,
+            profile: None,
         };
         let browse_page = ImportBrowsePage {
             relative_path: "private/release".to_string(),

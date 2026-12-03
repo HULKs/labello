@@ -72,6 +72,34 @@ fn documented_routes(
                     .id("importSourceCapabilities")
             }),
         )
+        .api_route(
+            "/import-roots/{root_id}/browse",
+            post_with(imports::browse_import_root, |op| {
+                contract::work_command(op).id("browseImportRoot")
+            })
+            .layer(DefaultBodyLimit::max(imports::MAX_JSON_BODY)),
+        )
+        .api_route(
+            "/imports/{import_id}/source/browse",
+            post_with(imports::browse_import_source, |op| {
+                contract::work_command(op).id("browseImportSource")
+            })
+            .layer(DefaultBodyLimit::max(imports::MAX_JSON_BODY)),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/images/{image_id}/review-submitters",
+            get_with(workflow::get_review_submitters, |op| {
+                op.security_requirement("session")
+                    .id("imageReviewSubmitters")
+            }),
+        )
+        .api_route(
+            "/imports/{import_id}/diagnostics",
+            get_with(imports::import_diagnostics, |op| {
+                op.security_requirement("session")
+                    .id("importDiagnosticExamples")
+            }),
+        )
         .layer(axum::middleware::map_response(inspection::private_response))
         .api_route(
             "/presence",
@@ -271,6 +299,20 @@ fn documented_routes(
             "/datasets/{dataset_id}/predictions/dry-run",
             post_with(prelabels::dry_run, |op| {
                 contract::work_command(op).id("predictionDryRun")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/predictions/scope/preview",
+            post_with(prelabels::scope_preview, |op| {
+                contract::work_command(op).id("previewPredictionScope")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/predictions/scope",
+            post_with(prelabels::change_scope, |op| {
+                contract::work_command(op)
+                    .id("changePredictionScope")
+                    .response::<204, ()>()
             }),
         )
         .api_route(
@@ -605,7 +647,6 @@ fn mounted_routes(
         "/datasets/{dataset_id}/assignments/complete" => post(workflow::complete_assignment);
         "/datasets/{dataset_id}/assignments/reopen" => post(workflow::reopen_assignment);
         "/datasets/{dataset_id}/images/{image_id}" => get(workflow::get_image_state);
-        "/datasets/{dataset_id}/images/{image_id}/review-submitters" => get(workflow::get_review_submitters);
         "/datasets/{dataset_id}/images/{image_id}/record" => get(workflow::get_image_record);
         "/datasets/{dataset_id}/images/{image_id}/file" => get(workflow::get_image_file);
         "/datasets/{dataset_id}/images/{image_id}/detail" => get(workflow::get_original_detail);
@@ -718,15 +759,12 @@ async fn unsupported_method(
 fn imports_routes(chunk_limit: DefaultBodyLimit) -> Router<ApiState> {
     let control = legacy_routes! {
         "/import-capabilities" => get(imports::capabilities);
-        "/import-roots/{root_id}/browse" => post(imports::browse_import_root);
         "/imports" => get(imports::list_imports).post(imports::create_import);
         "/imports/{import_id}" => get(imports::get_import);
-        "/imports/{import_id}/source/browse" => post(imports::browse_import_source);
         "/imports/{import_id}/yolo-descriptor/inspect" => post(imports::inspect_yolo_descriptor);
         "/imports/{import_id}/seal" => post(imports::seal_import);
         "/imports/{import_id}/preflight" => post(imports::preflight_import);
         "/imports/{import_id}/plan" => get(imports::get_import_plan).put(imports::update_import_plan);
-        "/imports/{import_id}/diagnostics" => get(imports::import_diagnostics);
         "/imports/{import_id}/commit" => post(imports::commit_import);
         "/imports/{import_id}/cancel" => post(imports::cancel_import);
     }

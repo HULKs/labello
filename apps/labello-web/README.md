@@ -202,7 +202,10 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   or run its cleanup over these records. Schema 1 records are kept,
   never read as drafts, and offered for recovery when they decode. Records
   are bounded to 8 MiB. Every write and conditional delete is a single
-  transaction that resolves on commit (D11).
+  transaction that resolves on commit (D11). Reading a historical pose draft
+  clips image-edge roundoff within the domain tolerance of 0.000001. The same
+  normalization applies to the recorded server baseline used for comparison.
+  Recovery preserves the other slots and the original IndexedDB record.
 - **Restoring.** After the server confirms the exact item, the record of
   that exact lease is restored automatically when its server content still
   matches, with an undoable **Restored unsaved changes** toast offering
@@ -511,6 +514,18 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   the identical request even after a reload.
 - Inspect draws committed boxes and skeletons when all annotation pages for the selected image have arrived at the same revision. A stale continuation restarts the read.
 
+Image detail’s Overlays panel intersects geometry, workflow and workflow-status
+selections on the complete annotation revision. Each workflow lists its source
+count and status, including workflows with no marks. Boxes and poses sharing
+an object group have one class/group label. An unrecognized geometry kind is
+listed as unsupported. These display controls leave the image search and the
+committed annotations intact. On wide screens the image list and overlay controls
+collapse independently. On compact screens, Browse images and Overlays open modal drawers.
+Escape returns to the opener. Selecting an image focuses its detail heading.
+The count reports the marks selected for display while the image is loading,
+unavailable or ready. A visible pose group whose box is hidden keeps the
+class glyph and name beside its first positioned keypoint.
+
 ## Statistics
 
 `?stats=<datasetId|all>` opens Statistics over any route
@@ -528,9 +543,17 @@ the overlay's URL state.
 - **Leaderboard** shows the server's podium with “and N tied”, exact points on
   demand, and paged rows with exact rank, value and unit. An unreadable
   scoring version hides scores only.
-- **Activity** charts daily confirmed items with a daily table holding every
-  value, and dataset throughput when scoped to one dataset. Days are UTC and
-  the server day decides the range.
+- Leaderboard and Activity share the selected UTC period, initially All time.
+  The calendar shows confirmed labeling and review activity for the signed-in
+  user, everyone in scope or a named contributor. Each cell has the day's
+  counts in the date selector and daily table. All time pages by calendar
+  year. When the server omits the earliest date, browsing starts in the
+  current year and earlier years remain available.
+- Contributor history starts with three people ranked for the chosen metric
+  and period. Search by name or select the whole ranking. Each line uses the
+  server's cumulative totals and opening balance. Choose a day to read the
+  values, including the sample size for acceptance. Dataset throughput counts
+  remain separate from per-person history.
 - The **touchline** on Inspect shares the progress read and opens Progress.
 - Reads sit under the dataset's (or the account's dataset list) query key, so
   `datasetChanged` and `resync` revalidate them, and they refresh after UTC

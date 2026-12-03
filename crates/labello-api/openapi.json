@@ -1202,6 +1202,467 @@
         ]
       }
     },
+    "/import-roots/{root_id}/browse": {
+      "post": {
+        "operationId": "browseImportRoot",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "root_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowseServerImportRootRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBrowsePage"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/imports/{import_id}/source/browse": {
+      "post": {
+        "operationId": "browseImportSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowseImportSourceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBrowsePage"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/images/{image_id}/review-submitters": {
+      "get": {
+        "operationId": "imageReviewSubmitters",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReviewSubmitter"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "imageReviewSubmittersHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/imports/{import_id}/diagnostics": {
+      "get": {
+        "operationId": "importDiagnosticExamples",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "format": "uint32",
+              "default": 100,
+              "minimum": 0
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "severity",
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ImportDiagnosticSeverity"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportDiagnosticsPage"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "importDiagnosticExamplesHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "format": "uint32",
+              "default": 100,
+              "minimum": 0
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "severity",
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ImportDiagnosticSeverity"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/presence": {
       "get": {
         "operationId": "serverPresence",
@@ -4042,6 +4503,13 @@
                                   "daily"
                                 ]
                               }
+                            },
+                            "earliestActivityDay": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "format": "date"
                             },
                             "opening": {
                               "type": "object",
@@ -7347,6 +7815,161 @@
                 }
               }
             }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/predictions/scope/preview": {
+      "post": {
+        "operationId": "previewPredictionScope",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PredictionScopeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PredictionScopePreview"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/predictions/scope": {
+      "post": {
+        "operationId": "changePredictionScope",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePredictionScope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "no content"
           }
         },
         "security": [
@@ -10791,6 +11414,11 @@
       "AnnotationAction": {
         "type": "string",
         "enum": [
+          "createDiscovery",
+          "editDiscovery",
+          "removeDiscovery",
+          "revisitGuide",
+          "reconcileCompanion",
           "resolveGuide",
           "confirmSuggestion",
           "confirmSuggestionDeletion",
@@ -10906,6 +11534,12 @@
           {
             "type": "object",
             "properties": {
+              "discoveryId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "outcome": {
                 "type": "string",
                 "const": "committed"
@@ -11005,6 +11639,12 @@
               "type": "string"
             }
           },
+          "companionGuides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompanionGuide"
+            }
+          },
           "conversion": {
             "anyOf": [
               {
@@ -11098,6 +11738,127 @@
       },
       "AnnotationIntent": {
         "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "geometry": {
+                "$ref": "#/components/schemas/EditorGeometry"
+              },
+              "kind": {
+                "type": "string",
+                "const": "createDiscovery"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "geometry"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "annotationId": {
+                "type": "string"
+              },
+              "expectedVersion": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "geometry": {
+                "$ref": "#/components/schemas/EditorGeometry"
+              },
+              "kind": {
+                "type": "string",
+                "const": "editDiscovery"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "annotationId",
+              "expectedVersion",
+              "geometry"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "annotationId": {
+                "type": "string"
+              },
+              "expectedVersion": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "const": "removeDiscovery"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "annotationId",
+              "expectedVersion"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "expectedDispositionVersion": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "const": "revisitGuide"
+              },
+              "objectGroupId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "objectGroupId",
+              "expectedDispositionVersion"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "annotationId": {
+                "type": "string"
+              },
+              "expectedBoxVersion": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "expectedSkeletonVersion": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "const": "reconcileCompanion"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "annotationId",
+              "expectedSkeletonVersion"
+            ]
+          },
           {
             "type": "object",
             "properties": {
@@ -11459,6 +12220,65 @@
           "revision"
         ]
       },
+      "BrowseImportSourceRequest": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/ImportSourceBrowseMode"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "uint32",
+            "default": 0,
+            "minimum": 0
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportProfile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "relativePath": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ]
+      },
+      "BrowseRootPath": {
+        "type": "object",
+        "properties": {
+          "root_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "root_id"
+        ]
+      },
+      "BrowseServerImportRootRequest": {
+        "type": "object",
+        "properties": {
+          "offset": {
+            "type": "integer",
+            "format": "uint32",
+            "default": 0,
+            "minimum": 0
+          },
+          "relativePath": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "additionalProperties": false
+      },
       "BuildIdentity": {
         "type": "object",
         "properties": {
@@ -11511,6 +12331,26 @@
         },
         "required": [
           "dataset_id"
+        ]
+      },
+      "ChangePredictionScope": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ScopeAction"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ScopeSelection"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "scope",
+          "revision"
         ]
       },
       "ChangedPath": {
@@ -11618,6 +12458,52 @@
         "enum": [
           "canonical",
           "bbox_compatibility"
+        ]
+      },
+      "CompanionGuide": {
+        "type": "object",
+        "properties": {
+          "boxAnnotationId": {
+            "type": "string"
+          },
+          "boxVersion": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2
+            }
+          },
+          "keypoints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GuideKeypoint"
+            }
+          },
+          "skeletonAnnotationId": {
+            "type": "string"
+          },
+          "skeletonVersion": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "boxAnnotationId",
+          "boxVersion",
+          "skeletonAnnotationId",
+          "skeletonVersion",
+          "keypoints",
+          "edges"
         ]
       },
       "CompanionStatus": {
@@ -14113,6 +14999,10 @@
           "classId": {
             "type": "string"
           },
+          "confidence": {
+            "type": "number",
+            "format": "float"
+          },
           "geometry": {
             "$ref": "#/components/schemas/EditorGeometry"
           },
@@ -14121,6 +15011,7 @@
           }
         },
         "required": [
+          "confidence",
           "suggestionId",
           "classId",
           "geometry"
@@ -14742,6 +15633,21 @@
           "clip"
         ]
       },
+      "GuideKeypoint": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/EditorSlot"
+          }
+        },
+        "required": [
+          "name",
+          "slot"
+        ]
+      },
       "HistoryCursor": {
         "type": "object",
         "properties": {
@@ -14893,6 +15799,70 @@
           "exhaustive",
           "coverageScope",
           "provenance"
+        ]
+      },
+      "ImportBrowseEntry": {
+        "type": "object",
+        "properties": {
+          "fileId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ImportBrowseEntryKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "relativePath": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "relativePath",
+          "kind",
+          "fileId"
+        ]
+      },
+      "ImportBrowseEntryKind": {
+        "type": "string",
+        "enum": [
+          "directory",
+          "file"
+        ]
+      },
+      "ImportBrowsePage": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ImportBrowseEntry"
+            }
+          },
+          "nextOffset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "default": null,
+            "minimum": 0
+          },
+          "relativePath": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "required": [
+          "relativePath",
+          "entries",
+          "nextOffset"
         ]
       },
       "ImportCategoryMappingRequest": {
@@ -15064,6 +16034,194 @@
           "suggestedDatasetId",
           "descriptors"
         ]
+      },
+      "ImportDiagnostic": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "diagnosticId": {
+            "type": "string"
+          },
+          "impact": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ImportDiagnosticImpact"
+              }
+            ],
+            "default": {
+              "blocksCommit": false,
+              "changesCoverage": false,
+              "discardsMetadata": false,
+              "requiresAcknowledgement": false
+            }
+          },
+          "safeSummary": {
+            "type": "string",
+            "default": ""
+          },
+          "severity": {
+            "$ref": "#/components/schemas/ImportDiagnosticSeverity"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportDiagnosticSourceReference"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "sourceProfile": {
+            "$ref": "#/components/schemas/ImportProfile"
+          }
+        },
+        "required": [
+          "diagnosticId",
+          "code",
+          "severity",
+          "sourceProfile"
+        ]
+      },
+      "ImportDiagnosticImpact": {
+        "type": "object",
+        "properties": {
+          "blocksCommit": {
+            "type": "boolean",
+            "default": false
+          },
+          "changesCoverage": {
+            "type": "boolean",
+            "default": false
+          },
+          "discardsMetadata": {
+            "type": "boolean",
+            "default": false
+          },
+          "requiresAcknowledgement": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "ImportDiagnosticSeverity": {
+        "type": "string",
+        "enum": [
+          "error",
+          "warning_requires_ack",
+          "warning",
+          "info",
+          "unknown"
+        ]
+      },
+      "ImportDiagnosticSourceReference": {
+        "type": "object",
+        "properties": {
+          "annotationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "categoryId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "default": null,
+            "maximum": 9007199254740991,
+            "minimum": 0
+          },
+          "relativePath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "sourceImageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "ImportDiagnosticsPage": {
+        "type": "object",
+        "properties": {
+          "diagnostics": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ImportDiagnostic"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "total": {
+            "type": "integer",
+            "format": "uint64",
+            "default": 0,
+            "maximum": 9007199254740991,
+            "minimum": 0
+          }
+        }
+      },
+      "ImportDiagnosticsQuery": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "limit": {
+            "type": "integer",
+            "format": "uint32",
+            "default": 100,
+            "minimum": 0
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportDiagnosticSeverity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
       },
       "ImportDraft": {
         "type": "object",
@@ -15303,6 +16461,17 @@
           "omit"
         ]
       },
+      "ImportJobPath": {
+        "type": "object",
+        "properties": {
+          "import_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "import_id"
+        ]
+      },
       "ImportMappingParameter": {
         "anyOf": [
           {
@@ -15492,6 +16661,13 @@
           "skeleton",
           "sourceKeypointNames",
           "namesConfirmed"
+        ]
+      },
+      "ImportSourceBrowseMode": {
+        "type": "string",
+        "enum": [
+          "descriptors",
+          "images"
         ]
       },
       "ImportSourceCapabilities": {
@@ -17222,6 +18398,83 @@
           "configId"
         ]
       },
+      "PredictionScopePreview": {
+        "type": "object",
+        "properties": {
+          "affectedRuns": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "retainedResults": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "revision": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PredictionScopeState"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "scopes",
+          "retainedResults",
+          "affectedRuns"
+        ]
+      },
+      "PredictionScopeRequest": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ScopeAction"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ScopeSelection"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "scope"
+        ]
+      },
+      "PredictionScopeState": {
+        "type": "object",
+        "properties": {
+          "configId": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workflowId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workflowId",
+          "configId",
+          "paused"
+        ]
+      },
       "PredictionSelection": {
         "type": "object",
         "properties": {
@@ -18207,6 +19460,38 @@
           }
         ]
       },
+      "ReviewSubmitter": {
+        "description": "Public presentation for a submission author, scoped to one image and workflow.",
+        "type": "object",
+        "properties": {
+          "githubLogin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "githubUserId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "imageId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "imageId",
+          "taskId",
+          "userId"
+        ]
+      },
       "ReviewWorkspace": {
         "type": "object",
         "properties": {
@@ -18295,6 +19580,85 @@
           }
         },
         "additionalProperties": false
+      },
+      "ScopeAction": {
+        "type": "string",
+        "enum": [
+          "reset",
+          "resume"
+        ]
+      },
+      "ScopeSelection": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "dataset"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "workflow"
+              },
+              "workflowId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "workflowId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "configId": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "const": "model"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "configId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "configId": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "const": "intersection"
+              },
+              "workflowId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "workflowId",
+              "configId"
+            ]
+          }
+        ]
       },
       "ServerImportRoot": {
         "type": "object",

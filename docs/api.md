@@ -393,6 +393,12 @@ existing provenance and migration statistics. Each eligible image/task occupies
 one state count. The task table and summary use this same contract. Audit review
 records and contributor activity remain available through their existing APIs.
 
+The image-scoped `imageReviewSubmitters` operation returns one entry per
+submitted workflow. Match the editor's task ID to its current review round.
+For a migrated image with a full-image confirmation and no current review
+round, the entry identifies the worker who confirmed the image. An account
+without a public GitHub identity still has a stable Labello user ID.
+
 ### Saved workflow reasons
 
 `GET /datasets/{dataset_id}/images/{image_id}/reasons` requires a session and any
@@ -440,7 +446,7 @@ inside the existing optional submission reason and retain its 2000-byte limit.
 | `POST /datasets/{dataset_id}/assignments/complete` | Assigned annotator | `AssignmentActionRequest` → `Assignment` |
 | `POST /datasets/{dataset_id}/assignments/reopen` | Owner of exact prior annotation or eligible review assignment | `AssignmentActionRequest` → `Assignment` |
 | `GET /datasets/{dataset_id}/images/{image_id}` | Any role | No input → `ImageState`. For staged mixed histories the response includes the replayed v4 pose history. |
-| `GET /datasets/{dataset_id}/images/{image_id}/review-submitters` | Any role | No input → `ReviewSubmitter[]`: image/task/user IDs and optional public GitHub login/account ID for current review-round or migration-confirmation authors; no private account fields or history mutation |
+| `GET /datasets/{dataset_id}/images/{image_id}/review-submitters` | Any role | No input → `ReviewSubmitter[]`: image/task/user IDs and optional public GitHub login/account ID for current review-round authors (migration confirmation author if no round exists); no private account fields or history mutation |
 | `GET /datasets/{dataset_id}/images/{image_id}/reasons` | Any role | No input → `WorkflowReasonEntry[]`; see [saved reasons](#saved-workflow-reasons) |
 | `POST /datasets/{dataset_id}/images/{image_id}/return-to-review` | Reviewer or data admin | `ReturnToReviewRequest` → `ImageState`; exact sequence, atomic selected workflows |
 | `GET /datasets/{dataset_id}/images/{image_id}/record` | Any role | No input → `ImageRecord` |
@@ -786,6 +792,12 @@ ordinary guide-task review flow and are never approved by migration review.
 
 The common activity list at `GET /jobs` includes the bootstrap administrator's own imports. Their IDs also resolve at `GET /jobs/{id}`. The import payload includes the durable UI URL, confirmed file count and accepted byte count. The session SSE stream sends `importProgress` with the job ID, phase, confirmed files and accepted bytes to its authorized owner. Reconnect by reading the job again.
 
+A succeeded import job's `dataset` links to its published destination while
+the caller retains a dataset role and the published import identity still
+matches. The owner can reopen the job after losing dataset access. Its
+`dataset` field is then null, as it is before success or after failure or
+cancellation.
+
 | Method and route | Contract |
 | --- | --- |
 | `POST /jobs/import` | Reserve a new destination and start a browser or server-folder job. The folder name supplies default destination fields. Requires an idempotency key. |
@@ -809,13 +821,13 @@ replays its response.
 | --- | --- | --- |
 | `GET /jobs/import/capabilities` | Same import-admin and root grants | Availability, `serverRoots` (ID and display name) and decimal-string `uploadChunkBytes`; responses carry `Cache-Control: private, no-store` |
 | `GET /import-capabilities` | Authorized roots are filtered per actor | No input → `ImportCapabilities` |
-| `POST /import-roots/{root_id}/browse` | Root must be configured for actor | `BrowseServerImportRootRequest` → `ImportBrowsePage` |
+| `POST /import-roots/{root_id}/browse` | Granted opaque root, directories only | `BrowseServerImportRootRequest` → `ImportBrowsePage` |
 | `GET /imports` | Owned jobs only | No input → `ImportJob[]` |
 | `POST /imports` | Idempotent | `CreateImportRequest` → `ImportJob` |
 | `GET /imports/{import_id}` | Owned job | No input → `ImportJob` |
 | `POST /imports/{import_id}/files/register` | Idempotent; 8 MiB body | `RegisterImportFilesRequest` → `RegisterImportFilesResult` |
 | `POST /imports/{import_id}/files/{file_id}/chunks` | Idempotent; advertised chunk limit | Raw bytes plus `upload-offset`, `upload-length`, and full BLAKE3 `digest` headers → `ImportChunkResult` |
-| `POST /imports/{import_id}/source/browse` | Owned job | `BrowseImportSourceRequest` → `ImportBrowsePage` |
+| `POST /imports/{import_id}/source/browse` | Owned editable job, completed files only | `BrowseImportSourceRequest` → `ImportBrowsePage` |
 | `POST /imports/{import_id}/yolo-descriptor/inspect` | Owned job | `InspectYoloDescriptorRequest` → `YoloDescriptorInspection` |
 | `POST /imports/{import_id}/seal` | Idempotent | `SealImportRequest` → `SealImportResult` |
 | `POST /imports/{import_id}/preflight` | Idempotent | `StartImportPreflightRequest` → `ImportJob` |
@@ -824,6 +836,19 @@ replays its response.
 | `GET /imports/{import_id}/diagnostics` | Limit bounded by capabilities | `ImportDiagnosticsQuery` → `ImportDiagnosticsPage` |
 | `POST /imports/{import_id}/commit` | Idempotent; reauthorizes every attempt | `CommitImportRequest` → `CommitImportResult` |
 | `POST /imports/{import_id}/cancel` | Idempotent; not committing/succeeded | `CancelImportRequest` → `CancelImportResult` |
+
+Both generated browse operations require session CSRF and accept up to 1 MiB
+of JSON. Send `relativePath` (default `""`) and `offset` (default `0`).
+Staged browsing also requires `mode` (`descriptors` or `images`). In descriptor
+mode an optional `profile` filters the listing using the edited format. Its
+default is the stored job profile. Browsing leaves the saved profile intact.
+The response contains the directory's `relativePath`, `entries` (name, relative
+path, kind and nullable staged file ID) and nullable `nextOffset`. Follow that
+offset within the same listing, or request offset zero to refresh it. The
+server sorts directories first, then files, each by relative path. Select a
+descriptor by `fileId` and an image representative by `relativePath`.
+A denied root grant returns 403. Another owner's job returns 404, a closed
+job returns 409, and unsafe paths return 422.
 
 ## Dataset export routes
 
@@ -872,13 +897,32 @@ provider and its browser-reported or server-generated trust classification.
 
 Data admins read bound workflows at `GET /datasets/{dataset_id}/predictions`.
 Each row identifies the workflow, annotation kind, model configuration, preparation
-status and latest run. A paused workflow identifies its scope and update time.
+status and latest run. An enabled workflow paused for its selected configuration identifies its scope and update time. Disabled workflows report the disabled blocker.
 On selection changes, post `{workflowIds}` to `/datasets/{dataset_id}/predictions/dry-run`
 for per-workflow counts, reusable predictions, pause scopes, blockers and a revision.
 Post `{selection, revision}` to `/datasets/{dataset_id}/predictions/generate`.
 A changed selection revision returns HTTP 409 with field error `revision.staleRevision`
 before job admission. Successful generation returns a job resource. The session SSE feed delivers job progress and dataset job changes for authorized Activity reads.
 Both POST operations require normal CSRF protection.
+
+Dataset data admins preview a reset or resume with
+`POST /datasets/{dataset_id}/predictions/scope/preview`. The JSON request has
+`action` (`reset` or `resume`) and a `scope` tagged by `kind`. A `dataset`
+scope takes no IDs, `workflow` takes `workflowId`, `model` takes `configId`,
+and `intersection` requires both. Model scopes select a model configuration ID.
+The response gives the opaque `revision`, matching workflow/configuration pairs
+under `scopes`, and the counts `retainedResults` and `affectedRuns`. Both counts
+are zero for resume. Each pair reports `paused`, and nullable `runId` and
+`updatedAt` from its last scope change. A dataset preview includes historical
+pause records even if a workflow's model binding has since changed.
+
+After confirming the reset consequences, post the same action and scope with
+the preview's `revision` to `/datasets/{dataset_id}/predictions/scope`. Both
+routes require cookie-session CSRF protection. Success returns HTTP 204. Read
+the preview and Predictions again to refresh. A stale revision gives HTTP 409
+with field error `revision.staleRevision`. An action with no work to perform
+also gives HTTP 409. An unknown workflow/model intersection gives HTTP 400.
+When the server has no prelabel service, the scope routes return HTTP 422.
 
 `AnnotationBatchRequest.prelabelAcceptances` maps new annotation IDs to exact
 signed evidence. The server verifies it, constructs immutable prelabel origin,
@@ -993,7 +1037,44 @@ names the skeleton workflow to copy. The response counts images, pending guides,
 annotated guides, exclusions, outstanding Objects visits and conflicts, and lists
 admission blockers and an opaque `revision`. A `configurationChanged` blocker means the saved conversion no longer matches the source or destination configuration. Outstanding visits include unresolved correction-pass items. New previews with blockers return machine-readable `blockerCodes` in the same order as the existing `blockers` entries. Older controls may only have `blockers`. Preview and job conversion counts include `workflows` with source, destination and optional copied workflow IDs and display names. Historical controls may omit this field.
 
+On a writable annotation conversion Overview at the full-image cursor,
+`createDiscovery {geometry}` creates a missing pose. `editDiscovery
+{annotationId,expectedVersion,geometry}` updates one discovery and
+`removeDiscovery {annotationId,expectedVersion}` removes it. Supply the
+displayed pose template revision and slots. Each command returns `committed`
+with its receipt and `discoveryId`. A lost response can be replayed with the
+original operation ID and identical input. The lease stays active and these
+commands preserve image submission for the separate Overview confirmation.
+Redisplay the same target to read the new revision. A stale version, stale
+editor revision or independent companion conflict rejects the mutation.
+
 On an assigned converted workflow, annotators and reviewers receive `editor.conversion` for the assignment’s image and task. Its guides exclude skipped groups and include the source geometry, frozen revision, disposition and reserved output ID, including excluded guides at Overview. Count annotated and excluded dispositions toward resolved guides. Discoveries are separate. Each discovery identifies the current pose and linked box versions, the pose revision used for derivation, and whether the box is derived, independent (edited or reviewed), or missing. The `companionReviews` list gives effective review receipts for the current linked box versions, with the pass, reviewer, timestamp and decision. Overview confirmation is reported separately. In review Overview, an excluded guide with a live source and no outstanding dependency can be posed through `submitCorrection` with its object group ID and expected disposition version. The server applies the captured template and reserved output ID in the review transaction.
+
+On a displayed annotation Overview, `revisitGuide` takes `objectGroupId` and
+`expectedDispositionVersion`. Send it through `POST /work/command` when the
+editor lists that capability. The command records the selected resolved guide.
+Redisplay the same lease to recover `editor.guide`, including after a reload.
+On this lease `resolveGuide` returns a `committed` receipt and restores the
+full-image cursor after the guide is resolved. The original Objects receipt
+remains in history.
+
+An editable full-image Overview can also accept `reconcileCompanion` with
+`annotationId`, `expectedSkeletonVersion` and `expectedBoxVersion`. Use the
+current box version to consent to replacing an independently edited, reviewed or
+deleted box. Use null for a discovery without a recorded link. The server
+checks origin and both versions, appends the derived box and link together, and
+returns a `committed` receipt. An intervening human edit returns 409. Both
+commands bind the tab, lease generation and workspace revision. Replaying a
+committed operation with the same input returns its receipt.
+
+For ordinary box work, optional `editor.companionGuides` pairs a visible
+derived box ID and version with the keypoints of its exact source pose version.
+Edges come from that version's pinned layout when available. A human edit or
+review retires the overlay for that version. Select and save using the displayed
+box identity. Editor pose coordinates use the closed unit interval. The projection
+clips floating-point roundoff at an image edge while retaining the stored pose.
+Each `editor.suggestions` entry includes its retained `confidence` on the unit
+interval.
 
 `POST /jobs/conversion` takes the preview’s `revision`, the same selection in `task`, and a UUID in
 `operationId`. The returned conversion job supports the usual activity,
@@ -1056,7 +1137,8 @@ Use the workspace routes for generation-aware commands and read-only claims.
 
 `POST /work/command` requires the assignment role (annotator or reviewer), CSRF, a workspace
 target with lease generation, an operation ID, an expected revision and a typed
-intent. The annotation intents are `saveDraft`, `confirm`, `confirmSuggestion`,
+intent. The annotation intents include `revisitGuide`, `resolveGuide`,
+`reconcileCompanion`, `saveDraft`, `confirm`, `confirmSuggestion`,
 `confirmSuggestionDeletion`, `skip`, `previous`,
 `forward` and `leave`. Objects drafts carry partial geometry. Overview drafts
 and confirmations carry item-scoped changes. Skip accepts the current draft
@@ -1125,6 +1207,11 @@ scores, daily tiers and focus are unavailable. Activity counts remain readable.
   requested UTC dates. Each entry carries the actual winner, rule version and
   label boost. If the server cannot interpret a stored focus rule version,
   the request returns HTTP 500 with code `unsupportedFocusRule` and no field errors.
+  `data.series.earliestActivityDay` is the earliest UTC date in the selected
+  contributor history across the caller's accessible datasets. An explicit
+  `datasetId` limits it to that dataset, and `userId` limits it to that
+  contributor. It is independent of the requested dates and omitted when
+  the selection has no recorded day.
   The series includes totals and the displayed opening score
   before the range, daily and cumulative components, compressed
   score, activity intensity and dataset throughput. Missing dates have zero

@@ -12,6 +12,8 @@ export async function readAnnotations(
 	let items: InspectionAnnotations['items'] = [];
 	let first: InspectionAnnotations | undefined;
 	let restarted = false;
+	const cursors = new Set<string>();
+	const ids = new Set<string>();
 	for (;;) {
 		signal.throwIfAborted();
 		const result = await read(query);
@@ -24,10 +26,23 @@ export async function readAnnotations(
 			query = { limit: 100 };
 			items = [];
 			first = undefined;
+			cursors.clear();
+			ids.clear();
 			restarted = true;
 			continue;
 		}
+		signal.throwIfAborted();
 		const page = unwrap(result);
+		if (first && (first.revision !== page.revision || first.sequence !== page.sequence))
+			throw new Error('Inspection revision changed');
+		for (const row of page.items) {
+			if (ids.has(row.annotationId)) throw new Error('Repeated inspection annotation');
+			ids.add(row.annotationId);
+		}
+		if (page.nextAfter) {
+			if (cursors.has(page.nextAfter)) throw new Error('Repeated inspection cursor');
+			cursors.add(page.nextAfter);
+		}
 		first ??= page;
 		items.push(...page.items);
 		if (!page.nextAfter) return { ...first, items };

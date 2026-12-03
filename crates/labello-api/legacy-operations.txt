@@ -11,7 +11,6 @@ GET /datasets/{dataset_id}/images/{image_id}/encoded-preview
 GET /datasets/{dataset_id}/images/{image_id}/file
 GET /datasets/{dataset_id}/images/{image_id}/preview
 GET /datasets/{dataset_id}/images/{image_id}/record
-GET /datasets/{dataset_id}/images/{image_id}/review-submitters
 GET /datasets/{dataset_id}/ingest-jobs/{job_id}
 GET /datasets/{dataset_id}/offline-bundle
 GET /datasets/{dataset_id}/prelabel-management
@@ -26,7 +25,6 @@ GET /health
 GET /import-capabilities
 GET /imports
 GET /imports/{import_id}
-GET /imports/{import_id}/diagnostics
 GET /imports/{import_id}/plan
 GET /stats
 HEAD /auth/github/login
@@ -42,7 +40,6 @@ HEAD /datasets/{dataset_id}/images/{image_id}/encoded-preview
 HEAD /datasets/{dataset_id}/images/{image_id}/file
 HEAD /datasets/{dataset_id}/images/{image_id}/preview
 HEAD /datasets/{dataset_id}/images/{image_id}/record
-HEAD /datasets/{dataset_id}/images/{image_id}/review-submitters
 HEAD /datasets/{dataset_id}/ingest-jobs/{job_id}
 HEAD /datasets/{dataset_id}/offline-bundle
 HEAD /datasets/{dataset_id}/prelabel-management
@@ -57,7 +54,6 @@ HEAD /health
 HEAD /import-capabilities
 HEAD /imports
 HEAD /imports/{import_id}
-HEAD /imports/{import_id}/diagnostics
 HEAD /imports/{import_id}/plan
 HEAD /stats
 POST /datasets/{dataset_id}/assignments/complete
@@ -102,7 +98,6 @@ POST /datasets/{dataset_id}/work-items/display
 POST /datasets/{dataset_id}/work-items/draft
 POST /datasets/{dataset_id}/work-items/leave
 POST /datasets/{dataset_id}/work-items/reopen
-POST /import-roots/{root_id}/browse
 POST /imports
 POST /imports/{import_id}/cancel
 POST /imports/{import_id}/commit
@@ -110,7 +105,6 @@ POST /imports/{import_id}/files/register
 POST /imports/{import_id}/files/{file_id}/chunks
 POST /imports/{import_id}/preflight
 POST /imports/{import_id}/seal
-POST /imports/{import_id}/source/browse
 POST /imports/{import_id}/yolo-descriptor/inspect
 PUT /datasets/{dataset_id}/admin
 PUT /datasets/{dataset_id}/roles

@@ -308,10 +308,33 @@ async fn statistics_scope_rechecks_membership_and_preserves_replayed_metrics() {
     let chart = |bound: &str| format!("/statistics/chart?datasetId=ds&start={bound}&end={bound}");
     let canonical = read(&app, &chart(day), user).await;
     assert!(!canonical["data"]["throughput"].as_array().unwrap().is_empty());
+    let quiet = "/statistics/chart?start=2000-01-01&end=2000-01-01";
+    let first_day = people.values().flat_map(|person| &person.history).map(|d| d.day.as_str()).min().unwrap();
+    for scope in ["", "&datasetId=ds"] {
+        let uri = format!("{quiet}{scope}");
+        let all = read(&app, &uri, user).await;
+        assert_eq!(all["data"]["series"]["earliestActivityDay"], first_day);
+        assert!(all["data"]["series"]["days"].as_array().unwrap().is_empty());
+        for (id, person) in &people {
+            let one = read(&app, &format!("{uri}&userId={id}"), user).await;
+            let first = person.history.iter().map(|d| d.day.as_str()).min();
+            assert_eq!(one["data"]["series"]["earliestActivityDay"].as_str(), first);
+        }
+        let missing = read(&app, &format!("{uri}&userId=missing"), user).await;
+        assert!(missing["data"]["series"].get("earliestActivityDay").is_none());
+    }
     let padded = read(&app, &chart(&format!("%2B00{day}")), user).await;
     assert_eq!(canonical["data"], padded["data"]);
     expected.throughput.clear();
     let summary = read(&app, "/statistics/summary?datasetId=ds", user).await;
+    let row = &summary["data"]["datasets"][0];
+    let focus: labello_domain::FocusWindow = serde_json::from_value(row["stats"]["scoringFocus"].clone()).unwrap();
+    let sampled = serde_json::from_value(summary["sampledAt"].clone()).unwrap();
+    assert!(focus.contains(sampled));
+    assert_eq!(row["stats"]["scoringFocus"]["boostPercent"], labello_domain::stats::scoring::FOCUS_BOOST_PERCENT);
+    if let Some(winner) = focus.task_id.as_ref() {
+        assert!(row["workflowNames"][winner.as_str()].is_string());
+    }
     assert_eq!(
         summary["data"]["datasets"][0]["stats"],
         serde_json::to_value(expected).unwrap()
@@ -329,12 +352,27 @@ async fn statistics_scope_rechecks_membership_and_preserves_replayed_metrics() {
         assert_eq!(row["totals"], serde_json::to_value(totals).unwrap());
     }
     let mut metadata = repo.load_dataset().await.unwrap();
+    let mut visible_grant = metadata.role_assignments.iter()
+        .find(|grant| grant.user_id.as_str() == user).unwrap().clone();
     metadata
         .role_assignments
         .retain(|r| r.user_id.as_str() != user);
     repo.save_dataset(&metadata).await.unwrap();
     let summary = read(&app, "/statistics/summary", user).await;
     assert!(summary["data"]["datasets"].as_array().unwrap().is_empty());
+    let after_revocation = read(&app, quiet, user).await;
+    assert!(after_revocation["data"]["series"].get("earliestActivityDay").is_none());
+    let quiet_id = DatasetId::from("quiet");
+    let mut quiet_metadata = DatasetMetadata::new(quiet_id.clone(), "Quiet dataset", now());
+    visible_grant.dataset_id = quiet_id.clone();
+    quiet_metadata.role_assignments.push(visible_grant);
+    state.repo(&quiet_id).unwrap().initialize(quiet_metadata).await.unwrap();
+    let remaining = read(&app, "/statistics/summary", user).await;
+    assert_eq!(remaining["data"]["datasets"][0]["datasetId"], "quiet");
+    for area in ["", "&datasetId=quiet"] {
+        let series = read(&app, &format!("{quiet}{area}"), user).await;
+        assert!(series["data"]["series"].get("earliestActivityDay").is_none());
+    }
     let rank = read(&app, "/statistics/rankings?metric=labeled", user).await;
     assert_eq!(rank["data"]["total"], 0);
     for path in [

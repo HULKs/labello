@@ -59,6 +59,7 @@ type LastClaimedImages = BTreeMap<(UserId, TaskId, &'static str), ImageId>;
 #[derive(Clone, Debug)]
 pub struct DatasetRepository {
     publication: Option<(crate::changes::ChangeFeed, labello_domain::DatasetId)>,
+    pub(crate) prediction_display: Arc<Mutex<Option<crate::prelabel::DisplayControl>>>,
     pub(crate) display_focuses: Arc<crate::assignment::DisplayFocuses>,
     pub(crate) progress: Arc<Mutex<crate::progress::Cache>>,
     root: Arc<PathBuf>,
@@ -156,6 +157,7 @@ impl DatasetRepository {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             publication: None,
+            prediction_display: Default::default(),
             display_focuses: Default::default(),
             progress: Default::default(),
             root: Arc::new(root.into()),
