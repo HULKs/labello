@@ -97,6 +97,19 @@ impl PrelabelService {
             .load_dataset_config()
             .await
             .map_err(|_| PrelabelFailure::Storage)?;
+        self.apply_scope(repo, dataset, &metadata, &mut control, &scope, reset)
+            .await
+    }
+
+    pub(super) async fn apply_scope(
+        &self,
+        repo: &DatasetRepository,
+        dataset: &DatasetId,
+        metadata: &DatasetMetadata,
+        control: &mut Control,
+        scope: &PrelabelScope,
+        reset: bool,
+    ) -> Result<()> {
         let mut next = control.clone();
         for task in &metadata.tasks {
             for config_id in &task.prelabel_config_ids {
@@ -144,7 +157,7 @@ impl PrelabelService {
             }
         }
         if reset {
-            if scope == PrelabelScope::default() && changed {
+            if *scope == PrelabelScope::default() && changed {
                 next.generation = next
                     .generation
                     .checked_add(1)
@@ -153,23 +166,18 @@ impl PrelabelService {
             next.results
                 .retain(|_, result| !scope.matches(&result.task_id, &result.config_id));
             for run in &mut next.runs {
-                if run
-                    .items
-                    .iter()
-                    .any(|item| scope.matches(&item.task_id, &item.config_id))
-                    && matches!(
-                        run.summary.phase,
-                        PrelabelRunPhase::Running
-                            | PrelabelRunPhase::Ready
-                            | PrelabelRunPhase::Interrupted
-                    )
-                {
+                if run.cancelled_by_reset(scope) {
                     run.summary.phase = PrelabelRunPhase::Cancelled;
                     run.summary.updated_at = now();
                 }
             }
         }
-        self.commit(dataset, &mut control, next).await?;
+        {
+            // Order the durable reset against the first ItemSeen event, even when
+            // the subsequent bounded preparation pass skips the leased image.
+            let _admission = repo.assignment_claim_lock.lock().await;
+            self.commit(dataset, control, next).await?;
+        }
         if reset {
             let running = self.inner.running.lock().await;
             for run in &control.runs {
@@ -179,7 +187,7 @@ impl PrelabelService {
                     let _ = cancel.send(true);
                 }
             }
-            self.cleanup_files(dataset, &control).await?;
+            self.cleanup_files(dataset, control).await?;
         }
         Ok(())
     }
