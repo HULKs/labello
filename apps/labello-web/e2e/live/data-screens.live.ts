@@ -198,3 +198,31 @@ test('Create an empty dataset and import from a granted server folder', async ({
 	await view.getByRole('button', { name: 'Import dataset' }).click();
 	await expect(page).toHaveURL(/datasets\/training/, { timeout: 60000 });
 });
+
+test('COCO server import explains a rejected image path and publishes after recovery', async ({
+	page
+}) => {
+	await signIn(page);
+	await page.goto('/datasets/new');
+	await page.getByRole('radio', { name: 'On the server' }).click();
+	await page.getByLabel('Folder within root').fill('coco');
+	await page.getByRole('button', { name: 'Open folder' }).click();
+	const view = page.getByTestId('import-panel');
+	const image = view.getByRole('textbox', { name: /Image file for/ });
+	await expect(image).toBeVisible();
+	await page.reload();
+	await expect(image).toHaveAccessibleDescription(/configured import root.*coco\/images\/ball.png/);
+	await view
+		.getByRole('textbox', { name: 'Where the labels come from' })
+		.fill('Synthetic COCO fixtures');
+	await view.getByRole('checkbox', { name: /These labels are ground truth/ }).check();
+	await image.fill('images/ball.png');
+	await expect(image).toHaveAttribute('aria-invalid', 'true');
+	await expect(image).toHaveAccessibleDescription(/server could not use this source selection/);
+	await image.fill('coco/images/ball.png');
+	await expect(view.getByTestId('check-state')).toHaveText('Checked against the uploaded files.');
+	await page.reload();
+	await expect(image).toHaveValue('coco/images/ball.png');
+	await view.getByRole('button', { name: 'Import dataset' }).click();
+	await expect(page).toHaveURL(/datasets\/coco/);
+});

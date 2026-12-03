@@ -441,8 +441,13 @@
 								{#if !yolo && !form.imageFolders.length && form.sourceReady}
 									{#each form.descriptors.filter( (entry) => form.chosenDescriptors.includes(entry.fileId) ) as entry, index (entry.fileId)}
 										<Field
-											label={copy.imageFolder(nameOf(entry.fileId, index, entry.splits))}
-											help="Enter the relative path of one image in the image folder."
+											label={copy.imageFile(nameOf(entry.fileId, index, entry.splits))}
+											help={copy.serverImagePathHelp}
+											error={form.refusals.some(
+												(field) => field.path === 'source' && field.code === 'invalidSelection'
+											)
+												? copy.serverImagePathError
+												: undefined}
 										>
 											{#snippet control(attrs)}<Input
 													{...attrs}

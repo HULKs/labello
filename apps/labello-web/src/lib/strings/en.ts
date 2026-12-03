@@ -2397,6 +2397,11 @@ export const importPanel = {
 	/** A descriptor the browser can't name: another browser uploaded it. */
 	descriptorNumber: (number: number, splits: readonly string[]) =>
 		`Descriptor ${formatCount(number)} (${splits.join(', ')})`,
+	imageFile: (descriptor: string) => `Image file for ${descriptor}`,
+	serverImagePathHelp:
+		'For a server folder, enter a path from the configured import root. If you selected coco, for example, enter coco/images/ball.png. You can also use a registered image file ID.',
+	serverImagePathError:
+		'The server could not use this source selection. Check the descriptor and the image path, including the folder you selected within the import root.',
 	imageFolder: (descriptor: string) => `Image folder for ${descriptor}`,
 	detectFailed: 'The uploaded files couldn’t be inspected.',
 	detectAgain: 'Try again',

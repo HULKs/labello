@@ -537,7 +537,7 @@ the overlay's URL state.
   that import, so each start reserves a destination ID of its own; the first
   check replaces it with the chosen ID and reports a taken one on its field.
 - **Empty** creates a dataset with the signed-in user as administrator.
-- **On the server** offers the import roots available to the signed-in user. Select a root and optional relative folder to open its import settings.
+- **On the server** offers the import roots available to the signed-in user. Select a root and optional relative folder to open its import settings. For COCO, enter one image path relative to the configured import root, including the selected folder name. A restored draft can retain the server’s file ID for that image.
 
 The import panel uploads while the user fills in the form: files are hashed
 with BLAKE3 in a worker, registered 256 at a time and sent in chunks of at

@@ -323,6 +323,19 @@ describe('ImportForm', () => {
 		expect(await form.check()).toBe(true);
 	});
 
+	it('checks the edited settings when the previous request refuses a field', async () => {
+		const { routes, edits } = server({ taken: 'taken' });
+		const form = new ImportForm('job', routes, 'p');
+		ready(form);
+		form.setDatasetId('taken');
+		const pending = form.check();
+		form.setDatasetId('available');
+		expect(await pending).toBe(true);
+		expect(edits.map((edit) => edit.datasetId)).toEqual(['taken', 'available']);
+		expect(form.idTaken).toBe(false);
+		expect(form.refusals).toEqual([]);
+	});
+
 	it('asks once about a taken ID, and refuses repeated keypoint names before the server does', async () => {
 		const { routes, edits } = server({ taken: 'robots' });
 		const form = new ImportForm('job', routes, 'p');

@@ -3,7 +3,7 @@ import { existsSync, openSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { yoloFolder } from '../folders';
+import { cocoFolder, yoloFolder } from '../folders';
 import { liveApiPort, liveWebPort } from './ports';
 import { seedUpgradeable, upgrade } from './upgraded';
 
@@ -28,6 +28,7 @@ export default async function startLabelloServer(): Promise<() => Promise<void>>
 	}
 	const root = await mkdtemp(join(tmpdir(), 'labello-web-e2e-'));
 	yoloFolder(join(root, 'imports'), 'training');
+	cocoFolder(join(root, 'imports'));
 	const config = join(root, 'labello.server.toml');
 	// Loopback-only development login on a throwaway root: no credentials involved.
 	await writeFile(
