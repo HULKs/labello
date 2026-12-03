@@ -603,7 +603,15 @@ function conversionGuide(value: unknown): AnnotationEditor['guide'] {
 export function decodeQueueChoices(value: unknown): QueueChoices {
 	const choices = record(value, 'queue choices');
 	const suggested = choices.suggestedTaskId;
+	const previous =
+		choices.previousReview == null ? null : record(choices.previousReview, 'previous review');
 	return {
+		...(previous && {
+			previousReview: {
+				imageId: text(previous.imageId, 'previous review'),
+				assignmentId: text(previous.assignmentId, 'previous review')
+			}
+		}),
 		continueWithOtherWorkflows: flag(choices.continueWithOtherWorkflows, 'queue choices'),
 		exhausted: flag(choices.exhausted, 'queue choices'),
 		suggestedTaskId:
