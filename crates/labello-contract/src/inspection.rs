@@ -35,12 +35,25 @@ pub struct InspectionQuery {
 pub struct InspectionTile {
     pub image_id: String,
     pub file_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub admin: Option<InspectionAdminColumns>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectionAdminColumns {
+    pub width: u32,
+    pub height: u32,
+    pub bytes: DecimalU64,
+    pub canonical_path: String,
+    pub completed_workflows: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InspectionPage {
     pub generation: String,
+    pub workflow_names: BTreeMap<String, String>,
     pub total: DecimalU64,
     pub items: Vec<InspectionTile>,
     pub next_cursor: Option<String>,

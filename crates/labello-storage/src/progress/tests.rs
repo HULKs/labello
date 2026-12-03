@@ -283,6 +283,37 @@ async fn delta_during_build_and_warm_candidate() {
     drop(blocked);
     let sample = ready(&repo).await;
     assert_eq!(sample.remaining_histogram, [0, 1, 2]);
+    repo.reset_event_load_count();
+    let ProgressImagePage::Ready {
+        revision,
+        items,
+        next_after,
+    } = repo.progress_images(None, 1).unwrap()
+    else {
+        panic!("warm page expected")
+    };
+    assert_eq!(revision, sample.revision);
+    assert_eq!(next_after.as_deref(), Some(items[0].image_id.as_str()));
+    let ProgressImagePage::Ready {
+        items: rest,
+        next_after,
+        ..
+    } = repo
+        .progress_images(next_after.map(ImageId::from), 2)
+        .unwrap()
+    else {
+        panic!("warm continuation expected")
+    };
+    assert_eq!(next_after, None);
+    assert_eq!(rest.len(), 2);
+    assert!(rest.iter().all(|row| row.image_id > items[0].image_id));
+    let changed = items
+        .iter()
+        .chain(&rest)
+        .find(|row| row.image_id == "1")
+        .unwrap();
+    assert_eq!(changed.remaining, Some(1));
+    assert_eq!(repo.event_load_count(), 0);
     assert_eq!(
         repo.candidate_distance(&"1".into(), &"t1".into()),
         Some(CandidateDistance {

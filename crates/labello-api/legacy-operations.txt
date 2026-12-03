@@ -72,7 +72,6 @@ HEAD /imports/{import_id}/plan
 HEAD /keybindings
 HEAD /keybindings/legacy
 HEAD /stats
-POST /datasets
 POST /datasets/{dataset_id}/assignments/complete
 POST /datasets/{dataset_id}/assignments/release
 POST /datasets/{dataset_id}/assignments/reopen

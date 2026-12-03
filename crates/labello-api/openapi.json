@@ -289,6 +289,300 @@
         ]
       }
     },
+    "/datasets/{dataset_id}/progress/images": {
+      "get": {
+        "operationId": "datasetProgressImages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressImagePage"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "datasetProgressImagesHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/inspect/{image_id}/annotations": {
+      "get": {
+        "operationId": "inspectionAnnotations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectionAnnotations"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "inspectionAnnotationsHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/datasets/{dataset_id}/inspect/{image_id}/metadata": {
       "get": {
         "operationId": "inspectionMetadata",
@@ -5227,6 +5521,72 @@
         ]
       }
     },
+    "/jobs/import/capabilities": {
+      "get": {
+        "operationId": "importSourceCapabilities",
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportSourceCapabilities"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "importSourceCapabilitiesHead",
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/jobs/import": {
       "post": {
         "operationId": "startImport",
@@ -7740,6 +8100,76 @@
           }
         ]
       },
+      "post": {
+        "operationId": "createDataset",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-csrf-token",
+            "description": "Required with a session cookie",
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDatasetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedDataset"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
       "head": {
         "operationId": "listDatasetsHead",
         "responses": {
@@ -9450,6 +9880,26 @@
           }
         ]
       },
+      "AfterIdQuery": {
+        "type": "object",
+        "properties": {
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0
+          }
+        }
+      },
       "AnnotationAction": {
         "type": "string",
         "enum": [
@@ -11130,6 +11580,37 @@
           "sourceRevision"
         ]
       },
+      "CreateDatasetRequest": {
+        "type": "object",
+        "properties": {
+          "adminUserId": {
+            "type": "string"
+          },
+          "datasetId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "schemaSourceDatasetId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceRevision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "datasetId",
+          "name",
+          "adminUserId"
+        ]
+      },
       "CreateSnapshot": {
         "type": "object",
         "properties": {
@@ -11144,6 +11625,17 @@
         "required": [
           "datasetId",
           "idempotencyKey"
+        ]
+      },
+      "CreatedDataset": {
+        "type": "object",
+        "properties": {
+          "datasetId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "datasetId"
         ]
       },
       "CrossSplitDuplicatePolicy": {
@@ -13089,6 +13581,28 @@
           "namesConfirmed"
         ]
       },
+      "ImportSourceCapabilities": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "serverRoots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServerImportRoot"
+            }
+          },
+          "uploadChunkBytes": {
+            "$ref": "#/components/schemas/DecimalU64"
+          }
+        },
+        "required": [
+          "available",
+          "serverRoots",
+          "uploadChunkBytes"
+        ]
+      },
       "ImportSourceConfiguration": {
         "type": "object",
         "properties": {
@@ -13401,6 +13915,223 @@
           "unreadable"
         ]
       },
+      "InspectionAdminColumns": {
+        "type": "object",
+        "properties": {
+          "bytes": {
+            "$ref": "#/components/schemas/DecimalU64"
+          },
+          "canonicalPath": {
+            "type": "string"
+          },
+          "completedWorkflows": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "width": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "width",
+          "height",
+          "bytes",
+          "canonicalPath",
+          "completedWorkflows"
+        ]
+      },
+      "InspectionAnnotation": {
+        "type": "object",
+        "properties": {
+          "annotationId": {
+            "type": "string"
+          },
+          "classId": {
+            "type": "string"
+          },
+          "edges": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ]
+            }
+          },
+          "geometry": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "bounding_box"
+                    ]
+                  },
+                  "geometry": {
+                    "type": "object",
+                    "properties": {
+                      "height": {
+                        "type": "number",
+                        "format": "float"
+                      },
+                      "width": {
+                        "type": "number",
+                        "format": "float"
+                      },
+                      "x": {
+                        "type": "number",
+                        "format": "float"
+                      },
+                      "y": {
+                        "type": "number",
+                        "format": "float"
+                      }
+                    },
+                    "required": [
+                      "height",
+                      "width",
+                      "x",
+                      "y"
+                    ]
+                  }
+                },
+                "required": [
+                  "geometry",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "skeleton"
+                    ]
+                  },
+                  "geometry": {
+                    "type": "object",
+                    "properties": {
+                      "keypoints": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "point": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "format": "float"
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "format": "float"
+                                }
+                              },
+                              "required": [
+                                "x",
+                                "y"
+                              ]
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "visible",
+                                "hidden",
+                                "absent"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "state"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "keypoints"
+                    ]
+                  }
+                },
+                "required": [
+                  "geometry",
+                  "type"
+                ]
+              }
+            ]
+          },
+          "workflowId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "annotationId",
+          "classId",
+          "geometry",
+          "workflowId"
+        ]
+      },
+      "InspectionAnnotations": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InspectionAnnotation"
+            }
+          },
+          "nextAfter": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sequence": {
+            "$ref": "#/components/schemas/DecimalU64"
+          },
+          "workflowStatus": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "sequence",
+          "workflowStatus",
+          "items"
+        ]
+      },
       "InspectionMetadata": {
         "type": "object",
         "properties": {
@@ -13469,10 +14200,17 @@
           },
           "total": {
             "$ref": "#/components/schemas/DecimalU64"
+          },
+          "workflowNames": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         },
         "required": [
           "generation",
+          "workflowNames",
           "total",
           "items"
         ]
@@ -13614,6 +14352,16 @@
       "InspectionTile": {
         "type": "object",
         "properties": {
+          "admin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InspectionAdminColumns"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "fileName": {
             "type": "string"
           },
@@ -14671,6 +15419,98 @@
           "imageId"
         ]
       },
+      "ProgressImage": {
+        "type": "object",
+        "properties": {
+          "imageId": {
+            "type": "string"
+          },
+          "needsRepair": {
+            "type": "boolean"
+          },
+          "outsideFullCoverage": {
+            "type": "boolean"
+          },
+          "remaining": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "reviewOnly": {
+            "type": "boolean"
+          },
+          "unknown": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "imageId",
+          "outsideFullCoverage",
+          "needsRepair",
+          "reviewOnly",
+          "unknown"
+        ]
+      },
+      "ProgressImagePage": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "const": "building"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "const": "unavailable"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ProgressImage"
+                }
+              },
+              "nextAfter": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "revision": {
+                "$ref": "#/components/schemas/DecimalU64"
+              },
+              "status": {
+                "type": "string",
+                "const": "ready"
+              }
+            },
+            "required": [
+              "status",
+              "revision",
+              "items"
+            ]
+          }
+        ]
+      },
       "ProgressSample": {
         "type": "object",
         "properties": {
@@ -15257,6 +16097,21 @@
           }
         },
         "additionalProperties": false
+      },
+      "ServerImportRoot": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "rootId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "rootId",
+          "displayName"
+        ]
       },
       "ServerPresence": {
         "description": "Presence in the viewer’s datasets. Contains no assignment, image, or session identifiers.",

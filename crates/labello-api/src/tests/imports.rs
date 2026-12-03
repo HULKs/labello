@@ -55,6 +55,19 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
     assert_eq!(capabilities["available"], true);
     assert_eq!(capabilities["profiles"].as_array().unwrap().len(), 4);
 
+    for (actor, expected) in [("admin", StatusCode::OK), ("viewer", StatusCode::FORBIDDEN)] {
+        let response = activity_response(&app, "/jobs/import/capabilities", Some(actor)).await;
+        assert_eq!(response.status(), expected);
+        if expected == StatusCode::OK {
+            let sources = response_json(response).await;
+            assert_eq!(sources["serverRoots"], capabilities["serverRoots"]);
+            assert_eq!(
+                sources["uploadChunkBytes"],
+                capabilities["limits"]["uploadChunkBytes"].to_string()
+            );
+        }
+    }
+
     let missing_key = import_json_request(
         &app,
         "POST",

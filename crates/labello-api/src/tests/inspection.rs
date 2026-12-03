@@ -29,6 +29,22 @@ async fn ordered_inspection_roles_filters_and_pinned_timeline() {
     let tile = &first["items"][0];
     assert_eq!(tile.as_object().unwrap().len(), 2);
     let id = tile["imageId"].as_str().unwrap();
+    assert!(first["workflowNames"]["bounding_box:pixel"].is_string());
+    let admin = read(&format!("{path}?limit=1"), "admin").await.1;
+    let columns = &admin["items"][0]["admin"];
+    assert_eq!(columns["width"], 2);
+    assert_eq!(columns["completedWorkflows"], 0);
+    assert!(columns["canonicalPath"].is_string());
+    assert_ne!(read(path, "outsider").await.0, StatusCode::OK);
+    let annotations = format!("{path}/{id}/annotations");
+    let (status, page) = read(&annotations, "reviewer_2").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["workflowStatus"]["bounding_box:pixel"], "pending");
+    assert_eq!(page["items"], json!([]));
+    assert_ne!(read(&annotations, "outsider").await.0, StatusCode::OK);
+    let progress = "/datasets/ds/progress/images";
+    assert_eq!(read(progress, member).await.0, StatusCode::OK);
+    assert_ne!(read(progress, "outsider").await.0, StatusCode::OK);
     let cursor = first["nextCursor"].as_str().unwrap();
     let continuation = format!("{path}?limit=1&cursor={cursor}");
     let (status, second) = read(&continuation, member).await;
@@ -138,6 +154,16 @@ async fn ordered_inspection_roles_filters_and_pinned_timeline() {
     )
     .await
     .unwrap();
+    let item = &read(&annotations, member).await.1["items"][0];
+    assert_eq!(item["annotationId"], "annotation");
+    assert_eq!(item["geometry"]["type"], "bounding_box");
+    assert_eq!(item.as_object().unwrap().len(), 4);
+    assert_eq!(
+        read(&format!("{annotations}?after=annotation"), member)
+            .await
+            .1["items"],
+        json!([])
+    );
     for (query, expected) in [
         ("class=pixel", "1"),
         ("class=pixel&workflow=bounding_box%3Apixel", "0"),

@@ -269,6 +269,7 @@ impl DatasetRepository {
         &self,
         metadata: &DatasetMetadata,
         mut query: InspectionQuery,
+        admin_columns: bool,
     ) -> StorageResult<InspectionPage> {
         let limit = super::timeline::limit(query.limit.take())?;
         let cursor = query.cursor.take();
@@ -324,9 +325,30 @@ impl DatasetRepository {
         let images = &index.images.as_ref().unwrap().images_by_hash;
         let items = page
             .into_iter()
-            .map(|(_, id)| InspectionTile {
-                image_id: id.to_string(),
-                file_name: images[&index.entries[id].hash].file_name.clone(),
+            .map(|(_, id)| {
+                let entry = &index.entries[id];
+                let image = &images[&entry.hash];
+                InspectionTile {
+                    image_id: id.to_string(),
+                    file_name: image.file_name.clone(),
+                    admin: admin_columns.then(|| InspectionAdminColumns {
+                        width: image.width,
+                        height: image.height,
+                        bytes: DecimalU64(image.byte_size),
+                        canonical_path: image.canonical_path.clone(),
+                        completed_workflows: index
+                            .tasks
+                            .iter()
+                            .filter(|task| {
+                                entry
+                                    .summary
+                                    .statuses
+                                    .get(*task)
+                                    .is_some_and(|s| s == "completed")
+                            })
+                            .count() as u32,
+                    }),
+                }
             })
             .collect();
         drop(rows);
@@ -335,6 +357,11 @@ impl DatasetRepository {
         }
         index.counts.insert(binding, total);
         Ok(InspectionPage {
+            workflow_names: metadata
+                .tasks
+                .iter()
+                .map(|t| (t.task_id.to_string(), t.name.clone()))
+                .collect(),
             items,
             next_cursor,
             total: DecimalU64(total as u64),

@@ -293,6 +293,62 @@ impl DatasetRepository {
         Ok((outside, remaining))
     }
 
+    pub fn progress_images(
+        &self,
+        after: Option<ImageId>,
+        limit: u16,
+    ) -> StorageResult<ProgressImagePage> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        if !(1..=100).contains(&limit) {
+            return Err(StorageError::InvalidAssignment(
+                "invalid progress page limit".into(),
+            ));
+        }
+        let mut cache = self.progress.lock();
+        if cache.retry_after.is_some_and(|when| Instant::now() < when) {
+            return Ok(ProgressImagePage::Unavailable);
+        }
+        if !cache.building
+            && let Some(model) = &cache.model
+            && model.counts.revision.0 == cache.revision
+        {
+            let mut rows = model
+                .rows
+                .range((after.map_or(Unbounded, Excluded), Unbounded));
+            let items: Vec<_> = rows
+                .by_ref()
+                .take(usize::from(limit))
+                .map(|(id, row)| {
+                    let pairs = row.as_deref();
+                    ProgressImage {
+                        image_id: id.to_string(),
+                        remaining: pairs
+                            .filter(|p| !p.is_empty() && !p.contains(&Pair::Excluded))
+                            .map(|p| p.iter().filter(|v| **v != Pair::Complete).count() as u32),
+                        outside_full_coverage: pairs.is_some_and(|p| p.contains(&Pair::Excluded)),
+                        unknown: pairs.is_none(),
+                        review_only: pairs.is_some_and(|p| {
+                            p.contains(&Pair::Review)
+                                && p.iter().all(|v| matches!(v, Pair::Review | Pair::Complete))
+                        }),
+                        needs_repair: pairs.is_some_and(|p| p.contains(&Pair::Repair)),
+                    }
+                })
+                .collect();
+            let next_after = rows
+                .next()
+                .and_then(|_| items.last())
+                .map(|i| i.image_id.clone());
+            return Ok(ProgressImagePage::Ready {
+                revision: model.counts.revision,
+                items,
+                next_after,
+            });
+        }
+        self.start_progress_refresh(&mut cache);
+        Ok(ProgressImagePage::Building)
+    }
+
     pub fn dataset_progress(&self) -> DatasetProgress {
         let mut cache = self.progress.lock();
         if cache.retry_after.is_some_and(|when| Instant::now() < when) {
