@@ -7,6 +7,7 @@ import type {
 	ReviewChange,
 	WorkspaceItem
 } from '#lib/api/contract.js';
+import { decodeWorkspaceItem } from '#lib/api/decode.js';
 import { recordedWork } from '#lib/dev/fixtures.js';
 import { MemoryDrafts } from '#lib/test/memory-drafts.js';
 import { baselineOf, baseFingerprint, itemContent, type WorkContent } from './content.js';
@@ -488,7 +489,14 @@ describe('displayed conversion discoveries', () => {
 	it('keeps an edited discovery on its captured pin and refuses a changed version', async () => {
 		const saved = overview();
 		const pin = saved.template!;
-		const existing = { ...current.geometry, templateRevision: 'captured' };
+		saved.historicalTemplates = [
+			{ ...pin, revision: 'captured', keypoints: ['tip', 'base'], required: ['tip'] }
+		];
+		const existing = {
+			...current.geometry,
+			templateRevision: 'captured',
+			slots: [...current.geometry.slots, { state: 'occluded' as const, x: 0.6, y: 0.7 }]
+		};
 		saved.annotations.push({
 			annotationId: 'existing',
 			classId: 'pixel',
@@ -500,7 +508,13 @@ describe('displayed conversion discoveries', () => {
 			version: 4,
 			companion: 'derived'
 		});
-		const { work, seen, sent, answers, confirmation } = await open('annotation', saved);
+		const item = decodeWorkspaceItem({
+			...claimed,
+			editor: saved,
+			variant: 'overview',
+			source: null
+		});
+		const { work, seen, sent, answers, confirmation } = await open('annotation', item.editor!);
 		const edit = {
 			kind: 'edit' as const,
 			annotationId: 'existing',
