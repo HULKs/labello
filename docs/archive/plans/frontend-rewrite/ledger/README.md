@@ -50,6 +50,8 @@ Integration `3aee2343321999371ec6c5329d0a94b9676d0c81` includes the owner-scoped
 
 Integration `6efe89a1a9cc6a32bfabb3b832aa0bd7b242ef23` includes the shared Statistics period, contributor comparison and activity calendar (PR 288). The Chromium scenarios switch periods across tabs and exercise contributor selection. A real Axum journey compares the selected person’s values with the scoped chart response. STA-21 still needs the Firefox/NVDA check. STA-22 also needs automatic selection of the earliest year with activity.
 
+IMP-34 remains pending for a completed import reopened at its durable URL. The active panel uses its commit receipt to open the destination. On reopen it reads the job resource, whose import projection supplies no dataset for the existing Open dataset control. The finished screen offers only New dataset.
+
 ### Generated cutover copy
 
 The live fixture creates a v3 dataset with finished, exportable boxes and an outstanding legacy approval. After stopping the server it captures the original projection, upgrades the candidate, verifies a separate rehearsal copy, and admits the candidate with the captured baseline. This compares replay, scoring focus history and eligible exports before the browser changes the dataset. The outstanding approval completes through the current Overview. A staged server-directory import resumes after the same server restart.
