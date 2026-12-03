@@ -917,6 +917,8 @@ export const work = {
 	discovery: {
 		recovered: 'Placement restored for editing. Save it when ready.',
 		refresh: 'Your discovery change was recorded. Refresh to see the updated image and continue.',
+		pendingNext:
+			'The previous discovery was saved. Restore the next placement to continue editing it.',
 		unresolved:
 			'The previous save may already be recorded. Compare the saved discoveries on this image before restoring a placement.',
 		retainedTitle: 'Input from an earlier edit',

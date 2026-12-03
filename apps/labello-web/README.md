@@ -344,7 +344,8 @@ preceding discovery. The device record keeps the first change and the intended
 next placement separately. A retry in the live workspace sends the same
 operation. After its receipt, the editor redisplays the lease and opens the
 next placement for editing. A reload creates a new workspace and requires an
-explicit takeover of a held lease. If the previous save lost its reply, compare
+explicit takeover of a held lease. After a confirmed save, recovery offers
+only the unsaved next placement with its coordinates. If the previous save lost its reply, compare
 the displayed discoveries with the remembered input. Selecting a placement and
 restoring it creates a local draft. Saving that draft is a separate decision.
 A different account cannot restore this input.

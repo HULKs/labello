@@ -112,7 +112,9 @@
 							</span>
 							{#if entry.discoveryAttempt && entry.geometry.kind === 'overview'}
 								<p>
-									{copy.discovery.unresolved}
+									{entry.discoveryAttempt.operationId
+										? copy.discovery.unresolved
+										: copy.discovery.pendingNext}
 								</p>
 								{#each entry.geometry.changes as change (change.annotationId)}
 									{#if change.kind !== 'remove'}

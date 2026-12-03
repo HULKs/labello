@@ -2044,6 +2044,16 @@ export class WorkCoordinator {
 				if (draft.protection !== 'ready' || draft.sequence <= draft.deviceSequence) break;
 				const sequence = draft.sequence;
 				const found = itemContent(current.item, kindOf(current.selection));
+				const marker = current.discoveryAttempt;
+				if (
+					marker &&
+					!marker.operationId &&
+					(draft.local.kind !== 'overview' ||
+						!draft.local.changes.some(
+							(change) => change.kind === 'add' && change.annotationId === marker.next
+						))
+				)
+					current.discoveryAttempt = undefined;
 				const record: DraftRecord = {
 					schema: draftSchema,
 					key: draftKey(slot.owner, slot.target),
@@ -2590,7 +2600,7 @@ export class WorkCoordinator {
 		}
 		current.pendingConfirm = undefined;
 		current.pendingDecision = undefined;
-		current.discoveryAttempt = undefined;
+		current.discoveryAttempt = attempt.next ? { next: attempt.next } : undefined;
 		current.discoveryReceipt = undefined;
 		current.item = item;
 		current.revision = item.revision;
@@ -2599,19 +2609,23 @@ export class WorkCoordinator {
 		draft.server = found.server;
 		draft.local = { kind: 'overview', changes: leftover };
 		draft.sequence += 1;
+
+		if (!leftover.length && !found.server.changes.length) {
+			draft.serverSequence = draft.sequence;
+			await this.#discardDeviceRecord(current, draft, draft.sequence);
+		} else {
+			this.#persist();
+			await this.#deviceIdle();
+		}
+		if (this.#current !== current || epoch !== this.#epoch) return;
 		this.view = { kind: 'claimed', item, displayed: true, confirmation: { kind: 'idle' } };
+		if (draft.device === 'failed') return;
 		this.status =
 			body.intent.kind === 'removeDiscovery'
 				? copy.discovery.removed
 				: leftover.length
 					? copy.discovery.next
 					: copy.discovery.saved;
-		if (!leftover.length && !found.server.changes.length) {
-			draft.serverSequence = draft.sequence;
-			await this.#discardDeviceRecord(current, draft, draft.sequence);
-		} else {
-			this.#persist();
-		}
 	}
 
 	#setConfirmation(confirmation: Confirmation): void {

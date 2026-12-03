@@ -107,13 +107,18 @@ export function payloadContent(payload: DraftPayload): WorkContent {
 	}
 }
 
-export interface DiscoveryAttempt {
-	/** ID of the local change sent to the server. A new pose gets its durable ID in the receipt. */
-	saving: string;
-	operationId: string;
-	/** A second one-point placement, kept separately from the unanswered object. */
-	next?: string;
-}
+/** A command awaiting its receipt, or just the local placement left after it committed. */
+export type DiscoveryAttempt =
+	| {
+			saving: string;
+			operationId: string;
+			next?: string;
+	  }
+	| {
+			next: string;
+			saving?: never;
+			operationId?: never;
+	  };
 
 export interface DraftRecord {
 	discoveryAttempt?: DiscoveryAttempt;
@@ -440,25 +445,26 @@ export function decodeDraft(value: unknown, storedKey: unknown): Decoded {
 	const attempt = value.discoveryAttempt;
 	let discoveryAttempt: DiscoveryAttempt | undefined;
 	if (attempt !== undefined) {
+		if (!isRecord(attempt) || payload.kind !== 'overview') return { kind: 'undecodable' };
+		const next = attempt.next;
 		if (
-			!isRecord(attempt) ||
-			!isText(attempt.saving) ||
-			!isText(attempt.operationId) ||
-			(attempt.next !== undefined && !isText(attempt.next)) ||
-			payload.kind !== 'overview' ||
-			!payload.changes.some((change) => change.annotationId === attempt.saving) ||
-			(attempt.next !== undefined &&
-				(attempt.next === attempt.saving ||
-					!payload.changes.some(
-						(change) => change.kind === 'add' && change.annotationId === attempt.next
-					)))
+			next !== undefined &&
+			(!isText(next) ||
+				!payload.changes.some((change) => change.kind === 'add' && change.annotationId === next))
 		)
 			return { kind: 'undecodable' };
-		discoveryAttempt = {
-			saving: attempt.saving,
-			operationId: attempt.operationId,
-			next: attempt.next
-		};
+		if (attempt.saving === undefined && attempt.operationId === undefined && next !== undefined) {
+			discoveryAttempt = { next };
+		} else {
+			if (
+				!isText(attempt.saving) ||
+				!isText(attempt.operationId) ||
+				next === attempt.saving ||
+				!payload.changes.some((change) => change.annotationId === attempt.saving)
+			)
+				return { kind: 'undecodable' };
+			discoveryAttempt = { saving: attempt.saving, operationId: attempt.operationId, next };
+		}
 	}
 	const decodedOwner = { origin: owner.origin, userId: owner.userId };
 	const key = draftKey(decodedOwner, target);

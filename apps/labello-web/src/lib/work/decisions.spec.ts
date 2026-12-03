@@ -391,6 +391,20 @@ describe('displayed conversion discoveries', () => {
 		expect(sent).toEqual([body, body]);
 		expect(work.draft?.local).toEqual({ kind: 'overview', changes: [next] });
 		expect(server.editor.conversion?.overviewConfirmed).toBe(false);
+		await work.settle();
+		work.follow(undefined, undefined);
+		const resumed = await open('annotation', server.editor, store, 'reviewer', '2');
+		const retained = resumed.work.stranded[0]!;
+		expect(retained.geometry).toEqual({ kind: 'overview', changes: [next] });
+		expect(resumed.work.strandedText()).toBe('Intended next placement · Point 1 at 70.0%, 50.0%');
+		expect(resumed.work.recoverablePlacement(resumed.seen(), retained, 'prior')).toBeUndefined();
+		resumed.work.restoreDiscovery(resumed.seen(), retained.id, 'next');
+		expect(resumed.work.draft?.local).toMatchObject({
+			kind: 'overview',
+			changes: [{ kind: 'add', geometry: next.geometry }]
+		});
+		expect(resumed.sent).toEqual([]);
+		expect(server.editor.conversion?.discoveries).toHaveLength(1);
 	});
 
 	it('re-reads a saved discovery after a failed redisplay without sending the write again', async () => {
