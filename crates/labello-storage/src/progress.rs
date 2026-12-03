@@ -44,7 +44,6 @@ struct Pending {
 
 #[derive(Debug, Default)]
 pub(crate) struct Cache {
-    page_generation: uuid::Uuid,
     revision: u64,
     building: bool,
     retry_after: Option<Instant>,
@@ -63,7 +62,7 @@ pub enum Pair {
     Excluded,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize)]
 pub(crate) struct Workflow {
     pub(crate) task: TaskDefinition,
     digest: Option<String>,
@@ -118,6 +117,8 @@ impl Workflow {
 
 #[derive(Debug)]
 struct Model {
+    dataset_id: DatasetId,
+    page_revision: String,
     workflows: Arc<[Workflow]>,
     rows: BTreeMap<ImageId, Option<Box<[Pair]>>>,
     counts: ProgressSample,
@@ -143,6 +144,8 @@ impl Model {
                 .collect(),
         };
         Self {
+            dataset_id: config.dataset_id.clone(),
+            page_revision: String::new(),
             workflows: workflows.into(),
             rows: Default::default(),
             counts,
@@ -317,8 +320,7 @@ impl DatasetRepository {
             && let Some(model) = &cache.model
             && model.counts.revision.0 == cache.revision
         {
-            let generation = cache.page_generation.to_string();
-            if revision.is_some_and(|expected| expected != generation) {
+            if revision.is_some_and(|expected| expected != model.page_revision) {
                 return Err(StorageError::StaleInspectionCursor);
             }
             let mut rows = model
@@ -349,7 +351,7 @@ impl DatasetRepository {
                 .and_then(|_| items.last())
                 .map(|i| i.image_id.clone());
             return Ok(ProgressImagePage::Ready {
-                revision: generation,
+                revision: model.page_revision.clone(),
                 items,
                 next_after,
             });
@@ -407,7 +409,6 @@ impl DatasetRepository {
             if let Some(model) = &mut model {
                 model.counts.revision = DecimalU64(revision);
                 model.counts.sampled_at = now().to_rfc3339();
-                cache.page_generation = uuid::Uuid::now_v7();
                 cache.sample = Some(model.counts.clone());
             }
             cache.retry_after = result
@@ -446,6 +447,15 @@ impl DatasetRepository {
                 StorageError::BackgroundTask("progress image count exceeds wire range".into())
             })?;
             let ids: BTreeSet<_> = index.images_by_hash.values().map(|r| &r.image_id).collect();
+            // Image edits replace row values. Only the catalog and enabled workflow
+            // definitions determine whether a continuation still addresses the same grid.
+            let mut digest = blake3::Hasher::new();
+            serde_json::to_writer(
+                &mut digest,
+                &(&model.dataset_id, model.workflows.as_ref(), &ids),
+            )
+            .expect("serializable progress grid inputs");
+            model.page_revision = digest.finalize().to_hex().to_string();
             let removed: Vec<_> = model
                 .rows
                 .keys()

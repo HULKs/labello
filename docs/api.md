@@ -347,9 +347,12 @@ Dataset members can page the same projection at
 `GET /datasets/{dataset_id}/progress/images`. It returns `building`,
 `unavailable`, or `ready` with a revision and image-ID-ordered items. Use
 `limit` (1–100, default 50) and send both `nextAfter` as `after` and the ready page's opaque
-`revision` on continuation. Each published projection has a unique revision,
-including after a server restart. On 409 `staleInspectionCursor`, restart
-at page one. Each row gives the number of enabled workflows remaining,
+`revision` on continuation. The revision identifies the dataset, ordered set of image IDs
+and enabled workflow configuration. It survives image edits and server restarts
+when those inputs stay the same. Each page uses the latest ready projection,
+so progress values on different pages can reflect different moments. If the
+image set or workflow configuration changes, restart at page one on 409
+`staleInspectionCursor`. Each row gives the number of enabled workflows remaining,
 review-only and repair flags, and outside-coverage and unknown flags. A null
 remaining count means unknown, excluded, or no enabled workflows. Ready pages
 seek directly into the cached contributions.

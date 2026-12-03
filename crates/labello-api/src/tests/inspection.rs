@@ -332,6 +332,7 @@ async fn annotation_pages_preserve_visibility_groups_and_configuration_revision(
     create_dataset(&app).await;
     configure_pixel_task(&app).await;
     upload_test_image(&app, "pixel.png", &png_bytes(2, 2)).await;
+    upload_test_image(&app, "other.png", &png_bytes(3, 2)).await;
     let repo = api.repo(&"ds".into()).unwrap();
     let mut metadata = repo.load_dataset_config().await.unwrap();
     let mut pose_task = metadata.tasks[0].clone();
@@ -437,6 +438,20 @@ async fn annotation_pages_preserve_visibility_groups_and_configuration_revision(
         first["nextAfter"].as_str().unwrap(),
         first["revision"].as_str().unwrap()
     );
+    let other = index
+        .images_by_hash
+        .values()
+        .find(|image| &image.image_id != id)
+        .unwrap();
+    repo.append_payload(
+        &other.image_id,
+        &annotator,
+        EventPayload::TaskStateChanged {
+            task_state: TaskState::new("bounding_box:pixel".into(), now()),
+        },
+    )
+    .await
+    .unwrap();
     let (status, second) = read(&continuation).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(second["items"][0]["annotationId"], "c-winner");
