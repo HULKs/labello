@@ -64,6 +64,17 @@ pub enum AnnotationDraft {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AnnotationIntent {
     #[serde(rename_all = "camelCase")]
+    RevisitGuide {
+        object_group_id: String,
+        expected_disposition_version: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    ReconcileCompanion {
+        annotation_id: String,
+        expected_skeleton_version: u32,
+        expected_box_version: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
     ResolveGuide {
         disposition: review_work::DispositionProposal,
         reconcile_version: Option<u32>,
@@ -146,6 +157,8 @@ pub enum AnnotationBlockReason {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AnnotationEditor {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub companion_guides: Vec<CompanionGuide>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversion: Option<ImageConversion>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -185,9 +198,27 @@ pub struct SuppressedAnnotation {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorSuggestion {
+    pub confidence: f32,
     pub suggestion_id: String,
     pub class_id: String,
     pub geometry: EditorGeometry,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionGuide {
+    pub box_annotation_id: String,
+    pub box_version: u32,
+    pub skeleton_annotation_id: String,
+    pub skeleton_version: u32,
+    pub keypoints: Vec<GuideKeypoint>,
+    pub edges: Vec<[String; 2]>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+pub struct GuideKeypoint {
+    pub name: String,
+    pub slot: EditorSlot,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -225,6 +256,8 @@ pub enum EditorBlock {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum AnnotationAction {
+    RevisitGuide,
+    ReconcileCompanion,
     ResolveGuide,
     ConfirmSuggestion,
     ConfirmSuggestionDeletion,

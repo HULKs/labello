@@ -312,6 +312,14 @@ async fn statistics_scope_rechecks_membership_and_preserves_replayed_metrics() {
     assert_eq!(canonical["data"], padded["data"]);
     expected.throughput.clear();
     let summary = read(&app, "/statistics/summary?datasetId=ds", user).await;
+    let row = &summary["data"]["datasets"][0];
+    let focus: labello_domain::FocusWindow = serde_json::from_value(row["stats"]["scoringFocus"].clone()).unwrap();
+    let sampled = serde_json::from_value(summary["sampledAt"].clone()).unwrap();
+    assert!(focus.contains(sampled));
+    assert_eq!(row["stats"]["scoringFocus"]["boostPercent"], labello_domain::stats::scoring::FOCUS_BOOST_PERCENT);
+    if let Some(winner) = focus.task_id.as_ref() {
+        assert!(row["workflowNames"][winner.as_str()].is_string());
+    }
     assert_eq!(
         summary["data"]["datasets"][0]["stats"],
         serde_json::to_value(expected).unwrap()

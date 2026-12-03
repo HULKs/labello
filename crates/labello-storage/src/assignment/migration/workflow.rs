@@ -248,12 +248,16 @@ impl DatasetRepository {
         }
         if context.item == WorkflowItem::Overview
             && !complete_overview
-            && payloads.iter().any(|payload| {
-                matches!(
-                    payload,
-                    EventPayload::AnnotationVersionCreated { .. }
-                        | EventPayload::AnnotationDeleted { .. }
-                )
+            && payloads.iter().any(|payload| match payload {
+                EventPayload::AnnotationVersionCreated { annotation, .. } => {
+                    annotation.task_id == assignment.task_id && annotation.object_group_id.is_none()
+                }
+                EventPayload::AnnotationDeleted { annotation_id, .. } => {
+                    state.current_annotation(annotation_id).is_some_and(|a| {
+                        a.task_id == assignment.task_id && a.object_group_id.is_none()
+                    })
+                }
+                _ => false,
             })
             && let Some(draft) =
                 state.pending_workflow_edits(&assignment.task_id, &context.item, &assignment.kind)

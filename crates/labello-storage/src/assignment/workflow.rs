@@ -1495,8 +1495,14 @@ impl DatasetRepository {
             let valid = match &captured.item {
                 WorkflowItem::Object { object } => preparation.objects.contains(object),
                 WorkflowItem::Overview => {
+                    let pending = state.workflow_pending_objects(context.task_id);
+                    let revisiting = state.workflow_seen.contains_key(context.assignment_id)
+                        && state.conversions.contains_key(context.task_id)
+                        && pending.iter().all(|object| matches!(object,
+                            WorkflowObject::Migration { object_group_id } if state.migration_dependencies
+                                .get(context.task_id).is_some_and(|markers| markers.contains_key(object_group_id))));
                     preparation.status != labello_domain::WorkflowPreparationStatus::Pending
-                        && state.workflow_pending_objects(context.task_id).is_empty()
+                        && (pending.is_empty() || revisiting)
                 }
             };
             if !valid

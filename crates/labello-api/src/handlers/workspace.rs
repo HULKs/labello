@@ -402,6 +402,9 @@ pub(super) async fn command(
                 queue.release(task, Some(id))
             }
             AnnotationIntent::SaveDraft { .. }
+            | AnnotationIntent::RevisitGuide { .. }
+            | AnnotationIntent::ResolveGuide { .. }
+            | AnnotationIntent::ReconcileCompanion { .. }
             | AnnotationIntent::SaveReviewDraft { .. }
             | AnnotationIntent::ResetItem => queue.renew_display(task, id),
             _ => {}

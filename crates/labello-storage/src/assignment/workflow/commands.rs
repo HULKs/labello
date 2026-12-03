@@ -520,6 +520,11 @@ impl DatasetRepository {
                     )
                     .await?;
                 }
+                if matches!(intent, AnnotationIntent::ResolveGuide { .. })
+                    && selection.variant == WorkflowVariant::Overview
+                {
+                    return Ok(CommandResult::Committed(event_id));
+                }
                 if matches!(
                     intent,
                     AnnotationIntent::ResolveGuide { .. }
@@ -699,6 +704,74 @@ impl DatasetRepository {
             }
             return Ok(CommandResult::Committed(event_id));
         }
+        if matches!(
+            intent,
+            AnnotationIntent::RevisitGuide { .. } | AnnotationIntent::ReconcileCompanion { .. }
+        ) {
+            if context.item != WorkflowItem::Overview
+                || !state.conversions.contains_key(target.task_id)
+                || state.migration_cursor(target.task_id, None)?
+                    != labello_domain::MigrationCursor::FullImage
+            {
+                return Err(StorageError::AssignmentConflict(
+                    "select an editable conversion Overview".into(),
+                ));
+            }
+            let image = &metadata.images[target.image_id];
+            match intent {
+                AnnotationIntent::RevisitGuide {
+                    object_group_id,
+                    expected_disposition_version,
+                } => {
+                    let group = object_group_id.as_str().into();
+                    let expected = crate::assignment::MigrationTargetExpectation::current(
+                        &state,
+                        target.task_id,
+                        &group,
+                    )?;
+                    if expected.expected_disposition_version != *expected_disposition_version
+                        || state
+                            .skipped_migration_groups(target.task_id)
+                            .contains(&group)
+                    {
+                        return Err(StorageError::AssignmentConflict(
+                            "guide disposition changed".into(),
+                        ));
+                    }
+                    self.revisit_guide_unlocked(
+                        user, target, None, &expected, &metadata, image, state, &event_id,
+                    )
+                    .await?;
+                }
+                AnnotationIntent::ReconcileCompanion {
+                    annotation_id,
+                    expected_skeleton_version,
+                    expected_box_version,
+                } => {
+                    let id = annotation_id.as_str().into();
+                    if state.migration_companion_is_derived(&id) {
+                        return Err(StorageError::AssignmentConflict(
+                            "companion is already derived".into(),
+                        ));
+                    }
+                    self.reconcile_companion_unlocked(
+                        user,
+                        target,
+                        None,
+                        &id,
+                        *expected_skeleton_version,
+                        *expected_box_version,
+                        &metadata,
+                        image,
+                        state,
+                        &event_id,
+                    )
+                    .await?;
+                }
+                _ => unreachable!(),
+            }
+            return Ok(CommandResult::Committed(event_id));
+        }
         let migration_confirm = task.manual_box_guide_migration.is_some()
             && context.item == WorkflowItem::Overview
             && matches!(intent, AnnotationIntent::Confirm { changes } if changes.is_empty());
@@ -738,43 +811,28 @@ impl DatasetRepository {
                 reconcile_version,
             } = intent
             {
-                let WorkflowItem::Object {
-                    object: WorkflowObject::Migration { object_group_id },
-                } = &context.item
-                else {
-                    return Err(invalid("Select a conversion guide"));
-                };
-                if !state.conversions.contains_key(target.task_id) {
-                    return Err(invalid("Select a converted workflow"));
-                }
-                let selected = state.migration_target(target.task_id, object_group_id)?;
-                let guide = state
-                    .current_annotation(&selected.guide_annotation_id)
-                    .ok_or_else(|| invalid("Guide is missing"))?;
+                let object_group_id =
+                    projection::displayed_guide_group(&state, target.task_id, &context.item)?
+                        .ok_or_else(|| invalid("Select a conversion guide"))?;
+                let expected = crate::assignment::MigrationTargetExpectation::current(
+                    &state,
+                    target.task_id,
+                    &object_group_id,
+                )?;
                 let conflict = state
                     .migration_dependencies
                     .get(target.task_id)
-                    .and_then(|m| m.get(object_group_id))
+                    .and_then(|m| m.get(&object_group_id))
                     .is_some_and(|marker| {
                         marker.kind != labello_domain::MigrationDependencyKind::ManualSelection
                     });
-                if *reconcile_version != conflict.then_some(guide.version) {
+                if *reconcile_version
+                    != conflict.then_some(expected.expected_guide_annotation_version)
+                {
                     return Err(StorageError::AssignmentConflict(
                         "Reconcile the current guide version".into(),
                     ));
                 }
-                let expected = crate::assignment::MigrationTargetExpectation {
-                    object_group_id: object_group_id.clone(),
-                    expected_guide_annotation_version: guide.version,
-                    expected_guide_deleted: guide.deleted,
-                    expected_disposition_version: state.migration_dispositions[target.task_id]
-                        [object_group_id]
-                        .disposition_version,
-                    expected_skeleton_version: state
-                        .current_annotation(&selected.reserved_skeleton_annotation_id)
-                        .filter(|a| !a.deleted)
-                        .map(|a| a.version),
-                };
                 let image = &metadata.images[target.image_id];
                 let ctx = AssignmentContext {
                     kind: target.kind.clone(),
@@ -816,6 +874,9 @@ impl DatasetRepository {
                         )
                         .await?;
                     }
+                }
+                if context.item == WorkflowItem::Overview {
+                    return Ok(CommandResult::Committed(event_id));
                 }
             } else if migration_confirm {
                 let set = state

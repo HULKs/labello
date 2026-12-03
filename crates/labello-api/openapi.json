@@ -10791,6 +10791,8 @@
       "AnnotationAction": {
         "type": "string",
         "enum": [
+          "revisitGuide",
+          "reconcileCompanion",
           "resolveGuide",
           "confirmSuggestion",
           "confirmSuggestionDeletion",
@@ -11005,6 +11007,12 @@
               "type": "string"
             }
           },
+          "companionGuides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompanionGuide"
+            }
+          },
           "conversion": {
             "anyOf": [
               {
@@ -11098,6 +11106,60 @@
       },
       "AnnotationIntent": {
         "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "expectedDispositionVersion": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "const": "revisitGuide"
+              },
+              "objectGroupId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "objectGroupId",
+              "expectedDispositionVersion"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "annotationId": {
+                "type": "string"
+              },
+              "expectedBoxVersion": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "expectedSkeletonVersion": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "const": "reconcileCompanion"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "annotationId",
+              "expectedSkeletonVersion"
+            ]
+          },
           {
             "type": "object",
             "properties": {
@@ -11618,6 +11680,52 @@
         "enum": [
           "canonical",
           "bbox_compatibility"
+        ]
+      },
+      "CompanionGuide": {
+        "type": "object",
+        "properties": {
+          "boxAnnotationId": {
+            "type": "string"
+          },
+          "boxVersion": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2
+            }
+          },
+          "keypoints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GuideKeypoint"
+            }
+          },
+          "skeletonAnnotationId": {
+            "type": "string"
+          },
+          "skeletonVersion": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "boxAnnotationId",
+          "boxVersion",
+          "skeletonAnnotationId",
+          "skeletonVersion",
+          "keypoints",
+          "edges"
         ]
       },
       "CompanionStatus": {
@@ -14113,6 +14221,10 @@
           "classId": {
             "type": "string"
           },
+          "confidence": {
+            "type": "number",
+            "format": "float"
+          },
           "geometry": {
             "$ref": "#/components/schemas/EditorGeometry"
           },
@@ -14121,6 +14233,7 @@
           }
         },
         "required": [
+          "confidence",
           "suggestionId",
           "classId",
           "geometry"
@@ -14740,6 +14853,21 @@
         "enum": [
           "reject",
           "clip"
+        ]
+      },
+      "GuideKeypoint": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/EditorSlot"
+          }
+        },
+        "required": [
+          "name",
+          "slot"
         ]
       },
       "HistoryCursor": {

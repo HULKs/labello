@@ -716,6 +716,131 @@ async fn conversion_transfers_only_outstanding_pass_items_to_current_leases() {
     let after = repo.load_image_state(&f.image_id).await.unwrap();
     assert!(after.workflow_pending_objects(&f.task_id).is_empty());
     assert_eq!(before.annotations, after.annotations);
+    let overview_selection = labello_domain::WorkflowSelection {
+        variant: labello_domain::WorkflowVariant::Overview,
+        ..selection
+    };
+    let ItemClaim::Claimed(overview) = repo
+        .acquire_workspace_item(&f.annotator, &overview_selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected overview");
+    };
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: overview.generation,
+    };
+    let overview = repo
+        .display_workspace_item(&f.annotator, context(&overview.assignment), &lease)
+        .await
+        .unwrap();
+    let guides = &overview
+        .editor
+        .as_ref()
+        .unwrap()
+        .conversion
+        .as_ref()
+        .unwrap()
+        .guides;
+    let group = &guides.last().unwrap().disposition;
+    let revisit = AnnotationIntent::RevisitGuide {
+        object_group_id: group.object_group_id.clone(),
+        expected_disposition_version: group.version,
+    };
+    let wrong = Workspace("other-tab".into());
+    let wrong_lease = WorkspaceLease {
+        workspace: &wrong,
+        generation: lease.generation,
+    };
+    for (actor, binding, revision) in [
+        (&f.annotator, &wrong_lease, overview.revision.as_str()),
+        (&f.reviewers[0], &lease, overview.revision.as_str()),
+        (&f.annotator, &lease, "stale-revision"),
+    ] {
+        assert!(
+            repo.annotation_command(
+                None,
+                actor,
+                context(&overview.assignment),
+                binding,
+                revision,
+                "revisit",
+                &revisit
+            )
+            .await
+            .is_err()
+        );
+    }
+    let before_revisit = repo.load_image_state(&f.image_id).await.unwrap();
+    for _ in 0..2 {
+        assert!(matches!(
+            repo.annotation_command(
+                None,
+                &f.annotator,
+                context(&overview.assignment),
+                &lease,
+                &overview.revision,
+                "revisit",
+                &revisit
+            )
+            .await
+            .unwrap(),
+            CommandResult::Committed(_)
+        ));
+    }
+    let selected = repo
+        .display_workspace_item(&f.annotator, context(&overview.assignment), &lease)
+        .await
+        .unwrap();
+    assert_eq!(
+        selected
+            .editor
+            .as_ref()
+            .unwrap()
+            .guide
+            .as_ref()
+            .unwrap()
+            .disposition
+            .object_group_id,
+        group.object_group_id
+    );
+    let active = repo.rebuild_image_state(&f.image_id).await.unwrap();
+    assert_eq!(
+        active.migration_dispositions,
+        before_revisit.migration_dispositions
+    );
+    assert_eq!(active.annotations, before_revisit.annotations);
+    for _ in 0..2 {
+        assert!(matches!(
+            repo.annotation_command(
+                None,
+                &f.annotator,
+                context(&overview.assignment),
+                &lease,
+                &selected.revision,
+                "resolve-revisit",
+                &intent
+            )
+            .await
+            .unwrap(),
+            CommandResult::Committed(_)
+        ));
+    }
+    let returned = repo
+        .display_workspace_item(&f.annotator, context(&overview.assignment), &lease)
+        .await
+        .unwrap();
+    assert!(returned.editor.unwrap().guide.is_none());
+    let state = repo.rebuild_image_state(&f.image_id).await.unwrap();
+    assert_eq!(
+        state.workflow_confirmations,
+        before_revisit.workflow_confirmations
+    );
+    assert_eq!(
+        state.migration_cursor(&f.task_id, None).unwrap(),
+        MigrationCursor::FullImage
+    );
     let snapshot = repo.create_snapshot().await.unwrap();
     let member = snapshot
         .files
@@ -1076,6 +1201,150 @@ async fn conversion_projects_reviewed_companion_separately_from_canonical_guides
         link.box_annotation_id.as_str()
     );
     assert_eq!(conversion.companion_reviews[0].version, link.box_version);
+    use crate::assignment::{CommandResult, WorkspaceLease};
+    use labello_contract::annotation_work::AnnotationIntent;
+    let tab = Workspace("discovery-view".into());
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: work.generation,
+    };
+    let work = repo
+        .display_workspace_item(&f.annotator, context(&work.assignment), &lease)
+        .await
+        .unwrap();
+    let command = |version| AnnotationIntent::ReconcileCompanion {
+        annotation_id: pose.to_string(),
+        expected_skeleton_version: discovery.version,
+        expected_box_version: version,
+    };
+    let stale_revision = work.revision.clone();
+    let mut human = repo
+        .load_image_state(&f.image_id)
+        .await
+        .unwrap()
+        .current_annotation(&link.box_annotation_id)
+        .unwrap()
+        .clone();
+    human.version += 1;
+    human.revision_source = RevisionSource::Human {
+        action: HumanRevisionKind::Edited,
+    };
+    repo.append_payload(
+        &f.image_id,
+        &Actor {
+            user_id: f.annotator.clone(),
+            role: DatasetRole::Annotator,
+        },
+        EventPayload::AnnotationVersionCreated {
+            annotation: human.clone(),
+            previous_version: Some(link.box_version),
+            reason: None,
+        },
+    )
+    .await
+    .unwrap();
+    let work = repo
+        .display_workspace_item(&f.annotator, context(&work.assignment), &lease)
+        .await
+        .unwrap();
+    for (revision, expected) in [
+        (stale_revision.as_str(), Some(link.box_version)),
+        (&work.revision, Some(link.box_version)),
+        (&work.revision, None),
+    ] {
+        assert!(
+            repo.annotation_command(
+                None,
+                &f.annotator,
+                context(&work.assignment),
+                &lease,
+                revision,
+                "reconcile",
+                &command(expected)
+            )
+            .await
+            .is_err()
+        );
+    }
+    for _ in 0..2 {
+        assert!(matches!(
+            repo.annotation_command(
+                None,
+                &f.annotator,
+                context(&work.assignment),
+                &lease,
+                &work.revision,
+                "reconcile",
+                &command(Some(human.version))
+            )
+            .await
+            .unwrap(),
+            CommandResult::Committed(_)
+        ));
+    }
+    let state = repo.rebuild_image_state(&f.image_id).await.unwrap();
+    assert!(state.migration_companion_is_derived(&pose));
+    let versions = &state.annotations[&link.box_annotation_id];
+    assert!(versions.contains(&human));
+    assert_eq!(versions.last().unwrap().version, human.version + 1);
+    let selection = labello_domain::WorkflowSelection {
+        task_id: f.guide_task_id.clone(),
+        variant: labello_domain::WorkflowVariant::Objects,
+        kind: AssignmentKind::Annotation,
+    };
+    let ItemClaim::Claimed(box_item) = repo
+        .acquire_workspace_item(&f.annotator, &selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected companion box")
+    };
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: box_item.generation,
+    };
+    let box_item = repo
+        .display_workspace_item(&f.annotator, context(&box_item.assignment), &lease)
+        .await
+        .unwrap();
+    let editor = box_item.editor.unwrap();
+    assert_eq!(
+        editor.annotations[0].annotation_id,
+        link.box_annotation_id.as_str()
+    );
+    let guide = &editor.companion_guides[0];
+    assert_eq!(guide.box_annotation_id, editor.annotations[0].annotation_id);
+    assert_eq!(guide.box_version, human.version + 1);
+    assert_eq!(guide.skeleton_annotation_id, pose.as_str());
+    assert_eq!(guide.skeleton_version, link.skeleton_version);
+    assert_eq!(guide.keypoints[0].name, "nose");
+    assert!(
+        matches!(guide.keypoints[0].slot, labello_contract::annotation_work::EditorSlot::Positioned{x,..} if (x-0.7).abs()<f32::EPSILON)
+    );
+    let mut again = versions.last().unwrap().clone();
+    again.version += 1;
+    again.revision_source = RevisionSource::Human {
+        action: HumanRevisionKind::Edited,
+    };
+    repo.append_payload(
+        &f.image_id,
+        &Actor {
+            user_id: f.annotator.clone(),
+            role: DatasetRole::Annotator,
+        },
+        EventPayload::AnnotationVersionCreated {
+            annotation: again,
+            previous_version: Some(guide.box_version),
+            reason: None,
+        },
+    )
+    .await
+    .unwrap();
+    let refreshed = repo
+        .display_workspace_item(&f.annotator, context(&box_item.assignment), &lease)
+        .await
+        .unwrap();
+    assert!(refreshed.editor.unwrap().companion_guides.is_empty());
 }
 
 #[tokio::test]

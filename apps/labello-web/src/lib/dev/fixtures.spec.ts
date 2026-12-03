@@ -64,6 +64,39 @@ describe('recorded box-object responses', () => {
 		expect(recordedCommands.requiresUpgradedDataset.reason).toBe('requiresUpgradedDataset');
 	});
 
+	it('decodes the source pose while preserving the leased box identity', () => {
+		const fixture = structuredClone(recordedWorkspaceResponses) as {
+			claimed: { item: { editor: Record<string, unknown> } };
+		};
+		const point = { name: 'tip', slot: { state: 'positioned', x: 0.2, y: 0.3 } };
+		const source = {
+			boxAnnotationId: 'box-id',
+			boxVersion: 2,
+			skeletonAnnotationId: 'pose-id',
+			skeletonVersion: 1,
+			keypoints: [point],
+			edges: []
+		};
+		const editor = fixture.claimed.item.editor;
+		Object.assign(editor, {
+			capabilities: ['revisitGuide', 'reconcileCompanion'],
+			companionGuides: [source],
+			suggestions: [
+				{
+					suggestionId: 'prediction',
+					classId: 'ball',
+					geometry: { kind: 'box', x: 0, y: 0, width: 1, height: 1 },
+					confidence: 0.76
+				}
+			]
+		});
+		const decoded = decodeRecordedWorkspace(fixture).claimed.item.editor;
+		expect(decoded?.companionGuides).toEqual([source]);
+		expect(decoded?.suggestions[0]?.confidence).toBe(0.76);
+		point.slot.state = 'unknown';
+		expect(() => decodeRecordedWorkspace(fixture)).toThrow(ContractMismatch);
+	});
+
 	it('reject workspace drift: unsafe generations and unknown editor blocks', () => {
 		const drifted = structuredClone(recordedWorkspaceResponses) as {
 			takeover: { generation: unknown };

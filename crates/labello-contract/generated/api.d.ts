@@ -1260,7 +1260,7 @@ export interface components {
             revision?: string | null;
         };
         /** @enum {string} */
-        AnnotationAction: "resolveGuide" | "confirmSuggestion" | "confirmSuggestionDeletion" | "saveDraft" | "confirm" | "skip" | "previous" | "forward" | "leave";
+        AnnotationAction: "revisitGuide" | "reconcileCompanion" | "resolveGuide" | "confirmSuggestion" | "confirmSuggestionDeletion" | "saveDraft" | "confirm" | "skip" | "previous" | "forward" | "leave";
         /** @enum {string} */
         AnnotationBlockReason: "independentReviewerRequired" | "noSubstantiveChanges" | "requiresUpgradedDataset" | "historyBoundary";
         AnnotationCommand: {
@@ -1307,6 +1307,7 @@ export interface components {
             blocked: components["schemas"]["EditorBlock"][];
             capabilities: components["schemas"]["AnnotationAction"][];
             classIds: string[];
+            companionGuides?: components["schemas"]["CompanionGuide"][];
             conversion?: components["schemas"]["ImageConversion"] | null;
             draft?: components["schemas"]["AnnotationDraft"] | null;
             guide?: components["schemas"]["ConversionGuide"] | null;
@@ -1321,6 +1322,20 @@ export interface components {
             template?: components["schemas"]["EditorTemplate"] | null;
         };
         AnnotationIntent: {
+            /** Format: uint32 */
+            expectedDispositionVersion: number;
+            /** @constant */
+            kind: "revisitGuide";
+            objectGroupId: string;
+        } | {
+            annotationId: string;
+            /** Format: uint32 */
+            expectedBoxVersion?: number | null;
+            /** Format: uint32 */
+            expectedSkeletonVersion: number;
+            /** @constant */
+            kind: "reconcileCompanion";
+        } | {
             disposition: components["schemas"]["DispositionProposal"];
             /** @constant */
             kind: "resolveGuide";
@@ -1446,6 +1461,16 @@ export interface components {
         CocoCrowdPolicy: "block" | "incomplete" | "exclude_image_task";
         /** @enum {string} */
         CocoStructurePolicy: "canonical" | "bbox_compatibility";
+        CompanionGuide: {
+            boxAnnotationId: string;
+            /** Format: uint32 */
+            boxVersion: number;
+            edges: string[][];
+            keypoints: components["schemas"]["GuideKeypoint"][];
+            skeletonAnnotationId: string;
+            /** Format: uint32 */
+            skeletonVersion: number;
+        };
         /** @enum {string} */
         CompanionStatus: "derived" | "independent" | "missing";
         CompatibilityOption: {
@@ -2074,6 +2099,8 @@ export interface components {
         };
         EditorSuggestion: {
             classId: string;
+            /** Format: float */
+            confidence: number;
             geometry: components["schemas"]["EditorGeometry"];
             suggestionId: string;
         };
@@ -2222,6 +2249,10 @@ export interface components {
         };
         /** @enum {string} */
         GeometryBoundsPolicy: "reject" | "clip";
+        GuideKeypoint: {
+            name: string;
+            slot: components["schemas"]["EditorSlot"];
+        };
         HistoryCursor: {
             forward: boolean;
             previous: boolean;

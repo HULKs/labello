@@ -34,6 +34,30 @@ pub struct MigrationTargetExpectation {
     pub expected_skeleton_version: Option<u32>,
 }
 
+impl MigrationTargetExpectation {
+    pub(super) fn current(
+        state: &ImageState,
+        task: &TaskId,
+        group: &ObjectGroupId,
+    ) -> StorageResult<Self> {
+        let target = migration_target(state, task, group)?;
+        let guide = state
+            .current_annotation(&target.guide_annotation_id)
+            .ok_or_else(|| conflict("migration guide is missing"))?;
+        Ok(Self {
+            object_group_id: group.clone(),
+            expected_guide_annotation_version: guide.version,
+            expected_guide_deleted: guide.deleted,
+            expected_disposition_version: current_disposition(state, task, group)?
+                .disposition_version,
+            expected_skeleton_version: state
+                .current_annotation(&target.reserved_skeleton_annotation_id)
+                .filter(|a| !a.deleted)
+                .map(|a| a.version),
+        })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ManualMigrationProgress {
     pub expected: u64,
@@ -1155,7 +1179,6 @@ impl DatasetRepository {
     ) -> StorageResult<ManualMigrationCommandResult> {
         validate_idempotency_key(idempotency_key)?;
         let (_config_guard, metadata, image) = self.load_migration_inputs(context.image_id).await?;
-        let (task, guide_task, _) = migration_metadata(&metadata, &image, context.task_id)?;
         require_annotation_context(&metadata, user_id, &context)?;
         let lock = self.image_lock(context.image_id);
         let _guard = lock.lock().await;
@@ -1184,8 +1207,38 @@ impl DatasetRepository {
             );
         }
 
+        super::workflow::workspace::require_legacy(context.assignment_id)?;
+        self.revisit_guide_unlocked(
+            user_id,
+            context,
+            pass_id,
+            expected,
+            &metadata,
+            &image,
+            state,
+            &primary_id,
+        )
+        .await
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "both ingress paths bind the locked state, target and audit receipt"
+    )]
+    pub(super) async fn revisit_guide_unlocked(
+        &self,
+        user_id: &UserId,
+        context: AssignmentContext<'_>,
+        pass_id: Option<&MigrationPassId>,
+        expected: &MigrationTargetExpectation,
+        metadata: &DatasetMetadata,
+        image: &ImageRecord,
+        state: ImageState,
+        primary_id: &EventId,
+    ) -> StorageResult<ManualMigrationCommandResult> {
+        let (task, guide_task, _) = migration_metadata(metadata, image, context.task_id)?;
         let now = labello_domain::now();
-        let mut assignment = exact_active_assignment(
+        let mut assignment = super::active_assignment_for_target(
             &state.assignments,
             context.assignment_id,
             context.image_id,
@@ -1260,7 +1313,7 @@ impl DatasetRepository {
                 MigrationDependencyKind::ManualSelection
             },
             required_disposition_version: expected.expected_disposition_version,
-            event_id: primary_id,
+            event_id: primary_id.clone(),
             timestamp: now,
         };
         let payloads = vec![
@@ -1277,11 +1330,11 @@ impl DatasetRepository {
             },
         ];
         let state = self
-            .append_migration_command_unlocked(
+            .append_guide_command_unlocked(
                 context.image_id,
                 user_id,
                 DatasetRole::Annotator,
-                idempotency_key,
+                primary_id,
                 context.assignment_id,
                 payloads,
                 0,

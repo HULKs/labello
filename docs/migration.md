@@ -158,3 +158,11 @@ Objects. A matching recorded pass item carries forward. Current item leases and
 review assignments keep their existing owners. Canceling setup retains all
 committed selections. Starting the same conversion with a new operation ID
 continues from its saved selections after a fresh preview. A changed source or destination configuration blocks resume.
+
+At annotation Overview, selecting a resolved guide for inspection leaves its
+disposition intact. An explicit revisit records the group on the displayed
+Overview lease. The same workspace can reload the selected guide, save or
+exclude it against the current versions, and resume the full-image check.
+A companion reconciliation is a separate decision. It replaces the selected
+discovery's box using the exact pose and box versions shown to the worker.
+Independent box review and the old version's history remain available.

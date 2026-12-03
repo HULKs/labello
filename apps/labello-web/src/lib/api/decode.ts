@@ -287,6 +287,8 @@ const editorBlocks: Record<EditorBlock, true> = {
 };
 
 const annotationActions: Record<AnnotationAction, true> = {
+	revisitGuide: true,
+	reconcileCompanion: true,
 	resolveGuide: true,
 	confirmSuggestion: true,
 	confirmSuggestionDeletion: true,
@@ -327,6 +329,20 @@ function optionalShape<T>(value: unknown, what: string): T | null {
 	return record(value, what) as T;
 }
 
+function decodeSlot(value: unknown): Extract<EditorGeometry, { kind: 'pose' }>['slots'][number] {
+	const slot = record(value, 'pose slot');
+	switch (slot.state) {
+		case 'absent':
+		case 'unanswered':
+			return { state: slot.state };
+		case 'positioned':
+		case 'occluded':
+			return { state: slot.state, x: finite(slot.x, 'pose slot'), y: finite(slot.y, 'pose slot') };
+		default:
+			throw new ContractMismatch('pose slot');
+	}
+}
+
 export function decodeGeometry(value: unknown): EditorGeometry {
 	const geometry = record(value, 'editor geometry');
 	switch (geometry.kind) {
@@ -342,9 +358,7 @@ export function decodeGeometry(value: unknown): EditorGeometry {
 			return {
 				kind: 'pose',
 				templateRevision: text(geometry.templateRevision, 'pose geometry'),
-				slots: list(geometry.slots, 'pose geometry', (slot) =>
-					record(slot, 'pose slot')
-				) as Extract<EditorGeometry, { kind: 'pose' }>['slots']
+				slots: list(geometry.slots, 'pose geometry', decodeSlot)
 			};
 		default:
 			throw new ContractMismatch('editor geometry');
@@ -388,10 +402,32 @@ function annotationEditor(value: unknown): AnnotationEditor | null {
 		kindId: text(editor.kindId, 'annotation editor'),
 		kindRevision: finite(editor.kindRevision, 'annotation editor'),
 		annotations: list(editor.annotations, 'annotation editor', editorAnnotation),
+		companionGuides:
+			editor.companionGuides === undefined
+				? []
+				: list(editor.companionGuides, 'companion guides', (entry) => {
+						const guide = record(entry, 'companion guide');
+						return {
+							boxAnnotationId: text(guide.boxAnnotationId, 'companion box'),
+							boxVersion: finite(guide.boxVersion, 'companion box version'),
+							skeletonAnnotationId: text(guide.skeletonAnnotationId, 'source pose'),
+							skeletonVersion: finite(guide.skeletonVersion, 'source pose version'),
+							keypoints: list(guide.keypoints, 'source keypoints', (entry) => {
+								const point = record(entry, 'source keypoint');
+								return { name: text(point.name, 'source keypoint'), slot: decodeSlot(point.slot) };
+							}),
+							edges: list(guide.edges, 'source edges', (edge): [string, string] => {
+								if (!Array.isArray(edge) || edge.length !== 2)
+									throw new ContractMismatch('source edge');
+								return [text(edge[0], 'source edge'), text(edge[1], 'source edge')];
+							})
+						};
+					}),
 		suggestions: list(editor.suggestions, 'annotation editor', (entry) => {
 			const suggestion = record(entry, 'editor suggestion');
 			return {
 				suggestionId: text(suggestion.suggestionId, 'editor suggestion'),
+				confidence: finite(suggestion.confidence, 'editor suggestion'),
 				classId: text(suggestion.classId, 'editor suggestion'),
 				geometry: decodeGeometry(suggestion.geometry)
 			};
