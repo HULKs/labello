@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** A quiet initials disc. Photos come with presence (package 26 consumers). */
+	/** The fallback when an account has no usable avatar. */
 	let { name }: { name: string } = $props();
 	const initials = $derived(
 		name
