@@ -114,15 +114,15 @@ test('keyboard recovers an administration read and closes Statistics back to its
 	await activate(page, trigger);
 	const dialog = page.getByRole('dialog', { name: /Statistics/ });
 	const close = dialog.getByRole('button', { name: 'Close', exact: true });
-	const imageLink = dialog.getByRole('link').and(dialog.locator('a[href*="/inspect?image="]'));
-	await expect(imageLink).toHaveCount(1);
+	const workflowLink = dialog.getByRole('link', { name: 'Ball boxes', exact: true });
+	await expect(workflowLink).toHaveCount(1);
 	await expect(close).toBeFocused();
 	await page.keyboard.press('Tab');
 	await expect(dialog.getByRole('combobox', { name: 'Statistics scope' })).toBeFocused();
 	await page.keyboard.press('Shift+Tab');
 	await expect(close).toBeFocused();
 	await page.keyboard.press('Shift+Tab');
-	await expect(imageLink).toBeFocused();
+	await expect(workflowLink).toBeFocused();
 	await page.keyboard.press('Tab');
 	await expect(close).toBeFocused();
 	await page.keyboard.press('Escape');
