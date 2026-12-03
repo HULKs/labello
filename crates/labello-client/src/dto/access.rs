@@ -27,13 +27,16 @@ impl std::fmt::Debug for SessionInfo {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateDatasetRequest {
+    #[schemars(with = "String")]
     pub dataset_id: DatasetId,
     pub name: String,
+    #[schemars(with = "String")]
     pub admin_user_id: UserId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
     pub schema_source_dataset_id: Option<DatasetId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_revision: Option<String>,

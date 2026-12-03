@@ -242,6 +242,8 @@ inputs return `invalidValue`.
 
 ### Creating a dataset from an existing schema
 
+The generated `createDataset` operation guarantees `datasetId` in the
+response. Existing callers continue to receive the full dataset metadata.
 `POST /datasets` creates an empty schema by default. When supplying
 `schemaSourceDatasetId`, include the matching `sourceRevision`. The dedicated
 copy endpoint uses the same revision check. To preview and copy a schema, use
@@ -340,6 +342,20 @@ event's server commit time, not timestamps of locally staged review records.
 Dataset-wide `DatasetStats` semantics remain unchanged.
 
 ## Whole-image progress
+
+Dataset members can page the same projection at
+`GET /datasets/{dataset_id}/progress/images`. It returns `building`,
+`unavailable`, or `ready` with a revision and image-ID-ordered items. Use
+`limit` (1–100, default 50) and send both `nextAfter` as `after` and the ready page's opaque
+`revision` on continuation. The revision identifies the dataset, ordered set of image IDs
+and enabled workflow configuration. It survives image edits and server restarts
+when those inputs stay the same. Each page uses the latest ready projection,
+so progress values on different pages can reflect different moments. If the
+image set or workflow configuration changes, restart at page one on 409
+`staleInspectionCursor`. Each row gives the number of enabled workflows remaining,
+review-only and repair flags, and outside-coverage and unknown flags. A null
+remaining count means unknown, excluded, or no enabled workflows. Ready pages
+seek directly into the cached contributions.
 
 Dataset members can read `GET /datasets/{dataset_id}/progress`. The initial
 read starts a shared background scan and returns `status: building`. During a
@@ -554,6 +570,24 @@ Refetch on the session stream's dataset change or reconciliation notice.
   default. Status order uses the lexically first status among configured
   workflows. An empty history sorts before dated changes. Image ID breaks
   ties. `descending=true` reverses the whole order.
+
+Each page also carries `workflowNames`, keyed by configured workflow ID.
+Data-admin tiles include `admin` with width, height, decimal-string byte size,
+canonical path and completed workflow count. The denominator is the number
+of configured workflows in the page map. Other members receive compact tiles.
+
+Members read `GET /{image_id}/annotations` under the inspect route for
+committed, visible box or skeleton geometry. Overlap suppression uses the
+whole image and the exact-version review priority before pagination. The
+first page includes the configured `workflowStatus` map. Each item identifies
+its annotation, workflow and class, with `objectGroupId` for linked objects. Skeletons carry
+edges from the pinned layout when available, or from the configured legacy
+layout when the keypoint names and order match. Page in ascending
+annotation ID order with `limit` (1–100, default 50). Send `nextAfter` as
+`after` together with the opaque `revision` from the first page. It binds the
+dataset configuration, image ID and image sequence. On 409
+`staleInspectionCursor`, discard the pages and restart. Use the separate
+decimal-string `sequence` for return commands.
 
 Under the same inspect route, `GET /{image_id}/metadata` requires data-admin
 access and returns dimensions, byte size, paths and workflow status on demand.
@@ -773,6 +807,7 @@ replays its response.
 
 | Method and path | Additional contract | Input → output |
 | --- | --- | --- |
+| `GET /jobs/import/capabilities` | Same import-admin and root grants | Availability, `serverRoots` (ID and display name) and decimal-string `uploadChunkBytes`; responses carry `Cache-Control: private, no-store` |
 | `GET /import-capabilities` | Authorized roots are filtered per actor | No input → `ImportCapabilities` |
 | `POST /import-roots/{root_id}/browse` | Root must be configured for actor | `BrowseServerImportRootRequest` → `ImportBrowsePage` |
 | `GET /imports` | Owned jobs only | No input → `ImportJob[]` |

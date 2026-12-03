@@ -1295,7 +1295,7 @@ async fn ordered_inspection_capacity() {
             ..Default::default()
         };
         let mut page = repo
-            .ordered_inspection(&metadata, query.clone())
+            .ordered_inspection(&metadata, query.clone(), false)
             .await
             .unwrap();
         eprintln!(
@@ -1310,7 +1310,7 @@ async fn ordered_inspection_capacity() {
             query.cursor = Some(cursor);
             let started = Instant::now();
             page = repo
-                .ordered_inspection(&metadata, query.clone())
+                .ordered_inspection(&metadata, query.clone(), false)
                 .await
                 .unwrap();
             seek = started.elapsed();
@@ -1324,7 +1324,7 @@ async fn ordered_inspection_capacity() {
         query.cursor = Some(stale);
         let started = Instant::now();
         assert!(matches!(
-            repo.ordered_inspection(&metadata, query).await,
+            repo.ordered_inspection(&metadata, query, false).await,
             Err(StorageError::StaleInspectionCursor)
         ));
         eprintln!("stale rejection={:?}", started.elapsed());

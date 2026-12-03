@@ -361,14 +361,21 @@ async fn set_dataset_roles(
     }))
 }
 
+// The typed creation receipt guarantees the ID. Legacy callers also receive the full metadata.
+#[derive(schemars::JsonSchema, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CreatedDataset {
+    dataset_id: String,
+}
+
 async fn create_dataset(
     State(state): State<ApiState>,
     headers: HeaderMap,
     Json(request): Json<CreateDatasetRequest>,
-) -> ApiResult<Json<DatasetMetadata>> {
+) -> ApiResult<axum::response::Response> {
     create_dataset_inner(&state, &headers, request)
         .await
-        .map(Json)
+        .map(|metadata| Json(metadata).into_response())
 }
 
 async fn create_dataset_inner(

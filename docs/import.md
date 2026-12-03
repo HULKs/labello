@@ -55,7 +55,10 @@ root ID and relative path. The server copies the selected source into private
 staging before sealing it.
 
 Browser-folder import registers each relative path, size, and BLAKE3 digest,
-then uploads bounded, idempotent chunks. It is resumable within the advertised
+then uploads bounded, idempotent chunks. For a registered zero-byte file, send
+one empty chunk at offset zero with the BLAKE3 digest of empty input. Completion
+requires the registered file digest to match and returns an accepted offset of
+zero. Nonempty files require nonempty chunks. Browser upload is resumable within the advertised
 limits, but the user must select the folder again after reload when the browser
 does not retain a directory handle. On reselection the browser hashes each file again.
 An exact path, size, and digest match resumes at the recorded offset. Only new

@@ -47,3 +47,27 @@ pub struct ImageActions {
     pub waiting_for_preparation: u32,
     pub needs_repair: u32,
 }
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum ProgressImagePage {
+    Building,
+    Unavailable,
+    #[serde(rename_all = "camelCase")]
+    Ready {
+        revision: String,
+        items: Vec<ProgressImage>,
+        next_after: Option<String>,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressImage {
+    pub image_id: String,
+    pub remaining: Option<u32>,
+    pub outside_full_coverage: bool,
+    pub needs_repair: bool,
+    pub review_only: bool,
+    pub unknown: bool,
+}

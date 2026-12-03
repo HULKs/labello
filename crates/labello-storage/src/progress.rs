@@ -62,7 +62,7 @@ pub enum Pair {
     Excluded,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize)]
 pub(crate) struct Workflow {
     pub(crate) task: TaskDefinition,
     digest: Option<String>,
@@ -117,6 +117,8 @@ impl Workflow {
 
 #[derive(Debug)]
 struct Model {
+    dataset_id: DatasetId,
+    page_revision: String,
     workflows: Arc<[Workflow]>,
     rows: BTreeMap<ImageId, Option<Box<[Pair]>>>,
     counts: ProgressSample,
@@ -142,6 +144,8 @@ impl Model {
                 .collect(),
         };
         Self {
+            dataset_id: config.dataset_id.clone(),
+            page_revision: String::new(),
             workflows: workflows.into(),
             rows: Default::default(),
             counts,
@@ -293,6 +297,69 @@ impl DatasetRepository {
         Ok((outside, remaining))
     }
 
+    pub fn progress_images(
+        &self,
+        after: Option<ImageId>,
+        revision: Option<&str>,
+        limit: u16,
+    ) -> StorageResult<ProgressImagePage> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        if after.is_some() != revision.is_some() {
+            return Err(StorageError::StaleInspectionCursor);
+        }
+        if !(1..=100).contains(&limit) {
+            return Err(StorageError::InvalidAssignment(
+                "invalid progress page limit".into(),
+            ));
+        }
+        let mut cache = self.progress.lock();
+        if cache.retry_after.is_some_and(|when| Instant::now() < when) {
+            return Ok(ProgressImagePage::Unavailable);
+        }
+        if !cache.building
+            && let Some(model) = &cache.model
+            && model.counts.revision.0 == cache.revision
+        {
+            if revision.is_some_and(|expected| expected != model.page_revision) {
+                return Err(StorageError::StaleInspectionCursor);
+            }
+            let mut rows = model
+                .rows
+                .range((after.map_or(Unbounded, Excluded), Unbounded));
+            let items: Vec<_> = rows
+                .by_ref()
+                .take(usize::from(limit))
+                .map(|(id, row)| {
+                    let pairs = row.as_deref();
+                    ProgressImage {
+                        image_id: id.to_string(),
+                        remaining: pairs
+                            .filter(|p| !p.is_empty() && !p.contains(&Pair::Excluded))
+                            .map(|p| p.iter().filter(|v| **v != Pair::Complete).count() as u32),
+                        outside_full_coverage: pairs.is_some_and(|p| p.contains(&Pair::Excluded)),
+                        unknown: pairs.is_none(),
+                        review_only: pairs.is_some_and(|p| {
+                            p.contains(&Pair::Review)
+                                && p.iter().all(|v| matches!(v, Pair::Review | Pair::Complete))
+                        }),
+                        needs_repair: pairs.is_some_and(|p| p.contains(&Pair::Repair)),
+                    }
+                })
+                .collect();
+            let next_after = rows
+                .next()
+                .and_then(|_| items.last())
+                .map(|i| i.image_id.clone());
+            return Ok(ProgressImagePage::Ready {
+                revision: model.page_revision.clone(),
+                items,
+                next_after,
+            });
+        }
+        self.start_progress_refresh(&mut cache);
+        Ok(ProgressImagePage::Building)
+    }
+
     pub fn dataset_progress(&self) -> DatasetProgress {
         let mut cache = self.progress.lock();
         if cache.retry_after.is_some_and(|when| Instant::now() < when) {
@@ -380,6 +447,15 @@ impl DatasetRepository {
                 StorageError::BackgroundTask("progress image count exceeds wire range".into())
             })?;
             let ids: BTreeSet<_> = index.images_by_hash.values().map(|r| &r.image_id).collect();
+            // Image edits replace row values. Only the catalog and enabled workflow
+            // definitions determine whether a continuation still addresses the same grid.
+            let mut digest = blake3::Hasher::new();
+            serde_json::to_writer(
+                &mut digest,
+                &(&model.dataset_id, model.workflows.as_ref(), &ids),
+            )
+            .expect("serializable progress grid inputs");
+            model.page_revision = digest.finalize().to_hex().to_string();
             let removed: Vec<_> = model
                 .rows
                 .keys()

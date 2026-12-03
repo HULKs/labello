@@ -283,6 +283,37 @@ async fn delta_during_build_and_warm_candidate() {
     drop(blocked);
     let sample = ready(&repo).await;
     assert_eq!(sample.remaining_histogram, [0, 1, 2]);
+    repo.reset_event_load_count();
+    let ProgressImagePage::Ready {
+        revision,
+        items,
+        next_after,
+    } = repo.progress_images(None, None, 1).unwrap()
+    else {
+        panic!("warm page expected")
+    };
+
+    assert_eq!(next_after.as_deref(), Some(items[0].image_id.as_str()));
+    let ProgressImagePage::Ready {
+        items: rest,
+        next_after,
+        ..
+    } = repo
+        .progress_images(next_after.map(ImageId::from), Some(&revision), 2)
+        .unwrap()
+    else {
+        panic!("warm continuation expected")
+    };
+    assert_eq!(next_after, None);
+    assert_eq!(rest.len(), 2);
+    assert!(rest.iter().all(|row| row.image_id > items[0].image_id));
+    let changed = items
+        .iter()
+        .chain(&rest)
+        .find(|row| row.image_id == "1")
+        .unwrap();
+    assert_eq!(changed.remaining, Some(1));
+    assert_eq!(repo.event_load_count(), 0);
     assert_eq!(
         repo.candidate_distance(&"1".into(), &"t1".into()),
         Some(CandidateDistance {
@@ -525,4 +556,94 @@ async fn imported_empty_excluded_and_unreadable_histories() {
     let repaired = ready(&repo).await;
     assert_eq!(repaired.unknown_images, 0);
     assert_eq!(repaired.last_blockers["t0"].needs_labeling, 1);
+}
+
+#[tokio::test]
+async fn progress_continuation_survives_restart_unless_image_membership_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let writer = DatasetRepository::new(root.path());
+    writer.initialize(config(1)).await.unwrap();
+    let mut initial = index(3);
+    initial.images_by_hash.remove("0");
+    initial.image_count = 2;
+    writer.save_images_index(&initial).await.unwrap();
+    let first_reader = DatasetRepository::new(root.path());
+    let before = ready(&first_reader).await;
+    let ProgressImagePage::Ready {
+        revision,
+        next_after,
+        ..
+    } = first_reader.progress_images(None, None, 1).unwrap()
+    else {
+        panic!("ready page expected")
+    };
+    assert_eq!(next_after.as_deref(), Some("1"));
+    drop(first_reader);
+    let unchanged = DatasetRepository::new(root.path());
+    ready(&unchanged).await;
+    let ProgressImagePage::Ready { items, .. } = unchanged
+        .progress_images(next_after.clone().map(ImageId::from), Some(&revision), 1)
+        .unwrap()
+    else {
+        panic!("ready page expected")
+    };
+    assert_eq!(items[0].image_id, "2");
+    drop(unchanged);
+    writer.save_images_index(&index(3)).await.unwrap();
+    let reopened = DatasetRepository::new(root.path());
+    assert_eq!(ready(&reopened).await.revision, before.revision);
+    assert!(matches!(
+        reopened.progress_images(next_after.map(ImageId::from), Some(&revision), 1),
+        Err(StorageError::StaleInspectionCursor)
+    ));
+    let ProgressImagePage::Ready { items, .. } = reopened.progress_images(None, None, 1).unwrap()
+    else {
+        panic!("ready page expected")
+    };
+    assert_eq!(items[0].image_id, "0");
+}
+
+#[tokio::test]
+async fn progress_continuation_survives_image_edit_but_expires_on_workflow_change() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = DatasetRepository::new(root.path());
+    let mut metadata = config(2);
+    repo.initialize(metadata.clone()).await.unwrap();
+    repo.save_images_index(&index(3)).await.unwrap();
+    ready(&repo).await;
+    let ProgressImagePage::Ready {
+        revision,
+        items,
+        next_after,
+    } = repo.progress_images(None, None, 1).unwrap()
+    else {
+        panic!("ready page expected")
+    };
+    assert_eq!(items[0].image_id, "0");
+    let after = next_after.map(ImageId::from);
+    edit(&repo, 1, 0, TaskStatus::Completed).await;
+    ready(&repo).await;
+    let ProgressImagePage::Ready {
+        items, next_after, ..
+    } = repo
+        .progress_images(after.clone(), Some(&revision), 2)
+        .unwrap()
+    else {
+        panic!("ready continuation expected")
+    };
+    assert_eq!(
+        items
+            .iter()
+            .map(|row| (row.image_id.as_str(), row.remaining))
+            .collect::<Vec<_>>(),
+        [("1", Some(1)), ("2", Some(2))]
+    );
+    assert!(next_after.is_none());
+    metadata.tasks[0].enabled = false;
+    repo.save_dataset(&metadata).await.unwrap();
+    ready(&repo).await;
+    assert!(matches!(
+        repo.progress_images(after, Some(&revision), 2),
+        Err(StorageError::StaleInspectionCursor)
+    ));
 }
