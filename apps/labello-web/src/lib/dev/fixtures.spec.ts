@@ -65,7 +65,7 @@ describe('recorded box-object responses', () => {
 	});
 
 	it('retains the saved discovery ID for the next edit', () => {
-		const base = recordedCommandOutcomes.committed;
+		const base = recordedCommands.committed;
 		expect(decodeCommandOutcome({ ...base, discoveryId: 'pose-1' })).toMatchObject({
 			outcome: 'committed',
 			discoveryId: 'pose-1'
