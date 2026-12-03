@@ -282,6 +282,10 @@ export const actionCopy = {
 		label: 'Cancel export',
 		description: 'Stop the running export of this dataset.'
 	},
+	applyPredictionScope: {
+		label: 'Apply prediction scope',
+		description: 'Apply the selected reset or resume action to this prediction scope.'
+	},
 	generatePredictions: {
 		label: 'Generate predictions',
 		description: 'Run the prediction model on the chosen workflows’ images.'
@@ -2310,6 +2314,7 @@ export const stats = {
 
 /** New dataset and import (package 37). One panel, one action (decision U1). */
 export const newDataset = {
+	browseFolders: 'Browse server folders',
 	title: 'New dataset',
 	back: 'Datasets',
 	startFrom: 'Start from',
@@ -2373,6 +2378,10 @@ export const newDataset = {
 };
 
 export const importPanel = {
+	browseDescriptors: 'Browse staged descriptors',
+	stagedSource: 'Staged source',
+	browseImages: (name: string) => `Browse images for ${name}`,
+	selectedImage: (name: string, image: string) => `Selected image for ${name} · ${image}`,
 	loadingDraft: 'Loading import settings…',
 	restoreFailed: {
 		title: 'Couldn’t load the import settings',
@@ -2693,6 +2702,59 @@ export const delivery = {
 	createFailed: 'The snapshot couldn’t be created. Try again.',
 	retry: 'Try again',
 	loading: 'Loading…'
+};
+
+export const predictionScope = {
+	applying: 'Waiting for the server to confirm the change.',
+	waitForScope: 'Wait for the current scope check.',
+	nonePaused: 'There are no paused pairs in this scope.',
+	alreadyPaused:
+		'Every pair is already paused and there are no unused predictions or matching runs.',
+	confirmFirst: 'Confirm the reset consequences first.',
+	title: 'Prediction preparation',
+	loadFailed: 'Couldn’t load prediction scopes.',
+	retry: 'Retry scopes',
+	loading: 'Loading prediction scopes…',
+	nothingToReset:
+		'There are no unused predictions, matching runs or workflow/model pairs to reset.',
+	paused: 'Paused scopes',
+	action: 'Action',
+	target: 'Applies to',
+	dataset: 'Entire dataset',
+	intersection: 'Workflow and model',
+	scopeWorkflow: 'Scope workflow',
+	scopeModel: 'Scope model',
+	workflow: 'Workflow',
+	model: 'Model',
+	checking: 'Checking scope…',
+	previewFailed: 'Couldn’t check this scope.',
+	retryCheck: 'Retry scope check',
+	reset: 'Reset and pause',
+	resume: 'Resume preparation',
+	confirm: 'I confirm this reset and pause.',
+	didReset: 'Predictions reset and paused.',
+	didResetUnused: 'Unused predictions reset.',
+	didResume: 'Prediction preparation resumed.',
+	stale: 'The scope changed. Review the current counts.',
+	failed: 'The server could not confirm the change. Check the refreshed scope.',
+
+	resetConsequences: (results: number, runs: number, pairs: number) =>
+		`Remove ${formatCount(results)} unused prediction ${results === 1 ? 'result' : 'results'}. Cancel ${formatCount(runs)} whole matching ${runs === 1 ? 'run' : 'runs'}, including work in other scopes within those runs. Pause preparation for ${formatCount(pairs)} workflow/model ${pairs === 1 ? 'pair' : 'pairs'}. Displayed predictions, saved annotations and their provenance stay available.`,
+	resumeConsequences: (pairs: number) =>
+		`Resume preparation for ${formatCount(pairs)} paused workflow/model ${pairs === 1 ? 'pair' : 'pairs'}. Removed hints are not recovered.`
+};
+
+export const sourceBrowser = {
+	parent: 'Parent folder',
+	refresh: 'Refresh files',
+	restarted: 'The source changed. Showing the first page.',
+	loading: 'Loading folder…',
+	failed: 'Couldn’t open this folder. Refresh or choose another folder.',
+	entries: 'Folder entries',
+	empty: 'No matching entries.',
+	previous: 'Previous page',
+	next: 'Next page',
+	choose: 'Choose this folder'
 };
 
 export const predictions = {

@@ -1,5 +1,11 @@
 import type { Client } from 'openapi-fetch';
 import type {
+	ScopeRequest,
+	ScopePreview,
+	ScopeChange,
+	BrowsePage,
+	BrowseRoot,
+	BrowseSource,
 	ServerPresence,
 	WorkspaceHeader,
 	ChartQuery,
@@ -44,7 +50,7 @@ import type {
 	TimelinePage,
 	TimelineQuery
 } from './contract.js';
-import { decodeProgress } from './decode.js';
+import { ContractMismatch, decodeProgress } from './decode.js';
 import { listOf, shaped } from './shape.js';
 import { settle, type ApiResult } from './settle.js';
 
@@ -165,6 +171,78 @@ const decodePredictionWorkflow = shaped<PredictionWorkflow>('prediction workflow
 	configId: 'string',
 	preparation: 'object'
 });
+const browsePage = shaped<BrowsePage>('import browser', {
+	relativePath: 'string',
+	nextOffset: 'number?',
+	entries: 'array'
+});
+const scopeResponse = shaped<ScopePreview>('prediction scope', {
+	revision: 'string',
+	retainedResults: 'number',
+	affectedRuns: 'number',
+	scopes: 'array'
+});
+const scopePair = shaped<ScopePreview['scopes'][number]>('workflow and model scope', {
+	workflowId: 'string',
+	configId: 'string',
+	paused: 'boolean',
+	runId: 'string?',
+	updatedAt: 'string?'
+});
+const browseEntry = shaped<BrowsePage['entries'][number]>('source entry', {
+	name: 'string',
+	relativePath: 'string',
+	kind: 'string',
+	fileId: 'string?'
+});
+const unsigned32 = (value: number) => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+function decodeScope(value: unknown, { action, scope: selection }: ScopeRequest): ScopePreview {
+	const preview = scopeResponse(value);
+	if (
+		!preview.revision ||
+		!unsigned32(preview.retainedResults) ||
+		!unsigned32(preview.affectedRuns) ||
+		(action === 'resume' && (preview.retainedResults !== 0 || preview.affectedRuns !== 0))
+	)
+		throw new ContractMismatch('prediction scope counts');
+	const pairs = new Set<string>();
+	for (const entry of preview.scopes) {
+		const pair = scopePair(entry);
+		const key = JSON.stringify([pair.workflowId, pair.configId]);
+		if (
+			!pair.workflowId ||
+			!pair.configId ||
+			pairs.has(key) ||
+			('workflowId' in selection && selection.workflowId !== pair.workflowId) ||
+			('configId' in selection && selection.configId !== pair.configId)
+		)
+			throw new ContractMismatch('workflow and model scope');
+		pairs.add(key);
+	}
+	return preview;
+}
+function decodeBrowse(value: unknown): BrowsePage {
+	const page = browsePage(value);
+	if (page.entries.length > 200 || (page.nextOffset !== null && !unsigned32(page.nextOffset)))
+		throw new ContractMismatch('source page offset');
+	const paths = new Set<string>();
+	for (const entry of page.entries) {
+		const item = browseEntry(entry);
+		if (
+			!['directory', 'file'].includes(item.kind) ||
+			(item.kind === 'file' ? !item.fileId : item.fileId !== null) ||
+			!item.name ||
+			['.', '..'].includes(item.name) ||
+			item.name.includes('/') ||
+			item.name.includes('\\') ||
+			paths.has(item.relativePath) ||
+			item.relativePath !== (page.relativePath ? page.relativePath + '/' : '') + item.name
+		)
+			throw new ContractMismatch('source entry');
+		paths.add(item.relativePath);
+	}
+	return page;
+}
 const decodePredictionWorkflows = listOf('prediction workflows', decodePredictionWorkflow);
 const decodePredictionDryRun = shaped<PredictionDryRun>('prediction dry run', {
 	revision: 'string',
@@ -219,6 +297,16 @@ export interface Resources {
 		cancel(jobId: string): Promise<ApiResult<JobResource>>;
 	};
 	imports: {
+		browseRoot(
+			rootId: string,
+			body: BrowseRoot,
+			signal: AbortSignal
+		): Promise<ApiResult<BrowsePage>>;
+		browseSource(
+			jobId: string,
+			body: BrowseSource,
+			signal: AbortSignal
+		): Promise<ApiResult<BrowsePage>>;
 		capabilities(): Promise<ApiResult<ImportSourceCapabilities>>;
 		start(body: StartImport, key: string): Promise<ApiResult<JobResource>>;
 		/** At most 256 files per call, each with its full-file BLAKE3. */
@@ -254,6 +342,12 @@ export interface Resources {
 		): Promise<ApiResult<ExportDiagnostics>>;
 	};
 	predictions: {
+		scope(
+			datasetId: string,
+			body: ScopeRequest,
+			signal: AbortSignal
+		): Promise<ApiResult<ScopePreview>>;
+		changeScope(datasetId: string, body: ScopeChange): Promise<ApiResult<void>>;
 		/** Data admins: workflows bound to a prediction model, with preparation and latest run. */
 		list(datasetId: string): Promise<ApiResult<PredictionWorkflow[]>>;
 		/** Per-workflow counts, reusable predictions and blockers, with the revision to generate. */
@@ -442,6 +536,30 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 				)
 		},
 		imports: {
+			browseRoot: (root_id, body, signal) =>
+				watched(
+					settle(
+						() =>
+							client.POST('/import-roots/{root_id}/browse', {
+								params: { path: { root_id } },
+								body,
+								signal
+							}),
+						decodeBrowse
+					)
+				),
+			browseSource: (import_id, body, signal) =>
+				watched(
+					settle(
+						() =>
+							client.POST('/imports/{import_id}/source/browse', {
+								params: { path: { import_id } },
+								body,
+								signal
+							}),
+						decodeBrowse
+					)
+				),
 			capabilities: () =>
 				watched(
 					settle(
@@ -561,6 +679,29 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 				)
 		},
 		predictions: {
+			scope: (dataset_id, body, signal) =>
+				watched(
+					settle(
+						() =>
+							client.POST('/datasets/{dataset_id}/predictions/scope/preview', {
+								params: { path: { dataset_id } },
+								body,
+								signal
+							}),
+						(value) => decodeScope(value, body)
+					)
+				),
+			changeScope: (dataset_id, body) =>
+				watched(
+					settle(
+						() =>
+							client.POST('/datasets/{dataset_id}/predictions/scope', {
+								params: { path: { dataset_id } },
+								body
+							}),
+						() => undefined
+					)
+				),
 			list: (dataset_id) =>
 				watched(
 					settle(

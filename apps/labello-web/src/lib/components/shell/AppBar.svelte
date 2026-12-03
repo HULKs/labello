@@ -102,7 +102,7 @@
 			</nav>
 		{/if}
 	{/if}
-	<div class="ml-auto flex min-w-0 items-center gap-0.5">
+	<div class="ml-auto flex shrink-0 items-center gap-0.5">
 		{#if signedIn}
 			<ConnectionStatus />
 			<ActivityIndicator />

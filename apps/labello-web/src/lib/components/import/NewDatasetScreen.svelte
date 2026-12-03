@@ -16,6 +16,7 @@
 	import { Segmented } from '#lib/components/ui/segmented/index.js';
 	import Notice from '#lib/components/data/Notice.svelte';
 	import CopySchemaPanel from './CopySchemaPanel.svelte';
+	import SourceBrowser from './SourceBrowser.svelte';
 	import FolderPicker from './FolderPicker.svelte';
 
 	/**
@@ -39,8 +40,13 @@
 	}));
 	const roots = $derived(caps.data?.available ? caps.data.serverRoots : []);
 	let selectedRoot = $state('');
-	let path = $state('');
 	const root = $derived(roots.find((r) => r.rootId === selectedRoot) ?? roots[0]);
+	const grant = $derived(JSON.stringify([info?.account.userId, root?.rootId]));
+	let folderChoice = $state<{ grant: string; path: string } | null>(null);
+	const path = $derived(folderChoice?.grant === grant ? folderChoice.path : '');
+	function setPath(value: string) {
+		folderChoice = { grant, path: value };
+	}
 	const invalidPath = $derived(
 		!!path &&
 			(path.includes('\\') ||
@@ -163,8 +169,10 @@
 									{...attrs}
 									value={root?.rootId ?? ''}
 									disabled={starting}
-									onchange={(event: Event) =>
-										(selectedRoot = (event.currentTarget as HTMLSelectElement).value)}
+									onchange={(event: Event) => {
+										selectedRoot = (event.currentTarget as HTMLSelectElement).value;
+										folderChoice = null;
+									}}
 								>
 									{#each roots as r (r.rootId)}<option value={r.rootId}>
 											{r.displayName}
@@ -179,9 +187,22 @@
 							{#snippet control(attrs)}<Input
 									{...attrs}
 									disabled={starting}
-									bind:value={path}
+									value={path}
+									oninput={(event: Event) =>
+										setPath((event.currentTarget as HTMLInputElement).value)}
 								/>{/snippet}
 						</Field>
+						{#if root && info}{#key grant}
+								<SourceBrowser
+									label={copy.browseFolders}
+									rootName={root.displayName}
+									folders
+									disabled={starting}
+									read={(relativePath: string, offset: number, signal: AbortSignal) =>
+										api.imports.browseRoot(root.rootId, { relativePath, offset }, signal)}
+									onchoose={setPath}
+								/>
+							{/key}{/if}
 						<div>
 							<ActionButton
 								id="openServerFolder"
