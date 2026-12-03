@@ -54,6 +54,19 @@ safe source roots outside `datasetsRoot`; administrators browse them by opaque
 root ID and relative path. The server copies the selected source into private
 staging before sealing it.
 
+The server-root picker lists immediate directories under a granted root. It
+opens the directory beneath the root handle pinned at startup and skips symlink
+entries. The staged-source picker reads the owner's job index while the job is
+registering, uploading, sealed or awaiting a decision. It lists completed files
+and directories containing matches. Descriptor mode filters YAML for YOLO or
+JSON for COCO. The panel can supply its selected profile before saving a draft.
+Image mode lists supported image files as representatives for an image root.
+Both pickers return paths relative to their source and up to 200 entries per
+page. Use the returned offset for the same directory and filter. Restart at
+zero when either changes, after an upload, or when refreshing a live root.
+Offsets refer to the current listing. Staged file IDs remain stable across a
+server restart.
+
 Browser-folder import registers each relative path, size, and BLAKE3 digest,
 then uploads bounded, idempotent chunks. For a registered zero-byte file, send
 one empty chunk at offset zero with the BLAKE3 digest of empty input. Completion

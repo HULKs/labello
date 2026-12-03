@@ -77,9 +77,17 @@ pub(crate) async fn write_json_with_notice<T: Serialize>(
     value: &T,
     notice: impl Into<Publication>,
 ) -> StorageResult<()> {
+    let staged = stage_json(path, value).await?;
+    publish_file(staged, path, notice).await
+}
+
+pub(crate) async fn stage_json<T: Serialize>(
+    path: &Path,
+    value: &T,
+) -> StorageResult<std::path::PathBuf> {
     let mut bytes = serde_json::to_vec_pretty(value).with_json_path(path)?;
     bytes.push(b'\n');
-    write_bytes_with_notice(path, &bytes, notice).await
+    stage_bytes(path, &bytes).await
 }
 
 pub async fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> StorageResult<()> {
