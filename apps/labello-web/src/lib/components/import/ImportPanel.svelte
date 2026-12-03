@@ -363,6 +363,8 @@
 									{...attrs}
 									class="font-mono"
 									value={form.datasetId}
+									onfocus={() => form.setEditingId(true)}
+									onblur={() => form.setEditingId(false)}
 									oninput={(event: Event) =>
 										form.setDatasetId((event.currentTarget as HTMLInputElement).value)}
 								/>

@@ -69,6 +69,22 @@ describe('exports', () => {
 			.toHaveAccessibleDescription('Resolve what stops the export first.');
 	});
 
+	it('keeps a failed export visible with no downloadable archive', async () => {
+		const api = apiFor();
+		const job = exportJob('failed-export', {
+			phase: 'finished',
+			outcome: 'failed',
+			cancelable: false
+		});
+		api.jobs.list = () => Promise.resolve({ ok: true, value: [job] });
+		await mount(ExportPanel, { datasetId: 'robots' }, 'dataAdmin', api);
+		const recent = page.getByRole('list', { name: 'Recent exports' });
+		await expect.element(recent.getByText('Failed', { exact: true })).toBeVisible();
+		await expect
+			.element(recent.getByRole('link', { name: /Download export/ }))
+			.not.toBeInTheDocument();
+	});
+
 	it('names each export’s creator and cancels the one its button belongs to', async () => {
 		const api = apiFor();
 		const rows = [

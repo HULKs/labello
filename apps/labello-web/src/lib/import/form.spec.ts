@@ -120,6 +120,15 @@ describe('ImportForm', () => {
 		expect(form.datasetId).toBe('go26');
 	});
 
+	it('defers a detected ID while the field has focus and fills it on blur if untouched', () => {
+		const form = new ImportForm('job', server().routes, 'frames');
+		form.setEditingId(true);
+		form.detect(recorded.detection);
+		expect(form.datasetId).toBe('');
+		form.setEditingId(false);
+		expect(form.datasetId).toBe('imported');
+	});
+
 	it('keeps a name typed during the upload, with the ID following it', () => {
 		const form = new ImportForm('job', server().routes, 'p');
 		form.setName('Pitch frames');

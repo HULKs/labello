@@ -85,6 +85,7 @@ export class ImportForm {
 	name = $state('');
 	datasetId = $state('');
 	#idEdited = $state(false);
+	#editingId = false;
 	profile = $state<ImportProfile>('unknown');
 	splits = $state<string[]>([]);
 	selectedSplits = $state<string[]>([]);
@@ -132,7 +133,7 @@ export class ImportForm {
 		const typed = !!this.name.trim();
 		if (!typed) this.name = detection.suggestedName;
 		// The server's own suggestion is the import's provisional destination.
-		if (!this.#idEdited) this.datasetId = slugify(this.name);
+		if (!this.#idEdited && !this.#editingId) this.datasetId = slugify(this.name);
 		const profiles = unique(detection.descriptors.map((entry) => entry.profile)).filter(
 			(profile) => profile in descriptorKind
 		);
@@ -182,6 +183,12 @@ export class ImportForm {
 	setName(name: string): void {
 		this.name = name;
 		if (!this.#idEdited) this.datasetId = slugify(name);
+	}
+
+	// Do not insert a suggestion between the user focusing the field and typing.
+	setEditingId(editing: boolean): void {
+		this.#editingId = editing;
+		if (!editing && !this.#idEdited) this.datasetId = slugify(this.name);
 	}
 
 	setDatasetId(id: string): void {

@@ -79,6 +79,7 @@ const navigationKeys = new Set([
 	'PageDown'
 ]);
 const overlayRoles = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+const openModal = '[aria-modal="true"]:not([data-state="closed"])';
 
 /**
  * Why a shortcut must not reach the workspace from this event, if it must not
@@ -101,8 +102,7 @@ export function shortcutSuppression(
 	if (scopeAllows === undefined) {
 		if (target?.closest(overlayRoles)) return 'overlay';
 		// Focus outside an open modal surface (it was lost to the body) still blocks.
-		if (typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]'))
-			return 'overlay';
+		if (typeof document !== 'undefined' && document.querySelector(openModal)) return 'overlay';
 	}
 	if (target && isTextEntry(target) && !action.allowInText) return 'text';
 	const key = event.key;
@@ -341,7 +341,7 @@ export class ActionRegistry {
 		if (!action) return false;
 		const target = event.target instanceof Element ? event.target : null;
 		if (target?.closest(overlayRoles) || (target && isTextEntry(target))) return false;
-		if (document.querySelector('[aria-modal="true"]')) return false;
+		if (document.querySelector(openModal)) return false;
 		event.preventDefault();
 		this.activate(action.id);
 		return true;
