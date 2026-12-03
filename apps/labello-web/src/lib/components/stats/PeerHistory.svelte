@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { createQuery } from '@tanstack/svelte-query';
 	import { useApi } from '#lib/app-context.js';
-	import { unwrap } from '#lib/api/errors.js';
+	import { onDestroy } from 'svelte';
 	import type { RankingMetric, StatisticsPeriod } from '#lib/api/contract.js';
 	import {
-		calendarDays,
+		ContributorHistoryReader,
 		historyValue,
 		historyStepAt,
 		readRoster,
@@ -38,6 +38,8 @@
 		rankingMetric?: RankingMetric;
 	} = $props();
 	const api = useApi();
+	const charts = new ContributorHistoryReader(api.stats);
+	onDestroy(() => charts.cancel());
 	const metrics: HistoryMetric[] = ['score', 'labeled', 'reviewed', 'acceptance'];
 	const metric = $derived(rankingMetric === 'streak' ? 'score' : rankingMetric);
 	let search = $state(''),
@@ -85,34 +87,8 @@
 		enabled: !!ids.length,
 		gcTime: 0,
 		refetchInterval: rolloverInterval(),
-		queryFn: async ({ signal }) => {
-			const subjects = [...ids];
-			const requestedDay = serverDay;
-			const requestedMetric = metric;
-			const query = { datasetId, start, end };
-			const series: Series[] = [];
-			for (let i = 0; i < subjects.length; i += 4) {
-				signal.throwIfAborted();
-				const batch = await Promise.all(
-					subjects.slice(i, i + 4).map(async (id) => {
-						const sample = unwrap(await api.stats.chart({ ...query, userId: id }, signal));
-						if (
-							sample.scope !== (query.datasetId ?? 'across accessible datasets') ||
-							sample.serverDay !== requestedDay ||
-							!sample.data.series ||
-							(requestedMetric === 'score' && sample.scoringStatus !== 'supported')
-						)
-							throw new Error('History unavailable');
-						return {
-							...sample.data.series,
-							days: calendarDays(sample.data.series, query.start, query.end)
-						};
-					})
-				);
-				series.push(...batch);
-			}
-			return series;
-		}
+		queryFn: ({ signal }) =>
+			charts.read([...ids], { datasetId, start, end }, serverDay, metric, signal)
 	}));
 	const series = $derived(result.isSuccess ? result.data : []);
 	const lines = $derived(

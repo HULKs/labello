@@ -145,6 +145,65 @@ test.describe('statistics', () => {
 		await expect(table.getByRole('row').nth(1)).toContainText('2026-06-02');
 	});
 
+	test('a failed contributor read retires its siblings before retry, reselection and leaving Activity', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&stats=robots');
+		const dialog = statistics(page);
+		await dialog.getByRole('tab', { name: 'Activity' }).click();
+		await dialog.getByRole('radio', { name: 'Contributor history' }).click();
+		await expect(
+			dialog.getByRole('list', { name: 'Contributor values on selected day' })
+		).toBeVisible();
+		await dialog.getByText('Compare contributors (3 selected)').click();
+		const probe = await page.evaluateHandle(() => {
+			const send = window.fetch.bind(window);
+			const pending = new Map<Request, (response: Response) => void>();
+			let peak = 0;
+			window.fetch = async (input, init) => {
+				if (
+					!(input instanceof Request) ||
+					!new URL(input.url).pathname.endsWith('/statistics/chart')
+				)
+					return send(input, init);
+				try {
+					return await new Promise<Response>((resolve, reject) => {
+						input.signal.throwIfAborted();
+						input.signal.addEventListener(
+							'abort',
+							() => reject(new DOMException('Chart canceled', 'AbortError')),
+							{
+								once: true
+							}
+						);
+						pending.set(input, resolve);
+						peak = Math.max(peak, pending.size);
+					});
+				} finally {
+					pending.delete(input);
+				}
+			};
+			return {
+				counts: () => ({ active: pending.size, peak }),
+				failOne: () => pending.values().next().value!(new Response(null, { status: 500 }))
+			};
+		});
+		const counts = () => probe.evaluate((probe) => probe.counts());
+		await dialog.getByRole('button', { name: 'Select all 37' }).click();
+		async function failBatch() {
+			await expect.poll(counts).toEqual({ active: 4, peak: 4 });
+			await probe.evaluate((probe) => probe.failOne());
+			await expect(dialog.getByRole('alert')).toHaveText('Contributor history unavailable.');
+			expect(await counts()).toEqual({ active: 0, peak: 4 });
+		}
+		await failBatch();
+		await dialog.getByRole('button', { name: 'Retry' }).click();
+		await failBatch();
+		await dialog.getByRole('checkbox').first().uncheck();
+		await expect.poll(counts).toEqual({ active: 4, peak: 4 });
+		await dialog.getByRole('tab', { name: 'Progress' }).click();
+		await expect.poll(counts).toEqual({ active: 0, peak: 4 });
+	});
 	test('compares the period’s ranked contributors and preserves the period across tabs', async ({
 		page
 	}) => {

@@ -51,6 +51,67 @@ export async function readRoster(
 }
 export type HistoryMetric = 'score' | 'labeled' | 'reviewed' | 'acceptance';
 export type Series = NonNullable<StatisticsChart['data']['series']>;
+
+/** Own all chart requests until even the canceled siblings of a failed read have settled. */
+export class ContributorHistoryReader {
+	#active?: AbortController;
+	#drained: Promise<void> = Promise.resolve();
+
+	constructor(private readonly stats: Resources['stats']) {}
+
+	cancel() {
+		this.#active?.abort();
+	}
+
+	read(
+		subjects: readonly string[],
+		query: { datasetId: string | null; start: string; end: string },
+		serverDay: string,
+		metric: HistoryMetric,
+		querySignal: AbortSignal
+	): Promise<Series[]> {
+		this.cancel();
+		const controller = new AbortController();
+		this.#active = controller;
+		const signal = AbortSignal.any([controller.signal, querySignal]);
+		const result = this.#drained.then(async () => {
+			const series: Series[] = [];
+			for (let i = 0; i < subjects.length; i += 4) {
+				signal.throwIfAborted();
+				const requests = subjects.slice(i, i + 4).map(async (userId) => {
+					const sample = unwrap(await this.stats.chart({ ...query, userId }, signal));
+					if (
+						sample.scope !== (query.datasetId ?? 'across accessible datasets') ||
+						sample.serverDay !== serverDay ||
+						!sample.data.series ||
+						(metric === 'score' && sample.scoringStatus !== 'supported')
+					)
+						throw new Error('History unavailable');
+					return {
+						...sample.data.series,
+						days: calendarDays(sample.data.series, query.start, query.end)
+					};
+				});
+				try {
+					series.push(...(await Promise.all(requests)));
+				} catch (error) {
+					controller.abort();
+					await Promise.allSettled(requests);
+					throw error;
+				}
+			}
+			signal.throwIfAborted();
+			return series;
+		});
+		// The next selection waits for transport cleanup even if its predecessor failed.
+		this.#drained = result.then(
+			() => undefined,
+			() => undefined
+		);
+		return result;
+	}
+}
+
 /** The wire can omit quiet dates. Keep the server's last cumulative value until the next event. */
 export function calendarDays(series: Series, start: string, end: string): Series['days'] {
 	const recorded = new Map(series.days.map((entry) => [entry.daily.day, entry]));
