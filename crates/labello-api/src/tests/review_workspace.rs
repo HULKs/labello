@@ -199,3 +199,202 @@ async fn overview_review_routes_preserve_events_state_and_credit() {
         assert_eq!(outcomes[0], outcomes[1]);
     }
 }
+
+#[tokio::test]
+async fn exhausted_reviewer_reopens_the_latest_approval_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let setup = router(state.clone());
+    create_dataset(&setup).await;
+    configure_pixel_task(&setup).await;
+    upload_test_image(&setup, "one.png", &png_bytes(8, 8)).await;
+    upload_test_image(&setup, "two.png", &png_bytes(10, 8)).await;
+    let repo = state.repo(&"ds".into()).unwrap();
+    let mut metadata = repo.load_dataset_config().await.unwrap();
+    let mut reviewer = metadata.role_assignments[0].clone();
+    reviewer.user_id = "peer".into();
+    reviewer.roles = BTreeSet::from([DatasetRole::Reviewer]);
+    metadata.role_assignments.push(reviewer);
+    repo.save_dataset(&metadata).await.unwrap();
+    activity_counts(&setup, "peer").await;
+    let author = state.create_session("admin".into()).unwrap();
+    let peer = state.create_session("peer".into()).unwrap();
+    let app = production_router(state);
+    let post = async |session: &crate::session::SessionTokens, path: &str, body: Value| {
+        let (status, response) = workspace_post(&app, session, path, body).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        response
+    };
+    let (tab, item) = prefetch_overview_in_new_tab(&app, &author).await;
+    let target = annotation_target(&tab, &item);
+    let view = post(&author, "/work/display", target.clone()).await;
+    post(&author,"/work/command",json!({"target":target,"expectedRevision":view["revision"],"operationId":"complete","intent":{"kind":"confirm","changes":[]}})).await;
+    let second = post(&author, "/work/acquire", json!({"selection":tab})).await;
+    let target = annotation_target(&tab, &second["item"]);
+    let view = post(&author, "/work/display", target.clone()).await;
+    post(
+        &author,
+        "/work/command",
+        json!({"target":target, "expectedRevision":view["revision"],
+        "operationId":"complete-second","intent":{"kind":"confirm","changes":[]}}),
+    )
+    .await;
+    let peer_tab = post(&peer, "/workspaces", Value::Null).await;
+    let selection = json!({"workspaceToken":peer_tab["workspaceToken"],"datasetId":"ds","taskId":tab["taskId"],"variant":"overview","kind":"review"});
+    let acquire = json!({"selection":selection});
+    let approve = async |operation: &str| {
+        let item = post(&peer, "/work/acquire", acquire.clone()).await["item"].clone();
+        let mut target = annotation_target(&selection, &item);
+        target["kind"] = "review".into();
+        let view = post(&peer, "/work/display", target.clone()).await;
+        post(
+            &peer,
+            "/work/command",
+            json!({"target":target, "expectedRevision":view["revision"],
+            "operationId":operation, "intent":{"kind":"approveUnchanged"}}),
+        )
+        .await;
+        item
+    };
+    let earlier = approve("approve-first").await;
+    let item = approve("approve-second").await;
+    assert_ne!(earlier["imageId"], item["imageId"]);
+    let image = ImageId::from(item["imageId"].as_str().unwrap());
+    let previous = repo.load_image_state(&image).await.unwrap();
+    assert_eq!(
+        post(&peer, "/work/acquire", acquire.clone()).await["outcome"],
+        "empty"
+    );
+    let boundary = post(&peer, "/work/queue-choices", acquire).await;
+    assert_eq!(
+        boundary["previousReview"],
+        json!({"imageId":image,"assignmentId":item["assignmentId"]})
+    );
+    let request = json!({"selection":selection,"previousReview":boundary["previousReview"],"operationId":"previous"});
+    let invalid_csrf = crate::session::SessionTokens {
+        cookie: peer.cookie.clone(),
+        csrf: String::new(),
+    };
+    let (status, error) = workspace_post(
+        &app,
+        &invalid_csrf,
+        "/work/review-previous",
+        request.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(error["code"], "csrfFailure");
+    assert_eq!(
+        workspace_post(&app, &author, "/work/review-previous", request.clone())
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let mut stale = request.clone();
+    stale["previousReview"]["assignmentId"] = "unrelated".into();
+    assert_eq!(
+        workspace_post(&app, &peer, "/work/review-previous", stale.clone())
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let reopened = post(&peer, "/work/review-previous", request.clone()).await;
+    assert_eq!(reopened["outcome"], "navigated");
+    assert_ne!(
+        reopened["target"]["item"]["assignmentId"],
+        item["assignmentId"]
+    );
+    let sequence = repo
+        .load_image_state(&image)
+        .await
+        .unwrap()
+        .current_sequence;
+    assert_eq!(
+        post(&peer, "/work/review-previous", request.clone()).await,
+        reopened
+    );
+    assert_eq!(
+        workspace_post(&app, &peer, "/work/review-previous", stale)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let tab2 = post(&peer, "/workspaces", Value::Null).await;
+    let mut other = request.clone();
+    other["selection"]["workspaceToken"] = tab2["workspaceToken"].clone();
+    assert_eq!(
+        workspace_post(&app, &peer, "/work/review-previous", other)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        repo.load_image_state(&image)
+            .await
+            .unwrap()
+            .current_sequence,
+        sequence
+    );
+    let displayed = post(&peer, "/work/display", reopened["target"].clone()).await;
+    let mut active = request.clone();
+    active["operationId"] = "while-displayed".into();
+    assert_eq!(
+        workspace_post(&app, &peer, "/work/review-previous", active)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let after = repo.rebuild_image_state(&image).await.unwrap();
+    assert_eq!(previous.task_states, after.task_states);
+    assert_eq!(previous.reviews, after.reviews);
+    let restarted = production_router(ApiState::new(temp.path()));
+    assert_eq!(
+        workspace_post(&restarted, &peer, "/work/review-previous", request.clone())
+            .await
+            .1,
+        reopened
+    );
+    let back = post(
+        &peer,
+        "/work/command",
+        json!({"target":reopened["target"], "expectedRevision":displayed["revision"],
+        "operationId":"back", "intent":{"kind":"previous"}}),
+    )
+    .await;
+    assert_eq!(back["target"]["item"]["imageId"], earlier["imageId"]);
+    post(&peer, "/work/display", back["target"].clone()).await;
+    post(&peer, "/work/release", reopened["target"].clone()).await;
+    let mut stale_boundary = request.clone();
+    stale_boundary["operationId"] = "while-on-another-image".into();
+    assert_eq!(
+        workspace_post(&app, &peer, "/work/review-previous", stale_boundary)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    post(&peer, "/work/leave", selection.clone()).await;
+    assert_eq!(
+        workspace_post(&app, &peer, "/work/review-previous", request.clone())
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let sequence = repo
+        .load_image_state(&image)
+        .await
+        .unwrap()
+        .current_sequence;
+    metadata
+        .role_assignments
+        .retain(|grant| grant.user_id.as_str() != "peer");
+    repo.save_dataset(&metadata).await.unwrap();
+    let (status, _) = workspace_post(&app, &peer, "/work/review-previous", request).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        repo.load_image_state(&image)
+            .await
+            .unwrap()
+            .current_sequence,
+        sequence
+    );
+}

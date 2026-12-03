@@ -423,6 +423,12 @@ fn documented_routes(
             }),
         )
         .api_route(
+            "/work/review-previous",
+            post_with(workspace::previous_review, |op| {
+                contract::work_command(op).id("previousReview")
+            }),
+        )
+        .api_route(
             "/work/acquire",
             post_with(workspace::acquire, |op| {
                 contract::work_command(op).id("acquireWorkspaceItem")

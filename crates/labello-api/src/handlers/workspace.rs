@@ -166,11 +166,93 @@ pub(super) async fn queue_choices(
             best.task_id != task && (exhausted || (ready && current.warrants_switch_to(score)))
         })
         .map(|(_, q)| q.task_id.clone());
+    let previous_review = if selected.kind == AssignmentKind::Review
+        && queues.passes.iter().any(|pass| {
+            pass.selection == selected
+                && !pass.available
+                && !matches!(
+                    pass.reason,
+                    Some(
+                        labello_domain::WorkflowUnavailableReason::WorkflowDisabled
+                            | labello_domain::WorkflowUnavailableReason::ReviewDisabled
+                    )
+                )
+        }) {
+        repo.workflow_history(&actor.user_id, &selected)
+            .await?
+            .into_iter()
+            .next()
+            .map(|entry| ReviewHistoryTarget {
+                image_id: entry.image_id.to_string(),
+                assignment_id: entry.assignment_id.to_string(),
+            })
+    } else {
+        None
+    };
     Ok(Json(QueueChoices {
+        previous_review,
         workflows: queues.opportunities.into_iter().map(|(_, q)| q).collect(),
         suggested_task_id,
         exhausted,
         continue_with_other_workflows,
+    }))
+}
+
+pub(super) async fn previous_review(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Json(request): Json<PreviousReview>,
+) -> ApiResult<Json<PreviousReviewOutcome>> {
+    use PreviousReviewOutcome as Outcome;
+    use annotation_work::AnnotationBlockReason;
+    use labello_storage::assignment::CommandResult;
+    let actor = actor_from_headers(&state, &headers)?;
+    let token = request.selection.workspace_token.clone();
+    let tab = workspace(&headers, &token)?;
+    let dataset = request.selection.dataset_id.clone();
+    let repo = state.repo(&dataset.as_str().into())?;
+    let selected = selection(request.selection)?;
+    let image = labello_domain::ImageId::from(request.previous_review.image_id);
+    let id = AssignmentId::from(request.previous_review.assignment_id);
+    image.validate_path_segment()?;
+    id.validate_path_segment()?;
+    box_objects::validate_operation(&request.operation_id)?;
+    let task_id = selected.task_id.to_string();
+    let operation = request.operation_id.clone();
+    // A disconnected request must retain admission until its navigation receipt is durable.
+    let result = tokio::spawn(async move {
+        repo.previous_review(&actor.user_id, &selected, &tab, &image, &id, &operation)
+            .await
+    })
+    .await
+    .map_err(|_| ApiError::Internal("review navigation interrupted".into()))??;
+    Ok(Json(match result {
+        CommandResult::Navigated(event, image, assignment, generation) => Outcome::Navigated {
+            receipt: ConfirmationReceipt {
+                operation_id: request.operation_id,
+                event_id: event.to_string(),
+            },
+            target: WorkspaceTarget {
+                workspace_token: token,
+                kind: WorkKind::Review,
+                generation: DecimalU64(generation),
+                item: WorkItemTarget {
+                    dataset_id: dataset,
+                    image_id: image.to_string(),
+                    assignment_id: assignment.to_string(),
+                    task_id,
+                },
+            },
+        },
+        CommandResult::Blocked(AnnotationBlockReason::IndependentReviewerRequired) => {
+            Outcome::Blocked {
+                reason: PreviousReviewBlock::IndependentReviewerRequired,
+            }
+        }
+        CommandResult::HistoryBoundary => Outcome::Blocked {
+            reason: PreviousReviewBlock::HistoryBoundary,
+        },
+        _ => return Err(ApiError::Internal("invalid navigation outcome".into())),
     }))
 }
 
