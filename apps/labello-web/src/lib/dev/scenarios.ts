@@ -575,9 +575,11 @@ function workServer(options: ServerOptions, controls: ScenarioControls): HttpHan
 			return HttpResponse.json({ workspaceToken: `scenario-workspace-${workspaces}` });
 		}),
 		http.post(api('/work/acquire'), async ({ request }) => {
+			const { selection, prefetch } = (await request.json()) as AcquireWorkspaceItem;
+			// One item: there is never another to reserve ahead.
+			if (prefetch) return HttpResponse.json({ outcome: 'empty' } satisfies WorkspaceOutcome);
 			const lost = await network();
 			if (lost) return lost;
-			const { selection } = (await request.json()) as AcquireWorkspaceItem;
 			if (departed.has(selection.workspaceToken)) return conflict();
 			if (options.acquire) return options.acquire();
 			if (item.done) return HttpResponse.json({ outcome: 'empty' } satisfies WorkspaceOutcome);

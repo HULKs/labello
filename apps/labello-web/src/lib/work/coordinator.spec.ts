@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createLabelloApi, type ApiResult, type LabelloApi } from '#lib/api/client.js';
 import type {
+	AcquireWorkspaceItem,
 	AnnotationCommand,
 	BoxGeometry,
 	WorkspaceDeparture,
@@ -61,8 +62,12 @@ function scenarioApi(
 	return createLabelloApi({
 		baseUrl: `${origin}/api`,
 		csrfToken: () => scenarioCsrfToken,
-		fetch: (request) => {
-			seen.push(request.clone());
+		fetch: async (request) => {
+			// Reservations ahead are covered by queue.spec.ts.
+			const acquiring = new URL(request.url).pathname === '/api/work/acquire';
+			const ahead =
+				acquiring && ((await request.clone().json()) as AcquireWorkspaceItem).prefetch === true;
+			if (!ahead) seen.push(request.clone());
 			return fetch(request);
 		}
 	});
@@ -1201,7 +1206,10 @@ describe('work coordinator: no edit is lost or silently overwritten (review regr
 			generation: '2',
 			item: { assignmentId: 'tab_scenario-1' }
 		});
-		expect(sent(seen, '/work/acquire')).toHaveLength(1);
+		const claims = (await bodies<AcquireWorkspaceItem>(seen, '/work/acquire')).filter(
+			(body) => !body.prefetch
+		);
+		expect(claims).toHaveLength(1);
 		work.edit(shown(work), twenty);
 		work.confirm(shown(work));
 		await settled(work, 'empty');

@@ -50,6 +50,7 @@ const reads = [
 	'busy',
 	'follow',
 	'boundaries',
+	'upcoming',
 	// Queue choices never claim. Stay here only resets the suggestion dwell.
 	'queueChoices'
 ] as const;

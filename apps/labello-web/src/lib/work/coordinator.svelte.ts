@@ -240,6 +240,12 @@ export function retryDelay(attempt: number): number {
 /** Pause after the last edit before it is sent to the server (CST-17). */
 export const serverSaveDelay = 750;
 
+/** How long the next item waits for the queue choices at a boundary. */
+export const boundaryWait = 300;
+
+/** Assignments a prefetch may name as already held (the server's bound is higher). */
+const reservedLimit = 200;
+
 export function sameSelection(
 	a: WorkflowSelection | undefined,
 	b: WorkflowSelection | undefined
@@ -340,12 +346,15 @@ interface Pending {
  */
 interface Visit {
 	token?: string;
+	/** Items reserved ahead and not yet displayed. Leaving releases them. */
+	reserved: { assignmentId: string; imageId: string }[];
+	refilling: boolean;
 	transferred: Map<string, string>;
 	tail: Promise<void>;
 }
 
 function newVisit(): Visit {
-	return { transferred: new Map(), tail: Promise.resolve() };
+	return { reserved: [], refilling: false, transferred: new Map(), tail: Promise.resolve() };
 }
 
 const inactive: WorkView = { kind: 'idle' };
@@ -429,6 +438,12 @@ export class WorkCoordinator {
 	 * that advanced. The workspace asks for queue choices at each (A1).
 	 */
 	boundaries = $state(0);
+	/**
+	 * Images reserved for this visit after the one on screen, nearest first.
+	 * Only their pictures may be loaded early: an item is always claimed,
+	 * displayed and checked anew before anyone can decide about it.
+	 */
+	upcoming = $state.raw<readonly string[]>([]);
 
 	#api: LabelloApi;
 	#scheduler: Scheduler;
@@ -454,6 +469,10 @@ export class WorkCoordinator {
 	#intent: WorkflowSelection | undefined;
 	#epoch = 0;
 	#cancelRetry: (() => void) | undefined;
+	/** The queue choices asked for at the latest boundary. */
+	#asked: { boundary: number; answer: Promise<ApiResult<QueueChoices>> } | undefined;
+	/** Stay here was chosen with an item open: the next boundary tells the server. */
+	#staying: WorkflowSelection | undefined;
 
 	#visit: Visit = newVisit();
 	/** Lanes with commands still running, departed visits included. */
@@ -804,6 +823,41 @@ export class WorkCoordinator {
 		if (!selection || !this.isActive(selection)) return undefined;
 		const token = this.#visit.token;
 		if (!token) return undefined;
+		const asked = this.#asked;
+		const atBoundary = asked?.boundary === this.boundaries && this.view.kind !== 'empty';
+		if (!stayHere) {
+			return asked && atBoundary ? asked.answer : this.#askChoices(selection, token, false);
+		}
+		// The server takes Stay here only before the next item opens. If one is open
+		// already, the next boundary carries it.
+		if (this.view.kind === 'claimed') this.#staying = { ...selection };
+		return this.#askChoices(selection, token, true);
+	}
+
+	/**
+	 * Ask at the boundary itself, after the receipt and before the next item is
+	 * displayed: displaying closes it for the server. The next item waits for
+	 * the answer, but never long.
+	 */
+	async #boundary(selection: WorkflowSelection, token: string): Promise<void> {
+		this.boundaries += 1;
+		const stay = sameSelection(this.#staying, selection);
+		this.#staying = undefined;
+		const answer = this.#askChoices(selection, token, stay);
+		this.#asked = { boundary: this.boundaries, answer };
+		let timer: (() => void) | undefined;
+		const bound = new Promise<void>((done) => {
+			timer = this.#scheduler.after(boundaryWait, done);
+		});
+		await Promise.race([answer, bound]);
+		timer?.();
+	}
+
+	#askChoices(
+		selection: WorkflowSelection,
+		token: string,
+		stayHere: boolean
+	): Promise<ApiResult<QueueChoices>> {
 		return this.#api.queueChoices({
 			selection: {
 				datasetId: selection.datasetId,
@@ -1086,6 +1140,8 @@ export class WorkCoordinator {
 		this.stranded = [];
 		this.#active = undefined;
 		this.#visit = newVisit();
+		this.upcoming = [];
+		this.#staying = undefined;
 		this.view = inactive;
 		this.status = '';
 		if (!selection) return;
@@ -1117,6 +1173,8 @@ export class WorkCoordinator {
 		this.#active = undefined;
 		this.#intent = undefined;
 		this.#visit = newVisit();
+		this.upcoming = [];
+		this.#staying = undefined;
 		this.view = inactive;
 		this.status = '';
 	}
@@ -1335,6 +1393,7 @@ export class WorkCoordinator {
 			{ kind: 'claimed', item, displayed: true, confirmation: { kind: 'idle' } },
 			announce
 		);
+		void this.#refill(this.#visit, selection, item);
 		const found = itemContent(item, kindOf(selection));
 		if (!found) return;
 		this.draft = {
@@ -1353,6 +1412,45 @@ export class WorkCoordinator {
 		};
 		await this.#protect(current, this.draft);
 		await this.#recover(current);
+	}
+
+	/**
+	 * Reserve the items after `shown`, up to the dataset's queue size, which the
+	 * server enforces (ASN-12). Runs beside the lane, so no decision waits for
+	 * it. Going forward through history reserves nothing new. Anything but a
+	 * fresh reservation ends it until the next item opens.
+	 */
+	async #refill(visit: Visit, selection: WorkflowSelection, shown: WorkspaceItem): Promise<void> {
+		visit.reserved = visit.reserved.filter((entry) => entry.assignmentId !== shown.assignmentId);
+		this.upcoming = visit.reserved.map((entry) => entry.imageId);
+		if (visit.refilling || !visit.token || shown.editor?.history.forward) return;
+		visit.refilling = true;
+		try {
+			while (this.#visit === visit && visit.reserved.length < reservedLimit) {
+				const held = visit.reserved.map((entry) => entry.assignmentId);
+				const onScreen = this.#current?.item.assignmentId;
+				const result = await this.#api.acquireWork({
+					selection: {
+						datasetId: selection.datasetId,
+						taskId: selection.taskId,
+						kind: kindOf(selection),
+						variant: passOf(selection),
+						workspaceToken: visit.token
+					},
+					prefetch: true,
+					excludedAssignmentIds: onScreen ? [onScreen, ...held] : held
+				});
+				if (this.#visit !== visit || !result.ok || result.value.outcome !== 'claimed') return;
+				const { assignmentId, imageId, writable } = result.value.item;
+				// The item may have opened, or been listed, while this was answered.
+				const known = [this.#current?.item.assignmentId, ...held].includes(assignmentId);
+				if (!writable || known) return;
+				visit.reserved.push({ assignmentId, imageId });
+				this.upcoming = visit.reserved.map((entry) => entry.imageId);
+			}
+		} finally {
+			visit.refilling = false;
+		}
 	}
 
 	/**
@@ -1846,13 +1944,24 @@ export class WorkCoordinator {
 	}
 
 	/** Leave the item on screen and open the next one (a review decision, a skip). */
-	async #advance(epoch: number, current: Current, announce: string, status: string) {
+	async #advance(
+		epoch: number,
+		current: Current,
+		announce: string,
+		status: string,
+		boundary = false
+	) {
 		if (this.#current !== current || epoch !== this.#epoch) return;
 		this.#dropItem();
-		if (!this.#active) return;
+		const selection = this.#active;
+		if (!selection) return;
 		this.status = status;
 		const next = this.#beginAcquire();
 		this.view = { kind: 'acquiring' };
+		if (boundary) {
+			const passed = await this.#resume(next, this.#boundary(selection, current.token));
+			if (passed === obsolete) return;
+		}
 		await this.#acquire(next, 0, announce);
 	}
 
@@ -1931,21 +2040,20 @@ export class WorkCoordinator {
 				if (!covered) this.status = copy.laterEditKept;
 			});
 			if (this.#current !== current || epoch !== this.#epoch) return;
-			this.boundaries += 1;
 			this.#dropItem();
 			const selection = this.#active;
 			if (!selection) return;
 			this.status = copy.confirmedNext;
 			const next = this.#beginAcquire();
 			this.view = { kind: 'acquiring' };
+			if ((await this.#resume(next, this.#boundary(selection, current.token))) === obsolete) return;
 			await this.#show(next, selection, current.token, outcome.next, 0, copy.confirmed);
 			return;
 		}
 		if (outcome?.outcome === 'reviewed') {
 			void this.#discardDeviceRecord(current, draft, current.confirmCovers);
-			if (this.#current === current && epoch === this.#epoch) this.boundaries += 1;
 			const done = outcome.requiredNextPass ? copy.decisions.corrected : copy.decisions.approved;
-			await this.#advance(epoch, current, done, copy.decisions.next(done));
+			await this.#advance(epoch, current, done, copy.decisions.next(done), true);
 			return;
 		}
 		if (outcome?.outcome === 'committed') {

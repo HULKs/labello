@@ -11,6 +11,8 @@ function commands(page: Page) {
 		if (request.method() !== 'POST') return;
 		const match = /\/api\/work\/(acquire|display|leave|takeover|command)$/.exec(request.url());
 		if (!match) return;
+		// Reserving the queue ahead opens nothing.
+		if ((request.postDataJSON() as { prefetch?: boolean } | null)?.prefetch) return;
 		if (match[1] !== 'command') {
 			sent[match[1] as 'acquire' | 'display' | 'leave' | 'takeover'] += 1;
 			return;

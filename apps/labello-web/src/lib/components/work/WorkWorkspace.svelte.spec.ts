@@ -52,8 +52,10 @@ async function mount(
 	const fetch = scenarioFetch(scenario);
 	const api = createLabelloApi({
 		fetch: async (request) => {
-			seen.push(new URL(request.url).pathname);
-			if (request.method === 'POST') bodies.push(await request.clone().text());
+			const body = request.method === 'POST' ? await request.clone().text() : '';
+			// Reservations ahead are covered by queue.spec.ts.
+			if (!body.includes('"prefetch":true')) seen.push(new URL(request.url).pathname);
+			if (body) bodies.push(body);
 			return fetch(request);
 		},
 		csrfToken: () => scenarioCsrfToken

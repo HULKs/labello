@@ -106,6 +106,10 @@ for (const leave of ['Back', 'a different workflow'] as const) {
 		const released = new Promise<void>((done) => (release = done));
 		const held = new Promise<void>((resolve) => {
 			void page.route('**/api/work/acquire', async (route) => {
+				// Reserving the queue ahead opens nothing.
+				if ((route.request().postDataJSON() as { prefetch?: boolean }).prefetch) {
+					return route.continue();
+				}
 				acquires += 1;
 				if (acquires !== 2) return route.continue();
 				const response = await route.fetch();

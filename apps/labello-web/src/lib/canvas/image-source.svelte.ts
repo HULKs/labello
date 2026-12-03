@@ -19,6 +19,8 @@ export interface ImageRef {
 /** Limits from the API contract (inventory 04 §4, docs/api.md). */
 export const previewByteLimit = 16 * 1024 * 1024;
 export const detailByteLimit = 64 * 1024 * 1024;
+/** Pictures fetched ahead and held in memory until they are opened. */
+export const preloadLimit = 4;
 export const detailPixelLimit = 32 * 1024 * 1024;
 
 export type ImageFetch = (url: string, init: { signal: AbortSignal }) => Promise<Response>;
@@ -35,6 +37,7 @@ export interface Picture {
 
 const encode = encodeURIComponent;
 
+const keyOf = (ref: ImageRef) => `${encode(ref.datasetId)}/${encode(ref.imageId)}`;
 export const sameImage = (a: ImageRef, b: ImageRef): boolean =>
 	a.datasetId === b.datasetId && a.imageId === b.imageId;
 
@@ -88,6 +91,12 @@ export function decodedMatches(decoded: Size, expected: Size): boolean {
 	);
 }
 
+interface Preview {
+	blob: Blob;
+	pixels: Size;
+	original: Size;
+}
+
 export interface ImageSourceOptions {
 	fetch?: ImageFetch;
 	decode?: Decoder;
@@ -113,6 +122,9 @@ export class ImageSource {
 	#createUrl: (blob: Blob) => string;
 	#revokeUrl: (url: string) => void;
 	#base: string;
+	/** Previews fetched ahead, by image. Bytes only: nothing here is ever on screen. */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
+	#ahead = new Map<string, { abort: AbortController; preview: Promise<Preview | undefined> }>();
 	/** Object URLs created and not yet revoked, for the heap check. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
 	#live = new Set<string>();
@@ -138,6 +150,8 @@ export class ImageSource {
 
 	/** Open an image. The current picture stays until the new one is ready. */
 	async load(ref: ImageRef): Promise<void> {
+		// The next object is often on the image already on screen.
+		if (this.phase === 'ready' && this.shows(ref)) return;
 		this.#controller?.abort();
 		this.#detailController?.abort();
 		const controller = new AbortController();
@@ -147,13 +161,11 @@ export class ImageSource {
 		this.detail = 'available';
 		let url: string | undefined;
 		try {
-			const response = await this.#fetch(previewUrl(ref, this.#base), {
-				signal: controller.signal
-			});
-			const pixels = headerSize(response, 'x-image-width', 'x-image-height');
-			const original = headerSize(response, 'x-original-width', 'x-original-height');
-			const blob = await boundedBlob(response, previewByteLimit);
-			if (!pixels || !original) throw new Rejected('missing dimensions');
+			const ahead = this.#ahead.get(keyOf(ref))?.preview;
+			this.#ahead.delete(keyOf(ref));
+			const { blob, pixels, original } =
+				(await ahead) ?? (await this.#preview(ref, controller.signal));
+			if (controller.signal.aborted) throw new Rejected('superseded');
 			url = this.#track(blob);
 			const decoded = await this.#decode(url);
 			if (controller.signal.aborted) throw new Rejected('superseded');
@@ -170,6 +182,41 @@ export class ImageSource {
 			if (!this.shows(ref)) this.#clear();
 			this.phase = 'failed';
 		}
+	}
+
+	/**
+	 * Fetch the previews of `refs`, nearest first, so opening them shows no wait.
+	 * Replaces the previous list; what is no longer on it is dropped.
+	 */
+	preload(refs: readonly ImageRef[]): void {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a local list, never rendered
+		const wanted = new Map(
+			refs
+				.filter((ref) => !this.shows(ref))
+				.slice(0, preloadLimit)
+				.map((ref) => [keyOf(ref), ref])
+		);
+		for (const [key, { abort }] of this.#ahead) {
+			if (wanted.has(key)) continue;
+			abort.abort();
+			this.#ahead.delete(key);
+		}
+		for (const [key, ref] of wanted) {
+			if (this.#ahead.has(key)) continue;
+			const abort = new AbortController();
+			// A failed preload is silent: opening the image fetches it again and reports.
+			const preview = this.#preview(ref, abort.signal).catch(() => undefined);
+			this.#ahead.set(key, { abort, preview });
+		}
+	}
+
+	async #preview(ref: ImageRef, signal: AbortSignal): Promise<Preview> {
+		const response = await this.#fetch(previewUrl(ref, this.#base), { signal });
+		const pixels = headerSize(response, 'x-image-width', 'x-image-height');
+		const original = headerSize(response, 'x-original-width', 'x-original-height');
+		const blob = await boundedBlob(response, previewByteLimit);
+		if (!pixels || !original) throw new Rejected('missing dimensions');
+		return { blob, pixels, original };
 	}
 
 	retry(): Promise<void> {
@@ -212,6 +259,7 @@ export class ImageSource {
 	dispose(): void {
 		this.#controller?.abort();
 		this.#detailController?.abort();
+		this.preload([]);
 		this.#clear();
 		this.phase = 'idle';
 		this.ref = undefined;

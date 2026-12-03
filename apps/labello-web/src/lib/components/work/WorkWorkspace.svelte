@@ -241,6 +241,13 @@
 			if (imageId) void source.load({ datasetId, imageId });
 		});
 	});
+	// The pictures of the items reserved next, once this one is on screen.
+	$effect(() => {
+		const next = started && source.phase === 'ready' ? work.upcoming : undefined;
+		untrack(() => {
+			if (next) source.preload(next.map((imageId) => ({ datasetId, imageId })));
+		});
+	});
 	$effect(() => () => source.dispose());
 	$effect(() => {
 		const size = source.original;
@@ -633,9 +640,11 @@
 	/** Whether the answer is about the workflow on screen; the workflow list outlives a switch. */
 	const answered = $derived(sameSelection(choicesAt, selection));
 	const exhausted = $derived(answered && !!choices?.exhausted);
-	let stayed = $state.raw<Set<string>>(new Set());
-	/** Stay here quiets the strip until the next item boundary, whatever the server suggests next. */
-	let quietAt = $state(-1);
+	/**
+	 * Stay here dismisses the suggestion at one boundary of one workflow. The
+	 * server starts a new dwell and may suggest the same workflow after it (A1).
+	 */
+	let dismissed = $state.raw<{ at: WorkflowSelection; boundary: number } | undefined>();
 	let choicesFor = 0;
 
 	async function refreshChoices(at: WorkflowSelection | undefined, stayHere = false) {
@@ -661,9 +670,9 @@
 
 	const suggestion = $derived.by(() => {
 		const suggested = answered ? choices?.suggestedTaskId : undefined;
-		if (!suggested || !selection || suggested === selection.taskId || stayed.has(suggested))
+		if (!suggested || !selection || suggested === selection.taskId) return undefined;
+		if (dismissed?.boundary === work.boundaries && sameSelection(dismissed.at, selection))
 			return undefined;
-		if (quietAt === work.boundaries) return undefined;
 		return choices?.workflows.find((entry) => entry.taskId === suggested);
 	});
 
@@ -679,10 +688,8 @@
 	}
 
 	function stayHere() {
-		const next = suggestion;
-		if (!next) return;
-		stayed = new Set([...stayed, next.taskId]);
-		quietAt = work.boundaries;
+		if (!suggestion || !selection) return;
+		dismissed = { at: selection, boundary: work.boundaries };
 		void refreshChoices(selection, true);
 	}
 

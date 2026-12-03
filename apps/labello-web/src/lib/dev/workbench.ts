@@ -437,7 +437,6 @@ interface WorkbenchState {
 	commands: AnnotationCommand[];
 	operations: Record<string, Remembered>;
 	workspaces: number;
-	stayed: string[];
 	boundaries: number;
 }
 
@@ -454,7 +453,6 @@ function fresh(): WorkbenchState {
 		commands: [],
 		operations: {},
 		workspaces: 0,
-		stayed: [],
 		boundaries: 0
 	};
 }
@@ -579,10 +577,7 @@ export function workbenchHandlers(controls: WorkbenchControls): HttpHandler[] {
 		const queue = queueKey(selection.taskId, selection.kind, selection.variant);
 		const exhausted = !all.some((seed) => seed.queue === queue && !state.items[seed.id]!.done);
 		const candidate = workflows.find(
-			(entry) =>
-				entry.taskId !== selection.taskId &&
-				entry.availableImages > 0 &&
-				!state.stayed.includes(`${selection.taskId}>${entry.taskId}`)
+			(entry) => entry.taskId !== selection.taskId && entry.availableImages > 0
 		);
 		// Suggest a switch once some work is done here, or when nothing is left.
 		const suggest = candidate && (exhausted || state.boundaries > 0);
@@ -655,8 +650,8 @@ export function workbenchHandlers(controls: WorkbenchControls): HttpHandler[] {
 		http.post(api('/work/queue-choices'), async ({ request }) => {
 			const boundary = (await request.json()) as QueueBoundary;
 			if (boundary.stayHere) {
-				const offered = choices({ ...boundary, stayHere: false }).suggestedTaskId;
-				if (offered) state.stayed.push(`${boundary.selection.taskId}>${offered}`);
+				// Dismissing starts a new dwell; the same workflow may be suggested after it.
+				state.boundaries = 0;
 				save();
 			}
 			return HttpResponse.json(choices(boundary));

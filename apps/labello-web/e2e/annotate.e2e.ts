@@ -226,7 +226,7 @@ test.describe('desktop', () => {
 		);
 	});
 
-	test('Stay here dismisses the suggestion for this workflow', async ({ page }) => {
+	test('Stay here dismisses the suggestion at this boundary, not a later one', async ({ page }) => {
 		await open(page, 'Robot boxes, Objects');
 		await blur(page);
 		await page.keyboard.press('Space');
@@ -243,6 +243,13 @@ test.describe('desktop', () => {
 			.toBe(0);
 		await page.waitForTimeout(300);
 		await expect(strip).toHaveCount(0);
+		// The queue's end is a new boundary: its suggestion shows.
+		await expect(primary(page, 'Confirm & next')).toHaveAttribute('aria-disabled', 'false');
+		await page.keyboard.press('Space');
+		await expect(
+			page.getByRole('heading', { name: 'This workflow is done for now' })
+		).toBeVisible();
+		await expect(strip).toBeVisible();
 	});
 
 	test('Continue with other workflows opens the suggested workflow when the queue runs out', async ({

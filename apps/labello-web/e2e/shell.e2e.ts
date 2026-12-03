@@ -4,6 +4,8 @@ import { expect, test, type Page } from '@playwright/test';
 function counter(page: Page, path: RegExp) {
 	const seen = { count: 0 };
 	page.on('request', (request) => {
+		// Reserving the queue ahead opens nothing.
+		if (/"prefetch":true/.test(request.postData() ?? '')) return;
 		if (path.test(new URL(request.url()).pathname)) seen.count += 1;
 	});
 	return seen;
