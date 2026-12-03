@@ -4,7 +4,7 @@ import {
 	recordedCommandOutcomes,
 	recordedWorkspaceResponses
 } from '#lib/api/contract.js';
-import { ContractMismatch, decodeErrorEnvelope } from '#lib/api/decode.js';
+import { ContractMismatch, decodeCommandOutcome, decodeErrorEnvelope } from '#lib/api/decode.js';
 import {
 	decodeRecordedCommands,
 	decodeRecordedResponses,
@@ -64,6 +64,15 @@ describe('recorded box-object responses', () => {
 		expect(recordedCommands.requiresUpgradedDataset.reason).toBe('requiresUpgradedDataset');
 	});
 
+	it('retains the saved discovery ID for the next edit', () => {
+		const base = recordedCommandOutcomes.committed;
+		expect(decodeCommandOutcome({ ...base, discoveryId: 'pose-1' })).toMatchObject({
+			outcome: 'committed',
+			discoveryId: 'pose-1'
+		});
+		expect(() => decodeCommandOutcome({ ...base, discoveryId: 7 })).toThrow(ContractMismatch);
+	});
+
 	it('decodes the source pose while preserving the leased box identity', () => {
 		const fixture = structuredClone(recordedWorkspaceResponses) as {
 			claimed: { item: { editor: Record<string, unknown> } };
@@ -79,7 +88,13 @@ describe('recorded box-object responses', () => {
 		};
 		const editor = fixture.claimed.item.editor;
 		Object.assign(editor, {
-			capabilities: ['revisitGuide', 'reconcileCompanion'],
+			capabilities: [
+				'revisitGuide',
+				'reconcileCompanion',
+				'createDiscovery',
+				'editDiscovery',
+				'removeDiscovery'
+			],
 			companionGuides: [source],
 			suggestions: [
 				{

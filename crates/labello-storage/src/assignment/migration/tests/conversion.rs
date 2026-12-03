@@ -1470,3 +1470,156 @@ async fn conversion_review_overview_can_pose_an_excluded_guide() {
     );
     assert_eq!(repo.rebuild_image_state(&f.image_id).await.unwrap(), after);
 }
+
+#[tokio::test]
+async fn discoveries_commit_and_retry_without_submitting_the_overview() {
+    use crate::assignment::{CommandResult, ItemClaim, Workspace, WorkspaceLease};
+    use labello_contract::annotation_work::{AnnotationIntent, EditorGeometry, EditorSlot};
+    let f = fixture(ReviewWorkflow::Approval, 0).await;
+    let repo = upgrade(&f).await;
+    let jobs = ConversionJobs::new(f._temp.path(), Default::default());
+    let request = input(&f, false);
+    let preview = jobs
+        .preview(&repo, &request, &"admin".into())
+        .await
+        .unwrap();
+    jobs.start(
+        repo.clone(),
+        request,
+        &preview.revision,
+        Uuid::new_v4(),
+        "admin".into(),
+    )
+    .await
+    .unwrap();
+    jobs.shutdown().await;
+    let tab = Workspace("discoveries".into());
+    let selection = labello_domain::WorkflowSelection {
+        task_id: f.task_id.clone(),
+        kind: AssignmentKind::Annotation,
+        variant: labello_domain::WorkflowVariant::Overview,
+    };
+    let ItemClaim::Claimed(overview) = repo
+        .acquire_workspace_item(&f.annotator, &selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected Overview")
+    };
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: overview.generation,
+    };
+    let assignment = overview.assignment;
+    let display = async || {
+        repo.display_workspace_item(&f.annotator, context(&assignment), &lease)
+            .await
+            .unwrap()
+    };
+    let command = async |revision: &str, operation: &str, intent: &AnnotationIntent| {
+        repo.annotation_command(
+            None,
+            &f.annotator,
+            context(&assignment),
+            &lease,
+            revision,
+            operation,
+            intent,
+        )
+        .await
+    };
+    let shown = display().await;
+    let pin = shown
+        .editor
+        .as_ref()
+        .unwrap()
+        .template
+        .as_ref()
+        .unwrap()
+        .revision
+        .clone();
+    let pose = |x| EditorGeometry::Pose {
+        template_revision: pin.clone(),
+        slots: vec![EditorSlot::Positioned { x, y: 0.4 }],
+    };
+    let initial = AnnotationIntent::CreateDiscovery {
+        geometry: pose(0.35),
+    };
+    let CommandResult::DiscoveryChanged(receipt, id) =
+        command(&shown.revision, "first", &initial).await.unwrap()
+    else {
+        panic!("missing discovery receipt")
+    };
+    let after_first = repo.rebuild_image_state(&f.image_id).await.unwrap();
+    assert_eq!(after_first.current_annotation(&id).unwrap().version, 1);
+    assert_eq!(after_first.migration_companion_box(&id).unwrap().version, 1);
+    assert!(
+        matches!(DatasetRepository::new(repo.root()).annotation_command(None, &f.annotator, context(&assignment), &lease, &shown.revision,"first",&initial).await.unwrap(),CommandResult::DiscoveryChanged(replayed, created) if replayed == receipt && created == id)
+    );
+    // A second queued click fails independently. The first discovery remains
+    // durable and the original operation cannot be reused for another geometry.
+    let next = AnnotationIntent::CreateDiscovery {
+        geometry: pose(0.7),
+    };
+    assert!(command(&shown.revision, "next", &next).await.is_err());
+    assert!(command(&shown.revision, "first", &next).await.is_err());
+    assert_eq!(
+        after_first,
+        repo.rebuild_image_state(&f.image_id).await.unwrap()
+    );
+    let shown = display().await;
+    let CommandResult::DiscoveryChanged(_, second) =
+        command(&shown.revision, "next", &next).await.unwrap()
+    else {
+        panic!("missing second discovery")
+    };
+    assert_ne!(id, second);
+    let shown = display().await;
+    let edit = |version| AnnotationIntent::EditDiscovery {
+        annotation_id: id.to_string(),
+        expected_version: version,
+        geometry: pose(0.5),
+    };
+    assert!(command(&shown.revision, "edit", &edit(2)).await.is_err());
+    for _ in 0..2 {
+        assert!(
+            matches!(command(&shown.revision,"edit",&edit(1)).await.unwrap(),CommandResult::DiscoveryChanged(_,edited) if edited == id)
+        );
+    }
+    let edited = repo.rebuild_image_state(&f.image_id).await.unwrap();
+    assert_eq!(edited.current_annotation(&id).unwrap().version, 2);
+    assert_eq!(edited.migration_companion_box(&id).unwrap().version, 2);
+    let shown = display().await;
+    let delete = |version| AnnotationIntent::RemoveDiscovery {
+        annotation_id: id.to_string(),
+        expected_version: version,
+    };
+    assert!(
+        command(&shown.revision, "delete", &delete(1))
+            .await
+            .is_err()
+    );
+    for _ in 0..2 {
+        assert!(
+            matches!(command(&shown.revision,"delete",&delete(2)).await.unwrap(),CommandResult::DiscoveryChanged(_,removed) if removed == id)
+        );
+    }
+    let final_state = repo.rebuild_image_state(&f.image_id).await.unwrap();
+    assert!(final_state.current_annotation(&id).unwrap().deleted);
+    assert!(
+        final_state
+            .current_annotation(&edited.migration_companion_box(&id).unwrap().annotation_id)
+            .unwrap()
+            .deleted
+    );
+    assert!(!final_state.current_annotation(&second).unwrap().deleted);
+    assert!(!final_state.migration_confirmations.contains_key(&f.task_id));
+    assert!(
+        !final_state
+            .workflow_confirmations
+            .contains_key(&assignment.assignment_id)
+    );
+    assert!(final_state.assignments.iter().any(
+        |a| a.assignment_id == assignment.assignment_id && a.status == AssignmentStatus::Active
+    ));
+}

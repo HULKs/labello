@@ -1260,7 +1260,7 @@ export interface components {
             revision?: string | null;
         };
         /** @enum {string} */
-        AnnotationAction: "revisitGuide" | "reconcileCompanion" | "resolveGuide" | "confirmSuggestion" | "confirmSuggestionDeletion" | "saveDraft" | "confirm" | "skip" | "previous" | "forward" | "leave";
+        AnnotationAction: "createDiscovery" | "editDiscovery" | "removeDiscovery" | "revisitGuide" | "reconcileCompanion" | "resolveGuide" | "confirmSuggestion" | "confirmSuggestionDeletion" | "saveDraft" | "confirm" | "skip" | "previous" | "forward" | "leave";
         /** @enum {string} */
         AnnotationBlockReason: "independentReviewerRequired" | "noSubstantiveChanges" | "requiresUpgradedDataset" | "historyBoundary";
         AnnotationCommand: {
@@ -1285,6 +1285,7 @@ export interface components {
             receipt: components["schemas"]["ConfirmationReceipt"];
             target: components["schemas"]["WorkspaceTarget"];
         } | {
+            discoveryId?: string | null;
             /** @constant */
             outcome: "committed";
             receipt: components["schemas"]["ConfirmationReceipt"];
@@ -1322,6 +1323,23 @@ export interface components {
             template?: components["schemas"]["EditorTemplate"] | null;
         };
         AnnotationIntent: {
+            geometry: components["schemas"]["EditorGeometry"];
+            /** @constant */
+            kind: "createDiscovery";
+        } | {
+            annotationId: string;
+            /** Format: uint32 */
+            expectedVersion: number;
+            geometry: components["schemas"]["EditorGeometry"];
+            /** @constant */
+            kind: "editDiscovery";
+        } | {
+            annotationId: string;
+            /** Format: uint32 */
+            expectedVersion: number;
+            /** @constant */
+            kind: "removeDiscovery";
+        } | {
             /** Format: uint32 */
             expectedDispositionVersion: number;
             /** @constant */

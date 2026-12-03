@@ -441,14 +441,13 @@ impl DatasetRepository {
         skeleton: SkeletonGeometry,
         idempotency_key: &str,
     ) -> StorageResult<ManualMigrationCommandResult> {
+        super::workflow::workspace::require_legacy(context.assignment_id)?;
         validate_idempotency_key(idempotency_key)?;
         let (_config_guard, metadata, image) = self.load_migration_inputs(context.image_id).await?;
-        let (task, guide, image_dimensions) =
-            migration_metadata(&metadata, &image, context.task_id)?;
         require_annotation_context(&metadata, user_id, &context)?;
         let lock = self.image_lock(context.image_id);
         let _guard = lock.lock().await;
-        let mut state = self.load_image_state(context.image_id).await?;
+        let state = self.load_image_state(context.image_id).await?;
         let primary_id = command_event_id(user_id, context.assignment_id, idempotency_key, None);
         if let Some(command) = find_command(self, context.image_id, &primary_id).await? {
             let matches = matches!(
@@ -472,43 +471,36 @@ impl DatasetRepository {
             );
         }
 
-        let now = labello_domain::now();
-        let mut assignment = exact_active_assignment(
-            &state.assignments,
-            context.assignment_id,
-            context.image_id,
-            context.task_id,
+        self.add_discovery_unlocked(
             user_id,
-            &AssignmentKind::Annotation,
-            now,
-        )?
-        .clone();
-        ensure_annotation_status(&state, context.task_id)?;
-        if assignment_pass(&state, context.assignment_id, context.task_id) != pass_id {
-            return Err(conflict(
-                "migration discovery pass does not match the assignment's active pass",
-            ));
-        }
-        if let Some(pass_id) = pass_id {
-            let pass = state
-                .migration_passes
-                .get(pass_id)
-                .ok_or_else(|| conflict(format!("migration pass {pass_id} does not exist")))?;
-            if pass.assignment_id != *context.assignment_id
-                || pass.task_id != *context.task_id
-                || pass.actor_user_id != *user_id
-            {
-                return Err(conflict(
-                    "migration pass does not belong to this assignment, task, and user",
-                ));
-            }
-        }
-        if state.migration_cursor(context.task_id, pass_id)? != MigrationCursor::FullImage {
-            return Err(conflict(
-                "missing objects can be added only during full-image confirmation",
-            ));
-        }
-        validate_exact_one(&state, task)?;
+            context,
+            pass_id,
+            skeleton,
+            idempotency_key,
+            &metadata,
+            &image,
+            state,
+            &primary_id,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn add_discovery_unlocked(
+        &self,
+        user_id: &UserId,
+        context: AssignmentContext<'_>,
+        pass_id: Option<&MigrationPassId>,
+        skeleton: SkeletonGeometry,
+        idempotency_key: &str,
+        metadata: &DatasetMetadata,
+        image: &ImageRecord,
+        mut state: ImageState,
+        primary_id: &EventId,
+    ) -> StorageResult<ManualMigrationCommandResult> {
+        let (task, guide, image_dimensions) = migration_metadata(metadata, image, context.task_id)?;
+        let now = labello_domain::now();
+        let assignment = discovery_assignment(&state, task, user_id, &context, pass_id, now)?;
 
         let annotation = AnnotationVersion {
             annotation_id: AnnotationId::from(format!(
@@ -562,30 +554,18 @@ impl DatasetRepository {
             &mut payloads,
             None,
         )?;
-        reopen_terminal_migration(&mut state, context.task_id, now, &mut payloads, user_id)?;
-        renew(&mut assignment, now);
-        payloads.push(EventPayload::AssignmentUpdated {
-            assignment: assignment.clone(),
-        });
-        let state = self
-            .append_migration_command_unlocked(
-                context.image_id,
-                user_id,
-                DatasetRole::Annotator,
-                idempotency_key,
-                context.assignment_id,
-                payloads,
-                0,
-                now,
-            )
-            .await?;
-        command_result(
-            state,
-            context.task_id,
+        self.commit_discovery_unlocked(
+            user_id,
+            context,
             pass_id,
-            Some(assignment),
-            Some(annotation.annotation_id),
+            assignment,
+            annotation.annotation_id,
+            state,
+            payloads,
+            now,
+            primary_id,
         )
+        .await
     }
 
     #[allow(
@@ -602,14 +582,13 @@ impl DatasetRepository {
         skeleton: SkeletonGeometry,
         idempotency_key: &str,
     ) -> StorageResult<ManualMigrationCommandResult> {
+        super::workflow::workspace::require_legacy(context.assignment_id)?;
         validate_idempotency_key(idempotency_key)?;
         let (_config_guard, metadata, image) = self.load_migration_inputs(context.image_id).await?;
-        let (task, guide, image_dimensions) =
-            migration_metadata(&metadata, &image, context.task_id)?;
         require_annotation_context(&metadata, user_id, &context)?;
         let lock = self.image_lock(context.image_id);
         let _guard = lock.lock().await;
-        let mut state = self.load_image_state(context.image_id).await?;
+        let state = self.load_image_state(context.image_id).await?;
         let primary_id = command_event_id(user_id, context.assignment_id, idempotency_key, None);
         if let Some(command) = find_command(self, context.image_id, &primary_id).await? {
             let matches =
@@ -636,43 +615,39 @@ impl DatasetRepository {
             );
         }
 
-        let now = labello_domain::now();
-        let mut assignment = exact_active_assignment(
-            &state.assignments,
-            context.assignment_id,
-            context.image_id,
-            context.task_id,
+        self.edit_discovery_unlocked(
             user_id,
-            &AssignmentKind::Annotation,
-            now,
-        )?
-        .clone();
-        ensure_annotation_status(&state, context.task_id)?;
-        if assignment_pass(&state, context.assignment_id, context.task_id) != pass_id {
-            return Err(conflict(
-                "migration discovery pass does not match the assignment's active pass",
-            ));
-        }
-        if let Some(pass_id) = pass_id {
-            let pass = state
-                .migration_passes
-                .get(pass_id)
-                .ok_or_else(|| conflict(format!("migration pass {pass_id} does not exist")))?;
-            if pass.assignment_id != *context.assignment_id
-                || pass.task_id != *context.task_id
-                || pass.actor_user_id != *user_id
-            {
-                return Err(conflict(
-                    "migration pass does not belong to this assignment, task, and user",
-                ));
-            }
-        }
-        if state.migration_cursor(context.task_id, pass_id)? != MigrationCursor::FullImage {
-            return Err(conflict(
-                "missing objects can be edited only during full-image confirmation",
-            ));
-        }
-        validate_exact_one(&state, task)?;
+            context,
+            pass_id,
+            annotation_id,
+            expected_version,
+            skeleton,
+            &metadata,
+            &image,
+            state,
+            &primary_id,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn edit_discovery_unlocked(
+        &self,
+        user_id: &UserId,
+        context: AssignmentContext<'_>,
+        pass_id: Option<&MigrationPassId>,
+        annotation_id: &AnnotationId,
+        expected_version: u32,
+        skeleton: SkeletonGeometry,
+
+        metadata: &DatasetMetadata,
+        image: &ImageRecord,
+        mut state: ImageState,
+        primary_id: &EventId,
+    ) -> StorageResult<ManualMigrationCommandResult> {
+        let (task, guide, image_dimensions) = migration_metadata(metadata, image, context.task_id)?;
+        let now = labello_domain::now();
+        let assignment = discovery_assignment(&state, task, user_id, &context, pass_id, now)?;
 
         let current = current_discovered_skeleton(
             &state,
@@ -746,30 +721,18 @@ impl DatasetRepository {
             &mut payloads,
             None,
         )?;
-        reopen_terminal_migration(&mut state, context.task_id, now, &mut payloads, user_id)?;
-        renew(&mut assignment, now);
-        payloads.push(EventPayload::AssignmentUpdated {
-            assignment: assignment.clone(),
-        });
-        let state = self
-            .append_migration_command_unlocked(
-                context.image_id,
-                user_id,
-                DatasetRole::Annotator,
-                idempotency_key,
-                context.assignment_id,
-                payloads,
-                0,
-                now,
-            )
-            .await?;
-        command_result(
-            state,
-            context.task_id,
+        self.commit_discovery_unlocked(
+            user_id,
+            context,
             pass_id,
-            Some(assignment),
-            Some(annotation.annotation_id),
+            assignment,
+            annotation.annotation_id,
+            state,
+            payloads,
+            now,
+            primary_id,
         )
+        .await
     }
 
     #[allow(
@@ -785,13 +748,13 @@ impl DatasetRepository {
         expected_version: u32,
         idempotency_key: &str,
     ) -> StorageResult<ManualMigrationCommandResult> {
+        super::workflow::workspace::require_legacy(context.assignment_id)?;
         validate_idempotency_key(idempotency_key)?;
         let (_config_guard, metadata, image) = self.load_migration_inputs(context.image_id).await?;
-        let (task, guide, _) = migration_metadata(&metadata, &image, context.task_id)?;
         require_annotation_context(&metadata, user_id, &context)?;
         let lock = self.image_lock(context.image_id);
         let _guard = lock.lock().await;
-        let mut state = self.load_image_state(context.image_id).await?;
+        let state = self.load_image_state(context.image_id).await?;
         let primary_id = command_event_id(user_id, context.assignment_id, idempotency_key, None);
         if let Some(command) = find_command(self, context.image_id, &primary_id).await? {
             let matches =
@@ -814,43 +777,37 @@ impl DatasetRepository {
             );
         }
 
-        let now = labello_domain::now();
-        let mut assignment = exact_active_assignment(
-            &state.assignments,
-            context.assignment_id,
-            context.image_id,
-            context.task_id,
+        self.delete_discovery_unlocked(
             user_id,
-            &AssignmentKind::Annotation,
-            now,
-        )?
-        .clone();
-        ensure_annotation_status(&state, context.task_id)?;
-        if assignment_pass(&state, context.assignment_id, context.task_id) != pass_id {
-            return Err(conflict(
-                "migration discovery pass does not match the assignment's active pass",
-            ));
-        }
-        if let Some(pass_id) = pass_id {
-            let pass = state
-                .migration_passes
-                .get(pass_id)
-                .ok_or_else(|| conflict(format!("migration pass {pass_id} does not exist")))?;
-            if pass.assignment_id != *context.assignment_id
-                || pass.task_id != *context.task_id
-                || pass.actor_user_id != *user_id
-            {
-                return Err(conflict(
-                    "migration pass does not belong to this assignment, task, and user",
-                ));
-            }
-        }
-        if state.migration_cursor(context.task_id, pass_id)? != MigrationCursor::FullImage {
-            return Err(conflict(
-                "missing objects can be removed only during full-image confirmation",
-            ));
-        }
-        validate_exact_one(&state, task)?;
+            context,
+            pass_id,
+            annotation_id,
+            expected_version,
+            &metadata,
+            &image,
+            state,
+            &primary_id,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn delete_discovery_unlocked(
+        &self,
+        user_id: &UserId,
+        context: AssignmentContext<'_>,
+        pass_id: Option<&MigrationPassId>,
+        annotation_id: &AnnotationId,
+        expected_version: u32,
+
+        metadata: &DatasetMetadata,
+        image: &ImageRecord,
+        mut state: ImageState,
+        primary_id: &EventId,
+    ) -> StorageResult<ManualMigrationCommandResult> {
+        let (task, guide, _) = migration_metadata(metadata, image, context.task_id)?;
+        let now = labello_domain::now();
+        let assignment = discovery_assignment(&state, task, user_id, &context, pass_id, now)?;
         current_discovered_skeleton(
             &state,
             task,
@@ -883,17 +840,44 @@ impl DatasetRepository {
             now,
             &mut payloads,
         )?;
+        self.commit_discovery_unlocked(
+            user_id,
+            context,
+            pass_id,
+            assignment,
+            annotation_id.clone(),
+            state,
+            payloads,
+            now,
+            primary_id,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn commit_discovery_unlocked(
+        &self,
+        user_id: &UserId,
+        context: AssignmentContext<'_>,
+        pass_id: Option<&MigrationPassId>,
+        mut assignment: Assignment,
+        annotation_id: AnnotationId,
+        mut state: ImageState,
+        mut payloads: Vec<EventPayload>,
+        now: Timestamp,
+        primary_id: &EventId,
+    ) -> StorageResult<ManualMigrationCommandResult> {
         reopen_terminal_migration(&mut state, context.task_id, now, &mut payloads, user_id)?;
         renew(&mut assignment, now);
         payloads.push(EventPayload::AssignmentUpdated {
             assignment: assignment.clone(),
         });
         let state = self
-            .append_migration_command_unlocked(
+            .append_guide_command_unlocked(
                 context.image_id,
                 user_id,
                 DatasetRole::Annotator,
-                idempotency_key,
+                primary_id,
                 context.assignment_id,
                 payloads,
                 0,
@@ -905,7 +889,7 @@ impl DatasetRepository {
             context.task_id,
             pass_id,
             Some(assignment),
-            Some(annotation_id.clone()),
+            Some(annotation_id),
         )
     }
 
@@ -1981,6 +1965,10 @@ impl DatasetRepository {
         primary_index: usize,
         timestamp: Timestamp,
     ) -> StorageResult<ImageState> {
+        let primary = payloads
+            .get(primary_index)
+            .cloned()
+            .ok_or_else(|| conflict("missing migration command event"))?;
         let payloads = self
             .migration_workflow_payloads(
                 image_id,
@@ -1991,6 +1979,12 @@ impl DatasetRepository {
                 timestamp,
             )
             .await?;
+        // A saved Overview draft can prepend an EditsSaved event. The receipt
+        // belongs to the discovery or disposition throughout replay.
+        let primary_index = payloads
+            .iter()
+            .position(|payload| payload == &primary)
+            .ok_or_else(|| conflict("migration command event was displaced"))?;
         self.append_prepared_migration_command(
             image_id,
             user_id,
@@ -2521,6 +2515,53 @@ fn validate_exact_one(state: &ImageState, task: &TaskDefinition) -> StorageResul
         }
     }
     Ok(())
+}
+
+fn discovery_assignment(
+    state: &ImageState,
+    task: &TaskDefinition,
+    user_id: &UserId,
+    context: &AssignmentContext<'_>,
+    pass_id: Option<&MigrationPassId>,
+    now: Timestamp,
+) -> StorageResult<Assignment> {
+    let assignment = super::active_assignment_for_target(
+        &state.assignments,
+        context.assignment_id,
+        context.image_id,
+        context.task_id,
+        user_id,
+        &AssignmentKind::Annotation,
+        now,
+    )?
+    .clone();
+    ensure_annotation_status(state, context.task_id)?;
+    if assignment_pass(state, context.assignment_id, context.task_id) != pass_id {
+        return Err(conflict(
+            "migration discovery pass does not match the assignment's active pass",
+        ));
+    }
+    if let Some(pass_id) = pass_id {
+        let pass = state
+            .migration_passes
+            .get(pass_id)
+            .ok_or_else(|| conflict(format!("migration pass {pass_id} does not exist")))?;
+        if pass.assignment_id != *context.assignment_id
+            || pass.task_id != *context.task_id
+            || pass.actor_user_id != *user_id
+        {
+            return Err(conflict(
+                "migration pass does not belong to this assignment, task, and user",
+            ));
+        }
+    }
+    if state.migration_cursor(context.task_id, pass_id)? != MigrationCursor::FullImage {
+        return Err(conflict(
+            "discovery changes require full-image confirmation",
+        ));
+    }
+    validate_exact_one(state, task)?;
+    Ok(assignment)
 }
 
 fn current_discovered_skeleton(

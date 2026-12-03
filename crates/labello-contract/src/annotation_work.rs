@@ -64,6 +64,21 @@ pub enum AnnotationDraft {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AnnotationIntent {
     #[serde(rename_all = "camelCase")]
+    CreateDiscovery {
+        geometry: EditorGeometry,
+    },
+    #[serde(rename_all = "camelCase")]
+    EditDiscovery {
+        annotation_id: String,
+        expected_version: u32,
+        geometry: EditorGeometry,
+    },
+    #[serde(rename_all = "camelCase")]
+    RemoveDiscovery {
+        annotation_id: String,
+        expected_version: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     RevisitGuide {
         object_group_id: String,
         expected_disposition_version: u32,
@@ -137,7 +152,10 @@ pub enum AnnotationCommandOutcome {
         receipt: ConfirmationReceipt,
         target: WorkspaceTarget,
     },
+    #[serde(rename_all = "camelCase")]
     Committed {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        discovery_id: Option<String>,
         receipt: ConfirmationReceipt,
     },
     Blocked {
@@ -256,6 +274,9 @@ pub enum EditorBlock {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum AnnotationAction {
+    CreateDiscovery,
+    EditDiscovery,
+    RemoveDiscovery,
     RevisitGuide,
     ReconcileCompanion,
     ResolveGuide,

@@ -993,6 +993,17 @@ names the skeleton workflow to copy. The response counts images, pending guides,
 annotated guides, exclusions, outstanding Objects visits and conflicts, and lists
 admission blockers and an opaque `revision`. A `configurationChanged` blocker means the saved conversion no longer matches the source or destination configuration. Outstanding visits include unresolved correction-pass items. New previews with blockers return machine-readable `blockerCodes` in the same order as the existing `blockers` entries. Older controls may only have `blockers`. Preview and job conversion counts include `workflows` with source, destination and optional copied workflow IDs and display names. Historical controls may omit this field.
 
+On a writable annotation conversion Overview at the full-image cursor,
+`createDiscovery {geometry}` creates a missing pose. `editDiscovery
+{annotationId,expectedVersion,geometry}` updates one discovery and
+`removeDiscovery {annotationId,expectedVersion}` removes it. Supply the
+displayed pose template revision and slots. Each command returns `committed`
+with its receipt and `discoveryId`. A lost response can be replayed with the
+original operation ID and identical input. The lease stays active and these
+commands preserve image submission for the separate Overview confirmation.
+Redisplay the same target to read the new revision. A stale version, stale
+editor revision or independent companion conflict rejects the mutation.
+
 On an assigned converted workflow, annotators and reviewers receive `editor.conversion` for the assignment’s image and task. Its guides exclude skipped groups and include the source geometry, frozen revision, disposition and reserved output ID, including excluded guides at Overview. Count annotated and excluded dispositions toward resolved guides. Discoveries are separate. Each discovery identifies the current pose and linked box versions, the pose revision used for derivation, and whether the box is derived, independent (edited or reviewed), or missing. The `companionReviews` list gives effective review receipts for the current linked box versions, with the pass, reviewer, timestamp and decision. Overview confirmation is reported separately. In review Overview, an excluded guide with a live source and no outstanding dependency can be posed through `submitCorrection` with its object group ID and expected disposition version. The server applies the captured template and reserved output ID in the review transaction.
 
 On a displayed annotation Overview, `revisitGuide` takes `objectGroupId` and

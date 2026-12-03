@@ -10791,6 +10791,9 @@
       "AnnotationAction": {
         "type": "string",
         "enum": [
+          "createDiscovery",
+          "editDiscovery",
+          "removeDiscovery",
           "revisitGuide",
           "reconcileCompanion",
           "resolveGuide",
@@ -10908,6 +10911,12 @@
           {
             "type": "object",
             "properties": {
+              "discoveryId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "outcome": {
                 "type": "string",
                 "const": "committed"
@@ -11106,6 +11115,73 @@
       },
       "AnnotationIntent": {
         "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "geometry": {
+                "$ref": "#/components/schemas/EditorGeometry"
+              },
+              "kind": {
+                "type": "string",
+                "const": "createDiscovery"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "geometry"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "annotationId": {
+                "type": "string"
+              },
+              "expectedVersion": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "geometry": {
+                "$ref": "#/components/schemas/EditorGeometry"
+              },
+              "kind": {
+                "type": "string",
+                "const": "editDiscovery"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "annotationId",
+              "expectedVersion",
+              "geometry"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "annotationId": {
+                "type": "string"
+              },
+              "expectedVersion": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "const": "removeDiscovery"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "annotationId",
+              "expectedVersion"
+            ]
+          },
           {
             "type": "object",
             "properties": {

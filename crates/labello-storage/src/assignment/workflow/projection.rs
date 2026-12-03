@@ -476,6 +476,13 @@ impl DatasetRepository {
                 && state.assignment_eligible(&a.task_id)
                 && let Some(view) = &conversion
             {
+                capabilities.push(AnnotationAction::CreateDiscovery);
+                if !view.discoveries.is_empty() {
+                    capabilities.extend([
+                        AnnotationAction::EditDiscovery,
+                        AnnotationAction::RemoveDiscovery,
+                    ]);
+                }
                 if !view.guides.is_empty() {
                     capabilities.push(AnnotationAction::RevisitGuide);
                 }

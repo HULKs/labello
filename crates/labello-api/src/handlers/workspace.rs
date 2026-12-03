@@ -395,13 +395,19 @@ pub(super) async fn command(
     ) {
         c.update_dwell(&state, &headers, crate::session::QueueDwell::confirm)?;
     }
-    if matches!(&result, CommandResult::Committed(_)) {
+    if matches!(
+        &result,
+        CommandResult::Committed(_) | CommandResult::DiscoveryChanged(..)
+    ) {
         use annotation_work::AnnotationIntent;
         c.update_dwell(&state, &headers, |queue, task, id| match request.intent {
             AnnotationIntent::Leave { .. } | AnnotationIntent::Skip { .. } => {
                 queue.release(task, Some(id))
             }
             AnnotationIntent::SaveDraft { .. }
+            | AnnotationIntent::CreateDiscovery { .. }
+            | AnnotationIntent::EditDiscovery { .. }
+            | AnnotationIntent::RemoveDiscovery { .. }
             | AnnotationIntent::RevisitGuide { .. }
             | AnnotationIntent::ResolveGuide { .. }
             | AnnotationIntent::ReconcileCompanion { .. }
@@ -425,7 +431,15 @@ pub(super) async fn command(
             },
             required_next_pass,
         },
+        CommandResult::DiscoveryChanged(id, discovery) => Outcome::Committed {
+            discovery_id: Some(discovery.to_string()),
+            receipt: ConfirmationReceipt {
+                operation_id: request.operation_id,
+                event_id: id.to_string(),
+            },
+        },
         CommandResult::Committed(id) => Outcome::Committed {
+            discovery_id: None,
             receipt: ConfirmationReceipt {
                 operation_id: request.operation_id,
                 event_id: id.to_string(),

@@ -287,6 +287,9 @@ const editorBlocks: Record<EditorBlock, true> = {
 };
 
 const annotationActions: Record<AnnotationAction, true> = {
+	createDiscovery: true,
+	editDiscovery: true,
+	removeDiscovery: true,
 	revisitGuide: true,
 	reconcileCompanion: true,
 	resolveGuide: true,
@@ -614,7 +617,13 @@ export function decodeCommandOutcome(value: unknown): AnnotationCommandOutcome {
 	const outcome = record(value, 'command outcome');
 	switch (outcome.outcome) {
 		case 'committed':
-			return { outcome: 'committed', receipt: decodeReceipt(outcome.receipt) };
+			return {
+				outcome: 'committed',
+				receipt: decodeReceipt(outcome.receipt),
+				...(outcome.discoveryId == null
+					? {}
+					: { discoveryId: text(outcome.discoveryId, 'discovery ID') })
+			};
 		case 'confirmed':
 			return {
 				outcome: 'confirmed',

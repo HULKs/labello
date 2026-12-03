@@ -1220,3 +1220,59 @@ async fn workspace_dwell_restarts_after_losing_the_displayed_lease() {
         }
     }
 }
+
+#[tokio::test]
+async fn conversion_discovery_receipts_keep_the_displayed_overview_open() {
+    let f = migration_fixture_with_targets(0).await;
+    f.repository.upgrade_v4().await.unwrap();
+    f.repository.activate_v4().await.unwrap();
+    let state = ApiState::new(f._temp.path());
+    let repo = state.repo(&"ds".into()).unwrap();
+    let input = labello_contract::jobs::ConvertTask {
+        dataset_id: "ds".into(),
+        source_task: f.guide_task_id.to_string(),
+        destination_task: f.task_id.to_string(),
+        copy_workflow: None,
+    };
+    let admin = UserId::from("admin");
+    let jobs = &state.conversion_jobs;
+    let preview = jobs.preview(&repo, &input, &admin).await.unwrap();
+    jobs.start(repo.clone(), input, &preview.revision, uuid::Uuid::new_v4(), admin).await.unwrap();
+    jobs.shutdown().await;
+    let session = state.create_session("annotator".into()).unwrap();
+    let app = production_router(state);
+    let post = async |path: &str, body: Value| {
+        let (status,response) = workspace_post(&app,&session,path,body).await;
+        assert_eq!(status,StatusCode::OK);
+        response
+    };
+    let tab = post("/workspaces",Value::Null).await;
+    let selection = json!({"workspaceToken":tab["workspaceToken"],"datasetId":"ds","taskId":f.task_id,"kind":"annotation","variant":"overview"});
+    let item = post("/work/acquire",json!({"selection":selection})).await["item"].clone();
+    let target = annotation_target(&tab,&item);
+    let shown = post("/work/display",target.clone()).await;
+    assert!(shown["editor"]["capabilities"].as_array().unwrap().contains(&json!("createDiscovery")));
+    let geometry = |x: f32| json!({"kind":"pose","templateRevision":shown["editor"]["template"]["revision"],"slots":[{"state":"positioned","x":x,"y":0.5}]});
+    let command = |view: &Value, id: &str, intent: Value| json!({"target":target,"expectedRevision":view["revision"],"operationId":id,"intent":intent});
+    let create = command(&shown,"create",json!({"kind":"createDiscovery","geometry":geometry(0.5)}));
+    let mut stale = create.clone();
+    stale["target"]["generation"] = "0".into();
+    assert_eq!(workspace_post(&app,&session,"/work/command",stale).await.0,StatusCode::CONFLICT);
+    let created = post("/work/command",create.clone()).await;
+    assert_eq!(created["outcome"],"committed");
+    assert_eq!(post("/work/command",create).await,created);
+    let id = created["discoveryId"].as_str().unwrap();
+    let current = post("/work/display",target.clone()).await;
+    let discovery = &current["editor"]["conversion"]["discoveries"][0];
+    assert_eq!(discovery["annotationId"],id);
+    assert_eq!(discovery["companion"],"derived");
+    let edit = command(&current,"edit",json!({"kind":"editDiscovery","annotationId":id,"expectedVersion":1,"geometry":geometry(0.6)}));
+    assert_eq!(post("/work/command",edit).await["discoveryId"],id);
+    let current = post("/work/display",target.clone()).await;
+    let remove = |version| command(&current,"delete",json!({"kind":"removeDiscovery","annotationId":id,"expectedVersion":version}));
+    assert_eq!(workspace_post(&app,&session,"/work/command",remove(1)).await.0,StatusCode::CONFLICT);
+    assert_eq!(post("/work/command",remove(2)).await["discoveryId"],id);
+    let current = post("/work/display",target).await;
+    assert_eq!(current["editor"]["conversion"]["discoveries"],json!([]));
+    assert_eq!(current["editor"]["conversion"]["overviewConfirmed"],false);
+}

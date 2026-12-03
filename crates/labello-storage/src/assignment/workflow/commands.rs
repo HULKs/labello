@@ -9,6 +9,7 @@ use labello_domain::{
 pub enum CommandResult {
     Confirmed(labello_domain::EventId, ItemClaim),
     Committed(labello_domain::EventId),
+    DiscoveryChanged(labello_domain::EventId, labello_domain::AnnotationId),
     Reviewed(labello_domain::EventId, Option<labello_contract::WorkPass>),
     Navigated(labello_domain::EventId, ImageId, AssignmentId, u64),
     Blocked(AnnotationBlockReason),
@@ -509,6 +510,23 @@ impl DatasetRepository {
                 .is_some_and(|hash| hash.len() == 64 || hash.ends_with("_skip"))
         }) {
             if event.event_id == event_id && event.actor_user_id == *user {
+                if matches!(
+                    intent,
+                    AnnotationIntent::CreateDiscovery { .. }
+                        | AnnotationIntent::EditDiscovery { .. }
+                        | AnnotationIntent::RemoveDiscovery { .. }
+                ) {
+                    let id = match &event.payload {
+                        EventPayload::AnnotationVersionCreated { annotation, .. } => {
+                            annotation.annotation_id.clone()
+                        }
+                        EventPayload::AnnotationDeleted { annotation_id, .. } => {
+                            annotation_id.clone()
+                        }
+                        _ => return Err(invalid("invalid discovery receipt")),
+                    };
+                    return Ok(CommandResult::DiscoveryChanged(event_id, id));
+                }
                 if let AnnotationIntent::Leave { transferred } = intent {
                     drop(_image);
                     self.finish_command_leave(
@@ -706,7 +724,11 @@ impl DatasetRepository {
         }
         if matches!(
             intent,
-            AnnotationIntent::RevisitGuide { .. } | AnnotationIntent::ReconcileCompanion { .. }
+            AnnotationIntent::CreateDiscovery { .. }
+                | AnnotationIntent::EditDiscovery { .. }
+                | AnnotationIntent::RemoveDiscovery { .. }
+                | AnnotationIntent::RevisitGuide { .. }
+                | AnnotationIntent::ReconcileCompanion { .. }
         ) {
             if context.item != WorkflowItem::Overview
                 || !state.conversions.contains_key(target.task_id)
@@ -719,6 +741,65 @@ impl DatasetRepository {
             }
             let image = &metadata.images[target.image_id];
             match intent {
+                AnnotationIntent::CreateDiscovery { geometry } => {
+                    let AnnotationGeometry::Skeleton(pose) = editor.geometry(geometry)? else {
+                        return Err(invalid("expected a pose"));
+                    };
+                    let result = self
+                        .add_discovery_unlocked(
+                            user, target, None, pose, operation, &metadata, image, state, &event_id,
+                        )
+                        .await?;
+                    return Ok(CommandResult::DiscoveryChanged(
+                        event_id,
+                        result
+                            .annotation_id
+                            .ok_or_else(|| invalid("missing discovery receipt"))?,
+                    ));
+                }
+                AnnotationIntent::EditDiscovery {
+                    annotation_id,
+                    expected_version,
+                    geometry,
+                } => {
+                    let AnnotationGeometry::Skeleton(pose) = editor.geometry(geometry)? else {
+                        return Err(invalid("expected a pose"));
+                    };
+                    let id = annotation_id.as_str().into();
+                    self.edit_discovery_unlocked(
+                        user,
+                        target,
+                        None,
+                        &id,
+                        *expected_version,
+                        pose,
+                        &metadata,
+                        image,
+                        state,
+                        &event_id,
+                    )
+                    .await?;
+                    return Ok(CommandResult::DiscoveryChanged(event_id, id));
+                }
+                AnnotationIntent::RemoveDiscovery {
+                    annotation_id,
+                    expected_version,
+                } => {
+                    let id = annotation_id.as_str().into();
+                    self.delete_discovery_unlocked(
+                        user,
+                        target,
+                        None,
+                        &id,
+                        *expected_version,
+                        &metadata,
+                        image,
+                        state,
+                        &event_id,
+                    )
+                    .await?;
+                    return Ok(CommandResult::DiscoveryChanged(event_id, id));
+                }
                 AnnotationIntent::RevisitGuide {
                     object_group_id,
                     expected_disposition_version,
