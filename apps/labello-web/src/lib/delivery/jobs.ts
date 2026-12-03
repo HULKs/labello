@@ -1,4 +1,6 @@
+import type { LabelloApi } from '#lib/api/client.js';
 import type { JobResource } from '#lib/api/contract.js';
+import { unwrap } from '#lib/api/errors.js';
 import type { GlyphState } from '#lib/components/ui/state/index.js';
 
 /** A job's state word and shape; a ready export past its expiry is expired. */
@@ -23,4 +25,28 @@ export function datasetJobs(
 	kind: JobResource['kind']
 ): JobResource[] {
 	return (jobs ?? []).filter((job) => job.kind === kind && job.dataset === datasetId);
+}
+
+const pageSize = 100;
+
+/**
+ * Every job the account may see. The server orders jobs by ID, not by state or
+ * age, so a running one can be on any page.
+ */
+export async function everyJob(
+	jobs: Pick<LabelloApi['jobs'], 'list'>,
+	kind?: JobResource['kind']
+): Promise<JobResource[]> {
+	const all: JobResource[] = [];
+	for (;;) {
+		const page = unwrap(
+			await jobs.list({
+				...(kind && { kind }),
+				limit: pageSize,
+				...(all.length && { before: all.at(-1)!.id })
+			})
+		);
+		all.push(...page);
+		if (page.length < pageSize) return all;
+	}
 }

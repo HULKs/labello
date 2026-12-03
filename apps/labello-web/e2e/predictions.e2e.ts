@@ -32,7 +32,9 @@ test.describe('predictions', () => {
 	test('a paused workflow shows its blocker inline and stops Generate', async ({ page }) => {
 		await openPredictions(page);
 		await page.getByRole('checkbox', { name: /Robot pose/ }).check();
-		await expect(page.getByText('Predictions are paused for this workflow')).toBeVisible();
+		await expect(
+			page.getByText('Predictions are paused for Robot pose with model pose-small')
+		).toBeVisible();
 		await expect(generate(page)).toHaveAccessibleDescription(
 			'Resolve what stops generation first.'
 		);
@@ -69,6 +71,18 @@ test.describe('activity', () => {
 		await expect(panel).toBeHidden();
 		await expect(indicator).toBeFocused();
 		await expect(indicator).toHaveAccessibleName('Activity: nothing running', { timeout: 15_000 });
+	});
+
+	test('phones reach Activity and its links', async ({ page }) => {
+		await page.setViewportSize({ width: 320, height: 640 });
+		await openPredictions(page);
+		await generate(page).click();
+		await page.getByRole('button', { name: 'Activity: 1 running' }).click();
+		const panel = page.getByRole('dialog', { name: 'Activity' });
+		await expect(panel.getByRole('link', { name: 'Predictions in Robot boxes' })).toBeVisible();
+		expect(await page.evaluate(contentOverflow)).toBeLessThanOrEqual(0);
+		await panel.getByRole('link', { name: 'Export in Robot boxes' }).first().click();
+		await expect(page).toHaveURL(/admin\/exports/);
 	});
 
 	test('accounts that start no jobs see no indicator', async ({ page }) => {

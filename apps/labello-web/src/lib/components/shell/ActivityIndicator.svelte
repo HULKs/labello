@@ -4,8 +4,7 @@
 	import { createQuery } from '@tanstack/svelte-query';
 	import { useApi, useShell } from '#lib/app-context.js';
 	import type { JobResource } from '#lib/api/contract.js';
-	import { unwrap } from '#lib/api/errors.js';
-	import { jobState, running } from '#lib/delivery/jobs.js';
+	import { everyJob, jobState, running } from '#lib/delivery/jobs.js';
 	import { queryKeys } from '#lib/query.js';
 	import { activity as copy, delivery } from '#lib/strings/en.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
@@ -30,12 +29,17 @@
 
 	const jobs = createQuery(() => ({
 		queryKey: [...queryKeys.jobs(userId), 'list', 'all'],
-		queryFn: async () => unwrap(await api.jobs.list({ limit: 20 })),
+		queryFn: () => everyJob(api.jobs),
 		enabled: relevant,
 		refetchInterval: (query) => (query.state.data?.some(running) ? 3000 : false)
 	}));
-	const list = $derived(jobs.data ?? []);
-	const active = $derived(list.filter(running).length);
+	const working = $derived((jobs.data ?? []).filter(running));
+	const active = $derived(working.length);
+	// Everything that runs, then the latest of the rest.
+	const list = $derived([
+		...working,
+		...(jobs.data ?? []).filter((job) => !running(job)).slice(0, 20)
+	]);
 	let open = $state(false);
 
 	function datasetName(id: string | null | undefined): string {
@@ -65,7 +69,7 @@
 {#if relevant}
 	<Popover.Root bind:open>
 		<Popover.Trigger
-			class={buttonVariants({ variant: 'quiet', size: 'icon', class: 'relative max-sm:hidden' })}
+			class={buttonVariants({ variant: 'quiet', size: 'icon', class: 'relative' })}
 			aria-label={active ? copy.running(active) : copy.idle}
 			data-testid="activity-indicator"
 		>
