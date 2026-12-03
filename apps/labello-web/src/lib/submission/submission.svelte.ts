@@ -17,17 +17,18 @@ export type SubmissionState = 'idle' | 'submitting' | 'changed' | 'failed';
  * One submission at a time, apart from the selection the user can edit
  * meanwhile. It pins the options and revision that were on screen for the
  * whole sequence, including the silent re-check of a stale revision, so an
- * edit neither releases the guard nor changes what is submitted.
+ * edit neither releases the guard nor changes what is submitted. How it ended
+ * is told only beside the selection it was about.
  */
 export class Submission<Options, Checked extends { revision: string }> {
 	#pending = $state(false);
-	/** How the last submission ended, and the selection it was shown beside. */
+	/** How the last submission ended, and the selection it was about. */
 	#ended = $state.raw<{ as: 'changed' | 'failed'; key: string } | null>(null);
 	failure = $state.raw<ApiFailure | null>(null);
 
 	constructor(
 		private readonly routes: SubmissionRoutes<Options, Checked>,
-		/** The editable selection now; an outcome is only told beside its own. */
+		/** The editable selection now. */
 		private readonly key: () => string
 	) {}
 
@@ -49,8 +50,9 @@ export class Submission<Options, Checked extends { revision: string }> {
 		this.#pending = true;
 		this.#ended = null;
 		this.failure = null;
+		const key = this.key();
 		const end = (as: 'changed' | 'failed', failure: ApiFailure | null = null) => {
-			this.#ended = { as, key: this.key() };
+			this.#ended = { as, key };
 			this.failure = failure;
 			return null;
 		};
