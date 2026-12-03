@@ -54,7 +54,7 @@ export class ImportSession {
 		readonly userId: string,
 		readonly jobId: string
 	) {
-		this.form = new ImportForm(jobId, api.imports, '');
+		this.form = new ImportForm(jobId, api.imports, '', this.#work.signal);
 	}
 
 	/** The session of a job: this tab's own, or one that has to establish its source first. */
@@ -105,7 +105,12 @@ export class ImportSession {
 		this.close();
 		this.#work = new AbortController();
 		this.restoration = 'loading';
-		this.form = new ImportForm(this.jobId, this.api.imports, this.folder?.name ?? '');
+		this.form = new ImportForm(
+			this.jobId,
+			this.api.imports,
+			this.folder?.name ?? '',
+			this.#work.signal
+		);
 		if (this.#wanted.name) this.form.setName(this.#wanted.name);
 		if (this.#wanted.datasetId) this.form.setDatasetId(this.#wanted.datasetId);
 		void this.#restore(this.#work.signal);

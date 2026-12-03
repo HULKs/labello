@@ -87,7 +87,7 @@ supported.
 
 The import job API can start uploading before the administrator chooses the final profile. Descriptor inspection reads staged bytes. A YOLO mapping supplies split names and its keypoint shape distinguishes pose from detection. COCO inspection looks for ground-truth arrays and category keypoints. The first dry run seals the source. Changing profiles on a later revision rechecks the same file manifest and invalidates the old mappings.
 
-When reopening an import, the web client waits for its saved draft before showing editable settings. If the draft is absent, the client verifies that the current account owns a queued import before it opens a fresh form. A failed restore offers a retry and keeps submission unavailable.
+When reopening an import, the web client waits for its saved draft before showing editable settings. If the draft is absent, the client verifies that the current account owns a queued import before it opens a fresh form. A failed restore offers a retry and keeps submission unavailable. Closing the panel allows an in-flight server request to finish and stops further checks and publication attempts from that panel.
 
 A draft destination edit keeps the registered upload and pins the current revision. The server reserves the new ID before switching the job and releasing the old ID. A collision preserves the existing draft. The summary counts source objects before policy skips, including COCO crowds and duplicate YOLO rows. Skipped objects have no published annotation. The clipped count includes clipped keypoint envelopes. Edited class colours must pass the class-colour rule against the other selected classes.
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ApiResult } from '#lib/api/client.js';
+import { createLabelloApi, type ApiResult } from '#lib/api/client.js';
+import { ImportSession } from './session.svelte.js';
 import {
 	recordedImportDraft,
 	type DraftDiagnostic,
@@ -196,6 +197,82 @@ describe('ImportForm', () => {
 		await form.submit();
 		expect(form.commitState).toBe('published');
 		expect(fake.commits.map((commit) => commit.revision)).toEqual(['rev-1', 'rev-3']);
+	});
+
+	it.each(['commit', 'draft', 'recheck'] as const)(
+		'closing during %s stops the stale submission sequence',
+		async (boundary) => {
+			const { routes } = server({ staleCommits: 1 });
+			const client = createLabelloApi({ baseUrl: 'http://127.0.0.1/api' });
+			let reached!: () => void;
+			let release!: () => void;
+			const atBoundary = new Promise<void>((resolve) => (reached = resolve));
+			const held = new Promise<void>((resolve) => (release = resolve));
+			const calls: string[] = [];
+			async function deliver<T>(step: string, answer: Promise<T>) {
+				calls.push(step);
+				if (step === boundary) {
+					reached();
+					await held;
+				}
+				return answer;
+			}
+			const session = ImportSession.of(
+				{
+					jobs: client.jobs,
+					imports: {
+						...client.imports,
+						dryRun: (id, edit) =>
+							deliver(calls.length ? 'recheck' : 'initial', routes.dryRun(id, edit)),
+						draft: (id) => deliver('draft', routes.draft(id)),
+						commit: (id, request) => deliver('commit', routes.commit(id, request))
+					}
+				},
+				'owner',
+				`closing-${boundary}`
+			);
+			const form = session.form;
+			ready(form);
+			form.provenance = 'Synthetic labels';
+			const submitted = form.submit();
+			await atBoundary;
+			const sentBeforeClose = [...calls];
+			session.close();
+			release();
+			await submitted;
+			session.end();
+			expect(calls).toEqual(sentBeforeClose);
+		}
+	);
+
+	it('keeps the in-flight guard after an edit and asks again for the new settings', async () => {
+		const { routes, commits, edits } = server({ staleCommits: 1 });
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const form = new ImportForm(
+			'job',
+			{
+				...routes,
+				commit: async (id, body) => {
+					const answer = routes.commit(id, body);
+					await held;
+					return answer;
+				}
+			},
+			'f'
+		);
+		ready(form);
+		const first = form.submit();
+		await expect.poll(() => commits.length).toBe(1);
+		form.setDatasetId('second-choice');
+		form.withdraw();
+		expect(form.commitState).toBe('committing');
+		await form.submit();
+		release();
+		await first;
+		expect(form.commitState).toBe('changed');
+		expect(commits).toHaveLength(1);
+		expect(edits).toHaveLength(1);
 	});
 
 	it('stops a stale submission when the saved draft cannot be recovered', async () => {
