@@ -557,16 +557,22 @@ measure physical disk throughput. The test requires Linux `/proc` and `getconf`.
 
 For WP42 capacity qualification set `LABELLO_BENCH_CAPACITY=1`. The same
 driver defaults to 100,000 indexed synthetic images, ten enabled workflows
-and one round of nine Overview claims. The catalog starts with pending work
-and no image binaries or annotation histories. Use separate processes to
+and one round of nine Overview claims. The coordinator opens every workspace
+before starting claim workers. A failed open terminates setup with its HTTP
+status. The catalog starts with pending work and no image binaries or
+annotation histories. Use separate processes to
 repeat a cold repository run. Filesystem pages may stay warm. The driver
 returns the first 100 filtered tiles, walks every cursor, samples pages in the
 second half and probes the last cursor during claims until a write invalidates
 it. After the workers finish, it reads page one again, republishes the index
-and times the synchronous rebuild through delivery of the first page. Repeat with
-`LABELLO_BENCH_CAPACITY=cold` for cold and warm first-page reads racing the
+and times the synchronous rebuild through delivery of the first page. The
+rebuilt page must preserve the stable total and ordered first-page image IDs.
+Repeat with `LABELLO_BENCH_CAPACITY=cold` for cold and warm first-page reads racing the
 nine claims in a fresh process. The driver prints aggregate timings and process
-counters to stdout. Provision scratch space through `TMPDIR`.
+counters to stdout. Provision scratch space through `TMPDIR`. To diagnose
+role-queue contention, add `LABELLO_BENCH_QUEUE_TIMING=1` and run with
+`LABELLO_BENCH_CLIENTS=1`, then `9`. This enables only the storage queue
+timing target and repeats each queue-choice read immediately to probe reuse.
 
 Run the candidate and baseline polling drivers with identical counts and
 build profiles. Record their revisions and route differences. For the browser

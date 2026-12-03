@@ -30,7 +30,12 @@ async fn exchange(
     let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024)
         .await
         .unwrap();
-    let result = serde_json::from_slice(&bytes).unwrap();
+    let decoded = serde_json::from_slice(&bytes);
+    let result = if status.is_success() {
+        decoded.expect("expected JSON from successful benchmark request")
+    } else {
+        decoded.unwrap_or(Value::Null)
+    };
     (status, result, started.elapsed().as_micros())
 }
 
@@ -50,6 +55,93 @@ async fn request(
         value["code"]
     );
     (value, elapsed)
+}
+
+// Complete all fallible setup before constructing the fixed-size start barrier.
+async fn open_workspaces(
+    app: &axum::Router,
+    sessions: Vec<(String, String)>,
+) -> Result<Vec<(String, String, Value)>, (usize, StatusCode)> {
+    let mut opened = Vec::new();
+    for (cookie, csrf) in sessions {
+        let (status, tab, _) =
+            exchange(app, &cookie, &csrf, "POST", "/workspaces", Value::Null).await;
+        if status != StatusCode::OK {
+            return Err((opened.len() + 1, status));
+        }
+        assert!(tab["workspaceToken"].is_string(), "missing workspace token");
+        opened.push((cookie, csrf, tab));
+    }
+    Ok(opened)
+}
+
+#[tokio::test]
+async fn failed_workspace_open_reports_status_before_claims_start() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let user = UserId::from("setup-test");
+    state
+        .server_store
+        .upsert_user(UserAccount {
+            user_id: user.clone(),
+            display_name: "Setup".into(),
+            github_user_id: None,
+            github_login: None,
+            created_at: now(),
+            updated_at: now(),
+        })
+        .unwrap();
+    let session = state.create_session(user).unwrap();
+    let cookie = format!("labello_session={}", session.cookie);
+    let sessions = vec![(cookie.clone(), session.csrf), (cookie, String::new())];
+    let app = production_router(state);
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        open_workspaces(&app, sessions),
+    )
+    .await
+    .expect("workspace setup hung");
+    assert_eq!(result.err(), Some((2, StatusCode::UNAUTHORIZED)));
+}
+
+fn page_identity(page: &Value) -> Option<(&str, Vec<&str>)> {
+    let items = page["items"].as_array()?;
+    if items.is_empty() {
+        return None;
+    }
+    let ids = items
+        .iter()
+        .map(|item| item["imageId"].as_str())
+        .collect::<Option<Vec<_>>>()?;
+    Some((page["total"].as_str()?, ids))
+}
+
+async fn verified_rebuild_read(
+    before: &Value,
+    read: impl Future<Output = (Value, u128)>,
+) -> Result<u128, &'static str> {
+    let expected = page_identity(before).ok_or("invalid prepublication first page")?;
+    let (rebuilt, elapsed) = read.await;
+    if page_identity(&rebuilt) != Some(expected) {
+        return Err("rebuilt catalog mismatch");
+    }
+    Ok(elapsed)
+}
+
+#[tokio::test]
+async fn rebuild_rejects_lost_rows_changed_order_and_count() {
+    let page = json!({"total":"2","items":[{"imageId":"a"},{"imageId":"b"}]});
+    for broken in [
+        json!({"total":"2","items":[]}),
+        json!({"total":"2","items":[{"imageId":"a"}]}),
+        json!({"total":"2","items":[{"imageId":"b"},{"imageId":"a"}]}),
+        json!({"total":"1","items":page["items"]}),
+    ] {
+        assert_eq!(
+            verified_rebuild_read(&page, async { (broken, 1) }).await,
+            Err("rebuilt catalog mismatch")
+        );
+    }
 }
 
 fn counters() -> (u64, u64, u64) {
@@ -84,6 +176,18 @@ fn counters() -> (u64, u64, u64) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 16)]
 #[ignore = "opt-in Linux performance measurement; creates disposable synthetic data"]
 async fn nine_client_polling_performance() {
+    let client_count =
+        std::env::var("LABELLO_BENCH_CLIENTS").map_or(9, |n| n.parse::<usize>().unwrap());
+    assert!((1..=9).contains(&client_count));
+    let diagnostics = std::env::var_os("LABELLO_BENCH_QUEUE_TIMING").is_some();
+    if diagnostics {
+        tracing_subscriber::fmt()
+            .json()
+            .without_time()
+            .with_target(false)
+            .with_env_filter("off,labello_storage::role_queue_timing=debug")
+            .init();
+    }
     let capacity_mode = std::env::var("LABELLO_BENCH_CAPACITY").ok();
     assert!(matches!(
         capacity_mode.as_deref(),
@@ -99,7 +203,7 @@ async fn nine_client_polling_performance() {
         .unwrap_or_else(|_| if capacity { "1" } else { "5" }.into())
         .parse::<usize>()
         .unwrap();
-    assert!(rounds > 0 && image_count >= 9 * (rounds + 1));
+    assert!(rounds > 0 && image_count >= client_count * (rounds + 1));
     assert!(!capacity || image_count >= 200);
     let temp = tempfile::tempdir().unwrap();
     let state = ApiState::new(temp.path());
@@ -145,7 +249,7 @@ async fn nine_client_polling_performance() {
         description: None,
     });
     let mut sessions = Vec::new();
-    for i in 0..9 {
+    for i in 0..client_count {
         let user = UserId::from(format!("user_{i}"));
         metadata.role_assignments.push(DatasetRoleAssignment {
             dataset_id: metadata.dataset_id.clone(),
@@ -280,6 +384,9 @@ async fn nine_client_polling_performance() {
         .await;
         request(&app, &cookie, &csrf, "GET", "/presence", Value::Null).await;
     }
+    let opened = open_workspaces(&app, sessions)
+        .await
+        .expect("opening benchmark workspaces");
     let before = counters();
     let clock_ticks = std::process::Command::new("getconf")
         .arg("CLK_TCK")
@@ -292,14 +399,13 @@ async fn nine_client_polling_performance() {
         .unwrap();
     let started = Instant::now();
     let mut clients = tokio::task::JoinSet::new();
-    let start_claims = std::sync::Arc::new(tokio::sync::Barrier::new(sessions.len() + 1));
-    for (cookie, csrf) in sessions {
+    let start_claims = std::sync::Arc::new(tokio::sync::Barrier::new(opened.len() + 1));
+    for (cookie, csrf, tab) in opened {
         let start_claims = start_claims.clone();
         let app = app.clone();
         clients.spawn(async move {
             let mut times = BTreeMap::<&str, Vec<u128>>::new();
             let post = async |uri: &str, body: Value| request(&app, &cookie, &csrf, "POST", uri, body).await;
-            let (tab, _) = post("/workspaces", Value::Null).await;
             let variant = if capacity { "overview" } else { "objects" };
             let selection = json!({"selection": {
                 "datasetId":"ds", "taskId":"boxes", "kind":"annotation",
@@ -329,6 +435,10 @@ async fn nine_client_polling_performance() {
                 times.entry("submit").or_default().push(elapsed);
                 let (_, elapsed) = post("/work/queue-choices", selection.clone()).await;
                 times.entry("queue_choices").or_default().push(elapsed);
+                if diagnostics {
+                    let (_, elapsed) = post("/work/queue-choices", selection.clone()).await;
+                    times.entry("repeat_queue_choices").or_default().push(elapsed);
+                }
                 for (name, uri) in [("stats", "/statistics/summary?datasetId=ds"), ("presence", "/presence")] {
                     let (_, elapsed) = request(&app, &cookie, &csrf, "GET", uri, Value::Null).await;
                     times.entry(name).or_default().push(elapsed);
@@ -383,12 +493,12 @@ async fn nine_client_polling_performance() {
         let (page, restart) = request(&app, &cookie, &csrf, "GET", inspect, Value::Null).await;
         let index = measurement_repo.load_images_index().await.unwrap();
         measurement_repo.save_images_index(&index).await.unwrap();
-        let (_, rebuild) = request(&app, &cookie, &csrf, "GET", inspect, Value::Null).await;
-        assert!(
-            page["items"]
-                .as_array()
-                .is_some_and(|items| !items.is_empty())
-        );
+        let rebuild = verified_rebuild_read(
+            &page,
+            request(&app, &cookie, &csrf, "GET", inspect, Value::Null),
+        )
+        .await
+        .unwrap();
         println!(
             "{}",
             json!({"forced_rebuild_first_page_us":rebuild,"cursor_restart_us":restart})
@@ -401,6 +511,6 @@ async fn nine_client_polling_performance() {
     }).collect::<BTreeMap<_,_>>();
     println!(
         "{}",
-        json!({"images":image_count,"clients":9,"rounds":rounds,"fixture_bytes":fixture_bytes,"wall_seconds":started.elapsed().as_secs_f64(),"cpu_seconds":(after.0-before.0) as f64 / clock_ticks,"logical_read_bytes":after.1-before.1,"peak_rss_kib":after.2,"endpoints":timings})
+        json!({"images":image_count,"clients":client_count,"rounds":rounds,"fixture_bytes":fixture_bytes,"wall_seconds":started.elapsed().as_secs_f64(),"cpu_seconds":(after.0-before.0) as f64 / clock_ticks,"logical_read_bytes":after.1-before.1,"peak_rss_kib":after.2,"endpoints":timings})
     );
 }
