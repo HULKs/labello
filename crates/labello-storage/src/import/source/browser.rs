@@ -104,7 +104,13 @@ pub(super) async fn upload_chunk(
             "sealed source cannot be changed",
         ));
     }
-    if bytes.is_empty() || bytes.len() > limits.upload_chunk_bytes {
+    let file = index.files.get_mut(file_id).ok_or_else(|| {
+        import_error(
+            "source_file_missing",
+            "registered source file does not exist",
+        )
+    })?;
+    if (bytes.is_empty() && file.byte_size != 0) || bytes.len() > limits.upload_chunk_bytes {
         return Err(import_error(
             "upload_chunk_limit",
             "upload chunk length is outside the configured bounds",
@@ -118,12 +124,6 @@ pub(super) async fn upload_chunk(
             "upload chunk digest does not match its bytes",
         ));
     }
-    let file = index.files.get_mut(file_id).ok_or_else(|| {
-        import_error(
-            "source_file_missing",
-            "registered source file does not exist",
-        )
-    })?;
     let source_dir = job_dir.join(SOURCE_DIR);
     tokio::fs::create_dir_all(&source_dir)
         .await

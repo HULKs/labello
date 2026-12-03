@@ -632,6 +632,45 @@ async fn upload_chunks_are_sequential_digest_checked_and_idempotent() {
         .await
         .unwrap();
     let file_id = &files[0].file_id;
+    let empty_digest = blake3::hash(b"").to_hex();
+    let error = service
+        .upload_chunk(
+            &job.import_id,
+            &owner,
+            file_id,
+            0,
+            b"",
+            empty_digest.as_str(),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StorageError::Import { ref code, .. } if code == "upload_chunk_limit"));
+    let bad_empty = service
+        .register_browser_files(
+            &job.import_id,
+            &owner,
+            vec![BrowserFileRegistration {
+                relative_path: "empty.txt".into(),
+                byte_size: 0,
+                blake3: blake3::hash(bytes).to_hex().to_string(),
+            }],
+        )
+        .await
+        .unwrap();
+    let error = service
+        .upload_chunk(
+            &job.import_id,
+            &owner,
+            &bad_empty[0].file_id,
+            0,
+            b"",
+            empty_digest.as_str(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, StorageError::Import { ref code, .. } if code == "source_file_digest_mismatch")
+    );
     let first = &bytes[..3];
     let digest = blake3::hash(first).to_hex().to_string();
     service
