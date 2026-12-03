@@ -6,11 +6,13 @@
 	import {
 		calendarDays,
 		historyValue,
+		historyStepAt,
 		readRoster,
 		stairs,
 		type HistoryMetric,
 		type Series
 	} from '#lib/stats/history.js';
+	import { addDays } from '#lib/stats/activity.js';
 	import { acceptanceShare } from '#lib/stats/ranking.js';
 	import { statsKey, rolloverInterval } from '#lib/stats/queries.js';
 	import { Field, Select } from '#lib/components/ui/field/index.js';
@@ -130,24 +132,29 @@
 				}
 		return { low, high };
 	});
-	const selectedDay = $derived(date >= start && date <= end ? date : end);
+	const openingDay = $derived(addDays(start, -1));
+	const selectedDay = $derived(date >= openingDay && date <= end ? date : end);
 	const queryText = $derived(search.trim().toLocaleLowerCase());
 	function exact(s: Series) {
 		const day = s.days.find((d) => d.daily.day === selectedDay);
-		if (!day) return 'Unavailable';
+		const opening = selectedDay === openingDay;
+		const counts = opening ? s.opening : day?.cumulative;
+		if (!counts) return 'Unavailable';
+		const decisions = counts.accepted + counts.rejected;
 		if (metric === 'acceptance')
 			return (
-				(acceptanceShare(
-					day.cumulative.accepted,
-					day.cumulative.accepted + day.cumulative.rejected
-				) ?? 'Unrated') +
+				(acceptanceShare(counts.accepted, decisions) ?? 'Unrated') +
 				' (' +
-				day.cumulative.accepted +
+				counts.accepted +
 				' of ' +
-				(day.cumulative.accepted + day.cumulative.rejected) +
+				decisions +
 				')'
 			);
-		const value = historyValue(metric, day.cumulative, day.displayedScore);
+		const value = historyValue(
+			metric,
+			counts,
+			opening ? s.openingDisplayedScore : day?.displayedScore
+		);
 		return value === null ? 'Unavailable' : formatCount(value);
 	}
 	const colors = [
@@ -241,22 +248,14 @@
 					onpointermove={(e) => {
 						const box = e.currentTarget.getBoundingClientRect();
 						const days = series[0]?.days ?? [];
-						date =
-							days[
-								Math.max(
-									0,
-									Math.min(
-										days.length - 1,
-										Math.ceil(((e.clientX - box.left) / box.width) * days.length) - 1
-									)
-								)
-							]?.daily.day ?? end;
+						const step = historyStepAt((e.clientX - box.left) / box.width, days.length + 1);
+						date = step === 0 ? openingDay : (days[step - 1]?.daily.day ?? end);
 					}}
 				>
 					<svg
 						viewBox="0 0 600 120"
 						preserveAspectRatio="none"
-						class="h-40 w-full border-b border-l border-lb-rule"
+						class="block h-40 w-full outline outline-lb-rule"
 						role="img"
 						aria-label="Cumulative contributor histories. Choose a day below for exact values."
 					>
@@ -272,19 +271,22 @@
 				</div>
 				<div></div>
 				<div class="flex justify-between font-mono text-xs text-lb-muted">
-					<span>{start}</span><span>{end}</span>
+					<span>Opening</span><span>{end}</span>
 				</div>
 			</div>
 			<label class="flex flex-wrap items-center gap-2 font-semibold">
 				History day (UTC)<input
 					type="date"
-					min={start}
+					min={openingDay}
 					max={end}
 					value={selectedDay}
 					onchange={(e) => (date = e.currentTarget.value)}
 					class="min-h-11 rounded-control border border-lb-rule bg-lb-raised px-2"
 				/>
 			</label>
+			{#if selectedDay === openingDay}<p class="text-sm text-lb-muted">
+					Opening balance before {start} UTC
+				</p>{/if}
 			<ol aria-label="Contributor values on selected day" class="grid gap-1">
 				{#each series as s, i (ids[i])}<li class="flex items-center gap-2">
 						<span class="border-l-4 px-2 font-mono" style:border-color={colors[i % colors.length]}>

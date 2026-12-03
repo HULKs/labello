@@ -86,6 +86,11 @@ export function historyValue(
 	return entry[metric];
 }
 
+/** One horizontal interval per sample, including the opening balance and final close. */
+export function historyStepAt(fraction: number, samples: number) {
+	return Math.min(samples - 1, Math.max(0, Math.floor(fraction * samples)));
+}
+
 export function stairs(values: (number | null)[], maximum: number, minimum: number) {
 	let path = '',
 		started = false;
@@ -94,10 +99,10 @@ export function stairs(values: (number | null)[], maximum: number, minimum: numb
 			started = false;
 			return;
 		}
-		const x = (600 * i) / Math.max(1, values.length - 1);
+		const x = (600 * i) / values.length;
 		const y = 114 - (108 * (value - minimum)) / Math.max(1, maximum - minimum);
 		path += started ? ' H' + x + ' V' + y : ' M' + x + ' ' + y;
 		started = true;
 	});
-	return path.trim();
+	return (path + (started ? ' H600' : '')).trim();
 }

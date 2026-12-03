@@ -63,6 +63,33 @@ describe('statistics', () => {
 			.toBeVisible();
 	});
 
+	it('keeps at most four chart reads active when comparing everyone from all-time Activity', async () => {
+		const api = createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
+		const chart = api.stats.chart.bind(api.stats);
+		const active = new Set<object>();
+		let history = false,
+			peak = 0;
+		api.stats.chart = (q, signal) => {
+			if (!history || !signal) return chart(q, signal);
+			const request = {};
+			active.add(request);
+			peak = Math.max(peak, active.size);
+			signal.addEventListener('abort', () => active.delete(request), { once: true });
+			return new Promise(() => {});
+		};
+		const overlay = await mount(ActivityTab, { datasetId: 'robots' }, 'dataAdmin', api);
+		await expect.element(page.getByRole('region', { name: 'UTC activity calendar' })).toBeVisible();
+		history = true;
+		await page.getByRole('radio', { name: 'Everyone' }).click();
+		await expect.poll(() => active.size).toBe(2);
+		await page.getByRole('radio', { name: 'Contributor history' }).click();
+		await page.getByText('Compare contributors (3 selected)').click();
+		await page.getByRole('button', { name: 'Select all 37' }).click();
+		await expect.poll(() => active.size).toBe(4);
+		expect(peak).toBe(4);
+		await overlay.unmount();
+		expect(active.size).toBe(0);
+	});
 	it('retires comparison requests on metric changes and on close', async () => {
 		const api = createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
 		const chart = api.stats.chart.bind(api.stats);

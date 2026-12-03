@@ -4,7 +4,14 @@ import {
 	type DatasetProgress,
 	type ProgressSample
 } from '#lib/api/contract.js';
-import { firstDay, calendarDays, historyValue, stairs, type Series } from './history.js';
+import {
+	firstDay,
+	calendarDays,
+	historyValue,
+	historyStepAt,
+	stairs,
+	type Series
+} from './history.js';
 import { addDays, rangeEnding, untilUtcMidnight } from './activity.js';
 import {
 	blockerRows,
@@ -123,6 +130,13 @@ describe('history periods and sparse server series', () => {
 		expect(firstDay('week', '2025-01-03')).toBe('2024-12-28');
 		expect(firstDay('overall', '2026-04-04')).toBe('2026-01-01');
 	});
+	it('uses the same opening, close and right-edge intervals as the plot', () => {
+		expect(stairs([0, 1], 1, 0)).toBe('M0 114 H300 V6 H600');
+		expect([0, 0.05, 0.499, 0.5, 1].map((x) => historyStepAt(x, 2))).toEqual([0, 0, 0, 1, 1]);
+		expect([0, 0.249, 0.25, 0.499, 0.5, 0.749, 0.75, 1].map((x) => historyStepAt(x, 4))).toEqual([
+			0, 0, 1, 1, 2, 2, 3, 3
+		]);
+	});
 	it('keeps quiet dates and the opening balance, including unrated days and negative displayed scores', () => {
 		const opening = { day: '', labeled: 5, reviewed: 0, accepted: 0, rejected: 0, score: null };
 		const daily = { ...opening, day: '2026-06-02', labeled: 2, accepted: 1 };
@@ -145,6 +159,6 @@ describe('history periods and sparse server series', () => {
 			100,
 			100
 		]);
-		expect(stairs([null, -3, 1], 1, -3)).toBe('M300 114 H600 V6');
+		expect(stairs([null, -3, 1], 1, -3)).toBe('M200 114 H400 V6 H600');
 	});
 });

@@ -70,10 +70,10 @@
 	);
 	// One day provides the all-time balance as of today even while browsing a prior year.
 	const latest = createQuery(() => ({
-		queryKey: statsKey(account.userId, datasetId, 'chart', grantKey, end, end, subject),
+		queryKey: statsKey(account.userId, datasetId, 'chart', grantKey, end, end, subject, view),
 		queryFn: async ({ signal }) =>
 			unwrap(await api.stats.chart({ datasetId, start: end, end, userId: subject }, signal)),
-		enabled: !!end && period === 'overall' && subject !== '',
+		enabled: view === 'calendar' && !!end && period === 'overall' && subject !== '',
 		gcTime: 0,
 		refetchInterval: rolloverInterval()
 	}));
@@ -102,7 +102,16 @@
 		year = String(Number(visibleYear) + delta).padStart(4, '0');
 	}
 	const chart = createQuery(() => ({
-		queryKey: statsKey(account.userId, datasetId, 'chart', grantKey, span.start, span.end, subject),
+		queryKey: statsKey(
+			account.userId,
+			datasetId,
+			'chart',
+			grantKey,
+			span.start,
+			span.end,
+			subject,
+			view
+		),
 		queryFn: async ({ signal }) =>
 			unwrap(await api.stats.chart({ datasetId, ...span, userId: subject }, signal)),
 		enabled: !!end && subject !== '' && view === 'calendar',
