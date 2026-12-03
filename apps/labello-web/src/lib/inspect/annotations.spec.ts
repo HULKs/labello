@@ -91,7 +91,7 @@ it.each(['cursor', 'annotation'] as const)(
 		];
 		await expect(
 			readAnnotations(
-				async () => ({ ok: true, value: pages.shift()! }),
+				() => Promise.resolve({ ok: true, value: pages.shift()! }),
 				new AbortController().signal
 			)
 		).rejects.toThrow('Repeated inspection ' + duplicate);
