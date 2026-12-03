@@ -280,3 +280,95 @@ async fn dataset_progress_ready_notification_and_revoked_read() {
         serde_json::from_slice(&to_bytes(denied.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_eq!(body["code"], "forbidden");
 }
+
+#[tokio::test]
+async fn admin_revoke_rechecks_queued_events_for_a_separate_reviewer_session() {
+    let root = tempfile::tempdir().unwrap();
+    let state = ApiState::new(root.path()).with_bootstrap_admins(["admin".into()]);
+    create_dataset(&router(state.clone())).await;
+    let dataset = DatasetId::from("ds");
+    let repo = state.repo(&dataset).unwrap();
+    let reviewer = UserId::from("reviewer");
+    let mut metadata = repo.load_dataset_config().await.unwrap();
+    metadata.role_assignments.push(DatasetRoleAssignment {
+        dataset_id: dataset.clone(),
+        user_id: reviewer.clone(),
+        roles: [DatasetRole::Reviewer].into(),
+        assigned_at: now(),
+        assigned_by: Some("admin".into()),
+    });
+    repo.save_dataset(&metadata).await.unwrap();
+    let admin = state.create_session("admin".into()).unwrap();
+    state
+        .server_store
+        .upsert_user(UserAccount {
+            display_name: reviewer.to_string(),
+            user_id: reviewer.clone(),
+            github_user_id: None,
+            github_login: None,
+            created_at: now(),
+            updated_at: now(),
+        })
+        .unwrap();
+    let reader = state.create_session(reviewer.clone()).unwrap();
+    let cookie = format!("labello_session={}", reader.cookie);
+    let mut stream = open(&state, &cookie).await;
+    assert_eq!(next(&mut stream).await.1, json!({"type":"resync"}));
+
+    state.changes.publish(Change::Dataset(dataset.clone()));
+    assert_eq!(
+        next(&mut stream).await.1,
+        json!({"type":"datasetChanged","datasetId":"ds"})
+    );
+    let app = production_router(state.clone());
+    let read = async |path: &str, session: &str| {
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header(header::COOKIE, session)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    };
+    assert_eq!(read("/datasets/ds", &cookie).await.status(), StatusCode::OK);
+    let admin_cookie = format!("labello_session={}", admin.cookie);
+    let path = "/datasets/ds/configuration";
+    let mut config = response_json(read(path, &admin_cookie).await).await;
+    assert!(
+        config["members"]
+            .as_object_mut()
+            .unwrap()
+            .remove("reviewer")
+            .is_some()
+    );
+    state.changes.publish(Change::Dataset(dataset.clone()));
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(path)
+                .header(header::COOKIE, admin_cookie)
+                .header(crate::csrf::HEADER, admin.csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(config.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    state.changes.publish(Change::Dataset(dataset));
+    // The account notification fences the protected messages on both sides of the commit.
+    state.changes.publish(Change::Preferences(reviewer));
+    assert_eq!(next(&mut stream).await.1, json!({"type":"resync"}));
+    assert_eq!(
+        next(&mut stream).await.1,
+        json!({"type":"preferencesChanged"})
+    );
+    let denied = read("/datasets/ds", &cookie).await;
+    assert!(denied.status().is_client_error());
+    assert_eq!(response_json(denied).await["code"], "forbidden");
+}

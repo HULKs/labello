@@ -37,15 +37,12 @@
 	 * while the user fills in the settings, every change is checked against the
 	 * uploaded files, and Import is the only action. Nothing here is a step.
 	 */
-	let { jobId }: { jobId: string } = $props();
+	let { jobId, userId }: { jobId: string; userId: string } = $props();
 
 	const api = useApi();
 	const shell = useShell();
 	const feedback = useFeedback();
 	const queries = useQueryClient();
-	const userId = $derived(
-		shell.session?.kind === 'signedIn' ? shell.session.info.account.userId : ''
-	);
 
 	// --- the job ------------------------------------------------------------------------
 	let cancelling = $state(false);
@@ -130,7 +127,7 @@
 	});
 	offerAction('importDataset', {
 		run: () => void form.submit(),
-		enabled: () => open && !busy && !reason && !!form.detection,
+		enabled: () => open && session.restoration === 'ready' && !busy && !reason && !!form.detection,
 		disabledReason: () => reason
 	});
 	offerAction('cancelImport', {
@@ -143,6 +140,7 @@
 		cancelFailed = false;
 		upload?.stop();
 		const answer = await api.jobs.cancel(jobId);
+		if (signal.aborted) return;
 		if (!answer.ok) {
 			cancelFailed = true;
 			session.resume();
@@ -257,6 +255,14 @@
 					{copy.cancel.startAgain}
 				</Button>{/snippet}
 		</Notice>
+	{:else if session.restoration === 'loading'}
+		<p role="status">{copy.loadingDraft}</p>
+	{:else if session.restoration === 'failed'}
+		<Notice state="danger" {...copy.restoreFailed}>
+			{#snippet actions()}<Button onclick={() => session.retryRestore()}>
+					{copy.detectAgain}
+				</Button>{/snippet}
+		</Notice>
 	{:else}
 		<div class="grid gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
 			<div
@@ -324,7 +330,7 @@
 							{/if}
 						</div>
 					{/if}
-					{#if session.restored && !upload && !form.sourceReady}
+					{#if !upload && !form.sourceReady}
 						<Notice state="warning" level={3} {...copy.upload.reselect}>
 							{#snippet actions()}
 								<FolderPicker
@@ -363,6 +369,8 @@
 									{...attrs}
 									class="font-mono"
 									value={form.datasetId}
+									onfocus={() => form.setEditingId(true)}
+									onblur={() => form.setEditingId(false)}
 									oninput={(event: Event) =>
 										form.setDatasetId((event.currentTarget as HTMLInputElement).value)}
 								/>

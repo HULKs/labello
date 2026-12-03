@@ -1,5 +1,5 @@
 <script lang="ts">
-	import NewDatasetScreen from '#lib/components/import/NewDatasetScreen.svelte';
+	import ImportRoute from '#lib/components/import/ImportRoute.svelte';
 </script>
 
-<NewDatasetScreen />
+<ImportRoute />
