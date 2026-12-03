@@ -105,14 +105,14 @@ describe('conversion form', () => {
 			const filled = new ConversionForm(
 				'robots',
 				{
-					dryRun: async () => {
+					dryRun: () => {
 						checks++;
 						if (stage === 'recheck' && checks === 2) filled.stop();
-						return { ok: true, value: preview(String(checks)) };
+						return Promise.resolve({ ok: true, value: preview(String(checks)) });
 					},
-					start: async (body) => {
+					start: (body) => {
 						revisions.push(body.revision);
-						return stale;
+						return Promise.resolve(stale);
 					}
 				},
 				() => schema,

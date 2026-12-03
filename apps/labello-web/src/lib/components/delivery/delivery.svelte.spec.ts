@@ -173,7 +173,7 @@ it('Activity keeps a newer completed job above an older running job', async () =
 		exportJob('new', { createdAtMs: 2000, phase: 'finished', outcome: 'completed' }),
 		exportJob('old', { createdAtMs: 1000 })
 	];
-	api.jobs.list = async () => ({ ok: true, value: jobs });
+	api.jobs.list = () => Promise.resolve({ ok: true, value: jobs });
 	await mount(SnapshotsPanel, { datasetId: 'robots' }, 'dataAdmin', api);
 	await page.getByRole('button', { name: 'Activity: 1 running' }).click();
 	const list = page.getByRole('list', { name: 'Activity' });
