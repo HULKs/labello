@@ -261,6 +261,14 @@ Private state lives below `.labello-server/prelabels/<dataset-id>/`.
 `control.json` holds the signing secret, durable generations, pause scopes, run
 progress, and result index. Result files are derived hints. Publication writes
 the complete result before durably indexing it; recovery removes orphan results.
+The revisioned Predictions scope preview counts matching indexed result files
+(including empty results) and whole ready, running or interrupted jobs that
+contain a matching work item. Reset cancels each affected job in full even if
+it also covers another workflow. Display these counts before confirming. The
+workflow and model filters apply to existing workflow/configuration pairs.
+Resuming one pair leaves other paused pairs alone. Resuming enables new
+preparation and does not restore removed hints or restart canceled jobs.
+
 Reset commits invalidation before deleting files. Preserve control state in full
 backups and use the API for removal rather than hand-editing private files.
 

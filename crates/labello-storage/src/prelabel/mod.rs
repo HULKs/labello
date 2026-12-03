@@ -19,6 +19,7 @@ mod admission;
 mod files;
 mod predictions;
 mod runs;
+mod scope;
 mod selection;
 #[cfg(test)]
 mod tests;

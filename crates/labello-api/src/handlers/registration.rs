@@ -274,6 +274,20 @@ fn documented_routes(
             }),
         )
         .api_route(
+            "/datasets/{dataset_id}/predictions/scope/preview",
+            post_with(prelabels::scope_preview, |op| {
+                contract::work_command(op).id("previewPredictionScope")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/predictions/scope",
+            post_with(prelabels::change_scope, |op| {
+                contract::work_command(op)
+                    .id("changePredictionScope")
+                    .response::<204, ()>()
+            }),
+        )
+        .api_route(
             "/datasets/{dataset_id}/predictions/generate",
             post_with(prelabels::generate, |op| {
                 contract::work_command(op).id("generatePredictions")

@@ -644,6 +644,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/datasets/{dataset_id}/predictions/scope/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["previewPredictionScope"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/predictions/scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["changePredictionScope"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/datasets/{dataset_id}/predictions/generate": {
         parameters: {
             query?: never;
@@ -1419,6 +1451,11 @@ export interface components {
         };
         CatalogPath: {
             dataset_id: string;
+        };
+        ChangePredictionScope: {
+            action: components["schemas"]["ScopeAction"];
+            revision: string;
+            scope: components["schemas"]["ScopeSelection"];
         };
         ChangedPath: {
             currentBlake3: string;
@@ -2829,6 +2866,25 @@ export interface components {
             configId: string;
             workflowId: string;
         };
+        PredictionScopePreview: {
+            /** Format: uint32 */
+            affectedRuns: number;
+            /** Format: uint32 */
+            retainedResults: number;
+            revision: string;
+            scopes: components["schemas"]["PredictionScopeState"][];
+        };
+        PredictionScopeRequest: {
+            action: components["schemas"]["ScopeAction"];
+            scope: components["schemas"]["ScopeSelection"];
+        };
+        PredictionScopeState: {
+            configId: string;
+            paused: boolean;
+            runId?: string | null;
+            updatedAt?: string | null;
+            workflowId: string;
+        };
         PredictionSelection: {
             workflowIds: string[];
         };
@@ -3093,6 +3149,25 @@ export interface components {
         };
         Scope: {
             datasetId?: string | null;
+        };
+        /** @enum {string} */
+        ScopeAction: "reset" | "resume";
+        ScopeSelection: {
+            /** @constant */
+            kind: "dataset";
+        } | {
+            /** @constant */
+            kind: "workflow";
+            workflowId: string;
+        } | {
+            configId: string;
+            /** @constant */
+            kind: "model";
+        } | {
+            configId: string;
+            /** @constant */
+            kind: "intersection";
+            workflowId: string;
         };
         ServerImportRoot: {
             displayName: string;
@@ -6788,6 +6863,97 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PredictionDryRun"];
                 };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    previewPredictionScope: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PredictionScopeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PredictionScopePreview"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    changePredictionScope: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePredictionScope"];
+            };
+        };
+        responses: {
+            /** @description no content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             409: {
                 headers: {

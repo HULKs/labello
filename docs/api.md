@@ -872,13 +872,32 @@ provider and its browser-reported or server-generated trust classification.
 
 Data admins read bound workflows at `GET /datasets/{dataset_id}/predictions`.
 Each row identifies the workflow, annotation kind, model configuration, preparation
-status and latest run. A paused workflow identifies its scope and update time.
+status and latest run. An enabled workflow paused for its selected configuration identifies its scope and update time. Disabled workflows report the disabled blocker.
 On selection changes, post `{workflowIds}` to `/datasets/{dataset_id}/predictions/dry-run`
 for per-workflow counts, reusable predictions, pause scopes, blockers and a revision.
 Post `{selection, revision}` to `/datasets/{dataset_id}/predictions/generate`.
 A changed selection revision returns HTTP 409 with field error `revision.staleRevision`
 before job admission. Successful generation returns a job resource. The session SSE feed delivers job progress and dataset job changes for authorized Activity reads.
 Both POST operations require normal CSRF protection.
+
+Dataset data admins preview a reset or resume with
+`POST /datasets/{dataset_id}/predictions/scope/preview`. The JSON request has
+`action` (`reset` or `resume`) and a `scope` tagged by `kind`. A `dataset`
+scope takes no IDs, `workflow` takes `workflowId`, `model` takes `configId`,
+and `intersection` requires both. Model scopes select a model configuration ID.
+The response gives the opaque `revision`, matching workflow/configuration pairs
+under `scopes`, and the counts `retainedResults` and `affectedRuns`. Both counts
+are zero for resume. Each pair reports `paused`, and nullable `runId` and
+`updatedAt` from its last scope change. A dataset preview includes historical
+pause records even if a workflow's model binding has since changed.
+
+After confirming the reset consequences, post the same action and scope with
+the preview's `revision` to `/datasets/{dataset_id}/predictions/scope`. Both
+routes require cookie-session CSRF protection. Success returns HTTP 204. Read
+the preview and Predictions again to refresh. A stale revision gives HTTP 409
+with field error `revision.staleRevision`. An action with no work to perform
+also gives HTTP 409. An unknown workflow/model intersection gives HTTP 400.
+When the server has no prelabel service, the scope routes return HTTP 422.
 
 `AnnotationBatchRequest.prelabelAcceptances` maps new annotation IDs to exact
 signed evidence. The server verifies it, constructs immutable prelabel origin,
