@@ -65,6 +65,13 @@ fn documented_routes(
                     .response::<409, Json<labello_contract::ErrorEnvelope>>()
             }),
         )
+        .api_route(
+            "/jobs/import/capabilities",
+            get_with(imports::source_capabilities, |op| {
+                op.security_requirement("session")
+                    .id("importSourceCapabilities")
+            }),
+        )
         .layer(axum::middleware::map_response(inspection::private_response))
         .api_route(
             "/presence",
@@ -157,13 +164,6 @@ fn documented_routes(
             "/datasets/{dataset_id}/exports/{job_id}/diagnostics",
             get_with(exports::diagnostics, |op| {
                 op.id("exportDiagnostics").security_requirement("session")
-            }),
-        )
-        .api_route(
-            "/jobs/import/capabilities",
-            get_with(imports::source_capabilities, |op| {
-                op.security_requirement("session")
-                    .id("importSourceCapabilities")
             }),
         )
         .api_route(

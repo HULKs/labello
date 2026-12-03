@@ -58,6 +58,7 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
     for (actor, expected) in [("admin", StatusCode::OK), ("viewer", StatusCode::FORBIDDEN)] {
         let response = activity_response(&app, "/jobs/import/capabilities", Some(actor)).await;
         assert_eq!(response.status(), expected);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
         if expected == StatusCode::OK {
             let sources = response_json(response).await;
             assert_eq!(sources["serverRoots"], capabilities["serverRoots"]);
