@@ -34,13 +34,13 @@ the browser measurements below isolate rendering from HTTP and storage.
 
 ## Substitute host
 
-The repaired driver runs on integration base
-`1f4169ffb0b65fb28e72321dcba7969f1991d8c1`. The legacy baseline and browser
-measurements below were collected on `5ba614657372f302d22220e40b46d7f48ec99f67`.
-The integration update changed deployment and replay-capture tooling.
+The repaired driver and browser probes ran on integration base
+`4ed35ed970ac58961cc76c310b1b36214ba27974`. The legacy polling baseline
+ran on `5ba614657372f302d22220e40b46d7f48ec99f67`.
+The integrations changed deployment tooling and backend projections.
 
-The substitute host ran Linux 6.8.12-9-pve on ZFS with an AMD Ryzen 9
-7950X3D, 32 logical CPUs and 64 GiB RAM. Other builds shared the host. Rust 1.98.0
+The shared host ran Linux 6.8.12-9-pve, ZFS, AMD Ryzen 9 7950X3D, 32 logical
+CPUs, 64 GiB RAM. Other builds shared the host. Rust 1.98.0
 (88d9e12ae), Node 22.22.0, Playwright 1.65.1 and headless Chromium
 159.0.8154.6. Application caches start empty for the cold inspection read.
 The kernel filesystem cache stays enabled.
@@ -55,22 +55,22 @@ stable prepublication total and ordered image IDs.
 
 | Metric | Deep-cursor run | Cold-contention run |
 | --- | ---: | ---: |
-| Cold / warm first page (ms) | 738.210 / 0.432 | 827.550 / 0.565 |
-| Deep filtered p95 (500 pages, ms) | 0.334 | — |
-| Deep cursor p95 before first invalidation (60 reads, ms) | 0.623 | — |
-| Stale cursor rejection (ms) | 0.905 | — |
-| First page after writers finish (ms) | 8.319 | 8.479 |
-| Forced rebuild through verified first page (ms) | 490.729 | 503.106 |
-| Claim p95 (nine acquisitions, s) | 7.508 | 7.414 |
-| Confirm p95 (nine commands, s) | 7.025 | 6.528 |
-| Queue choices p95 (nine reads, s) | 19.026 | 19.157 |
-| Peak RSS (KiB) | 2,249,684 | 2,238,772 |
-| Timed workload wall / process CPU (s) | 35.138 / 89.33 | 34.512 / 90.31 |
+| Cold / warm first page (ms) | 810.678 / 0.509 | 847.249 / 0.538 |
+| Deep filtered p95 (500 pages, ms) | 0.441 | — |
+| Deep cursor p95 before first invalidation (57 reads, ms) | 0.901 | — |
+| Stale cursor rejection (ms) | 0.735 | — |
+| First page after writers finish (ms) | 8.371 | 8.422 |
+| Forced rebuild through verified first page (ms) | 485.223 | 576.759 |
+| Claim p95 (nine acquisitions, s) | 7.996 | 9.230 |
+| Confirm p95 (nine commands, s) | 7.108 | 7.496 |
+| Queue choices p95 (nine reads, s) | 19.259 | 19.633 |
+| Peak RSS (KiB) | 2,184,332 | 2,177,068 |
+| Timed workload wall / process CPU (s) | 35.954 / 86.44 | 38.391 / 89.86 |
 
 The deep reader stops at the first 409. With nine samples, nearest-rank p95
 is the slowest claim. With `LABELLO_BENCH_ROUNDS=2`, the 18 cycles took
-55.825 s and peak RSS reached 3,220,884 KiB. Claim p95 was
-7.054 s, confirm 6.711 s and queue choices 20.338 s.
+57.973 s and peak RSS reached 3,000,504 KiB. Claim p95 was
+6.944 s, confirm 6.504 s and queue choices 21.859 s.
 The earlier qualification measured 8.806–11.525 s for one-round claim p95
 and 21.504–26.832 s for one- and two-round queue-choice p95 on this shared host.
 
@@ -87,19 +87,19 @@ are wall-clock seconds. Scan intervals include scheduler delays.
 | Direct hit / hit after waiting / scan | 1 / 0 / 1 | 8 / 0 / 10 |
 | Scan generations, acquisition through completion | 12–12 | 76–108 |
 | Generation changed while waiting / during scan (counts) | 0 / 0 | 7 / 1 |
-| Refresh lock wait, median / p95 per scan | 0.000 / 0.000 | 9.590 / 17.756 |
-| Collect image states, median / p95 per scan | 0.223 / 0.223 | 0.189 / 0.270 |
-| Rank queues, compute expiry and store, median / p95 per scan | 2.383 / 2.383 | 1.995 / 2.529 |
-| First / repeat queue-choice route p95 | 2.704 / 0.131 | 18.689 / 20.007 |
-| Claim route p95 | 5.648 | 7.235 |
+| Refresh lock wait, median / p95 per scan | 0.000 / 0.000 | 9.883 / 19.377 |
+| Collect image states, median / p95 per scan | 0.206 / 0.206 | 0.179 / 0.246 |
+| Rank queues, compute expiry and store, median / p95 per scan | 2.152 / 2.152 | 2.212 / 2.364 |
+| First / repeat queue-choice route p95 | 2.451 / 0.131 | 20.081 / 21.829 |
+| Claim route p95 | 6.693 | 8.169 |
 
 The refresh lock serializes misses across distinct user/role keys. A cache
 hit bypasses that lock. Each miss collects up to 100,000 polling states
 and ranks opportunities for the ten workflows. When a mutation advances the
 generation during a scan, the cache declines to store the obsolete result.
-In this run one scan crossed generations 76 to 108. Nine more scans ran
-at generation 108. Eight immediate repeats hit. Differing user keys still
-required fresh ranking at that stable generation.
+One scan crossed generations 76 to 108. Nine more scans ran at generation
+108. Eight immediate repeats hit. Differing user keys still required fresh
+ranking at that stable generation.
 Claims use a separate acquisition path. These timings do not attribute
 claim latency to the queue-choice lock.
 
@@ -123,15 +123,15 @@ nearest rank (the 42nd and 43rd of 45 samples respectively).
 
 | Metric | Legacy driver | Web driver |
 | --- | ---: | ---: |
-| Claim p95 (ms) | 318.704 | 847.342 |
-| Display p95 (ms) | — | 254.832 |
-| Submit p95 (ms) | 292.146 | 387.502 |
-| Availability / ranked queue choices p95 (ms) | 2,387.738 | 1,932.078 |
-| Statistics p95 (ms) | 19.054 | 15.808 |
-| Presence p95 (ms) | 54.478 | 19.682 |
-| Wall / process CPU (s) | 12.649 / 24.97 | 11.188 / 27.29 |
-| Logical bytes read | 609,273,490 | 1,183,682,075 |
-| Peak RSS (KiB) | 521,876 | 521,080 |
+| Claim p95 (ms) | 318.704 | 943.004 |
+| Display p95 (ms) | — | 283.437 |
+| Submit p95 (ms) | 292.146 | 406.203 |
+| Availability / ranked queue choices p95 (ms) | 2,387.738 | 2,070.663 |
+| Statistics p95 (ms) | 19.054 | 15.790 |
+| Presence p95 (ms) | 54.478 | 21.581 |
+| Wall / process CPU (s) | 12.649 / 24.97 | 11.965 / 29.53 |
+| Logical bytes read | 609,273,490 | 1,183,681,991 |
+| Peak RSS (KiB) | 521,876 | 537,708 |
 
 ## Browser
 
@@ -141,13 +141,13 @@ task after the next animation frame. Each row has 242 samples.
 
 | Boxes | Input to frame p50 / p95 / max (ms) | Click to selected assertion (ms) | Mean hover (µs) | JS heap after first / last claim (MiB) |
 | ---: | --- | ---: | ---: | --- |
-| 250 | 15.7 / 20.7 / 25.9 | 144 | 3.40 | 19.95 / 20.28 |
-| 1,000 | 15.8 / 26.5 / 37.0 | 209 | 3.72 | 34.67 / 35.50 |
+| 250 | 16.0 / 18.3 / 20.3 | 50 | 1.62 | 20.00 / 20.33 |
+| 1,000 | 16.0 / 24.8 / 33.1 | 161 | 2.14 | 34.64 / 35.50 |
 
 Both scenes ended with one live image URL. The Chromium Inspect component
 probe mounted the production grid at 800 × 600. Mount through the first
 decoded 160 × 120 local PNG and the task following the next animation frame
-took 32.7 ms in one sample. The PNG and tile responses were supplied in
+took 31.9 ms in one sample. The PNG and tile responses were supplied in
 memory. Scrolling to the last image walked 2,000 synthetic 50-tile pages.
 The window held eight pages (400 tiles), the grid rendered 24 tile links,
 and scrolling back used one request to reload the first page. It retains a cursor per visited page. This measures
