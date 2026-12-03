@@ -865,7 +865,7 @@ pub enum ImportMappingParameter {
         name: String,
         x: f64,
         y: f64,
-        #[schemars(schema_with = "wire_schema::<KeypointState>")]
+        #[schemars(schema_with = "crate::wire_schema::<KeypointState>")]
         state: KeypointState,
     },
 }
@@ -882,7 +882,7 @@ pub enum ImportWorkflowIntent {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportTaskMappingRequest {
     pub source_category_key: String,
-    #[schemars(schema_with = "wire_schema::<TaskDefinition>")]
+    #[schemars(schema_with = "crate::wire_schema::<TaskDefinition>")]
     pub task: TaskDefinition,
     pub workflow_intent: ImportWorkflowIntent,
 }
@@ -893,7 +893,7 @@ pub struct ImportSkeletonMappingRequest {
     pub source_category_key: String,
     #[schemars(with = "String")]
     pub target_task_id: TaskId,
-    #[schemars(schema_with = "wire_schema::<SkeletonSpec>")]
+    #[schemars(schema_with = "crate::wire_schema::<SkeletonSpec>")]
     pub skeleton: SkeletonSpec,
     pub source_keypoint_names: Vec<String>,
     pub names_confirmed: bool,
@@ -1389,16 +1389,6 @@ impl fmt::Debug for ManualMigrationCommandResult {
             .field("annotation_id", &self.annotation_id)
             .finish()
     }
-}
-
-fn wire_schema<T: domain_schema::JsonSchema>(
-    _: &mut schemars::SchemaGenerator,
-) -> schemars::Schema {
-    let mut settings = domain_schema::r#gen::SchemaSettings::draft07();
-    settings.inline_subschemas = true;
-    let schema = settings.into_generator().subschema_for::<T>();
-    serde_json::from_value(serde_json::to_value(schema).expect("domain schema"))
-        .expect("wire schema")
 }
 
 #[cfg(test)]

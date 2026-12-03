@@ -129,9 +129,7 @@ impl ConversionJobs {
             if job.request == *input {
                 let plan: Plan = fsjson::read_json(&self.manifest_path(job.id)).await?;
                 if plan.check_config(metadata).is_err() {
-                    counts
-                        .blockers
-                        .push(ConversionBlocker::ConfigurationChanged);
+                    counts.record_blocker(ConversionBlockerCode::ConfigurationChanged);
                 }
                 for (image, selection) in &plan.images {
                     let lock = repo.image_lock(image);
@@ -139,8 +137,8 @@ impl ConversionJobs {
                     let state = repo.load_image_state(image).await?;
                     resume_sequences.push(state.current_sequence);
                     match plan::observe_image(state, selection, &mut counts) {
-                        Err(StorageError::AssignmentConflict(reason)) => {
-                            counts.blockers.push(ConversionBlocker::Ineligible(reason));
+                        Err(StorageError::ConversionBlocked(reason)) => {
+                            counts.record_blocker(reason);
                             break;
                         }
                         result => result?,
@@ -152,9 +150,7 @@ impl ConversionJobs {
                 || job.resource.phase != JobPhase::Finished
                 || job.resource.outcome == Some(JobOutcome::Completed)
             {
-                counts.blockers.push(ConversionBlocker::Ineligible(
-                    "This task already belongs to a conversion".into(),
-                ));
+                counts.record_blocker(ConversionBlockerCode::TaskReserved);
             }
         } else {
             match Plan::capture(repo, metadata, input, id).await {
@@ -162,12 +158,21 @@ impl ConversionJobs {
                     captured = Some(plan);
                     counts = observed;
                 }
-                Err(StorageError::AssignmentConflict(reason)) => {
-                    counts.blockers.push(ConversionBlocker::Ineligible(reason))
-                }
+                Err(StorageError::ConversionBlocked(reason)) => counts.record_blocker(reason),
                 Err(e) => return Err(e),
             }
         }
+        let workflow = |id: &str| ConversionWorkflow {
+            id: id.into(),
+            name: metadata
+                .task(&TaskId::from(id))
+                .map_or_else(|| id.into(), |t| t.name.clone()),
+        };
+        counts.workflows = Some(ConversionWorkflows {
+            source: workflow(&input.source_task),
+            destination: workflow(&input.destination_task),
+            copied: input.copy_workflow.as_deref().map(workflow),
+        });
         // Newly reserved output IDs and event timestamps differ at every capture.
         // Only adopted sets already have durable reservations.
         let images = captured.as_ref().map(|plan| {
@@ -230,11 +235,8 @@ impl ConversionJobs {
             return Err(StorageError::StaleConversionRevision);
         }
         let counts = preview.counts;
-        if let Some(blocker) = counts.blockers.first() {
-            return Err(conflict(match blocker {
-                ConversionBlocker::ConfigurationChanged => "Conversion task configuration changed",
-                ConversionBlocker::Ineligible(reason) => reason,
-            }));
+        if let Some(blocker) = counts.blocker_codes.first() {
+            return Err(conflict(blocker.message()));
         }
         let mut workers = self.workers.lock().await;
         let workers = workers
@@ -252,6 +254,7 @@ impl ConversionJobs {
         } else {
             let plan = plan.expect("eligible conversion has a captured plan");
             let resource = JobResource {
+                created_at_ms: Some(now().timestamp_millis()),
                 id: id.to_string(),
                 kind: JobKind::Conversion,
                 dataset: Some(input.dataset_id.clone()),
@@ -325,11 +328,16 @@ impl ConversionJobs {
             let result = self.step(&repo, &mut job, &plan).await;
             if let Err(e) = result {
                 job.resource.phase = JobPhase::Finished;
-                job.resource.outcome = Some(if matches!(e, StorageError::AssignmentConflict(_)) {
-                    JobOutcome::InputsChanged
-                } else {
-                    JobOutcome::Failed
-                });
+                job.resource.outcome = Some(
+                    if matches!(
+                        e,
+                        StorageError::AssignmentConflict(_) | StorageError::ConversionBlocked(_)
+                    ) {
+                        JobOutcome::InputsChanged
+                    } else {
+                        JobOutcome::Failed
+                    },
+                );
                 job.resource.cancelable = false;
             }
             #[cfg(test)]

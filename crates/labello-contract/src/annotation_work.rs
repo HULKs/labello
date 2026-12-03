@@ -147,6 +147,8 @@ pub enum AnnotationBlockReason {
 #[serde(rename_all = "camelCase")]
 pub struct AnnotationEditor {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversion: Option<ImageConversion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub guide: Option<ConversionGuide>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review: Option<review_work::ReviewWorkspace>,
@@ -244,4 +246,32 @@ pub struct ConversionGuide {
     pub frozen_version: u32,
     pub deleted: bool,
     pub requires_reconciliation: bool,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageConversion {
+    pub guides: Vec<ConversionGuide>,
+    pub discoveries: Vec<ConversionDiscovery>,
+    pub companion_reviews: Vec<review_work::VersionReviewReceipt>,
+    pub overview_confirmed: bool,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionDiscovery {
+    pub annotation_id: String,
+    pub version: u32,
+    pub box_annotation_id: Option<String>,
+    pub box_version: Option<u32>,
+    pub derived_from_version: Option<u32>,
+    pub companion: CompanionStatus,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum CompanionStatus {
+    Derived,
+    Independent,
+    Missing,
 }

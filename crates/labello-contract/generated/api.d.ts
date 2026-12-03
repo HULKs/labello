@@ -1064,6 +1064,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/datasets/{dataset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getDataset"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["getDatasetHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listDatasetUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["listDatasetUsersHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/images/{image_id}/reasons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["imageReasons"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["imageReasonsHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/prelabel-model-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["inspectModel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["uploadDatasetImages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/keybindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getKeybindings"];
+        put: operations["saveKeybindings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["getKeybindingsHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/keybindings/legacy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["legacyKeybindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["legacyKeybindingsHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/keybindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["datasetKeybindings"];
+        put: operations["saveDatasetKeybindings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["datasetKeybindingsHead"];
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1179,6 +1307,7 @@ export interface components {
             blocked: components["schemas"]["EditorBlock"][];
             capabilities: components["schemas"]["AnnotationAction"][];
             classIds: string[];
+            conversion?: components["schemas"]["ImageConversion"] | null;
             draft?: components["schemas"]["AnnotationDraft"] | null;
             guide?: components["schemas"]["ConversionGuide"] | null;
             history: components["schemas"]["HistoryCursor"];
@@ -1253,6 +1382,26 @@ export interface components {
         };
         /** @enum {string} */
         Authority: "final" | "needsReview";
+        BindingRead: {
+            bindings: {
+                [key: string]: {
+                    alt: boolean;
+                    command: boolean;
+                    ctrl: boolean;
+                    key: string;
+                    shift: boolean;
+                };
+            };
+            continueWithOtherWorkflows?: boolean;
+            /**
+             * @default control
+             * @enum {string}
+             */
+            panDragModifier?: "control" | "alt" | "shift" | "command";
+            /** Format: uint32 */
+            schemaVersion: number;
+            userId: string;
+        };
         BoxObjectItem: {
             assignmentId: string;
             imageId: string;
@@ -1270,6 +1419,11 @@ export interface components {
         };
         CatalogPath: {
             dataset_id: string;
+        };
+        ChangedPath: {
+            currentBlake3: string;
+            previousBlake3: string;
+            relativePath: string;
         };
         ChartQuery: {
             datasetId?: string | null;
@@ -1292,6 +1446,8 @@ export interface components {
         CocoCrowdPolicy: "block" | "incomplete" | "exclude_image_task";
         /** @enum {string} */
         CocoStructurePolicy: "canonical" | "bbox_compatibility";
+        /** @enum {string} */
+        CompanionStatus: "derived" | "independent" | "missing";
         CompatibilityOption: {
             choices: components["schemas"]["YoloMissingLabelPolicy"][];
             /** @constant */
@@ -1447,6 +1603,8 @@ export interface components {
         ConversionBlocker: "configurationChanged" | {
             ineligible: string;
         };
+        /** @enum {string} */
+        ConversionBlockerCode: "configurationChanged" | "upgradeRequired" | "sourceMissing" | "invalidDestination" | "copyMissing" | "destinationChoice" | "templateMissing" | "unsupportedKinds" | "unsupportedSelection" | "incompatibleWorkflows" | "incompatibleClass" | "differentGuides" | "destinationUsed" | "destinationChanged" | "guideLimit" | "guideMissing" | "imageReserved" | "guideChanged" | "taskReserved";
         ConversionCapability: {
             cardinality: string;
             companion: string;
@@ -1463,6 +1621,7 @@ export interface components {
         ConversionCounts: {
             /** Format: uint32 */
             annotated: number;
+            blockerCodes?: components["schemas"]["ConversionBlockerCode"][];
             blockers: components["schemas"]["ConversionBlocker"][];
             /** Format: uint32 */
             conflicts: number;
@@ -1474,6 +1633,18 @@ export interface components {
             outstanding: number;
             /** Format: uint32 */
             pending: number;
+            workflows?: components["schemas"]["ConversionWorkflows"] | null;
+        };
+        ConversionDiscovery: {
+            annotationId: string;
+            boxAnnotationId?: string | null;
+            /** Format: uint32 */
+            boxVersion?: number | null;
+            companion: components["schemas"]["CompanionStatus"];
+            /** Format: uint32 */
+            derivedFromVersion?: number | null;
+            /** Format: uint32 */
+            version: number;
         };
         ConversionGuide: {
             annotation: components["schemas"]["EditorAnnotation"];
@@ -1488,6 +1659,7 @@ export interface components {
         ConversionPreview: {
             /** Format: uint32 */
             annotated: number;
+            blockerCodes?: components["schemas"]["ConversionBlockerCode"][];
             blockers: components["schemas"]["ConversionBlocker"][];
             /** Format: uint32 */
             conflicts: number;
@@ -1500,6 +1672,16 @@ export interface components {
             /** Format: uint32 */
             pending: number;
             revision: string;
+            workflows?: components["schemas"]["ConversionWorkflows"] | null;
+        };
+        ConversionWorkflow: {
+            id: string;
+            name: string;
+        };
+        ConversionWorkflows: {
+            copied?: components["schemas"]["ConversionWorkflow"] | null;
+            destination: components["schemas"]["ConversionWorkflow"];
+            source: components["schemas"]["ConversionWorkflow"];
         };
         ConvertTask: {
             /** @description Copy the named skeleton workflow when creating a destination. */
@@ -1547,6 +1729,187 @@ export interface components {
             /** @constant */
             status: "unavailable";
         };
+        DatasetRead: {
+            /**
+             * @description Presentation policy for one image. It never changes annotation or review history.
+             * @default {
+             *       "iouThreshold": 0.8999999761581421
+             *     }
+             */
+            boundingBoxVisibility?: {
+                /** Format: float */
+                iouThreshold: number;
+            };
+            /** Format: date-time */
+            createdAt: string;
+            datasetId: string;
+            datasetRoot: string;
+            imageRoots: string[];
+            images: {
+                [key: string]: {
+                    blake3: string;
+                    /** Format: uint64 */
+                    byteSize: number;
+                    canonicalPath: string;
+                    duplicatePaths: string[];
+                    fileName: string;
+                    /** Format: uint32 */
+                    height: number;
+                    imageId: string;
+                    knownPaths: string[];
+                    mediaType: string;
+                    sourceMemberships?: string[] | null;
+                    /** Format: uint32 */
+                    width: number;
+                };
+            };
+            imbalance?: {
+                enforce: boolean;
+                /** Format: uint64 */
+                maxDifference: number;
+            } | null;
+            labelClasses: {
+                description?: string | null;
+                classId: string;
+                color: string;
+                name: string;
+            }[];
+            migrationHistory: {
+                /** Format: date-time */
+                appliedAt: string;
+                /** Format: uint32 */
+                fromVersion: number;
+                name: string;
+                /** Format: uint32 */
+                toVersion: number;
+            }[];
+            name: string;
+            prelabelConfigs: {
+                availableToAnnotators: boolean;
+                configId: string;
+                execution: {
+                    command: string[];
+                    /** @enum {string} */
+                    mode: "server_side";
+                } | {
+                    /** @enum {string} */
+                    acceleration: "web_gpu_preferred" | "wasm_cpu_fallback";
+                    /** @enum {string} */
+                    mode: "browser_local";
+                };
+                model: {
+                    displayName: string;
+                    location: string;
+                    modelId: string;
+                    version?: string | null;
+                };
+                name: string;
+                outputProcessing: {
+                    /** Format: float */
+                    confidenceThreshold: number;
+                    /** Format: float */
+                    suppressOverlapsIou?: number | null;
+                };
+                /**
+                 * @description Missing on historical configuration. Such configurations cannot execute a model.
+                 * @default null
+                 */
+                yolo?: {
+                    /** Format: uint32 */
+                    classCount?: number | null;
+                    /** @description Legacy positional mapping, retained when reading existing configurations. */
+                    classIds?: string[];
+                    classMappings?: {
+                        classId: string;
+                        /** Format: uint32 */
+                        modelClassId: number;
+                    }[];
+                    /** Format: uint32 */
+                    inputSize: number;
+                    /** @default [] */
+                    keypoints?: string[];
+                    modelDigest?: string | null;
+                    outputName?: string | null;
+                } | null;
+            }[];
+            /**
+             * Format: uint
+             * @default 2
+             */
+            preloadQueueSize?: number;
+            roleAssignments: {
+                /** Format: date-time */
+                assignedAt: string;
+                assignedBy?: string | null;
+                datasetId: string;
+                roles: ("annotator" | "reviewer" | "adjudicator" | "data_admin")[];
+                userId: string;
+            }[];
+            /** Format: uint32 */
+            schemaVersion: number;
+            tasks: {
+                /** @enum {string} */
+                annotationType: "bounding_box" | "skeleton";
+                classIds: string[];
+                enabled: boolean;
+                instructions: {
+                    title: string;
+                    exampleImages: string[];
+                    exampleText: string;
+                };
+                manualBoxGuideMigration?: {
+                    allowExclusion: boolean;
+                    /** @enum {string} */
+                    cardinality: "exactly_one";
+                    guideTaskId: string;
+                    /** @enum {string} */
+                    sequence: "imported_spatial_order_v1";
+                } | null;
+                name: string;
+                prelabelConfigIds: string[];
+                review: {
+                    allowReviewerCorrections: boolean;
+                    /** @enum {string} */
+                    workflow: "none" | "approval" | "independent_agreement";
+                };
+                skeleton?: {
+                    allowAbsent: boolean;
+                    allowHidden: boolean;
+                    edges: {
+                        from: string;
+                        to: string;
+                    }[];
+                    keypoints: {
+                        name: string;
+                        required: boolean;
+                    }[];
+                } | null;
+                taskId: string;
+            }[];
+            /** Format: date-time */
+            updatedAt: string;
+            /**
+             * @default {
+             *       "historyDepth": 5,
+             *       "maxPendingOverviews": null
+             *     }
+             */
+            workflowQueue?: {
+                /**
+                 * Format: uint
+                 * @default 5
+                 */
+                historyDepth?: number;
+                /**
+                 * Format: uint
+                 * @description Images awaiting Overview, not the number of objects they contain.
+                 * @default null
+                 */
+                maxPendingOverviews?: number | null;
+                /** Format: uint8 */
+                switchDwell?: number;
+            };
+        };
         /**
          * @description A role in one dataset. `adjudicator` is retired: it is still reported for
          *      accounts that hold it, and grants no current workflow.
@@ -1566,6 +1929,19 @@ export interface components {
              * @description Saturates at the unsigned 32-bit limit.
              */
             totalImages: number;
+        };
+        DatasetUser: {
+            account: {
+                /** Format: date-time */
+                createdAt: string;
+                displayName: string;
+                githubLogin?: string | null;
+                githubUserId?: string | null;
+                /** Format: date-time */
+                updatedAt: string;
+                userId: string;
+            };
+            roles: ("annotator" | "reviewer" | "adjudicator" | "data_admin")[];
         };
         /** @description Full-width unsigned counters travel as decimal strings in the HTTP contract. */
         DecimalU64: string;
@@ -1622,6 +1998,12 @@ export interface components {
             skipped: number;
             /** Format: uint32 */
             tasks: number;
+        };
+        DuplicateImage: {
+            blake3: string;
+            canonicalPath: string;
+            duplicatePath: string;
+            imageId: string;
         };
         EditorAnnotation: {
             annotationId: string;
@@ -1855,6 +2237,12 @@ export interface components {
             reviewOnly: number;
             /** Format: uint32 */
             waitingForPreparation: number;
+        };
+        ImageConversion: {
+            companionReviews: components["schemas"]["VersionReviewReceipt"][];
+            discoveries: components["schemas"]["ConversionDiscovery"][];
+            guides: components["schemas"]["ConversionGuide"][];
+            overviewConfirmed: boolean;
         };
         ImagePath: {
             dataset_id: string;
@@ -2097,6 +2485,15 @@ export interface components {
             /** Format: uint32 */
             unreadable: number;
         };
+        IngestReport: {
+            changedPaths: components["schemas"]["ChangedPath"][];
+            /** Format: uint */
+            discoveredFiles: number;
+            duplicateFiles: components["schemas"]["DuplicateImage"][];
+            /** Format: uint */
+            newImages: number;
+            unreadableFiles: string[];
+        };
         InspectionAdminColumns: {
             bytes: components["schemas"]["DecimalU64"];
             canonicalPath: string;
@@ -2278,6 +2675,8 @@ export interface components {
         };
         JobResource: {
             cancelable: boolean;
+            /** Format: int64 */
+            createdAtMs?: number | null;
             creator: string;
             dataset?: string | null;
             /** @description Resolve against the configured API base directory (including its trailing slash). */
@@ -2315,8 +2714,59 @@ export interface components {
             /** Format: uint16 */
             revision: number;
         };
+        LegacyKeybindings: {
+            bindings: {
+                bindings: {
+                    [key: string]: {
+                        alt: boolean;
+                        command: boolean;
+                        ctrl: boolean;
+                        key: string;
+                        shift: boolean;
+                    };
+                };
+                continueWithOtherWorkflows?: boolean;
+                /**
+                 * @default control
+                 * @enum {string}
+                 */
+                panDragModifier?: "control" | "alt" | "shift" | "command";
+                /** Format: uint32 */
+                schemaVersion: number;
+                userId: string;
+            };
+            datasetId: string;
+            name: string;
+        };
         /** @enum {string} */
         MissingKeypointNamesPolicy: "block" | "generate_indexed";
+        ModelInspection: {
+            /** Format: uint32 */
+            inputSize?: number | null;
+            inputs: {
+                dataType: string;
+                name: string;
+                shape: (number | null)[];
+            }[];
+            modelDigest: string;
+            outputs: {
+                problem?: string | null;
+                profile?: {
+                    /** Format: uint32 */
+                    classCount: number;
+                    /** @description Empty when class names are unavailable; numeric output IDs remain authoritative. */
+                    classNames: string[];
+                    /** Format: uint32 */
+                    keypointCount: number;
+                } | null;
+                tensor: {
+                    dataType: string;
+                    name: string;
+                    shape: (number | null)[];
+                };
+            }[];
+            problem?: string | null;
+        };
         OAuthCallback: {
             code: string;
             state: string;
@@ -2390,6 +2840,9 @@ export interface components {
             runId?: string | null;
             updatedAt?: string | null;
             workflowId: string;
+        };
+        PrelabelModelCheckRequest: {
+            location: string;
         };
         Preparation: {
             /** @constant */
@@ -2897,6 +3350,11 @@ export interface components {
             skeletonMappings: components["schemas"]["ImportSkeletonMappingRequest"][];
             taskMappings: components["schemas"]["ImportTaskMappingRequest"][];
         };
+        UploadQuery: {
+            /** @default true */
+            ingest?: boolean;
+            root: string;
+        };
         VersionReviewReceipt: {
             annotationId: string;
             decision: components["schemas"]["EffectiveDecision"];
@@ -2929,6 +3387,38 @@ export interface components {
             /** Format: uint32 */
             needsReviewNext: number;
             taskId: string;
+        };
+        WorkflowReasonAuthor: {
+            githubLogin?: string | null;
+            githubUserId?: string | null;
+        };
+        /** @description Saved explanation with current, public author presentation. Never persisted. */
+        WorkflowReasonEntry: {
+            /** @enum {string} */
+            action: "annotation_edit" | "annotation_deletion" | "review_comment" | "review_revision_comment" | "reviewer_correction" | "migration_exclusion" | "work_returned_to_review" | "imported_task_reopened" | "import_coverage_included";
+            actorUserId: string;
+            annotationId?: string | null;
+            /** @default null */
+            author?: components["schemas"]["WorkflowReasonAuthor"] | null;
+            /** @enum {string|null} */
+            category?: "no_valid_skeleton" | "insufficient_visible_features" | "invalid_source_box" | "duplicate_source_object" | "object_not_present" | "other" | null;
+            currentExclusion: boolean;
+            currentRound: boolean;
+            eventId: string;
+            /** Format: uint64 */
+            eventSequence: number;
+            imageId: string;
+            objectGroupId?: string | null;
+            /**
+             * @default null
+             * @enum {string|null}
+             */
+            reviewDecision?: "approved" | "rejected" | null;
+            superseded: boolean;
+            taskId?: string | null;
+            text?: string | null;
+            /** Format: date-time */
+            timestamp: string;
         };
         WorkspaceConfirmation: {
             expectedRevision: string;
@@ -7821,6 +8311,503 @@ export interface operations {
             };
             /** @description Stored export archive exceeds the configured size limit (archiveTooLarge) */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getDataset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetRead"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getDatasetHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listDatasetUsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetUser"][];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listDatasetUsersHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    imageReasons: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowReasonEntry"][];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    imageReasonsHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    inspectModel: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrelabelModelCheckRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelInspection"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    uploadDatasetImages: {
+        parameters: {
+            query: {
+                ingest?: boolean;
+                root: string;
+            };
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    files: string[];
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestReport"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getKeybindings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BindingRead"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    saveKeybindings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BindingRead"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BindingRead"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getKeybindingsHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    legacyKeybindings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyKeybindings"][];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    legacyKeybindingsHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    datasetKeybindings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BindingRead"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    saveDatasetKeybindings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BindingRead"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BindingRead"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    datasetKeybindingsHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

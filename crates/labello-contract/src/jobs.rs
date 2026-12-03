@@ -87,6 +87,9 @@ pub struct ImportProgress {
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JobResource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -9007199254740991_i64, max = 9007199254740991_i64))]
+    pub created_at_ms: Option<i64>,
     pub id: String,
     pub kind: JobKind,
     pub dataset: Option<String>,
@@ -109,9 +112,25 @@ pub enum RecoveryAction {
     EditImport,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionWorkflows {
+    pub source: ConversionWorkflow,
+    pub destination: ConversionWorkflow,
+    pub copied: Option<ConversionWorkflow>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct ConversionWorkflow {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversionCounts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflows: Option<ConversionWorkflows>,
     pub outstanding: u32,
     pub images: u32,
     pub pending: u32,
@@ -119,6 +138,8 @@ pub struct ConversionCounts {
     pub excluded: u32,
     pub conflicts: u32,
     pub blockers: Vec<ConversionBlocker>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocker_codes: Vec<ConversionBlockerCode>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -126,6 +147,68 @@ pub struct ConversionCounts {
 pub enum ConversionBlocker {
     ConfigurationChanged,
     Ineligible(String),
+}
+
+impl ConversionCounts {
+    pub fn record_blocker(&mut self, code: ConversionBlockerCode) {
+        let blocker = match code {
+            ConversionBlockerCode::ConfigurationChanged => ConversionBlocker::ConfigurationChanged,
+            _ => ConversionBlocker::Ineligible(code.message().into()),
+        };
+        self.blockers.push(blocker);
+        self.blocker_codes.push(code);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ConversionBlockerCode {
+    ConfigurationChanged,
+    UpgradeRequired,
+    SourceMissing,
+    InvalidDestination,
+    CopyMissing,
+    DestinationChoice,
+    TemplateMissing,
+    UnsupportedKinds,
+    UnsupportedSelection,
+    IncompatibleWorkflows,
+    IncompatibleClass,
+    DifferentGuides,
+    DestinationUsed,
+    DestinationChanged,
+    GuideLimit,
+    GuideMissing,
+    ImageReserved,
+    GuideChanged,
+    TaskReserved,
+}
+impl ConversionBlockerCode {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::UpgradeRequired => "Upgrade the dataset to v4 before converting a task",
+            Self::SourceMissing => "Source task is missing",
+            Self::InvalidDestination => "Invalid destination task ID",
+            Self::CopyMissing => "Skeleton workflow is missing",
+            Self::DestinationChoice => {
+                "Choose an existing destination or a new task ID and skeleton workflow"
+            }
+            Self::TemplateMissing => "Map the destination template before conversion",
+            Self::UnsupportedKinds => "These task kinds cannot be converted",
+            Self::UnsupportedSelection => "Conversion does not support selecting existing guides",
+            Self::IncompatibleWorkflows => "Select enabled workflows with compatible guide tasks",
+            Self::IncompatibleClass => "Source and destination must use the same single class",
+            Self::DifferentGuides => "Destination already uses different guides",
+            Self::DestinationUsed => "Destination already has annotation work",
+            Self::DestinationChanged => "Destination gained work after conversion started",
+            Self::GuideLimit => "Too many guides on one image",
+            Self::GuideMissing => "Guide is missing",
+            Self::ConfigurationChanged => "Conversion task configuration changed",
+            Self::ImageReserved => "Image belongs to a different conversion",
+            Self::GuideChanged => "Guide identity conflicts with the frozen selection",
+            Self::TaskReserved => "This task already belongs to a conversion",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]

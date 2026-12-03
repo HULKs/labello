@@ -22,10 +22,11 @@ pub(crate) fn failure(error: PrelabelFailure) -> ApiError {
 
 pub(super) async fn inspect_model(
     State(state): State<ApiState>,
-    Path(dataset_id): Path<DatasetId>,
+    Path(DatasetPath { dataset_id }): Path<DatasetPath>,
     headers: HeaderMap,
     Json(request): Json<labello_client::PrelabelModelCheckRequest>,
-) -> ApiResult<Json<labello_domain::PrelabelModelInspection>> {
+) -> ApiResult<Json<ModelInspection>> {
+    let dataset_id = DatasetId::from(dataset_id);
     let actor = actor_from_headers(&state, &headers)?;
     let repo = state.repo(&dataset_id)?;
     ensure_dataset_role(
@@ -33,7 +34,7 @@ pub(super) async fn inspect_model(
         &actor,
         DatasetRole::DataAdmin,
     )?;
-    Ok(Json(
+    super::contract::exact_json(ModelInspection(
         state
             .prelabel_service()?
             .inspect_model(&request.location)

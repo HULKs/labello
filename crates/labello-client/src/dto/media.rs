@@ -40,10 +40,12 @@ pub struct ImagePreview {
     pub rgba: Vec<u8>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct IngestReport {
+    #[schemars(range(max = 9007199254740991_u64))]
     pub discovered_files: usize,
+    #[schemars(range(max = 9007199254740991_u64))]
     pub new_images: usize,
     pub duplicate_files: Vec<DuplicateImage>,
     pub changed_paths: Vec<ChangedPath>,
@@ -68,16 +70,17 @@ pub struct IngestJob {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateImage {
+    #[schemars(schema_with = "crate::wire_schema::<ImageId>")]
     pub image_id: ImageId,
     pub canonical_path: String,
     pub duplicate_path: String,
     pub blake3: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangedPath {
     pub relative_path: String,

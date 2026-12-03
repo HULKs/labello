@@ -215,3 +215,43 @@ pub(super) fn validate_prelabels(
 
     Ok(())
 }
+
+pub(super) fn replace_tasks(
+    metadata: &mut DatasetMetadata,
+    tasks: Vec<TaskDefinition>,
+) -> ApiResult<()> {
+    if metadata.schema_version == labello_domain::POSE_SCHEMA_VERSION {
+        for (id, history) in &metadata.pose_templates {
+            let Some((index, task)) = tasks.iter().enumerate().find(|(_, t)| &t.task_id == id)
+            else {
+                return Err(invalid("tasks", "pinnedTemplate"));
+            };
+            if task.annotation_type != labello_domain::AnnotationType::Skeleton
+                || task.skeleton.as_ref() != history.revisions.last().map(|r| &r.layout)
+            {
+                return Err(invalid(
+                    &format!("tasks[{index}].skeleton"),
+                    "pinnedTemplate",
+                ));
+            }
+        }
+        for (index, task) in tasks.iter().enumerate() {
+            if task.annotation_type == labello_domain::AnnotationType::Skeleton
+                && !metadata.pose_templates.contains_key(&task.task_id)
+            {
+                let revision = labello_domain::TemplateRevision::from_task(task)
+                    .ok_or_else(|| invalid(&format!("tasks[{index}].skeleton"), "invalidLayout"))?;
+                metadata.pose_templates.insert(
+                    task.task_id.clone(),
+                    labello_domain::TemplateHistory {
+                        revisions: vec![revision],
+                        mappings: Vec::new(),
+                        presentation: Default::default(),
+                    },
+                );
+            }
+        }
+    }
+    metadata.tasks = tasks;
+    Ok(())
+}

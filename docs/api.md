@@ -964,7 +964,7 @@ original job while its control exists. Changed inputs conflict. Admission
 allows one active scan per dataset and four across the server.
 
 `GET /jobs?limit=50&before={id}` returns visible jobs newest first. Use the
-last ID as the exclusive cursor. Page sizes range from 1 to 100.
+last visible ID as the exclusive cursor. Ordering uses creation time in milliseconds, then descending ID for ties. Imports use their durable creation timestamp even when their ID is random. Older snapshot and conversion controls use the creation time encoded in their UUIDv7 ID. Page sizes range from 1 to 100.
 `GET /jobs/{id}` returns the kind, dataset, creator, phase, progress,
 cancelability, outcome, next action and diagnostics link. Resolve the link against the API base directory (for example, `/` or `/api/`). Ingest diagnostics
 at `GET /jobs/{id}/diagnostics` count new, restored and detached images,
@@ -991,7 +991,9 @@ Dataset data admins can preview a conversion with
 `sourceTask`, and `destinationTask`. For a new destination, `copyWorkflow`
 names the skeleton workflow to copy. The response counts images, pending guides,
 annotated guides, exclusions, outstanding Objects visits and conflicts, and lists
-admission blockers and an opaque `revision`. A `configurationChanged` blocker means the saved conversion no longer matches the source or destination configuration. Outstanding visits include unresolved correction-pass items.
+admission blockers and an opaque `revision`. A `configurationChanged` blocker means the saved conversion no longer matches the source or destination configuration. Outstanding visits include unresolved correction-pass items. New previews with blockers return machine-readable `blockerCodes` in the same order as the existing `blockers` entries. Older controls may only have `blockers`. Preview and job conversion counts include `workflows` with source, destination and optional copied workflow IDs and display names. Historical controls may omit this field.
+
+On an assigned converted workflow, annotators and reviewers receive `editor.conversion` for the assignment’s image and task. Its guides exclude skipped groups and include the source geometry, frozen revision, disposition and reserved output ID, including excluded guides at Overview. Count annotated and excluded dispositions toward resolved guides. Discoveries are separate. Each discovery identifies the current pose and linked box versions, the pose revision used for derivation, and whether the box is derived, independent (edited or reviewed), or missing. The `companionReviews` list gives effective review receipts for the current linked box versions, with the pass, reviewer, timestamp and decision. Overview confirmation is reported separately. In review Overview, an excluded guide with a live source and no outstanding dependency can be posed through `submitCorrection` with its object group ID and expected disposition version. The server applies the captured template and reserved output ID in the review transaction.
 
 `POST /jobs/conversion` takes the preview’s `revision`, the same selection in `task`, and a UUID in
 `operationId`. The returned conversion job supports the usual activity,

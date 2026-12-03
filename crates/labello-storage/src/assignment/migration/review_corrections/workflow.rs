@@ -242,6 +242,7 @@ impl DatasetRepository {
             primary_index,
             &primary,
             now,
+            context.assignment_id,
             Some(task),
         )
         .await

@@ -255,6 +255,7 @@ impl ImportJob {
         };
         let processed = u32::try_from(self.accepted_files).unwrap_or(u32::MAX);
         JobResource {
+            created_at_ms: Some(self.created_at.timestamp_millis()),
             id: self.import_id.to_string(),
             kind: JobKind::Import,
             dataset: None,

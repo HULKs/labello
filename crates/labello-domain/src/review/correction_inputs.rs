@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 pub(crate) struct CorrectionInputs {
     annotations: BTreeMap<AnnotationId, Option<AnnotationInput>>,
     groups: BTreeMap<ObjectGroupId, GroupInput>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    companion_changes: BTreeMap<AnnotationId, AnnotationId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -285,6 +287,52 @@ impl ImageState {
                     "correction has no matching event batch".into(),
                 )
             })?;
+        for (changed_task, changes) in &batch.tasks {
+            if changed_task == task {
+                continue;
+            }
+            let valid = !changes.annotations.is_empty()
+                && changes.groups.is_empty()
+                && changes.annotations.iter().all(|(id, before)| {
+                    let Some(source) = changes.companion_changes.get(id) else {
+                        return false;
+                    };
+                    let Some(link) = self.migration_companions.get(source) else {
+                        return false;
+                    };
+                    let Some(box_version) = self.current_annotation(id) else {
+                        return false;
+                    };
+                    &link.migration_task_id == task
+                        && &link.guide_task_id == changed_task
+                        && &link.box_annotation_id == id
+                        && submission.changes.iter().any(|change| match change {
+                            ReviewCorrectionChange::Edit { annotation_id, .. }
+                            | ReviewCorrectionChange::Add { annotation_id, .. } => {
+                                annotation_id == source
+                                    && !box_version.deleted
+                                    && before
+                                        .as_ref()
+                                        .map_or(Some(1), |old| old.version.checked_add(1))
+                                        == Some(box_version.version)
+                                    && self.migration_companion_is_derived(source)
+                            }
+                            ReviewCorrectionChange::Remove { annotation_id, .. } => {
+                                annotation_id == source
+                                    && box_version.deleted
+                                    && before.as_ref().is_some_and(|old| {
+                                        !old.deleted && old.version == box_version.version
+                                    })
+                            }
+                            _ => false,
+                        })
+                });
+            if !valid {
+                return Err(DomainError::InvalidReviewerCorrection(
+                    "correction changed another task".into(),
+                ));
+            }
+        }
         let inputs = batch.tasks.get(task).ok_or_else(|| {
             DomainError::InvalidReviewerCorrection("correction has no matching task changes".into())
         })?;
@@ -312,9 +360,15 @@ impl ImageState {
         }
         let mut inputs = CorrectionInputs::default();
         let task = match &event.payload {
-            EventPayload::AnnotationVersionCreated { annotation: a, .. }
-                if matches!(a.revision_source, RevisionSource::ReviewerCorrection { .. }) =>
-            {
+            EventPayload::AnnotationVersionCreated { annotation: a, .. } => {
+                if let RevisionSource::MigrationSkeleton { annotation_id, .. } = &a.revision_source
+                    && (self.current_annotation(&a.annotation_id).is_none()
+                        || self.migration_companion_is_derived(annotation_id))
+                {
+                    inputs
+                        .companion_changes
+                        .insert(a.annotation_id.clone(), annotation_id.clone());
+                }
                 inputs.record_annotation(
                     self,
                     &a.task_id,
@@ -325,6 +379,16 @@ impl ImageState {
             }
             EventPayload::AnnotationDeleted { annotation_id, .. } => {
                 let a = self.current_annotation(annotation_id)?;
+                if let RevisionSource::MigrationSkeleton {
+                    annotation_id: source,
+                    ..
+                } = &a.revision_source
+                    && self.migration_companion_is_derived(source)
+                {
+                    inputs
+                        .companion_changes
+                        .insert(annotation_id.clone(), source.clone());
+                }
                 inputs.record_annotation(
                     self,
                     &a.task_id,
@@ -380,6 +444,7 @@ impl ImageState {
         };
         if let Some((task, inputs)) = observed {
             let first = batch.tasks.entry(task).or_default();
+            first.companion_changes.extend(inputs.companion_changes);
             for (id, before) in inputs.annotations {
                 first.annotations.entry(id).or_insert(before);
             }
@@ -387,9 +452,7 @@ impl ImageState {
                 first.groups.entry(id).or_insert(before);
             }
         }
-        if batch.target_fingerprint.is_some() || !batch.tasks.is_empty() {
-            batch.next_index = index + 1;
-            self.correction_batch = Some(batch);
-        }
+        batch.next_index = index + 1;
+        self.correction_batch = Some(batch);
     }
 }

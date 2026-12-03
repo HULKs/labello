@@ -301,3 +301,5 @@ New prelabel acceptance requires signed evidence. The online annotation batch ve
 ordinary event or offline synchronization requests.
 
 External prediction-file import is outside this feature's scope.
+
+The prediction dry-run revision includes the modification time of each available selected image, read from the opened file. A timestamp change invalidates admission under the earlier revision even when file size stays constant. Execution still verifies the image content hash.

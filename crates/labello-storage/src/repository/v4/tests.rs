@@ -1080,3 +1080,66 @@ async fn earlier_active_root_requires_a_fresh_activation_after_work_upgrade() {
         );
     }
 }
+
+// The base binary (5ba61465) wrote these artifacts using fixture(path, 3).
+// One upgrade stopped at the States crash boundary, the other returned from upgrade_v4.
+#[tokio::test]
+async fn generation_three_journals_resume_and_activate_against_unchanged_history() {
+    let artifacts =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v4-generation-three");
+    for (phase, resume) in [("states", true), ("verified", false), ("verified", true)] {
+        for changed in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let repo = fixture(root.path(), 3).await;
+            let image = ImageId::from("img_1");
+            let journal_path = repo.v4_directory().join(JOURNAL);
+            let original_journal =
+                std::fs::read(artifacts.join(format!("{phase}-journal.json"))).unwrap();
+            crate::fsjson::write_bytes_atomic(&journal_path, &original_journal)
+                .await
+                .unwrap();
+            std::fs::copy(
+                artifacts.join(format!("{phase}-config.toml")),
+                repo.dataset_path(),
+            )
+            .unwrap();
+            std::fs::copy(artifacts.join("index.json"), repo.images_index_path()).unwrap();
+            std::fs::copy(artifacts.join("cache.json"), repo.state_path(&image)).unwrap();
+            write_json_atomic(&repo.schema_path(), &labello_domain::v4_schema_bundle())
+                .await
+                .unwrap();
+            let sealed = repo.v4_journal().await.unwrap().unwrap().report;
+            assert_eq!(repo.v4_report().await.unwrap(), sealed);
+            assert_eq!(
+                std::fs::read(repo.state_path(&image)).unwrap(),
+                std::fs::read(artifacts.join("cache.json")).unwrap()
+            );
+            if changed {
+                // Both logs decode to exactly the same events. The sealed report also pins their bytes.
+                std::fs::write(repo.events_path(&image), format!(" {EVENTS}")).unwrap();
+            }
+            let result = if resume {
+                repo.upgrade_v4().await.map(|_| ())
+            } else {
+                repo.activate_v4().await
+            };
+            if changed {
+                assert!(result.is_err(), "{phase} accepted changed history");
+                assert_eq!(std::fs::read(&journal_path).unwrap(), original_journal);
+                continue;
+            }
+            result.unwrap();
+            repo.activate_v4().await.unwrap();
+            let cache: ImageState = read_json(&repo.state_path(&image)).await.unwrap();
+            assert_eq!(
+                cache.review_projection_version,
+                labello_domain::REVIEW_PROJECTION_VERSION
+            );
+            assert_eq!(cache, repo.rebuild_image_state(&image).await.unwrap());
+            assert_eq!(
+                std::fs::read(repo.events_path(&image)).unwrap(),
+                EVENTS.as_bytes()
+            );
+        }
+    }
+}

@@ -80,20 +80,26 @@ pub(super) async fn statistics(
 pub(super) async fn keybindings(
     State(state): State<ApiState>,
     headers: HeaderMap,
-) -> ApiResult<impl IntoResponse> {
+) -> ApiResult<([(header::HeaderName, &'static str); 1], Json<BindingRead>)> {
     let actor = actor_from_headers(&state, &headers)?;
     let value = state
         .preferences
         .load(&actor.user_id)
         .await?
         .unwrap_or_else(|| KeybindingSet::defaults_for(actor.user_id));
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(value)))
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(BindingRead(value)),
+    ))
 }
 
 pub(super) async fn legacy_keybindings(
     State(state): State<ApiState>,
     headers: HeaderMap,
-) -> ApiResult<impl IntoResponse> {
+) -> ApiResult<(
+    [(header::HeaderName, &'static str); 1],
+    Json<Vec<labello_client::LegacyKeybindings>>,
+)> {
     let actor = actor_from_headers(&state, &headers)?;
     let mut legacy = Vec::new();
     if state.preferences.load(&actor.user_id).await?.is_none() {
@@ -114,12 +120,12 @@ pub(super) async fn legacy_keybindings(
 pub(super) async fn save_keybindings(
     State(state): State<ApiState>,
     headers: HeaderMap,
-    Json(mut bindings): Json<KeybindingSet>,
-) -> ApiResult<Json<KeybindingSet>> {
+    Json(BindingRead(mut bindings)): Json<BindingRead>,
+) -> ApiResult<Json<BindingRead>> {
     let actor = actor_from_headers(&state, &headers)?;
     validate_bindings(&mut bindings, &actor.user_id)?;
     state.preferences.save(&bindings).await?;
-    Ok(Json(bindings))
+    Ok(Json(BindingRead(bindings)))
 }
 
 pub(super) fn validate_bindings(bindings: &mut KeybindingSet, user: &UserId) -> ApiResult<()> {

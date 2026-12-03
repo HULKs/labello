@@ -33,16 +33,30 @@ macro_rules! contract_schema {
             fn schema_name() -> std::borrow::Cow<'static, str> {
                 stringify!($ty).into()
             }
-            fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-                let mut settings = domain_schema::r#gen::SchemaSettings::draft07();
-                settings.inline_subschemas = true;
-                let schema = settings.into_generator().subschema_for::<Self>();
-                serde_json::from_value(serde_json::to_value(schema).expect("domain schema"))
-                    .expect("JSON schema")
+            fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                labello_client::wire_schema::<Self>(generator)
             }
         }
     };
 }
+
+#[derive(serde::Serialize, serde::Deserialize, domain_schema::JsonSchema)]
+#[schemars(crate = "domain_schema")]
+#[serde(transparent)]
+struct DatasetRead(DatasetMetadata);
+contract_schema!(DatasetRead);
+
+#[derive(serde::Serialize, serde::Deserialize, domain_schema::JsonSchema)]
+#[schemars(crate = "domain_schema")]
+#[serde(transparent)]
+struct BindingRead(labello_domain::KeybindingSet);
+contract_schema!(BindingRead);
+
+#[derive(serde::Serialize, domain_schema::JsonSchema)]
+#[schemars(crate = "domain_schema")]
+#[serde(transparent)]
+struct ModelInspection(labello_domain::PrelabelModelInspection);
+contract_schema!(ModelInspection);
 
 mod admin_config;
 mod admin_schema;
@@ -238,9 +252,10 @@ async fn logout(
 
 async fn list_dataset_users(
     State(state): State<ApiState>,
-    Path(dataset_id): Path<DatasetId>,
+    Path(DatasetPath { dataset_id }): Path<DatasetPath>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Vec<DatasetUser>>> {
+    let dataset_id = DatasetId::from(dataset_id);
     let actor = actor_from_headers(&state, &headers)?;
     let metadata = state.repo(&dataset_id)?.load_dataset_config().await?;
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
@@ -554,14 +569,15 @@ async fn list_datasets(
 
 async fn get_dataset(
     State(state): State<ApiState>,
-    Path(dataset_id): Path<DatasetId>,
+    Path(DatasetPath { dataset_id }): Path<DatasetPath>,
     headers: HeaderMap,
-) -> ApiResult<Json<DatasetMetadata>> {
+) -> ApiResult<Json<DatasetRead>> {
+    let dataset_id = DatasetId::from(dataset_id);
     let actor = actor_from_headers(&state, &headers)?;
     let repo = state.repo(&dataset_id)?;
     let metadata = repo.load_dataset_config().await?;
     ensure_any_dataset_role(&metadata, &actor)?;
-    Ok(Json(sanitize_dataset(metadata, &actor)))
+    contract::exact_json(DatasetRead(sanitize_dataset(metadata, &actor)))
 }
 
 async fn get_admin_dataset(
@@ -633,7 +649,7 @@ fn apply_config(
     metadata.name = request.name;
     metadata.image_roots = normalize_roots(request.image_roots);
     metadata.label_classes = request.label_classes;
-    metadata.tasks = request.tasks;
+    admin_schema::replace_tasks(metadata, request.tasks)?;
     metadata.role_assignments = request.role_assignments;
     metadata.imbalance = request.imbalance;
     metadata.preload_queue_size = request.preload_queue_size;
@@ -881,10 +897,10 @@ async fn add_task(
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
     validate_enabled_task(&task)?;
     validate_prelabel_selection(&task, None)?;
-    metadata
-        .tasks
-        .retain(|existing| existing.task_id != task.task_id);
-    metadata.tasks.push(task.clone());
+    let mut tasks = metadata.tasks.clone();
+    tasks.retain(|existing| existing.task_id != task.task_id);
+    tasks.push(task.clone());
+    admin_schema::replace_tasks(&mut metadata, tasks)?;
     validate_annotation_schema(
         &metadata.label_classes,
         &metadata.label_classes,

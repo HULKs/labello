@@ -41,6 +41,10 @@ fn count(n: usize) -> u32 {
 impl IngestControl {
     pub fn resource(&self) -> JobResource {
         JobResource {
+            created_at_ms: self
+                .id
+                .get_timestamp()
+                .map(|t| t.to_unix().0 as i64 * 1000 + i64::from(t.to_unix().1 / 1_000_000)),
             id: self.id.to_string(),
             kind: JobKind::Ingest,
             dataset: Some(self.dataset.to_string()),

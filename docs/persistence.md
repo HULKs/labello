@@ -287,7 +287,7 @@ target inputs observed so far in `correctionBatch`. For new item-queue batches
 this includes the target fingerprint computed before the first change. The
 receipt consumes these inputs.
 These intermediate facts are derived from the event prefix. The v4 rehearsal
-digest omits this field to preserve comparisons with previously pinned reports.
+digest omits this field and serializes the cache generation as 3, the encoding used by sealed migration reports. Offline recovery and activation rebuild older caches from authoritative events, reread them for equality, and verify the original report before advancing the journal.
 
 The read-only `report` command hashes each raw event log and every successive
 replayed state in image ID order. It includes index entries in
@@ -637,10 +637,10 @@ entries without that field default to server CPU. Neither change rewrites events
 
 Schema-3 workflow events preserve source preparation, seen markers, item contexts,
 partial object geometry, provisional Overview/reviewer edits, exact confirmations
-and review exceptions. All are derived into `state.json` with projection version 3,
+and review exceptions. All are derived into `state.json` with projection version 4,
 including completed Objects preserved through Overview edits and contribution
 tracking that excludes empty edit proposals.
-A cache using an earlier projection is replayed even if its event sequence matches.
+A cache using an earlier projection is replayed even if its event sequence matches. Version 4 rechecks correction batches against the reviewed task and its derived companions.
 Snapshots and offline bundles retain these fields. See
 [workflow events](event-history.md#objects-and-overview-events) for replay semantics.
 

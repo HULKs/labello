@@ -296,16 +296,17 @@ pub struct CorrectionRequest {
 }
 
 /// Saved explanation with current, public author presentation. Never persisted.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowReasonEntry {
     #[serde(flatten)]
+    #[schemars(schema_with = "crate::wire_schema::<labello_domain::WorkflowReason>")]
     pub reason: labello_domain::WorkflowReason,
     #[serde(default)]
     pub author: Option<WorkflowReasonAuthor>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowReasonAuthor {
     pub github_login: Option<String>,

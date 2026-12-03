@@ -726,6 +726,8 @@ async fn preview_pins_selection_and_shared_jobs_deliver_only_to_dataset_admins()
     let mut summary = summary;
     summary["revision"] = json!("0".repeat(64));
     let mut job = resource;
+    assert!(job["createdAtMs"].is_i64());
+    job["createdAtMs"] = json!(1767225600000_i64);
     job["id"] = json!("export-job");
     job["diagnosticsLink"] = json!("datasets/export/exports/export-job/diagnostics");
     job["payload"]["export"]["expiresAt"] = json!("2026-01-01T00:00:00+00:00");

@@ -9,8 +9,8 @@ pub(super) struct Plan {
     pub images: Vec<(ImageId, ConversionSelection)>,
 }
 
-fn blocked(reason: &str) -> StorageError {
-    StorageError::AssignmentConflict(reason.into())
+fn blocked(reason: ConversionBlockerCode) -> StorageError {
+    StorageError::ConversionBlocked(reason)
 }
 
 impl Plan {
@@ -21,44 +21,38 @@ impl Plan {
         id: Uuid,
     ) -> StorageResult<(Self, ConversionCounts)> {
         if metadata.schema_version != POSE_SCHEMA_VERSION {
-            return Err(blocked(
-                "Upgrade the dataset to v4 before converting a task",
-            ));
+            return Err(blocked(ConversionBlockerCode::UpgradeRequired));
         }
         let source = metadata
             .task(&input.source_task.clone().into())
-            .ok_or_else(|| blocked("Source task is missing"))?
+            .ok_or_else(|| blocked(ConversionBlockerCode::SourceMissing))?
             .clone();
         let destination_id = TaskId::from(input.destination_task.clone());
         destination_id
             .validate_path_segment()
-            .map_err(|_| blocked("Invalid destination task ID"))?;
+            .map_err(|_| blocked(ConversionBlockerCode::InvalidDestination))?;
         let original = metadata.task(&destination_id).cloned();
         let owner = match (&original, &input.copy_workflow) {
             (Some(existing), None) => existing,
             (None, Some(copy)) => metadata
                 .task(&copy.clone().into())
-                .ok_or_else(|| blocked("Skeleton workflow is missing"))?,
+                .ok_or_else(|| blocked(ConversionBlockerCode::CopyMissing))?,
             _ => {
-                return Err(blocked(
-                    "Choose an existing destination or a new task ID and skeleton workflow",
-                ));
+                return Err(blocked(ConversionBlockerCode::DestinationChoice));
             }
         };
         let template = metadata
             .pose_templates
             .get(&owner.task_id)
             .cloned()
-            .ok_or_else(|| blocked("Map the destination template before conversion"))?;
+            .ok_or_else(|| blocked(ConversionBlockerCode::TemplateMissing))?;
         let descriptor = kinds::conversion(&source.annotation_type, &owner.annotation_type)
-            .ok_or_else(|| blocked("These task kinds cannot be converted"))?;
+            .ok_or_else(|| blocked(ConversionBlockerCode::UnsupportedKinds))?;
         if !matches!(
             descriptor.in_place_selection,
             kinds::FrozenSelection::SourceBoxesAtStart
         ) {
-            return Err(blocked(
-                "Conversion does not support selecting existing guides",
-            ));
+            return Err(blocked(ConversionBlockerCode::UnsupportedSelection));
         }
         let mut destination = owner.clone();
         destination.task_id = destination_id.clone();
@@ -79,14 +73,12 @@ impl Plan {
                 .and_then(|t| t.manual_box_guide_migration.as_ref())
                 .is_some_and(|old| old != &policy)
         {
-            return Err(blocked(
-                "Select enabled workflows with compatible guide tasks",
-            ));
+            return Err(blocked(ConversionBlockerCode::IncompatibleWorkflows));
         }
         destination.manual_box_guide_migration = Some(policy);
         destination
             .validate_manual_migration(&source)
-            .map_err(|_| blocked("Source and destination must use the same single class"))?;
+            .map_err(|_| blocked(ConversionBlockerCode::IncompatibleClass))?;
         let mut counts = ConversionCounts::default();
         let mut images = BTreeMap::new();
         let index = repo.load_images_index_shared().await?;
@@ -100,15 +92,13 @@ impl Plan {
             let state = repo.load_image_state(&record.image_id).await?;
             let set = if let Some(set) = state.migration_target_sets.get(&destination_id) {
                 if set.guide_task_id != source.task_id {
-                    return Err(blocked("Destination already uses different guides"));
+                    return Err(blocked(ConversionBlockerCode::DifferentGuides));
                 }
                 set.clone()
             } else {
                 if destination_used(&state, &destination_id) {
                     if counts.blockers.is_empty() {
-                        counts.blockers.push(ConversionBlocker::Ineligible(
-                            "Destination already has annotation work".into(),
-                        ));
+                        counts.record_blocker(ConversionBlockerCode::DestinationUsed);
                     }
                     continue;
                 }
@@ -128,7 +118,7 @@ impl Plan {
                     })
                     .collect::<Vec<_>>();
                 if boxes.len() > MAX_MIGRATION_TARGETS_PER_EVENT {
-                    return Err(blocked("Too many guides on one image"));
+                    return Err(blocked(ConversionBlockerCode::GuideLimit));
                 }
                 boxes.sort_by(|(a, x), (b, y)| {
                     a.y.total_cmp(&b.y)
@@ -173,7 +163,7 @@ impl Plan {
                         FrozenGuide::capture(
                             state
                                 .current_annotation(&t.guide_annotation_id)
-                                .ok_or_else(|| blocked("Guide is missing"))?,
+                                .ok_or_else(|| blocked(ConversionBlockerCode::GuideMissing))?,
                         ),
                     ))
                 })
@@ -214,7 +204,7 @@ impl Plan {
         self.check_config(metadata)?;
         let current = metadata.task(&self.destination.task_id);
         if current != Some(&self.destination) && current != Some(&self.staged_destination()) {
-            return Err(blocked("Destination changed during setup"));
+            return Err(blocked(ConversionBlockerCode::ConfigurationChanged));
         }
         Ok(())
     }
@@ -228,7 +218,7 @@ impl Plan {
             || current.is_some()
                 && metadata.pose_templates.get(&self.destination.task_id) != Some(&self.template)
         {
-            return Err(blocked("Conversion task configuration changed"));
+            return Err(blocked(ConversionBlockerCode::ConfigurationChanged));
         }
         Ok(())
     }
@@ -255,12 +245,12 @@ pub(super) fn needs_publication(
     let task = &selection.set.target_task_id;
     if let Some(existing) = state.conversions.get(task) {
         if existing != selection {
-            return Err(blocked("Image belongs to a different conversion"));
+            return Err(blocked(ConversionBlockerCode::ImageReserved));
         }
         return Ok(false);
     }
     if !state.migration_target_sets.contains_key(task) && destination_used(state, task) {
-        return Err(blocked("Destination gained work after conversion started"));
+        return Err(blocked(ConversionBlockerCode::DestinationChanged));
     }
     Ok(true)
 }
@@ -286,7 +276,7 @@ pub(super) fn observe_image(
         event.event_id = selection.event_id.clone();
         state
             .apply_event(&event)
-            .map_err(|_| blocked("Guide identity conflicts with the frozen selection"))?;
+            .map_err(|_| blocked(ConversionBlockerCode::GuideChanged))?;
     }
     counts.images = counts.images.saturating_add(1);
     let skipped = state.skipped_migration_groups(task);
