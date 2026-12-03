@@ -6,6 +6,8 @@ import type { WorkContent } from '../content.js';
 import {
 	annotationChanges,
 	dispositionChanges,
+	draftsOneObject,
+	reviewedId,
 	withChanges,
 	type Scene,
 	type SceneAdapter,
@@ -67,9 +69,17 @@ function objectsPass(input: SceneInput): Scene<BoxDraft> {
 function wholeImage(input: SceneInput): Scene<BoxDraft> {
 	const editor = input.item.editor!;
 	const role: BoxRole = input.editable ? 'editable' : 'locked';
-	const baseline = draftFromAnnotations(editor.annotations, input.original, role);
+	// A review of one object edits only that object; the others are context.
+	const focusId = reviewedId(input);
+	const roles = (objects: BoxObject[]) =>
+		objects.map((object) =>
+			focusId === undefined || object.id === focusId
+				? object
+				: { ...object, role: 'context' as const }
+		);
+	const baseline = roles(draftFromAnnotations(editor.annotations, input.original, role));
 	const { annotations, added } = withChanges(editor.annotations, annotationChanges(input.local));
-	const current = draftFromAnnotations(annotations, input.original, role).map((object) =>
+	const current = roles(draftFromAnnotations(annotations, input.original, role)).map((object) =>
 		added.has(object.id) ? { ...object, version: undefined } : object
 	);
 	const canCreate =
@@ -81,6 +91,7 @@ function wholeImage(input: SceneInput): Scene<BoxDraft> {
 	return {
 		draft: { objects: [...suppressed(input), ...current] },
 		baseline: { objects: baseline },
+		focusId: current.find((object) => object.id === focusId)?.id,
 		canCreate,
 		unreadable: []
 	};
@@ -88,9 +99,9 @@ function wholeImage(input: SceneInput): Scene<BoxDraft> {
 
 export const boxScene: SceneAdapter<BoxDraft> = {
 	kindId: 'bounding_box',
-	build: (input) => (input.item.source ? objectsPass(input) : wholeImage(input)),
+	build: (input) => (draftsOneObject(input) ? objectsPass(input) : wholeImage(input)),
 	content(input, scene, draft): WorkContent | undefined {
-		if (input.item.source) {
+		if (draftsOneObject(input)) {
 			const focus = draft.objects.find((object) => object.id === scene.focusId);
 			const box = focus && toWireBox(focus.rect, input.original);
 			return box ? { kind: 'box', ...box } : undefined;

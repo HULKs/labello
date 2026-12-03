@@ -276,6 +276,14 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   `X` skips, `A`/`D` accept or discard a prediction, `N` marks an optional
   keypoint Not present). They open once the server records the item as
   displayed.
+- **Review.** A review is a change list in both passes; in Objects only the
+  reviewed object is editable. `O` or the Compare control shows the
+  submission read-only over the editor, whose undo history survives. The
+  Inspector lists changes, return reasons, the decision still in force and
+  the self-review exception. A correction needs a change; its comment has a
+  2,000-byte budget, and approving sends none. Nothing can be decided before
+  the image is on screen. `Y`/`N` decide directly, except on poses, where `N`
+  stays with the points.
 - **Workflow suggestion (A1).** At each item boundary and when a queue runs
   out the workspace asks `/work/queue-choices`. A suggestion appears as a
   strip above the decision bar that announces politely and never takes

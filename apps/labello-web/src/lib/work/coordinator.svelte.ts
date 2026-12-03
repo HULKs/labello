@@ -1724,7 +1724,8 @@ export class WorkCoordinator {
 				break;
 		}
 		if (local?.kind === 'review') {
-			return local.changes.length === 0 && !local.comment
+			// A comment alone never rejects (REV-16); approval sends no comment.
+			return local.changes.length === 0
 				? { kind: 'approveUnchanged' }
 				: { kind: 'submitCorrection', changes: local.changes, comment: local.comment };
 		}

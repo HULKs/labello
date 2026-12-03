@@ -21,6 +21,7 @@ import type {
 	WorkspaceToken
 } from './contract.js';
 import { decodeDatasetSchema, type DatasetSchema } from './dataset-schema.js';
+import { decodeReasons, type WorkflowReason } from './reasons.js';
 import {
 	ContractMismatch,
 	decodeCapabilities,
@@ -91,6 +92,8 @@ export interface LabelloApi {
 	capabilities(): Promise<ApiResult<CapabilityManifest>>;
 	/** Classes and workflows of a dataset, for any member (legacy route; see `dataset-schema.ts`). */
 	datasetSchema(datasetId: string): Promise<ApiResult<DatasetSchema>>;
+	/** Why an image's work came back (legacy route; see `reasons.ts`). */
+	workflowReasons(datasetId: string, imageId: string): Promise<ApiResult<WorkflowReason[]>>;
 	/** The dataset's completion counts for the touchline. */
 	progress(datasetId: string): Promise<ApiResult<DatasetProgress>>;
 }
@@ -213,6 +216,16 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 		datasetSchema: (datasetId) =>
 			watched(
 				settle(() => legacyGet(`/datasets/${encodeURIComponent(datasetId)}`), decodeDatasetSchema)
+			),
+		workflowReasons: (datasetId, imageId) =>
+			watched(
+				settle(
+					() =>
+						legacyGet(
+							`/datasets/${encodeURIComponent(datasetId)}/images/${encodeURIComponent(imageId)}/reasons`
+						),
+					decodeReasons
+				)
 			),
 		progress: (datasetId) =>
 			watched(

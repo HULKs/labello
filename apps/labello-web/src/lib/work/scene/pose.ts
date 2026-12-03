@@ -17,6 +17,8 @@ import type { WorkContent } from '../content.js';
 import {
 	annotationChanges,
 	dispositionChanges,
+	draftsOneObject,
+	reviewedId,
 	withChanges,
 	type Scene,
 	type SceneAdapter,
@@ -129,29 +131,39 @@ function wholeImage(input: SceneInput): Scene<PoseDraft> {
 			!!editor.review?.operations.some(
 				(operation) => operation.action === 'addMissingObject' && !operation.blocked
 			));
+	// A review of one object edits only that object; the others are context.
+	const focusId = reviewedId(input);
+	const roles = (objects: PoseObject[]) =>
+		objects.map((object) =>
+			focusId === undefined || object.id === focusId
+				? object
+				: { ...object, role: 'context' as const }
+		);
 	const baseline = posesFromAnnotations(editor.annotations, lookup, input.original, role);
 	const { annotations, added } = withChanges(editor.annotations, annotationChanges(input.local));
 	const current = posesFromAnnotations(annotations, lookup, input.original, role);
 	const pin = canCreate ? pinned[0]?.revision : undefined;
 	return {
 		draft: {
-			objects: current.objects.map((object) =>
+			objects: roles(current.objects).map((object) =>
 				added.has(object.id) ? { ...object, version: undefined } : object
 			),
 			templates: pinned,
 			pin
 		},
-		baseline: { objects: baseline.objects, templates: pinned, pin },
+		baseline: { objects: roles(baseline.objects), templates: pinned, pin },
+		focusId: current.objects.find((object) => object.id === focusId)?.id,
 		canCreate,
-		unreadable: current.unreadable
+		unreadable: current.unreadable,
+		guides: guides(input)
 	};
 }
 
 export const poseScene: SceneAdapter<PoseDraft> = {
 	kindId: 'skeleton',
-	build: (input) => (input.item.source ? objectsPass(input) : wholeImage(input)),
+	build: (input) => (draftsOneObject(input) ? objectsPass(input) : wholeImage(input)),
 	content(input, scene, draft): WorkContent | undefined {
-		if (input.item.source) {
+		if (draftsOneObject(input)) {
 			const focus = draft.objects.find((object) => object.id === scene.focusId);
 			return focus && poseToWire(focus, input.original);
 		}

@@ -50,6 +50,25 @@ export interface SceneAdapter<Draft = unknown> {
 	content(input: SceneInput, scene: Scene<Draft>, draft: Draft): WorkContent | undefined;
 }
 
+/**
+ * Whether the draft is one object's geometry. Only an annotator's Objects
+ * pass is; a review is a change list in both passes, and a whole-image pass
+ * always is.
+ */
+export const draftsOneObject = (input: SceneInput): boolean =>
+	input.kind === 'annotation' && !!input.item.source;
+
+/** The persisted annotation a review's Objects pass is about; undefined in Overview. */
+export function reviewedId(input: SceneInput): string | undefined {
+	const source = input.item.source;
+	if (!source) return undefined;
+	if (source.kind === 'annotation') return source.annotationId;
+	if (source.kind === 'prelabel') return source.suggestionId;
+	const guide = input.item.editor?.guide;
+	const status = guide?.disposition.status;
+	return status?.kind === 'annotated' ? status.annotationId : guide?.outputId;
+}
+
 /** The annotation changes a pass's content carries. */
 export function annotationChanges(local: WorkContent): EditorChange[] {
 	if (local.kind === 'overview') return local.changes;

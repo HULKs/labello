@@ -197,6 +197,35 @@ test.describe('desktop', () => {
 		await expect(page.getByTestId('object-source')).toHaveText('Drawn by an annotator.');
 	});
 
+	test('Space submits an Overview image for review, not the disabled Confirm & next', async ({
+		page
+	}) => {
+		await open(page, 'Robot boxes, Overview');
+		const submit = primary(page, 'Submit & next');
+		await expect(submit).toHaveAttribute('aria-disabled', 'false');
+		await blur(page);
+		await page.keyboard.press('Space');
+		await expect
+			.poll(async () => (await commands(page)).map((command) => command.intent.kind))
+			.toEqual(['confirm']);
+	});
+
+	test('review feedback reaches the annotator, and its failure never blocks the work', async ({
+		page
+	}) => {
+		await open(page, 'Robot boxes, Objects');
+		const heard = page.getByRole('region', { name: 'From review' });
+		await expect(heard).toContainText('The box leaves out the raised arm.');
+		await expect(heard).toContainText('@rae, 2026-01-02 09:30 UTC');
+
+		await open(page, 'Ball boxes, Objects');
+		await expect(page.getByText('Review feedback didn’t load.')).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Confirm & next' })).toHaveAttribute(
+			'aria-disabled',
+			'false'
+		);
+	});
+
 	test('Stay here dismisses the suggestion for this workflow', async ({ page }) => {
 		await open(page, 'Robot boxes, Objects');
 		await blur(page);

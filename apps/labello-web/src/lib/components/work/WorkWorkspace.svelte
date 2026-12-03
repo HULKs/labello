@@ -17,10 +17,21 @@
 	import type { ActionId } from '#lib/actions/catalog.js';
 	import { offerAction, useActions } from '#lib/actions/registry.svelte.js';
 	import { offerEditingActions, offerViewportActions } from '#lib/canvas/actions.svelte.js';
+	import ComparisonCanvas from '#lib/canvas/compare/ComparisonCanvas.svelte';
+	import ComparisonToggle from '#lib/canvas/compare/ComparisonToggle.svelte';
+	import {
+		comparisonScene,
+		objectBounds,
+		type ChangeEntry,
+		type ComparisonScene
+	} from '#lib/canvas/compare/scene.js';
+	import { ComparisonState, offerComparisonActions } from '#lib/canvas/compare/state.svelte.js';
+	import { comparisonTool } from '#lib/canvas/compare/tool.js';
 	import { bundledEditors, editingFor } from '#lib/canvas/editors/registry.js';
 	import { ImageSource, type ImageFetch } from '#lib/canvas/image-source.svelte.js';
 	import { offerPoseActions } from '#lib/canvas/tools/pose/actions.svelte.js';
 	import { PoseEditor } from '#lib/canvas/tools/pose/editor.svelte.js';
+	import { templateCatalog, templateFromWire } from '#lib/canvas/tools/pose/template.js';
 	import type { EditingTool } from '#lib/canvas/types.js';
 	import { ViewportController } from '#lib/canvas/viewport.svelte.js';
 	import ActionBar from '#lib/components/actions/ActionBar.svelte';
@@ -41,6 +52,13 @@
 		type WorkflowSelection
 	} from '#lib/work/coordinator.svelte.js';
 	import { failureNotice } from '#lib/work/failure.js';
+	import {
+		commentLimit,
+		hasCorrection,
+		localProposal,
+		reviewBlock,
+		utf8Length
+	} from '#lib/work/review.js';
 	import { fillViewport } from '#lib/work/fill-viewport.js';
 	import { workflowQuery } from '#lib/work/route.js';
 	import { annotationChanges, sceneFor, withChanges } from '#lib/work/scene/index.js';
@@ -50,7 +68,10 @@
 		type WorkspaceReads
 	} from '#lib/work/workspace-data.svelte.js';
 	import { taskById } from '#lib/api/dataset-schema.js';
+	import { reviewFeedback } from '#lib/api/reasons.js';
 	import OutcomeNotice from './OutcomeNotice.svelte';
+	import ReasonList from './ReasonList.svelte';
+	import ReviewPanel from './ReviewPanel.svelte';
 	import SaveStatus from './SaveStatus.svelte';
 	import StrandedChanges from './StrandedChanges.svelte';
 	import SwitchSuggestion from './SwitchSuggestion.svelte';
@@ -92,8 +113,20 @@
 	const actions = useActions();
 	const wide = new MediaQuery('min-width: 1288px');
 	const compact = new MediaQuery('max-width: 599.98px');
+	/** The annotated image on screen, whose review feedback is read. */
+	const feedbackImage = $derived.by(() => {
+		if (kind !== 'annotation') return undefined;
+		const shows = work.viewFor(selection);
+		if (shows.kind === 'readOnly') return shows.item.imageId;
+		return shows.kind === 'claimed' && shows.displayed ? shows.item.imageId : undefined;
+	});
 	// svelte-ignore state_referenced_locally
-	const data = reads ?? datasetQueries(() => datasetId);
+	const data =
+		reads ??
+		datasetQueries(
+			() => datasetId,
+			() => feedbackImage
+		);
 	const schema = $derived(data.schema.data);
 
 	// --- what the route shows ---------------------------------------------------
@@ -119,6 +152,15 @@
 	);
 	const visible = $derived(!!shown && !!selection && (!!readOnly || !!claimed?.displayed));
 	const editorProjection = $derived(shown?.editor ?? undefined);
+	const heard = $derived(
+		kind === 'annotation' && selection
+			? reviewFeedback(
+					data.reasons?.data,
+					selection.taskId,
+					shown?.source?.kind === 'annotation' ? shown.source.annotationId : undefined
+				)
+			: []
+	);
 
 	// --- editor resolution: the projection's kind against the server's manifest ---
 
@@ -205,8 +247,16 @@
 		if (!editorProjection || !local) return 0;
 		return withChanges(editorProjection.annotations, annotationChanges(local)).annotations.length;
 	});
-	const reviewChanged = $derived(
-		local?.kind === 'review' && (local.changes.length > 0 || !!local.comment?.trim())
+	// --- review: corrections, blockers, comparison -------------------------------------
+
+	const review = $derived(kind === 'review' ? (editorProjection?.review ?? undefined) : undefined);
+	const reviewChanged = $derived(hasCorrection(local));
+	const reviewComment = $derived(local?.kind === 'review' ? (local.comment ?? '') : '');
+	const commentTooLong = $derived(utf8Length(reviewComment) > commentLimit);
+	const reviewBlocked = $derived(
+		review
+			? reviewBlock(review, reviewChanged ? 'submitCorrection' : 'approveUnchanged')
+			: undefined
 	);
 	const primary = $derived<ActionId>(
 		kind === 'review'
@@ -228,12 +278,29 @@
 		'approve',
 		'submitCorrection'
 	];
+	const canConclude = $derived(
+		canDecide &&
+			// A reviewer never decides about an image or object that is not on screen (REV-07).
+			(kind !== 'review' || (!!source.picture && !!editor)) &&
+			!reviewBlocked &&
+			!(kind === 'review' && reviewChanged && commentTooLong)
+	);
 	for (const id of primaries) {
 		offerAction(id, {
 			run: () => work.confirm(target),
-			enabled: () => canDecide && primary === id
+			enabled: () => canConclude && primary === id
 		});
 	}
+	// Y and N decide directly through the same guards as the primary decision.
+	offerAction('acceptReviewObject', {
+		run: () => work.confirm(target),
+		enabled: () => canConclude && primary === 'approve'
+	});
+	offerAction('rejectReviewObject', {
+		run: () => work.confirm(target),
+		// On poses N marks a point Not present; a refused mark must never submit instead.
+		enabled: () => canConclude && primary === 'submitCorrection' && !poseEditor
+	});
 	const isPrediction = $derived(shown?.source?.kind === 'prelabel');
 	offerAction('acceptSuggestion', {
 		run: () => work.confirm(target),
@@ -258,14 +325,67 @@
 
 	// --- editing and view actions ------------------------------------------------
 
-	offerViewportActions(controller, { tool: () => editor, source: () => source });
+	const comparison = new ComparisonState('proposed');
+	const comparing = $derived(!!review && comparison.mode !== 'proposed');
+	const templates = $derived.by(() => {
+		const wire = editorProjection?.template;
+		const template = wire ? templateFromWire(wire, labels) : undefined;
+		return templateCatalog(template ? [template] : []);
+	});
+	const reviewScene = $derived.by((): ComparisonScene | undefined => {
+		const original = source.original;
+		if (!review || !editorProjection || !original) return undefined;
+		return comparisonScene(
+			{
+				originals: editorProjection.annotations,
+				review: localProposal(editorProjection.annotations, review, local)
+			},
+			{ original, templates },
+			className
+		);
+	});
+	let compareFocus = $state<string>();
+	const compareTool = comparisonTool(() => ({
+		scene: reviewScene ?? { objects: [], changes: [] },
+		mode: comparison.mode,
+		focusId: compareFocus
+	}));
+	offerComparisonActions(() => (review && visible ? comparison : undefined));
+	// Every image opens on the editable proposal.
+	$effect(() => {
+		void shown?.imageId;
+		untrack(() => {
+			comparison.set('proposed');
+			compareFocus = undefined;
+		});
+	});
+
+	function showChange(change: ChangeEntry) {
+		compareFocus = change.objectId;
+		const object = reviewScene?.objects.find((candidate) => candidate.id === change.objectId);
+		const bounds = object && objectBounds(object);
+		if (bounds) controller.focus(bounds);
+		if (change.objectId && !comparing)
+			(editor as { select?(id: string): void } | undefined)?.select?.(change.objectId);
+	}
+
+	function setComment(comment: string | null) {
+		if (local?.kind !== 'review') return;
+		work.edit(target, { ...local, comment });
+	}
+
+	offerViewportActions(controller, {
+		tool: () => (comparing ? compareTool : editor),
+		source: () => source
+	});
 	offerEditingActions(() => editor);
 	offerPoseActions(() => poseEditor);
 	// The Objects pass decides about one object: deleting a prediction is a
 	// decision (D), and its other objects are context.
+	const canDelete = $derived(pass !== 'objects' || kind === 'review');
 	offerAction('deleteObject', {
 		run: () => editor?.deleteSelected(),
-		enabled: () => pass !== 'objects' && !!editor?.canDelete
+		enabled: () => canDelete && !!editor?.canDelete
 	});
 	offerAction('showSuppressed', {
 		run: () => (showSuppressed = !showSuppressed),
@@ -458,25 +578,30 @@
 
 	// The bar lists what this item can use; everything stays in command search.
 	const barItems = $derived<BarItem[]>([
+		...(review ? [{ id: 'toggleOriginal' as const }] : []),
 		...(poseEditor ? [{ id: 'toggleOccluded' as const }, { id: 'markNotPresent' as const }] : []),
 		...(isPrediction
 			? [{ id: 'acceptSuggestion' as const }, { id: 'discardSuggestion' as const }]
 			: []),
 		{ id: 'undo' },
 		{ id: 'redo' },
-		...(pass === 'objects' ? [] : [{ id: 'deleteObject' as const }]),
+		...(canDelete ? [{ id: 'deleteObject' as const }] : []),
 		{ id: 'loadOriginalDetail' },
 		{ id: 'zoomOut' }
 	]);
 
 	const unavailable = $derived(
-		claimed || !selection
-			? undefined
-			: readOnly
-				? workspace.unavailable.readOnly
-				: started
-					? workspace.unavailable.waiting
-					: workspace.unavailable.notStarted
+		claimed && reviewBlocked
+			? workspace.review.blocked[reviewBlocked]
+			: claimed && kind === 'review' && reviewChanged && commentTooLong
+				? workspace.review.comment.tooLong(commentLimit)
+				: claimed || !selection
+					? undefined
+					: readOnly
+						? workspace.unavailable.readOnly
+						: started
+							? workspace.unavailable.waiting
+							: workspace.unavailable.notStarted
 	);
 	const progress = $derived(completionCounts(data.progress.data));
 	const moved = $derived(!!draft && isPrediction && !sameContent(draft.local, draft.original));
@@ -520,6 +645,32 @@
 					<p class="px-4 text-sm text-lb-muted" role="note">
 						{editing?.status === 'readOnly' ? editing.message : workspace.readOnlyKind}
 					</p>
+				{/if}
+				{#if heard.length}
+					<div class="px-4" data-testid="review-feedback">
+						<ReasonList
+							heading={workspace.feedback.heading}
+							reasons={heard.map((reason) => ({ ...reason, text: reason.text ?? '' }))}
+						/>
+					</div>
+				{:else if kind === 'annotation' && data.reasons?.isError}
+					<p class="flex items-center gap-2 px-4 text-sm text-lb-muted" role="note">
+						{workspace.feedback.failed}
+						<Button variant="quiet" onclick={() => void data.reasons?.refetch()}>
+							{copy.retry}
+						</Button>
+					</p>
+				{/if}
+				{#if review}
+					<ReviewPanel
+						{review}
+						scene={reviewScene}
+						comment={reviewComment}
+						correcting={reviewChanged}
+						{editable}
+						oncomment={setComment}
+						onshow={showChange}
+					/>
 				{/if}
 				{#if passExtras}{@render passExtras({ item: shown, target })}{/if}
 			{/snippet}
@@ -566,9 +717,10 @@
 		{/if}
 
 		<div class="flex min-w-0 flex-1 flex-col">
-			<!-- Context bar: pass, kind and workflow, save state, view tools -->
+			<!-- Context bar: pass, kind and workflow, save state, view tools. The
+			     touchline's hit area overlaps its top; its buttons stay on top. -->
 			<div
-				class="flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 border-b border-lb-rule bg-lb-surface px-2 py-1 sm:flex-nowrap sm:py-0"
+				class="flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 border-b border-lb-rule bg-lb-surface px-2 py-1 sm:flex-nowrap sm:py-0 [&_button]:relative [&_button]:z-10"
 			>
 				{#if selection}
 					<ActionButton
@@ -599,6 +751,9 @@
 						</p>
 					{/if}
 				</div>
+				{#if visible && review && wide.current}
+					<ComparisonToggle state={comparison} class="shrink-0" />
+				{/if}
 				{#if visible}
 					<div
 						role="toolbar"
@@ -671,10 +826,11 @@
 						{:else if view.kind === 'idle' || view.kind === 'acquiring'}
 							<p role="status" class="text-lb-muted">{copy.acquiring}</p>
 						{:else if view.kind === 'empty'}
+							{@const nothing = kind === 'review' ? workspace.review.empty : copy.empty}
 							<OutcomeNotice
 								state="complete"
-								title={choices?.exhausted ? workspace.exhausted.title : copy.empty.title}
-								body={choices?.exhausted ? workspace.exhausted.body : copy.empty.body}
+								title={choices?.exhausted ? workspace.exhausted.title : nothing.title}
+								body={choices?.exhausted ? workspace.exhausted.body : nothing.body}
 							>
 								{#snippet actions()}
 									<OfferedActionButton id="checkForWork" run={() => work.checkAgain(selection)} />
@@ -752,39 +908,56 @@
 							<p role="status" class="px-4 py-3 text-lb-muted">{copy.protection.reading}</p>
 						{/if}
 						{#if visible && module && adapter && local}
-							<WorkCanvas
-								item={shown}
-								{kind}
-								{local}
-								{editable}
-								{module}
-								{adapter}
-								{source}
-								{controller}
-								{palette}
-								{labels}
-								classId={newClass}
-								{showSuppressed}
-								{className}
-								bind:editor
-								onedit={(content: WorkContent) => work.edit(target, content)}
-							>
-								{#snippet status({ phase })}
-									<div class="absolute inset-0 grid place-items-center p-6 text-center">
-										{#if phase === 'failed'}
-											<div class="flex flex-col items-center gap-3" role="alert">
-												<p class="font-semibold text-lb-ink">{canvasCopy.unavailable}</p>
-												<p class="text-sm text-lb-muted">{canvasCopy.unavailableBody}</p>
-												<Button class="pointer-events-auto" onclick={() => source.retry()}>
-													{canvasCopy.retry}
-												</Button>
-											</div>
-										{:else}
-											<p class="text-lb-muted" role="status">{canvasCopy.loading}</p>
-										{/if}
+							<div class="relative flex min-h-0 flex-1 flex-col" inert={comparing}>
+								<WorkCanvas
+									item={shown}
+									{kind}
+									{local}
+									{editable}
+									{module}
+									{adapter}
+									{source}
+									{controller}
+									{palette}
+									{labels}
+									classId={newClass}
+									{showSuppressed}
+									{className}
+									bind:editor
+									onedit={(content: WorkContent) => work.edit(target, content)}
+								>
+									{#snippet status({ phase })}
+										<div class="absolute inset-0 grid place-items-center p-6 text-center">
+											{#if phase === 'failed'}
+												<div class="flex flex-col items-center gap-3" role="alert">
+													<p class="font-semibold text-lb-ink">{canvasCopy.unavailable}</p>
+													<p class="text-sm text-lb-muted">{canvasCopy.unavailableBody}</p>
+													<Button class="pointer-events-auto" onclick={() => source.retry()}>
+														{canvasCopy.retry}
+													</Button>
+												</div>
+											{:else}
+												<p class="text-lb-muted" role="status">{canvasCopy.loading}</p>
+											{/if}
+										</div>
+									{/snippet}
+								</WorkCanvas>
+								{#if comparing && reviewScene}
+									<div class="absolute inset-0 flex flex-col bg-lb-ground" data-testid="comparison">
+										<ComparisonCanvas
+											scene={reviewScene}
+											mode={comparison.mode}
+											{controller}
+											{palette}
+											focusId={compareFocus}
+											picture={source.picture}
+											phase={source.phase}
+											class="min-h-0 flex-1"
+										/>
+										<p class="sr-only" role="status">{workspace.review.comparingReadOnly}</p>
 									</div>
-								{/snippet}
-							</WorkCanvas>
+								{/if}
+							</div>
 						{/if}
 					</section>
 				{/if}
@@ -850,8 +1023,17 @@
 			class="ml-auto min-w-0 px-3 sm:min-w-40 sm:px-5"
 			showShortcut={!compact.current}
 			busy={sending}
-			describedBy={unavailable ? 'decision-unavailable' : undefined}
+			describedBy={unavailable
+				? 'decision-unavailable'
+				: primary === 'submitCorrection'
+					? 'decision-correction'
+					: undefined}
 		/>
+		{#if primary === 'submitCorrection'}
+			<span class="sr-only" id="decision-correction">
+				{pass === 'objects' ? workspace.review.submitObjects : workspace.review.submitOverview}
+			</span>
+		{/if}
 	</div>
 </div>
 

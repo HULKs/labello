@@ -2,8 +2,10 @@ import type {
 	AnnotationBlockReason,
 	ClaimBlockReason,
 	DatasetRole,
+	EffectiveDecision,
 	ErrorCode,
-	ObjectSource
+	ObjectSource,
+	ReviewBlock
 } from '#lib/api/contract.js';
 import type { WorkContent } from '#lib/work/content.js';
 
@@ -1167,5 +1169,56 @@ export const workspace = {
 		switching: (name: string) => `This workflow is done for now. Opening ${name}.`
 	},
 	progressLink: 'Progress',
-	resetLabel: 'Reset'
+	resetLabel: 'Reset',
+	/** What reviewers said about the work on screen, for its annotator. */
+	feedback: { heading: 'From review', failed: 'Review feedback didn’t load.' },
+	/** The review workspace (package 33). */
+	review: {
+		empty: {
+			title: 'Nothing needs review here',
+			body: 'Every submission in this pass is reviewed or reserved by someone else. New submissions appear here when they are ready.'
+		},
+		compare: 'Compare with the submission',
+		comparingReadOnly: 'Comparing. Choose Proposed to edit.',
+		selfReview: {
+			title: 'You’re reviewing your own work',
+			body: 'No other reviewer is available for this image, so your decision counts as its review.'
+		},
+		effective: {
+			approved:
+				'The last review approved this submission. That stays in force until you approve or submit a correction.',
+			rejected:
+				'The last review rejected this submission. That stays in force until you approve or submit a correction.'
+		} satisfies Record<EffectiveDecision, string>,
+		returned: {
+			heading: 'Returned from Inspect',
+			by: (actor: string, at: string) => `${actor}, ${at}`,
+			/** An RFC 3339 timestamp as `2026-01-01 12:00 UTC`; unparsable input is shown as sent. */
+			at: (timestamp: string) => {
+				const date = new Date(timestamp);
+				if (Number.isNaN(date.getTime())) return timestamp;
+				const iso = date.toISOString();
+				return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+			}
+		},
+		comment: {
+			label: 'Comment for the annotator',
+			help: 'Sent with your correction.',
+			idle: 'Change something to add a comment. Approving sends no comment.',
+			bytes: (used: number, limit: number) => `${formatCount(used)} of ${formatCount(limit)} bytes`,
+			tooLong: (limit: number) => `Shorten the comment to ${formatCount(limit)} bytes or fewer.`
+		},
+		submitObjects: 'Submit this object’s correction and open the next object.',
+		submitOverview: 'Submit your corrections to this image and open the next image.',
+		blocked: {
+			ownedByAnotherWorkspace: 'Another tab holds this image. Take over to decide here.',
+			displayRequired: 'Wait for the image to open.',
+			overviewRequired: 'Decide this image in Overview.',
+			historyBoundary: 'There is no earlier image to go back to.',
+			pendingChanges: 'Your corrections are still saving.',
+			noSubstantiveChanges: 'Nothing changed. Approve the submission instead.',
+			independentReviewerRequired:
+				'Another reviewer is available for this image. Labello opens independent work first.'
+		} satisfies Record<ReviewBlock, string>
+	}
 };

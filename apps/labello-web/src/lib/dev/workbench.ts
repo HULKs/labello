@@ -321,11 +321,51 @@ function seeds(): Seed[] {
 					review: {
 						...reviewWorkspace,
 						selfReviewException: false,
+						// Inspect returned an approved image: the approval stays in force meanwhile.
+						effectiveDecision: 'approved',
+						returnReasons: [
+							{
+								action: 'inspectionReturn',
+								actorUserId: 'inspector',
+								reason: 'The left robot’s box cuts off its arm.',
+								timestamp: '2026-01-02T09:30:00+00:00'
+							}
+						],
 						operations: reviewWorkspace.operations.map((operation) =>
 							operation.action === 'submitCorrection' ? { ...operation, blocked: null } : operation
 						)
 					},
 					preview: { datasetId: workbenchDataset, imageId: 'frame-8' }
+				})
+			}
+		},
+		{
+			id: 'pose-review',
+			queue: review('robot-pose'),
+			item: {
+				imageId: 'frame-9',
+				taskId: 'robot-pose',
+				variant: 'overview',
+				source: null,
+				editor: editor({
+					kindId: 'skeleton',
+					template: poseTemplate,
+					annotations: [
+						robot('pose-9', {
+							kind: 'pose',
+							templateRevision: poseTemplate.revision,
+							slots: [
+								{ state: 'absent' },
+								{ state: 'positioned', x: 0.45, y: 0.25 },
+								{ state: 'positioned', x: 0.55, y: 0.45 },
+								{ state: 'occluded', x: 0.42, y: 0.8 },
+								{ state: 'positioned', x: 0.52, y: 0.82 }
+							]
+						})
+					],
+					// No other reviewer is available: the submitter reviews their own pose.
+					review: { ...reviewWorkspace, selfReviewException: true },
+					preview: { datasetId: workbenchDataset, imageId: 'frame-9' }
 				})
 			}
 		}
@@ -512,6 +552,28 @@ export function workbenchHandlers(controls: WorkbenchControls): HttpHandler[] {
 
 	return [
 		http.get(api(`/datasets/${workbenchDataset}`), () => HttpResponse.json(workbenchSchema)),
+		http.get(api(`/datasets/${workbenchDataset}/images/:imageId/reasons`), ({ params }) =>
+			params.imageId === 'frame-4'
+				? new HttpResponse(null, { status: 500 })
+				: HttpResponse.json(
+						params.imageId === 'frame-1'
+							? [
+									{
+										eventId: 'reason-1',
+										timestamp: '2026-01-02T09:30:00+00:00',
+										action: 'reviewer_correction',
+										actorUserId: 'reviewer',
+										author: { githubLogin: 'rae', githubUserId: null },
+										taskId: 'robot-boxes',
+										annotationId: 'robot-1',
+										text: 'The box leaves out the raised arm.',
+										currentRound: true,
+										superseded: false
+									}
+								]
+							: []
+					)
+		),
 		http.get(api(`/datasets/${workbenchDataset}/progress`), () =>
 			HttpResponse.json({
 				status: 'ready',

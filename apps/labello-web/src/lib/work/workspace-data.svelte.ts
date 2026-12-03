@@ -10,6 +10,7 @@ import { useApi, useShell } from '#lib/app-context.js';
 import type { ApiResult } from '#lib/api/client.js';
 import type { CapabilityManifest, DatasetProgress, ProgressSample } from '#lib/api/contract.js';
 import type { DatasetSchema } from '#lib/api/dataset-schema.js';
+import type { WorkflowReason } from '#lib/api/reasons.js';
 import type { CompletionCounts } from '#lib/design/completion.js';
 import { queryKeys } from '#lib/query.js';
 
@@ -24,9 +25,18 @@ export interface WorkspaceReads {
 	schema: { readonly data: DatasetSchema | undefined; readonly isError: boolean };
 	capabilities: { readonly data: CapabilityManifest | undefined };
 	progress: { readonly data: DatasetProgress | undefined };
+	/** Review feedback on the shown image. It fails on its own: work continues without it. */
+	reasons?: {
+		readonly data: WorkflowReason[] | undefined;
+		readonly isError: boolean;
+		refetch(): unknown;
+	};
 }
 
-export function datasetQueries(datasetId: () => string): WorkspaceReads {
+export function datasetQueries(
+	datasetId: () => string,
+	imageId: () => string | undefined
+): WorkspaceReads {
 	const api = useApi();
 	const shell = useShell();
 	const owner = () => (shell.session?.kind === 'signedIn' ? shell.session.info.account.userId : '');
@@ -45,7 +55,13 @@ export function datasetQueries(datasetId: () => string): WorkspaceReads {
 		queryFn: (): Promise<DatasetProgress> => value(api.progress(datasetId())),
 		enabled: !!owner() && !!datasetId()
 	}));
-	return { schema, capabilities, progress };
+	const reasons = createQuery(() => ({
+		queryKey: [...queryKeys.dataset(owner(), datasetId()), 'reasons', imageId()],
+		queryFn: (): Promise<WorkflowReason[]> =>
+			value(api.workflowReasons(datasetId(), imageId() ?? '')),
+		enabled: !!owner() && !!datasetId() && !!imageId()
+	}));
+	return { schema, capabilities, progress, reasons };
 }
 
 /** Touchline counts from a progress sample: images by enabled workflows left. */

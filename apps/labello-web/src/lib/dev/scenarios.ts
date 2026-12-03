@@ -413,6 +413,7 @@ function readHandlers(): HttpHandler[] {
 	return [
 		http.get(api('/datasets/ds'), () => HttpResponse.json(recordedSchema)),
 		http.get(api('/capabilities'), () => HttpResponse.json(recordedCapabilities)),
+		http.get(api('/datasets/:datasetId/images/:imageId/reasons'), () => HttpResponse.json([])),
 		http.get(api('/datasets/:datasetId/progress'), () =>
 			HttpResponse.json({ status: 'building', previous: null })
 		),

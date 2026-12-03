@@ -240,12 +240,20 @@ export class ActionRegistry {
 		});
 	}
 
+	/**
+	 * The action a chord activates. Several registered actions may share a
+	 * chord (Space for each primary decision); the enabled one wins, then
+	 * catalogue order, so a disabled sibling never swallows the key.
+	 */
 	#match(chord: Chord): ActionDefinition | undefined {
+		let first: ActionDefinition | undefined;
 		for (const id of actionIds) {
 			if (!this.#handlers.has(id)) continue;
-			if (this.shortcuts(id).some((candidate) => chordsEqual(candidate, chord))) return catalog[id];
+			if (!this.shortcuts(id).some((candidate) => chordsEqual(candidate, chord))) continue;
+			if (this.#enabled(id, {})) return catalog[id];
+			first ??= catalog[id];
 		}
-		return undefined;
+		return first;
 	}
 
 	/**

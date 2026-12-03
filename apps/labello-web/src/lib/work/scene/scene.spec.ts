@@ -178,6 +178,62 @@ describe('scene adapters', () => {
 		});
 	});
 
+	it('draw a reviewed object in the Objects pass and propose changes to it alone', () => {
+		const boxes = item({
+			source: { kind: 'annotation', annotationId: 'a' },
+			editor: {
+				annotations: [
+					{ annotationId: 'a', classId: 'robot', geometry: box(0.1, 0.1, 0.2, 0.2), version: 2 },
+					{ annotationId: 'b', classId: 'robot', geometry: box(0.6, 0.6, 0.1, 0.1), version: 1 }
+				]
+			}
+		});
+		const local: WorkContent = { kind: 'review', changes: [], comment: null };
+		const scene = boxScene.build(input(boxes, local, 'review'));
+		expect(scene.focusId).toBe('a');
+		expect(scene.draft.objects.map((object) => [object.id, object.role])).toEqual([
+			['a', 'editable'],
+			['b', 'context']
+		]);
+		const moved: BoxDraft = {
+			objects: scene.draft.objects.map((object) => ({
+				...object,
+				rect: { ...object.rect, x: object.rect.x + 160 }
+			}))
+		};
+		expect(boxScene.content(input(boxes, local, 'review'), scene, moved)).toMatchObject({
+			kind: 'review',
+			changes: [{ change: { kind: 'edit', annotationId: 'a', expectedVersion: 2 } }]
+		});
+
+		const geometry: EditorGeometry = {
+			kind: 'pose',
+			templateRevision: poseTemplate.revision,
+			slots: [
+				{ state: 'absent' },
+				{ state: 'positioned', x: 0.5, y: 0.3 },
+				...Array.from({ length: 3 }, () => ({ state: 'unanswered' as const }))
+			]
+		};
+		const poses = item({
+			source: { kind: 'annotation', annotationId: 'p' },
+			editor: {
+				kindId: 'skeleton',
+				template: poseTemplate,
+				annotations: [
+					{ annotationId: 'p', classId: 'robot', geometry, version: 1 },
+					{ annotationId: 'q', classId: 'robot', geometry, version: 1 }
+				]
+			}
+		});
+		const reviewed = poseScene.build(input(poses, local, 'review'));
+		expect(reviewed.focusId).toBe('p');
+		expect(reviewed.draft.objects.map((object) => object.role)).toEqual(['editable', 'context']);
+		expect(poseScene.content(input(poses, local, 'review'), reviewed, reviewed.draft)).toEqual(
+			local
+		);
+	});
+
 	it('keep Not present answers of a pose in the Objects pass (D09)', () => {
 		const geometry: EditorGeometry = {
 			kind: 'pose',
