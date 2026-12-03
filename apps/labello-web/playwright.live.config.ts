@@ -28,6 +28,9 @@ export default defineConfig({
 		url: `http://127.0.0.1:${liveWebPort}/`,
 		reuseExistingServer: false,
 		timeout: 180_000,
-		env: { LABELLO_API_ORIGIN: `http://127.0.0.1:${liveApiPort}` }
+		env: {
+			LABELLO_RELEASE_TAG: process.env.LABELLO_RELEASE_TAG ?? 'journey-web',
+			LABELLO_API_ORIGIN: `http://127.0.0.1:${liveApiPort}`
+		}
 	}
 });

@@ -1,8 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import ImportPanel from '#lib/components/import/ImportPanel.svelte';
+	import ImportRoute from '#lib/components/import/ImportRoute.svelte';
 </script>
 
-{#key page.params.jobId}
-	<ImportPanel jobId={page.params.jobId ?? ''} />
-{/key}
+<ImportRoute jobId={page.params.jobId ?? ''} />

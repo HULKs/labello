@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { cp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { liveApiPort, liveWebPort } from './ports';
@@ -26,22 +26,41 @@ export async function seedUpgradeable(): Promise<void> {
 		.map((entry) => entry.split(';')[0])
 		.join('; ');
 	const { csrfToken } = (await login.json()) as { csrfToken: string };
-	async function send(method: string, path: string, body?: unknown): Promise<unknown> {
+	async function send(
+		method: string,
+		path: string,
+		body?: unknown,
+		headers = {}
+	): Promise<unknown> {
 		const form = body instanceof FormData;
 		const response = await fetch(`${api}${path}`, {
 			method,
 			headers: {
 				cookie,
+				...headers,
 				origin: `http://127.0.0.1:${liveWebPort}`,
 				'x-csrf-token': csrfToken,
 				...(body && !form ? { 'content-type': 'application/json' } : {})
 			},
 			body: form ? body : body ? JSON.stringify(body) : undefined
 		});
-		if (!response.ok) throw new Error(`${method} ${path} answered ${response.status}`);
+		if (!response.ok) throw new Error(`Fixture ${method} request answered ${response.status}`);
 		const text = await response.text();
 		return text ? (JSON.parse(text) as unknown) : null;
 	}
+
+	// Stop this server with an import ready for its owner to configure.
+	const job = (await send(
+		'POST',
+		'/jobs/import',
+		{
+			folderName: 'training',
+			datasetId: 'restart-fixture',
+			source: { transport: 'server_directory', importRootId: 'fixtures', relativePath: 'training' }
+		},
+		{ 'idempotency-key': crypto.randomUUID() }
+	)) as { id: string };
+	process.env.LABELLO_E2E_RESTART_IMPORT = job.id;
 
 	const dataset = `/datasets/${upgradedDataset}`;
 	await send('POST', '/datasets', {
@@ -80,6 +99,13 @@ export async function seedUpgradeable(): Promise<void> {
 				name: 'Robot pose',
 				annotationType: 'skeleton',
 				skeleton
+			},
+			{
+				...task,
+				taskId: 'legacy-review',
+				name: 'Historical review',
+				annotationType: 'bounding_box',
+				review: { workflow: 'approval', allowReviewerCorrections: false }
 			}
 		]
 	});
@@ -116,6 +142,56 @@ export async function seedUpgradeable(): Promise<void> {
 			}
 		});
 	}
+	const imageId = images.items[0]!.image.imageId;
+	// Capture a finished, exportable selection alongside the pending review.
+	const finished = (await send('POST', `${dataset}/images/next`, {
+		taskId: 'robot-boxes',
+		kind: 'annotation'
+	})) as { assignmentId: string; imageId: string };
+	await send('POST', `${dataset}/assignments/complete`, {
+		assignmentId: finished.assignmentId,
+		imageId,
+		taskId: 'robot-boxes',
+		kind: 'annotation'
+	});
+	const selection = { taskId: 'robot-boxes', classId: 'robot' };
+	const eligible = (await send('POST', `${dataset}/exports/dry-run`, {
+		options: {
+			profile: 'ultralytics_yolo_detect_v1',
+			classes: [selection],
+			fallbackSplit: 'train'
+		}
+	})) as { includedImages: number; objects: number };
+	if (eligible.includedImages !== 1 || eligible.objects !== 2)
+		throw new Error('Expected the two finished v3 boxes to qualify for export.');
+	const ranks = (await send(
+		'GET',
+		`/statistics/rankings?datasetId=${upgradedDataset}&metric=score`
+	)) as {
+		data: { rows: Array<{ numerator: number }> } | null;
+	};
+	if (!ranks.data?.rows.some((row) => Number(row.numerator) > 0))
+		throw new Error('Expected credited v3 work before capturing the score baseline.');
+
+	await send('POST', `${dataset}/images/${imageId}/admin/events`, {
+		payload: {
+			kind: 'task_state_changed',
+			task_state: {
+				taskId: 'legacy-review',
+				status: 'submitted',
+				outcome: null,
+				assignedTo: null,
+				completedBy: 'fixture-annotator',
+				completedAt: now,
+				updatedAt: now
+			}
+		}
+	});
+	const legacy = (await send('POST', `${dataset}/images/next`, {
+		taskId: 'legacy-review',
+		kind: 'review'
+	})) as { imageId?: string } | null;
+	if (legacy?.imageId !== imageId) throw new Error('Legacy review was not active at cutover.');
 }
 
 /** The operator's upgrade (docs/operations.md) on the stopped server's dataset. */
@@ -130,8 +206,16 @@ export async function upgrade(binaries: string, datasets: string, scratch: strin
 	}
 	const dataset = join(datasets, upgradedDataset);
 	const baseline = join(scratch, 'baseline.json');
-	const { stdout } = await run(capture, [dataset], { maxBuffer: 64 * 1024 * 1024 });
+	const { stdout } = await run(process.env.LABELLO_E2E_BASELINE_CAPTURE ?? capture, [dataset], {
+		maxBuffer: 64 * 1024 * 1024
+	});
 	await writeFile(baseline, stdout);
+	const before = join(scratch, 'before-upgrade');
+	await cp(datasets, before, { recursive: true });
 	await run(upgrader, ['upgrade', dataset]);
+	// Verification may write scoring windows. Activate only the untouched candidate.
+	const rehearsal = join(scratch, 'rehearsal');
+	await cp(datasets, rehearsal, { recursive: true });
+	await run(upgrader, ['verify', join(before, upgradedDataset), join(rehearsal, upgradedDataset)]);
 	await run(upgrader, ['activate', dataset, baseline]);
 }

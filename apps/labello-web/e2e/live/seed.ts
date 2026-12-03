@@ -89,7 +89,7 @@ function parseBody(text: string): unknown {
 
 export async function ok(page: Page, method: string, path: string, body?: Body): Promise<unknown> {
 	const sent = await send(page, method, path, body);
-	expect(sent.status, `${method} ${path}: ${JSON.stringify(sent.body)}`).toBeLessThan(300);
+	expect(sent.status, `Live fixture ${method} request`).toBeLessThan(300);
 	return sent.body;
 }
 
