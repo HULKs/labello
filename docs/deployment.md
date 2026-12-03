@@ -234,8 +234,9 @@ user-service installation procedure are in
 ## Transaction contract
 
 `receive` validates a bounded request ID and a bounded POSIX tar stream, writes
-the candidate below a new request directory, verifies the complete candidate
-inventory, flushes the initial journal, and starts
+the candidate below a private `incoming/<request>` directory, verifies the complete candidate
+inventory and flushes the initial journal. Under the deployment lock it renames
+the complete directory into `requests/` and syncs both parents. It then starts
 `labello-deploy@<request>.service`. It never replaces an existing request.
 
 The worker takes an exclusive host lock and advances one flushed journal:
@@ -263,6 +264,22 @@ data.
 
 ### Failure and recovery
 
+Workers and boot recovery read the complete set of published request journals
+under the host lock before changing the gateway, server, generations or data.
+If the manager cannot lock and read the complete inventory, it selects
+maintenance, requests the gateway reload, and exits before restoring data or
+admitting a request. This includes an older receiver interrupted after it
+created a published request directory but before it wrote its journal. Preserve
+the incomplete directory and all other requests for operator inspection.
+One unfinished transaction owns recovery. A newly received request waits for
+that transaction to finish or roll back. At the start of maintenance the owner
+records a digest of all other request IDs that have crossed admission. An
+unchanged digest permits recovery even when earlier releases were admitted.
+Another admission, multiple unfinished owners, or any manual-recovery record
+requires operator recovery and preserves the data root. A legacy journal
+without this digest can recover automatically only when no other request has
+crossed admission. Request names and timestamps do not establish ordering.
+
 After the maintenance transition begins and before candidate data access, a
 failure keeps the data untouched, selects the previous release and
 configuration when one exists, and remains in maintenance mode. A failed first
@@ -277,7 +294,10 @@ configuration, and restarts it. A first installation restores the original
 data but has no previous executable to start.
 
 At `admission_started` and later, automatic data restoration is forbidden. A
-failure enters `manual_recovery`. Preserve the journal, backup, failed release,
+failure enters `manual_recovery`. The worker durably selects maintenance and
+attempts a gateway reload. Every later recovery enforces the maintenance link
+and requests a reload of an already running gateway. Caddy starting at boot
+reads the maintenance link. New workers remain fenced. Preserve the journal, backup, failed release,
 configuration generation, and logs. Keep Caddy in maintenance, determine
 whether writes reached admitted traffic, and follow the full-root restore rules
 in [Operations](operations.md#backup-and-restore). Do not edit the journal or
@@ -503,3 +523,65 @@ Repeat against each stopped production dataset before admission. If a command
 fails or a category has any mismatches, keep the service stopped, retain both
 captures and investigate on fresh copies of the verified backup. Complete the
 export manifest comparison in the maintenance procedure as well.
+
+### Stage and rehearse the Svelte candidate (WP44)
+
+The release engineer runs the following in a clean checkout of the candidate
+commit, using the repository Rust toolchain and the Node version in
+`apps/labello-web/.nvmrc`. Choose a new directory under `target/scratch`.
+
+```sh
+mkdir -p target/scratch
+deployment/release/stage-cutover v1.2.3 target/scratch/candidate
+```
+
+This stages an unsigned local candidate. Vite and Cargo receive the same release
+tag and checkout SHA. The stage includes the server, offline upgrade operator,
+Svelte entry point, immutable chunks, browser inventory and a schema-2 release
+manifest. Older deployment managers reject this schema. The stable publication
+workflow continues packaging the current release client.
+
+Use an isolated guest with a disposable deployment root for qualification.
+Install the candidate manager at `bin/labello-deploy`. Build the baseline
+capture driver against the previous release commit as described above and
+install it at `bin/replay/<previous-source-commit>/labello-replay-capture`.
+Verify the source and binary digest in the private rehearsal record. The
+previous release manifest identifies the reader. Install
+`deployment/caddy/cutover/Caddyfile` as the rehearsal guest's live Caddyfile.
+It serves HTML navigation under the application routes, caches immutable
+chunks, and proxies the entire API namespace with immediate flushing.
+
+For datasets with ambiguous pose history, the data owner must approve the
+mapping on a stopped copy first. Put those choices in
+`config/mappings/<dataset-id>.json` before receipt. Each element of this JSON
+array has string fields `task`, `image`, and `revision`, plus an optional
+`slots` object mapping historical names to target IDs or null. The worker
+uses the immutable configuration generation and delegates validation to the
+offline operator.
+
+Feed the staged directory as a tar stream to the rehearsal guest's
+`labello-deploy receive REQUEST_ID`. Behind maintenance, the worker verifies
+the full backup and flushes the first-access barrier. For each dataset it then
+normalizes v2 and review policy with the source reader, captures its replay,
+runs the candidate upgrade and mapping commands, and compares replay during
+activation. Capture includes committed scoring records in
+`.labello/scoring/windows.jsonl` after the legacy history. An interrupted tail
+stays untouched. Captures contain digests and remain under the request
+directory. After all activations, the worker checks identity and inventory
+through loopback readiness before flushing the admission barrier.
+
+The release engineer and data owner must repeat the drill on a stopped copy
+of **every production dataset**. Follow the export and private-file comparison
+above on a separate pair of disposable roots. The verifier may append a new
+scoring window. Keep those writes out of the replay and activation drill.
+Run `python3 deployment/caddy/test_cutover.py` with the guest Caddy version on
+`PATH` (or set `CADDY` to its executable). Check a deep link, missing chunk, API 404
+and authenticated SSE resync and heartbeat through the candidate Caddyfile.
+Interrupt the worker on both sides of each barrier. Before admission, verify
+the restored full-root inventory including modes, hidden controls and empty
+directories, and the previous executable and configuration. After admission,
+preserve all writes and rehearse operator-led reconciliation on a copy. Record
+source and candidate SHAs, binary digests, counts, mismatch totals, barrier
+states, guest checks and restore results privately. An unresolved comparison,
+missing production copy, unqualified guest or absent operator authorization
+blocks switch-over. Generated fixtures qualify only the paths they exercise.

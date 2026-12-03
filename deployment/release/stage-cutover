@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Stage an unsigned local rehearsal bundle. Run from the repository root.
+set -euo pipefail
+version=${1:?expected stable version}
+candidate=${2:?expected new candidate directory}
+[[ $# == 2 && $version =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+test -z "$(git status --porcelain)"
+export LABELLO_RELEASE_TAG="$version"
+LABELLO_SOURCE_COMMIT=$(git rev-parse HEAD)
+export LABELLO_SOURCE_COMMIT
+mkdir -- "$candidate"
+candidate=$(realpath "$candidate")
+mkdir "$candidate/server" "$candidate/browser"
+cargo build --release --locked -p labello-server -p labello-deploy -p labello-storage \
+    --bin labello-server --bin labello-deploy --bin labello-upgrade
+(
+    cd apps/labello-web
+    npm ci
+    npm run build
+    npm run check:bundle
+)
+bin=${CARGO_TARGET_DIR:-target}/release
+install -m 0755 "$bin/labello-server" "$bin/labello-upgrade" "$candidate/server/"
+cp -a apps/labello-web/build/. "$candidate/browser/"
+"$bin/labello-deploy" compress-browser "$candidate/browser"
+printf '{"releaseTag":"%s","sourceCommit":"%s"}\n' "$version" "$LABELLO_SOURCE_COMMIT" > "$candidate/browser/release.json"
+(
+    cd "$candidate/browser"
+    find . -type f ! -name MANIFEST.sha256 -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > MANIFEST.sha256
+)
+"$bin/labello-deploy" cutover-manifest "$candidate" "$version" "$LABELLO_SOURCE_COMMIT"
