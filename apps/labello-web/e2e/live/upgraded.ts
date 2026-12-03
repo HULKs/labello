@@ -152,7 +152,6 @@ export async function seedUpgradeable(id = upgradedDataset): Promise<void> {
 			}
 		});
 	}
-	if (id !== upgradedDataset) return;
 	const imageId = images.items[0]!.image.imageId;
 	// Capture a finished, exportable selection alongside the pending review.
 	const finished = (await send('POST', `${dataset}/images/next`, {
@@ -165,6 +164,7 @@ export async function seedUpgradeable(id = upgradedDataset): Promise<void> {
 		taskId: 'robot-boxes',
 		kind: 'annotation'
 	});
+	if (id !== upgradedDataset) return;
 	const selection = { taskId: 'robot-boxes', classId: 'robot' };
 	const eligible = (await send('POST', `${dataset}/exports/dry-run`, {
 		options: {
