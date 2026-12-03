@@ -7,7 +7,8 @@ import type {
 	StartConversion
 } from '#lib/api/contract.js';
 import type { DatasetSchema, SchemaTask } from '#lib/api/dataset-schema.js';
-import { newOperationId, staleRevision } from '#lib/api/errors.js';
+import { newOperationId } from '#lib/api/errors.js';
+import { Submission } from '#lib/submission/submission.svelte.js';
 
 export interface ConversionRoutes {
 	dryRun(task: ConvertTask): Promise<ApiResult<ConversionPreview>>;
@@ -48,7 +49,7 @@ export class ConversionForm {
 	previewKey = $state<string | null>(null);
 	counting = $state(false);
 	failure = $state<ApiFailure | null>(null);
-	submitState = $state<'idle' | 'submitting' | 'changed' | 'failed'>('idle');
+	readonly submission: Submission<ConvertTask, ConversionPreview>;
 
 	/** One operation per decision, kept when its answer was lost so a retry is the same start. */
 	#operation: { key: string; id: string } | undefined;
@@ -59,7 +60,24 @@ export class ConversionForm {
 		private readonly routes: ConversionRoutes,
 		private readonly schema: () => DatasetSchema | undefined,
 		private readonly manifest: () => CapabilityManifest | undefined
-	) {}
+	) {
+		this.submission = new Submission(
+			{
+				check: (task) => routes.dryRun(task),
+				submit: async (task, revision) => {
+					const key = JSON.stringify([task, revision]);
+					if (this.#operation?.key !== key) this.#operation = { key, id: newOperationId() };
+					const operationId = this.#operation.id;
+					const answer = await routes.start({ task, revision, operationId });
+					if (answer.ok || answer.failure.kind === 'rejected') this.#operation = undefined;
+					return answer;
+				},
+				outcome: outcomeOf,
+				ready: (preview) => !preview.blockers.length
+			},
+			() => this.key ?? ''
+		);
+	}
 
 	/** The panel closed: requests on their way land, nothing follows them. */
 	stop(): void {
@@ -134,8 +152,6 @@ export class ConversionForm {
 		this.source = taskId;
 		this.newId = '';
 		this.autofill();
-		// A start on its way stays the only one.
-		if (this.submitState !== 'submitting') this.submitState = 'idle';
 	}
 
 	#freeId(base: string): string {
@@ -231,34 +247,13 @@ export class ConversionForm {
 
 	/** The single Start conversion action. Returns the admitted job, or null. */
 	async submit(): Promise<JobResource | null> {
-		if (this.submitState === 'submitting' || this.blockedBy) return null;
-		this.submitState = 'submitting';
-		const task = this.task!;
-		const started = this.key;
-		for (let attempt = 0; attempt < 2; attempt += 1) {
-			const shown = this.preview!;
-			const key = JSON.stringify([task, shown.revision]);
-			if (this.#operation?.key !== key) this.#operation = { key, id: newOperationId() };
-			const answer = await this.routes.start({
-				task,
-				revision: shown.revision,
-				operationId: this.#operation.id
-			});
-			if (answer.ok) {
-				this.#operation = undefined;
-				this.submitState = 'idle';
-				return answer.value;
-			}
-			if (!staleRevision(answer.failure)) {
-				if (answer.failure.kind === 'rejected') this.#operation = undefined;
-				this.submitState = 'failed';
-				return null;
-			}
-			if (!(await this.refresh(true)) || outcomeOf(this.preview!) !== outcomeOf(shown)) break;
-			// Only the conversion that was asked for starts, not one chosen since.
-			if (this.blockedBy || this.#stopped || this.key !== started) break;
-		}
-		this.submitState = 'changed';
-		return null;
+		if (this.blockedBy) return null;
+		const { key, task, preview } = this;
+		return this.submission.run(task!, preview!, (changed) => {
+			// After an edit the new choice is counted by itself.
+			if (this.key !== key) return;
+			this.preview = changed;
+			this.previewKey = key;
+		});
 	}
 }

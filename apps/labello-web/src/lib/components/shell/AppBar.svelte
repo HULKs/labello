@@ -14,6 +14,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Tooltip } from '#lib/components/ui/tooltip/index.js';
 	import AccountMenu from './AccountMenu.svelte';
+	import ActivityIndicator from './ActivityIndicator.svelte';
 	import BrandMark from './BrandMark.svelte';
 	import ConnectionStatus from './ConnectionStatus.svelte';
 	import NavDrawer from './NavDrawer.svelte';
@@ -102,6 +103,7 @@
 	<div class="ml-auto flex min-w-0 items-center gap-0.5">
 		{#if signedIn}
 			<ConnectionStatus />
+			<ActivityIndicator />
 			<Tooltip text={copy.statistics}>
 				{#snippet children(props)}
 					<Button

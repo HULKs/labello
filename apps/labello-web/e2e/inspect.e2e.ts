@@ -1,0 +1,202 @@
+import { expect, test, type Page } from '@playwright/test';
+import { contentOverflow, viewports } from './viewports.js';
+
+const results = (page: Page) => page.getByTestId('inspect-results');
+const detail = (page: Page) => page.getByTestId('inspect-detail');
+const count = (page: Page) => page.getByTestId('inspect-count');
+
+test.describe('inspect', () => {
+	test.use({ viewport: { width: 1440, height: 1000 } });
+
+	test('opens an image from the grid, steps with J and K, and closes back to its tile', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
+		await expect(count(page)).toHaveText('96 images');
+		await results(page).getByRole('link', { name: 'frame_0003.png' }).click();
+		await expect(page).toHaveURL(/image=img-0003/);
+		const heading = detail(page).getByRole('heading', { name: 'frame_0003.png' });
+		await expect(heading).toBeFocused();
+		await expect(detail(page).getByRole('heading', { name: 'Workflow status' })).toBeVisible();
+		await expect(detail(page).getByText('Robot pose').first()).toBeVisible();
+		await expect(
+			detail(page).getByRole('list', { name: 'History' }).getByRole('listitem').first()
+		).toBeVisible();
+
+		await page.keyboard.press('j');
+		await expect(detail(page).getByRole('heading', { name: 'frame_0004.png' })).toBeVisible();
+		await page.keyboard.press('k');
+		await page.keyboard.press('k');
+		await expect(detail(page).getByRole('heading', { name: 'frame_0002.png' })).toBeVisible();
+
+		await detail(page).getByRole('button', { name: 'Close image' }).click();
+		await expect(detail(page)).toHaveCount(0);
+		await expect(results(page).getByRole('link', { name: 'frame_0002.png' })).toBeFocused();
+	});
+
+	test('keeps the list position when Back closes the image and after leaving the route', async ({
+		page
+	}) => {
+		await page.goto('/datasets/ds/inspect?scenario=claimed');
+		await expect(count(page)).toHaveText('240 images');
+		await results(page).evaluate((element) => (element.scrollTop = 2400));
+		const tile = results(page).getByRole('link', { name: 'frame_0101.png' });
+		await expect(tile).toBeVisible();
+		await tile.click();
+		await expect(detail(page)).toBeVisible();
+		await page.goBack();
+		await expect(detail(page)).toHaveCount(0);
+		await expect(tile).toBeInViewport();
+
+		await page
+			.getByRole('navigation', { name: 'Dataset' })
+			.getByRole('link', { name: 'Annotate' })
+			.click();
+		await expect(page).toHaveURL(/annotate/);
+		await page.goBack();
+		await expect(count(page)).toHaveText('240 images');
+		await expect(results(page).getByRole('link', { name: 'frame_0101.png' })).toBeInViewport();
+	});
+
+	test('filters by status and shows data-admin columns only to data admins', async ({ page }) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&view=table');
+		await expect(page.getByRole('columnheader', { name: 'Path' })).toBeVisible();
+		await expect(page.getByRole('cell', { name: 'images/day2/frame_0001.png' })).toBeVisible();
+		await page.getByLabel('Status', { exact: true }).selectOption('needs_correction');
+		await expect(page).toHaveURL(/status=needs_correction/);
+		await expect(count(page)).not.toHaveText('96 images');
+		await page.getByRole('button', { name: 'Clear filters' }).click();
+		await expect(count(page)).toHaveText('96 images');
+
+		await page.goto('/datasets/ds/inspect?scenario=claimed&view=table');
+		await expect(page.getByRole('columnheader', { name: 'Image ID' })).toBeVisible();
+		await expect(page.getByRole('columnheader', { name: 'Path' })).toHaveCount(0);
+	});
+
+	test('shows a linked image outside the results, and absent images safely', async ({ page }) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&status=pending&image=img-0001');
+		await expect(detail(page).getByRole('heading', { name: 'frame_0001.png' })).toBeVisible();
+		await expect(page.getByTestId('outside-results')).toContainText('Not in the current results');
+
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-9999');
+		await expect(
+			detail(page).getByRole('heading', { name: 'This image isn’t in the dataset' })
+		).toBeVisible();
+	});
+
+	test('returns to review after the image changed, keeping the reason', async ({ page }) => {
+		await page.goto('/datasets/robots/inspect?scenario=inspectStale&image=img-0002');
+		await expect(detail(page).getByRole('heading', { name: 'Workflow status' })).toBeVisible();
+		await page.getByRole('button', { name: 'Return to review' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Return to review' });
+		await dialog.getByRole('checkbox', { name: /Robot boxes/ }).check();
+		await dialog.getByLabel('Reason').fill('Ball box clipped at the edge');
+		await dialog.getByRole('button', { name: 'Return to review' }).click();
+		await expect(dialog.getByRole('heading', { name: 'This image changed' })).toBeVisible();
+		await expect(dialog.getByLabel('Reason')).toHaveValue('Ball box clipped at the edge');
+		await dialog.getByRole('button', { name: 'Return again' }).click();
+		await expect(dialog).toHaveCount(0);
+		await expect(
+			page.getByRole('list', { name: 'Notifications' }).getByText('Returned to review.')
+		).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Return to review' })).toBeFocused();
+	});
+
+	test('retries a return whose answer was lost with the same request', async ({ page }) => {
+		const bodies: string[] = [];
+		page.on('request', (request) => {
+			if (request.url().endsWith('/return')) bodies.push(request.postData() ?? '');
+		});
+		await page.goto('/datasets/robots/inspect?scenario=inspectUnknown&image=img-0001');
+		await page.getByRole('button', { name: 'Return to review' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Return to review' });
+		await dialog.getByRole('checkbox', { name: /Robot pose/ }).check();
+		await dialog.getByLabel('Reason').fill('Feet swapped');
+		await dialog.getByRole('button', { name: 'Return to review' }).click();
+		await expect(
+			dialog.getByRole('heading', { name: 'We couldn’t tell whether the return was saved' })
+		).toBeVisible();
+		await dialog.getByRole('button', { name: 'Retry' }).click();
+		await expect(
+			page.getByRole('list', { name: 'Notifications' }).getByText('Returned to review.')
+		).toBeVisible();
+		expect(bodies).toHaveLength(2);
+		expect(bodies[1]).toBe(bodies[0]);
+	});
+
+	test('a reload after a lost answer still offers the identical retry', async ({ page }) => {
+		await page.goto('/datasets/robots/inspect?scenario=inspectUnknown&image=img-0001');
+		await page.getByRole('button', { name: 'Return to review' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Return to review' });
+		await dialog.getByRole('checkbox', { name: /Robot pose/ }).check();
+		await dialog.getByLabel('Reason').fill('Feet swapped');
+		await dialog.getByRole('button', { name: 'Return to review' }).click();
+		await expect(dialog.getByRole('button', { name: 'Retry' })).toBeVisible();
+		const kept = () =>
+			page.evaluate(() => {
+				const key = Object.keys(sessionStorage).find((name) =>
+					name.startsWith('labello.inspect.return.')
+				);
+				const saved = JSON.parse(sessionStorage.getItem(key ?? '') ?? '{}') as {
+					unanswered?: { requestId: string; reason: string };
+				};
+				return saved.unanswered;
+			});
+		const before = await kept();
+		expect(before?.reason).toBe('Feet swapped');
+		await page.reload();
+		await detail(page).getByRole('button', { name: 'Retry' }).click();
+		expect(await kept()).toEqual(before);
+		await expect(dialog.getByLabel('Reason')).toHaveValue('Feet swapped');
+		await dialog.getByRole('button', { name: 'Retry' }).click();
+		await expect(dialog.getByRole('heading', { name: /couldn’t tell/ })).toBeVisible();
+	});
+
+	test('a reviewer returns a completed workflow without the admin details', async ({ page }) => {
+		await page.goto('/datasets/ds/inspect?scenario=reviewerOnly&image=img-0001');
+		await page.getByRole('button', { name: 'Return to review' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Return to review' });
+		await expect(dialog.getByRole('checkbox')).toHaveCount(3);
+		await dialog.getByRole('checkbox', { name: /Robot boxes/ }).check();
+		await dialog.getByLabel('Reason').fill('Box too wide');
+		await dialog.getByRole('button', { name: 'Return to review' }).click();
+		await expect(
+			page.getByRole('list', { name: 'Notifications' }).getByText('Returned to review.')
+		).toBeVisible();
+	});
+
+	test('a reload keeps the typed return reason out of the URL', async ({ page }) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0001');
+		await page.getByRole('button', { name: 'Return to review' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Return to review' });
+		await dialog.getByLabel('Reason').fill('Private reason');
+		expect(page.url()).not.toContain('Private');
+		await page.reload();
+		await page.getByRole('button', { name: 'Return to review' }).click();
+		await expect(dialog.getByLabel('Reason')).toHaveValue('Private reason');
+	});
+});
+
+for (const viewport of viewports) {
+	test.describe(`inspect at ${viewport.name}`, () => {
+		test.use({
+			viewport: { width: viewport.width, height: viewport.height },
+			deviceScaleFactor: viewport.deviceScaleFactor
+		});
+
+		test('reflows the list and the open image without horizontal scrolling', async ({ page }) => {
+			await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
+			await expect(count(page)).toHaveText('96 images');
+			expect(await page.evaluate(contentOverflow)).toBeLessThanOrEqual(0);
+			await results(page).getByRole('link', { name: 'frame_0001.png' }).click();
+			const close = detail(page).getByRole('button', { name: 'Close image' });
+			await expect(close).toBeVisible();
+			await expect(detail(page).getByRole('button', { name: 'Next image' })).toBeVisible();
+			expect(await page.evaluate(contentOverflow)).toBeLessThanOrEqual(0);
+			await close.click();
+			await page.getByRole('radio', { name: 'Table' }).click();
+			await expect(page.getByRole('link', { name: 'frame_0001.png' })).toBeVisible();
+			expect(await page.evaluate(contentOverflow)).toBeLessThanOrEqual(0);
+		});
+	});
+}

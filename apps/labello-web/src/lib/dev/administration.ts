@@ -26,6 +26,9 @@ export interface AdministrationControls {
 	otherAdminSaves?: (configuration: Configuration) => void;
 	/** Every accepted save. */
 	saved: Configuration[];
+	/** Conversion and scan jobs, advanced by every read of the jobs list. */
+	jobs: () => JobResource[];
+	scans: JobResource[];
 	/** The files of every upload request. */
 	uploaded: string[][];
 }
@@ -33,6 +36,8 @@ export interface AdministrationControls {
 export const administrationControls = (): AdministrationControls => ({
 	started: [],
 	saved: [],
+	jobs: () => [],
+	scans: [],
 	uploaded: []
 });
 
@@ -99,7 +104,6 @@ function configurationHandlers(datasetId: string, controls: AdministrationContro
 	let current = configuration();
 	let saves = 1;
 	const next = () => `configuration-${(saves += 1)}`;
-	let scan: JobResource | undefined;
 	const at = (path: string) => api(`/datasets/${datasetId}${path}`);
 	return [
 		http.get(at('/configuration'), () => HttpResponse.json(current)),
@@ -140,7 +144,7 @@ function configurationHandlers(datasetId: string, controls: AdministrationContro
 			return HttpResponse.json({});
 		}),
 		http.post(api('/jobs/ingest'), () => {
-			scan = {
+			const scan = {
 				id: 'ingest-job',
 				kind: 'ingest',
 				dataset: datasetId,
@@ -154,13 +158,9 @@ function configurationHandlers(datasetId: string, controls: AdministrationContro
 				},
 				progress: { processed: 3, total: 3 }
 			} as unknown as JobResource;
+			controls.scans = [scan];
 			return HttpResponse.json(scan);
 		}),
-		http.get(api('/jobs'), ({ request }) =>
-			new URL(request.url).searchParams.get('kind') === 'ingest'
-				? HttpResponse.json(scan ? [scan] : [])
-				: undefined
-		),
 		// The second example is missing on purpose.
 		http.get(at('/tasks/:taskId/tutorial-images/:index'), ({ params }) =>
 			params.index === '0'
@@ -208,7 +208,12 @@ export function administrationHandlers(
 			job = { ...job, phase: 'publishing', progress: { processed: 38, total: 96 } };
 	}
 
+	controls.jobs = () => {
+		advance();
+		return [...(job ? [job] : []), ...controls.scans];
+	};
 	return [
+		http.get(api(`/datasets/${datasetId}`), () => HttpResponse.json(workbenchSchema)),
 		...configurationHandlers(datasetId, controls),
 		http.post(api('/jobs/conversion/dry-run'), async ({ request }) =>
 			HttpResponse.json(preview((await request.json()) as ConvertTask))
@@ -239,13 +244,8 @@ export function administrationHandlers(
 			};
 			return HttpResponse.json(job);
 		}),
-		http.get(api('/jobs'), ({ request }) => {
-			const kind = new URL(request.url).searchParams.get('kind');
-			advance();
-			return HttpResponse.json(job && (!kind || kind === 'conversion') ? [job] : []);
-		}),
-		http.post(api('/jobs/:id/cancel'), () => {
-			if (!job) return new HttpResponse(null, { status: 404 });
+		http.post(api('/jobs/:id/cancel'), ({ params }) => {
+			if (!job || job.id !== params.id) return undefined;
 			job = { ...job, phase: 'cancelPending', cancelable: false };
 			return HttpResponse.json(job);
 		})

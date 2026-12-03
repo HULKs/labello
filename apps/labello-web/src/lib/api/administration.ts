@@ -35,7 +35,6 @@ const decodeJob = shaped<JobResource>('job', {
 	payload: 'object',
 	progress: 'object'
 });
-const decodeJobs = listOf('job list', decodeJob);
 
 /** A person the server knows, and their roles in one dataset. */
 export interface DatasetPerson {
@@ -129,7 +128,6 @@ export interface Administration {
 		upload(datasetId: string, root: string, files: readonly File[]): Promise<ApiResult<void>>;
 		/** Scan the dataset's folders for new and changed images. */
 		scan(datasetId: string, operationId: string): Promise<ApiResult<JobResource>>;
-		scans(): Promise<ApiResult<JobResource[]>>;
 	};
 	preferences: {
 		read(): Promise<ApiResult<Preferences>>;
@@ -140,9 +138,6 @@ export interface Administration {
 		dryRun(task: ConvertTask): Promise<ApiResult<ConversionPreview>>;
 		/** 409 `staleRevision` when the selection or dataset changed since the dry run. */
 		start(body: StartConversion): Promise<ApiResult<JobResource>>;
-		/** The account's conversion jobs, newest first. */
-		runs(): Promise<ApiResult<JobResource[]>>;
-		cancel(jobId: string): Promise<ApiResult<JobResource>>;
 	};
 }
 
@@ -150,10 +145,6 @@ export function createAdministration(client: Client<LabelloPaths>, watched: Watc
 	const untyped = client as unknown as UntypedClient;
 	const dataset = (id: string) => `/datasets/${encodeURIComponent(id)}`;
 	const at = (datasetId: string) => ({ params: { path: { dataset_id: datasetId } } });
-	const jobs = (kind: 'conversion' | 'ingest') =>
-		watched(
-			settle(() => client.GET('/jobs', { params: { query: { kind, limit: 50 } } }), decodeJobs)
-		);
 	return {
 		configuration: {
 			read: (id) =>
@@ -197,8 +188,7 @@ export function createAdministration(client: Client<LabelloPaths>, watched: Watc
 			scan: (datasetId, operationId) =>
 				watched(
 					settle(() => client.POST('/jobs/ingest', { body: { datasetId, operationId } }), decodeJob)
-				),
-			scans: () => jobs('ingest')
+				)
 		},
 		preferences: {
 			read: () => watched(settle(() => untyped.GET('/keybindings'), decodePreferences)),
@@ -208,12 +198,7 @@ export function createAdministration(client: Client<LabelloPaths>, watched: Watc
 		conversions: {
 			dryRun: (body) =>
 				watched(settle(() => client.POST('/jobs/conversion/dry-run', { body }), decodePreview)),
-			start: (body) => watched(settle(() => client.POST('/jobs/conversion', { body }), decodeJob)),
-			runs: () => jobs('conversion'),
-			cancel: (id) =>
-				watched(
-					settle(() => client.POST('/jobs/{id}/cancel', { params: { path: { id } } }), decodeJob)
-				)
+			start: (body) => watched(settle(() => client.POST('/jobs/conversion', { body }), decodeJob))
 		}
 	};
 }

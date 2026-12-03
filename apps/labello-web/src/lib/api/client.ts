@@ -1,6 +1,5 @@
 import createClient, { type Middleware } from 'openapi-fetch';
 import type {
-	DatasetProgress,
 	AcquireWorkspaceItem,
 	AnnotationCommand,
 	AnnotationCommandOutcome,
@@ -29,7 +28,6 @@ import {
 	decodeDatasets,
 	decodeNothing,
 	decodeQueueChoices,
-	decodeProgress,
 	decodeSessionInfo,
 	decodeTakeover,
 	decodeWorkspaceItem,
@@ -37,6 +35,7 @@ import {
 	decodeWorkspaceToken
 } from './decode.js';
 import { createAdministration, type Administration } from './administration.js';
+import { createResources, type Resources } from './resources.js';
 import { settle, type ApiFailure, type ApiResult, type Exchange } from './settle.js';
 
 export type { ApiFailure, ApiResult } from './settle.js';
@@ -54,7 +53,7 @@ export interface LabelloApiOptions {
 	onUnauthorized?: (failure: ApiFailure) => void;
 }
 
-export interface LabelloApi extends Administration {
+export interface LabelloApi extends Administration, Resources {
 	/** `GET /me`. A 401 is an answer here: the visitor is signed out. */
 	session(): Promise<ApiResult<SessionInfo>>;
 	authOptions(): Promise<ApiResult<AuthOptions>>;
@@ -84,8 +83,6 @@ export interface LabelloApi extends Administration {
 	datasetSchema(datasetId: string): Promise<ApiResult<DatasetSchema>>;
 	/** Why an image's work came back (legacy route; see `reasons.ts`). */
 	workflowReasons(datasetId: string, imageId: string): Promise<ApiResult<WorkflowReason[]>>;
-	/** The dataset's completion counts for the touchline. */
-	progress(datasetId: string): Promise<ApiResult<DatasetProgress>>;
 }
 
 const unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -184,16 +181,7 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 					decodeReasons
 				)
 			),
-		progress: (datasetId) =>
-			watched(
-				settle(
-					() =>
-						client.GET('/datasets/{dataset_id}/progress', {
-							params: { path: { dataset_id: datasetId } }
-						}),
-					decodeProgress
-				)
-			),
+		...createResources(client, watched),
 		...createAdministration(client, watched)
 	};
 }

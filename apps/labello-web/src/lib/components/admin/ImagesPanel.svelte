@@ -6,15 +6,13 @@
 	import { same } from '#lib/admin/configuration.js';
 	import { useImageUpload } from '#lib/admin/image-upload.svelte.js';
 	import { useApi, useShell } from '#lib/app-context.js';
-	import { unwrap } from '#lib/api/errors.js';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Field, Input } from '#lib/components/ui/field/index.js';
 	import { StateLabel } from '#lib/components/ui/state/index.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
-	import { datasetJobs, jobState, running } from '#lib/delivery/jobs.js';
+	import { datasetJobs, jobsQuery, jobState, running } from '#lib/delivery/jobs.js';
 	import { destinationPath } from '#lib/navigation/paths.js';
-	import { queryKeys } from '#lib/query.js';
 	import { admin } from '#lib/strings/en.js';
 	import { errorText } from './errors.js';
 
@@ -27,14 +25,7 @@
 	const editor = $derived(configuration());
 	const config = $derived(editor.staged);
 
-	const jobsKey = $derived([...queryKeys.jobs(dataset.userId), 'list', 'ingest']);
-	const jobs = createQuery(() => ({
-		queryKey: jobsKey,
-		queryFn: async () => unwrap(await api.images.scans()),
-		enabled: !!dataset.userId,
-		refetchInterval: (query) =>
-			datasetJobs(query.state.data, datasetId, 'ingest').some(running) ? 2000 : false
-	}));
+	const jobs = createQuery(() => jobsQuery(api.jobs, dataset.userId));
 	const scans = $derived(datasetJobs(jobs.data, datasetId, 'ingest').slice(0, 5));
 	const scanning = $derived(scans.some(running));
 

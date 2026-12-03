@@ -20,6 +20,7 @@ export type ActionContext =
 	| 'annotateImage'
 	| 'annotateNoImage'
 	| 'review'
+	| 'inspect'
 	| 'data';
 
 export type BindingId =
@@ -64,6 +65,7 @@ export type ActionGroup =
 	| 'keypoints'
 	| 'view'
 	| 'review'
+	| 'inspect'
 	| 'data'
 	| 'app';
 
@@ -405,6 +407,17 @@ const specs = {
 	uploadImages: { context: 'data', group: 'data', overflow: 'pinned' },
 	scanImages: { context: 'data', group: 'data', overflow: 1 },
 	savePreferences: { context: 'data', group: 'data', overflow: 'pinned' },
+	// Inspect (package 35). Image navigation follows the gallery convention.
+	nextImage: { shortcuts: ['J'], context: 'inspect', group: 'inspect', overflow: 1 },
+	previousImage: { shortcuts: ['K'], context: 'inspect', group: 'inspect', overflow: 2 },
+	returnToReview: { context: 'inspect', group: 'inspect', overflow: 3 },
+	createDataset: { context: 'data', group: 'data', overflow: 'pinned' },
+	importDataset: { context: 'data', group: 'data', overflow: 'pinned' },
+	cancelImport: { context: 'data', group: 'data', overflow: 1 },
+	exportDataset: { context: 'data', group: 'data', overflow: 'pinned' },
+	cancelExport: { context: 'data', group: 'data', overflow: 2 },
+	createSnapshot: { context: 'data', group: 'data', overflow: 'pinned' },
+	generatePredictions: { context: 'data', group: 'data', overflow: 'pinned' },
 	searchActions: {
 		shortcuts: ['Primary+K'],
 		context: 'global',
@@ -459,7 +472,14 @@ export function contextsOverlap(a: ActionContext, b: ActionContext): boolean {
 			'annotateNoImage',
 			'review'
 		],
-		workImage: ['workWorkspace', 'workImage', 'annotateWorkspace', 'annotateImage', 'review'],
+		workImage: [
+			'workWorkspace',
+			'workImage',
+			'annotateWorkspace',
+			'annotateImage',
+			'review',
+			'inspect'
+		],
 		annotateWorkspace: [
 			'workWorkspace',
 			'workImage',
@@ -470,7 +490,9 @@ export function contextsOverlap(a: ActionContext, b: ActionContext): boolean {
 		annotateImage: ['workWorkspace', 'workImage', 'annotateWorkspace', 'annotateImage'],
 		annotateNoImage: ['workWorkspace', 'annotateWorkspace', 'annotateNoImage'],
 		review: ['workWorkspace', 'workImage', 'review'],
-		// Data panels stand alone.
+		// Inspect shares the image view tools (Fit, original detail) with work.
+		inspect: ['workImage', 'inspect'],
+		// Data panels (new dataset, import, export, snapshots, predictions) stand alone.
 		data: ['data']
 	};
 	return overlapping[a].includes(b);

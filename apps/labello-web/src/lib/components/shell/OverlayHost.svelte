@@ -6,6 +6,7 @@
 	import { allDatasets, type Overlay } from '#lib/navigation/overlays.js';
 	import { overlays as copy, ui } from '#lib/strings/en.js';
 	import { buttonVariants } from '#lib/components/ui/button/variants.js';
+	import StatisticsPanel from '#lib/components/stats/StatisticsPanel.svelte';
 
 	/**
 	 * Statistics and Settings over the current route (decision 15). The open
@@ -79,10 +80,9 @@
 						{copy.settingsDescription}
 					</Dialog.Description>
 					{@render settings()}
-				{:else}
-					<Dialog.Description class="max-w-[60ch] text-base text-lb-muted">
-						{copy.statisticsPending}
-					</Dialog.Description>
+				{:else if overlay?.kind === 'stats'}
+					<Dialog.Description class="sr-only">{copy.statisticsDescription}</Dialog.Description>
+					<StatisticsPanel scope={overlay.scope} />
 				{/if}
 			</div>
 		</Dialog.Content>

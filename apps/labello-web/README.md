@@ -464,6 +464,149 @@ verifies. `npm run test:e2e` captures the gallery at desktop, iPad, phone,
 200% zoom, 320×568 and 320×320, and checks that the page never scrolls
 horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
 
+## Inspect
+
+`/datasets/:id/inspect` browses every image of a dataset in a grid or a table
+(`src/lib/components/inspect/`, decision 12).
+
+- **URL state.** Search, workflow, status, class, event actor and change, the
+  UTC day range, sort, view and the selected image live in the address bar
+  (`inspect/filters.ts`). Return reasons never do. Back closes an open image
+  and returns to the same list position; leaving the route and coming back
+  restores it through a SvelteKit snapshot.
+- **Bounded window.** `inspect/window.svelte.ts` pages forward with the
+  server's opaque cursor and keeps tiles only near the viewport (eight pages
+  by default). Every page's cursor is remembered, so scrolling back reloads an
+  evicted page directly. A stale cursor or a changed index generation starts
+  the list again from the top and says so. A dataset change on the event
+  stream offers **Refresh** instead of moving the list.
+- **Image detail.** The shared viewport shows the Data Saver preview with
+  **Fit** and **Load original detail** (`L`). **Next image** (`J`) and
+  **Previous image** (`K`) step through the list. Data admins see dimensions,
+  file size, all known paths and workflow status, and the table's admin
+  columns, read per visible row. Every member sees the paged history. A linked
+  image outside the current results is shown and marked; an absent or
+  forbidden image has its own notice.
+- **Return to review** (`inspect/return.svelte.ts`) sends 1–100 completed
+  workflows and a reason of at most 2,000 bytes. Reviewers without admin
+  access are offered the workflows the member list reports as completed; the
+  endpoint decides. A stale image keeps the reason, shows what changed and
+  needs a new confirmation with a new request ID. The request is kept in
+  session storage, per account, before it is sent, so a lost answer retries
+  the identical request even after a reload.
+- Overlays are not drawn yet: the contract has no member read of an image's
+  current annotations.
+
+## Statistics
+
+`?stats=<datasetId|all>` opens Statistics over any route
+(`src/lib/components/stats/`, decisions A1 and 11). The scope select replaces
+the overlay's URL state.
+
+- **Progress** leads with whole images: “N of M images fully labeled” from
+  `GET /datasets/:id/progress`, the workflows-left histogram, images outside
+  full coverage or with unreadable history, and the last workflow per image
+  split by next action, each row linking to Inspect. The eligible
+  image–workflow pair percentage from the summary is secondary. A running scan
+  keeps the previous sample and says “Updating image counts”; the view polls
+  until ready and explains a changed image count. Across all datasets there
+  is no image count, so the view lists pair completion per dataset.
+- **Leaderboard** shows the server's podium with “and N tied”, exact points on
+  demand, and paged rows with exact rank, value and unit. An unreadable
+  scoring version hides scores only.
+- **Activity** charts daily confirmed items with a daily table holding every
+  value, and dataset throughput when scoped to one dataset. Days are UTC and
+  the server day decides the range.
+- The **touchline** on Inspect shares the progress read and opens Progress.
+- Reads sit under the dataset's (or the account's dataset list) query key, so
+  `datasetChanged` and `resync` revalidate them, and they refresh after UTC
+  midnight. The browser computes no score.
+- The per-image completeness grid is not shown: the contract has no
+  per-image completeness read.
+
+## New dataset and import
+
+`/datasets/new` offers three sources in one panel each, with one action
+(`src/lib/components/import/`, decision U1):
+
+- **Copy schema** previews a data-admin dataset's classes and workflows pinned
+  to its revision. The ID follows the name until edited. If the source moved
+  before Create, the preview is read again and creation retries silently when
+  the schema is unchanged; only a different schema asks again.
+- **Import from folder** chooses a local folder (`webkitdirectory`), starts a
+  browser-folder import job and opens `/imports/:jobId`. Hidden files are left
+  out. The server answers a start whose destination matches an open import with
+  that import, so each start reserves a destination ID of its own; the first
+  check replaces it with the chosen ID and reports a taken one on its field.
+- **Empty** and server folders are disabled with the reason: the contract has
+  no empty-dataset route and no read of the import roots.
+
+The import panel uploads while the user fills in the form: files are hashed
+with BLAKE3 in a worker, registered 256 at a time and sent in chunks of at
+most 8 MiB, each with its own digest and idempotency key. A chunk answered
+without progress stops the upload with a message instead of looping. One
+`ImportSession` (`src/lib/import/session.svelte.ts`) owns an import from the
+chosen folder to its end: job, manifest, hashing worker, upload and form.
+Leaving the panel aborts its signal, and coming back continues. Browser storage
+only holds a recovery copy of the manifest. After a reload the panel asks for
+the same folder and resumes from the server's offsets, or adopts the saved
+draft when a check already sealed the source. A folder that doesn't match, or
+that nothing here can match, sends nothing; the user may start over with it.
+
+Detection fills name, ID, format and splits. Every change runs a dry run with
+the draft's current revision about 400 ms after the last edit; a 409 rereads
+the draft and checks again without asking. Findings show the server's count
+and consequence, a policy choice and an acknowledgement where required. The
+summary shows what will be created. **Import** is the only action: chosen
+during the upload or a check it waits for them, then commits the checked
+draft. A stale commit re-checks silently and asks again only when the
+accepted outcome changed. Cancel waits for the server's acknowledgement.
+
+## Exports and snapshots
+
+Admin › Exports and Admin › Snapshots (`src/lib/components/delivery/`) render
+inside the existing admin section route; the admin section navigation itself
+is not built yet.
+
+- **Exports** is one panel: format, classes of the matching workflows (all
+  selected), splits and the fallback split. Every change runs
+  `POST /datasets/:id/exports/dry-run` about 400 ms after the last edit, and
+  the preview shows included, empty, left-out and blocking images, objects,
+  source size, omission reasons and blockers. Images an import put in several
+  splits get a split choice, and the class numbering can be changed; both are
+  part of the previewed options. **Export** submits through a `Submission`
+  (`src/lib/submission/`), which pins the options and revision on screen, so
+  editing meanwhile neither changes nor repeats the request. A 409
+  `staleRevision` checks the pinned options again silently and exports when
+  the outcome is unchanged; otherwise the new preview is shown with a notice.
+  Recent exports poll while one runs, name who started each, and offer Download
+  until they expire, Cancel per running export, and paged details of left-out
+  images.
+- **Snapshots** lists what a snapshot includes and omits, the dataset's
+  snapshots with archive, manifest and single-file downloads, and **Create snapshot** with
+  one idempotency key per intended snapshot. The job's progress shows until
+  the new snapshot joins the list.
+
+## Predictions and Activity
+
+Admin › Automation shows **Predictions** (`src/lib/components/predictions/`):
+the workflows bound to a model with their preparation and latest run, all
+prepared ones selected. Every selection change runs
+`POST /datasets/:id/predictions/dry-run`; counts and blockers (paused, job
+active, unavailable images and more) show inline per workflow, and a failed or
+paused preparation says why even when the workflow isn't chosen. **Generate
+predictions** uses the same `Submission` as Export.
+Without a prediction service (`prelabelAvailable` false) the panel says so
+and Generate stays unavailable. Recent runs show progress and counts. Model
+configuration stays in the current app.
+
+The app bar's **Activity** indicator (`ActivityIndicator.svelte`) appears for
+accounts that can start jobs (dataset creators and data admins). It reads
+every page of `GET /jobs` once, then only the first page and the running jobs
+beyond it, in one query shared with the panels (`src/lib/delivery/jobs.ts`). It
+shows how many run and opens a list linking each job to its screen, on phones
+too. Stream job events revalidate it, and it polls only while something runs.
+
 ## Content Security Policy
 
 `build/index.html` boots the app with an inline `<script>` that SvelteKit
@@ -523,6 +666,18 @@ production builds, which `npm run check:bundle` enforces.
 | `logoutRejected`   | Every sign-out is rejected with `csrfFailure`; the tab rechecks `GET /me` and stays signed in                            |
 | `githubSignIn`     | Signed out with GitHub sign-in advertised; the mocked OAuth round trip signs in at once and returns to `returnTo`        |
 | `workbench`        | Dataset `robots`: box, prediction, pose, conversion and review items across four workflows, with workflow suggestions    |
+| `dataAdmin`        | A server administrator who is data admin of `robots`                                                                     |
+| `inspectStale`     | As `dataAdmin`; the first return to review finds the image changed by someone else                                       |
+| `inspectUnknown`   | As `dataAdmin`; the first return to review is saved but its answer is lost                                               |
+| `statsBuilding`    | As `dataAdmin`; image counts are still updating, then the dataset grows by 20 images                                     |
+| `statsUnsupported` | As `dataAdmin`; scores use a scoring version the server can't read                                                       |
+| `importConflicts`  | As `dataAdmin`; another tab moves each import check, import commit and schema copy on once, with the same outcome        |
+| `importChanged`    | As `dataAdmin`; the import's outcome changes between its check and Import                                                |
+| `importStalled`    | As `dataAdmin`; the server accepts no bytes of an upload                                                                 |
+| `exportStale`      | As `dataAdmin`; the dataset moves on once before Export, with the same outcome                                           |
+| `exportChanged`    | As `dataAdmin`; an image is reopened between the preview and Export                                                      |
+| `exportQuota`      | As `dataAdmin`; the export would exceed the server's archive size limit                                                  |
+| `predictionsStale` | As `dataAdmin`; the dataset moves on once before Generate, with the same estimate                                        |
 
 Tests hold a tab's `GET /me`, `POST /logout`, local sign-in or box
 confirmation by setting `labello.dev.hold.me`, `.logout`, `.login` or
@@ -545,6 +700,15 @@ returns a replacement assignment at generation 2. In scenario mode,
 `/work/command` (`commandsOffline`), add latency, or hold draft-save answers
 after the server committed them. Scenario sessions use a placeholder CSRF value; no
 fixture or test carries a credential.
+
+Every scenario also serves the same synthetic dataset content for the feature
+screens (`src/lib/dev/data-world.ts`): `ds` with 240 images, `archive` with
+1,204 and `robots` with 96, three workflows, status, history and
+configuration, with statistics derived from them (`src/lib/dev/stats-world.ts`)
+an import and schema-copy server (`src/lib/dev/import-world.ts`) whose
+jobs survive a reload within the tab, and exports and snapshots
+(`src/lib/dev/delivery-world.ts`), including prediction runs, whose jobs
+advance on every read. The scenario administrator has a prediction service.
 
 ## Live mode
 

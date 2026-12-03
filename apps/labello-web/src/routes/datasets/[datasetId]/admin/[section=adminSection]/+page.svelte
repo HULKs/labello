@@ -8,41 +8,46 @@
 	import SchemaPanel from '#lib/components/admin/SchemaPanel.svelte';
 	import ConversionPanel from '#lib/components/conversion/ConversionPanel.svelte';
 	import AdminSection from '#lib/components/delivery/AdminSection.svelte';
-	import PendingScreen from '#lib/components/screens/PendingScreen.svelte';
-	import { isAdminSection } from '#lib/navigation/access.js';
-	import { admin, conversion, pending } from '#lib/strings/en.js';
+	import ExportPanel from '#lib/components/delivery/ExportPanel.svelte';
+	import SnapshotsPanel from '#lib/components/delivery/SnapshotsPanel.svelte';
+	import PredictionsPanel from '#lib/components/predictions/PredictionsPanel.svelte';
+	import type { AdminSection as Section } from '#lib/navigation/access.js';
+	import { admin, conversion, pending, predictions } from '#lib/strings/en.js';
 
-	const section = $derived(page.params.section ?? '');
+	// The route's matcher admits only known sections; the admin shell remounts per dataset.
+	const section = $derived(page.params.section as Section);
 	const datasetId = $derived(page.params.datasetId ?? '');
-	const name = $derived(isAdminSection(section) ? pending.adminSections[section] : section);
 	const panels = {
 		overview: OverviewPanel,
 		people: PeoplePanel,
 		schema: SchemaPanel,
-		images: ImagesPanel
+		images: ImagesPanel,
+		snapshots: SnapshotsPanel,
+		exports: ExportPanel
 	};
-	const Panel = $derived(panels[section as keyof typeof panels]);
+	const automation = [
+		{ id: 'conversion-title', title: conversion.title, Panel: ConversionPanel },
+		{ id: 'predictions-title', title: predictions.title, Panel: PredictionsPanel },
+		{ id: 'models-title', title: admin.models.title, Panel: ModelsPanel }
+	];
 </script>
 
-{#if Panel}
-	<AdminSection title={name}><Panel {datasetId} /></AdminSection>
-{:else if section === 'automation'}
-	<AdminSection title={name}>
+<AdminSection title={pending.adminSections[section]}>
+	{#if section === 'automation'}
 		<div class="flex flex-col gap-14">
-			<section class="flex flex-col gap-4" aria-labelledby="conversion-title">
-				<h2 id="conversion-title" class="text-2xl font-bold">{conversion.title}</h2>
-				<ConversionPanel {datasetId} />
-			</section>
+			{#each automation as { id, title, Panel } (id)}
+				<section class="flex flex-col gap-4" aria-labelledby={id}>
+					<h2 {id} class="text-2xl font-bold">{title}</h2>
+					<Panel {datasetId} />
+				</section>
+			{/each}
 			<section class="flex flex-col gap-4" aria-labelledby="queue-title">
 				<h2 id="queue-title" class="text-2xl font-bold">{admin.queue.title}</h2>
 				<QueuePanel />
 			</section>
-			<section class="flex flex-col gap-4" aria-labelledby="models-title">
-				<h2 id="models-title" class="text-2xl font-bold">{admin.models.title}</h2>
-				<ModelsPanel {datasetId} />
-			</section>
 		</div>
-	</AdminSection>
-{:else}
-	<PendingScreen title={pending.admin(name)} />
-{/if}
+	{:else}
+		{@const Panel = panels[section]}
+		<Panel {datasetId} />
+	{/if}
+</AdminSection>

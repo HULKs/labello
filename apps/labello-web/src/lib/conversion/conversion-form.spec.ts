@@ -101,23 +101,21 @@ describe('conversion form', () => {
 		const filled = form([preview('1'), preview('2', 4)], [stale]);
 		await filled.refresh();
 		expect(await filled.submit()).toBeNull();
-		expect(filled.submitState).toBe('changed');
+		expect(filled.submission.state).toBe('changed');
 		expect(filled.preview?.pending).toBe(4);
 	});
 
-	it('starts once, and never a conversion chosen while the first was on its way', async () => {
+	it('starts once, and what was on screen, whatever is chosen meanwhile', async () => {
 		const sent: StartConversion[] = [];
-		const filled = form([preview('1'), preview('2')], [stale], sent);
+		const job = { id: 'job' } as JobResource;
+		const filled = form([preview('1'), preview('2')], [stale, { ok: true, value: job }], sent);
 		await filled.refresh();
 		const starting = filled.submit();
 		filled.chooseSource('ball-boxes');
-		expect(filled.submitState).toBe('submitting');
+		expect(filled.submission.state).toBe('submitting');
 		expect(await filled.submit()).toBeNull();
-		filled.chooseSource('robot-boxes');
-		filled.destination = newWorkflow;
-		expect(await starting).toBeNull();
-		expect(sent).toHaveLength(1);
-		expect(sent[0]!.task.destinationTask).toBe('robot-pose');
+		expect(await starting).toBe(job);
+		expect(sent.map((body) => body.task.destinationTask)).toEqual(['robot-pose', 'robot-pose']);
 	});
 
 	it('retries a lost start as the same operation', async () => {
@@ -133,7 +131,7 @@ describe('conversion form', () => {
 		);
 		await filled.refresh();
 		expect(await filled.submit()).toBeNull();
-		expect(filled.submitState).toBe('failed');
+		expect(filled.submission.state).toBe('failed');
 		expect(await filled.submit()).toBe(job);
 		expect(sent[1]!.operationId).toBe(sent[0]!.operationId);
 	});

@@ -1,0 +1,45 @@
+import { QueryClient } from '@tanstack/svelte-query';
+import { describe, expect, it } from 'vitest';
+import { recordedDeliveryActivity, type JobResource } from '#lib/api/contract.js';
+import { jobsQuery, running } from './jobs.js';
+
+const job = (id: number, phase: JobResource['phase'] = 'finished'): JobResource => ({
+	...(recordedDeliveryActivity.job as JobResource),
+	id: `job-${String(id)}`,
+	phase
+});
+
+describe('jobsQuery', () => {
+	it('scans every page once, then reads the first page and the running jobs beyond it', async () => {
+		let stored = Array.from({ length: 230 }, (_, index) =>
+			job(999 - index, index === 210 ? 'scanning' : 'finished')
+		);
+		let requests: string[] = [];
+		const options = jobsQuery(
+			{
+				list: ({ limit, before }) => {
+					requests.push(`list ${before ?? 'first'}`);
+					const value = stored.filter((entry) => !before || entry.id < before).slice(0, limit);
+					return Promise.resolve({ ok: true, value });
+				},
+				get: (id) => {
+					requests.push(`get ${id}`);
+					return Promise.resolve({ ok: true, value: stored.find((entry) => entry.id === id)! });
+				}
+			},
+			'someone'
+		);
+		const client = new QueryClient();
+		expect((await client.fetchQuery(options)).filter(running)).toHaveLength(1);
+		expect(requests).toEqual(['list first', 'list job-900', 'list job-800']);
+
+		// Another tab starts a job, and the old one finishes.
+		requests = [];
+		stored = [job(999, 'queued'), ...stored.slice(1)].map((entry) =>
+			entry.id === 'job-789' ? job(789) : entry
+		);
+		const next = await client.fetchQuery(options);
+		expect(requests).toEqual(['list first', 'get job-789']);
+		expect(next).toEqual(stored);
+	});
+});

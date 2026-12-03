@@ -15,6 +15,7 @@ import type {
 	WorkspaceTarget
 } from '#lib/api/contract.js';
 import { syntheticFetch } from './canvas/synthetic.js';
+import { DataWorld, type WorldOptions } from './data-world.js';
 import { recorded, recordedWork } from './fixtures.js';
 import {
 	administrationControls,
@@ -22,6 +23,9 @@ import {
 	type AdministrationControls
 } from './administration.js';
 import { workbenchDataset, workbenchHandlers, type WorkbenchControls } from './workbench.js';
+import { DeliveryWorld } from './delivery-world.js';
+import { ImportWorld } from './import-world.js';
+import { statsHandlers } from './stats-world.js';
 
 /**
  * Named scenarios for development, component tests and the Playwright
@@ -48,7 +52,19 @@ export const scenarioNames = [
 	'buildStuck',
 	'logoutRejected',
 	'githubSignIn',
-	'workbench'
+	'workbench',
+	'dataAdmin',
+	'inspectStale',
+	'inspectUnknown',
+	'statsBuilding',
+	'statsUnsupported',
+	'importConflicts',
+	'importChanged',
+	'importStalled',
+	'exportStale',
+	'exportChanged',
+	'exportQuota',
+	'predictionsStale'
 ] as const;
 
 export type ScenarioName = (typeof scenarioNames)[number];
@@ -70,7 +86,20 @@ export const scenarioDescriptions: Record<ScenarioName, string> = {
 	buildStuck: 'The server keeps reporting a newer build after a reload',
 	logoutRejected: 'Sign-out is rejected by request verification',
 	githubSignIn: 'Signed out; GitHub sign-in returns at once, signed in',
-	workbench: 'Box, pose, prediction, review and conversion work on one dataset'
+	workbench: 'Box, pose, prediction, review and conversion work on one dataset',
+	dataAdmin: 'Data admin of Robot boxes, a server administrator',
+	inspectStale: 'Data admin; the first return to review finds the image changed',
+	inspectUnknown: 'Data admin; the first return to review is saved but its answer is lost',
+	statsBuilding: 'Data admin; image counts are still updating, then the dataset grows',
+	statsUnsupported: 'Data admin; scores use a scoring version the server can’t read',
+	importConflicts:
+		'Server admin; another tab moves each import and schema copy on once, with the same outcome',
+	importChanged: 'Server admin; the import changes between its check and Import',
+	importStalled: 'Server admin; the server accepts no bytes of an upload',
+	exportStale: 'Data admin; the dataset moves on once before Export, with the same outcome',
+	exportChanged: 'Data admin; an image is reopened between the preview and Export',
+	exportQuota: 'Data admin; the export would exceed the server’s archive size limit',
+	predictionsStale: 'Data admin; the dataset moves on once before Generate, with the same estimate'
 };
 
 export function isScenarioName(value: unknown): value is ScenarioName {
@@ -120,6 +149,8 @@ interface ScenarioAccount {
 	userId: string;
 	displayName: string;
 	canCreateDatasets: boolean;
+	/** The server has a prediction service. */
+	prelabelAvailable?: boolean;
 	datasets: DatasetSummary[];
 }
 
@@ -144,6 +175,7 @@ const administrator: ScenarioAccount = {
 	userId: 'scenario-admin',
 	displayName: 'Scenario admin',
 	canCreateDatasets: true,
+	prelabelAvailable: true,
 	datasets: [
 		{
 			datasetId: 'robots',
@@ -165,7 +197,7 @@ function sessionInfo(account: ScenarioAccount): SessionInfo {
 			updatedAt: '2026-01-01T00:00:00Z'
 		},
 		canCreateDatasets: account.canCreateDatasets,
-		prelabelAvailable: false,
+		prelabelAvailable: account.prelabelAvailable ?? false,
 		csrfToken: scenarioCsrfToken
 	};
 }
@@ -445,9 +477,6 @@ function readHandlers(): HttpHandler[] {
 		http.get(api('/datasets/ds'), () => HttpResponse.json(recordedSchema)),
 		http.get(api('/capabilities'), () => HttpResponse.json(recordedCapabilities)),
 		http.get(api('/datasets/:datasetId/images/:imageId/reasons'), () => HttpResponse.json([])),
-		http.get(api('/datasets/:datasetId/progress'), () =>
-			HttpResponse.json({ status: 'building', previous: null })
-		),
 		http.post(api('/work/queue-choices'), () =>
 			HttpResponse.json({
 				workflows: [],
@@ -680,10 +709,66 @@ export function createScenarioControls(): ScenarioControls {
 	};
 }
 
+const worldDatasets: WorldOptions['datasets'] = [
+	{ datasetId: 'ds', name: 'Pitch frames', images: 240 },
+	{ datasetId: 'archive', name: 'Archive 2025', images: 1_204 },
+	{ datasetId: 'robots', name: 'Robot boxes', images: 96 }
+];
+
+/** Dataset content for the feature screens: the same world behind every scenario. */
+function dataHandlers(name: ScenarioName, controls: ScenarioControls): HttpHandler[] {
+	return new DataWorld({
+		datasets: worldDatasets,
+		staleFirstReturn: name === 'inspectStale',
+		loseFirstReturn: name === 'inspectUnknown'
+	})
+		.handlers()
+		.concat(
+			statsHandlers({
+				datasets: worldDatasets,
+				progressBuilding: name === 'statsBuilding',
+				unsupportedScoring: name === 'statsUnsupported'
+			})
+		)
+		.concat(
+			new DeliveryWorld({
+				otherJobs: () => controls.administration.jobs(),
+				datasets: worldDatasets,
+				creator: administrator.userId,
+				staleOnce: name === 'exportStale',
+				changedOnce: name === 'exportChanged',
+				overQuota: name === 'exportQuota',
+				predictionStaleOnce: name === 'predictionsStale'
+			}).handlers()
+		)
+		.concat(
+			new ImportWorld({
+				datasets: worldDatasets,
+				creator: administrator.userId,
+				conflictOnce: name === 'importConflicts',
+				staleCommitOnce: name === 'importConflicts',
+				staleCopyOnce: name === 'importConflicts',
+				changedOnCommit: name === 'importChanged',
+				stallUpload: name === 'importStalled',
+				chunkDelayMs: 150
+			}).handlers()
+		);
+}
+
 export function scenarioHandlers(
 	name: ScenarioName,
 	controls: ScenarioControls = createScenarioControls()
 ): HttpHandler[] {
+	const administration = administrationHandlers(workbenchDataset, controls.administration);
+	const data = dataHandlers(name, controls);
+	// The workbench edits its own configuration; elsewhere the data screens' one answers first.
+	return [
+		...baseHandlers(name, controls),
+		...(name === 'workbench' ? [...administration, ...data] : [...data, ...administration])
+	];
+}
+
+function baseHandlers(name: ScenarioName, controls: ScenarioControls): HttpHandler[] {
 	const session = (options: Omit<SessionOptions, 'scenario'> = {}, events?: ScenarioEvents) =>
 		sessionHandlers({ ...options, scenario: name }, events);
 	const server = (options: ServerOptions = {}) => workServer(options, controls);
@@ -743,8 +828,20 @@ export function scenarioHandlers(
 				...session({ accounts: [administrator] }),
 				...imageHandlers(),
 				...workbenchHandlers(controls.workbench),
-				...administrationHandlers(workbenchDataset, controls.administration),
 				...readHandlers()
 			];
+		case 'dataAdmin':
+		case 'inspectStale':
+		case 'inspectUnknown':
+		case 'statsBuilding':
+		case 'statsUnsupported':
+		case 'importConflicts':
+		case 'importChanged':
+		case 'importStalled':
+		case 'exportStale':
+		case 'exportChanged':
+		case 'exportQuota':
+		case 'predictionsStale':
+			return [...session({ accounts: [administrator] }), ...server()];
 	}
 }

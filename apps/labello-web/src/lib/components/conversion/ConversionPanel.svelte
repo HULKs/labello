@@ -13,7 +13,7 @@
 	import { StateLabel } from '#lib/components/ui/state/index.js';
 	import { ConversionForm, newWorkflow } from '#lib/conversion/conversion-form.svelte.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
-	import { datasetJobs, jobState, running } from '#lib/delivery/jobs.js';
+	import { datasetJobs, jobsQuery, jobState, rememberJob, running } from '#lib/delivery/jobs.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
 	import { queryKeys } from '#lib/query.js';
 	import { conversion as copy, formatCount } from '#lib/strings/en.js';
@@ -67,20 +67,13 @@
 		return () => clearTimeout(timer);
 	});
 
-	const jobsKey = $derived([...queryKeys.jobs(dataset.userId), 'list', 'conversion']);
-	const jobs = createQuery(() => ({
-		queryKey: jobsKey,
-		queryFn: async () => unwrap(await api.conversions.runs()),
-		enabled: !!dataset.userId,
-		refetchInterval: (query) =>
-			datasetJobs(query.state.data, datasetId, 'conversion').some(running) ? 2000 : false
-	}));
+	const jobs = createQuery(() => jobsQuery(api.jobs, dataset.userId));
 	const runs = $derived(datasetJobs(jobs.data, datasetId, 'conversion').slice(0, 5));
 	const active = $derived(runs.find((job) => running(job) && job.cancelable));
 
 	offerAction('startConversion', {
 		run: () => void start(),
-		enabled: () => !form.blockedBy && form.submitState !== 'submitting',
+		enabled: () => !form.blockedBy && form.submission.state !== 'submitting',
 		disabledReason: () => (form.blockedBy ? copy.blocked[form.blockedBy] : undefined)
 	});
 	offerAction('cancelConversion', {
@@ -89,16 +82,18 @@
 	});
 
 	function remember(job: JobResource) {
-		queries.setQueryData<JobResource[]>(jobsKey, (list) => [
-			job,
-			...(list ?? []).filter((entry) => entry.id !== job.id)
-		]);
+		rememberJob(queries, dataset.userId, job);
 		void queries.invalidateQueries({ queryKey: queryKeys.jobs(dataset.userId) });
 	}
 
 	async function start() {
 		const job = await form.submit();
-		if (!job || closed) return;
+		if (closed) return;
+		if (!job) {
+			// Edited meanwhile: the answer isn't about what is on screen.
+			if (form.submission.state === 'idle') feedback.toast(copy.failed, { tone: 'error' });
+			return;
+		}
 		feedback.toast(copy.started);
 		remember(job);
 		void form.refresh(true);
@@ -106,7 +101,7 @@
 
 	async function cancel() {
 		if (!active) return;
-		const answer = await api.conversions.cancel(active.id);
+		const answer = await api.jobs.cancel(active.id);
 		if (closed) return;
 		if (answer.ok) remember(answer.value);
 		else feedback.toast(copy.cancelFailed, { tone: 'error' });
@@ -245,15 +240,15 @@
 				{#if form.failure && !form.counting && !preview}
 					<Button onclick={() => void form.refresh(true)}>{copy.retry}</Button>
 				{/if}
-				{#if form.submitState === 'changed'}
+				{#if form.submission.state === 'changed'}
 					<Notice state="warning" level={3} {...copy.changed} />
-				{:else if form.submitState === 'failed'}
+				{:else if form.submission.state === 'failed'}
 					<p class="text-sm text-lb-danger" role="alert">{copy.failed}</p>
 				{/if}
 				<ActionButton
 					id="startConversion"
 					variant="primary"
-					busy={form.submitState === 'submitting'}
+					busy={form.submission.state === 'submitting'}
 					showShortcut={false}
 				/>
 			</aside>

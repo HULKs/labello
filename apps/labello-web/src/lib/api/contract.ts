@@ -30,6 +30,7 @@ export type ConfirmBoxObject = Schemas['ConfirmBoxObject'];
 export type ConfirmationReceipt = Schemas['ConfirmationReceipt'];
 export type ErrorCode = Schemas['ErrorCode'];
 export type ErrorEnvelope = Schemas['ErrorEnvelope'];
+export type FieldError = Schemas['FieldError'];
 export type AuthOptions = Schemas['AuthOptions'];
 export type BuildIdentity = Schemas['BuildIdentity'];
 export type SessionInfo = Schemas['SessionInfo'];
@@ -37,7 +38,6 @@ export type SessionAccount = Schemas['SessionAccount'];
 export type DatasetSummary = Schemas['DatasetSummary'];
 export type DatasetRole = Schemas['DatasetRole'];
 export type Configuration = Schemas['Configuration'];
-export type FieldError = Schemas['FieldError'];
 export type SessionEvent = Schemas['SessionEvent'];
 
 /**
@@ -98,10 +98,24 @@ export type WorkspaceHeader =
 	operations['workspaceStatisticsHeader']['responses'][200]['content']['application/json'];
 
 export type ExportPreview = Schemas['ExportPreview'];
+export type ExportSelection = Schemas['ExportSelection'];
+export type ExportOptions = ExportSelection['options'];
+export type ExportSplit = ExportOptions['fallbackSplit'];
+export type SubmitExport = Schemas['SubmitExport'];
+export type ExportDiagnostics = Schemas['ExportDiagnostics'];
 export type SnapshotRow = Schemas['SnapshotRow'];
+export type SnapshotCatalog = Schemas['SnapshotCatalog'];
+/** The part of a downloadable snapshot manifest the client reads; the contract calls it a file. */
+export interface SnapshotManifest {
+	files: { path: string; byteSize: number }[];
+}
 export { default as recordedDeliveryActivity } from '../../../../../crates/labello-contract/fixtures/export-snapshot-activity.json';
 
 export type PredictionDryRun = Schemas['PredictionDryRun'];
+export type PredictionEstimate = Schemas['PredictionEstimate'];
+export type PredictionBlocker = Schemas['PredictionBlocker'];
+export type PredictionWorkflow = Schemas['PredictionWorkflow'];
+export type GeneratePredictions = Schemas['GeneratePredictions'];
 export { default as predictionSelectionFixture } from '../../../../../crates/labello-contract/fixtures/prediction-selection.json';
 
 export type QueueChoices = Schemas['QueueChoices'];
@@ -146,3 +160,49 @@ export type ConversionPreview = Schemas['ConversionPreview'];
 export type ConversionCounts = Schemas['ConversionCounts'];
 export type ConversionBlocker = Schemas['ConversionBlocker'];
 export type StartConversion = Schemas['StartConversion'];
+
+// Inspection (package 35).
+export type InspectionPage = Schemas['InspectionPage'];
+export type InspectionQuery = Schemas['InspectionQuery'];
+export type InspectionSort = Schemas['InspectionSort'];
+export type InspectionTile = Schemas['InspectionTile'];
+export type InspectionMetadata = Schemas['InspectionMetadata'];
+export type InspectionReturn = Schemas['InspectionReturn'];
+export type InspectionReturnResult = Schemas['InspectionReturnResult'];
+export type TimelinePage = Schemas['TimelinePage'];
+export type TimelineQuery = Schemas['TimelineQuery'];
+export type TimelineRow = Schemas['TimelineRow'];
+export { default as recordedInspectionEvent } from '../../../../../crates/labello-contract/fixtures/inspection-event.json';
+
+// Statistics and completeness (package 36).
+export type ActionCounts = Schemas['ActionCounts'];
+export type StatisticsPeriod = Schemas['Period'];
+export type StatisticsSummary =
+	operations['statisticsSummary']['responses'][200]['content']['application/json'];
+export type RankingQuery = NonNullable<operations['statisticsRankings']['parameters']['query']>;
+export type RankingMetric = NonNullable<RankingQuery['metric']>;
+export type ChartQuery = Schemas['ChartQuery'];
+export { default as recordedDatasetProgress } from '../../../../../crates/labello-contract/fixtures/dataset-progress.json';
+export { default as recordedStatisticsRanking } from '../../../../../crates/labello-contract/fixtures/statistics-ranking.json';
+export { default as recordedStatisticsChart } from '../../../../../crates/labello-contract/fixtures/statistics-chart.json';
+
+// New dataset and import (package 37).
+export type StartImport = Schemas['StartImport'];
+export type ImportProfile = Schemas['ImportProfile'];
+export type ImportFileRegistration = Schemas['ImportFileRegistration'];
+export type RegisteredImportFile = Schemas['RegisteredImportFile'];
+export type RegisterImportFilesResult = Schemas['RegisterImportFilesResult'];
+export type ChunkProgress = Schemas['ChunkProgress'];
+export type ImportDetection = Schemas['ImportDetection'];
+export type ImportEdit = Schemas['ImportEdit'];
+export type ImportDraft = Schemas['ImportDraft'];
+export type DraftDiagnostic = Schemas['DraftDiagnostic'];
+export type ImportPlanRequest = Schemas['UpdateImportPlanRequest'];
+export type ImportCompatibilityPolicies = Schemas['ImportCompatibilityPolicies'];
+export type ImportDescriptorKind = Schemas['ImportDescriptorKind'];
+export type ImportAuthority = Schemas['Authority'];
+export type PublishImport = Schemas['PublishImport'];
+export type PublishedImport = Schemas['PublishedImport'];
+export type SchemaPreview = Schemas['Preview'];
+export type SchemaCopyRequest = Schemas['CopyRequest'];
+export { default as recordedImportDraft } from '../../../../../crates/labello-contract/fixtures/import-draft.json';

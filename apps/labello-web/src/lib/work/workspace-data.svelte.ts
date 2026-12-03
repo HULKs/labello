@@ -52,7 +52,7 @@ export function datasetQueries(
 	}));
 	const progress = createQuery(() => ({
 		queryKey: [...queryKeys.dataset(owner(), datasetId()), 'progress'],
-		queryFn: (): Promise<DatasetProgress> => value(api.progress(datasetId())),
+		queryFn: (): Promise<DatasetProgress> => value(api.stats.progress(datasetId())),
 		enabled: !!owner() && !!datasetId()
 	}));
 	const reasons = createQuery(() => ({
