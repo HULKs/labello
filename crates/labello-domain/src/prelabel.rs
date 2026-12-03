@@ -172,10 +172,18 @@ impl PrelabelConfig {
     }
 
     pub fn validate_for_task(&self, task: &TaskDefinition) -> DomainResult<()> {
+        if !task.enabled {
+            return Err(DomainError::InvalidGeometry(
+                "prelabel model is incompatible with workflow".into(),
+            ));
+        }
+        self.validate_task_compatibility(task)
+    }
+
+    pub fn validate_task_compatibility(&self, task: &TaskDefinition) -> DomainResult<()> {
         self.validate()?;
         let spec = self.yolo.as_ref().expect("validated model profile");
-        let compatible = task.enabled
-            && task.prelabel_config_ids.contains(&self.config_id)
+        let compatible = task.prelabel_config_ids.contains(&self.config_id)
             && task
                 .class_ids
                 .iter()
