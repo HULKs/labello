@@ -2072,3 +2072,79 @@ async fn parser_diagnostics_expose_only_public_summaries() {
         assert!(row["consequence"] == summary, "{code} draft summary");
     }
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn server_directory_copy_failure_redacts_the_source_and_releases_the_destination() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::PermissionsExt;
+
+    let datasets = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let selected = source.path().join("selected");
+    let private_name = "synthetic-private-directory";
+    let unreadable = selected.join(private_name);
+    std::fs::create_dir_all(&unreadable).unwrap();
+    std::fs::write(selected.join("dataset.yaml"), b"names: [person]\n").unwrap();
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&unreadable).is_ok() {
+        // A privileged test runner bypasses directory permissions. Build a
+        // subtree that exceeds the walker's pathname limit, using short paths
+        // relative to open directory handles at each step.
+        let mut dir = std::fs::File::open(&unreadable).unwrap();
+        for _ in 0..18 {
+            let path = std::path::PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()))
+                .join("d".repeat(240));
+            std::fs::create_dir(&path).unwrap();
+            dir = std::fs::File::open(path).unwrap();
+        }
+    }
+    let service = labello_storage::ImportService::new(
+        datasets.path(),
+        labello_storage::ImportConfig {
+            enabled: true,
+            import_roots: vec![labello_storage::ImportRoot {
+                root_id: "granted".into(),
+                path: source.path().into(),
+                allowed_owners: vec!["admin".into()],
+            }],
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let app = router(ApiState::new(datasets.path()).with_import_service(service));
+    let body = json!({
+        "destinationDatasetId":"synthetic","destinationName":"Synthetic","profile":"ultralytics_yolo_detect_v1",
+        "source":{"transport":"server_directory","importRootId":"granted","relativePath":"selected"},
+        "attestations":{"groundTruth":true,"exhaustive":true,"coverageScope":[],"provenance":"fixture"}
+    });
+    let (status, error) = import_json_request(
+        &app,
+        "POST",
+        "/imports",
+        "admin",
+        Some("failed-copy"),
+        body.clone(),
+    )
+    .await;
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let wire = error.to_string();
+    assert!(
+        !wire.contains(private_name),
+        "source directory appeared in serialized error"
+    );
+    assert!(!wire.contains("/proc/self/fd/") && !wire.contains(source.path().to_str().unwrap()));
+    assert!(
+        error["error"]
+            == "unprocessable entity: The server could not read the selected source directory."
+    );
+    assert!(!datasets.path().join("synthetic").exists());
+
+    std::fs::rename(unreadable, source.path().join("quarantined")).unwrap();
+    let (status, job) =
+        import_json_request(&app, "POST", "/imports", "admin", Some("retry-copy"), body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(job["lifecycle"], "uploading");
+}

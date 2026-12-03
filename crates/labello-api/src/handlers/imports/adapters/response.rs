@@ -1,6 +1,7 @@
-/// Parser failures in persisted plans can include submitted text, paths or line numbers.
+/// Historical plan diagnostics and source-copy errors can include private parser input or paths.
 fn public_diagnostic_summary<'a>(code: &str, stored: &'a str) -> &'a str {
     match code {
+        "server_source_walk" => "The server could not read the selected source directory.",
         "yolo_yaml_invalid" => "The YOLO descriptor is invalid.",
         "coco_json_invalid" => "The COCO descriptor is invalid.",
         "yolo_keypoint_bounds" => "A YOLO keypoint falls outside the image.",

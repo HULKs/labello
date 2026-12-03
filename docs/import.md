@@ -158,6 +158,10 @@ non-terminal jobs outside the protected build, verification, and commit
 phases. See [Operations](operations.md#dataset-import) for the current
 operational limitation.
 
+If the server cannot traverse a selected source directory, creation returns 422
+with a bounded message and cancels the import. After correcting the source,
+the owner can create a new import with the same destination.
+
 A retryable operation can resume only while the sealed source and accepted
 plan still match.
 
