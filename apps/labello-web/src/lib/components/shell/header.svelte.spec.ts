@@ -75,7 +75,7 @@ describe('workspace header', () => {
 			name: /5 day streak · 3\/20 annotation items · 30\/30 review items · Flame lit/
 		});
 		await expect.element(badge).toBeVisible();
-		badge.element().click();
+		(badge.element() as HTMLButtonElement).click();
 		expect(open).toHaveBeenCalledOnce();
 	});
 	it('fetches the next server UTC day and drops the previous day’s counts', async () => {
