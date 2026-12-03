@@ -4,7 +4,7 @@ import {
 	recordedCommandOutcomes,
 	recordedWorkspaceResponses
 } from '#lib/api/contract.js';
-import { ContractMismatch, decodeErrorEnvelope } from '#lib/api/decode.js';
+import { ContractMismatch, decodeCommandOutcome, decodeErrorEnvelope } from '#lib/api/decode.js';
 import {
 	decodeRecordedCommands,
 	decodeRecordedResponses,
@@ -62,6 +62,85 @@ describe('recorded box-object responses', () => {
 		expect(recordedCommands.committed.receipt.operationId).toBe('skip');
 		expect(recordedCommands.confirmedRetry.next).toEqual({ outcome: 'retryLater' });
 		expect(recordedCommands.requiresUpgradedDataset.reason).toBe('requiresUpgradedDataset');
+	});
+
+	it('retains the saved discovery ID for the next edit', () => {
+		const base = recordedCommands.committed;
+		expect(decodeCommandOutcome({ ...base, discoveryId: 'pose-1' })).toMatchObject({
+			outcome: 'committed',
+			discoveryId: 'pose-1'
+		});
+		expect(() => decodeCommandOutcome({ ...base, discoveryId: 7 })).toThrow(ContractMismatch);
+	});
+
+	it('decodes the source pose while preserving the leased box identity', () => {
+		const fixture = structuredClone(recordedWorkspaceResponses) as {
+			claimed: { item: { editor: Record<string, unknown> } };
+		};
+		const point = { name: 'tip', slot: { state: 'positioned', x: 0.2, y: 0.3 } };
+		const source = {
+			boxAnnotationId: 'box-id',
+			boxVersion: 2,
+			skeletonAnnotationId: 'pose-id',
+			skeletonVersion: 1,
+			keypoints: [point],
+			edges: []
+		};
+		const suggestion = {
+			suggestionId: 'prediction',
+			classId: 'ball',
+			geometry: { kind: 'box', x: 0, y: 0, width: 1, height: 1 },
+			confidence: 0.76
+		};
+		const editor = fixture.claimed.item.editor;
+		Object.assign(editor, {
+			capabilities: [
+				'revisitGuide',
+				'reconcileCompanion',
+				'createDiscovery',
+				'editDiscovery',
+				'removeDiscovery'
+			],
+			companionGuides: [source],
+			suggestions: [suggestion]
+		});
+		const decoded = decodeRecordedWorkspace(fixture).claimed.item.editor;
+		expect(decoded?.companionGuides).toEqual([source]);
+		expect(decoded?.suggestions[0]?.confidence).toBe(0.76);
+		for (const confidence of [0, 1]) {
+			suggestion.confidence = confidence;
+			expect(decodeRecordedWorkspace(fixture).claimed.item.editor?.suggestions[0]?.confidence).toBe(
+				confidence
+			);
+		}
+		for (const confidence of [-0.1, 1.75]) {
+			suggestion.confidence = confidence;
+			expect(() => decodeRecordedWorkspace(fixture)).toThrow(ContractMismatch);
+		}
+		suggestion.confidence = 0.76;
+		for (const field of ['boxVersion', 'skeletonVersion'] as const) {
+			source[field] = 0xffff_ffff;
+			expect(
+				decodeRecordedWorkspace(fixture).claimed.item.editor?.companionGuides?.[0]?.[field]
+			).toBe(source[field]);
+			for (const invalid of [-0.5, 0, 1.5, 0x1_0000_0000]) {
+				source[field] = invalid;
+				expect(() => decodeRecordedWorkspace(fixture)).toThrow(ContractMismatch);
+			}
+			source[field] = 1;
+		}
+		for (const state of ['positioned', 'occluded']) {
+			point.slot.state = state;
+			for (const axis of ['x', 'y'] as const) {
+				point.slot[axis] = 3;
+				expect(() => decodeRecordedWorkspace(fixture)).toThrow(ContractMismatch);
+				point.slot[axis] = -0.5;
+				expect(() => decodeRecordedWorkspace(fixture)).toThrow(ContractMismatch);
+				point.slot[axis] = 1;
+			}
+		}
+		point.slot.state = 'unknown';
+		expect(() => decodeRecordedWorkspace(fixture)).toThrow(ContractMismatch);
 	});
 
 	it('reject workspace drift: unsafe generations and unknown editor blocks', () => {
