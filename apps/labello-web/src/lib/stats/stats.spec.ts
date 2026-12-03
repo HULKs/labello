@@ -4,6 +4,7 @@ import {
 	type DatasetProgress,
 	type ProgressSample
 } from '#lib/api/contract.js';
+import { firstDay, calendarDays, historyValue, stairs, type Series } from './history.js';
 import { addDays, rangeEnding, untilUtcMidnight } from './activity.js';
 import {
 	blockerRows,
@@ -112,5 +113,38 @@ describe('UTC ranges', () => {
 
 	it('revalidates just after the next UTC midnight', () => {
 		expect(untilUtcMidnight(new Date('2026-06-02T23:59:00Z'))).toBe(61_000);
+	});
+});
+
+describe('history periods and sparse server series', () => {
+	it('matches inclusive calendar-month and leap-year ranking bounds', () => {
+		expect(firstDay('month', '2025-03-31')).toBe('2025-03-01');
+		expect(firstDay('year', '2024-02-29')).toBe('2023-03-01');
+		expect(firstDay('week', '2025-01-03')).toBe('2024-12-28');
+		expect(firstDay('overall', '2026-04-04')).toBe('2026-01-01');
+	});
+	it('keeps quiet dates and the opening balance, including unrated days and negative displayed scores', () => {
+		const opening = { day: '', labeled: 5, reviewed: 0, accepted: 0, rejected: 0, score: null };
+		const daily = { ...opening, day: '2026-06-02', labeled: 2, accepted: 1 };
+		const series: Series = {
+			opening,
+			openingDisplayedScore: -3,
+			totalActivity: 2,
+			days: [{ daily, cumulative: { ...daily, labeled: 7 }, displayedScore: 1, activityLevel: 4 }]
+		};
+		const days = calendarDays(series, '2026-06-01', '2026-06-03');
+		expect(
+			days.map((d) => [d.daily.labeled, d.cumulative.labeled, d.activityLevel, d.displayedScore])
+		).toEqual([
+			[0, 5, 0, -3],
+			[2, 7, 4, 1],
+			[0, 7, 0, 1]
+		]);
+		expect(days.map((d) => historyValue('acceptance', d.cumulative, d.displayedScore))).toEqual([
+			null,
+			100,
+			100
+		]);
+		expect(stairs([null, -3, 1], 1, -3)).toBe('M300 114 H600 V6');
 	});
 });

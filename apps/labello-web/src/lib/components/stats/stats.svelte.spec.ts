@@ -8,6 +8,7 @@ import DataHarness from '#lib/test/DataHarness.svelte';
 import ActivityTab from './ActivityTab.svelte';
 import LeaderboardTab from './LeaderboardTab.svelte';
 import ProgressTab from './ProgressTab.svelte';
+import PeerHistory from './PeerHistory.svelte';
 
 const catalog = [
 	{ datasetId: 'robots', name: 'Robot boxes', roles: ['data_admin' as const], totalImages: 96 }
@@ -62,6 +63,46 @@ describe('statistics', () => {
 			.toBeVisible();
 	});
 
+	it('retires comparison requests on metric changes and on close', async () => {
+		const api = createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
+		const chart = api.stats.chart.bind(api.stats);
+		const held: AbortSignal[] = [];
+		let hold = true;
+		api.stats.chart = (q, signal) => {
+			if (!hold) return chart(q, signal);
+			if (signal) held.push(signal);
+			return new Promise(() => {});
+		};
+		const view = await mount(
+			PeerHistory,
+			{
+				datasetId: 'robots',
+				userId: 'scenario-admin',
+				grantKey: 'robots',
+				period: 'week' as const,
+				start: '2026-05-27',
+				end: '2026-06-02',
+				serverDay: '2026-06-02'
+			},
+			'dataAdmin',
+			api
+		);
+		await expect.poll(() => held.length).toBe(3);
+		hold = false;
+		await page.getByLabelText('History metric').selectOptions('labeled');
+		await expect
+			.element(page.getByRole('list', { name: 'Contributor values on selected day' }))
+			.toBeVisible();
+		expect(held.every((s) => s.aborted)).toBe(true);
+		hold = true;
+		await page.getByLabelText('History metric').selectOptions('acceptance');
+		await expect.poll(() => held.length).toBe(6);
+		await expect
+			.element(page.getByRole('list', { name: 'Contributor values on selected day' }))
+			.not.toBeInTheDocument();
+		await view.unmount();
+		expect(held.every((s) => s.aborted)).toBe(true);
+	});
 	it('never shows one metric’s or person’s values under another label', async () => {
 		const api = createLabelloApi({
 			fetch: scenarioFetch('dataAdmin'),

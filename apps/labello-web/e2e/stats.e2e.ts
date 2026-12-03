@@ -129,20 +129,58 @@ test.describe('statistics', () => {
 		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&stats=robots');
 		const dialog = statistics(page);
 		await dialog.getByRole('tab', { name: 'Activity' }).click();
+		await expect(dialog.getByLabel('Period')).toHaveValue('overall');
+		await dialog.getByLabel('Period').selectOption('month');
 		await expect(
-			dialog.getByRole('img', { name: /Daily confirmed items over 30 days/ })
+			dialog.getByRole('img', { name: /Daily confirmed items over 31 days/ })
 		).toBeVisible();
 		const table = dialog.getByRole('table', { name: 'Activity by UTC day' });
-		await expect(table.getByRole('row')).toHaveCount(31);
+		await expect(table.getByRole('row')).toHaveCount(32);
 		await expect(table.getByRole('columnheader', { name: 'Revisions' })).toBeVisible();
 		await expect(
 			dialog.getByTestId('activity-tab').getByText('Server day 2026-06-02 (UTC)', { exact: false })
 		).toBeVisible();
-		await dialog.getByRole('radio', { name: '7 days' }).click();
+		await dialog.getByLabel('Period').selectOption('week');
 		await expect(table.getByRole('row')).toHaveCount(8);
 		await expect(table.getByRole('row').nth(1)).toContainText('2026-06-02');
 	});
 
+	test('compares the period’s ranked contributors and preserves the period across tabs', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&stats=robots');
+		const dialog = statistics(page);
+		await dialog.getByRole('tab', { name: 'Leaderboard' }).click();
+		await dialog.getByLabel('Period').selectOption('week');
+		await dialog.getByRole('tab', { name: 'Activity' }).click();
+		await expect(dialog.getByLabel('Period')).toHaveValue('week');
+		await dialog.getByRole('radio', { name: 'Contributor history' }).click();
+		const legend = dialog.getByRole('list', { name: 'Contributor values on selected day' });
+		await expect(legend.getByRole('listitem')).toHaveCount(3);
+		await dialog.getByText('Compare contributors (3 selected)').click();
+		await dialog.getByRole('searchbox').fill('mARA');
+		await expect(dialog.getByRole('checkbox')).toHaveCount(1);
+		await dialog.getByRole('button', { name: 'Select all 37' }).click();
+		await expect(legend.getByRole('listitem')).toHaveCount(37);
+		await dialog.getByRole('button', { name: 'Clear selection' }).click();
+		await dialog.getByRole('checkbox', { name: 'Mara Roth' }).check();
+		await expect(legend.getByRole('listitem')).toHaveCount(1);
+		await expect(legend).toContainText('Mara Roth');
+		await dialog.getByLabel('History metric').selectOption('acceptance');
+		await expect(legend.getByRole('listitem')).toHaveCount(3);
+		await dialog.getByLabel('History day (UTC)').fill('2026-05-28');
+		await expect(legend).toContainText('%');
+		await dialog.getByRole('radio', { name: 'Calendar' }).click();
+		await dialog.getByRole('radio', { name: 'Contributor', exact: true }).click();
+		await dialog.getByRole('combobox', { name: 'Contributor', exact: true }).selectOption('mara');
+		await expect(
+			dialog.getByRole('table', { name: 'Activity by UTC day' }).getByRole('row')
+		).toHaveCount(8);
+		await dialog.getByLabel('Inspect UTC day').fill('2026-05-29');
+		await dialog.getByLabel('Period').selectOption('today');
+		await dialog.getByRole('tab', { name: 'Leaderboard' }).click();
+		await expect(dialog.getByLabel('Period')).toHaveValue('today');
+	});
 	test('keyboard: tabs move with arrow keys and Escape returns focus to the opener', async ({
 		page
 	}) => {
@@ -179,6 +217,14 @@ for (const viewport of viewports) {
 			expect(await overflow()).toBeLessThanOrEqual(0);
 			await dialog.getByRole('tab', { name: 'Activity' }).click();
 			await expect(dialog.getByTestId('activity-tab').getByText('Daily activity')).toBeVisible();
+			expect(await overflow()).toBeLessThanOrEqual(0);
+			await expect(dialog.getByRole('region', { name: 'UTC activity calendar' })).toBeVisible();
+			await dialog.getByRole('radio', { name: 'Contributor history' }).click();
+			await expect(
+				dialog.getByRole('list', { name: 'Contributor values on selected day' })
+			).toBeVisible();
+			await dialog.getByText('Compare contributors (3 selected)').click();
+			await expect(dialog.getByRole('searchbox')).toBeVisible();
 			expect(await overflow()).toBeLessThanOrEqual(0);
 		});
 	});
