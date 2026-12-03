@@ -31,7 +31,18 @@ export default async function startLabelloServer(): Promise<() => Promise<void>>
 	cocoFolder(join(root, 'imports'));
 	const models = join(root, 'models');
 	const predictions = process.env.LABELLO_E2E_PREDICTIONS === '1';
-	if (predictions) await mkdir(models);
+	if (predictions) {
+		await mkdir(models);
+		// Static ONNX detector fixture. Its float [1,3,32,32] input and constant
+		// zero [1,5,1] output produce one indexed result with no suggestions.
+		await writeFile(
+			join(models, 'ball.onnx'),
+			Buffer.from(
+				'CAg6bBIEYmFsbColCAEIBQgBEAFCBWJveGVzShQAAAAAAAAAAAAAAAAAAAAAAAAAAFogCgZpbWFnZXMSFgoUCAESEAoCCAEKAggDCgIIIAoCCCBiGwoFYm94ZXMSEgoQCAESDAoCCAEKAggFCgIIAUICEA0=',
+				'base64'
+			)
+		);
+	}
 	const config = join(root, 'labello.server.toml');
 	// Loopback-only development login on a throwaway root: no credentials involved.
 	await writeFile(

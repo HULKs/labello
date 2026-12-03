@@ -2710,7 +2710,8 @@ export const predictionScope = {
 	loadFailed: 'Couldn’t load prediction scopes.',
 	retry: 'Retry scopes',
 	loading: 'Loading prediction scopes…',
-	empty: 'No workflow and model pairs are available.',
+	nothingToReset:
+		'There are no unused predictions, matching runs or workflow/model pairs to reset.',
 	paused: 'Paused scopes',
 	action: 'Action',
 	target: 'Applies to',
@@ -2727,6 +2728,7 @@ export const predictionScope = {
 	resume: 'Resume preparation',
 	confirm: 'I confirm this reset and pause.',
 	didReset: 'Predictions reset and paused.',
+	didResetUnused: 'Unused predictions reset.',
 	didResume: 'Prediction preparation resumed.',
 	stale: 'The scope changed. Review the current counts.',
 	failed: 'The server could not confirm the change. Check the refreshed scope.',

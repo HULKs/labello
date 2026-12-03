@@ -650,7 +650,8 @@ confirmation. It removes unused hints, cancels entire matching runs (including
 items outside the selected scope), and pauses the pairs. Previously displayed
 predictions, saved annotations and provenance survive. Resume enables future
 preparation. Deleted hints stay deleted. A changed scope, revision or count
-clears the reset confirmation.
+clears the reset confirmation. If the last workflow/model binding is removed,
+the entire dataset can still have unused results or matching runs to reset.
 
 The app bar's **Activity** indicator (`ActivityIndicator.svelte`) appears for
 accounts that can start jobs (dataset creators and data admins). It reads
@@ -796,4 +797,6 @@ seeds its own dataset, so they can repeat against one server.
 Set `LABELLO_E2E_PREDICTIONS=1` for the live Predictions check to configure
 a disposable model directory and exercise Reset and Resume against the upgraded
 dataset. The check reloads the pause state and compares saved annotations before
-and after both actions. It runs without a model binary or inference job.
+and after both actions. On a second dataset, a synthetic constant-output ONNX
+detector generates an indexed result. The test prepares a run, removes the last
+workflow/model binding, and resets the remaining result and run from Automation.

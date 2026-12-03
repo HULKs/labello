@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { seedBox, seedDataset } from './data-seed';
 import { ok, signIn } from './seed';
-import { checkPredictionScopes } from './prediction-scope';
+import { checkPredictionScopes, checkUnboundReset } from './prediction-scope';
 import { yoloFolder } from '../folders';
 
 test('Inspect lists real images, opens one with its history and flags a linked image outside the filters', async ({
@@ -207,6 +207,7 @@ test('Predictions reflect the configured service; Activity lists real jobs', asy
 	await seedDataset(page, datasetId, 2);
 	if (process.env.LABELLO_E2E_PREDICTIONS === '1') {
 		await checkPredictionScopes(page);
+		await checkUnboundReset(page);
 	} else {
 		await page.goto(`/datasets/${datasetId}/admin/automation`);
 		await expect(page.getByRole('heading', { name: 'No prediction service' })).toBeVisible();

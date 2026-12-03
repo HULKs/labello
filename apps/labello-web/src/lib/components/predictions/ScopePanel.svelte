@@ -19,7 +19,7 @@
 		$props();
 	const api = useApi(),
 		queries = useQueryClient();
-	let kind = $state<ScopeRequest['scope']['kind']>('workflow'),
+	let requestedKind = $state<ScopeRequest['scope']['kind']>('workflow'),
 		action = $state<ScopeRequest['action']>('reset');
 	let workflow = $state(''),
 		model = $state(''),
@@ -40,6 +40,7 @@
 			unwrap(await api.predictions.scope(datasetId, catalogBody, signal))
 	}));
 	const pairs = $derived(all.data?.scopes ?? []);
+	const kind = $derived(pairs.length ? requestedKind : 'dataset');
 	const workflowIds = $derived([...new Set(pairs.map((p) => p.workflowId))]);
 	const wid = $derived(workflowIds.includes(workflow) ? workflow : (workflowIds[0] ?? ''));
 	const models = $derived([
@@ -60,7 +61,7 @@
 				return wid && cid ? { kind, workflowId: wid, configId: cid } : null;
 		}
 	});
-	const body = $derived(scope && { action, scope });
+	const body = $derived(all.data && scope && { action, scope });
 	const preview = createQuery(() => {
 		const requested = body;
 		const id = datasetId;
@@ -92,7 +93,10 @@
 	const blocked = $derived.by(() => {
 		if (busy) return copy.applying;
 		if (!shown || !token) return copy.waitForScope;
-		if (!applicable) return action === 'resume' ? copy.nonePaused : copy.alreadyPaused;
+		if (!applicable) {
+			if (action === 'resume') return copy.nonePaused;
+			return shown.scopes.length ? copy.alreadyPaused : copy.nothingToReset;
+		}
 		if (action === 'reset' && consent !== token) return copy.confirmFirst;
 		return undefined;
 	});
@@ -104,6 +108,7 @@
 	async function apply() {
 		if (closed || blocked || !shown || !body) return;
 		const captured = { ...body, revision: shown.revision };
+		const checkedPairs = shown.scopes.length;
 		busy = true;
 		consent = null;
 		notice = '';
@@ -112,7 +117,9 @@
 			if (closed) return;
 			notice = result.ok
 				? captured.action === 'reset'
-					? copy.didReset
+					? checkedPairs
+						? copy.didReset
+						: copy.didResetUnused
 					: copy.didResume
 				: statusOf(result.failure) === 409
 					? copy.stale
@@ -137,7 +144,7 @@
 		<Button class="self-start" onclick={() => void all.refetch()}>
 			{copy.retry}
 		</Button>{:else if !all.data}<p role="status">{copy.loading}</p>
-	{:else if !pairs.length}<p>{copy.empty}</p>{:else}
+	{:else}
 		{@const paused = pairs.filter((p) => p.paused)}
 		{#if paused.length}
 			<h4 class="font-semibold">{copy.paused}</h4>
@@ -174,12 +181,18 @@
 						disabled={busy}
 						onchange={(e: Event) => {
 							edited();
-							kind = (e.currentTarget as HTMLSelectElement).value as typeof kind;
+							requestedKind = (e.currentTarget as HTMLSelectElement).value as typeof requestedKind;
 						}}
 					>
-						<option value="dataset">{copy.dataset}</option><option value="workflow">
+						<option value="dataset">{copy.dataset}</option><option
+							value="workflow"
+							disabled={!pairs.length}
+						>
 							{copy.workflow}
-						</option><option value="model">{copy.model}</option><option value="intersection">
+						</option><option value="model" disabled={!pairs.length}>{copy.model}</option><option
+							value="intersection"
+							disabled={!pairs.length}
+						>
 							{copy.intersection}
 						</option>
 					</Select>{/snippet}

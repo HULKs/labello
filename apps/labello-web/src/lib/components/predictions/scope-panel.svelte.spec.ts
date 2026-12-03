@@ -1,4 +1,5 @@
 import { activateControl } from '#lib/test/activate-control.js';
+import { createQueryClient, queryKeys } from '#lib/query.js';
 import { tick, type ComponentProps } from 'svelte';
 import { it, expect, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
@@ -164,4 +165,66 @@ it('keeps the identity and update time of a historical pause and resumes the exa
 			scope: { kind: 'intersection', workflowId: pause.workflowId, configId: pause.configId }
 		}
 	]);
+});
+
+it('offers a new dataset reset when the last binding disappears but its runs and hints remain', async () => {
+	const api = createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
+	const client = createQueryClient();
+	let bound = true,
+		outstanding = true;
+	vi.spyOn(api.predictions, 'scope').mockImplementation((_id, body) =>
+		Promise.resolve({
+			ok: true,
+			value: {
+				revision: bound ? 'configured' : outstanding ? 'unbound' : 'empty',
+				retainedResults: outstanding && body.action === 'reset' ? 1 : 0,
+				affectedRuns: outstanding && body.action === 'reset' ? 1 : 0,
+				scopes: bound ? [{ configId: 'old-model', workflowId: 'robots', paused: false }] : []
+			}
+		})
+	);
+	const applied = vi.spyOn(api.predictions, 'changeScope').mockImplementation(() => {
+		outstanding = false;
+		return Promise.resolve({ ok: true, value: undefined });
+	});
+	await render(DataHarness<ComponentProps<typeof ScopePanel>>, {
+		api,
+		client,
+		userId: 'viewer',
+		catalog: [],
+		component: ScopePanel,
+		inner: { userId: 'viewer', datasetId: 'league', workflows: [], onchanged: vi.fn() }
+	});
+	const target = page.getByLabelText('Applies to', { exact: true });
+	const consent = page.getByRole('checkbox', { name: 'I confirm this reset and pause.' });
+	const reset = page.getByRole('button', { name: 'Reset and pause', exact: true });
+	await select('Applies to', 'intersection');
+	await activateControl(consent);
+	await expect.element(reset).toHaveAttribute('aria-disabled', 'false');
+	bound = false;
+	await client.invalidateQueries({ queryKey: queryKeys.dataset('viewer', 'league') });
+	await expect.element(target).toHaveValue('dataset');
+	await expect
+		.element(
+			page.getByText(
+				/Remove 1 unused prediction result\. Cancel 1 whole matching run.*Pause preparation for 0 workflow/
+			)
+		)
+		.toBeVisible();
+	await expect.element(reset).toHaveAttribute('aria-disabled', 'true');
+	await expect.element(consent).not.toBeChecked();
+	await activateControl(consent);
+	await activateControl(reset);
+	await expect
+		.element(page.getByText(/Remove 0 unused prediction results\. Cancel 0 whole matching runs/))
+		.toBeVisible();
+	await expect.element(reset).toHaveAttribute('aria-disabled', 'true');
+	await expect.element(consent).not.toBeInTheDocument();
+	expect(applied.mock.calls).toEqual([
+		['league', { action: 'reset', scope: { kind: 'dataset' }, revision: 'unbound' }]
+	]);
+	await select('Action', 'resume');
+	await expect
+		.element(page.getByRole('button', { name: 'Resume preparation', exact: true }))
+		.toHaveAttribute('aria-disabled', 'true');
 });
