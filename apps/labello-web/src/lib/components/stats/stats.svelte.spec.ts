@@ -8,6 +8,7 @@ import DataHarness from '#lib/test/DataHarness.svelte';
 import ActivityTab from './ActivityTab.svelte';
 import LeaderboardTab from './LeaderboardTab.svelte';
 import ProgressTab from './ProgressTab.svelte';
+import PeerHistory from './PeerHistory.svelte';
 
 const catalog = [
 	{ datasetId: 'robots', name: 'Robot boxes', roles: ['data_admin' as const], totalImages: 96 }
@@ -62,6 +63,134 @@ describe('statistics', () => {
 			.toBeVisible();
 	});
 
+	it('keeps at most four chart reads active when comparing everyone from all-time Activity', async () => {
+		const api = createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
+		const chart = api.stats.chart.bind(api.stats);
+		const active = new Set<object>();
+		let history = false,
+			peak = 0;
+		api.stats.chart = (q, signal) => {
+			if (!history || !signal) return chart(q, signal);
+			const request = {};
+			active.add(request);
+			peak = Math.max(peak, active.size);
+			return new Promise((_resolve, reject) =>
+				signal.addEventListener(
+					'abort',
+					() => {
+						active.delete(request);
+						reject(new DOMException('Chart canceled', 'AbortError'));
+					},
+					{ once: true }
+				)
+			);
+		};
+		const overlay = await mount(ActivityTab, { datasetId: 'robots' }, 'dataAdmin', api);
+		await expect.element(page.getByRole('region', { name: 'UTC activity calendar' })).toBeVisible();
+		history = true;
+		await page.getByRole('radio', { name: 'Everyone' }).click();
+		await expect.poll(() => active.size).toBe(2);
+		await page.getByRole('radio', { name: 'Contributor history' }).click();
+		await page.getByText('Compare contributors (3 selected)').click();
+		await page.getByRole('button', { name: 'Select all 37' }).click();
+		await expect.poll(() => active.size).toBe(4);
+		expect(peak).toBe(4);
+		await overlay.unmount();
+		expect(active.size).toBe(0);
+	});
+	it('waits for canceled transports to settle before starting a replacement selection', async () => {
+		const upstream = scenarioFetch('dataAdmin');
+		let hold = false,
+			active = 0,
+			peak = 0;
+		let fail: (() => void) | undefined;
+		const retiring: Array<() => void> = [];
+		const api = createLabelloApi({
+			fetch: (request) => {
+				if (!hold || !new URL(request.url).pathname.endsWith('/statistics/chart'))
+					return upstream(request);
+				active++;
+				peak = Math.max(peak, active);
+				return new Promise<Response>((resolve, reject) => {
+					fail ??= () => resolve(new Response(null, { status: 500 }));
+					request.signal.addEventListener(
+						'abort',
+						() => retiring.push(() => reject(new DOMException('Chart canceled', 'AbortError'))),
+						{ once: true }
+					);
+				}).finally(() => {
+					active--;
+				});
+			}
+		});
+		const overlay = await mount(ActivityTab, { datasetId: 'robots' }, 'dataAdmin', api);
+		await page.getByRole('radio', { name: 'Contributor history' }).click();
+		await expect
+			.element(page.getByRole('list', { name: 'Contributor values on selected day' }))
+			.toBeVisible();
+		await page.getByText('Compare contributors (3 selected)').click();
+		hold = true;
+		await page.getByRole('button', { name: 'Select all 37' }).click();
+		await expect.poll(() => active).toBe(4);
+		fail!();
+		await expect.poll(() => active).toBe(3);
+		await page.getByRole('checkbox').first().click();
+		expect(active).toBe(3);
+		for (const finish of retiring.splice(0)) finish();
+		await expect.poll(() => active).toBe(4);
+		expect(peak).toBe(4);
+		await overlay.unmount();
+		expect(retiring.length).toBe(4);
+		for (const finish of retiring) finish();
+		await expect.poll(() => active).toBe(0);
+	});
+	it('retires comparison requests on metric changes and on close', async () => {
+		const api = createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
+		const chart = api.stats.chart.bind(api.stats);
+		const held: AbortSignal[] = [];
+		let hold = true;
+		api.stats.chart = (q, signal) => {
+			if (!hold) return chart(q, signal);
+			if (!signal) throw new Error('Expected cancellable chart read');
+			held.push(signal);
+			return new Promise((_resolve, reject) =>
+				signal.addEventListener(
+					'abort',
+					() => reject(new DOMException('Chart canceled', 'AbortError')),
+					{ once: true }
+				)
+			);
+		};
+		const view = await mount(
+			PeerHistory,
+			{
+				datasetId: 'robots',
+				userId: 'scenario-admin',
+				grantKey: 'robots',
+				period: 'week' as const,
+				start: '2026-05-27',
+				end: '2026-06-02',
+				serverDay: '2026-06-02'
+			},
+			'dataAdmin',
+			api
+		);
+		await expect.poll(() => held.length).toBe(3);
+		hold = false;
+		await page.getByLabelText('History metric').selectOptions('labeled');
+		await expect
+			.element(page.getByRole('list', { name: 'Contributor values on selected day' }))
+			.toBeVisible();
+		expect(held.every((s) => s.aborted)).toBe(true);
+		hold = true;
+		await page.getByLabelText('History metric').selectOptions('acceptance');
+		await expect.poll(() => held.length).toBe(6);
+		await expect
+			.element(page.getByRole('list', { name: 'Contributor values on selected day' }))
+			.not.toBeInTheDocument();
+		await view.unmount();
+		expect(held.every((s) => s.aborted)).toBe(true);
+	});
 	it('never shows one metric’s or person’s values under another label', async () => {
 		const api = createLabelloApi({
 			fetch: scenarioFetch('dataAdmin'),

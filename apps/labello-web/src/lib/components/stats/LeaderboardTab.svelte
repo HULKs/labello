@@ -16,30 +16,42 @@
 	 * Ranks come from the server's exact values (decision 11): a podium of three
 	 * plus "and N tied", then paged rows with exact rank, value and unit.
 	 */
-	let { datasetId }: { datasetId: string | null } = $props();
+	let {
+		datasetId,
+		period = $bindable<StatisticsPeriod>('overall'),
+		metric = $bindable<RankingMetric>('score'),
+		grantKey = ''
+	}: {
+		datasetId: string | null;
+		period?: StatisticsPeriod;
+		metric?: RankingMetric;
+		grantKey?: string;
+	} = $props();
 
 	const api = useApi();
 	const shell = useShell();
 	const account = new DatasetView(shell, () => datasetId ?? '');
 	const limit = 25;
 
-	let metric = $state<RankingMetric>('score');
-	let period = $state<StatisticsPeriod>('overall');
 	let pageIndex = $state(0);
 
 	const ranking = createQuery(() => ({
-		queryKey: statsKey(account.userId, datasetId, 'rankings', metric, period, pageIndex),
-		queryFn: async () =>
+		queryKey: statsKey(account.userId, datasetId, 'rankings', grantKey, metric, period, pageIndex),
+		queryFn: async ({ signal }) =>
 			unwrap(
-				await api.stats.rankings({
-					datasetId,
-					metric,
-					period,
-					offset: pageIndex * limit,
-					limit
-				})
+				await api.stats.rankings(
+					{
+						datasetId,
+						metric,
+						period,
+						offset: pageIndex * limit,
+						limit
+					},
+					signal
+				)
 			),
 		enabled: !!account.userId,
+		gcTime: 0,
 		refetchInterval: rolloverInterval()
 	}));
 
