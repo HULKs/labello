@@ -1076,43 +1076,46 @@
 							<p role="status" class="px-4 py-3 text-lb-muted">{copy.protection.reading}</p>
 						{/if}
 						{#if visible && module && adapter && local}
-							<div class="relative flex min-h-0 flex-1 flex-col" inert={comparing}>
-								<WorkCanvas
-									bind:this={canvas}
-									{datasetId}
-									item={shown}
-									{kind}
-									{local}
-									{editable}
-									{module}
-									{adapter}
-									{source}
-									{controller}
-									{palette}
-									{labels}
-									classId={newClass}
-									{showSuppressed}
-									{className}
-									bind:editor
-									bind:displayed
-									onedit={(content: WorkContent) => work.edit(target, content)}
-								>
-									{#snippet status({ phase })}
-										<div class="absolute inset-0 grid place-items-center p-6 text-center">
-											{#if phase === 'failed'}
-												<div class="flex flex-col items-center gap-3" role="alert">
-													<p class="font-semibold text-lb-ink">{canvasCopy.unavailable}</p>
-													<p class="text-sm text-lb-muted">{canvasCopy.unavailableBody}</p>
-													<Button class="pointer-events-auto" onclick={() => source.retry()}>
-														{canvasCopy.retry}
-													</Button>
-												</div>
-											{:else}
-												<p class="text-lb-muted" role="status">{canvasCopy.loading}</p>
-											{/if}
-										</div>
-									{/snippet}
-								</WorkCanvas>
+							<!-- Comparing covers the editor, which keeps its undo history but takes no input. -->
+							<div class="relative flex min-h-0 flex-1 flex-col">
+								<div class="flex min-h-0 flex-1 flex-col" inert={comparing}>
+									<WorkCanvas
+										bind:this={canvas}
+										{datasetId}
+										item={shown}
+										{kind}
+										{local}
+										{editable}
+										{module}
+										{adapter}
+										{source}
+										{controller}
+										{palette}
+										{labels}
+										classId={newClass}
+										{showSuppressed}
+										{className}
+										bind:editor
+										bind:displayed
+										onedit={(content: WorkContent) => work.edit(target, content)}
+									>
+										{#snippet status({ phase })}
+											<div class="absolute inset-0 grid place-items-center p-6 text-center">
+												{#if phase === 'failed'}
+													<div class="flex flex-col items-center gap-3" role="alert">
+														<p class="font-semibold text-lb-ink">{canvasCopy.unavailable}</p>
+														<p class="text-sm text-lb-muted">{canvasCopy.unavailableBody}</p>
+														<Button class="pointer-events-auto" onclick={() => source.retry()}>
+															{canvasCopy.retry}
+														</Button>
+													</div>
+												{:else}
+													<p class="text-lb-muted" role="status">{canvasCopy.loading}</p>
+												{/if}
+											</div>
+										{/snippet}
+									</WorkCanvas>
+								</div>
 								{#if comparing && reviewScene}
 									<div class="absolute inset-0 flex flex-col bg-lb-ground" data-testid="comparison">
 										<ComparisonCanvas

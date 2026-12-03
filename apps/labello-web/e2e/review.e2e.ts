@@ -92,8 +92,24 @@ test.describe('desktop', () => {
 		await page.keyboard.press('o');
 		await expect(compare.getByRole('radio', { name: 'Original' })).toBeChecked();
 		await expect(page.getByTestId('comparison')).toBeVisible();
-		await expect(page.getByRole('application', { name: 'Review comparison' })).toBeVisible();
+		const compared = page.getByRole('application', { name: 'Review comparison' });
+		await expect(compared).toBeVisible();
 		await expect(canvas(page).locator('xpath=ancestor::*[@inert]')).toHaveCount(1);
+		// The comparison itself is not inert: it takes focus and pans.
+		await expect(compared.locator('xpath=ancestor-or-self::*[@inert]')).toHaveCount(0);
+		await compared.focus();
+		await expect(compared).toBeFocused();
+		await page.keyboard.press('+');
+		const picture = compared.locator('img');
+		const before = await picture.boundingBox();
+		const middle = (await compared.boundingBox())!;
+		await page.mouse.move(middle.x + middle.width / 2, middle.y + middle.height / 2);
+		await page.mouse.down({ button: 'middle' });
+		await page.mouse.move(middle.x + middle.width / 2 + 60, middle.y + middle.height / 2, {
+			steps: 3
+		});
+		await page.mouse.up({ button: 'middle' });
+		expect((await picture.boundingBox())!.x).not.toBe(before!.x);
 		await compare.getByRole('radio', { name: 'Overlay' }).click();
 		await expect(page.getByRole('application', { name: 'Review comparison' })).toBeVisible();
 		await page.keyboard.press('o');
