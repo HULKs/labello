@@ -116,6 +116,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/import-roots/{root_id}/browse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["browseImportRoot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/imports/{import_id}/source/browse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["browseImportSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/presence": {
         parameters: {
             query?: never;
@@ -1441,6 +1473,32 @@ export interface components {
             source: components["schemas"]["ObjectSource"];
             taskId: string;
         };
+        BrowseImportSourceRequest: {
+            mode: components["schemas"]["ImportSourceBrowseMode"];
+            /**
+             * Format: uint32
+             * @default 0
+             */
+            offset?: number;
+            profile?: components["schemas"]["ImportProfile"] | null;
+            /** @default  */
+            relativePath?: string;
+        };
+        BrowseRootPath: {
+            root_id: string;
+        };
+        BrowseServerImportRootRequest: {
+            /**
+             * Format: uint32
+             * @default 0
+             */
+            offset?: number;
+            /** @default  */
+            relativePath?: string;
+        };
+        BrowseSourcePath: {
+            import_id: string;
+        };
         BuildIdentity: {
             releaseTag: string | null;
             sourceCommit: string | null;
@@ -2298,6 +2356,26 @@ export interface components {
             groundTruth: boolean;
             provenance: string;
         };
+        ImportBrowseEntry: {
+            /** @default null */
+            fileId: string | null;
+            kind: components["schemas"]["ImportBrowseEntryKind"];
+            name: string;
+            relativePath: string;
+        };
+        /** @enum {string} */
+        ImportBrowseEntryKind: "directory" | "file";
+        ImportBrowsePage: {
+            /** @default [] */
+            entries: components["schemas"]["ImportBrowseEntry"][];
+            /**
+             * Format: uint32
+             * @default null
+             */
+            nextOffset: number | null;
+            /** @default  */
+            relativePath: string;
+        };
         ImportCategoryMappingRequest: {
             classId: string;
             className: string;
@@ -2442,6 +2520,8 @@ export interface components {
             sourceKeypointNames: string[];
             targetTaskId: string;
         };
+        /** @enum {string} */
+        ImportSourceBrowseMode: "descriptors" | "images";
         ImportSourceCapabilities: {
             available: boolean;
             serverRoots: components["schemas"]["ServerImportRoot"][];
@@ -4058,6 +4138,98 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    browseImportRoot: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                root_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowseServerImportRootRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBrowsePage"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    browseImportSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowseImportSourceRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBrowsePage"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
         };
     };

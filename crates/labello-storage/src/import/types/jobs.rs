@@ -101,7 +101,7 @@ pub struct ServerDirectorySelection {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImportBrowseMode {
-    Descriptors,
+    Descriptors(Option<ImportProfile>),
     Images,
 }
 

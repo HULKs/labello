@@ -7,9 +7,20 @@ pub(super) async fn capabilities(
     Ok(Json(convert_capabilities(&state, &actor.user_id)))
 }
 
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct BrowseRootPath {
+    root_id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct BrowseSourcePath {
+    #[schemars(with = "String")]
+    import_id: ImportId,
+}
+
 pub(super) async fn browse_import_root(
     State(state): State<ApiState>,
-    AxumPath(root_id): AxumPath<String>,
+    AxumPath(BrowseRootPath { root_id }): AxumPath<BrowseRootPath>,
     headers: HeaderMap,
     Json(request): Json<client::BrowseServerImportRootRequest>,
 ) -> ApiResult<Json<client::ImportBrowsePage>> {
@@ -384,14 +395,16 @@ pub(super) async fn inspect_yolo_descriptor(
 
 pub(super) async fn browse_import_source(
     State(state): State<ApiState>,
-    AxumPath(import_id): AxumPath<ImportId>,
+    AxumPath(BrowseSourcePath { import_id }): AxumPath<BrowseSourcePath>,
     headers: HeaderMap,
     Json(request): Json<client::BrowseImportSourceRequest>,
 ) -> ApiResult<Json<client::ImportBrowsePage>> {
     let actor = import_actor(&state, &headers)?;
     ensure_import_admin(&state, &actor.user_id)?;
     let mode = match request.mode {
-        client::ImportSourceBrowseMode::Descriptors => storage::ImportBrowseMode::Descriptors,
+        client::ImportSourceBrowseMode::Descriptors => {
+            storage::ImportBrowseMode::Descriptors(request.profile.map(storage_profile).transpose()?)
+        }
         client::ImportSourceBrowseMode::Images => storage::ImportBrowseMode::Images,
     };
     let page = require_service(&state)?

@@ -72,6 +72,20 @@ fn documented_routes(
                     .id("importSourceCapabilities")
             }),
         )
+        .api_route(
+            "/import-roots/{root_id}/browse",
+            post_with(imports::browse_import_root, |op| {
+                contract::work_command(op).id("browseImportRoot")
+            })
+            .layer(DefaultBodyLimit::max(imports::MAX_JSON_BODY)),
+        )
+        .api_route(
+            "/imports/{import_id}/source/browse",
+            post_with(imports::browse_import_source, |op| {
+                contract::work_command(op).id("browseImportSource")
+            })
+            .layer(DefaultBodyLimit::max(imports::MAX_JSON_BODY)),
+        )
         .layer(axum::middleware::map_response(inspection::private_response))
         .api_route(
             "/presence",
@@ -732,10 +746,8 @@ async fn unsupported_method(
 fn imports_routes(chunk_limit: DefaultBodyLimit) -> Router<ApiState> {
     let control = legacy_routes! {
         "/import-capabilities" => get(imports::capabilities);
-        "/import-roots/{root_id}/browse" => post(imports::browse_import_root);
         "/imports" => get(imports::list_imports).post(imports::create_import);
         "/imports/{import_id}" => get(imports::get_import);
-        "/imports/{import_id}/source/browse" => post(imports::browse_import_source);
         "/imports/{import_id}/yolo-descriptor/inspect" => post(imports::inspect_yolo_descriptor);
         "/imports/{import_id}/seal" => post(imports::seal_import);
         "/imports/{import_id}/preflight" => post(imports::preflight_import);

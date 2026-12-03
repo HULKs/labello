@@ -809,13 +809,13 @@ replays its response.
 | --- | --- | --- |
 | `GET /jobs/import/capabilities` | Same import-admin and root grants | Availability, `serverRoots` (ID and display name) and decimal-string `uploadChunkBytes`; responses carry `Cache-Control: private, no-store` |
 | `GET /import-capabilities` | Authorized roots are filtered per actor | No input → `ImportCapabilities` |
-| `POST /import-roots/{root_id}/browse` | Root must be configured for actor | `BrowseServerImportRootRequest` → `ImportBrowsePage` |
+| `POST /import-roots/{root_id}/browse` | Granted opaque root, directories only | `BrowseServerImportRootRequest` → `ImportBrowsePage` |
 | `GET /imports` | Owned jobs only | No input → `ImportJob[]` |
 | `POST /imports` | Idempotent | `CreateImportRequest` → `ImportJob` |
 | `GET /imports/{import_id}` | Owned job | No input → `ImportJob` |
 | `POST /imports/{import_id}/files/register` | Idempotent; 8 MiB body | `RegisterImportFilesRequest` → `RegisterImportFilesResult` |
 | `POST /imports/{import_id}/files/{file_id}/chunks` | Idempotent; advertised chunk limit | Raw bytes plus `upload-offset`, `upload-length`, and full BLAKE3 `digest` headers → `ImportChunkResult` |
-| `POST /imports/{import_id}/source/browse` | Owned job | `BrowseImportSourceRequest` → `ImportBrowsePage` |
+| `POST /imports/{import_id}/source/browse` | Owned editable job, completed files only | `BrowseImportSourceRequest` → `ImportBrowsePage` |
 | `POST /imports/{import_id}/yolo-descriptor/inspect` | Owned job | `InspectYoloDescriptorRequest` → `YoloDescriptorInspection` |
 | `POST /imports/{import_id}/seal` | Idempotent | `SealImportRequest` → `SealImportResult` |
 | `POST /imports/{import_id}/preflight` | Idempotent | `StartImportPreflightRequest` → `ImportJob` |
@@ -824,6 +824,19 @@ replays its response.
 | `GET /imports/{import_id}/diagnostics` | Limit bounded by capabilities | `ImportDiagnosticsQuery` → `ImportDiagnosticsPage` |
 | `POST /imports/{import_id}/commit` | Idempotent; reauthorizes every attempt | `CommitImportRequest` → `CommitImportResult` |
 | `POST /imports/{import_id}/cancel` | Idempotent; not committing/succeeded | `CancelImportRequest` → `CancelImportResult` |
+
+Both generated browse operations require session CSRF and accept up to 1 MiB
+of JSON. Send `relativePath` (default `""`) and `offset` (default `0`).
+Staged browsing also requires `mode` (`descriptors` or `images`). In descriptor
+mode an optional `profile` filters the listing using the edited format. Its
+default is the stored job profile. Browsing leaves the saved profile intact.
+The response contains the directory's `relativePath`, `entries` (name, relative
+path, kind and nullable staged file ID) and nullable `nextOffset`. Follow that
+offset within the same listing, or request offset zero to refresh it. The
+server sorts directories first, then files, each by relative path. Select a
+descriptor by `fileId` and an image representative by `relativePath`.
+A denied root grant returns 403. Another owner's job returns 404, a closed
+job returns 409, and unsafe paths return 422.
 
 ## Dataset export routes
 
