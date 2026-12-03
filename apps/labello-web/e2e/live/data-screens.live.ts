@@ -226,3 +226,22 @@ test('COCO server import explains a rejected image path and publishes after reco
 	await view.getByRole('button', { name: 'Import dataset' }).click();
 	await expect(page).toHaveURL(/datasets\/coco/);
 });
+
+test('indexed images link to Inspect before any workflow is enabled', async ({ page }) => {
+	await signIn(page);
+	const datasetId = 'progress-no-workflow';
+	const [imageId] = await seedDataset(page, datasetId, 1);
+	const meta = (await ok(page, 'GET', `/datasets/${datasetId}/admin`)) as {
+		tasks: Array<{ enabled: boolean }>;
+	};
+	await ok(page, 'PUT', `/datasets/${datasetId}/admin`, {
+		json: { ...meta, tasks: meta.tasks.map((task) => ({ ...task, enabled: false })) }
+	});
+	await page.goto(`/datasets/${datasetId}/inspect?stats=${datasetId}`);
+	const link = page
+		.getByRole('dialog', { name: 'Statistics' })
+		.getByRole('link', { name: /No enabled workflows/ });
+	await expect(link).toHaveAttribute('href', `/datasets/${datasetId}/inspect?image=${imageId}`);
+	await link.click();
+	await expect(page.getByTestId('inspect-detail')).toHaveAttribute('data-image-id', imageId!);
+});

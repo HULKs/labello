@@ -240,9 +240,14 @@
 						<p class="text-lb-muted">{copy.progress.unknownBody}</p>
 					</div>
 				{/if}
-				{#key dataset.userId + '/' + datasetId}<ProgressImages {dataset} />{/key}
 			</section>
+		{/if}
 
+		{#if sample.indexedImages > 0}
+			{#key dataset.userId + '/' + datasetId}<ProgressImages {dataset} />{/key}
+		{/if}
+
+		{#if sample.indexedImages > 0 && sample.enabledWorkflows > 0}
 			<section class="flex flex-col gap-3" aria-labelledby="progress-blockers">
 				<h3 id="progress-blockers" class="text-lg font-bold">{copy.progress.lastBlockers}</h3>
 				<p class="max-w-[60ch] text-sm text-lb-muted">{copy.progress.lastBlockersBody}</p>
