@@ -38,7 +38,7 @@
 	import { ImageSource, type ImageFetch } from '#lib/canvas/image-source.svelte.js';
 	import { offerPoseActions } from '#lib/canvas/tools/pose/actions.svelte.js';
 	import { PoseEditor } from '#lib/canvas/tools/pose/editor.svelte.js';
-	import { templateCatalog, templateFromWire } from '#lib/canvas/tools/pose/template.js';
+	import { templateCatalog, projectionTemplates } from '#lib/canvas/tools/pose/template.js';
 	import type { EditingTool } from '#lib/canvas/types.js';
 	import { ViewportController } from '#lib/canvas/viewport.svelte.js';
 	import ActionBar from '#lib/components/actions/ActionBar.svelte';
@@ -512,9 +512,7 @@
 	const comparison = new ComparisonState('proposed');
 	const comparing = $derived(!!review && comparison.mode !== 'proposed');
 	const templates = $derived.by(() => {
-		const wire = editorProjection?.template;
-		const template = wire ? templateFromWire(wire, labels) : undefined;
-		return templateCatalog(template ? [template] : []);
+		return templateCatalog(projectionTemplates(editorProjection, labels));
 	});
 	const reviewScene = $derived.by((): ComparisonScene | undefined => {
 		const original = source.original;

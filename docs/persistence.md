@@ -686,7 +686,10 @@ Presentation edits keep the pin. A candidate history must retain every
 previously published revision and mapping as a prefix. A data administrator
 can append the layout, adjacent mapping and current presentation through the
 task's template configuration resource. The config writer validates and
-publishes the new layout and history together under its write lock.
+publishes the new layout and history together under its write lock. Existing
+versions and pending drafts retain their captured layouts. The adjacent mapping
+records the relationship between the layouts. Opening a lease does not convert
+any saved geometry.
 
 A legacy workflow assignment fingerprint can establish the baseline if a
 candidate task definition reproduces the recorded fingerprint. The reader

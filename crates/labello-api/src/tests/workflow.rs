@@ -3163,6 +3163,11 @@ async fn conversion_admission_and_activity_require_current_dataset_admin() {
 
 #[tokio::test]
 async fn v4_admin_pose_configuration_pins_new_work_and_preserves_history() {
+    check_revised_pose_target(false).await;
+    check_revised_pose_target(true).await;
+}
+
+async fn check_revised_pose_target(remove: bool) {
     let f = api_migration_fixture().await;
     f.repository.upgrade_v4().await.unwrap();
     f.repository.activate_v4().await.unwrap();
@@ -3177,6 +3182,7 @@ async fn v4_admin_pose_configuration_pins_new_work_and_preserves_history() {
         .clone();
     pose["taskId"] = json!("new-pose");
     pose["manualBoxGuideMigration"] = Value::Null;
+    pose["skeleton"]["keypoints"] = json!([{"name":"nose","required":false},{"name":"tail","required":false},{"name":"foot","required":false}]);
     let index = tasks.len();
     tasks.push(pose);
     let (status, saved) = import_json_request(&app, "PUT", path, "admin", None, form).await;
@@ -3221,7 +3227,9 @@ async fn v4_admin_pose_configuration_pins_new_work_and_preserves_history() {
         task.class_ids[0].clone(),
         AnnotationType::Skeleton,
         serde_json::from_value(json!({"type":"skeleton","geometry":{"keypoints":[
-            {"name":"nose","state":"visible","point":{"x":0.2,"y":0.4}}
+            {"name":"nose","state":"visible","point":{"x":0.2,"y":0.4}},
+            {"name":"tail","state":"hidden","point":{"x":0.5,"y":0.6}},
+            {"name":"foot","state":"absent","point":null}
         ]}}))
         .unwrap(),
         "admin".into(),
@@ -3238,9 +3246,9 @@ async fn v4_admin_pose_configuration_pins_new_work_and_preserves_history() {
     assert_eq!(status, StatusCode::OK);
     let history = f.repository.load_events(&f.image_id).await.unwrap();
     let mut layout = before["history"]["revisions"][0]["layout"].clone();
-    layout["keypoints"] = json!([{"name":"ear","required":false},{"name":"nose","required":false}]);
+    layout["keypoints"] = json!([{"name":"tail","required":false},{"name":"ear","required":false},{"name":"snout","required":false}]);
     let change = json!({"expectedRevision":before["expectedRevision"],"expectedPin":before["currentPin"],
-        "change":{"kind":"revision","layout":layout,"previous":{"nose":{"kind":"keep","slot":"nose"}},"added":["ear"],"presentation":{}}});
+        "change":{"kind":"revision","layout":layout,"previous":{"nose":{"kind":"keep","slot":"snout"},"tail":{"kind":"keep","slot":"tail"},"foot":{"kind":"drop"}},"added":["ear"],"presentation":{}}});
     let state = ApiState::new(f._temp.path());
     let session = state.create_session(UserId::from("admin")).unwrap();
     let without_csrf = production_router(state)
@@ -3281,7 +3289,11 @@ async fn v4_admin_pose_configuration_pins_new_work_and_preserves_history() {
     );
     let apply = || import_json_request(&app, "PUT", path, "admin", None, change.clone());
     let (first, second) = tokio::join!(apply(), apply());
-    let (winner, stale) = if first.0 == StatusCode::OK { (first, second) } else { (second, first) };
+    let (winner, stale) = if first.0 == StatusCode::OK {
+        (first, second)
+    } else {
+        (second, first)
+    };
     assert_eq!(winner.0, StatusCode::OK);
     assert_eq!(stale.0, StatusCode::CONFLICT);
     let saved = winner.1;
@@ -3329,7 +3341,7 @@ async fn v4_admin_pose_configuration_pins_new_work_and_preserves_history() {
         serde_json::to_value(pin.pin().unwrap()).unwrap(),
         before["currentPin"]
     );
-    assert_eq!(pin.layout.keypoints.len(), 1);
+    assert_eq!(pin.layout.keypoints.len(), 3);
     assert_eq!(pin.layout.keypoints[0].name, "nose");
     assert_eq!(
         old_state
@@ -3341,6 +3353,124 @@ async fn v4_admin_pose_configuration_pins_new_work_and_preserves_history() {
     let events = f.repository.load_events(&old_image).await.unwrap();
     assert!(events.starts_with(&old_events));
     assert_eq!(replay_every_prefix(&old_image, &events), old_state);
+    let state = ApiState::new(f._temp.path());
+    let session = state.create_session("annotator".into()).unwrap();
+    let real = production_router(state);
+    let (status, tab) = workspace_post(&real, &session, "/workspaces", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let selection = json!({"workspaceToken":tab["workspaceToken"], "datasetId":"ds", "taskId":"new-pose", "kind":"annotation","variant":"objects"});
+    let (status, next) = workspace_post(
+        &real,
+        &session,
+        "/work/acquire",
+        json!({"selection":selection}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(next["outcome"], "claimed");
+    let item = &next["item"];
+    assert_eq!(item["imageId"], old_image.as_str());
+    let (status, displayed) = workspace_post(
+        &real,
+        &session,
+        "/work/display",
+        annotation_target(&selection, item),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let annotation = displayed["editor"]["annotations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["annotationId"] == old_pose.annotation_id.as_str())
+        .unwrap();
+    assert!(
+        annotation["geometry"]["templateRevision"] == before["currentPin"]["revision"],
+        "historical annotation projected under another revision"
+    );
+    assert_eq!(
+        displayed["editor"]["template"]["keypoints"],
+        json!(["tail", "ear", "snout"])
+    );
+    assert_eq!(
+        displayed["editor"]["historicalTemplates"][0]["keypoints"],
+        json!(["nose", "tail", "foot"])
+    );
+    assert_eq!(annotation["geometry"]["slots"][0]["state"], "positioned");
+    assert_eq!(annotation["geometry"]["slots"][1]["state"], "occluded");
+    assert_eq!(annotation["geometry"]["slots"][2]["state"], "absent");
+    let target = annotation_target(&selection, item);
+    let command = async |revision: &Value, id: &str, intent: Value| {
+        workspace_post(
+            &real,
+            &session,
+            "/work/command",
+            json!({"target":target,"expectedRevision":revision,"operationId":id,"intent":intent}),
+        )
+        .await
+    };
+    let mut geometry = annotation["geometry"].clone();
+    geometry["slots"][0]["x"] = json!(0.75);
+    let mut wrong = geometry.clone();
+    wrong["templateRevision"] = updated["currentPin"]["revision"].clone();
+    assert_eq!(
+        command(
+            &displayed["revision"],
+            "wrong-layout",
+            json!({"kind":"saveDraft","draft":{"kind":"object","geometry":wrong}})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        command(
+            &displayed["revision"],
+            "save-pose",
+            json!({"kind":"saveDraft","draft":{"kind":"object","geometry":geometry}})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let (status, reloaded) = workspace_post(&real, &session, "/work/display", target.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reloaded["editor"]["draft"]["geometry"], geometry);
+    let change = if remove {
+        json!({"kind":"remove","expectedVersion":1,"annotationId":old_pose.annotation_id})
+    } else {
+        json!({"kind":"edit","expectedVersion":1,"annotationId":old_pose.annotation_id,"geometry":geometry})
+    };
+    let (status, outcome) = command(
+        &reloaded["revision"],
+        "confirm-pose",
+        json!({"kind":"confirm","changes":[change]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(outcome["outcome"], "confirmed");
+    let durable = f.repository.rebuild_image_state(&old_image).await.unwrap();
+    let versions = &durable.pose_history.as_ref().unwrap().annotations[&old_pose.annotation_id];
+    let changed = durable.current_annotation(&old_pose.annotation_id).unwrap();
+    assert_eq!(changed.origin, old_pose.origin);
+    assert_eq!(changed.deleted, remove);
+    assert_eq!(versions[&1], *pin);
+    if remove {
+        assert_eq!(versions.len(), 1);
+        assert_eq!(changed.geometry, old_pose.geometry);
+    } else {
+        assert_eq!(versions[&1], versions[&2]);
+        let nose = &changed.geometry.as_skeleton().unwrap().keypoints[0];
+        assert_eq!(nose.name, "nose");
+        assert_eq!(nose.point.unwrap().x, 0.75);
+    }
+    assert_eq!(
+        replay_every_prefix(
+            &old_image,
+            &f.repository.load_events(&old_image).await.unwrap()
+        ),
+        durable
+    );
     for (item, expected) in [(assignment, before), (fresh, updated)] {
         let image = ImageId::from(item["imageId"].as_str().unwrap());
         let id = labello_domain::AssignmentId::from(item["assignmentId"].as_str().unwrap());
@@ -3348,4 +3478,81 @@ async fn v4_admin_pose_configuration_pins_new_work_and_preserves_history() {
         let pin = state.pose_history.unwrap().assignments[&id].pin().unwrap();
         assert_eq!(serde_json::to_value(pin).unwrap(), expected["currentPin"]);
     }
+}
+
+#[tokio::test]
+async fn disabled_pose_template_checks_selected_model_shape_without_enabling_execution() {
+    use labello_domain::{
+        ModelSpec, OutputProcessing, PrelabelConfig, PrelabelExecution, YoloModelSpec,
+    };
+    let f = api_migration_fixture().await;
+    let mut metadata = f.repository.load_dataset().await.unwrap();
+    let mut task = metadata.tasks[1].clone();
+    task.task_id = "disabled-pose".into();
+    task.enabled = false;
+    task.manual_box_guide_migration = None;
+    task.skeleton
+        .as_mut()
+        .unwrap()
+        .keypoints
+        .push(KeypointSpec {
+            name: "tail".into(),
+            required: false,
+        });
+    task.prelabel_config_ids.push("pose-model".into());
+    let config = PrelabelConfig {
+        config_id: "pose-model".into(),
+        name: "Pose model".into(),
+        model: ModelSpec {
+            model_id: "pose".into(),
+            display_name: "Pose".into(),
+            version: None,
+            location: "pose.onnx".into(),
+        },
+        execution: PrelabelExecution::ServerSide { command: vec![] },
+        output_processing: OutputProcessing {
+            confidence_threshold: 0.25,
+            suppress_overlaps_iou: None,
+        },
+        available_to_annotators: true,
+        yolo: Some(YoloModelSpec {
+            input_size: 320,
+            class_ids: vec![Some("person".into())],
+            keypoints: vec!["nose".into(), "tail".into()],
+            ..Default::default()
+        }),
+    };
+    assert!(config.validate_for_task(&task).is_err());
+    metadata.tasks.push(task);
+    metadata.prelabel_configs.push(config);
+    f.repository.save_dataset(&metadata).await.unwrap();
+    f.repository.upgrade_v4().await.unwrap();
+    f.repository.activate_v4().await.unwrap();
+    let app = router(ApiState::new(f._temp.path()));
+    let path = "/datasets/ds/configuration/templates/disabled-pose";
+    let (status, before) = import_json_request(&app, "GET", path, "admin", None, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut layout = before["history"]["revisions"][0]["layout"].clone();
+    layout["edges"] = json!([{"from":"nose","to":"tail"}]);
+    let mut change = json!({"expectedRevision":before["expectedRevision"],"expectedPin":before["currentPin"],"change":{"kind":"revision","layout":layout,"previous":{"nose":{"kind":"keep","slot":"nose"},"tail":{"kind":"keep","slot":"tail"}},"added":[],"presentation":{}}});
+    let (status, saved) =
+        import_json_request(&app, "PUT", path, "admin", None, change.clone()).await;
+    assert_eq!(status, StatusCode::OK, "compatible edge change");
+    change["expectedRevision"] = saved["expectedRevision"].clone();
+    change["expectedPin"] = saved["currentPin"].clone();
+    change["change"]["layout"]["keypoints"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    let (status, error) = import_json_request(&app, "PUT", path, "admin", None, change).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["fieldErrors"][0]["code"], "incompatibleModel");
+    let metadata = f.repository.load_dataset().await.unwrap();
+    assert!(!metadata.task(&"disabled-pose".into()).unwrap().enabled);
+    assert_eq!(
+        metadata.pose_templates[&TaskId::from("disabled-pose")]
+            .revisions
+            .len(),
+        2
+    );
 }

@@ -1424,6 +1424,7 @@ export interface components {
             conversion?: components["schemas"]["ImageConversion"] | null;
             draft?: components["schemas"]["AnnotationDraft"] | null;
             guide?: components["schemas"]["ConversionGuide"] | null;
+            historicalTemplates?: components["schemas"]["EditorTemplate"][];
             history: components["schemas"]["HistoryCursor"];
             kindId: string;
             /** Format: uint16 */

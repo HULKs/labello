@@ -11869,6 +11869,12 @@
               }
             ]
           },
+          "historicalTemplates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EditorTemplate"
+            }
+          },
           "history": {
             "$ref": "#/components/schemas/HistoryCursor"
           },

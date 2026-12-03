@@ -146,6 +146,74 @@ fn mixed_log_reclaims_four_state_overview_on_a_clean_worker() {
 }
 
 #[test]
+fn replacement_claim_preserves_four_state_draft_after_template_reorder() {
+    let events = mixed_events();
+    let (claim, prefix) = events.split_last().unwrap();
+    let mut state = rebuild_state("img_1".into(), prefix).unwrap();
+    let mut claim = claim.clone();
+    let Some(PoseFacts::Assignment { revision: old }) = claim.pose.take() else {
+        panic!()
+    };
+    let mut new = old.clone();
+    new.layout.keypoints.swap(0, 1);
+    let task: TaskDefinition = serde_json::from_value(json!({
+        "taskId":"pose","name":"Pose","annotationType":"skeleton","classIds":["person"],
+        "instructions":{"title":"","exampleText":"","exampleImages":[]}, "skeleton":new.layout,
+        "review":{"workflow":"none","allowReviewerCorrections":false},"prelabelConfigIds":[],"enabled":true
+    })).unwrap();
+    let mut metadata = DatasetMetadata::new("ds".into(), "Test", now());
+    metadata.schema_version = POSE_SCHEMA_VERSION;
+    metadata.tasks.push(task);
+    let mapping = SlotMapping {
+        from: old.pin().unwrap(),
+        to: new.pin().unwrap(),
+        previous: old
+            .layout
+            .keypoints
+            .iter()
+            .map(|p| (p.name.clone(), SlotDestination::Keep(p.name.clone())))
+            .collect(),
+        added: BTreeSet::new(),
+    };
+    let history = TemplateHistory {
+        revisions: vec![old.clone(), new],
+        mappings: vec![mapping],
+        presentation: BTreeMap::new(),
+    };
+    history.validate().unwrap();
+    metadata.pose_templates.insert("pose".into(), history);
+    claim.prepare_v4(&state, &metadata).unwrap();
+    state.apply_event(&claim).unwrap();
+    let draft = &state.resumed_pose_drafts(&"b".into()).unwrap().unwrap()[0];
+    assert_eq!(draft.pin, old.pin().unwrap());
+    assert!(matches!(
+        draft.slots[..],
+        [
+            PoseSlot::Positioned(_),
+            PoseSlot::Occluded(_),
+            PoseSlot::Absent,
+            PoseSlot::Unanswered
+        ]
+    ));
+}
+
+#[test]
+fn matching_layout_digest_cannot_substitute_another_templates_identity() {
+    let events = mixed_events();
+    let (claim, prefix) = events.split_last().unwrap();
+    let mut state = rebuild_state("img_1".into(), prefix).unwrap();
+    let mut claim = claim.clone();
+    let Some(PoseFacts::Assignment { revision }) = &mut claim.pose else {
+        panic!()
+    };
+    let original = revision.pin().unwrap();
+    revision.template_id = "unrelated".into();
+    assert_eq!(original.revision, revision.pin().unwrap().revision);
+    assert!(state.apply_event(&claim).is_err());
+    assert_eq!(state.current_sequence, prefix.len() as u64);
+}
+
+#[test]
 fn duplicate_and_unknown_draft_names_fail_writing_and_replay() {
     let events = mixed_events();
     let state = rebuild_state("img_1".into(), &events[..4]).unwrap();
@@ -167,11 +235,7 @@ fn duplicate_and_unknown_draft_names_fail_writing_and_replay() {
         pose.keypoints[1].name = name.into();
         assert!(state.clone().apply_event(&saved).is_err());
         saved.pose = None;
-        assert!(
-            saved
-                .bind_pose_command_drafts(state.pose_history.as_ref().unwrap())
-                .is_err()
-        );
+        assert!(saved.bind_pose_command_drafts(&state).is_err());
     }
 }
 
@@ -281,6 +345,35 @@ fn final_version_needs_its_exact_pose_layout() {
         }
         assert_eq!(state.apply_event(&event).is_ok(), candidate == layout);
     }
+    // Two workflows can have identical layouts. A worker cannot use their lease
+    // to move an existing ID between them.
+    let mut other = ImageState::new(opening.image_id.clone());
+    other.apply_event(&opening).unwrap();
+    let mut prior = event.clone();
+    prior.actor_role = DatasetRole::DataAdmin;
+    let Some(PoseFacts::Annotations { assignment_id, .. }) = &mut prior.pose else {
+        panic!()
+    };
+    *assignment_id = None;
+    let EventPayload::AnnotationVersionCreated { annotation, .. } = &mut prior.payload else {
+        panic!()
+    };
+    annotation.task_id = "other-workflow".into();
+    other.apply_event(&prior).unwrap();
+    let mut attempted = event.clone();
+    attempted.event_sequence = 3;
+    let EventPayload::AnnotationVersionCreated {
+        annotation,
+        previous_version,
+        ..
+    } = &mut attempted.payload
+    else {
+        panic!()
+    };
+    annotation.version = 2;
+    *previous_version = Some(1);
+    assert!(other.apply_event(&attempted).is_err());
+    assert_eq!(other.current_sequence, 2);
     assert_eq!(
         state.pose_history.unwrap().annotations[&AnnotationId::from("pose")][&1],
         layout

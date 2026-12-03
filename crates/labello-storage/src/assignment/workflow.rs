@@ -358,7 +358,6 @@ impl DatasetRepository {
         )?;
         ensure_assignment_target_exists(&metadata, assignment.image_id, assignment.task_id)?;
         let task = metadata.task(assignment.task_id).expect("validated task");
-        labello_domain::validate_workflow_partial_geometry(task, &geometry)?;
         let lock = self.image_lock(assignment.image_id);
         let _image = lock.lock().await;
         let state = self.load_image_state(assignment.image_id).await?;
@@ -375,6 +374,15 @@ impl DatasetRepository {
             .workflow_assignments
             .get(assignment.assignment_id)
             .ok_or_else(|| StorageError::AssignmentConflict("missing object context".into()))?;
+        let target = state.active_annotations().find(|a| {
+            a.task_id == task.task_id && state.workflow_object_matches_annotation(&context.item, a)
+        });
+        let effective = state.pose_task_for_target(
+            task,
+            assignment.assignment_id,
+            target.map(|a| (&a.annotation_id, a.version)),
+        )?;
+        labello_domain::validate_workflow_partial_geometry(&effective, &geometry)?;
         validate_definition(context, task)?;
         if let Some(previous) = state.workflow_object_draft(assignment.task_id, &context.item)
             && previous.geometry == geometry

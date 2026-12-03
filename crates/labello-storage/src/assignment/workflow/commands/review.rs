@@ -61,7 +61,16 @@ impl Editor<'_> {
                 } => {
                     let replacement = match replacement {
                         DispositionProposal::Skeleton { geometry } => {
-                            let AnnotationGeometry::Skeleton(skeleton) = self.geometry(geometry)?
+                            let guide = state.migration_target(
+                                &self.task.task_id,
+                                &object_group_id.as_str().into(),
+                            )?;
+                            let current =
+                                state.current_annotation(&guide.reserved_skeleton_annotation_id);
+                            let AnnotationGeometry::Skeleton(skeleton) = self.target_geometry(
+                                geometry,
+                                current.map(|a| (&a.annotation_id, a.version)),
+                            )?
                             else {
                                 return Err(invalid("expected skeleton correction"));
                             };

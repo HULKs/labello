@@ -394,7 +394,17 @@ server derives the new pin. For labels, descriptions or colors alone, use
 `change.kind = "presentation"` with the complete current presentation map.
 PUT returns the updated resource. A stale revision or pin returns 409. An
 incomplete mapping or incompatible layout returns 400. A workflow without
-pinned history returns 404.
+pinned history returns 404. Disabled workflows retain their selected models.
+A structural revision still has to match each selected model's ordered keypoints.
+Changing the template leaves execution disabled.
+
+For displayed work, `editor.template` supplies the lease default for additions.
+A pose's `geometry.templateRevision` identifies its own ordered slots. When an
+item uses other revisions from the same workflow template, the server includes
+them in the optional `editor.historicalTemplates` array. Read an existing pose
+and write its edit using that exact revision. Reclaiming a saved draft retains
+its lease default and the captured revisions of its edits. An unavailable
+historical layout requires explicit resolution before editing.
 
 ## Review configuration and task statistics
 

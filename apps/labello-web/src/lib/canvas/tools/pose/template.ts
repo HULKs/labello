@@ -64,6 +64,26 @@ export function templateFromWire(
 	};
 }
 
+/** One workflow's lease default followed by the captured layouts used by its poses. */
+export function projectionTemplates(
+	editor:
+		| { template?: EditorTemplate | null; historicalTemplates?: readonly EditorTemplate[] }
+		| undefined
+		| null,
+	labels?: SlotLabels
+): PoseTemplate[] {
+	if (!editor?.template) return [];
+	const templates: PoseTemplate[] = [];
+	const revisions = new Set<string>();
+	for (const wire of [editor.template, ...(editor.historicalTemplates ?? [])]) {
+		const template = templateFromWire(wire, labels);
+		if (!template || revisions.has(template.revision)) return [];
+		templates.push(template);
+		revisions.add(template.revision);
+	}
+	return templates;
+}
+
 /** A lookup over a fixed set of revisions, as a workspace collects them from its projection. */
 export function templateCatalog(templates: Iterable<PoseTemplate>): TemplateLookup {
 	const byRevision = new Map<string, PoseTemplate>();

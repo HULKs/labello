@@ -150,7 +150,7 @@ pub(super) async fn save(
                     .filter(|c| task.prelabel_config_ids.contains(&c.config_id))
                 {
                     config
-                        .validate_for_task(task)
+                        .validate_task_compatibility(task)
                         .map_err(|_| admin_config::invalid("change.layout", "incompatibleModel"))?;
                 }
                 history.mappings.push(SlotMapping {
