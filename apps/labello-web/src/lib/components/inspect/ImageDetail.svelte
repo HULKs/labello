@@ -20,7 +20,7 @@
 	import { StateLabel } from '#lib/components/ui/state/index.js';
 	import Notice from '#lib/components/data/Notice.svelte';
 	import { readAnnotations } from '#lib/inspect/annotations.js';
-	import ObjectImage from '#lib/components/work/ObjectImage.svelte';
+	import InspectionLayers from './InspectionLayers.svelte';
 	import ReturnDialog from './ReturnDialog.svelte';
 	import Timeline from './Timeline.svelte';
 	import { statusGlyph } from './status.js';
@@ -35,6 +35,7 @@
 	let {
 		dataset,
 		imageId,
+		compact,
 		fileName,
 		outside,
 		workflowName,
@@ -44,6 +45,7 @@
 	}: {
 		dataset: DatasetView;
 		imageId: string;
+		compact: boolean;
 		fileName: string | undefined;
 		/** Selected by link but outside the current results. */
 		outside: boolean;
@@ -64,7 +66,10 @@
 		queryFn: ({ signal }) => {
 			const datasetId = dataset.id,
 				image = imageId;
-			return readAnnotations((query) => api.inspect.annotations(datasetId, image, query), signal);
+			return readAnnotations(
+				(query) => api.inspect.annotations(datasetId, image, query, signal),
+				signal
+			);
 		},
 		enabled: !!dataset.userId
 	}));
@@ -94,7 +99,8 @@
 	}));
 
 	const rows = $derived(timeline.data?.pages.flatMap((page) => page.items) ?? []);
-	const sequence = $derived(annotations.data?.sequence);
+	const sample = $derived(annotations.isSuccess ? annotations.data : undefined);
+	const sequence = $derived(sample?.sequence);
 	const failure = $derived(failureOf(timeline.error));
 	const unavailable = $derived.by(() => {
 		const status = statusOf(failure);
@@ -104,7 +110,7 @@
 	});
 	const meta = $derived(metadata.data);
 	const name = $derived(fileName ?? meta?.canonicalPath.split('/').at(-1) ?? imageId);
-	const statuses = $derived(Object.entries(annotations.data?.workflowStatus ?? {}));
+	const statuses = $derived(Object.entries(sample?.workflowStatus ?? {}));
 
 	// --- return to review --------------------------------------------------------
 
@@ -118,7 +124,7 @@
 	);
 	const unanswered = $derived(flow.phase.kind === 'unknown');
 	const candidates = $derived(
-		annotations.data
+		sample
 			? statuses.map(([workflow, status]) => ({
 					id: workflow,
 					name: workflowName(workflow),
@@ -142,7 +148,7 @@
 		if (!dataset.canReturn) return inspect.returnDialog.unavailable;
 		// A return without an answer can be repeated whatever the image looks like now.
 		if (unanswered) return undefined;
-		if (!sequence) return inspect.counting;
+		if (!sequence) return annotations.isError ? copy.overlaysFailed : copy.overlaysLoading;
 
 		if (!candidates?.some((candidate) => candidate.status === 'completed'))
 			return inspect.returnDialog.noCompleted;
@@ -151,7 +157,7 @@
 
 	offerAction('returnToReview', {
 		run: () => {
-			opened = { ...(annotations.data?.workflowStatus ?? {}) };
+			opened = { ...(sample?.workflowStatus ?? {}) };
 			returnOpen = true;
 		},
 		enabled: () => !returnReason,
@@ -229,12 +235,13 @@
 		{#if unavailable}
 			<Notice state="warning" title={unavailable.title} body={unavailable.body} level={3} />
 		{:else}
-			<ObjectImage
-				marks={annotations.data?.items ?? []}
+			<InspectionLayers
+				{sample}
+				{compact}
 				{palette}
+				{workflowName}
 				datasetId={dataset.id}
 				{imageId}
-				class="h-[min(52vh,30rem)] shrink-0"
 			/>
 			{#if annotations.isError}<p role="alert">
 					{copy.overlaysFailed}
@@ -266,21 +273,23 @@
 							</ul>
 						</details>
 					{/if}
-					<section aria-labelledby="{id}-status" class="flex flex-col gap-2">
-						<h3 id="{id}-status" class="text-base font-bold">{copy.workflowStatus}</h3>
-						{#if statuses.length}
-							<ul class="flex flex-col gap-1.5">
-								{#each statuses as [workflow, status] (workflow)}
-									<li class="flex items-center justify-between gap-3 text-sm">
-										<span class="min-w-0 truncate">{workflowName(workflow)}</span>
-										<StateLabel state={statusGlyph(status)} label={inspect.statusName(status)} />
-									</li>
-								{/each}
-							</ul>
-						{:else}
-							<p class="text-sm text-lb-muted">{copy.noWorkflows}</p>
-						{/if}
-					</section>
+					{#if sample}
+						<section aria-labelledby="{id}-status" class="flex flex-col gap-2">
+							<h3 id="{id}-status" class="text-base font-bold">{copy.workflowStatus}</h3>
+							{#if statuses.length}
+								<ul class="flex flex-col gap-1.5">
+									{#each statuses as [workflow, status] (workflow)}
+										<li class="flex items-center justify-between gap-3 text-sm">
+											<span class="min-w-0 truncate">{workflowName(workflow)}</span>
+											<StateLabel state={statusGlyph(status)} label={inspect.statusName(status)} />
+										</li>
+									{/each}
+								</ul>
+							{:else}
+								<p class="text-sm text-lb-muted">{copy.noWorkflows}</p>
+							{/if}
+						</section>
+					{/if}
 				{:else if metadata.isError}
 					<p class="text-sm text-lb-danger" role="alert">{copy.failed.title}</p>
 				{/if}
