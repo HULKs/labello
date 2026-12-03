@@ -301,6 +301,10 @@ export class ImportWorld {
 					};
 					const name = body.name ?? body.folderName;
 					const datasetId = body.datasetId ?? slugify(body.folderName);
+					// Prefixes the server keeps for its own directories.
+					if (/^(\.|tmp-|import-)/.test(datasetId)) {
+						return envelope(422, { code: 'validation', message: 'Reserved ID', fieldErrors: [] });
+					}
 					const reserved = [...this.#jobs.values()].find(
 						(job) => job.datasetId === datasetId && !job.resource.outcome
 					);

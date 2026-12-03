@@ -79,7 +79,7 @@ export class ImportSession {
 		const body = {
 			folderName: folder.name,
 			source: { transport: 'browser_folder' as const },
-			datasetId: `import-${newOperationId()}`
+			datasetId: `upload-${newOperationId()}`
 		};
 		for (let attempt = 1; !signal.aborted; attempt += 1) {
 			const answer = await api.imports.start(body, key);
