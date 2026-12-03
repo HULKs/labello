@@ -73,13 +73,14 @@
 		busy = true;
 		failure = null;
 		changed = false;
+		const owner = account.userId;
 		try {
 			let pinned = preview.data;
 			// Edits made while this runs belong to the next attempt.
 			const request = {
 				datasetId: datasetId.trim(),
 				name: name.trim(),
-				adminUserId: account.userId,
+				adminUserId: owner,
 				sourceDatasetId: source
 			};
 			for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -107,6 +108,7 @@
 				}
 				if (!empty && staleRevision(answer.failure)) {
 					const reread = await api.schemas.schemaPreview(request.sourceDatasetId);
+					if (closed || account.userId !== request.adminUserId) return;
 					if (!reread.ok) {
 						failure = reread.failure;
 						return;
@@ -134,7 +136,8 @@
 			changed = true;
 		} finally {
 			busy = false;
-			void queries.invalidateQueries({ queryKey: [...account.key()].slice(0, 3) });
+			if (!closed && account.userId === owner)
+				void queries.invalidateQueries({ queryKey: [...account.key()].slice(0, 3) });
 		}
 	}
 

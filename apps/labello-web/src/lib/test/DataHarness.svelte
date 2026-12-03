@@ -22,6 +22,7 @@
 		userId,
 		catalog,
 		catalogState = 'success',
+		canCreateDatasets = true,
 		header = false
 	}: {
 		component: Component<Props>;
@@ -29,6 +30,7 @@
 		api: LabelloApi;
 		userId: string;
 		catalog: DatasetSummary[];
+		canCreateDatasets?: boolean;
 		catalogState?: ShellServices['catalogState'];
 		/** Also mount the header's Activity, which keeps the shared job list current. */
 		header?: boolean;
@@ -37,10 +39,10 @@
 	const client = createQueryClient();
 	// svelte-ignore state_referenced_locally
 	provideApi(api);
-	// svelte-ignore state_referenced_locally
-	const session = { kind: 'signedIn', info: { account: { userId }, canCreateDatasets: true } };
 	provideShell({
-		session,
+		get session() {
+			return { kind: 'signedIn', info: { account: { userId }, canCreateDatasets } };
+		},
 		get catalog() {
 			return catalog;
 		},

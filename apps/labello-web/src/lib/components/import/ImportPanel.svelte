@@ -37,15 +37,12 @@
 	 * while the user fills in the settings, every change is checked against the
 	 * uploaded files, and Import is the only action. Nothing here is a step.
 	 */
-	let { jobId }: { jobId: string } = $props();
+	let { jobId, userId }: { jobId: string; userId: string } = $props();
 
 	const api = useApi();
 	const shell = useShell();
 	const feedback = useFeedback();
 	const queries = useQueryClient();
-	const userId = $derived(
-		shell.session?.kind === 'signedIn' ? shell.session.info.account.userId : ''
-	);
 
 	// --- the job ------------------------------------------------------------------------
 	let cancelling = $state(false);
@@ -143,6 +140,7 @@
 		cancelFailed = false;
 		upload?.stop();
 		const answer = await api.jobs.cancel(jobId);
+		if (signal.aborted) return;
 		if (!answer.ok) {
 			cancelFailed = true;
 			session.resume();
