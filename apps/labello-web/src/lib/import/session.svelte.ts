@@ -38,8 +38,8 @@ const keyOf = (userId: string, jobId: string) => `${userId}\n${jobId}`;
 export class ImportSession {
 	folder = $state.raw<Folder>();
 	upload = $state.raw<FolderUpload | null>(null);
-	/** Whether the server has been asked what it already has. */
-	restored = $state(false);
+	/** Settings are editable only after the saved draft or an owned empty job is known. */
+	restoration = $state<'loading' | 'ready' | 'failed'>('loading');
 	detectFailed = $state(false);
 	form: ImportForm;
 	/** Null for a job this tab created and registered nothing in; undefined when unknown. */
@@ -54,7 +54,7 @@ export class ImportSession {
 		readonly userId: string,
 		readonly jobId: string
 	) {
-		this.form = new ImportForm(jobId, api.imports, '');
+		this.form = new ImportForm(jobId, api.imports, '', this.#work.signal);
 	}
 
 	/** The session of a job: this tab's own, or one that has to establish its source first. */
@@ -104,8 +104,13 @@ export class ImportSession {
 	open(): void {
 		this.close();
 		this.#work = new AbortController();
-		this.restored = false;
-		this.form = new ImportForm(this.jobId, this.api.imports, this.folder?.name ?? '');
+		this.restoration = 'loading';
+		this.form = new ImportForm(
+			this.jobId,
+			this.api.imports,
+			this.folder?.name ?? '',
+			this.#work.signal
+		);
 		if (this.#wanted.name) this.form.setName(this.#wanted.name);
 		if (this.#wanted.datasetId) this.form.setDatasetId(this.#wanted.datasetId);
 		void this.#restore(this.#work.signal);
@@ -188,6 +193,12 @@ export class ImportSession {
 		this.#hasher = null;
 	}
 
+	retryRestore(): void {
+		if (this.restoration !== 'failed' || this.#work.signal.aborted) return;
+		this.restoration = 'loading';
+		void this.#restore(this.#work.signal);
+	}
+
 	async #restore(signal: AbortSignal): Promise<void> {
 		const saved = await this.api.imports.draft(this.jobId);
 		if (signal.aborted) return;
@@ -195,11 +206,26 @@ export class ImportSession {
 		let sealed = saved.ok;
 		if (saved.ok) this.form.adopt(saved.value);
 		else {
+			if (saved.failure.kind !== 'rejected' || saved.failure.status !== 404) {
+				this.restoration = 'failed';
+				return;
+			}
 			const job = await this.api.jobs.get(this.jobId);
 			if (signal.aborted) return;
-			sealed = job.ok && needsNoFolder(job.value);
+			if (
+				!job.ok ||
+				job.value.id !== this.jobId ||
+				job.value.creator !== this.userId ||
+				job.value.kind !== 'import' ||
+				job.value.phase !== 'queued' ||
+				job.value.outcome
+			) {
+				this.restoration = 'failed';
+				return;
+			}
+			sealed = needsNoFolder(job.value);
 		}
-		this.restored = true;
+		this.restoration = 'ready';
 		if (sealed || this.upload?.done) await this.#sourceReady(signal);
 		else if (this.upload) this.resume();
 		else if (this.folder) this.choose(this.folder);

@@ -10,7 +10,7 @@ import type { Folder } from '#lib/import/folder.js';
 import DataHarness from '#lib/test/DataHarness.svelte';
 import ClassOptions from './ClassOptions.svelte';
 import CopySchemaPanel from './CopySchemaPanel.svelte';
-import ImportPanel from './ImportPanel.svelte';
+import ImportRoute from './ImportRoute.svelte';
 
 const catalog = [
 	{ datasetId: 'robots', name: 'Robot boxes', roles: ['data_admin' as const], totalImages: 96 }
@@ -88,7 +88,7 @@ async function start(api: ReturnType<typeof setup>, name = 'field_test') {
 
 describe('import panel', () => {
 	it('says when the import does not exist', async () => {
-		await mount(setup(), ImportPanel, { jobId: 'missing-job' });
+		await mount(setup(), ImportRoute, { jobId: 'missing-job' });
 		await expect
 			.element(page.getByRole('heading', { name: 'This import doesn’t exist' }))
 			.toBeVisible();
@@ -96,7 +96,7 @@ describe('import panel', () => {
 
 	it('uploads the chosen folder and fills the form from what it found', async () => {
 		const api = setup();
-		await mount(api, ImportPanel, { jobId: await start(api) });
+		await mount(api, ImportRoute, { jobId: await start(api) });
 		await expect.element(page.getByText('All files uploaded.')).toBeVisible();
 		await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Field test');
 		await expect.element(page.getByRole('textbox', { name: 'ID' })).toHaveValue('field-test');
@@ -121,7 +121,7 @@ describe('import panel', () => {
 				? Promise.resolve({ ok: false, failure: { kind: 'unreachable' } })
 				: imports.chunk(...args);
 		const jobId = await start(api, 'resumed_test');
-		await mount(api, ImportPanel, { jobId });
+		await mount(api, ImportRoute, { jobId });
 		await page.getByRole('button', { name: 'Resume upload' }).click();
 		await expect.element(page.getByText('All files uploaded.')).toBeVisible();
 		await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Resumed test');
@@ -158,7 +158,7 @@ describe('import panel', () => {
 		const starts = vi.fn((...args: Parameters<typeof imports.start>) => imports.start(...args));
 		api.imports.register = register;
 		api.imports.start = starts;
-		await mount(api, ImportPanel, { jobId });
+		await mount(api, ImportRoute, { jobId });
 		await expect.element(page.getByText('Choose the folder again')).toBeVisible();
 		ImportSession.of(api, 'scenario-admin', jobId).choose(folder());
 		await expect.element(page.getByText(/so nothing was sent/)).toBeVisible();
@@ -182,7 +182,7 @@ describe('import panel', () => {
 			const imports = { ...api.imports };
 			const starts = vi.fn((...args: Parameters<typeof imports.start>) => imports.start(...args));
 			api.imports.start = starts;
-			await mount(api, ImportPanel, { jobId: await start(api, 'no_storage') });
+			await mount(api, ImportRoute, { jobId: await start(api, 'no_storage') });
 			await expect.element(page.getByText('All files uploaded.')).toBeVisible();
 			await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('No storage');
 			expect(starts).toHaveBeenCalledTimes(1);
@@ -206,7 +206,7 @@ describe('import panel', () => {
 		);
 		api.imports.register = register;
 		const worker = vi.spyOn(window, 'Worker');
-		const view = await mount(api, ImportPanel, { jobId });
+		const view = await mount(api, ImportRoute, { jobId });
 		await view.unmount();
 		release();
 		await new Promise((resolve) => setTimeout(resolve, 300));
@@ -215,7 +215,7 @@ describe('import panel', () => {
 		worker.mockRestore();
 
 		// Coming back continues with the folder chosen before.
-		await mount(api, ImportPanel, { jobId });
+		await mount(api, ImportRoute, { jobId });
 		await expect.element(page.getByText('All files uploaded.')).toBeVisible();
 	});
 });

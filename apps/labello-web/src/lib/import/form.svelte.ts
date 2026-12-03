@@ -85,6 +85,7 @@ export class ImportForm {
 	name = $state('');
 	datasetId = $state('');
 	#idEdited = $state(false);
+	#editingId = false;
 	profile = $state<ImportProfile>('unknown');
 	splits = $state<string[]>([]);
 	selectedSplits = $state<string[]>([]);
@@ -120,7 +121,8 @@ export class ImportForm {
 	constructor(
 		readonly jobId: string,
 		private readonly routes: DraftRoutes,
-		folderName: string
+		folderName: string,
+		private readonly lifetime?: AbortSignal
 	) {
 		this.provenance = folderName ? `Browser folder “${folderName}”` : '';
 	}
@@ -132,7 +134,7 @@ export class ImportForm {
 		const typed = !!this.name.trim();
 		if (!typed) this.name = detection.suggestedName;
 		// The server's own suggestion is the import's provisional destination.
-		if (!this.#idEdited) this.datasetId = slugify(this.name);
+		if (!this.#idEdited && !this.#editingId) this.datasetId = slugify(this.name);
 		const profiles = unique(detection.descriptors.map((entry) => entry.profile)).filter(
 			(profile) => profile in descriptorKind
 		);
@@ -182,6 +184,12 @@ export class ImportForm {
 	setName(name: string): void {
 		this.name = name;
 		if (!this.#idEdited) this.datasetId = slugify(name);
+	}
+
+	// Do not insert a suggestion between the user focusing the field and typing.
+	setEditingId(editing: boolean): void {
+		this.#editingId = editing;
+		if (!editing && !this.#idEdited) this.datasetId = slugify(this.name);
 	}
 
 	setDatasetId(id: string): void {
@@ -485,7 +493,7 @@ export class ImportForm {
 	 * them. Returns whether the draft on screen is current.
 	 */
 	async check(): Promise<boolean> {
-		if (this.checking) return false;
+		if (this.lifetime?.aborted || this.checking) return false;
 		this.checking = true;
 		this.failedKey = null;
 		let last: ApiFailure | null = null;
@@ -496,6 +504,7 @@ export class ImportForm {
 				const edit = this.edit();
 				if (!edit) break;
 				const answer = await this.routes.dryRun(this.jobId, edit);
+				if (this.lifetime?.aborted) return false;
 				if (answer.ok) {
 					this.draft = answer.value;
 					// Without mappings the server proposes its own: the user's choices go on top next.
@@ -510,7 +519,8 @@ export class ImportForm {
 					// Another check moved the revision on: read it and check again.
 					last = answer.failure;
 					const latest = await this.routes.draft(this.jobId);
-					if (!latest.ok && latest.failure.kind !== 'rejected')
+					if (this.lifetime?.aborted) return false;
+					if (!latest.ok && (latest.failure.kind !== 'rejected' || latest.failure.status !== 404))
 						return this.#checkFailed(latest.failure);
 					// An interrupted check leaves no draft: the next one starts without a revision.
 					this.draft = latest.ok ? latest.value : null;
@@ -558,7 +568,12 @@ export class ImportForm {
 
 	/** The single Import action. Waits for the upload and check, then commits once. */
 	async submit(): Promise<void> {
-		if (this.commitState === 'committing' || this.commitState === 'published') return;
+		if (
+			this.lifetime?.aborted ||
+			this.commitState === 'committing' ||
+			this.commitState === 'published'
+		)
+			return;
 		this.commitFailure = null;
 		this.commitState = 'waiting';
 		await this.settle();
@@ -592,32 +607,43 @@ export class ImportForm {
 
 	async #commit(): Promise<void> {
 		this.commitState = 'committing';
+		const submittedKey = this.key;
 		for (let attempt = 0; attempt < 2; attempt += 1) {
+			if (this.lifetime?.aborted) return;
+			if (this.key !== submittedKey) break;
 			const draft = this.draft!;
 			const answer = await this.routes.commit(this.jobId, {
 				revision: draft.revision,
 				acceptedHash: draft.acceptedHash!
 			});
+			// A terminal job event can stop the session before its own receipt arrives.
 			if (answer.ok) {
 				this.published = answer.value;
 				this.commitState = 'published';
 				return;
 			}
+			if (this.lifetime?.aborted) return;
 			if (!staleDraft(answer.failure)) {
 				this.commitFailure = answer.failure;
 				this.commitState = 'failed';
 				return;
 			}
 			// Stale: check again without asking. Only a different outcome needs the user.
+			if (this.key !== submittedKey) break;
 			const before = draft.acceptedHash;
 			const latest = await this.routes.draft(this.jobId);
-			if (latest.ok) this.draft = latest.value;
-			this.checkedKey = null;
-			if (!(await this.check()) || this.draft?.acceptedHash !== before) {
-				this.commitState = 'changed';
+			if (this.lifetime?.aborted) return;
+			if (!latest.ok) {
+				this.#checkFailed(latest.failure);
+				this.commitFailure = latest.failure;
+				this.commitState = 'failed';
 				return;
 			}
+			if (this.key !== submittedKey) break;
+			this.draft = latest.value;
+			this.checkedKey = null;
+			if (!(await this.check()) || this.draft?.acceptedHash !== before) break;
 		}
-		this.commitState = 'changed';
+		if (!this.lifetime?.aborted) this.commitState = 'changed';
 	}
 }
