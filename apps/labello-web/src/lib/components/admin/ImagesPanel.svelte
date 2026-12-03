@@ -35,6 +35,7 @@
 		const problem = upload.problem;
 		if (!problem) return undefined;
 		if (problem === 'empty') return copy.noImages;
+		if (problem === 'scanUnknown') return copy.scanUnknown;
 		return problem === 'scan' ? copy.scanFailed : copy.uploadFailed(problem.done, problem.total);
 	});
 

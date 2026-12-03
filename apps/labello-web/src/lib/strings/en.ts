@@ -1437,6 +1437,9 @@ export const conversion = {
 		body: 'The count above is new. Check it, then start again.'
 	},
 	failed: 'The conversion didn’t start. Nothing changed. Try again.',
+	unknown:
+		'The server’s answer didn’t arrive, so the conversion may have started. If it isn’t listed below, start it again. It never starts twice.',
+	listed: 'The conversion started. It’s listed below.',
 	started: 'Conversion started.',
 	runs: 'Conversions',
 	noRuns: 'No conversion has run on this dataset.',
@@ -1506,7 +1509,8 @@ export const admin = {
 		unprotected: 'This browser can’t keep them if you leave.',
 		blocked: 'Fix the marked fields first.',
 		clean: 'Nothing has changed.',
-		failed: 'Nothing was saved. Check your connection and try again.',
+		unknown:
+			'The server didn’t answer, so your changes may already be saved. Save again to find out.',
 		denied: 'Nothing was saved. You may no longer administer this dataset.',
 		refused: 'The server couldn’t save these changes. Nothing was saved.'
 	},
@@ -1709,6 +1713,8 @@ export const admin = {
 		uploadFailed: (done: number, total: number) =>
 			`The upload stopped after ${formatCount(done)} of ${formatCount(total)} files. Upload the folder again to continue.`,
 		scanFailed: 'The scan didn’t start. Try again.',
+		scanUnknown:
+			'The server didn’t answer, so the scan may have started. If it isn’t listed below, try again.',
 		lock: {
 			members: 'Save or discard the changed roles in People first.',
 			configuration: 'Save or discard the changed settings first.',
@@ -1842,7 +1848,7 @@ export const settings = {
 	blocked: 'Resolve the conflicting shortcuts first.',
 	clean: 'Nothing has changed.',
 	saved: 'Settings saved.',
-	failed: 'Your settings weren’t saved. Try again.',
+	failed: 'Couldn’t confirm that your settings are saved. Try again.',
 	discard: 'Discard changes',
 	unsaved: 'You have unsaved changes.'
 };

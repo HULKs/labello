@@ -37,6 +37,11 @@ export class Submission<Options, Checked extends { revision: string }> {
 		return this.#ended?.key === this.key() ? this.#ended.as : 'idle';
 	}
 
+	/** What `key` ended as was learned elsewhere. */
+	forget(key: string): void {
+		if (this.#ended?.key === key) this.#ended = null;
+	}
+
 	/**
 	 * Submit what `shown` describes. When the outcome changed, `onchanged`
 	 * receives the new check of the same options and nothing is submitted.

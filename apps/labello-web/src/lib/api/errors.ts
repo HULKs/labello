@@ -37,6 +37,17 @@ export function staleRevision(failure: ApiFailure | undefined): boolean {
 	);
 }
 
+/**
+ * Whether a command may have taken effect although it failed: no answer, or
+ * one that is not the server's own (a proxy's error page, a cut-off body).
+ */
+export function outcomeUnknown(failure: ApiFailure): boolean {
+	return (
+		failure.kind === 'unreachable' ||
+		(failure.kind === 'unexpected' && (failure.status < 400 || failure.status >= 500))
+	);
+}
+
 /** A fresh identity for an operation the server deduplicates. */
 export function newOperationId(): string {
 	return crypto.randomUUID();

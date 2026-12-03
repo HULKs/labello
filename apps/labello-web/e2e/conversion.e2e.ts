@@ -85,6 +85,29 @@ test.describe('conversion panel', () => {
 		await expect(panel.getByTestId('conversion-summary')).toContainText('Left to pose 214');
 		await expect(panel.getByRole('list', { name: 'Conversions' })).toHaveCount(0);
 	});
+
+	test('a start without an answer is not called a failure, and the list settles it', async ({
+		page
+	}) => {
+		await page.goto(automation);
+		const panel = page.getByTestId('conversion-panel');
+		await panel.getByLabel('Poses go to').selectOption({ label: 'A new workflow' });
+		const start = panel.getByRole('button', { name: 'Start conversion' });
+		const lose = (loseNext: 'unsent' | 'sent') =>
+			page.evaluate((next) => {
+				window.labelloScenario!.administration.loseNext = next;
+			}, loseNext);
+		await expect(start).toHaveAttribute('aria-disabled', 'false');
+		await lose('unsent');
+		await start.click();
+		await expect(panel.getByRole('alert')).toContainText('the conversion may have started');
+		await expect(panel.getByText('Nothing changed')).toHaveCount(0);
+
+		await lose('sent');
+		await start.click();
+		await expect(panel.getByRole('list', { name: 'Conversions' })).toBeVisible();
+		await expect(panel.getByRole('alert')).toHaveCount(0);
+	});
 });
 
 test.describe('converting in the workspace', () => {

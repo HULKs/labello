@@ -12,7 +12,7 @@
 	import { ImageUpload, provideImageUpload } from '#lib/admin/image-upload.svelte.js';
 	import { stagedDrafts } from '#lib/admin/recovery.js';
 	import { useApi, useShell } from '#lib/app-context.js';
-	import { statusOf, unwrap } from '#lib/api/errors.js';
+	import { outcomeUnknown, statusOf, unwrap } from '#lib/api/errors.js';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { ConfirmDialog, Dialog } from '#lib/components/ui/dialog/index.js';
@@ -121,7 +121,7 @@
 	const failure = $derived.by(() => {
 		if (!editor.failure || editor.recovered) return undefined;
 		const status = statusOf(editor.failure);
-		if (status === undefined) return copy.bar.failed;
+		if (outcomeUnknown(editor.failure)) return copy.bar.unknown;
 		return status === 401 || status === 403 ? copy.bar.denied : copy.bar.refused;
 	});
 

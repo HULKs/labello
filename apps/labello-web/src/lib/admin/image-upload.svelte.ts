@@ -1,5 +1,5 @@
 import { getContext, setContext } from 'svelte';
-import { newOperationId } from '#lib/api/errors.js';
+import { newOperationId, outcomeUnknown } from '#lib/api/errors.js';
 import type { ApiResult } from '#lib/api/settle.js';
 import { imageFiles, uploadBatches, uploadRoot } from './upload.js';
 
@@ -16,7 +16,9 @@ export interface ImageRoutes {
 export class ImageUpload {
 	sent = $state.raw<{ done: number; total: number } | null>(null);
 	starting = $state(false);
-	problem = $state.raw<'empty' | 'scan' | { done: number; total: number } | null>(null);
+	problem = $state.raw<'empty' | 'scan' | 'scanUnknown' | { done: number; total: number } | null>(
+		null
+	);
 	#stopped = false;
 
 	constructor(
@@ -41,7 +43,7 @@ export class ImageUpload {
 		const job = await this.routes.scan(this.datasetId, newOperationId());
 		this.starting = false;
 		if (this.#stopped) return;
-		if (!job.ok) this.problem ??= 'scan';
+		if (!job.ok) this.problem ??= outcomeUnknown(job.failure) ? 'scanUnknown' : 'scan';
 		this.changed();
 	}
 

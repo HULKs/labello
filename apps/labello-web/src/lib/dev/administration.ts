@@ -20,6 +20,8 @@ const api = (path: string) => `*/api${path}`;
 export interface AdministrationControls {
 	/** The next start finds the boxes changed: `same` keeps the counts, `different` does not. */
 	staleNext?: 'same' | 'different';
+	/** The next start gets no answer, `sent` after it took effect. */
+	loseNext?: 'unsent' | 'sent';
 	/** Every accepted start. */
 	started: StartConversion[];
 	/** Someone else saves the dataset's settings before the next save arrives. */
@@ -220,6 +222,9 @@ export function administrationHandlers(
 		),
 		http.post(api('/jobs/conversion'), async ({ request }) => {
 			const body = (await request.json()) as StartConversion;
+			const lose = controls.loseNext;
+			controls.loseNext = undefined;
+			if (lose === 'unsent') return HttpResponse.error();
 			if (controls.staleNext) {
 				if (controls.staleNext === 'different') moved += 4;
 				controls.staleNext = undefined;
@@ -242,7 +247,7 @@ export function administrationHandlers(
 				payload: { conversion: { ...counts, blockers: [] } },
 				progress: { processed: 0, total: 96 }
 			};
-			return HttpResponse.json(job);
+			return lose ? HttpResponse.error() : HttpResponse.json(job);
 		}),
 		http.post(api('/jobs/:id/cancel'), ({ params }) => {
 			if (!job || job.id !== params.id) return undefined;

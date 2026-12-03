@@ -46,7 +46,8 @@
 				datasetId,
 				api.conversions,
 				() => schema.data,
-				() => capabilities.data
+				() => capabilities.data,
+				() => jobs.data && conversions.filter((job) => job.creator === dataset.userId)
 			)
 	);
 
@@ -68,7 +69,8 @@
 	});
 
 	const jobs = createQuery(() => jobsQuery(api.jobs, dataset.userId));
-	const runs = $derived(datasetJobs(jobs.data, datasetId, 'conversion').slice(0, 5));
+	const conversions = $derived(datasetJobs(jobs.data, datasetId, 'conversion'));
+	const runs = $derived(conversions.slice(0, 5));
 	const active = $derived(runs.find((job) => running(job) && job.cancelable));
 
 	offerAction('startConversion', {
@@ -87,11 +89,15 @@
 	}
 
 	async function start() {
+		const { key } = form;
 		const job = await form.submit();
 		if (closed) return;
 		if (!job) {
+			// The list says whether a start without an answer took effect.
+			void queries.invalidateQueries({ queryKey: queryKeys.jobs(dataset.userId) });
 			// Edited meanwhile: the answer isn't about what is on screen.
-			if (form.submission.state === 'idle') feedback.toast(copy.failed, { tone: 'error' });
+			if (form.submission.state === 'idle')
+				feedback.toast(form.unanswered(key) ? copy.unknown : copy.failed, { tone: 'error' });
 			return;
 		}
 		feedback.toast(copy.started);
@@ -106,6 +112,10 @@
 		if (answer.ok) remember(answer.value);
 		else feedback.toast(copy.cancelFailed, { tone: 'error' });
 	}
+
+	$effect(() => {
+		if (conversions.length) untrack(() => form.reconcile() && feedback.toast(copy.listed));
+	});
 
 	// A finished or canceled run changes what the next one would do.
 	let settled = '';
@@ -242,6 +252,8 @@
 				{/if}
 				{#if form.submission.state === 'changed'}
 					<Notice state="warning" level={3} {...copy.changed} />
+				{:else if form.unanswered() && form.submission.state !== 'submitting'}
+					<p class="text-sm text-lb-danger" role="alert">{copy.unknown}</p>
 				{:else if form.submission.state === 'failed'}
 					<p class="text-sm text-lb-danger" role="alert">{copy.failed}</p>
 				{/if}

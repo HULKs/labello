@@ -1,4 +1,5 @@
 import type { ApiFailure, ApiResult, LabelloApi } from '#lib/api/client.js';
+import { outcomeUnknown } from '#lib/api/errors.js';
 import type {
 	AnnotationBlockReason,
 	AnnotationCommand,
@@ -358,17 +359,6 @@ function newVisit(): Visit {
 }
 
 const inactive: WorkView = { kind: 'idle' };
-
-/**
- * Whether a command may have been recorded although it failed: no answer, or
- * one that is not the server's own (a proxy's error page, a cut-off body).
- */
-function outcomeUnknown(failure: ApiFailure): boolean {
-	return (
-		failure.kind === 'unreachable' ||
-		(failure.kind === 'unexpected' && (failure.status < 400 || failure.status >= 500))
-	);
-}
 
 /** Whether a decision is a judgement on the object, rather than moving past it. */
 function concludes(decision: Decision): boolean {
