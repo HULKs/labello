@@ -124,6 +124,47 @@ test.describe('inspect', () => {
 		expect(bodies[1]).toBe(bodies[0]);
 	});
 
+	test('a reload after a lost answer still offers the identical retry', async ({ page }) => {
+		await page.goto('/datasets/robots/inspect?scenario=inspectUnknown&image=img-0001');
+		await page.getByRole('button', { name: 'Return to review' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Return to review' });
+		await dialog.getByRole('checkbox', { name: /Robot pose/ }).check();
+		await dialog.getByLabel('Reason').fill('Feet swapped');
+		await dialog.getByRole('button', { name: 'Return to review' }).click();
+		await expect(dialog.getByRole('button', { name: 'Retry' })).toBeVisible();
+		const kept = () =>
+			page.evaluate(() => {
+				const key = Object.keys(sessionStorage).find((name) =>
+					name.startsWith('labello.inspect.return.')
+				);
+				const saved = JSON.parse(sessionStorage.getItem(key ?? '') ?? '{}') as {
+					unanswered?: { requestId: string; reason: string };
+				};
+				return saved.unanswered;
+			});
+		const before = await kept();
+		expect(before?.reason).toBe('Feet swapped');
+		await page.reload();
+		await detail(page).getByRole('button', { name: 'Retry' }).click();
+		expect(await kept()).toEqual(before);
+		await expect(dialog.getByLabel('Reason')).toHaveValue('Feet swapped');
+		await dialog.getByRole('button', { name: 'Retry' }).click();
+		await expect(dialog.getByRole('heading', { name: /couldn’t tell/ })).toBeVisible();
+	});
+
+	test('a reviewer returns a completed workflow without the admin details', async ({ page }) => {
+		await page.goto('/datasets/ds/inspect?scenario=reviewerOnly&image=img-0001');
+		await page.getByRole('button', { name: 'Return to review' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Return to review' });
+		await expect(dialog.getByRole('checkbox')).toHaveCount(3);
+		await dialog.getByRole('checkbox', { name: /Robot boxes/ }).check();
+		await dialog.getByLabel('Reason').fill('Box too wide');
+		await dialog.getByRole('button', { name: 'Return to review' }).click();
+		await expect(
+			page.getByRole('list', { name: 'Notifications' }).getByText('Returned to review.')
+		).toBeVisible();
+	});
+
 	test('a reload keeps the typed return reason out of the URL', async ({ page }) => {
 		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0001');
 		await page.getByRole('button', { name: 'Return to review' }).click();

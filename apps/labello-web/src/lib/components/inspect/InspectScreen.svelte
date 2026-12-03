@@ -27,6 +27,7 @@
 	import Notice from '#lib/components/data/Notice.svelte';
 	import DatasetTouchline from '#lib/components/stats/DatasetTouchline.svelte';
 	import AdminCells from './AdminCells.svelte';
+	import { statsKey } from '#lib/stats/queries.js';
 	import ImageDetail from './ImageDetail.svelte';
 	import InspectFilterBar from './InspectFilterBar.svelte';
 	import InspectResults from './InspectResults.svelte';
@@ -71,8 +72,18 @@
 			classes: task.classIds.map((id) => ({ id, name: className(id) }))
 		}));
 	});
+	// Members without the configuration learn the workflows' names from the statistics.
+	const summary = createQuery(() => ({
+		queryKey: statsKey(dataset.userId, datasetId, 'summary'),
+		queryFn: async () => unwrap(await api.stats.summary(datasetId)),
+		enabled: !!dataset.userId && !dataset.isAdmin,
+		staleTime: 60_000
+	}));
+	const workflowNames = $derived(
+		summary.data?.data.datasets.find((entry) => entry.datasetId === datasetId)?.workflowNames
+	);
 	function workflowName(id: string): string {
-		return workflows?.find((entry) => entry.id === id)?.name ?? id;
+		return workflows?.find((entry) => entry.id === id)?.name ?? workflowNames?.[id] ?? id;
 	}
 
 	// --- the result window ----------------------------------------------------------
@@ -343,6 +354,7 @@
 						fileName={selectedIndex >= 0 ? win.tile(selectedIndex)?.fileName : undefined}
 						{outside}
 						{workflowName}
+						workflowIds={Object.keys(workflowNames ?? {})}
 						bind:headingRef={heading}
 						onclose={() => void closeImage()}
 					/>

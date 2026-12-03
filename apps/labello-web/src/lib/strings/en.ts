@@ -1283,9 +1283,7 @@ export const inspect = {
 			'The server refused this return. A workflow may not be completed any more, or someone is working on it.',
 		edit: 'Change selection',
 		done: 'Returned to review.',
-		unavailable: 'Only reviewers and data admins can return workflows.',
-		noDetails:
-			'Workflow status is shown only to data admins, so this client can’t offer a return yet.'
+		unavailable: 'Only reviewers and data admins can return workflows.'
 	}
 };
 

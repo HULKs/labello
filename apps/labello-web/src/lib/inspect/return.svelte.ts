@@ -66,36 +66,45 @@ export class ReturnFlow {
 	#send: ReturnSend;
 	#newId: () => string;
 	#store: DraftStore | undefined;
-	/** The body last sent without an answer: a retry repeats it exactly. */
+	/** The body sent without an answer so far: a retry, even after a reload, repeats it exactly. */
 	#unanswered: InspectionReturn | undefined;
 
 	constructor(
-		scope: { datasetId: string; imageId: string },
+		scope: { userId: string; datasetId: string; imageId: string },
 		send: ReturnSend,
 		options: { newId?: () => string; store?: DraftStore } = {}
 	) {
-		this.#key = `labello.inspect.return.${scope.datasetId}.${scope.imageId}`;
+		this.#key = `labello.inspect.return.${scope.userId}.${scope.datasetId}.${scope.imageId}`;
 		this.#send = send;
 		this.#newId = options.newId ?? (() => crypto.randomUUID());
 		this.#store = options.store ?? storage();
 		try {
 			const saved = this.#store?.getItem(this.#key);
 			if (saved) {
-				const parsed = JSON.parse(saved) as Partial<ReturnDraft>;
+				const parsed = JSON.parse(saved) as Partial<ReturnDraft> & {
+					unanswered?: InspectionReturn;
+				};
 				this.draft = {
 					workflows: Array.isArray(parsed.workflows) ? parsed.workflows.map(String) : [],
 					reason: typeof parsed.reason === 'string' ? parsed.reason : ''
 				};
+				if (parsed.unanswered) {
+					this.#unanswered = parsed.unanswered;
+					this.phase = { kind: 'unknown' };
+				}
 			}
 		} catch {
 			// A damaged draft starts empty.
 		}
 	}
 
-	/** Remember the typed reason in this tab (never in the URL) so a reload keeps it. */
+	/** Remember the typed reason and an unanswered return in this tab, never in the URL. */
 	keep(): void {
 		try {
-			this.#store?.setItem(this.#key, JSON.stringify(this.draft));
+			this.#store?.setItem(
+				this.#key,
+				JSON.stringify({ ...this.draft, unanswered: this.#unanswered })
+			);
 		} catch {
 			// Storage is a convenience.
 		}
@@ -136,9 +145,10 @@ export class ReturnFlow {
 	}
 
 	async #deliver(body: InspectionReturn): Promise<void> {
-		this.keep();
 		this.phase = { kind: 'sending' };
 		this.#unanswered = body;
+		// Before sending: a reload must be able to repeat this exact return.
+		this.keep();
 		const result = await this.#send(body);
 		if (result.ok) {
 			this.#unanswered = undefined;
@@ -151,18 +161,14 @@ export class ReturnFlow {
 			return;
 		}
 		const { failure } = result;
-		if (failure.kind === 'unreachable' || (failure.kind !== 'rejected' && failure.status >= 500)) {
+		if (failure.kind === 'unreachable' || failure.status >= 500) {
 			this.phase = { kind: 'unknown' };
 			return;
 		}
 		this.#unanswered = undefined;
+		this.keep();
 		if (failure.kind === 'rejected' && failure.envelope.code === 'staleInspectionSequence') {
 			this.phase = { kind: 'stale' };
-			return;
-		}
-		if (failure.kind === 'rejected' && failure.status >= 500) {
-			this.#unanswered = body;
-			this.phase = { kind: 'unknown' };
 			return;
 		}
 		this.phase = { kind: 'rejected', failure };

@@ -32,7 +32,8 @@
 	}: {
 		open?: boolean;
 		flow: ReturnFlow;
-		candidates: readonly ReturnCandidate[];
+		/** Undefined until they are read. */
+		candidates: readonly ReturnCandidate[] | undefined;
 		/** The image's current sequence; undefined until the history is read. */
 		sequence: string | undefined;
 		/** Status changes since the dialog opened, after a stale answer. */
@@ -42,7 +43,9 @@
 		returnFocus?: () => HTMLElement | null | undefined;
 	} = $props();
 
-	const eligible = $derived(candidates.filter((candidate) => candidate.status === 'completed'));
+	const eligible = $derived(
+		(candidates ?? []).filter((candidate) => candidate.status === 'completed')
+	);
 	const id = $props.id();
 	const phase = $derived(flow.phase);
 	const problems = $derived(flow.problems);
@@ -57,7 +60,15 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		attempted = true;
-		if (!sequence || problems.length) return;
+		// A workflow chosen earlier may not be completed any more: it can't be sent or unticked.
+		const workflows = flow.draft.workflows.filter((id) =>
+			eligible.some((entry) => entry.id === id)
+		);
+		if (workflows.length !== flow.draft.workflows.length) {
+			flow.draft = { ...flow.draft, workflows };
+			flow.keep();
+		}
+		if (!sequence || !candidates || flow.problems.length) return;
 		await flow.submit(sequence);
 		await settled();
 	}
@@ -101,10 +112,12 @@
 			disabled={phase.kind === 'sending' || phase.kind === 'unknown'}
 		>
 			<legend class="mb-1 text-sm font-semibold text-lb-ink">{copy.workflows}</legend>
-			{#if !eligible.length}
+			{#if !candidates}
+				<p class="text-sm text-lb-muted" role="status">{inspect.counting}</p>
+			{:else if !eligible.length}
 				<p class="text-sm text-lb-muted">{copy.noCompleted}</p>
 			{/if}
-			{#each candidates as candidate (candidate.id)}
+			{#each candidates ?? [] as candidate (candidate.id)}
 				<label
 					class="flex min-h-11 items-center gap-3 rounded-control px-1 has-disabled:text-lb-faint"
 				>

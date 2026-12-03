@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { createQuery, keepPreviousData } from '@tanstack/svelte-query';
+	import { createQuery } from '@tanstack/svelte-query';
 	import { useApi, useShell } from '#lib/app-context.js';
 	import { unwrap } from '#lib/api/errors.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
@@ -40,7 +40,6 @@
 				})
 			),
 		enabled: !!account.userId,
-		placeholderData: keepPreviousData,
 		refetchInterval: rolloverInterval()
 	}));
 	$effect(() => {
@@ -148,7 +147,9 @@
 		key: 'day',
 		direction: 'descending'
 	});
-	let hovered = $state<Day | null>(null);
+	// The position, so a new range or person never shows the previous one's day.
+	let hoveredAt = $state(-1);
+	const hovered = $derived(days[hoveredAt]);
 </script>
 
 <div class="flex flex-col gap-6" data-testid="activity-tab">
@@ -199,9 +200,9 @@
 					onpointermove={(event) => {
 						const box = event.currentTarget.getBoundingClientRect();
 						const index = Math.floor(((event.clientX - box.left) / box.width) * days.length);
-						hovered = days[Math.min(days.length - 1, Math.max(0, index))] ?? null;
+						hoveredAt = Math.min(days.length - 1, Math.max(0, index));
 					}}
-					onpointerleave={() => (hovered = null)}
+					onpointerleave={() => (hoveredAt = -1)}
 				>
 					<svg
 						role="img"

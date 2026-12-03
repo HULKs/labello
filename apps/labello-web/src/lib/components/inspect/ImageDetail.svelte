@@ -11,6 +11,8 @@
 	import { decimal } from '#lib/api/shape.js';
 	import type { DatasetView } from '#lib/data/dataset.svelte.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
+	import { emptyFilters } from '#lib/inspect/filters.js';
+	import { matchesFilters } from '#lib/inspect/membership.js';
 	import { ReturnFlow } from '#lib/inspect/return.svelte.js';
 	import { formatBytes, formatSize, inspect, ui } from '#lib/strings/en.js';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
@@ -35,6 +37,7 @@
 		fileName,
 		outside,
 		workflowName,
+		workflowIds,
 		onclose,
 		headingRef = $bindable(null)
 	}: {
@@ -44,6 +47,8 @@
 		/** Selected by link but outside the current results. */
 		outside: boolean;
 		workflowName: (id: string) => string;
+		/** The dataset's workflows, for members who can't read an image's workflow status. */
+		workflowIds: readonly string[];
 		onclose: () => void;
 		headingRef?: HTMLElement | null;
 	} = $props();
@@ -90,18 +95,49 @@
 	const meta = $derived(metadata.data);
 	const name = $derived(fileName ?? meta?.canonicalPath.split('/').at(-1) ?? imageId);
 	const statuses = $derived(meta ? Object.entries(meta.workflowStatus) : []);
-	const candidates = $derived(
-		statuses.map(([workflow, status]) => ({ id: workflow, name: workflowName(workflow), status }))
-	);
 
 	// --- return to review --------------------------------------------------------
 
 	let returnOpen = $state(false);
 	let returnButton = $state<HTMLButtonElement | null>(null);
+	const owner = $derived(dataset.userId);
 	const flow = $derived(
-		new ReturnFlow({ datasetId: dataset.id, imageId }, (body) =>
+		new ReturnFlow({ userId: owner, datasetId: dataset.id, imageId }, (body) =>
 			api.inspect.returnToReview(dataset.id, imageId, body)
 		)
+	);
+	const unanswered = $derived(flow.phase.kind === 'unknown');
+	// Reviewers can't read an image's workflow status: ask the list which are completed.
+	const completedKey = $derived(dataset.key('inspect', 'completed', imageId, workflowIds));
+	const completed = createQuery(() => ({
+		queryKey: completedKey,
+		queryFn: async () => {
+			const matches = await Promise.all(
+				workflowIds.map((workflow) =>
+					matchesFilters(
+						async (query) => unwrap(await api.inspect.list(dataset.id, query)),
+						{ ...emptyFilters, workflow, status: 'completed' },
+						imageId
+					)
+				)
+			);
+			return workflowIds.filter((_, index) => matches[index]);
+		},
+		enabled: !!owner && returnOpen && !dataset.isAdmin,
+		staleTime: 0
+	}));
+	const candidates = $derived(
+		dataset.isAdmin
+			? statuses.map(([workflow, status]) => ({
+					id: workflow,
+					name: workflowName(workflow),
+					status
+				}))
+			: completed.data?.map((workflow) => ({
+					id: workflow,
+					name: workflowName(workflow),
+					status: 'completed'
+				}))
 	);
 	let opened = $state<Record<string, string>>({});
 	const changes = $derived.by(() => {
@@ -118,9 +154,12 @@
 	});
 	const returnReason = $derived.by(() => {
 		if (!dataset.canReturn) return inspect.returnDialog.unavailable;
-		if (!dataset.isAdmin) return inspect.returnDialog.noDetails;
-		if (!meta || !sequence) return inspect.counting;
-		if (!candidates.some((candidate) => candidate.status === 'completed'))
+		// A return without an answer can be repeated whatever the image looks like now.
+		if (unanswered) return undefined;
+		if (!sequence) return inspect.counting;
+		if (!dataset.isAdmin) return undefined;
+		if (!meta) return inspect.counting;
+		if (!candidates?.some((candidate) => candidate.status === 'completed'))
 			return inspect.returnDialog.noCompleted;
 		return undefined;
 	});
@@ -137,7 +176,7 @@
 	async function refresh(): Promise<void> {
 		await Promise.all([
 			queryClient.resetQueries({ queryKey: timelineKey }),
-			dataset.isAdmin ? queryClient.refetchQueries({ queryKey: metadataKey }) : undefined
+			queryClient.refetchQueries({ queryKey: dataset.isAdmin ? metadataKey : completedKey })
 		]);
 	}
 
@@ -145,6 +184,7 @@
 		feedback.toast(inspect.returnDialog.done);
 		void queryClient.invalidateQueries({ queryKey: timelineKey });
 		void queryClient.invalidateQueries({ queryKey: metadataKey });
+		void queryClient.invalidateQueries({ queryKey: completedKey });
 	}
 </script>
 
@@ -193,6 +233,13 @@
 				<StateLabel state="warning" label={copy.outsideResults} />
 				<span class="text-lb-muted">{copy.outsideResultsBody}</span>
 			</p>
+		{/if}
+		{#if unanswered && !returnOpen}
+			<Notice state="danger" level={3} {...inspect.returnDialog.unknown}>
+				{#snippet actions()}
+					<Button onclick={() => (returnOpen = true)}>{inspect.returnDialog.retry}</Button>
+				{/snippet}
+			</Notice>
 		{/if}
 		{#if unavailable}
 			<Notice state="warning" title={unavailable.title} body={unavailable.body} level={3} />

@@ -13,7 +13,7 @@ function memoryStore() {
 	};
 }
 
-const scope = { datasetId: 'ds', imageId: 'img-1' };
+const scope = { userId: 'u1', datasetId: 'ds', imageId: 'img-1' };
 const ok = (sequence: string): ApiResult<InspectionReturnResult> => ({
 	ok: true,
 	value: { sequence }
@@ -108,5 +108,36 @@ describe('return to review', () => {
 		first.keep();
 		const reloaded = new ReturnFlow(scope, () => Promise.resolve(ok('1')), { store });
 		expect(reloaded.draft).toEqual({ workflows: ['w'], reason: 'Keep me' });
+		// Another account in the same tab never sees it.
+		const other = { ...scope, userId: 'u2' };
+		const theirs = new ReturnFlow(other, () => Promise.resolve(ok('1')), { store });
+		expect(theirs.draft).toEqual({ workflows: [], reason: '' });
+	});
+
+	it('repeats the identical return after a reload that lost the answer', async () => {
+		const store = memoryStore();
+		const sent: InspectionReturn[] = [];
+		const first = new ReturnFlow(
+			scope,
+			(body) => {
+				sent.push(body);
+				return new Promise(() => {});
+			},
+			{ store }
+		);
+		first.draft = { workflows: ['w'], reason: 'Clipped' };
+		void first.submit('7');
+		const reloaded = new ReturnFlow(
+			scope,
+			(body) => {
+				sent.push(body);
+				return Promise.resolve(ok('8'));
+			},
+			{ store }
+		);
+		expect(reloaded.phase.kind).toBe('unknown');
+		await reloaded.retry();
+		expect(sent[1]).toEqual(sent[0]);
+		expect(store.values.size).toBe(0);
 	});
 });

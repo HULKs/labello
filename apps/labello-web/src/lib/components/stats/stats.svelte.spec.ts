@@ -5,6 +5,7 @@ import { createLabelloApi } from '#lib/api/client.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import { scenarioCsrfToken } from '#lib/dev/scenarios.js';
 import DataHarness from '#lib/test/DataHarness.svelte';
+import ActivityTab from './ActivityTab.svelte';
 import LeaderboardTab from './LeaderboardTab.svelte';
 import ProgressTab from './ProgressTab.svelte';
 
@@ -15,12 +16,12 @@ const catalog = [
 function mount<Props extends Record<string, unknown>>(
 	component: import('svelte').Component<Props>,
 	inner: Props,
-	scenario: 'dataAdmin' | 'statsUnsupported' = 'dataAdmin'
-) {
-	const api = createLabelloApi({
+	scenario: 'dataAdmin' | 'statsUnsupported' = 'dataAdmin',
+	api = createLabelloApi({
 		fetch: scenarioFetch(scenario),
 		csrfToken: () => scenarioCsrfToken
-	});
+	})
+) {
 	return render(DataHarness<Props>, {
 		component,
 		inner,
@@ -59,5 +60,29 @@ describe('statistics', () => {
 		await expect
 			.element(page.getByRole('heading', { name: 'Scores can’t be shown' }))
 			.toBeVisible();
+	});
+
+	it('never shows one metric’s or person’s values under another label', async () => {
+		const api = createLabelloApi({
+			fetch: scenarioFetch('dataAdmin'),
+			csrfToken: () => scenarioCsrfToken
+		});
+		const stats = { ...api.stats };
+		api.stats.rankings = (query) =>
+			query.metric === 'score' ? stats.rankings(query) : new Promise(() => {});
+		const leaderboard = await mount(LeaderboardTab, { datasetId: 'robots' }, 'dataAdmin', api);
+		await expect.element(page.getByTestId('podium')).toBeVisible();
+		await page.getByRole('combobox', { name: 'Ranked by' }).selectOptions('labeled');
+		await expect.element(page.getByText('Loading statistics…')).toBeVisible();
+		await expect.element(page.getByTestId('podium')).not.toBeInTheDocument();
+		await leaderboard.unmount();
+
+		api.stats.chart = (query) => (query.userId ? stats.chart(query) : new Promise(() => {}));
+		await mount(ActivityTab, { datasetId: 'robots' }, 'dataAdmin', api);
+		await expect.element(page.getByRole('list', { name: 'Daily activity' })).toBeVisible();
+		await page.getByRole('radio', { name: 'Everyone' }).click();
+		await expect
+			.element(page.getByRole('list', { name: 'Daily activity' }))
+			.not.toBeInTheDocument();
 	});
 });

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { createQuery, keepPreviousData } from '@tanstack/svelte-query';
+	import { createQuery } from '@tanstack/svelte-query';
 	import { useApi, useShell } from '#lib/app-context.js';
 	import type { RankingMetric, StatisticsPeriod, StatisticsRanking } from '#lib/api/contract.js';
 	import { unwrap } from '#lib/api/errors.js';
@@ -40,7 +40,6 @@
 				})
 			),
 		enabled: !!account.userId,
-		placeholderData: keepPreviousData,
 		refetchInterval: rolloverInterval()
 	}));
 
