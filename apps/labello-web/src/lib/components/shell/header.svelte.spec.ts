@@ -43,6 +43,31 @@ describe('workspace header', () => {
 		const trigger = page.getByRole('button', { name: 'Presence: 1 active labeler' });
 		await expect.element(trigger).toHaveAttribute('title', 'scenario-admin · Robots');
 	});
+	it('waits for the catalog, hides stale grants on failure and shows holders after recovery', async () => {
+		const api = client();
+		const read = vi.fn(() =>
+			Promise.resolve({
+				ok: true as const,
+				value: { users: [{ userId, datasets: [{ datasetId: 'robots', name: 'Robots' }] }] }
+			})
+		);
+		api.presence = read;
+		const props = { api, userId, component: Presence, inner: { userId }, catalog };
+		const view = await render(DataHarness<ComponentProps<typeof Presence>>, {
+			...props,
+			catalogState: 'pending'
+		});
+		await expect.poll(() => read.mock.settledResults[0]?.type).toBe('fulfilled');
+		const trigger = page.getByRole('button', { name: /^Presence:/ });
+		await expect.element(trigger).toHaveAccessibleName('Presence: Checking presence…');
+		await view.rerender({ ...props, catalogState: 'error' });
+		await expect.element(trigger).toHaveAccessibleName('Presence: Presence unavailable');
+		await expect.element(trigger).toHaveAttribute('title', 'Presence unavailable');
+		await view.rerender({ ...props, catalogState: 'success' });
+		await expect.element(trigger).toHaveAccessibleName('Presence: 1 active labeler');
+		await view.rerender({ ...props, catalog: [] });
+		await expect.element(trigger).toHaveAccessibleName('Presence: No active labelers');
+	});
 	it('uses the workspace sample for confirmed counts, even when scoring is unsupported', async () => {
 		const api = client();
 		api.stats.header = () =>

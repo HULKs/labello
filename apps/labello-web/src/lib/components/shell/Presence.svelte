@@ -15,8 +15,10 @@
 		queryFn: async ({ signal }) => unwrap(await api.presence(signal)),
 		gcTime: 0
 	}));
+	const unavailable = $derived(query.isError || shell.catalogState === 'error');
+	const checking = $derived(query.isPending || shell.catalogState === 'pending' || !shell.catalog);
 	const users = $derived(
-		(query.isError ? [] : (query.data?.users ?? [])).flatMap((user) => {
+		(unavailable || checking ? [] : (query.data?.users ?? [])).flatMap((user) => {
 			const datasets = user.datasets.filter(
 				(d) =>
 					(!datasetId || d.datasetId === datasetId) &&
@@ -26,9 +28,9 @@
 		})
 	);
 	const label = $derived(
-		query.isError
+		unavailable
 			? 'Presence unavailable'
-			: query.isPending
+			: checking
 				? 'Checking presence…'
 				: users.length
 					? users.length + ' active ' + (users.length === 1 ? 'labeler' : 'labelers')
