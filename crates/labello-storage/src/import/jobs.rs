@@ -199,6 +199,27 @@ impl ImportService {
         Ok(job)
     }
 
+    /// Recheck the published identity before linking a retained job to a live dataset.
+    pub async fn has_published_destination(
+        &self,
+        import_id: &ImportId,
+        owner: &UserId,
+        dataset: &DatasetId,
+    ) -> StorageResult<bool> {
+        let job = match self.job(import_id, owner).await {
+            Ok(job) => job,
+            Err(StorageError::NotFound(_)) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if job.phase != ImportJobPhase::Succeeded || job.destination_dataset_id != *dataset {
+            return Ok(false);
+        }
+        match builder::published_matches(&self.datasets_root.join(dataset.as_str()), &job).await {
+            Err(StorageError::NotFound(_)) => Ok(false),
+            result => result,
+        }
+    }
+
     pub async fn registered_files(
         &self,
         import_id: &ImportId,
@@ -258,7 +279,7 @@ impl ImportJob {
             created_at_ms: Some(self.created_at.timestamp_millis()),
             id: self.import_id.to_string(),
             kind: JobKind::Import,
-            dataset: None,
+            dataset: (self.phase == Succeeded).then(|| self.destination_dataset_id.to_string()),
             creator: self.owner_user_id.to_string(),
             phase,
             outcome,
