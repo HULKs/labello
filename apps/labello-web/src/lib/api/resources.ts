@@ -1,6 +1,19 @@
 import type { Client } from 'openapi-fetch';
 import type {
 	ChartQuery,
+	ChunkProgress,
+	ImportDetection,
+	ImportDraft,
+	ImportEdit,
+	ImportFileRegistration,
+	JobResource,
+	PublishedImport,
+	PublishImport,
+	RegisteredImportFile,
+	RegisterImportFilesResult,
+	SchemaCopyRequest,
+	SchemaPreview,
+	StartImport,
 	Configuration,
 	DatasetProgress,
 	RankingQuery,
@@ -16,7 +29,7 @@ import type {
 	TimelinePage,
 	TimelineQuery
 } from './contract.js';
-import { shaped } from './shape.js';
+import { listOf, shaped } from './shape.js';
 import { settle, type ApiResult } from './settle.js';
 
 type Watch = <T>(pending: Promise<ApiResult<T>>) => Promise<ApiResult<T>>;
@@ -60,6 +73,57 @@ const decodeRanking = shaped<StatisticsRanking>('statistics ranking', {
 	data: 'object?'
 });
 const decodeChart = shaped<StatisticsChart>('statistics chart', { ...scoped, data: 'object' });
+const decodeJob = shaped<JobResource>('job', {
+	id: 'string',
+	kind: 'string',
+	phase: 'string',
+	cancelable: 'boolean',
+	payload: 'object',
+	progress: 'object'
+});
+const decodeJobs = listOf('job list', decodeJob);
+const decodeRegistered = shaped<RegisterImportFilesResult>('registered files', {
+	files: 'array?'
+});
+const decodeResumedFile = shaped<RegisteredImportFile>('resumed file', {
+	fileId: 'string',
+	clientFileId: 'string'
+});
+const decodeResumed = listOf('resumed files', (value) =>
+	value === null ? null : decodeResumedFile(value)
+);
+const decodeChunk = shaped<ChunkProgress>('chunk progress', {
+	acceptedOffset: 'string',
+	complete: 'boolean',
+	fileId: 'string'
+});
+const decodeDetection = shaped<ImportDetection>('import detection', {
+	descriptors: 'array',
+	suggestedDatasetId: 'string',
+	suggestedName: 'string'
+});
+const decodeDraft = shaped<ImportDraft>('import draft', {
+	revision: 'string',
+	acceptedHash: 'string?',
+	datasetId: 'string',
+	name: 'string',
+	diagnostics: 'array',
+	mappings: 'object',
+	summary: 'object'
+});
+const decodePublished = shaped<PublishedImport>('published import', {
+	datasetId: 'string',
+	revision: 'string'
+});
+const decodePreview = shaped<SchemaPreview>('schema preview', {
+	labelClasses: 'array',
+	tasks: 'array',
+	sourceRevision: 'string'
+});
+const decodeCopied = (value: unknown): string => {
+	if (typeof value !== 'string') throw new TypeError('schema copy: expected the new dataset ID');
+	return value;
+};
 const decodeConfiguration = shaped<Configuration>('configuration', {
 	expectedRevision: 'string',
 	name: 'string',
@@ -92,6 +156,45 @@ export interface Resources {
 		summary(datasetId: string | null): Promise<ApiResult<StatisticsSummary>>;
 		rankings(query: RankingQuery): Promise<ApiResult<StatisticsRanking>>;
 		chart(query: ChartQuery): Promise<ApiResult<StatisticsChart>>;
+	};
+	jobs: {
+		get(jobId: string): Promise<ApiResult<JobResource>>;
+		/** The account's jobs, newest first; the server filters by authorization. */
+		list(query: {
+			kind?: JobResource['kind'];
+			limit?: number;
+			before?: string;
+		}): Promise<ApiResult<JobResource[]>>;
+		cancel(jobId: string): Promise<ApiResult<JobResource>>;
+	};
+	imports: {
+		start(body: StartImport, key: string): Promise<ApiResult<JobResource>>;
+		/** At most 256 files per call, each with its full-file BLAKE3. */
+		register(
+			jobId: string,
+			files: ImportFileRegistration[],
+			key: string
+		): Promise<ApiResult<RegisterImportFilesResult>>;
+		/** After a reload: the recorded offset for each file that matches exactly, else null. */
+		resume(
+			jobId: string,
+			files: ImportFileRegistration[]
+		): Promise<ApiResult<(RegisteredImportFile | null)[]>>;
+		chunk(
+			jobId: string,
+			fileId: string,
+			chunk: { body: Blob; offset: number; digest: string; key: string }
+		): Promise<ApiResult<ChunkProgress>>;
+		detection(jobId: string): Promise<ApiResult<ImportDetection>>;
+		dryRun(jobId: string, edit: ImportEdit): Promise<ApiResult<ImportDraft>>;
+		draft(jobId: string): Promise<ApiResult<ImportDraft>>;
+		commit(jobId: string, body: PublishImport): Promise<ApiResult<PublishedImport>>;
+	};
+	schemas: {
+		/** Classes and workflows of a dataset, pinned to its revision, for copying. */
+		schemaPreview(datasetId: string): Promise<ApiResult<SchemaPreview>>;
+		/** Creates a dataset with the source's schema; answers with the new ID. */
+		copySchema(body: SchemaCopyRequest): Promise<ApiResult<string>>;
 	};
 	admin: {
 		/** Data admins only: the editable configuration, with workflow and class names. */
@@ -172,6 +275,115 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 				),
 			chart: (query) =>
 				watched(settle(() => client.GET('/statistics/chart', { params: { query } }), decodeChart))
+		},
+		jobs: {
+			get: (id) =>
+				watched(settle(() => client.GET('/jobs/{id}', { params: { path: { id } } }), decodeJob)),
+			list: (query) =>
+				watched(settle(() => client.GET('/jobs', { params: { query } }), decodeJobs)),
+			cancel: (id) =>
+				watched(
+					settle(() => client.POST('/jobs/{id}/cancel', { params: { path: { id } } }), decodeJob)
+				)
+		},
+		imports: {
+			start: (body, key) =>
+				watched(
+					settle(
+						() =>
+							client.POST('/jobs/import', {
+								params: { header: { 'idempotency-key': key } },
+								body
+							}),
+						decodeJob
+					)
+				),
+			register: (id, files, key) =>
+				watched(
+					settle(
+						() =>
+							client.POST('/jobs/import/{id}/files/register', {
+								params: { path: { id }, header: { 'idempotency-key': key } },
+								body: { files }
+							}),
+						decodeRegistered
+					)
+				),
+			resume: (id, files) =>
+				watched(
+					settle(
+						() =>
+							client.POST('/jobs/import/{id}/files/resume', {
+								params: { path: { id } },
+								body: { files }
+							}),
+						decodeResumed
+					)
+				),
+			chunk: (id, file_id, chunk) =>
+				watched(
+					settle(
+						() =>
+							client.POST('/jobs/import/{id}/files/{file_id}/chunks', {
+								params: {
+									path: { id, file_id },
+									header: {
+										'idempotency-key': chunk.key,
+										'upload-offset': String(chunk.offset),
+										'upload-length': String(chunk.body.size),
+										digest: chunk.digest
+									}
+								},
+								// Raw bytes: the contract types the octet-stream body as a string.
+								body: chunk.body as unknown as string,
+								bodySerializer: (body: unknown) => body as Blob,
+								headers: { 'content-type': 'application/octet-stream' }
+							}),
+						decodeChunk
+					)
+				),
+			detection: (id) =>
+				watched(
+					settle(
+						() => client.GET('/jobs/import/{id}/detection', { params: { path: { id } } }),
+						decodeDetection
+					)
+				),
+			dryRun: (id, body) =>
+				watched(
+					settle(
+						() => client.POST('/jobs/import/{id}/dry-run', { params: { path: { id } }, body }),
+						decodeDraft
+					)
+				),
+			draft: (id) =>
+				watched(
+					settle(
+						() => client.GET('/jobs/import/{id}/draft', { params: { path: { id } } }),
+						decodeDraft
+					)
+				),
+			commit: (id, body) =>
+				watched(
+					settle(
+						() => client.POST('/jobs/import/{id}/commit', { params: { path: { id } }, body }),
+						decodePublished
+					)
+				)
+		},
+		schemas: {
+			schemaPreview: (dataset_id) =>
+				watched(
+					settle(
+						() =>
+							client.GET('/datasets/{dataset_id}/schema-preview', {
+								params: { path: { dataset_id } }
+							}),
+						decodePreview
+					)
+				),
+			copySchema: (body) =>
+				watched(settle(() => client.POST('/dataset-schema-copies', { body }), decodeCopied))
 		},
 		admin: {
 			configuration: (dataset_id) =>

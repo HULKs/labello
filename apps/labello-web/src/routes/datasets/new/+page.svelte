@@ -1,6 +1,5 @@
 <script lang="ts">
-	import PendingScreen from '#lib/components/screens/PendingScreen.svelte';
-	import { pending } from '#lib/strings/en.js';
+	import NewDatasetScreen from '#lib/components/import/NewDatasetScreen.svelte';
 </script>
 
-<PendingScreen title={pending.newDataset} />
+<NewDatasetScreen />

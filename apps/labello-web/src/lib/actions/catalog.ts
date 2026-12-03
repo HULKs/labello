@@ -20,7 +20,8 @@ export type ActionContext =
 	| 'annotateImage'
 	| 'annotateNoImage'
 	| 'review'
-	| 'inspect';
+	| 'inspect'
+	| 'data';
 
 export type BindingId =
 	| 'next_image'
@@ -65,6 +66,7 @@ export type ActionGroup =
 	| 'view'
 	| 'review'
 	| 'inspect'
+	| 'data'
 	| 'app';
 
 /**
@@ -373,6 +375,9 @@ const specs = {
 	nextImage: { shortcuts: ['J'], context: 'inspect', group: 'inspect', overflow: 1 },
 	previousImage: { shortcuts: ['K'], context: 'inspect', group: 'inspect', overflow: 2 },
 	returnToReview: { context: 'inspect', group: 'inspect', overflow: 3 },
+	createDataset: { context: 'data', group: 'data', overflow: 'pinned' },
+	importDataset: { context: 'data', group: 'data', overflow: 'pinned' },
+	cancelImport: { context: 'data', group: 'data', overflow: 1 },
 	searchActions: {
 		shortcuts: ['Primary+K'],
 		context: 'global',
@@ -446,7 +451,9 @@ export function contextsOverlap(a: ActionContext, b: ActionContext): boolean {
 		annotateNoImage: ['workWorkspace', 'annotateWorkspace', 'annotateNoImage'],
 		review: ['workWorkspace', 'workImage', 'review'],
 		// Inspect shares the image view tools (Fit, original detail) with work.
-		inspect: ['workImage', 'inspect']
+		inspect: ['workImage', 'inspect'],
+		// Data panels (new dataset, import, export, snapshots, predictions) stand alone.
+		data: ['data']
 	};
 	return overlapping[a].includes(b);
 }

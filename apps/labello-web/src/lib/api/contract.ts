@@ -150,3 +150,24 @@ export type ChartQuery = Schemas['ChartQuery'];
 export { default as recordedDatasetProgress } from '../../../../../crates/labello-contract/fixtures/dataset-progress.json';
 export { default as recordedStatisticsRanking } from '../../../../../crates/labello-contract/fixtures/statistics-ranking.json';
 export { default as recordedStatisticsChart } from '../../../../../crates/labello-contract/fixtures/statistics-chart.json';
+
+// New dataset and import (package 37).
+export type StartImport = Schemas['StartImport'];
+export type ImportProfile = Schemas['ImportProfile'];
+export type ImportFileRegistration = Schemas['ImportFileRegistration'];
+export type RegisteredImportFile = Schemas['RegisteredImportFile'];
+export type RegisterImportFilesResult = Schemas['RegisterImportFilesResult'];
+export type ChunkProgress = Schemas['ChunkProgress'];
+export type ImportDetection = Schemas['ImportDetection'];
+export type ImportEdit = Schemas['ImportEdit'];
+export type ImportDraft = Schemas['ImportDraft'];
+export type DraftDiagnostic = Schemas['DraftDiagnostic'];
+export type ImportPlanRequest = Schemas['UpdateImportPlanRequest'];
+export type ImportCompatibilityPolicies = Schemas['ImportCompatibilityPolicies'];
+export type ImportDescriptorKind = Schemas['ImportDescriptorKind'];
+export type ImportAuthority = Schemas['Authority'];
+export type PublishImport = Schemas['PublishImport'];
+export type PublishedImport = Schemas['PublishedImport'];
+export type SchemaPreview = Schemas['Preview'];
+export type SchemaCopyRequest = Schemas['CopyRequest'];
+export { default as recordedImportDraft } from '../../../../../crates/labello-contract/fixtures/import-draft.json';

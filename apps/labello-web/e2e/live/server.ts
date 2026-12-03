@@ -38,6 +38,14 @@ export default async function startLabelloServer(): Promise<() => Promise<void>>
 			'',
 			'[previews]',
 			`cacheRoot = ${JSON.stringify(join(root, 'previews'))}`,
+			'',
+			// Browser-folder import only: no server roots are offered.
+			'[import]',
+			'enabled = true',
+			'serverRoots = []',
+			'retainRawSource = false',
+			'failedRetentionHours = 24',
+			'successfulMetadataRetentionDays = 30',
 			''
 		].join('\n')
 	);

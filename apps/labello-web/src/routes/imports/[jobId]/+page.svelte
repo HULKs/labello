@@ -1,6 +1,8 @@
 <script lang="ts">
-	import PendingScreen from '#lib/components/screens/PendingScreen.svelte';
-	import { pending } from '#lib/strings/en.js';
+	import { page } from '$app/state';
+	import ImportPanel from '#lib/components/import/ImportPanel.svelte';
 </script>
 
-<PendingScreen title={pending.importJob} />
+{#key page.params.jobId}
+	<ImportPanel jobId={page.params.jobId ?? ''} />
+{/key}

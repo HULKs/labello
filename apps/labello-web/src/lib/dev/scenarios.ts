@@ -16,6 +16,7 @@ import type {
 import { syntheticFetch } from './canvas/synthetic.js';
 import { DataWorld, type WorldOptions } from './data-world.js';
 import { recorded, recordedWork } from './fixtures.js';
+import { ImportWorld } from './import-world.js';
 import { statsHandlers } from './stats-world.js';
 
 /**
@@ -47,7 +48,10 @@ export const scenarioNames = [
 	'inspectStale',
 	'inspectUnknown',
 	'statsBuilding',
-	'statsUnsupported'
+	'statsUnsupported',
+	'importConflicts',
+	'importChanged',
+	'importStalled'
 ] as const;
 
 export type ScenarioName = (typeof scenarioNames)[number];
@@ -73,7 +77,11 @@ export const scenarioDescriptions: Record<ScenarioName, string> = {
 	inspectStale: 'Data admin; the first return to review finds the image changed',
 	inspectUnknown: 'Data admin; the first return to review is saved but its answer is lost',
 	statsBuilding: 'Data admin; image counts are still updating, then the dataset grows',
-	statsUnsupported: 'Data admin; scores use a scoring version the server can’t read'
+	statsUnsupported: 'Data admin; scores use a scoring version the server can’t read',
+	importConflicts:
+		'Server admin; another tab moves each import and schema copy on once, with the same outcome',
+	importChanged: 'Server admin; the import changes between its check and Import',
+	importStalled: 'Server admin; the server accepts no bytes of an upload'
 };
 
 export function isScenarioName(value: unknown): value is ScenarioName {
@@ -632,6 +640,18 @@ function dataHandlers(name: ScenarioName): HttpHandler[] {
 				progressBuilding: name === 'statsBuilding',
 				unsupportedScoring: name === 'statsUnsupported'
 			})
+		)
+		.concat(
+			new ImportWorld({
+				datasets: worldDatasets,
+				creator: administrator.userId,
+				conflictOnce: name === 'importConflicts',
+				staleCommitOnce: name === 'importConflicts',
+				staleCopyOnce: name === 'importConflicts',
+				changedOnCommit: name === 'importChanged',
+				stallUpload: name === 'importStalled',
+				chunkDelayMs: 150
+			}).handlers()
 		);
 }
 
@@ -702,6 +722,9 @@ function baseHandlers(name: ScenarioName, controls: ScenarioControls): HttpHandl
 		case 'inspectUnknown':
 		case 'statsBuilding':
 		case 'statsUnsupported':
+		case 'importConflicts':
+		case 'importChanged':
+		case 'importStalled':
 			return [...session({ accounts: [administrator] }), ...server()];
 	}
 }

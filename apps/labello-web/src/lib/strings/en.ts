@@ -203,6 +203,18 @@ export const actionCopy = {
 		label: 'Previous image',
 		description: 'Open the previous image in this list.'
 	},
+	createDataset: {
+		label: 'Create dataset',
+		description: 'Create the new dataset from the chosen source.'
+	},
+	importDataset: {
+		label: 'Import dataset',
+		description: 'Create a new dataset from the uploaded folder and its labels.'
+	},
+	cancelImport: {
+		label: 'Cancel import',
+		description: 'Stop this import and discard its uploaded files.'
+	},
 	returnToReview: {
 		label: 'Return to review',
 		description: 'Reopen completed workflows on this image for a new review, with a reason.'
@@ -1468,4 +1480,184 @@ export const stats = {
 		empty: 'Nothing was recorded in this range.',
 		focus: (count: number) => plural(count, 'focus window', 'focus windows')
 	}
+};
+
+/** New dataset and import (package 37). One panel, one action (decision U1). */
+export const newDataset = {
+	title: 'New dataset',
+	back: 'Datasets',
+	startFrom: 'Start from',
+	sources: { empty: 'Empty', copy: 'Copy schema from…', folder: 'Import from folder' },
+	emptyUnavailable:
+		'This client can’t create an empty dataset yet: the server contract has no route for it.',
+	name: 'Name',
+	id: 'ID',
+	idHelp: 'Used in links and on disk. It can’t change later.',
+	idFree: 'Available when created',
+	problems: {
+		nameMissing: 'Enter a name.',
+		idMissing: 'Enter an ID.',
+		idUnsafe: 'Use one path segment: no slashes, and not “.” or “..”.',
+		idTooLong: 'Use at most 255 bytes.',
+		idTaken: 'Another dataset or import already uses this ID. Choose another.',
+		notGroundTruth: 'Confirm that these labels are ground truth.',
+		finalNeedsExhaustive:
+			'Final ground truth needs every object labeled. Confirm it, or choose review.',
+		noSplit: 'Choose at least one split.',
+		provenanceMissing: 'Say where these labels come from.'
+	} as Record<string, string>,
+	copy: {
+		source: 'Copy classes and workflows from',
+		chooseSource: 'Choose a dataset',
+		noSources: 'You aren’t a data admin of any dataset, so there is nothing to copy from.',
+		preview: 'What will be copied',
+		classes: (count: number) => `${formatCount(count)} ${count === 1 ? 'class' : 'classes'}`,
+		workflows: (count: number) => `${formatCount(count)} ${count === 1 ? 'workflow' : 'workflows'}`,
+		images: 'Images, labels and history are not copied.',
+		previewFailed: 'The classes and workflows couldn’t be loaded. Try again.',
+		changed: {
+			title: 'The source dataset changed',
+			body: 'Its classes or workflows changed while you were choosing. Check them below, then create the dataset again.'
+		} satisfies Notice,
+		failed: 'The dataset couldn’t be created. Check your connection and try again.',
+		created: (name: string) => `${name} created.`
+	},
+	folder: {
+		location: 'Folder',
+		local: 'On this computer',
+		server: 'On the server',
+		serverUnavailable:
+			'Server folders aren’t offered yet: the contract has no read of the import roots you may use.',
+		choose: 'Choose folder',
+		chooseAgain: 'Choose another folder',
+		chooseHelp: 'A YOLO or COCO dataset folder with its images and label files.',
+		empty: 'That folder has no files this client can upload.',
+		starting: 'Starting the import…',
+		startFailed: 'The import couldn’t start. Check your connection and try again.',
+		notAllowed: 'Only server administrators can import datasets.'
+	}
+};
+
+export const importPanel = {
+	title: 'Import dataset',
+	folderSummary: (images: number, labels: number, descriptors: number) =>
+		`${formatCount(images)} ${images === 1 ? 'image' : 'images'}, ${formatCount(labels)} label ${labels === 1 ? 'file' : 'files'}, ${formatCount(descriptors)} ${descriptors === 1 ? 'descriptor' : 'descriptors'}`,
+	hidden: (count: number) =>
+		`${formatCount(count)} hidden ${count === 1 ? 'file is' : 'files are'} left out.`,
+	upload: {
+		hashing: (done: string, total: string) => `Reading files, ${done} of ${total}.`,
+		registering: 'Registering files…',
+		uploading: (done: string, total: string) =>
+			`Uploading, ${done} of ${total}. You can keep editing; the import waits for the upload.`,
+		done: 'All files uploaded.',
+		problems: {
+			unreadable: 'A file couldn’t be read. It may have moved or changed. Choose the folder again.',
+			rejected: 'The server refused a file. Choose the folder again, or start a new import.',
+			unreachable: 'The upload lost its connection.',
+			noProgress:
+				'The server accepted no bytes for a chunk, so the upload stopped instead of repeating it.'
+		} as Record<string, string>,
+		retry: 'Resume upload',
+		reselect: {
+			title: 'Choose the folder again',
+			body: 'This browser doesn’t keep access to the folder after a reload. Choose the same folder: files already uploaded are matched and skipped.'
+		} satisfies Notice
+	},
+	dataset: 'Dataset',
+	format: 'Format',
+	profiles: {
+		ultralytics_yolo_detect_v1: 'YOLO detection',
+		ultralytics_yolo_pose_v1: 'YOLO pose',
+		coco_instances_gt_v1: 'COCO instances',
+		coco_keypoints_gt_v1: 'COCO keypoints'
+	} as Record<string, string>,
+	detecting: 'Looking for a dataset descriptor…',
+	noDescriptor: {
+		title: 'No dataset descriptor found',
+		body: 'The folder needs a YOLO data.yaml or a COCO annotations file. Choose another folder.'
+	} satisfies Notice,
+	found: (profile: string, splits: readonly string[]) =>
+		splits.length ? `Found ${profile}. Splits: ${splits.join(', ')}.` : `Found ${profile}.`,
+	splits: 'Splits',
+	labels: 'Imported labels',
+	authority: {
+		final: 'Final ground truth',
+		finalHelp: 'Images count as complete for these workflows. Nobody reviews them.',
+		needsReview: 'Need review',
+		needsReviewHelp: 'Every image goes to review first.'
+	},
+	groundTruth: 'These labels are ground truth, not model predictions.',
+	exhaustive:
+		'Every object of these classes in these images has a label. An image with no label for a class truly contains none.',
+	provenance: 'Where the labels come from',
+	provenanceHelp: 'Kept with the dataset’s history.',
+	classes: 'Classes and workflows',
+	classesHelp: 'Each class in the folder becomes a class here. Rename, recolour or leave one out.',
+	classesCaption: 'Class mapping',
+	columns: {
+		source: 'In the folder',
+		include: 'Import',
+		name: 'Class',
+		color: 'Colour',
+		workflow: 'Workflow'
+	},
+	includeClass: (name: string) => `Import ${name}`,
+	className: (source: string) => `Class name for ${source}`,
+	classColor: (name: string) => `Colour for ${name}`,
+	classesPending: 'Classes appear after the first check.',
+	findings: 'Findings',
+	noFindings: 'Nothing needs a decision.',
+	findingCount: (count: number, consequence: string) => `${formatCount(count)} ${consequence}`,
+	choice: (field: string) => `What to do: ${humanize(field)}`,
+	acknowledge: 'I understand what happens to these.',
+	summary: 'What will be created',
+	summaryRows: {
+		images: 'Images',
+		objects: 'Objects',
+		annotations: 'Annotations',
+		tasks: 'Workflows',
+		skipped: 'Skipped objects',
+		clipped: 'Clipped to the image'
+	},
+	checking: 'Checking…',
+	checked: 'Checked against the uploaded files.',
+	unchecked: 'Not checked yet.',
+	checkFailed: 'The import couldn’t be checked. Change a field to try again.',
+	blocked: {
+		settings: 'Fix the highlighted fields to import.',
+		upload: 'Import waits for the upload.',
+		checking: 'Checking the latest settings…',
+		unchecked: 'Waiting for the first check.',
+		findings: 'Resolve the findings above to import.'
+	} as Record<string, string>,
+	waiting: 'Import starts when the upload and the check finish.',
+	committing: 'Creating the dataset…',
+	changed: {
+		title: 'The import changed',
+		body: 'A newer check gives a different result. Review the summary, then import again.'
+	} satisfies Notice,
+	commitFailed: 'The dataset couldn’t be created. Try again.',
+	published: (name: string) => `${name} created.`,
+	cancel: {
+		pending: 'Cancelling… The server is stopping the import.',
+		done: {
+			title: 'Import cancelled',
+			body: 'Its uploaded files are discarded. Start again from New dataset.'
+		} satisfies Notice,
+		failed: 'The import couldn’t be cancelled. Try again.',
+		startAgain: 'New dataset'
+	},
+	finished: {
+		title: 'This import is finished',
+		body: 'Open the dataset it created, or start a new import.'
+	} satisfies Notice,
+	failedJob: {
+		title: 'This import failed',
+		body: 'Cancel it to discard its files, then start again.'
+	} satisfies Notice,
+	missing: {
+		title: 'This import doesn’t exist',
+		body: 'It may have finished, expired or belong to someone else.'
+	} satisfies Notice,
+	openDataset: 'Open dataset'
 };

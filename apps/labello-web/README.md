@@ -435,6 +435,37 @@ the overlay's URL state.
 - The per-image completeness grid is not shown: the contract has no
   per-image completeness read.
 
+## New dataset and import
+
+`/datasets/new` offers three sources in one panel each, with one action
+(`src/lib/components/import/`, decision U1):
+
+- **Copy schema** previews a data-admin dataset's classes and workflows pinned
+  to its revision. The ID follows the name until edited. If the source moved
+  before Create, the preview is read again and creation retries silently when
+  the schema is unchanged; only a different schema asks again.
+- **Import from folder** chooses a local folder (`webkitdirectory`), starts a
+  browser-folder import job and opens `/imports/:jobId`. Hidden files are left
+  out.
+- **Empty** and server folders are disabled with the reason: the contract has
+  no empty-dataset route and no read of the import roots.
+
+The import panel uploads while the user fills in the form: files are hashed
+with BLAKE3 in a worker, registered 256 at a time and sent in chunks of at
+most 8 MiB, each with its own digest and idempotency key. A chunk answered
+without progress stops the upload with a message instead of looping. After a
+reload the panel asks for the same folder and resumes from the server's
+offsets, or adopts the saved draft when a check already sealed the source.
+
+Detection fills name, ID, format and splits. Every change runs a dry run with
+the draft's current revision about 400 ms after the last edit; a 409 rereads
+the draft and checks again without asking. Findings show the server's count
+and consequence, a policy choice and an acknowledgement where required. The
+summary shows what will be created. **Import** is the only action: chosen
+during the upload or a check it waits for them, then commits the checked
+draft. A stale commit re-checks silently and asks again only when the
+accepted outcome changed. Cancel waits for the server's acknowledgement.
+
 ## Content Security Policy
 
 `build/index.html` boots the app with an inline `<script>` that SvelteKit
@@ -498,6 +529,9 @@ production builds, which `npm run check:bundle` enforces.
 | `inspectUnknown`   | As `dataAdmin`; the first return to review is saved but its answer is lost                                               |
 | `statsBuilding`    | As `dataAdmin`; image counts are still updating, then the dataset grows by 20 images                                     |
 | `statsUnsupported` | As `dataAdmin`; scores use a scoring version the server can't read                                                       |
+| `importConflicts`  | As `dataAdmin`; another tab moves each import check, import commit and schema copy on once, with the same outcome        |
+| `importChanged`    | As `dataAdmin`; the import's outcome changes between its check and Import                                                |
+| `importStalled`    | As `dataAdmin`; the server accepts no bytes of an upload                                                                 |
 
 Tests hold a tab's `GET /me`, `POST /logout`, local sign-in or box
 confirmation by setting `labello.dev.hold.me`, `.logout`, `.login` or
@@ -524,7 +558,9 @@ fixture or test carries a credential.
 Every scenario also serves the same synthetic dataset content for the feature
 screens (`src/lib/dev/data-world.ts`): `ds` with 240 images, `archive` with
 1,204 and `robots` with 96, three workflows, status, history and
-configuration, with statistics derived from them (`src/lib/dev/stats-world.ts`).
+configuration, with statistics derived from them (`src/lib/dev/stats-world.ts`)
+and an import and schema-copy server (`src/lib/dev/import-world.ts`) whose
+jobs survive a reload within the tab.
 
 ## Live mode
 

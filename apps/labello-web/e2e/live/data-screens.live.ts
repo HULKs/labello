@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { seedBox, seedDataset } from './data-seed';
 import { ok, signIn } from './seed';
+import { yoloFolder } from '../folders';
 
 test('Inspect lists real images, opens one with its history and flags a linked image outside the filters', async ({
 	page
@@ -74,4 +75,28 @@ test('Statistics counts real images, ranks and lists activity from the server re
 			.getByRole('table', { name: 'Workflow assignment completion by dataset' })
 			.getByRole('link', { name: 'Live stats-live' })
 	).toBeVisible();
+});
+
+test('Import uploads a real YOLO folder, checks it live and creates the dataset with one action', async ({
+	page
+}, info) => {
+	await signIn(page);
+	await page.goto('/datasets/new');
+	await page
+		.getByTestId('folder-input')
+		.setInputFiles(yoloFolder(info.outputPath('folders'), 'live_pitch', 4));
+	await expect(page).toHaveURL(/\/imports\//);
+	const view = page.getByTestId('import-panel');
+	await expect(view.getByText('All files uploaded.')).toBeVisible({ timeout: 30_000 });
+	await expect(view.getByRole('textbox', { name: 'Name' })).not.toHaveValue('');
+	await view.getByRole('textbox', { name: 'ID' }).fill('live-import');
+	await view.getByRole('checkbox', { name: /These labels are ground truth/ }).check();
+	await expect(view.getByTestId('check-state')).toHaveText('Checked against the uploaded files.', {
+		timeout: 30_000
+	});
+	await expect(view.getByRole('table', { name: 'Class mapping' })).toBeVisible();
+	await expect(view.getByTestId('summary')).toContainText(/Images\s*4/);
+	await page.getByRole('button', { name: 'Import dataset' }).click();
+	await expect(page).toHaveURL(/\/datasets\/live-import/, { timeout: 60_000 });
+	expect(await ok(page, 'GET', '/datasets/live-import/inspect')).toBeTruthy();
 });
