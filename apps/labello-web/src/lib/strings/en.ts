@@ -2275,6 +2275,7 @@ export const stats = {
 		mine: 'My activity',
 		team: 'Everyone',
 		who: 'Whose activity',
+		confirmedItems: (count: number) => plural(count, 'confirmed item', 'confirmed items'),
 		chart: 'Daily activity',
 		chartLabel: (labeled: number, reviewed: number, days: number) =>
 			`Daily confirmed items over ${plural(days, 'day', 'days')}: ${formatCount(labeled)} labeled and ${formatCount(reviewed)} reviewed in total. The table below lists every day.`,
