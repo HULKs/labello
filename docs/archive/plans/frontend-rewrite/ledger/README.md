@@ -52,7 +52,7 @@ Integration `6efe89a1a9cc6a32bfabb3b832aa0bd7b242ef23` includes the shared Stati
 
 Integration `e0d6f109faf5f488648c7b0be04dcdfc37d4bf5b` includes the accepted Inspect visibility controls (PR 291). INS-13/14 map to the geometry, status and workflow intersection, visible group labels, unsupported-kind legend and real same-colour classes. INS-16 maps to independently collapsible desktop panels, keyboard operation and returned focus in compact drawers, and image-preview failure and recovery.
 
-IMP-34 remains pending for a completed import reopened at its durable URL. The active panel uses its commit receipt to open the destination. On reopen it reads the job resource, whose import projection supplies no dataset for the existing Open dataset control. The finished screen offers only New dataset.
+Integration `60aec1e466bb09c06c772db7763220ccc6d95120` adds authorized review submitters, paged diagnostic examples, earliest chart activity and the accessible published destination on completed import jobs (PR 292). API-046/097 and the earliest-year control still await browser evidence. The IMP-34 live journey leaves the finished import before its receipt, reopens its durable URL and follows Open dataset to the exact published dataset. Recovery from a failed job remains pending.
 
 ### Generated cutover copy
 

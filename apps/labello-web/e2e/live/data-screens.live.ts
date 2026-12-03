@@ -165,6 +165,7 @@ for (const leave of [false, true]) {
 			await info.attach('import-start', { body: stages.join('\n'), contentType: 'text/plain' });
 			throw error;
 		}
+		const jobUrl = page.url();
 		const view = page.getByTestId('import-panel');
 		await expect(view.getByText('All files uploaded.')).toBeVisible({ timeout: 30_000 });
 		await expect(view.getByRole('textbox', { name: 'Name' })).not.toHaveValue('');
@@ -201,6 +202,11 @@ for (const leave of [false, true]) {
 			if (leave) {
 				await expect(page.getByTestId('folder-input')).toBeAttached();
 				await expect(page).toHaveURL('/datasets/new');
+				await page.goto(jobUrl);
+				const destination = finished.getByRole('link', { name: 'Open dataset' });
+				await expect(destination).toHaveAttribute('href', `/datasets/${datasetId}`);
+				await destination.click();
+				await expect(page).toHaveURL(`/datasets/${datasetId}/annotate`);
 			} else {
 				await expect(page).toHaveURL(`/datasets/${datasetId}/annotate`);
 			}
