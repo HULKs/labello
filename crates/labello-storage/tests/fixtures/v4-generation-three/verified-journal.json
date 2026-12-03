@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "dataset": "rehearsal",
+  "phase": "Verified",
+  "source_config": "346b715aa3177c57e5178c78c307e500c8f8e1ad6334a871010d3f48294e12fc",
+  "source_index": "bfc1c57145cd1bc710f7dafc5d1e2dca28bfe89e3d16ea1daa689b1abf6fc199",
+  "source_schema": "28d371f1215bfa37022e300bbfe9db4e16a3f27520e49cf3455a1f46b443cc3a",
+  "config": "9d357e8e6caa65b580fbb225815f44e5d1c5f995675df7edb8d44b11b3ba1c54",
+  "schema": "80444066544de7f89b918e8fd5b9f33a8729514efdd54850d6e7cf393b63f5ea",
+  "index": "5008e91360a3ceb6b98ef4a7a78691c0d25bba86deb1b77698b5aeebdec1accc",
+  "mappings": {},
+  "colours": {
+    "source": "9d357e8e6caa65b580fbb225815f44e5d1c5f995675df7edb8d44b11b3ba1c54",
+    "target": "9d357e8e6caa65b580fbb225815f44e5d1c5f995675df7edb8d44b11b3ba1c54",
+    "changes": [],
+    "complete": true
+  },
+  "work": {
+    "active_source": null,
+    "schema_source": "80444066544de7f89b918e8fd5b9f33a8729514efdd54850d6e7cf393b63f5ea",
+    "schema_target": "80444066544de7f89b918e8fd5b9f33a8729514efdd54850d6e7cf393b63f5ea",
+    "images": {},
+    "complete": true
+  },
+  "report": {
+    "images": 1,
+    "events": 2,
+    "conversion_images": 0,
+    "replay_digest": "0e1d78480fa9e9d40d8ea2f2208d3a6eec36ce26e1fd140bb38f6f9786b80301",
+    "target_revisions": {},
+    "historical_slots": {},
+    "ambiguous_tasks": [],
+    "ambiguous_images": {}
+  }
+}

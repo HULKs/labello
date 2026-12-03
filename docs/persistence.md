@@ -287,7 +287,7 @@ target inputs observed so far in `correctionBatch`. For new item-queue batches
 this includes the target fingerprint computed before the first change. The
 receipt consumes these inputs.
 These intermediate facts are derived from the event prefix. The v4 rehearsal
-digest omits this field to preserve comparisons with previously pinned reports.
+digest omits this field and serializes the cache generation as 3, the encoding used by sealed migration reports. Offline recovery and activation rebuild older caches from authoritative events, reread them for equality, and verify the original report before advancing the journal.
 
 The read-only `report` command hashes each raw event log and every successive
 replayed state in image ID order. It includes index entries in
