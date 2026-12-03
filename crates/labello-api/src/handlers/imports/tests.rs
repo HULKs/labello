@@ -831,6 +831,19 @@ mod tests {
     }
 
     #[test]
+    fn only_a_successful_publication_names_a_destination() {
+        use storage::ImportJobPhase::*;
+        let mut job = job(storage::ImportProfile::UltralyticsYoloDetectV1);
+        for phase in [Registering, Uploading, Sealed, Preflighting, AwaitingDecision,
+                      Building, Verifying, Committing, Cancelled, Failed, Expired] {
+            job.phase = phase;
+            assert!(job.resource().dataset.is_none());
+        }
+        job.phase = Succeeded;
+        assert_eq!(job.resource().dataset.as_deref(), Some(job.destination_dataset_id.as_str()));
+    }
+
+    #[test]
     fn reports_and_diagnostic_pages_use_storage_occurrence_counts() {
         let plan = report_plan();
         let report = convert_report(&plan);
@@ -876,6 +889,39 @@ mod tests {
         }]);
         let request = serde_json::from_value(bad_acknowledgement).unwrap();
         assert!(validate_plan_update_against_current(&plan, &request).is_err());
+    }
+
+    #[test]
+    fn diagnostic_identity_survives_filter_and_page_boundaries() {
+        let mut plan = report_plan();
+        let mut later = plan.diagnostics[0].clone();
+        later.code = "later".into();
+        later.severity = storage::DiagnosticSeverity::Warning;
+        later.count = 2;
+        plan.diagnostics.push(later);
+        let query = client::ImportDiagnosticsQuery {
+            limit: 1,
+            ..Default::default()
+        };
+        let original = diagnostic_page(&plan, &query, 8);
+        let filtered = client::ImportDiagnosticsQuery {
+            code: Some("later".into()),
+            severity: Some(client::ImportDiagnosticSeverity::Warning),
+            ..query
+        };
+        let first = diagnostic_page(&plan, &filtered, 0);
+        let second = diagnostic_page(&plan, &filtered, 1);
+        assert_eq!(first.total, 2);
+        assert_eq!(first.next_cursor.as_deref(), Some("1"));
+        assert_ne!(
+            first.diagnostics[0].diagnostic_id,
+            second.diagnostics[0].diagnostic_id
+        );
+        assert_eq!(
+            second.diagnostics[0].diagnostic_id,
+            original.diagnostics[0].diagnostic_id
+        );
+        assert!(second.next_cursor.is_none());
     }
 
     #[tokio::test]
