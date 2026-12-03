@@ -82,9 +82,9 @@ it('aborts pending reads on close and starts a fresh page on reopening', async (
 });
 
 it('uses the returned offset and starts the chosen second-page directory at zero', async () => {
-	const read = vi.fn(async (path: string, offset: number) => {
-		if (path) return files(path, []);
-		return offset ? files('', [folder]) : files('', [], 200);
+	const read = vi.fn((path: string, offset: number) => {
+		if (path) return Promise.resolve(files(path, []));
+		return Promise.resolve(offset ? files('', [folder]) : files('', [], 200));
 	});
 	const onchoose = vi.fn();
 	await render(SourceBrowser, {

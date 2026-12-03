@@ -109,3 +109,48 @@ it('retires a pending reset on close and starts a different account without cons
 	await expect.element(reset).toHaveAttribute('aria-disabled', 'true');
 	expect(write).toHaveBeenCalledTimes(1);
 });
+
+it('keeps the identity and update time of a historical pause and resumes the exact pair', async () => {
+	const api = createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
+	const pause = {
+		workflowId: 'retired-workflow',
+		configId: 'retired-model',
+		paused: true,
+		runId: 'past-run',
+		updatedAt: '2026-03-08T09:30:00Z'
+	};
+	const reads = vi.spyOn(api.predictions, 'scope').mockResolvedValue({
+		ok: true,
+		value: { revision: 'history', retainedResults: 0, affectedRuns: 0, scopes: [pause] }
+	});
+	const write = vi
+		.spyOn(api.predictions, 'changeScope')
+		.mockResolvedValue({ ok: true, value: undefined });
+	await render(DataHarness<ComponentProps<typeof ScopePanel>>, {
+		api,
+		userId: 'viewer',
+		catalog: [],
+		component: ScopePanel,
+		inner: { userId: 'viewer', datasetId: 'league', workflows: [], onchanged: vi.fn() }
+	});
+	const row = page.getByRole('listitem');
+	for (const text of ['retired-workflow', 'retired-model', 'Run past-run', '09:30 UTC']) {
+		await expect.poll(() => row.query()?.textContent?.replace(/\s+/g, ' ')).toContain(text);
+	}
+	await page.getByLabelText('Action', { exact: true }).selectOptions('resume');
+	await page.getByLabelText('Applies to').selectOptions('dataset');
+	await expect
+		.poll(() =>
+			reads.mock.calls.some(([, body]) => body.action === 'resume' && body.scope.kind === 'dataset')
+		)
+		.toBe(true);
+	await page.getByLabelText('Applies to').selectOptions('intersection');
+	await page.getByRole('button', { name: 'Resume preparation', exact: true }).click();
+	expect(write.mock.calls.map(([, body]) => body)).toEqual([
+		{
+			action: 'resume',
+			revision: 'history',
+			scope: { kind: 'intersection', workflowId: pause.workflowId, configId: pause.configId }
+		}
+	]);
+});
