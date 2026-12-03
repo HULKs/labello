@@ -6,9 +6,9 @@ export interface SourceFile {
 }
 
 /**
- * What this browser remembers about one import's upload, for one account:
- * the fingerprint of the complete folder (null while nothing is registered)
- * and the few files the settings name. The server answers a resumed upload
+ * A recovery copy of one import session, for one account: the fingerprint of
+ * the complete folder, written before its first file is registered, and the
+ * few files the settings name. The server answers a resumed upload
  * only for the files it is asked about, so this is what notices files that
  * were removed since.
  */
@@ -32,7 +32,7 @@ export function saveImportRecord(userId: string, jobId: string, record: ImportRe
 	try {
 		localStorage.setItem(keyOf(userId, jobId), JSON.stringify(record));
 	} catch {
-		// Without storage a later resume starts a fresh upload instead.
+		// Without storage only a reload loses track of the folder.
 	}
 }
 

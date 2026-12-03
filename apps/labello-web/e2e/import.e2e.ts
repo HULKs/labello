@@ -222,24 +222,28 @@ test.describe('import from a folder', () => {
 		await panel(page)
 			.getByTestId('folder-input')
 			.setInputFiles(yoloFolder(info.outputPath('other'), 'pitch_frames', 2));
+		// The uploaded import is kept until the user decides.
+		await expect(panel(page).getByRole('alert')).toContainText(
+			'isn’t the one this import uploaded'
+		);
+		await page.getByRole('button', { name: 'Start over with this folder' }).click();
 		await expect(page).toHaveURL(/\/imports\/import-2$/);
 		await expect(panel(page).getByText('All files uploaded.')).toBeVisible();
 		await expect(panel(page).getByText('2 images, 2 label files, 1 descriptor')).toBeVisible();
 	});
 
-	test('a folder named like a dataset keeps the folder and asks for another name', async ({
+	test('a folder named like a dataset uploads, and its ID is corrected on the field', async ({
 		page
 	}, info) => {
-		await page.goto('/datasets/new?scenario=dataAdmin');
-		await page
-			.getByTestId('folder-input')
-			.setInputFiles(yoloFolder(info.outputPath('folders'), 'robots'));
-		await expect(page.getByText(/named like “robots” already exists/)).toBeVisible();
-		await page.getByRole('textbox', { name: 'Name' }).fill('Robots 2027');
-		await expect(page.getByRole('textbox', { name: 'ID' })).toHaveValue('robots-2027');
-		await page.getByRole('button', { name: 'Continue' }).click();
-		await expect(panel(page).getByText('All files uploaded.')).toBeVisible();
-		await expect(panel(page).getByRole('textbox', { name: 'ID' })).toHaveValue('robots-2027');
+		await startImport(page, 'dataAdmin', yoloFolder(info.outputPath('folders'), 'robots'));
+		const view = panel(page);
+		await view.getByRole('checkbox', { name: /These labels are ground truth/ }).check();
+		const id = view.getByRole('textbox', { name: 'ID' });
+		await expect(id).toHaveValue('robots');
+		await expect(id).toHaveAccessibleDescription(/already uses this ID/);
+		await view.getByRole('textbox', { name: 'Name' }).fill('Robots 2027');
+		await expect(id).toHaveValue('robots-2027');
+		await expect(view.getByTestId('check-state')).toHaveText('Checked against the uploaded files.');
 	});
 
 	test('consent does not carry over to another consequence', async ({ page }, info) => {

@@ -37,11 +37,13 @@ export type UploadProblem =
 	/** The server has no way to finish a file without bytes. */
 	| 'emptyFile'
 	/** The folder isn't the one this import registered: it needs a new import. */
-	| 'changed';
+	| 'changed'
+	/** Nobody here knows what this import registered, so no folder can be matched. */
+	| 'unknownSource';
 
-/** What is known about the files registered so far: their fingerprint, null for none yet. */
 export interface UploadMemory {
-	manifest: string | null | undefined;
+	/** The fingerprint of the files registered so far: null for none yet, undefined if unknown. */
+	known: () => string | null | undefined;
 	/** Called with the fingerprint before the first file is registered. */
 	remember: (manifest: string) => void;
 }
@@ -82,7 +84,10 @@ export class FolderUpload {
 		private readonly routes: UploadRoutes,
 		private readonly hash: HashBlob,
 		private readonly newKey: () => string = () => crypto.randomUUID(),
-		private readonly memory: UploadMemory = { manifest: null, remember: () => {} }
+		private readonly memory: UploadMemory = {
+			known: () => null,
+			remember: () => {}
+		}
 	) {
 		this.#entries = entries.map((entry) => ({ ...entry, accepted: 0, complete: false }));
 		this.totalBytes = entries.reduce((sum, entry) => sum + entry.file.size, 0);
@@ -114,10 +119,15 @@ export class FolderUpload {
 	}
 
 	/** Hash, register (or resume) and upload. Safe to call again after a failure. */
-	async start(): Promise<void> {
+	async start(signal?: AbortSignal): Promise<void> {
 		const run = ++this.#run;
-		const live = () => run === this.#run;
+		const live = () => run === this.#run && !signal?.aborted;
+		if (!live()) return;
 		this.problem = null;
+		if (this.memory.known() === undefined) {
+			this.#fail('unknownSource');
+			return;
+		}
 		try {
 			this.phase = 'hashing';
 			await this.#hashAll(live);
@@ -125,12 +135,11 @@ export class FolderUpload {
 			this.phase = 'registering';
 			const manifest = await this.#manifest();
 			if (!live()) return;
-			const known = this.memory.manifest;
+			const known = this.memory.known();
 			if (known !== null && known !== manifest) {
 				this.#fail('changed');
 				return;
 			}
-			this.memory.manifest = manifest;
 			this.memory.remember(manifest);
 			if (!(await this.#register(known !== null, live))) return;
 			this.phase = 'uploading';
@@ -189,13 +198,14 @@ export class FolderUpload {
 	async #register(resume: boolean, live: () => boolean): Promise<boolean> {
 		for (let start = 0; start < this.#entries.length; start += registerBatch) {
 			if (!live()) return false;
-			let batch = this.#entries.slice(start, start + registerBatch).filter((e) => !e.fileId);
+			let batch = this.#entries.slice(start, start + registerBatch).filter((e) => !e.complete);
 			if (!batch.length) continue;
 			if (resume) {
 				const known = await this.routes.resume(
 					this.jobId,
 					batch.map((e) => this.#registration(e))
 				);
+				if (!live()) return false;
 				if (!known.ok)
 					return this.#fail(known.failure.kind === 'unreachable' ? 'unreachable' : 'rejected');
 				known.value.forEach((file, index) => {
@@ -210,11 +220,12 @@ export class FolderUpload {
 			// A lost answer is retried with the same key, so the batch registers once.
 			for (
 				let retry = 1;
-				!answer.ok && answer.failure.kind === 'unreachable' && retry < attempts;
+				live() && !answer.ok && answer.failure.kind === 'unreachable' && retry < attempts;
 				retry += 1
 			) {
 				answer = await this.routes.register(this.jobId, registrations, key);
 			}
+			if (!live()) return false;
 			if (!answer.ok)
 				return this.#fail(answer.failure.kind === 'unreachable' ? 'unreachable' : 'rejected');
 			const answered = answer.value.files ?? [];
@@ -239,14 +250,16 @@ export class FolderUpload {
 				const body = entry.file.slice(offset, Math.min(entry.file.size, offset + chunkBytes));
 				const digest = await this.hash(body);
 				const chunk = { body, offset, digest, key: this.newKey() };
+				if (!live()) return false;
 				let answer = await this.routes.chunk(this.jobId, entry.fileId!, chunk);
 				for (
 					let retry = 1;
-					!answer.ok && answer.failure.kind === 'unreachable' && retry < attempts;
+					live() && !answer.ok && answer.failure.kind === 'unreachable' && retry < attempts;
 					retry += 1
 				) {
 					answer = await this.routes.chunk(this.jobId, entry.fileId!, chunk);
 				}
+				if (!live()) return false;
 				if (!answer.ok) {
 					if (answer.failure.kind === 'unreachable') return this.#fail('unreachable');
 					return this.#fail(entry.file.size ? 'rejected' : 'emptyFile');

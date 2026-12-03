@@ -158,7 +158,7 @@ describe('FolderUpload', () => {
 			routes = fake.routes
 		) => {
 			const upload = new FolderUpload('job', chosen, routes, inlineHasher, undefined, {
-				manifest,
+				known: () => manifest,
 				remember: (value) => manifests.push(value)
 			});
 			await upload.start();
@@ -179,7 +179,9 @@ describe('FolderUpload', () => {
 			[entries, undefined]
 		] as const) {
 			const fresh = server();
-			expect((await start([...chosen], manifest, fresh.routes)).problem).toBe('changed');
+			expect((await start([...chosen], manifest, fresh.routes)).problem).toBe(
+				manifest ? 'changed' : 'unknownSource'
+			);
 			expect(fresh.batches).toEqual([]);
 		}
 	});

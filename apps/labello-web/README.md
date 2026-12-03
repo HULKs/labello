@@ -448,16 +448,23 @@ the overlay's URL state.
   the schema is unchanged; only a different schema asks again.
 - **Import from folder** chooses a local folder (`webkitdirectory`), starts a
   browser-folder import job and opens `/imports/:jobId`. Hidden files are left
-  out.
+  out. The server answers a start whose destination matches an open import with
+  that import, so each start reserves a destination ID of its own; the first
+  check replaces it with the chosen ID and reports a taken one on its field.
 - **Empty** and server folders are disabled with the reason: the contract has
   no empty-dataset route and no read of the import roots.
 
 The import panel uploads while the user fills in the form: files are hashed
 with BLAKE3 in a worker, registered 256 at a time and sent in chunks of at
 most 8 MiB, each with its own digest and idempotency key. A chunk answered
-without progress stops the upload with a message instead of looping. After a
-reload the panel asks for the same folder and resumes from the server's
-offsets, or adopts the saved draft when a check already sealed the source.
+without progress stops the upload with a message instead of looping. One
+`ImportSession` (`src/lib/import/session.svelte.ts`) owns an import from the
+chosen folder to its end: job, manifest, hashing worker, upload and form.
+Leaving the panel aborts its signal, and coming back continues. Browser storage
+only holds a recovery copy of the manifest. After a reload the panel asks for
+the same folder and resumes from the server's offsets, or adopts the saved
+draft when a check already sealed the source. A folder that doesn't match, or
+that nothing here can match, sends nothing; the user may start over with it.
 
 Detection fills name, ID, format and splits. Every change runs a dry run with
 the draft's current revision about 400 ms after the last edit; a 409 rereads
@@ -508,9 +515,10 @@ configuration stays in the current app.
 
 The app bar's **Activity** indicator (`ActivityIndicator.svelte`) appears for
 accounts that can start jobs (dataset creators and data admins). It reads
-every page of `GET /jobs`, shows how many run, and opens a list linking each
-job to its screen, on phones too. Stream job events revalidate it, starting a job invalidates every job
-read of the account, and it polls only while something runs.
+every page of `GET /jobs` once, then only the first page and the running jobs
+beyond it, in one query shared with the panels (`src/lib/delivery/jobs.ts`). It
+shows how many run and opens a list linking each job to its screen, on phones
+too. Stream job events revalidate it, and it polls only while something runs.
 
 ## Content Security Policy
 

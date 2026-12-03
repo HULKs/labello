@@ -1519,6 +1519,7 @@ export const newDataset = {
 		finalNeedsExhaustive:
 			'Final ground truth needs every object labeled. Confirm it, or choose review.',
 		noSplit: 'Choose at least one split.',
+		repeatedKeypoint: 'Give each keypoint its own name.',
 		noImageFolder: 'Choose the folder that holds the images.',
 		provenanceMissing: 'Say where these labels come from.'
 	} as Record<string, string>,
@@ -1549,12 +1550,9 @@ export const newDataset = {
 		chooseHelp: 'A YOLO or COCO dataset folder with its images and label files.',
 		empty: 'That folder has no files this client can upload.',
 		starting: 'Starting the import…',
-		taken: (folder: string) =>
-			`A dataset or import named like “${folder}” already exists. Choose another name or ID; the folder stays chosen.`,
-		alreadyOpen: (folder: string) =>
-			`An import named like “${folder}” is already open. Choose another name or ID for this folder, or`,
-		openImport: 'open that import',
-		continue: 'Continue',
+		tooMany:
+			'Too many imports are open. Finish or cancel one from Activity, then try again. The folder stays chosen.',
+		tryAgain: (folder: string) => `Try “${folder}” again`,
 		startFailed: 'The import couldn’t start. Check your connection and try again.',
 		notAllowed: 'Only server administrators can import datasets.'
 	}
@@ -1579,14 +1577,19 @@ export const importPanel = {
 			noProgress:
 				'The server accepted no bytes for a chunk, so the upload stopped instead of repeating it.',
 			emptyFile:
-				'The server can’t take empty files yet, such as label files of images without objects. Remove the empty files, then choose the folder again.'
+				'The server can’t take empty files yet, such as label files of images without objects. Remove the empty files, then choose the folder again.',
+			changed:
+				'This folder isn’t the one this import uploaded. Choose that folder, or start over with this one.',
+			unknownSource:
+				'This browser can’t tell which folder this import uploaded, so nothing was sent. Start over to import this folder.'
 		} as Record<string, string>,
 		retry: 'Resume upload',
 		reselect: {
 			title: 'Choose the folder again',
 			body: 'This browser doesn’t keep access to the folder after a reload. Choose the same folder: files already uploaded are matched and skipped.'
 		} satisfies Notice,
-		changed: 'This folder isn’t the one uploaded before, so it is uploaded from the start.'
+		startOver: 'Start over with this folder',
+		startOverFailed: 'The new import couldn’t start. Try again.'
 	},
 	dataset: 'Dataset',
 	format: 'Format',
@@ -1657,6 +1660,7 @@ export const importPanel = {
 	keypointsWorkflow: 'Keypoint workflow',
 	keypointNames: 'Keypoint names',
 	keypointNamesHelp: 'In order, separated by commas.',
+	repeatedKeypoint: (name: string) => `“${name}” is named twice. Give each keypoint its own name.`,
 	pointAt: (name: string, axis: 'x' | 'y') =>
 		`${name}: ${axis === 'x' ? 'from the left' : 'from the top'}, 0 to 1`,
 	refused: {
@@ -1803,6 +1807,7 @@ export const delivery = {
 		body: 'The dataset changed while you were choosing. Check the new preview, then export again.'
 	} satisfies Notice,
 	submitFailed: 'The export couldn’t start. Try again.',
+	notStarted: 'The export you chose before the last change didn’t start.',
 	started: 'Export started. It appears below when it’s ready.',
 	jobs: 'Recent exports',
 	noJobs: 'No exports yet.',
@@ -1926,6 +1931,7 @@ export const predictions = {
 		body: 'The dataset changed while you were choosing. Check the new estimate, then generate again.'
 	} satisfies Notice,
 	submitFailed: 'Generation couldn’t start. Try again.',
+	notStarted: 'The generation you chose before the last change didn’t start.',
 	started: 'Generating predictions.',
 	runs: 'Recent runs',
 	noRuns: 'No predictions generated yet.',

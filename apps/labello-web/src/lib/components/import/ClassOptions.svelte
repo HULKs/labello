@@ -1,11 +1,12 @@
 <script lang="ts">
 	import type { ImportAuthority } from '#lib/api/contract.js';
-	import type {
-		BoxSource,
-		ClassChoice,
-		ClassEdit,
-		KeypointSource,
-		TemplatePoint
+	import {
+		repeatedPoint,
+		type BoxSource,
+		type ClassChoice,
+		type ClassEdit,
+		type KeypointSource,
+		type TemplatePoint
 	} from '#lib/import/mapping.js';
 	import { importPanel as copy } from '#lib/strings/en.js';
 	import { Field, Input, Select } from '#lib/components/ui/field/index.js';
@@ -23,6 +24,8 @@
 
 	const value = (event: Event) => (event.currentTarget as HTMLInputElement).value;
 	const named = $derived(choice.keypoints === 'guide' || choice.keypoints === 'template');
+
+	const repeated = $derived(repeatedPoint(choice.points));
 
 	function rename(names: string) {
 		const points = names.split(',').flatMap((entry): TemplatePoint[] => {
@@ -112,7 +115,12 @@
 				</Field>
 			{/if}
 			{#if named}
-				<Field label={copy.keypointNames} help={copy.keypointNamesHelp} class="sm:col-span-2">
+				<Field
+					label={copy.keypointNames}
+					help={copy.keypointNamesHelp}
+					error={repeated ? copy.repeatedKeypoint(repeated) : undefined}
+					class="sm:col-span-2"
+				>
 					{#snippet control(attrs)}
 						<Input
 							{...attrs}
@@ -123,7 +131,8 @@
 				</Field>
 			{/if}
 			{#if choice.keypoints === 'template'}
-				{#each choice.points as point, index (point.name)}
+				<!-- A row is its position: names are what the user edits. -->
+				{#each choice.points as point, index (index)}
 					{#each ['x', 'y'] as const as axis (axis)}
 						<Field label={copy.pointAt(point.name, axis)}>
 							{#snippet control(attrs)}

@@ -10,15 +10,12 @@
 		ImportCompatibilityPolicies,
 		ImportProfile
 	} from '#lib/api/contract.js';
-	import { failureOf, newOperationId, statusOf, unwrap } from '#lib/api/errors.js';
+	import { failureOf, statusOf, unwrap } from '#lib/api/errors.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
-	import { chosenFolder, forgetFolder, rememberFolder, restartWith } from '#lib/import/chosen.js';
 	import type { Folder } from '#lib/import/folder.js';
-	import { ImportForm, importProfiles, type FormProblem } from '#lib/import/form.svelte.js';
-	import { workerHasher } from '#lib/import/hashing.js';
-	import { FolderUpload } from '#lib/import/upload.svelte.js';
+	import { importProfiles, type FormProblem } from '#lib/import/form.svelte.js';
+	import { ImportSession } from '#lib/import/session.svelte.js';
 	import { choiceOf, sourcesFor, type ClassEdit } from '#lib/import/mapping.js';
-	import { dropImportRecord, importRecord, saveImportRecord } from '#lib/import/record.js';
 	import { queryKeys } from '#lib/query.js';
 	import {
 		formatBytes,
@@ -66,115 +63,36 @@
 		if (outcome && cancelling) cancelling = false;
 	});
 
-	// --- the form and the upload ----------------------------------------------------------
-	const owner = untrack(() => userId);
-	let folder = $state<Folder | undefined>(
-		chosenFolder(
-			owner,
-			untrack(() => jobId)
-		)
-	);
-	const form = untrack(() => new ImportForm(jobId, api.imports, folder?.name ?? ''));
-	let upload = $state<FolderUpload | null>(null);
-	let hasher: ReturnType<typeof workerHasher> | null = null;
-	let restored = $state(false);
-	let detectFailed = $state(false);
+	// --- the session: the folder, its upload and the form ---------------------------------
+	const leaving = new AbortController();
+	onDestroy(() => leaving.abort());
+	const session = untrack(() => ImportSession.of(api, userId, jobId));
+	session.open();
+	onDestroy(() => session.close());
+	const { form } = session;
+	const folder = $derived(session.folder);
+	const upload = $derived(session.upload);
+	const { signal } = leaving;
 
-	function endUpload() {
-		upload?.stop();
-		hasher?.close();
-		hasher = null;
-	}
-
-	/** Uploads this folder for this import. A folder other than the registered one starts a new import. */
-	function begin(chosen: Folder) {
-		endUpload();
-		folder = chosen;
-		rememberFolder(owner, jobId, chosen);
-		if (!form.provenance) form.provenance = `Browser folder “${chosen.name}”`;
-		form.sourceReady = false;
-		form.detection = null;
-		hasher = workerHasher();
-		const next: FolderUpload = new FolderUpload(
-			jobId,
-			chosen.entries,
-			api.imports,
-			hasher.hash,
-			newOperationId,
-			{
-				manifest: importRecord(owner, jobId)?.manifest,
-				remember: (manifest) => saveImportRecord(owner, jobId, { manifest, files: [] })
-			}
-		);
-		upload = next;
-		void run(next);
-	}
-
-	/** Every upload ends here, first or resumed. */
-	async function run(next: FolderUpload) {
-		await next.start();
-		if (next !== upload) return;
-		if (next.problem === 'changed') await restart();
-		if (!next.done) return;
-		hasher?.close();
-		hasher = null;
-		saveImportRecord(owner, jobId, {
-			manifest: importRecord(owner, jobId)?.manifest ?? null,
-			files: next.sources
-		});
-		await sourceReady();
-	}
-
-	/** The server can't replace registered files: a new import takes the name, ID and folder over. */
-	async function restart() {
-		const answer = await api.jobs.cancel(jobId);
-		if (!answer.ok) {
-			cancelFailed = true;
+	let startingOver = $state(false);
+	let startOverFailed = $state(false);
+	/** Another folder needs another import, which the user asks for. */
+	async function startOver(chosen = session.folder) {
+		if (startingOver || !chosen) return;
+		startingOver = true;
+		startOverFailed = false;
+		const started = await session.startOver(chosen);
+		startingOver = false;
+		if (!started || signal.aborted) return;
+		if ('failure' in started) {
+			startOverFailed = true;
 			return;
 		}
-		restartWith({
-			userId: owner,
-			folder: folder!,
-			name: form.name.trim() || undefined,
-			datasetId: form.datasetId.trim() || undefined
-		});
-		release();
-		feedback.toast(copy.upload.changed);
-		await goto(resolve('/datasets/new'), { replace: true });
+		session.end();
+		await goto(resolve('/imports/[jobId]', { jobId: started.session.jobId }), { replace: true });
 	}
-
-	async function sourceReady() {
-		form.files = importRecord(owner, jobId)?.files ?? [];
-		form.sourceReady = true;
-		if (!form.detection) {
-			const detection = await api.imports.detection(jobId);
-			detectFailed = !detection.ok;
-			if (detection.ok) form.detect(detection.value);
-		}
-		await form.settle();
-	}
-
-	/** The import ended: nothing of it needs to stay in this browser. */
-	function release() {
-		endUpload();
-		forgetFolder(owner, jobId);
-		dropImportRecord(owner, jobId);
-	}
-
-	const needsNoFolder = (answer: Awaited<ReturnType<typeof api.jobs.get>>) =>
-		answer.ok && answer.value.recoverableAction === 'editImport';
-	// A sealed source needs no folder: a check sealed it, even when its draft was lost.
-	void (async () => {
-		const saved = await api.imports.draft(jobId);
-		const sealed = saved.ok || (await api.jobs.get(jobId).then(needsNoFolder));
-		if (saved.ok) form.adopt(saved.value);
-		if (sealed) await sourceReady();
-		else if (folder && !upload) begin(folder);
-		restored = true;
-	})();
-	onDestroy(endUpload);
 	$effect(() => {
-		if (outcome) untrack(release);
+		if (outcome) untrack(() => session.end());
 	});
 
 	// Every change is checked shortly after the user stops typing.
@@ -192,7 +110,7 @@
 		const published = form.published;
 		if (!published) return;
 		untrack(() => {
-			release();
+			session.end();
 			shell.refreshCatalog();
 			void queries.invalidateQueries({ queryKey: queryKeys.jobs(userId) });
 			feedback.toast(copy.published(form.name.trim()));
@@ -227,6 +145,7 @@
 		const answer = await api.jobs.cancel(jobId);
 		if (!answer.ok) {
 			cancelFailed = true;
+			session.resume();
 			return;
 		}
 		cancelling = !answer.value.outcome;
@@ -281,7 +200,7 @@
 		form.pending
 			? copy.checking
 			: form.failedKey === form.key
-				? form.refusals.length
+				? form.refusals.length || form.idTaken
 					? copy.checkRefused
 					: copy.checkFailed
 				: form.current
@@ -381,24 +300,39 @@
 							<p class="text-sm" role="status">{progressText ?? ''}</p>
 						</div>
 					{/if}
-					{#if upload?.phase === 'failed' && upload.problem && upload.problem !== 'changed'}
-						<p class="text-sm text-lb-danger" role="alert">
-							{copy.upload.problems[upload.problem]}
-						</p>
+					{#if upload?.phase === 'failed' && upload.problem}
+						{@const { problem } = upload}
+						<p class="text-sm text-lb-danger" role="alert">{copy.upload.problems[problem]}</p>
+						{#if startOverFailed}
+							<p class="text-sm text-lb-danger" role="alert">{copy.upload.startOverFailed}</p>
+						{/if}
 						<div class="flex flex-wrap gap-2">
-							{#if upload.problem === 'unreachable'}
-								<Button onclick={() => upload && void run(upload)}>{copy.upload.retry}</Button>
+							{#if problem === 'unreachable'}
+								<Button onclick={() => session.resume()}>{copy.upload.retry}</Button>
+							{:else if problem === 'changed' || problem === 'unknownSource'}
+								<Button disabled={startingOver} onclick={() => void startOver()}>
+									{copy.upload.startOver}
+								</Button>
 							{/if}
-							<FolderPicker
-								label={newDataset.folder.chooseAgain}
-								onfolder={(chosen: Folder) => begin(chosen)}
-							/>
+							{#if problem !== 'unknownSource'}
+								<FolderPicker
+									label={newDataset.folder.chooseAgain}
+									onfolder={(chosen: Folder) =>
+										// The server keeps what it registered: other files need another import.
+										problem === 'emptyFile' || problem === 'rejected'
+											? void startOver(chosen)
+											: session.choose(chosen)}
+								/>
+							{/if}
 						</div>
 					{/if}
-					{#if restored && !upload && !form.sourceReady}
+					{#if session.restored && !upload && !form.sourceReady}
 						<Notice state="warning" level={3} {...copy.upload.reselect}>
 							{#snippet actions()}
-								<FolderPicker variant="primary" onfolder={(chosen: Folder) => begin(chosen)} />
+								<FolderPicker
+									variant="primary"
+									onfolder={(chosen: Folder) => session.choose(chosen)}
+								/>
 							{/snippet}
 						</Notice>
 					{/if}
@@ -564,14 +498,14 @@
 								{#snippet actions()}
 									<FolderPicker
 										label={newDataset.folder.chooseAgain}
-										onfolder={(chosen: Folder) => begin(chosen)}
+										onfolder={(chosen: Folder) => void startOver(chosen)}
 									/>
 								{/snippet}
 							</Notice>
 						{/if}
-					{:else if form.sourceReady && detectFailed}
+					{:else if form.sourceReady && session.detectFailed}
 						<p class="text-sm text-lb-danger" role="alert">{copy.detectFailed}</p>
-						<div><Button onclick={() => void sourceReady()}>{copy.detectAgain}</Button></div>
+						<div><Button onclick={() => session.detect()}>{copy.detectAgain}</Button></div>
 					{:else if form.sourceReady}
 						<p class="text-sm text-lb-muted" role="status">{copy.detecting}</p>
 					{/if}

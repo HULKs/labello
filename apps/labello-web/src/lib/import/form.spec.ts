@@ -323,6 +323,46 @@ describe('ImportForm', () => {
 		expect(await form.check()).toBe(true);
 	});
 
+	it('asks once about a taken ID, and refuses repeated keypoint names before the server does', async () => {
+		const { routes, edits } = server({ taken: 'robots' });
+		const form = new ImportForm('job', routes, 'p');
+		ready(form);
+		form.setDatasetId('robots');
+		await form.check();
+		expect(edits).toHaveLength(1);
+		expect(form.pending).toBe(false);
+		form.setDatasetId('robots-2');
+		expect(form.pending).toBe(true);
+		const point = { name: 'foot', x: 0.5, y: 0.5 };
+		form.editClass('0', { keypoints: 'template', points: [point, point] });
+		expect(form.problems).toContain('repeatedKeypoint');
+		expect(form.pending).toBe(false);
+	});
+
+	it('does not import when Import is taken back during its check', async () => {
+		const { routes, commits } = server();
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const form = new ImportForm(
+			'job',
+			{
+				...routes,
+				dryRun: async (job, edit) => {
+					await held;
+					return routes.dryRun(job, edit);
+				}
+			},
+			'p'
+		);
+		ready(form);
+		const submitted = form.submit();
+		form.withdraw();
+		release();
+		await submitted;
+		expect(commits).toEqual([]);
+		expect(form.commitState).toBe('idle');
+	});
+
 	it('takes a waiting Import back when the settings are edited', async () => {
 		const fake = server();
 		const form = new ImportForm('job', fake.routes, 'f');

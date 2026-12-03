@@ -26,6 +26,11 @@ export interface ClassEdit {
 	points?: TemplatePoint[];
 }
 
+/** A keypoint's name identifies it, so two can't share one. */
+export const repeatedPoint = (points: readonly TemplatePoint[]): string | undefined =>
+	points.find((point, index) => points.findIndex((other) => other.name === point.name) !== index)
+		?.name;
+
 export type ClassChoice = Required<Omit<ClassEdit, 'authority'>> & { authority?: ImportAuthority };
 
 type Task = ImportPlanRequest['taskMappings'][number];

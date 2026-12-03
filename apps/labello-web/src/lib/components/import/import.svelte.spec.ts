@@ -1,13 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { createLabelloApi } from '#lib/api/client.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import { scenarioCsrfToken } from '#lib/dev/scenarios.js';
-import { chosenFolder, rememberFolder } from '#lib/import/chosen.js';
-import { importRecord, saveImportRecord } from '#lib/import/record.js';
+import { importRecord } from '#lib/import/record.js';
+import { ImportSession } from '#lib/import/session.svelte.js';
 import type { Folder } from '#lib/import/folder.js';
 import DataHarness from '#lib/test/DataHarness.svelte';
+import ClassOptions from './ClassOptions.svelte';
 import CopySchemaPanel from './CopySchemaPanel.svelte';
 import ImportPanel from './ImportPanel.svelte';
 
@@ -74,15 +75,15 @@ describe('copy schema', () => {
 });
 
 /** Starts an import of `folder()` as the New dataset page does. */
-async function start(api: ReturnType<typeof setup>, folderName = 'field_test') {
-	const started = await api.imports.start(
-		{ folderName, source: { transport: 'browser_folder' } },
-		'key-1'
+async function start(api: ReturnType<typeof setup>, name = 'field_test') {
+	const started = await ImportSession.start(
+		api,
+		'scenario-admin',
+		{ ...folder(), name },
+		new AbortController().signal
 	);
-	if (!started.ok) throw new Error('the scenario refused to start an import');
-	saveImportRecord('scenario-admin', started.value.id, { manifest: null, files: [] });
-	rememberFolder('scenario-admin', started.value.id, folder());
-	return started.value.id;
+	if (!started || !('session' in started)) throw new Error('the import did not start');
+	return started.session.jobId;
 }
 
 describe('import panel', () => {
@@ -135,7 +136,111 @@ describe('import panel', () => {
 
 		await page.getByRole('button', { name: 'Cancel import' }).click();
 		await expect.element(page.getByRole('heading', { name: 'Import cancelled' })).toBeVisible();
-		expect(chosenFolder('scenario-admin', jobId)).toBeUndefined();
+		expect(ImportSession.of(api, 'scenario-admin', jobId).folder).toBeUndefined();
 		expect(importRecord('scenario-admin', jobId)).toBeUndefined();
+	});
+
+	it('gives two starts of one folder name an import each', async () => {
+		const api = setup();
+		const [first, second] = await Promise.all([start(api, 'twin'), start(api, 'twin')]);
+		expect(first).not.toBe(second);
+	});
+
+	it('sends nothing for a folder it can’t match to the import, and starts over once when asked', async () => {
+		const api = setup();
+		const jobId = await start(api, 'elsewhere');
+		// As another browser sees it: the job exists, but nothing here says what it holds.
+		ImportSession.of(api, 'scenario-admin', jobId).end();
+		const imports = { ...api.imports };
+		const register = vi.fn((...args: Parameters<typeof imports.register>) =>
+			imports.register(...args)
+		);
+		const starts = vi.fn((...args: Parameters<typeof imports.start>) => imports.start(...args));
+		api.imports.register = register;
+		api.imports.start = starts;
+		await mount(api, ImportPanel, { jobId });
+		await expect.element(page.getByText('Choose the folder again')).toBeVisible();
+		ImportSession.of(api, 'scenario-admin', jobId).choose(folder());
+		await expect.element(page.getByText(/so nothing was sent/)).toBeVisible();
+		expect(register).not.toHaveBeenCalled();
+		expect(starts).not.toHaveBeenCalled();
+		await expect
+			.element(page.getByRole('button', { name: 'Start over with this folder' }))
+			.toBeVisible();
+	});
+
+	it('imports without browser storage, with one start', async () => {
+		const blocked = () => {
+			throw new DOMException('blocked', 'SecurityError');
+		};
+		const spies = [
+			vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked),
+			vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
+		];
+		try {
+			const api = setup();
+			const imports = { ...api.imports };
+			const starts = vi.fn((...args: Parameters<typeof imports.start>) => imports.start(...args));
+			api.imports.start = starts;
+			await mount(api, ImportPanel, { jobId: await start(api, 'no_storage') });
+			await expect.element(page.getByText('All files uploaded.')).toBeVisible();
+			await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('No storage');
+			expect(starts).toHaveBeenCalledTimes(1);
+		} finally {
+			for (const spy of spies) spy.mockRestore();
+		}
+	});
+
+	it('creates no worker and sends nothing after the screen closed during restoration', async () => {
+		const api = setup();
+		const jobId = await start(api, 'left_early');
+		const imports = { ...api.imports };
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		api.imports.draft = async (id) => {
+			await held;
+			return imports.draft(id);
+		};
+		const register = vi.fn((...args: Parameters<typeof imports.register>) =>
+			imports.register(...args)
+		);
+		api.imports.register = register;
+		const worker = vi.spyOn(window, 'Worker');
+		const view = await mount(api, ImportPanel, { jobId });
+		await view.unmount();
+		release();
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(worker).not.toHaveBeenCalled();
+		expect(register).not.toHaveBeenCalled();
+		worker.mockRestore();
+
+		// Coming back continues with the folder chosen before.
+		await mount(api, ImportPanel, { jobId });
+		await expect.element(page.getByText('All files uploaded.')).toBeVisible();
+	});
+});
+
+describe('class options', () => {
+	it('keeps repeated keypoint names on screen with an error', async () => {
+		const points = ['foot', 'foot'].map((name) => ({ name, x: 0.5, y: 0.5 }));
+		await render(ClassOptions, {
+			choice: {
+				className: 'Robot',
+				color: '#808080',
+				selected: true,
+				boxes: 'direct',
+				keypoints: 'template',
+				boxesName: 'Boxes',
+				keypointsName: 'Keypoints',
+				points
+			},
+			offered: { boxes: ['direct', 'omit'], keypoints: ['template', 'omit'] },
+			onedit: () => {}
+		});
+		await page.getByText('Labels and workflows for Robot').click();
+		await expect
+			.element(page.getByRole('textbox', { name: 'Keypoint names' }))
+			.toHaveAccessibleDescription(/“foot” is named twice/);
+		expect(page.getByRole('spinbutton').elements()).toHaveLength(4);
 	});
 });

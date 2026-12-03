@@ -14,7 +14,7 @@ import type {
 	PublishImport
 } from '#lib/api/contract.js';
 import { datasetIdProblem, slugify } from './folder.js';
-import { buildMappings, editsOf, type ClassEdit } from './mapping.js';
+import { buildMappings, editsOf, repeatedPoint, type ClassEdit } from './mapping.js';
 import type { SourceFile } from './record.js';
 
 /** The draft routes the form uses, as in `LabelloApi['imports']`. */
@@ -33,6 +33,7 @@ export type FormProblem =
 	| 'notGroundTruth'
 	| 'finalNeedsExhaustive'
 	| 'noSplit'
+	| 'repeatedKeypoint'
 	| 'noImageFolder'
 	| 'provenanceMissing';
 
@@ -130,10 +131,8 @@ export class ImportForm {
 		// A name typed during the upload wins, and the ID keeps following it.
 		const typed = !!this.name.trim();
 		if (!typed) this.name = detection.suggestedName;
-		if (!this.#idEdited)
-			this.datasetId = typed
-				? slugify(this.name)
-				: detection.suggestedDatasetId || slugify(this.name);
+		// The server's own suggestion is the import's provisional destination.
+		if (!this.#idEdited) this.datasetId = slugify(this.name);
 		const profiles = unique(detection.descriptors.map((entry) => entry.profile)).filter(
 			(profile) => profile in descriptorKind
 		);
@@ -320,6 +319,16 @@ export class ImportForm {
 		);
 	}
 
+	get #repeatedKeypoint(): boolean {
+		return Object.values(this.classes).some(
+			(entry) =>
+				entry.selected !== false &&
+				entry.keypoints !== 'direct' &&
+				entry.keypoints !== 'omit' &&
+				!!repeatedPoint(entry.points ?? [])
+		);
+	}
+
 	/** Problems the user can fix before the server is asked, in field order. */
 	get problems(): FormProblem[] {
 		const problems: FormProblem[] = [];
@@ -337,6 +346,7 @@ export class ImportForm {
 			this.#chosen.some((entry) => !this.imageRoots[entry.fileId])
 		)
 			problems.push('noImageFolder');
+		if (this.#repeatedKeypoint) problems.push('repeatedKeypoint');
 		if (this.#anyFinal && !this.exhaustive) problems.push('finalNeedsExhaustive');
 		if (!this.provenance.trim()) problems.push('provenanceMissing');
 		return problems;
@@ -508,6 +518,8 @@ export class ImportForm {
 				}
 				if (fieldCode(answer.failure, 'datasetId')?.startsWith('destination_')) {
 					this.idTaken = true;
+					// Asked once per destination: the same ID stays taken until something changes.
+					this.failedKey = key;
 					this.checkedKey = null;
 					this.checkFailure = null;
 					return false;
@@ -568,6 +580,8 @@ export class ImportForm {
 			if (!this.checking && this.commitState === 'waiting') this.commitState = 'idle';
 			return;
 		}
+		// An edit or a closed screen during the check took Import back.
+		if ((this.commitState as CommitState) !== 'waiting') return;
 		if (this.blockers.length || !this.draft?.acceptedHash) {
 			this.commitState = 'idle';
 			return;
