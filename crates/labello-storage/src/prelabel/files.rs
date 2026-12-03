@@ -90,11 +90,17 @@ pub(super) fn read_beneath(root: &File, path: &Path, limit: usize) -> Result<Vec
 }
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 
-pub(super) fn image_available(repo: &DatasetRepository, record: &ImageRecord) -> bool {
-    File::open(repo.root()).is_ok_and(|root| {
-        open_beneath(&root, Path::new(&record.canonical_path), MAX_IMAGE_BYTES)
-            .is_ok_and(|(_, size)| size == record.byte_size)
-    })
+pub(super) fn image_modified(
+    repo: &DatasetRepository,
+    record: &ImageRecord,
+) -> Option<std::time::SystemTime> {
+    let root = File::open(repo.root()).ok()?;
+    let (file, size) =
+        open_beneath(&root, Path::new(&record.canonical_path), MAX_IMAGE_BYTES).ok()?;
+    if size != record.byte_size {
+        return None;
+    }
+    file.metadata().ok()?.modified().ok()
 }
 
 pub(super) fn image(repo: &DatasetRepository, record: &ImageRecord) -> Result<Vec<u8>> {

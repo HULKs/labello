@@ -71,6 +71,18 @@ impl DatasetRepository {
         };
         let previous_completion = self.completion_observation(&next_state);
         let timestamp = labello_domain::now();
+        let authoring_assignment = payloads.iter().find_map(|payload| match payload {
+            EventPayload::Workflow { event } => match event.as_ref() {
+                labello_domain::WorkflowEvent::ItemConfirmed { confirmation } => {
+                    Some(confirmation.assignment_id.clone())
+                }
+                _ => None,
+            },
+            EventPayload::ReviewCorrectionSubmitted { assignment, .. } => {
+                Some(assignment.assignment_id.clone())
+            }
+            _ => None,
+        });
         let item_confirmation = payloads.iter().any(|payload| matches!(payload,
             EventPayload::Workflow { event } if matches!(event.as_ref(), labello_domain::WorkflowEvent::ItemConfirmed { .. })));
         // A navigation can cancel a competing prefetch before opening the visit.
@@ -139,7 +151,11 @@ impl DatasetRepository {
             }
             event.bounding_box_visibility = next_state.bounding_box_visibility;
             if let Some(config) = &v4_config {
-                event.prepare_v4(&next_state, config)?;
+                event.prepare_v4_for_assignment(
+                    &next_state,
+                    config,
+                    authoring_assignment.as_ref(),
+                )?;
             }
             next_state.apply_event(&event)?;
             events.push(event);

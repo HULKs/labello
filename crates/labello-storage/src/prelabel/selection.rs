@@ -122,12 +122,18 @@ impl PrelabelService {
                         outcome: PrelabelItemOutcome::Pending,
                     };
                     let key = predictions::result_key(&item)?;
-                    let available = files::image_available(repo, record);
+                    let modified =
+                        files::image_modified(repo, record).map(labello_domain::Timestamp::from);
+                    let available = modified.is_some();
                     let reusable = self
                         .retained_response(&metadata.dataset_id, control, &item)
                         .await?
                         .is_some();
                     availability.update(key.as_bytes());
+                    if let Some(time) = modified {
+                        availability.update(&time.timestamp().to_le_bytes());
+                        availability.update(&time.timestamp_subsec_nanos().to_le_bytes());
+                    }
                     availability.update(&[available as u8, reusable as u8]);
                     unavailable += u32::from(!available);
                     if reusable {
@@ -400,6 +406,7 @@ impl Run {
             PrelabelRunPhase::Interrupted => (JobPhase::Finished, Some(JobOutcome::Interrupted)),
         };
         JobResource {
+            created_at_ms: Some(s.created_at.timestamp_millis()),
             id: s.run_id.clone(),
             kind: JobKind::Prelabel,
             dataset: Some(dataset.to_string()),

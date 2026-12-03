@@ -136,6 +136,7 @@
     "version": 1
   },
   "job": {
+    "createdAtMs": 1767225600000,
     "cancelable": true,
     "creator": "admin",
     "dataset": null,

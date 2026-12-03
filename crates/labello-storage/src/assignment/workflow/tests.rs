@@ -1956,13 +1956,16 @@ async fn empty_review_save_does_not_exclude_independent_overview_reviewer() {
         .unwrap();
     approve_item(&repo, &users[2], &item).await;
     let mut old_cache = repo.load_image_state(&item.image_id).await.unwrap();
-    old_cache.review_projection_version = 2;
+    old_cache.review_projection_version = 3;
     old_cache.workflow_contributors.insert(users[1].clone());
     crate::fsjson::write_json_atomic(&repo.state_path(&item.image_id), &old_cache)
         .await
         .unwrap();
     let replay = repo.load_image_state(&item.image_id).await.unwrap();
-    assert_eq!(replay.review_projection_version, 3);
+    assert_eq!(
+        replay.review_projection_version,
+        labello_domain::REVIEW_PROJECTION_VERSION
+    );
     assert!(!replay.workflow_contributors.contains(&users[1]));
     selection.variant = WorkflowVariant::Overview;
     let overview = repo

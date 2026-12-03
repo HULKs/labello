@@ -21,8 +21,8 @@ pub(super) struct CatalogPath {
 
 #[derive(Deserialize, JsonSchema)]
 pub(super) struct ImagePath {
-    dataset_id: String,
-    image_id: String,
+    pub(super) dataset_id: String,
+    pub(super) image_id: String,
 }
 
 async fn config_for_path<'a>(

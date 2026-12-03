@@ -801,6 +801,7 @@ mod tests {
             .task_ids
             .insert("0".into(), vec!["bounding_box:person".into()]);
         let mut job = job(storage::ImportProfile::UltralyticsYoloDetectV1);
+        job.created_at = "2026-01-01T00:00:00Z".parse().unwrap();
         job.preflight_generation = Some("revision-1".into());
         job.phase = storage::ImportJobPhase::AwaitingDecision;
         let control = control(client::ImportProfile::UltralyticsYoloDetectV1);

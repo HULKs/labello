@@ -193,6 +193,25 @@ async fn conversion_new_destination_can_resolve_a_changed_native_box() {
     )
     .await
     .unwrap();
+    let mut second = guide.clone();
+    second.annotation_id = "second-box".into();
+    second.geometry = AnnotationGeometry::BoundingBox(BoundingBox {
+        x: 0.6,
+        y: 0.6,
+        width: 0.2,
+        height: 0.2,
+    });
+    repo.append_payload(
+        &f.image_id,
+        &actor,
+        EventPayload::AnnotationVersionCreated {
+            annotation: second,
+            previous_version: None,
+            reason: None,
+        },
+    )
+    .await
+    .unwrap();
     let jobs = ConversionJobs::new(f._temp.path(), ChangeFeed::default());
     let request = input(&f, true);
     let task = TaskId::from(request.destination_task.clone());
@@ -200,6 +219,22 @@ async fn conversion_new_destination_can_resolve_a_changed_native_box() {
         .preview(&repo, &request, &"admin".into())
         .await
         .unwrap();
+    let workflows = preview.counts.workflows.as_ref().unwrap();
+    assert_eq!(workflows.source.id, request.source_task);
+    assert_eq!(workflows.destination.id, request.destination_task);
+    assert_eq!(
+        workflows.copied.as_ref().map(|w| &w.id),
+        request.copy_workflow.as_ref()
+    );
+    let metadata = repo.load_dataset_config().await.unwrap();
+    assert_eq!(
+        workflows.source.name,
+        metadata.task(&f.guide_task_id).unwrap().name
+    );
+    assert_eq!(
+        workflows.copied.as_ref().unwrap().name,
+        metadata.task(&f.task_id).unwrap().name
+    );
     let job = jobs
         .start(
             repo.clone(),
@@ -251,12 +286,30 @@ async fn conversion_new_destination_can_resolve_a_changed_native_box() {
         workspace: &workspace,
         generation: work.generation,
     };
+    let ItemClaim::Claimed(other) = repo
+        .acquire_workspace_item(
+            &f.annotator,
+            &selection,
+            &workspace,
+            true,
+            std::slice::from_ref(&work.assignment.assignment_id),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected a second pose lease");
+    };
+    assert_ne!(
+        other.assignment.assignment_id,
+        work.assignment.assignment_id
+    );
     let work = repo
         .display_workspace_item(&f.annotator, context(&work.assignment), &lease)
         .await
         .unwrap();
     let editor = work.editor.as_ref().unwrap();
     let source = editor.guide.as_ref().unwrap();
+    assert_eq!(editor.conversion.as_ref().unwrap().guides.len(), 2);
     assert!(source.requires_reconciliation);
     assert_eq!((source.frozen_version, source.annotation.version), (1, 2));
     let intent = |version| AnnotationIntent::ResolveGuide {
@@ -931,4 +984,220 @@ async fn cutover_transfers_only_unvisited_objects_of_partial_migration_pass() {
             }
         );
     }
+}
+
+#[tokio::test]
+async fn conversion_projects_reviewed_companion_separately_from_canonical_guides() {
+    let f = fixture(ReviewWorkflow::Approval, 0).await;
+    let assignment = claim_annotator(&f).await;
+    let added = f
+        .repository
+        .add_migration_skeleton(
+            &f.annotator,
+            context(&assignment),
+            None,
+            skeleton(0.7),
+            "discovered",
+        )
+        .await
+        .unwrap();
+    let pose = added.annotation_id.unwrap();
+    let link = &added.image_state.migration_companions[&pose];
+    f.repository
+        .append_payload(
+            &f.image_id,
+            &Actor {
+                user_id: f.reviewers[0].clone(),
+                role: DatasetRole::Reviewer,
+            },
+            EventPayload::ReviewRecorded {
+                review: labello_domain::ReviewRecord {
+                    review_id: "companion-review".into(),
+                    reviewer_user_id: f.reviewers[0].clone(),
+                    timestamp: labello_domain::now(),
+                    decision: labello_domain::ReviewDecision::Approved,
+                    comment: None,
+                    target: labello_domain::ReviewTarget::AnnotationVersion {
+                        annotation_id: link.box_annotation_id.clone(),
+                        version: link.box_version,
+                    },
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let repo = upgrade(&f).await;
+    let jobs = ConversionJobs::new(f._temp.path(), ChangeFeed::default());
+    let request = input(&f, false);
+    let preview = jobs
+        .preview(&repo, &request, &"admin".into())
+        .await
+        .unwrap();
+    jobs.start(
+        repo.clone(),
+        request,
+        &preview.revision,
+        Uuid::new_v4(),
+        "admin".into(),
+    )
+    .await
+    .unwrap();
+    jobs.shutdown().await;
+    let selection = labello_domain::WorkflowSelection {
+        task_id: f.task_id.clone(),
+        kind: AssignmentKind::Annotation,
+        variant: labello_domain::WorkflowVariant::Overview,
+    };
+    let ItemClaim::Claimed(work) = repo
+        .acquire_workspace_item(
+            &f.annotator,
+            &selection,
+            &Workspace("discovery-view".into()),
+            false,
+            &[],
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected overview")
+    };
+    let conversion = work.editor.unwrap().conversion.unwrap();
+    assert!(conversion.guides.is_empty());
+    assert_eq!(conversion.discoveries.len(), 1);
+    let discovery = &conversion.discoveries[0];
+    assert_eq!(discovery.annotation_id, pose.as_str());
+    assert!(matches!(
+        discovery.companion,
+        labello_contract::annotation_work::CompanionStatus::Independent
+    ));
+    assert_eq!(conversion.companion_reviews.len(), 1);
+    assert_eq!(
+        conversion.companion_reviews[0].annotation_id,
+        link.box_annotation_id.as_str()
+    );
+    assert_eq!(conversion.companion_reviews[0].version, link.box_version);
+}
+
+#[tokio::test]
+async fn conversion_review_overview_can_pose_an_excluded_guide() {
+    use crate::assignment::WorkspaceLease;
+    use labello_contract::annotation_work::{AnnotationIntent, EditorGeometry, EditorSlot};
+    use labello_contract::review_work::{DispositionProposal, ReviewChange};
+    use labello_domain::{WorkflowSelection, WorkflowVariant};
+    let f = excluded_review_fixture().await;
+    let repo = upgrade(&f).await;
+    let jobs = ConversionJobs::new(f._temp.path(), ChangeFeed::default());
+    let request = input(&f, false);
+    let preview = jobs
+        .preview(&repo, &request, &"admin".into())
+        .await
+        .unwrap();
+    jobs.start(
+        repo.clone(),
+        request,
+        &preview.revision,
+        Uuid::new_v4(),
+        "admin".into(),
+    )
+    .await
+    .unwrap();
+    jobs.shutdown().await;
+    let user = &f.reviewers[0];
+    let mut selection = WorkflowSelection {
+        task_id: f.task_id.clone(),
+        kind: AssignmentKind::Review,
+        variant: WorkflowVariant::Objects,
+    };
+    let object = repo
+        .claim_workflow_item(user, &selection, &[])
+        .await
+        .unwrap()
+        .unwrap();
+    let state = repo
+        .display_workflow_item(user, context(&object))
+        .await
+        .unwrap();
+    let decision = ReviewRecord {
+        review_id: labello_domain::ReviewId::generate(),
+        target: state.workflow_assignments[&object.assignment_id]
+            .review_target
+            .clone()
+            .unwrap(),
+        reviewer_user_id: user.clone(),
+        decision: ReviewDecision::Approved,
+        timestamp: labello_domain::now(),
+        comment: None,
+    };
+    repo.confirm_workflow_review(user, context(&object), decision)
+        .await
+        .unwrap();
+    selection.variant = WorkflowVariant::Overview;
+    let user = &f.reviewers[1];
+    let tab = Workspace("review-overview".into());
+    let ItemClaim::Claimed(overview) = repo
+        .acquire_workspace_item(user, &selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected review Overview")
+    };
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: overview.generation,
+    };
+    let visit = repo
+        .display_workspace_item(user, context(&overview.assignment), &lease)
+        .await
+        .unwrap();
+    let editor = visit.editor.unwrap();
+    let conversion = editor.conversion.unwrap();
+    let [guide] = conversion.guides.as_slice() else {
+        panic!("one canonical guide")
+    };
+    assert!(matches!(
+        guide.disposition.status,
+        labello_contract::review_work::DispositionState::Excluded { .. }
+    ));
+    assert_eq!(
+        guide.annotation.annotation_id,
+        f.targets[0].guide_annotation_id.as_str()
+    );
+    assert_eq!(
+        guide.output_id,
+        f.targets[0].reserved_skeleton_annotation_id.as_str()
+    );
+    assert!(!guide.deleted && !guide.requires_reconciliation);
+    let replacement = DispositionProposal::Skeleton {
+        geometry: EditorGeometry::Pose {
+            template_revision: editor.template.unwrap().revision,
+            slots: vec![EditorSlot::Positioned { x: 0.5, y: 0.5 }],
+        },
+    };
+    repo.annotation_command(
+        None,
+        user,
+        context(&overview.assignment),
+        &lease,
+        &visit.revision,
+        "pose-exclusion",
+        &AnnotationIntent::SubmitCorrection {
+            changes: vec![ReviewChange::Disposition {
+                object_group_id: guide.disposition.object_group_id.clone(),
+                expected_version: guide.disposition.version,
+                replacement,
+            }],
+            comment: None,
+        },
+    )
+    .await
+    .unwrap();
+    let after = repo.load_image_state(&f.image_id).await.unwrap();
+    assert_eq!(
+        after
+            .current_annotation(&guide.output_id.clone().into())
+            .unwrap()
+            .geometry,
+        AnnotationGeometry::Skeleton(skeleton(0.5))
+    );
+    assert_eq!(repo.rebuild_image_state(&f.image_id).await.unwrap(), after);
 }

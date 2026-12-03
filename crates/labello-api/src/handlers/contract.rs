@@ -12,6 +12,15 @@ use std::{collections::HashSet, sync::LazyLock};
 
 pub(super) const LOGOUT_BODY_LIMIT: usize = 4096;
 
+pub(super) fn exact_json<T: serde::Serialize>(value: T) -> crate::error::ApiResult<Json<T>> {
+    if !super::statistics::safe(&serde_json::to_value(&value)?) {
+        return Err(crate::error::ApiError::Internal(
+            "response exceeds exact wire range".into(),
+        ));
+    }
+    Ok(Json(value))
+}
+
 fn header_schema() -> Value {
     json!({"required":true,"schema":{"type":"string"}})
 }
@@ -83,6 +92,28 @@ pub(super) fn import_chunk(op: TransformOperation<'_>) -> TransformOperation<'_>
         );
     }
     op.response::<413, Json<ErrorEnvelope>>()
+}
+
+pub(super) fn upload_images(op: TransformOperation<'_>) -> TransformOperation<'_> {
+    let mut op = csrf_header(op).security_requirement("session");
+    op.inner_mut().request_body = Some(
+        serde_json::from_value(json!({
+            "required": true,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["files"],
+                        "properties": {
+                            "files": {"type": "array", "items": {"type": "string", "format": "binary"}}
+                        }
+                    }
+                }
+            }
+        }))
+        .expect("upload files body"),
+    );
+    op
 }
 
 pub(super) fn csrf_header(mut op: TransformOperation<'_>) -> TransformOperation<'_> {

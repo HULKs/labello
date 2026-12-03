@@ -219,14 +219,10 @@ impl DatasetRepository {
                                 .current_migration_state_hash(&task.task_id)
                                 .is_ok_and(|hash| hash == confirmation.state_hash)
                         })));
-        let guide = if let (
-            Some(selection),
-            WorkflowItem::Object {
-                object: WorkflowObject::Migration { object_group_id },
-            },
-        ) = (state.conversions.get(&a.task_id), item)
-        {
-            let target = state.migration_target(&a.task_id, object_group_id)?;
+        let conversion_guide = |selection: &labello_domain::ConversionSelection,
+                                target: &labello_domain::MigrationTarget|
+         -> StorageResult<ConversionGuide> {
+            let object_group_id = &target.object_group_id;
             let source = state
                 .current_annotation(&target.guide_annotation_id)
                 .ok_or_else(|| StorageError::InvalidAssignment("Guide is missing".into()))?;
@@ -237,7 +233,7 @@ impl DatasetRepository {
                 .ok_or_else(|| {
                     StorageError::InvalidAssignment("Frozen guide version is missing".into())
                 })?;
-            Some(ConversionGuide {
+            Ok(ConversionGuide {
                 annotation: EditorAnnotation {
                     annotation_id: source.annotation_id.to_string(),
                     version: source.version,
@@ -260,9 +256,77 @@ impl DatasetRepository {
                         marker.kind != labello_domain::MigrationDependencyKind::ManualSelection
                     }),
             })
-        } else {
-            None
         };
+        let selection = state.conversions.get(&a.task_id);
+        let guide = match (selection, item) {
+            (
+                Some(selection),
+                WorkflowItem::Object {
+                    object: WorkflowObject::Migration { object_group_id },
+                },
+            ) => Some(conversion_guide(
+                selection,
+                state.migration_target(&a.task_id, object_group_id)?,
+            )?),
+            _ => None,
+        };
+        let conversion = selection
+            .map(|selection| -> StorageResult<ImageConversion> {
+                let skipped = state.skipped_migration_groups(&a.task_id);
+                let guides = selection
+                    .set
+                    .targets
+                    .iter()
+                    .filter(|target| !skipped.contains(&target.object_group_id))
+                    .map(|target| conversion_guide(selection, target))
+                    .collect::<StorageResult<_>>()?;
+                let discoveries: Vec<_> = state
+                    .migration_discovered_skeletons(&a.task_id)
+                    .into_iter()
+                    .map(|pose| {
+                        let link = state.migration_companions.get(&pose.annotation_id);
+                        let current = state.migration_companion_box(&pose.annotation_id);
+                        let companion = if current.is_none() {
+                            CompanionStatus::Missing
+                        } else if state.migration_companion_is_derived(&pose.annotation_id) {
+                            CompanionStatus::Derived
+                        } else {
+                            CompanionStatus::Independent
+                        };
+                        ConversionDiscovery {
+                            annotation_id: pose.annotation_id.to_string(),
+                            version: pose.version,
+                            box_annotation_id: link.map(|c| c.box_annotation_id.to_string()),
+                            box_version: current.map(|a| a.version),
+                            derived_from_version: link.map(|c| c.skeleton_version),
+                            companion,
+                        }
+                    })
+                    .collect();
+                let overview_confirmed =
+                    state
+                        .migration_confirmations
+                        .get(&a.task_id)
+                        .is_some_and(|c| {
+                            state
+                                .current_migration_state_hash(&a.task_id)
+                                .is_ok_and(|hash| hash == c.state_hash)
+                        });
+                let companion_reviews = version_receipts(
+                    state,
+                    &selection.set.guide_task_id,
+                    discoveries
+                        .iter()
+                        .filter_map(|d| Some((d.box_annotation_id.as_deref()?, d.box_version?))),
+                );
+                Ok(ImageConversion {
+                    companion_reviews,
+                    guides,
+                    discoveries,
+                    overview_confirmed,
+                })
+            })
+            .transpose()?;
         if a.kind == AssignmentKind::Annotation
             && migration_item
             && !overview_confirm
@@ -524,7 +588,13 @@ impl DatasetRepository {
                 })
                 .collect();
             Some(ReviewWorkspace {
-                version_receipts: version_receipts(state, &a.task_id, &annotations),
+                version_receipts: version_receipts(
+                    state,
+                    &a.task_id,
+                    annotations
+                        .iter()
+                        .map(|a| (a.annotation_id.as_str(), a.version)),
+                ),
                 target_token: target_token.into(),
                 self_review_exception: captured.review_exception,
                 effective_decision: state
@@ -551,6 +621,7 @@ impl DatasetRepository {
             None
         };
         Ok(Some(AnnotationEditor {
+            conversion,
             guide,
             review,
             kind_id: task.annotation_type.kind().id.into(),
@@ -690,15 +761,15 @@ fn proposed_annotations(
     Ok(objects.into_values().collect())
 }
 
-fn version_receipts(
+fn version_receipts<'a>(
     state: &ImageState,
     task: &TaskId,
-    annotations: &[EditorAnnotation],
+    versions: impl Iterator<Item = (&'a str, u32)>,
 ) -> Vec<VersionReviewReceipt> {
-    let versions: std::collections::BTreeSet<_> = annotations
-        .iter()
-        .map(|a| (a.annotation_id.as_str(), a.version))
-        .collect();
+    let versions: std::collections::BTreeSet<_> = versions.collect();
+    if versions.is_empty() {
+        return Vec::new();
+    }
     let barrier = state
         .workflow_review_barriers
         .get(task)

@@ -15,6 +15,8 @@ use crate::{
     migration_target_set_hash,
 };
 
+pub const REVIEW_PROJECTION_VERSION: u32 = 4;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(remote = "Self", rename_all = "camelCase")]
 pub struct ImageState {
@@ -148,7 +150,7 @@ impl ImageState {
             current_sequence: 0,
             bounding_box_visibility: None,
             pose_history: None,
-            review_projection_version: 3,
+            review_projection_version: REVIEW_PROJECTION_VERSION,
             correction_batch: None,
             annotations: BTreeMap::new(),
             reviews: Vec::new(),

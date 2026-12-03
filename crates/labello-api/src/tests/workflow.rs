@@ -3014,7 +3014,11 @@ async fn conversion_admission_and_activity_require_current_dataset_admin() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(!preview["blockers"].as_array().unwrap().is_empty());
+    assert_eq!(preview["blockerCodes"], json!(["upgradeRequired"]));
+    assert_eq!(
+        preview["blockers"],
+        json!([{"ineligible":"Upgrade the dataset to v4 before converting a task"}])
+    );
     f.repository.upgrade_v4().await.unwrap();
     f.repository.activate_v4().await.unwrap();
     let state = ApiState::new(f._temp.path());
@@ -3065,4 +3069,50 @@ async fn conversion_admission_and_activity_require_current_dataset_admin() {
         import_json_request(&app, "POST", "/jobs/conversion", "admin", None, input).await;
     assert_eq!(retry["id"], id);
     assert_eq!(retry["outcome"], "completed");
+}
+
+#[tokio::test]
+async fn v4_admin_pose_configuration_pins_new_work_and_preserves_history() {
+    let f = api_migration_fixture().await;
+    f.repository.upgrade_v4().await.unwrap();
+    f.repository.activate_v4().await.unwrap();
+    let app = router(ApiState::new(f._temp.path()));
+    let path = "/datasets/ds/configuration";
+    let (_, mut form) = import_json_request(&app, "GET", path, "admin", None, Value::Null).await;
+    let tasks = form["tasks"].as_array_mut().unwrap();
+    let mut pose = tasks
+        .iter()
+        .find(|t| t["annotationType"] == "skeleton")
+        .unwrap()
+        .clone();
+    pose["taskId"] = json!("new-pose");
+    pose["manualBoxGuideMigration"] = Value::Null;
+    let index = tasks.len();
+    tasks.push(pose);
+    let (status, saved) = import_json_request(&app, "PUT", path, "admin", None, form).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let claim = json!({"selection":{"taskId":"new-pose","kind":"annotation","variant":"overview"}});
+    let (status, assignment) = import_json_request(
+        &app,
+        "POST",
+        "/datasets/ds/work-items/claim",
+        "annotator",
+        None,
+        claim,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{assignment}");
+    assert!(!assignment.is_null());
+    for remove in [false, true] {
+        let mut edited = saved.clone();
+        if remove {
+            edited["tasks"].as_array_mut().unwrap().pop();
+        } else {
+            edited["tasks"][index]["skeleton"]["edges"] = json!([]);
+            edited["tasks"][index]["skeleton"]["keypoints"][0]["name"] = json!("changed");
+        }
+        let (status, error) = import_json_request(&app, "PUT", path, "admin", None, edited).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert_eq!(error["fieldErrors"][0]["code"], "pinnedTemplate");
+    }
 }

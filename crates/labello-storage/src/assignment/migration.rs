@@ -1691,6 +1691,7 @@ impl DatasetRepository {
                 0,
                 primary_id,
                 now,
+                context.assignment_id,
                 None,
             )
             .await?;
@@ -1945,6 +1946,7 @@ impl DatasetRepository {
             primary_index,
             primary_id,
             timestamp,
+            assignment_id,
             None,
         )
         .await
@@ -1960,6 +1962,7 @@ impl DatasetRepository {
         primary_index: usize,
         primary_id: &EventId,
         timestamp: Timestamp,
+        assignment_id: &AssignmentId,
         correction_task: Option<&TaskDefinition>,
     ) -> StorageResult<ImageState> {
         if payloads.iter().any(|payload| {
@@ -2009,7 +2012,7 @@ impl DatasetRepository {
                 event
             })
             .collect::<Vec<_>>();
-        self.append_resequenced_events(image_id, &mut state, &events)
+        self.append_resequenced_events(image_id, &mut state, &events, Some(assignment_id))
             .await?;
         Ok(state)
     }

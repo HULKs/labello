@@ -79,7 +79,7 @@ impl DatasetRepository {
                 .iter()
                 .any(|e| e.schema_version == labello_domain::POSE_SCHEMA_VERSION)
             && state.current_sequence == event_sequence
-            && state.review_projection_version == 3
+            && state.review_projection_version == labello_domain::REVIEW_PROJECTION_VERSION
             // An older cache at a partial correction boundary lacks the inputs
             // needed to validate a later receipt. Recover them from the log.
             && (state.correction_batch.is_some() || !events.last().is_some_and(|e|
