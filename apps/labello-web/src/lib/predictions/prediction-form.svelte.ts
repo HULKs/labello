@@ -92,7 +92,7 @@ export class PredictionForm {
 	}
 
 	async refresh(force = false): Promise<boolean> {
-		if (this.estimating) return false;
+		if (this.submission.stopped || this.estimating) return false;
 		if (force) this.estimateKey = null;
 		this.estimating = true;
 		try {
@@ -100,6 +100,7 @@ export class PredictionForm {
 				const key = this.key;
 				if (this.estimateKey === key) break;
 				const answer = await this.routes.dryRun(this.datasetId, [...this.selected]);
+				if (this.submission.stopped) return false;
 				if (!answer.ok) {
 					this.estimateFailure = answer.failure;
 					return false;

@@ -105,7 +105,8 @@ export class ConversionForm {
 	 */
 	async ask(): Promise<JobResource | null> {
 		const body = this.#unanswered[0];
-		if (this.submission.stopped || !body || this.asking || this.submission.state === 'submitting') return null;
+		if (this.submission.stopped || !body || this.asking || this.submission.state === 'submitting')
+			return null;
 		this.asking = true;
 		const answer = await this.#send(body);
 		this.asking = false;

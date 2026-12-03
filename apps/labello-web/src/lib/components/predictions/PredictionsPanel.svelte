@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
 	import { useApi, useShell } from '#lib/app-context.js';
@@ -31,6 +31,7 @@
 	const queries = useQueryClient();
 	const dataset = new DatasetView(shell, () => datasetId);
 	const form = untrack(() => new PredictionForm(datasetId, api.predictions));
+	onDestroy(() => form.submission.stop());
 	const available = $derived(
 		shell.session?.kind === 'signedIn' ? shell.session.info.prelabelAvailable : false
 	);
@@ -70,6 +71,7 @@
 
 	async function generate() {
 		const job = await form.submit();
+		if (form.submission.stopped) return;
 		if (!job) {
 			// Edited meanwhile: the answer isn't about what is on screen.
 			if (form.submission.state === 'idle') feedback.toast(copy.notStarted, { tone: 'error' });
