@@ -19,7 +19,7 @@ async function activate(control: ReturnType<typeof page.getByRole>) {
 
 it('intersects all three visibility controls and keeps an unknown geometry identifiable', async () => {
 	// The controls depend on the committed annotation projection, including when a preview is unavailable.
-	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
+	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 503 })));
 	const sample = {
 		revision: 'r',
 		sequence: '2',
@@ -59,17 +59,19 @@ it('intersects all three visibility controls and keeps an unknown geometry ident
 			compact: true
 		}
 	});
+	await expect.element(page.getByText('Image preview unavailable')).toBeVisible();
+	expect(page.getByRole('group', { name: 'Committed annotations' }).query()).toBeNull();
 	const opener = page.getByRole('button', { name: 'Overlays' });
 	await activate(opener);
 	const dialog = page.getByRole('dialog', { name: 'Overlays' });
-	await expect.element(dialog.getByText('2 of 3 annotations drawn')).toBeVisible();
+	await expect.element(dialog.getByText('2 of 3 annotations selected for display')).toBeVisible();
 	await expect.element(dialog.getByText(/future-mark.*future_shape \(unsupported\)/)).toBeVisible();
 	await activate(dialog.getByRole('checkbox', { name: 'Skeletons' }));
 	await activate(dialog.getByRole('checkbox', { name: /^boxes / }));
-	await expect.element(dialog.getByText('0 of 3 annotations drawn')).toBeVisible();
+	await expect.element(dialog.getByText('0 of 3 annotations selected for display')).toBeVisible();
 	await activate(dialog.getByRole('checkbox', { name: 'Skeletons' }));
 	await activate(dialog.getByRole('checkbox', { name: 'Pending', exact: true }));
-	await expect.element(dialog.getByText('0 of 3 annotations drawn')).toBeVisible();
+	await expect.element(dialog.getByText('0 of 3 annotations selected for display')).toBeVisible();
 	await activate(dialog.getByRole('button', { name: 'Close', exact: true }));
 	await expect.element(opener).toHaveFocus();
 });

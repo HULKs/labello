@@ -519,6 +519,9 @@ listed as unsupported. These display controls leave the image search and the
 committed annotations intact. On wide screens the image list and overlay controls
 collapse independently. On compact screens, Browse images and Overlays open modal drawers.
 Escape returns to the opener. Selecting an image focuses its detail heading.
+The count reports the marks selected for display while the image is loading,
+unavailable or ready. A visible pose group whose box is hidden keeps the
+class glyph and name beside its first positioned keypoint.
 
 ## Statistics
 

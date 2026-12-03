@@ -53,7 +53,7 @@
 	function toggle(values: string[], value: string) {
 		return values.includes(value) ? values.filter((v) => v !== value) : [...values, value];
 	}
-	const visible = $derived(
+	const selected = $derived(
 		marks.filter(
 			(m) =>
 				(m.geometry.type === 'bounding_box' || m.geometry.type === 'skeleton') &&
@@ -66,7 +66,7 @@
 
 {#snippet controls()}
 	<p role="status" class="text-sm text-lb-muted">
-		{copy.count(visible.length, marks.length)}
+		{copy.count(selected.length, marks.length)}
 	</p>
 	{#if marks.length}
 		<fieldset>
@@ -123,7 +123,7 @@
 {/snippet}
 <div class="grid min-w-0 shrink-0 gap-3" class:beside={!compact && expanded}>
 	<ObjectImage
-		marks={visible}
+		marks={selected}
 		{describe}
 		{datasetId}
 		{imageId}

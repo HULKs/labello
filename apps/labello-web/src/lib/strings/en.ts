@@ -1942,8 +1942,8 @@ export const inspect = {
 		boxes: 'Bounding boxes',
 		skeletons: 'Skeletons',
 		unsupported: (kind: string) => `${kind} (unsupported)`,
-		count: (visible: number, total: number) =>
-			`${formatCount(visible)} of ${formatCount(total)} ${total === 1 ? 'annotation' : 'annotations'} drawn`
+		count: (selected: number, total: number) =>
+			`${formatCount(selected)} of ${formatCount(total)} ${total === 1 ? 'annotation' : 'annotations'} selected for display`
 	},
 	search: 'Search images',
 	searchPlaceholder: 'Image ID, hash or path',

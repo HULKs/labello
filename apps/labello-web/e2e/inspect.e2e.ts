@@ -105,11 +105,22 @@ test.describe('inspect', () => {
 		await expect(pose.locator('line')).toHaveCount(1);
 		await expect(pose.locator('ellipse')).toHaveCount(2);
 		await expect(marks.locator('text')).toHaveText('Robot · robot-1');
+		const glyph = marks.locator('[data-class-id="robot"] [data-glyph]');
+		await expect(glyph).toHaveCount(1);
+		const boxShape = await glyph.getAttribute('data-glyph');
+		expect(boxShape).toBeTruthy();
 		await panel.getByText('Overlays', { exact: true }).click();
 		await panel.getByRole('checkbox', { name: 'Bounding boxes', exact: true }).uncheck();
 		await expect(marks.locator('[data-annotation-id="box-1"]')).toHaveCount(0);
 		await expect(marks).toBeInViewport();
 		await expect(marks.locator('text')).toHaveText('Robot · robot-1');
+		await expect(glyph).toHaveCount(1);
+		await expect(glyph).toHaveAttribute('data-glyph', boxShape!);
+		await expect(glyph.locator('path')).toHaveAttribute('stroke', '#000000');
+		const symbol = await glyph.boundingBox();
+		const label = await marks.locator('text').boundingBox();
+		expect(symbol!.x + symbol!.width).toBeLessThan(label!.x);
+		await expect(pose.locator('ellipse')).toHaveCount(2);
 		await panel.getByRole('checkbox', { name: /Robot pose/ }).uncheck();
 		await expect(marks).toHaveCount(0);
 		await page.getByRole('button', { name: 'Hide images' }).click();
@@ -132,6 +143,44 @@ test.describe('inspect', () => {
 		await expect(panel.getByRole('heading', { name: 'frame_0001.png' })).toBeFocused();
 		await expect(panel.getByLabel('Committed annotations').locator('line')).toHaveCount(1);
 	});
+	test('overlay selection stays accurate while the image loads, fails and recovers', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0002');
+		const panel = detail(page);
+		await expect(panel.getByRole('heading', { name: 'frame_0002.png' })).toBeVisible();
+		const preview = await page.evaluateHandle(() => {
+			const send = window.fetch.bind(window);
+			let held: (() => void) | undefined;
+			let refused = false;
+			window.fetch = async (input, init) => {
+				const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+				if (refused || !url.pathname.endsWith('/img-0003/encoded-preview'))
+					return send(input, init);
+				refused = true;
+				await new Promise<void>((resolve) => {
+					held = resolve;
+				});
+				return new Response(null, { status: 503 });
+			};
+			return { pending: () => !!held, fail: () => held?.() };
+		});
+		await results(page).getByRole('link', { name: 'frame_0003.png' }).click();
+		await expect.poll(() => preview.evaluate((control) => control.pending())).toBe(true);
+		await panel.getByText('Overlays', { exact: true }).click();
+		const count = panel.getByText('2 of 2 annotations selected for display', { exact: true });
+		const marks = panel.getByRole('group', { name: 'Committed annotations' });
+		await expect(count).toBeVisible();
+		await expect(marks).toHaveCount(0);
+		await preview.evaluate((control) => control.fail());
+		await expect(panel.getByText('Image preview unavailable')).toBeVisible();
+		await expect(count).toBeVisible();
+		await expect(marks).toHaveCount(0);
+		await panel.getByRole('button', { name: 'Try again', exact: true }).click();
+		await expect(marks.getByRole('img')).toHaveCount(2);
+		await expect(count).toBeVisible();
+	});
+
 	test('switching images cancels a held annotation page and never borrows the previous image’s marks', async ({
 		page
 	}) => {

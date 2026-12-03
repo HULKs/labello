@@ -18,6 +18,8 @@
 	 * preview, navigation and an explicit original-detail load. Work draws and
 	 * edits objects through `WorkCanvas`.
 	 */
+	type Mark = InspectionAnnotations['items'][number];
+
 	let {
 		marks = [],
 		describe,
@@ -28,7 +30,7 @@
 		class: className
 	}: {
 		marks?: InspectionAnnotations['items'];
-		describe: (mark: InspectionAnnotations['items'][number]) => string;
+		describe: (mark: Mark) => string;
 		palette?: RendererPalette;
 		datasetId: string;
 		imageId: string;
@@ -80,6 +82,17 @@
 						: copy.quality.preview
 	);
 </script>
+
+{#snippet classGlyph(mark: Mark, x: number, y: number)}
+	{@const entry = palette?.byId.get(mark.classId)}
+	<g aria-hidden="true" data-class-id={mark.classId} transform="translate({x} {y})">
+		<ClassGlyph
+			shape={entry?.glyph ?? 'circle'}
+			color={entry?.color ?? defaultClassColors[0]}
+			size={10}
+		/>
+	</g>
+{/snippet}
 
 <div class={cn('flex min-h-0 flex-col', className)} data-testid="object-image">
 	<Viewport
@@ -174,10 +187,15 @@
 							mark.geometry.type === 'bounding_box'
 								? mark.geometry.geometry
 								: mark.geometry.geometry.keypoints.find((p) => p.point)?.point}
-						{#if point}<text
+						{#if point}
+							{@const pose = mark.geometry.type === 'skeleton'}
+							{@const left = point.x * width + 6}
+							{@const baseline = Math.max(14, point.y * height - 5)}
+							{#if pose}{@render classGlyph(mark, left, baseline - 9)}{/if}
+							<text
 								aria-hidden="true"
-								x={point.x * width + 6}
-								y={Math.max(14, point.y * height - 5)}
+								x={left + (pose ? 14 : 0)}
+								y={baseline}
 								fill="white"
 								stroke="black"
 								stroke-width="3"
@@ -193,18 +211,7 @@
 					{#each marks as mark (mark.annotationId)}
 						{#if mark.geometry.type === 'bounding_box'}
 							{@const box = mark.geometry.geometry}
-							{@const entry = palette?.byId.get(mark.classId)}
-							<g
-								aria-hidden="true"
-								data-class-id={mark.classId}
-								transform="translate({box.x * width - 5} {box.y * height - 5})"
-							>
-								<ClassGlyph
-									shape={entry?.glyph ?? 'circle'}
-									color={entry?.color ?? defaultClassColors[0]}
-									size={10}
-								/>
-							</g>
+							{@render classGlyph(mark, box.x * width - 5, box.y * height - 5)}
 						{/if}
 					{/each}
 				</svg>{/if}
