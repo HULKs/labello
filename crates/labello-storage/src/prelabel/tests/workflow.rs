@@ -1104,6 +1104,9 @@ async fn review_reset_blocks_first_display_after_success() {
         )
         .await
         .unwrap();
+    // The earlier workflow owns the one admitted background item. Compare
+    // replay only after its legitimate preparation event has been published.
+    assert_eq!(f.finish().await.runs[0].phase, PrelabelRunPhase::Completed);
     let before = f.repo.load_image_state(&prefetched.image_id).await.unwrap();
     assert!(matches!(
         f.repo.display_workflow_item(&user, context(&prefetched)).await,
@@ -1122,12 +1125,14 @@ async fn review_reset_blocks_first_display_after_success() {
             .unwrap()
             .is_none()
     );
-    assert_eq!(
-        before,
-        f.repo
-            .rebuild_image_state(&prefetched.image_id)
-            .await
-            .unwrap()
+    let replayed = f
+        .repo
+        .rebuild_image_state(&prefetched.image_id)
+        .await
+        .unwrap();
+    assert!(
+        replayed == before,
+        "denied display or renewal changed image history"
     );
 }
 
