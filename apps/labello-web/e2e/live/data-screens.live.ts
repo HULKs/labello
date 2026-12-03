@@ -2,6 +2,7 @@ import { expect, test, type Request } from '@playwright/test';
 import type { ImportDraft, ImportEdit } from '../../src/lib/api/contract';
 import { seedBox, seedDataset } from './data-seed';
 import { ok, send, signIn, uniqueDataset } from './seed';
+import { checkPredictionScopes, checkUnboundReset } from './prediction-scope';
 import { yoloFolder } from '../folders';
 
 test('Inspect lists real images, opens one with its history and flags a linked image outside the filters', async ({
@@ -372,21 +373,24 @@ test('Export previews and downloads a finished imported dataset; a snapshot join
 	expect((await page.request.get(archive!)).status()).toBe(200);
 });
 
-test('Predictions explain a server without a prediction service; Activity lists real jobs', async ({
-	page
-}) => {
+test('Predictions reflect the configured service; Activity lists real jobs', async ({ page }) => {
 	await signIn(page);
 	const datasetId = 'predictions-live';
 	await seedDataset(page, datasetId, 2);
-	await page.goto(`/datasets/${datasetId}/admin/automation`);
-	await expect(page.getByRole('heading', { name: 'No prediction service' })).toBeVisible();
-	await expect(
-		page.getByText('No workflow of this dataset is bound to a prediction model.')
-	).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Generate predictions' })).toHaveAttribute(
-		'aria-disabled',
-		'true'
-	);
+	if (process.env.LABELLO_E2E_PREDICTIONS === '1') {
+		await checkPredictionScopes(page);
+		await checkUnboundReset(page);
+	} else {
+		await page.goto(`/datasets/${datasetId}/admin/automation`);
+		await expect(page.getByRole('heading', { name: 'No prediction service' })).toBeVisible();
+		await expect(
+			page.getByText('No workflow of this dataset is bound to a prediction model.')
+		).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Generate predictions' })).toHaveAttribute(
+			'aria-disabled',
+			'true'
+		);
+	}
 
 	await page.goto(`/datasets/${datasetId}/admin/snapshots`);
 	await page.getByRole('button', { name: 'Create snapshot' }).click();
@@ -428,7 +432,14 @@ test('COCO server import explains a rejected image path and publishes after reco
 	await signIn(page);
 	await page.goto('/datasets/new');
 	await page.getByRole('radio', { name: 'On the server' }).click();
-	await page.getByLabel('Folder within root').fill('coco');
+	const folders = page.getByRole('button', { name: 'Browse server folders' });
+	await folders.focus();
+	await page.keyboard.press('Enter');
+	const root = page.getByRole('dialog', { name: 'Browse server folders' });
+	await root.getByRole('button', { name: 'coco/', exact: true }).click();
+	await root.getByRole('button', { name: 'Choose this folder' }).click();
+	await expect(folders).toBeFocused();
+	await expect(page.getByLabel('Folder within root')).toHaveValue('coco');
 	await page.getByRole('button', { name: 'Open folder' }).click();
 	const view = page.getByTestId('import-panel');
 	const image = view.getByRole('textbox', { name: /Image file for/ });
@@ -442,7 +453,17 @@ test('COCO server import explains a rejected image path and publishes after reco
 	await image.fill('images/ball.png');
 	await expect(image).toHaveAttribute('aria-invalid', 'true');
 	await expect(image).toHaveAccessibleDescription(/server could not use this source selection/);
-	await image.fill('coco/images/ball.png');
+	await view.getByRole('button', { name: 'Browse staged descriptors' }).click();
+	const descriptors = page.getByRole('dialog', { name: 'Browse staged descriptors' });
+	await descriptors.getByRole('button', { name: 'coco/', exact: true }).click();
+	await descriptors.getByRole('button', { name: 'annotations/', exact: true }).click();
+	await descriptors.getByRole('button', { name: /\.json$/ }).click();
+	await view.getByRole('button', { name: /Browse images for/ }).click();
+	const images = page.getByRole('dialog', { name: /Browse images for/ });
+	await images.getByRole('button', { name: 'coco/', exact: true }).click();
+	await images.getByRole('button', { name: 'images/', exact: true }).click();
+	await images.getByRole('button', { name: 'ball.png', exact: true }).click();
+	await expect(image).toHaveValue('coco/images/ball.png');
 	await expect(view.getByTestId('check-state')).toHaveText('Checked against the uploaded files.');
 	await page.reload();
 	await expect(image).toHaveValue('coco/images/ball.png');

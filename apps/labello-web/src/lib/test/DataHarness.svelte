@@ -1,6 +1,6 @@
 <script lang="ts" generics="Props extends Record<string, unknown>">
 	import type { Component } from 'svelte';
-	import { QueryClientProvider } from '@tanstack/svelte-query';
+	import { QueryClientProvider, type QueryClient } from '@tanstack/svelte-query';
 	import { provideApi, provideShell, type ShellServices } from '#lib/app-context.js';
 	import type { LabelloApi } from '#lib/api/client.js';
 	import type { DatasetSummary } from '#lib/api/contract.js';
@@ -22,6 +22,7 @@
 		userId,
 		catalog,
 		catalogState = 'success',
+		client = createQueryClient(),
 		canCreateDatasets = true,
 		header = false
 	}: {
@@ -30,13 +31,13 @@
 		api: LabelloApi;
 		userId: string;
 		catalog: DatasetSummary[];
+		client?: QueryClient;
 		canCreateDatasets?: boolean;
 		catalogState?: ShellServices['catalogState'];
 		/** Also mount the header's Activity, which keeps the shared job list current. */
 		header?: boolean;
 	} = $props();
 
-	const client = createQueryClient();
 	// svelte-ignore state_referenced_locally
 	provideApi(api);
 	provideShell({
