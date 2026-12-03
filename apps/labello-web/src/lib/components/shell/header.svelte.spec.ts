@@ -1,6 +1,6 @@
 import type { ComponentProps } from 'svelte';
 import { describe, it, expect, vi } from 'vitest';
-import { page, userEvent } from 'vitest/browser';
+import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { createLabelloApi } from '#lib/api/client.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
@@ -15,7 +15,7 @@ const catalog = [
 const userId = 'scenario-admin';
 const client = () => createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
 describe('workspace header', () => {
-	it('shows only members active in the selected authorized dataset and restores focus', async () => {
+	it('summarizes only holders and datasets in the selected grant', async () => {
 		const api = client();
 		api.presence = () =>
 			Promise.resolve({
@@ -41,15 +41,7 @@ describe('workspace header', () => {
 			inner: { userId, datasetId: 'robots' }
 		});
 		const trigger = page.getByRole('button', { name: 'Presence: 1 active labeler' });
-		await trigger.click();
-		const popup = page.getByRole('dialog', { name: 'Presence' });
-		await expect.element(popup).toBeVisible();
-		expect(popup.element().textContent).toContain('scenario-admin');
-		expect(popup.element().textContent).toContain('(you)');
-		expect(popup.element().textContent).not.toContain('Other lab');
-		expect(popup.element().textContent).not.toContain('other-holder');
-		await userEvent.keyboard('{Escape}');
-		await expect.element(trigger).toHaveFocus();
+		await expect.element(trigger).toHaveAttribute('title', 'scenario-admin · Robots');
 	});
 	it('uses the workspace sample for confirmed counts, even when scoring is unsupported', async () => {
 		const api = client();
