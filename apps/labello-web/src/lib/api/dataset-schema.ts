@@ -44,6 +44,11 @@ export interface DatasetSchema {
 	name: string;
 	classes: SchemaClass[];
 	tasks: SchemaTask[];
+	/**
+	 * Pose workflows whose points the stored poses are pinned to. `null` on
+	 * storage versions that don't pin them.
+	 */
+	pinnedLayouts: string[] | null;
 }
 
 type Json = Record<string, unknown>;
@@ -119,7 +124,11 @@ export function decodeDatasetSchema(value: unknown): DatasetSchema {
 				description: typeof item.description === 'string' ? item.description : null
 			};
 		}),
-		tasks: list(dataset.tasks, 'dataset').map(decodeTask)
+		tasks: list(dataset.tasks, 'dataset').map(decodeTask),
+		pinnedLayouts:
+			typeof dataset.schemaVersion === 'number' && dataset.schemaVersion >= 4
+				? Object.keys(record(dataset.poseTemplates ?? {}, 'dataset'))
+				: null
 	};
 }
 

@@ -93,6 +93,7 @@
 	import SaveStatus from './SaveStatus.svelte';
 	import StrandedChanges from './StrandedChanges.svelte';
 	import SwitchSuggestion from './SwitchSuggestion.svelte';
+	import TutorialDialog from './TutorialDialog.svelte';
 	import WorkCanvas from './WorkCanvas.svelte';
 	import WorkFeedback from './WorkFeedback.svelte';
 	import WorkflowChooser from './WorkflowChooser.svelte';
@@ -306,6 +307,12 @@
 		excluding = !!disposition;
 	}
 
+	// The reason was for the box on screen: it never reaches the next one.
+	$effect(() => {
+		void [shown?.imageId, shown?.assignmentId];
+		untrack(() => (excluding = false));
+	});
+
 	function proposeDisposition(
 		disposition: OriginalDisposition,
 		replacement: Parameters<typeof withDisposition>[2]
@@ -505,6 +512,9 @@
 		enabled: () => !!shown
 	});
 
+	let tutorialOpen = $state(false);
+	offerAction('openTutorial', { run: () => (tutorialOpen = true), enabled: () => !!task });
+
 	// --- workflows: open, switch, suggest ---------------------------------------------
 
 	const route = $derived(
@@ -581,6 +591,10 @@
 	}
 
 	let choices = $state.raw<QueueChoices | undefined>();
+	let choicesAt = $state.raw<WorkflowSelection | undefined>();
+	/** Whether the answer is about the workflow on screen; the workflow list outlives a switch. */
+	const answered = $derived(sameSelection(choicesAt, selection));
+	const exhausted = $derived(answered && !!choices?.exhausted);
 	let stayed = $state.raw<Set<string>>(new Set());
 	/** Stay here quiets the strip until the next item boundary, whatever the server suggests next. */
 	let quietAt = $state(-1);
@@ -591,7 +605,9 @@
 		const request = ++choicesFor;
 		const result = await work.queueChoices(at, stayHere);
 		if (request !== choicesFor || !sameSelection(at, selection)) return;
-		if (result?.ok) choices = result.value;
+		if (!result?.ok) return;
+		choices = result.value;
+		choicesAt = at;
 	}
 
 	// Ask at every item boundary and whenever the queue runs out (A1).
@@ -606,7 +622,7 @@
 	});
 
 	const suggestion = $derived.by(() => {
-		const suggested = choices?.suggestedTaskId;
+		const suggested = answered ? choices?.suggestedTaskId : undefined;
 		if (!suggested || !selection || suggested === selection.taskId || stayed.has(suggested))
 			return undefined;
 		if (quietAt === work.boundaries) return undefined;
@@ -636,9 +652,8 @@
 	// suggested workflow without a press.
 	$effect(() => {
 		const next = suggestion;
-		const exhausted = view.kind === 'empty' && !!choices?.exhausted;
 		const allowed = !!choices?.continueWithOtherWorkflows;
-		if (!next || !exhausted || !allowed) return;
+		if (!next || view.kind !== 'empty' || !exhausted || !allowed) return;
 		untrack(() => {
 			continuing = {
 				datasetId,
@@ -678,6 +693,7 @@
 		{ id: 'redo' },
 		...(canDelete ? [{ id: 'deleteObject' as const }] : []),
 		{ id: 'loadOriginalDetail' },
+		{ id: 'openTutorial' },
 		{ id: 'zoomOut' }
 	]);
 
@@ -941,8 +957,8 @@
 							{@const nothing = kind === 'review' ? workspace.review.empty : copy.empty}
 							<OutcomeNotice
 								state="complete"
-								title={choices?.exhausted ? workspace.exhausted.title : nothing.title}
-								body={choices?.exhausted ? workspace.exhausted.body : nothing.body}
+								title={exhausted ? workspace.exhausted.title : nothing.title}
+								body={exhausted ? workspace.exhausted.body : nothing.body}
 							>
 								{#snippet actions()}
 									<OfferedActionButton id="checkForWork" run={() => work.checkAgain(selection)} />
@@ -1157,6 +1173,10 @@
 		{/if}
 	</div>
 </div>
+
+{#if task}
+	<TutorialDialog bind:open={tutorialOpen} {datasetId} {task} />
+{/if}
 
 <ExcludeDialog
 	bind:open={excluding}

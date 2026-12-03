@@ -5,9 +5,10 @@
 	import { navigating, page } from '$app/state';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { createLabelloApi, type ApiFailure } from '#lib/api/client.js';
+	import { unwrap } from '#lib/api/errors.js';
 	import type { BuildIdentity, DatasetSummary } from '#lib/api/contract.js';
 	import { provideApi, provideShell, provideWork, type ShellServices } from '#lib/app-context.js';
-	import { offerAction } from '#lib/actions/registry.svelte.js';
+	import { offerAction, useActions } from '#lib/actions/registry.svelte.js';
 	import { clientBuild, reloadPage } from '#lib/build/identity.js';
 	import { BuildUpdate, SaveBarrier, type HoldReason } from '#lib/build/update.svelte.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
@@ -20,6 +21,7 @@
 	import { safeNext, signInPath } from '#lib/navigation/next.js';
 	import { overlayFrom, withOverlay, type Overlay } from '#lib/navigation/overlays.js';
 	import { queryKeys } from '#lib/query.js';
+	import { PreferencesEditor, providePreferences } from '#lib/settings/preferences.svelte.js';
 	import { shell, work as workCopy } from '#lib/strings/en.js';
 	import { WorkCoordinator } from '#lib/work/coordinator.svelte.js';
 	import { workSessionGuard } from '#lib/work/session-barrier.js';
@@ -29,6 +31,7 @@
 	import { Dialog } from '#lib/components/ui/dialog/index.js';
 	import OutcomeNotice from '#lib/components/work/OutcomeNotice.svelte';
 	import CommandSearch from '#lib/components/actions/CommandSearch.svelte';
+	import SettingsPanel from '#lib/components/settings/SettingsPanel.svelte';
 	import AccessNotice from './AccessNotice.svelte';
 	import AccountNotice from './AccountNotice.svelte';
 	import AppBar from './AppBar.svelte';
@@ -72,14 +75,17 @@
 		staleTime: 60_000,
 		refetchOnWindowFocus: true
 	}));
+	// Effects follow the answer itself. A failed read keeps the last one, and
+	// observing that again would ask the server again, without end.
+	const answer = $derived(sessionQuery.data);
 	// While another tab's session change is unconfirmed, nothing account-scoped
 	// renders and no work runs: the tab shows no account at all.
-	const session = $derived(identity.uncertain ? undefined : sessionQuery.data);
+	const session = $derived(identity.uncertain ? undefined : answer);
 	const owner = $derived(sessionOwner(session));
 	const signedIn = $derived(session?.kind === 'signedIn' ? session.info : undefined);
 
 	$effect(() => {
-		const current = sessionQuery.data;
+		const current = answer;
 		if (current) untrack(() => identity.observe(current));
 	});
 
@@ -93,6 +99,30 @@
 		enabled: !!owner
 	}));
 	const catalog = $derived(owner ? catalogQuery.data : undefined);
+
+	// --- preferences --------------------------------------------------------------
+
+	const preferences = providePreferences(
+		new PreferencesEditor(
+			(body) => api.preferences.save(body),
+			(value) => queryClient.setQueryData(queryKeys.preferences(value.userId), value)
+		)
+	);
+	const preferencesQuery = createQuery(() => ({
+		queryKey: queryKeys.preferences(owner ?? ''),
+		queryFn: async () => unwrap(await api.preferences.read()),
+		enabled: !!owner
+	}));
+	const savedPreferences = $derived(owner ? preferencesQuery.data : undefined);
+	$effect(() => {
+		const current = savedPreferences;
+		untrack(() => preferences.receive(current ?? null));
+	});
+	const actionRegistry = useActions();
+	$effect(() => {
+		actionRegistry.overrides = preferences.overrides;
+		actionRegistry.panModifier = preferences.panModifier;
+	});
 
 	// --- live stream -------------------------------------------------------------
 
@@ -243,7 +273,7 @@
 
 	function currentTarget(): SignOutTarget | undefined {
 		if (identity.uncertain) return undefined;
-		const current = sessionQuery.data;
+		const current = answer;
 		if (current?.kind !== 'signedIn') return undefined;
 		const { account, csrfToken } = current.info;
 		return { owner: account.userId, name: account.displayName, csrfToken };
@@ -554,7 +584,14 @@
 </div>
 
 {#if signedIn}
-	<OverlayHost {overlay} onclose={closeOverlay} {returnFocus} />
+	<OverlayHost {overlay} onclose={closeOverlay} {returnFocus}>
+		{#snippet settings()}
+			<SettingsPanel
+				failed={preferencesQuery.isError}
+				retry={() => void preferencesQuery.refetch()}
+			/>
+		{/snippet}
+	</OverlayHost>
 	<CommandSearch />
 {/if}
 

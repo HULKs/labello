@@ -52,6 +52,7 @@ export class ConversionForm {
 
 	/** One operation per decision, kept when its answer was lost so a retry is the same start. */
 	#operation: { key: string; id: string } | undefined;
+	#stopped = false;
 
 	constructor(
 		readonly datasetId: string,
@@ -59,6 +60,11 @@ export class ConversionForm {
 		private readonly schema: () => DatasetSchema | undefined,
 		private readonly manifest: () => CapabilityManifest | undefined
 	) {}
+
+	/** The panel closed: requests on their way land, nothing follows them. */
+	stop(): void {
+		this.#stopped = true;
+	}
 
 	#pairs(): [string, string][] {
 		return (this.manifest()?.conversions ?? [])
@@ -128,7 +134,8 @@ export class ConversionForm {
 		this.source = taskId;
 		this.newId = '';
 		this.autofill();
-		this.submitState = 'idle';
+		// A start on its way stays the only one.
+		if (this.submitState !== 'submitting') this.submitState = 'idle';
 	}
 
 	#freeId(base: string): string {
@@ -167,6 +174,7 @@ export class ConversionForm {
 		const destination = this.destinations.find((entry) => entry.taskId === task.destinationTask);
 		if (task.copyWorkflow || destination?.guideTaskId !== task.sourceTask) return false;
 		for (const { taskId } of this.templates) {
+			if (this.#stopped) return false;
 			if (taskId === task.destinationTask) continue;
 			const answer = await this.routes.dryRun({ ...task, copyWorkflow: taskId });
 			if (!answer.ok || !(answer.value.images || !answer.value.blockers.length)) continue;
@@ -193,7 +201,7 @@ export class ConversionForm {
 	}
 
 	async refresh(force = false): Promise<boolean> {
-		if (this.counting) return false;
+		if (this.counting || this.#stopped) return false;
 		if (force) this.previewKey = null;
 		this.counting = true;
 		try {
@@ -225,9 +233,10 @@ export class ConversionForm {
 	async submit(): Promise<JobResource | null> {
 		if (this.submitState === 'submitting' || this.blockedBy) return null;
 		this.submitState = 'submitting';
+		const task = this.task!;
+		const started = this.key;
 		for (let attempt = 0; attempt < 2; attempt += 1) {
 			const shown = this.preview!;
-			const task = this.task!;
 			const key = JSON.stringify([task, shown.revision]);
 			if (this.#operation?.key !== key) this.#operation = { key, id: newOperationId() };
 			const answer = await this.routes.start({
@@ -246,7 +255,8 @@ export class ConversionForm {
 				return null;
 			}
 			if (!(await this.refresh(true)) || outcomeOf(this.preview!) !== outcomeOf(shown)) break;
-			if (this.blockedBy) break;
+			// Only the conversion that was asked for starts, not one chosen since.
+			if (this.blockedBy || this.#stopped || this.key !== started) break;
 		}
 		this.submitState = 'changed';
 		return null;

@@ -318,6 +318,28 @@ Inspector, or place the missing pose on the canvas, as part of one correction.
 The server accepts a pose only when every point has an answer and one is on the
 image. A scene adapter's `unfinished` says what is missing beside the decision.
 
+## Administration and settings
+
+`admin/+layout.svelte` mounts `AdminShell` per account and dataset. It owns the
+section navigation and one `ConfigurationEditor` that every section edits. Save
+sends all staged changes as one revision-checked write. A conflict offers to
+reapply them on top of what someone else saved. Staged changes stay on the
+device, keyed by account and dataset, and are restored only after the server has
+authorized the person again. A section that doesn't edit the configuration
+(exports, snapshots) renders inside the shell and ignores the editor.
+
+Class and workflow IDs are generated and fixed. On storage version 4 the points
+of existing pose workflows are locked, because the configuration route can't
+change a pinned layout.
+
+Image uploads (`lib/admin/image-upload.svelte.ts`) belong to the admin area: they
+continue while another section is open and stop when the area closes.
+
+Settings is the shell's overlay. `PreferencesEditor` stages shortcuts and
+preferences; the action registry follows only what is saved. Specs of these
+classes are `*.svelte.spec.ts`, because the Node project compiles runes for the
+server, where `const copy = $state.snapshot(value)` keeps the live object.
+
 ## Canvas and the box editor
 
 `src/lib/canvas/` is the annotation canvas (decision 04). It is a pure editor

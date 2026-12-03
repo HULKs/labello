@@ -5,6 +5,7 @@
  */
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import type {
+	Configuration,
 	ConversionPreview,
 	ConvertTask,
 	ErrorEnvelope,
@@ -12,6 +13,7 @@ import type {
 	StartConversion
 } from '#lib/api/contract.js';
 import { recorded } from './fixtures.js';
+import { workbenchSchema } from './workbench.js';
 
 const api = (path: string) => `*/api${path}`;
 
@@ -20,14 +22,156 @@ export interface AdministrationControls {
 	staleNext?: 'same' | 'different';
 	/** Every accepted start. */
 	started: StartConversion[];
+	/** Someone else saves the dataset's settings before the next save arrives. */
+	otherAdminSaves?: (configuration: Configuration) => void;
+	/** Every accepted save. */
+	saved: Configuration[];
+	/** The files of every upload request. */
+	uploaded: string[][];
 }
 
-export const administrationControls = (): AdministrationControls => ({ started: [] });
+export const administrationControls = (): AdministrationControls => ({
+	started: [],
+	saved: [],
+	uploaded: []
+});
 
 const stale: ErrorEnvelope = {
 	...recorded.conflict,
 	fieldErrors: [{ path: 'revision', code: 'staleRevision', params: {} }]
 };
+
+const people = [
+	['scenario-admin', 'Ada Admin', null],
+	['kim', 'Kim Lee', 'kimlee'],
+	['rafael', 'Rafael Sousa', 'rsousa'],
+	['mira', 'Mira Holm', null]
+] as const;
+
+/** The configuration behind `workbenchSchema`. */
+function configuration(): Configuration {
+	return {
+		expectedRevision: 'configuration-1',
+		name: workbenchSchema.name,
+		imageRoots: ['images'],
+		labelClasses: structuredClone(workbenchSchema.labelClasses),
+		tasks: workbenchSchema.tasks.map(({ review, ...task }) => ({
+			manualBoxGuideMigration: null,
+			...structuredClone(task),
+			reviewWorkflow: review.workflow
+		})) as unknown as Configuration['tasks'],
+		members: {
+			'scenario-admin': ['data_admin', 'annotator', 'reviewer'],
+			kim: ['annotator'],
+			rafael: ['reviewer']
+		},
+		preloadQueueSize: 2,
+		historyDepth: 5,
+		maxPendingOverviews: null,
+		switchDwell: 8,
+		boundingBoxVisibility: { iouThreshold: 0.9 },
+		prelabelConfigs: []
+	};
+}
+
+const rejectedColor = (path: string): ErrorEnvelope => ({
+	code: 'validation',
+	message: 'Invalid configuration',
+	requestId: 'scenario-color',
+	fieldErrors: [{ path, code: 'classColor.grassHue', params: { nearest: '#0dcaa9' } }]
+});
+
+/** One detection model, `robots.onnx`; every other name is missing. */
+const inspection = {
+	modelDigest: 'b3:robots',
+	inputSize: 640,
+	problem: null,
+	outputs: [
+		{
+			tensor: { name: 'output0', dataType: 'float32', shape: [1, 6, 8400] },
+			profile: { classCount: 2, classNames: ['robot', 'goal post'], keypointCount: 0 },
+			problem: null
+		}
+	]
+};
+
+function configurationHandlers(datasetId: string, controls: AdministrationControls): HttpHandler[] {
+	let current = configuration();
+	let saves = 1;
+	const next = () => `configuration-${(saves += 1)}`;
+	let scan: JobResource | undefined;
+	const at = (path: string) => api(`/datasets/${datasetId}${path}`);
+	return [
+		http.get(at('/configuration'), () => HttpResponse.json(current)),
+		http.put(at('/configuration'), async ({ request }) => {
+			const body = (await request.json()) as Configuration;
+			if (controls.otherAdminSaves) {
+				current = structuredClone(current);
+				controls.otherAdminSaves(current);
+				current.expectedRevision = next();
+				controls.otherAdminSaves = undefined;
+			}
+			if (body.expectedRevision !== current.expectedRevision)
+				return HttpResponse.json(recorded.conflict, { status: 409 });
+			const green = body.labelClasses.findIndex((entry) => entry.color === '#00ff00');
+			if (green >= 0)
+				return HttpResponse.json(rejectedColor(`labelClasses[${green}].color`), { status: 400 });
+			current = { ...body, expectedRevision: next() };
+			controls.saved.push(current);
+			return HttpResponse.json(current);
+		}),
+		http.get(at('/users'), () =>
+			HttpResponse.json(
+				people.map(([userId, displayName, githubLogin]) => ({
+					account: { userId, displayName, githubLogin },
+					roles: current.members[userId] ?? []
+				}))
+			)
+		),
+		http.post(at('/prelabel-model-check'), async ({ request }) => {
+			const { location } = (await request.json()) as { location: string };
+			return location === 'robots.onnx'
+				? HttpResponse.json(inspection)
+				: HttpResponse.json(recorded.errorEnvelope, { status: 404 });
+		}),
+		http.post(at('/uploads'), async ({ request }) => {
+			const files = (await request.formData()).getAll('files') as File[];
+			controls.uploaded.push(files.map((file) => file.name));
+			return HttpResponse.json({});
+		}),
+		http.post(api('/jobs/ingest'), () => {
+			scan = {
+				id: 'ingest-job',
+				kind: 'ingest',
+				dataset: datasetId,
+				creator: 'scenario-admin',
+				phase: 'finished',
+				outcome: 'completed',
+				cancelable: false,
+				diagnosticsLink: '',
+				payload: {
+					ingest: { newImages: 2, duplicateFiles: 1, detachedImages: 0, unreadable: 0 }
+				},
+				progress: { processed: 3, total: 3 }
+			} as unknown as JobResource;
+			return HttpResponse.json(scan);
+		}),
+		http.get(api('/jobs'), ({ request }) =>
+			new URL(request.url).searchParams.get('kind') === 'ingest'
+				? HttpResponse.json(scan ? [scan] : [])
+				: undefined
+		),
+		// The second example is missing on purpose.
+		http.get(at('/tasks/:taskId/tutorial-images/:index'), ({ params }) =>
+			params.index === '0'
+				? new HttpResponse(
+						'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 240"><path fill="#4b5563" d="M0 0h400v240H0z"/><path fill="#d1d5db" d="M150 50h100v150H150z"/><path fill="none" stroke="#ff5fd2" stroke-width="4" d="M146 46h108v158H146z"/></svg>',
+						{ headers: { 'content-type': 'image/svg+xml' } }
+					)
+				: new HttpResponse(null, { status: 404 })
+		)
+	];
+}
 
 export function administrationHandlers(
 	datasetId: string,
@@ -65,6 +209,7 @@ export function administrationHandlers(
 	}
 
 	return [
+		...configurationHandlers(datasetId, controls),
 		http.post(api('/jobs/conversion/dry-run'), async ({ request }) =>
 			HttpResponse.json(preview((await request.json()) as ConvertTask))
 		),

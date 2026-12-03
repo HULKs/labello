@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack, type Snippet } from 'svelte';
 	import type { WorkKind, WorkspaceItem } from '#lib/api/contract.js';
+	import { useActions } from '#lib/actions/registry.svelte.js';
 	import type { RegisteredEditor } from '#lib/canvas/editors/module.js';
 	import type { ImageSource } from '#lib/canvas/image-source.svelte.js';
 	import BoxOverlay from '#lib/canvas/tools/box/BoxOverlay.svelte';
@@ -59,6 +60,8 @@
 		onedit: (content: WorkContent) => void;
 		status?: Snippet<[{ phase: 'idle' | 'loading' | 'ready' | 'failed' }]>;
 	} = $props();
+
+	const actions = useActions();
 
 	const guideEditor = new BoxEditor({ readOnly: true });
 	let scene: Scene | undefined;
@@ -149,6 +152,7 @@
 	phase={source.phase}
 	tool={current}
 	interactive={!!current}
+	panModifier={actions.panModifier}
 	label={canvasCopy.label}
 	{status}
 	class="min-h-0 flex-1"

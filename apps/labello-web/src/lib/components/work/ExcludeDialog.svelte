@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import type { ExclusionCategory } from '#lib/api/contract.js';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -35,8 +36,10 @@
 	let note = $state('');
 	$effect(() => {
 		if (!open) return;
-		reason = initial?.reason ?? '';
-		note = initial?.note ?? '';
+		untrack(() => {
+			reason = initial?.reason ?? '';
+			note = initial?.note ?? '';
+		});
 	});
 
 	const used = $derived(utf8Length(note.trim()));

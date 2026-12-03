@@ -313,11 +313,35 @@ function sessionHandlers(options: SessionOptions, events = new ScenarioEvents())
 		`labello.dev.scenarioSession.${options.scenario}`,
 		{ signedIn: options.signedInAtStart === false ? null : 0, logins: 0 }
 	);
+	const preferences = new SharedState<Record<string, object>>(
+		`labello.dev.scenarioPreferences.${options.scenario}`,
+		{}
+	);
 	const current = () => {
 		const index = state.get().signedIn;
 		return index === null ? undefined : accounts[index % accounts.length];
 	};
 	return [
+		http.get(api('/keybindings'), () => {
+			const account = current();
+			if (!account) return envelope(401, unauthenticated);
+			return HttpResponse.json(
+				preferences.get()[account.userId] ?? {
+					schemaVersion: 1,
+					userId: account.userId,
+					bindings: {},
+					panDragModifier: 'control',
+					continueWithOtherWorkflows: false
+				}
+			);
+		}),
+		http.put(api('/keybindings'), async ({ request }) => {
+			const account = current();
+			if (!account) return envelope(401, unauthenticated);
+			const saved = (await request.json()) as object;
+			preferences.set({ ...preferences.get(), [account.userId]: saved });
+			return HttpResponse.json(saved);
+		}),
 		http.get(api('/me'), async () => {
 			if (sessionUnreachableHere()) return HttpResponse.error();
 			const account = current();

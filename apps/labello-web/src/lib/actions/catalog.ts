@@ -399,6 +399,12 @@ const specs = {
 	// Conversion panel (package 34).
 	startConversion: { context: 'data', group: 'data', overflow: 'pinned' },
 	cancelConversion: { context: 'data', group: 'data', overflow: 3 },
+	// Administration and settings (package 40).
+	saveConfiguration: { context: 'data', group: 'data', overflow: 'pinned' },
+	discardConfiguration: { context: 'data', group: 'data', overflow: 1 },
+	uploadImages: { context: 'data', group: 'data', overflow: 'pinned' },
+	scanImages: { context: 'data', group: 'data', overflow: 1 },
+	savePreferences: { context: 'data', group: 'data', overflow: 'pinned' },
 	searchActions: {
 		shortcuts: ['Primary+K'],
 		context: 'global',

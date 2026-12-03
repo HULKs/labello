@@ -11,6 +11,7 @@ import {
 import { ActivationGate, keyPress, pointerPress, type PressId } from './activation-gate.js';
 import {
 	chordFromEvent,
+	chordFromMouse,
 	chordsEqual,
 	isApplePlatform,
 	suppressesMetaKeyup,
@@ -118,6 +119,8 @@ export function shortcutSuppression(
 export class ActionRegistry {
 	#handlers = new SvelteMap<ActionId, ActionHandler[]>();
 	overrides = $state<BindingOverrides>({});
+	/** The account's modifier for dragging the image. */
+	panModifier = $state<'Control' | 'Alt' | 'Shift' | 'Meta'>('Control');
 	readonly apple: boolean;
 	/** Meta's release ends the keys pressed with it (`suppressesMetaKeyup`). */
 	readonly metaKeyupSuppressed: boolean;
@@ -326,6 +329,22 @@ export class ActionRegistry {
 		this.#gate.pointerUp(event.pointerId);
 		this.#lastPointer = event.pointerId;
 		this.#handling(pointerPress(event.pointerId));
+	}
+
+	/**
+	 * Window `mouseup` of a secondary button, for shortcuts saved to one. The
+	 * browser's own Back and Forward on the side buttons happen here too.
+	 */
+	handleMouseup(event: MouseEvent): boolean {
+		const chord = chordFromMouse(event, this.apple);
+		const action = chord && !event.defaultPrevented ? this.#match(chord) : undefined;
+		if (!action) return false;
+		const target = event.target instanceof Element ? event.target : null;
+		if (target?.closest(overlayRoles) || (target && isTextEntry(target))) return false;
+		if (document.querySelector('[aria-modal="true"]')) return false;
+		event.preventDefault();
+		this.activate(action.id);
+		return true;
 	}
 
 	/** Window capture-phase `pointercancel`. */

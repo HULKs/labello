@@ -305,6 +305,11 @@ test.describe('account changes', () => {
 		await expect(accountButton(second, 'Scenario annotator')).toHaveCount(0);
 		await expect(second.getByRole('heading', { name: 'Pitch frames' })).toHaveCount(0);
 
+		// A failed check waits for the person instead of asking again and again.
+		const reads = counter(second, /\/api\/me$/);
+		await second.waitForTimeout(1_000);
+		expect(reads.count).toBeLessThanOrEqual(1);
+
 		await second.evaluate(() => sessionStorage.removeItem('labello.dev.unreachableSession'));
 		await second.getByRole('button', { name: 'Check again' }).click();
 		await expect(accountButton(second, 'Scenario admin')).toBeVisible();

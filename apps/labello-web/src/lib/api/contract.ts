@@ -36,6 +36,8 @@ export type SessionInfo = Schemas['SessionInfo'];
 export type SessionAccount = Schemas['SessionAccount'];
 export type DatasetSummary = Schemas['DatasetSummary'];
 export type DatasetRole = Schemas['DatasetRole'];
+export type Configuration = Schemas['Configuration'];
+export type FieldError = Schemas['FieldError'];
 export type SessionEvent = Schemas['SessionEvent'];
 
 /**

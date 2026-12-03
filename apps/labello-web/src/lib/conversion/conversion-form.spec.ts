@@ -105,6 +105,21 @@ describe('conversion form', () => {
 		expect(filled.preview?.pending).toBe(4);
 	});
 
+	it('starts once, and never a conversion chosen while the first was on its way', async () => {
+		const sent: StartConversion[] = [];
+		const filled = form([preview('1'), preview('2')], [stale], sent);
+		await filled.refresh();
+		const starting = filled.submit();
+		filled.chooseSource('ball-boxes');
+		expect(filled.submitState).toBe('submitting');
+		expect(await filled.submit()).toBeNull();
+		filled.chooseSource('robot-boxes');
+		filled.destination = newWorkflow;
+		expect(await starting).toBeNull();
+		expect(sent).toHaveLength(1);
+		expect(sent[0]!.task.destinationTask).toBe('robot-pose');
+	});
+
 	it('retries a lost start as the same operation', async () => {
 		const sent: StartConversion[] = [];
 		const job = { id: 'job' } as JobResource;

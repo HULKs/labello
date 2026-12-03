@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
 	import { useApi, useShell } from '#lib/app-context.js';
@@ -50,6 +50,12 @@
 			)
 	);
 
+	let closed = false;
+	onDestroy(() => {
+		closed = true;
+		form.stop();
+	});
+
 	$effect(() => {
 		if (!schema.data || !capabilities.data) return;
 		untrack(() => form.autofill());
@@ -92,7 +98,7 @@
 
 	async function start() {
 		const job = await form.submit();
-		if (!job) return;
+		if (!job || closed) return;
 		feedback.toast(copy.started);
 		remember(job);
 		void form.refresh(true);
@@ -101,6 +107,7 @@
 	async function cancel() {
 		if (!active) return;
 		const answer = await api.conversions.cancel(active.id);
+		if (closed) return;
 		if (answer.ok) remember(answer.value);
 		else feedback.toast(copy.cancelFailed, { tone: 'error' });
 	}
