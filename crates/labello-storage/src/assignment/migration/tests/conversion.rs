@@ -716,6 +716,144 @@ async fn conversion_transfers_only_outstanding_pass_items_to_current_leases() {
     let after = repo.load_image_state(&f.image_id).await.unwrap();
     assert!(after.workflow_pending_objects(&f.task_id).is_empty());
     assert_eq!(before.annotations, after.annotations);
+    let overview_selection = labello_domain::WorkflowSelection {
+        variant: labello_domain::WorkflowVariant::Overview,
+        ..selection
+    };
+    let ItemClaim::Claimed(overview) = repo
+        .acquire_workspace_item(&f.annotator, &overview_selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected overview");
+    };
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: overview.generation,
+    };
+    let overview = repo
+        .display_workspace_item(&f.annotator, context(&overview.assignment), &lease)
+        .await
+        .unwrap();
+    let guides = &overview
+        .editor
+        .as_ref()
+        .unwrap()
+        .conversion
+        .as_ref()
+        .unwrap()
+        .guides;
+    let group = &guides.last().unwrap().disposition;
+    let revisit = AnnotationIntent::RevisitGuide {
+        object_group_id: group.object_group_id.clone(),
+        expected_disposition_version: group.version,
+    };
+    let wrong = Workspace("other-tab".into());
+    let wrong_lease = WorkspaceLease {
+        workspace: &wrong,
+        generation: lease.generation,
+    };
+    for (actor, binding, revision) in [
+        (&f.annotator, &wrong_lease, overview.revision.as_str()),
+        (&f.reviewers[0], &lease, overview.revision.as_str()),
+        (&f.annotator, &lease, "stale-revision"),
+    ] {
+        assert!(
+            repo.annotation_command(
+                None,
+                actor,
+                context(&overview.assignment),
+                binding,
+                revision,
+                "revisit",
+                &revisit
+            )
+            .await
+            .is_err()
+        );
+    }
+    let before_revisit = repo.load_image_state(&f.image_id).await.unwrap();
+    for _ in 0..2 {
+        assert!(matches!(
+            repo.annotation_command(
+                None,
+                &f.annotator,
+                context(&overview.assignment),
+                &lease,
+                &overview.revision,
+                "revisit",
+                &revisit
+            )
+            .await
+            .unwrap(),
+            CommandResult::Committed(_)
+        ));
+    }
+    let ItemClaim::Claimed(resumed) = repo
+        .acquire_workspace_item(&f.annotator, &overview_selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("reload must resume the displayed conversion Overview");
+    };
+    assert_eq!(
+        resumed.assignment.assignment_id,
+        overview.assignment.assignment_id
+    );
+    assert_eq!(resumed.generation, lease.generation);
+    assert!(resumed.writable);
+    let selected = repo
+        .display_workspace_item(&f.annotator, context(&overview.assignment), &lease)
+        .await
+        .unwrap();
+    assert_eq!(
+        selected
+            .editor
+            .as_ref()
+            .unwrap()
+            .guide
+            .as_ref()
+            .unwrap()
+            .disposition
+            .object_group_id,
+        group.object_group_id
+    );
+    let active = repo.rebuild_image_state(&f.image_id).await.unwrap();
+    assert_eq!(
+        active.migration_dispositions,
+        before_revisit.migration_dispositions
+    );
+    assert_eq!(active.annotations, before_revisit.annotations);
+    for _ in 0..2 {
+        assert!(matches!(
+            repo.annotation_command(
+                None,
+                &f.annotator,
+                context(&overview.assignment),
+                &lease,
+                &selected.revision,
+                "resolve-revisit",
+                &intent
+            )
+            .await
+            .unwrap(),
+            CommandResult::Committed(_)
+        ));
+    }
+    let returned = repo
+        .display_workspace_item(&f.annotator, context(&overview.assignment), &lease)
+        .await
+        .unwrap();
+    assert!(returned.editor.unwrap().guide.is_none());
+    let state = repo.rebuild_image_state(&f.image_id).await.unwrap();
+    assert_eq!(
+        state.workflow_confirmations,
+        before_revisit.workflow_confirmations
+    );
+    assert_eq!(
+        state.migration_cursor(&f.task_id, None).unwrap(),
+        MigrationCursor::FullImage
+    );
     let snapshot = repo.create_snapshot().await.unwrap();
     let member = snapshot
         .files
@@ -996,7 +1134,7 @@ async fn conversion_projects_reviewed_companion_separately_from_canonical_guides
             &f.annotator,
             context(&assignment),
             None,
-            skeleton(0.7),
+            skeleton(1.0 + f32::EPSILON),
             "discovered",
         )
         .await
@@ -1076,6 +1214,160 @@ async fn conversion_projects_reviewed_companion_separately_from_canonical_guides
         link.box_annotation_id.as_str()
     );
     assert_eq!(conversion.companion_reviews[0].version, link.box_version);
+    use crate::assignment::{CommandResult, WorkspaceLease};
+    use labello_contract::annotation_work::AnnotationIntent;
+    let tab = Workspace("discovery-view".into());
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: work.generation,
+    };
+    let work = repo
+        .display_workspace_item(&f.annotator, context(&work.assignment), &lease)
+        .await
+        .unwrap();
+    let command = |version| AnnotationIntent::ReconcileCompanion {
+        annotation_id: pose.to_string(),
+        expected_skeleton_version: discovery.version,
+        expected_box_version: version,
+    };
+    let stale_revision = work.revision.clone();
+    let mut human = repo
+        .load_image_state(&f.image_id)
+        .await
+        .unwrap()
+        .current_annotation(&link.box_annotation_id)
+        .unwrap()
+        .clone();
+    human.version += 1;
+    human.revision_source = RevisionSource::Human {
+        action: HumanRevisionKind::Edited,
+    };
+    repo.append_payload(
+        &f.image_id,
+        &Actor {
+            user_id: f.annotator.clone(),
+            role: DatasetRole::Annotator,
+        },
+        EventPayload::AnnotationVersionCreated {
+            annotation: human.clone(),
+            previous_version: Some(link.box_version),
+            reason: None,
+        },
+    )
+    .await
+    .unwrap();
+    let work = repo
+        .display_workspace_item(&f.annotator, context(&work.assignment), &lease)
+        .await
+        .unwrap();
+    for (revision, expected) in [
+        (stale_revision.as_str(), Some(link.box_version)),
+        (&work.revision, Some(link.box_version)),
+        (&work.revision, None),
+    ] {
+        assert!(
+            repo.annotation_command(
+                None,
+                &f.annotator,
+                context(&work.assignment),
+                &lease,
+                revision,
+                "reconcile",
+                &command(expected)
+            )
+            .await
+            .is_err()
+        );
+    }
+    for _ in 0..2 {
+        assert!(matches!(
+            repo.annotation_command(
+                None,
+                &f.annotator,
+                context(&work.assignment),
+                &lease,
+                &work.revision,
+                "reconcile",
+                &command(Some(human.version))
+            )
+            .await
+            .unwrap(),
+            CommandResult::Committed(_)
+        ));
+    }
+    let state = repo.rebuild_image_state(&f.image_id).await.unwrap();
+    assert!(state.migration_companion_is_derived(&pose));
+    let versions = &state.annotations[&link.box_annotation_id];
+    assert!(versions.contains(&human));
+    assert_eq!(versions.last().unwrap().version, human.version + 1);
+    let selection = labello_domain::WorkflowSelection {
+        task_id: f.guide_task_id.clone(),
+        variant: labello_domain::WorkflowVariant::Objects,
+        kind: AssignmentKind::Annotation,
+    };
+    let ItemClaim::Claimed(box_item) = repo
+        .acquire_workspace_item(&f.annotator, &selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected companion box")
+    };
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: box_item.generation,
+    };
+    let box_item = repo
+        .display_workspace_item(&f.annotator, context(&box_item.assignment), &lease)
+        .await
+        .unwrap();
+    let editor = box_item.editor.unwrap();
+    assert_eq!(
+        editor.annotations[0].annotation_id,
+        link.box_annotation_id.as_str()
+    );
+    let guide = &editor.companion_guides[0];
+    assert_eq!(guide.box_annotation_id, editor.annotations[0].annotation_id);
+    assert_eq!(guide.box_version, human.version + 1);
+    assert_eq!(guide.skeleton_annotation_id, pose.as_str());
+    assert_eq!(guide.skeleton_version, link.skeleton_version);
+    assert_eq!(guide.keypoints[0].name, "nose");
+    let stored_point = state.annotations[&pose]
+        .last()
+        .unwrap()
+        .geometry
+        .as_skeleton()
+        .unwrap()
+        .keypoints[0]
+        .point
+        .unwrap();
+    assert_eq!(stored_point.x, 1.0 + f32::EPSILON);
+    assert!(
+        matches!(guide.keypoints[0].slot, labello_contract::annotation_work::EditorSlot::Positioned{x,..} if x == 1.0)
+    );
+    let mut again = versions.last().unwrap().clone();
+    again.version += 1;
+    again.revision_source = RevisionSource::Human {
+        action: HumanRevisionKind::Edited,
+    };
+    repo.append_payload(
+        &f.image_id,
+        &Actor {
+            user_id: f.annotator.clone(),
+            role: DatasetRole::Annotator,
+        },
+        EventPayload::AnnotationVersionCreated {
+            annotation: again,
+            previous_version: Some(guide.box_version),
+            reason: None,
+        },
+    )
+    .await
+    .unwrap();
+    let refreshed = repo
+        .display_workspace_item(&f.annotator, context(&box_item.assignment), &lease)
+        .await
+        .unwrap();
+    assert!(refreshed.editor.unwrap().companion_guides.is_empty());
 }
 
 #[tokio::test]
@@ -1200,4 +1492,157 @@ async fn conversion_review_overview_can_pose_an_excluded_guide() {
         AnnotationGeometry::Skeleton(skeleton(0.5))
     );
     assert_eq!(repo.rebuild_image_state(&f.image_id).await.unwrap(), after);
+}
+
+#[tokio::test]
+async fn discoveries_commit_and_retry_without_submitting_the_overview() {
+    use crate::assignment::{CommandResult, ItemClaim, Workspace, WorkspaceLease};
+    use labello_contract::annotation_work::{AnnotationIntent, EditorGeometry, EditorSlot};
+    let f = fixture(ReviewWorkflow::Approval, 0).await;
+    let repo = upgrade(&f).await;
+    let jobs = ConversionJobs::new(f._temp.path(), Default::default());
+    let request = input(&f, false);
+    let preview = jobs
+        .preview(&repo, &request, &"admin".into())
+        .await
+        .unwrap();
+    jobs.start(
+        repo.clone(),
+        request,
+        &preview.revision,
+        Uuid::new_v4(),
+        "admin".into(),
+    )
+    .await
+    .unwrap();
+    jobs.shutdown().await;
+    let tab = Workspace("discoveries".into());
+    let selection = labello_domain::WorkflowSelection {
+        task_id: f.task_id.clone(),
+        kind: AssignmentKind::Annotation,
+        variant: labello_domain::WorkflowVariant::Overview,
+    };
+    let ItemClaim::Claimed(overview) = repo
+        .acquire_workspace_item(&f.annotator, &selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected Overview")
+    };
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: overview.generation,
+    };
+    let assignment = overview.assignment;
+    let display = async || {
+        repo.display_workspace_item(&f.annotator, context(&assignment), &lease)
+            .await
+            .unwrap()
+    };
+    let command = async |revision: &str, operation: &str, intent: &AnnotationIntent| {
+        repo.annotation_command(
+            None,
+            &f.annotator,
+            context(&assignment),
+            &lease,
+            revision,
+            operation,
+            intent,
+        )
+        .await
+    };
+    let shown = display().await;
+    let pin = shown
+        .editor
+        .as_ref()
+        .unwrap()
+        .template
+        .as_ref()
+        .unwrap()
+        .revision
+        .clone();
+    let pose = |x| EditorGeometry::Pose {
+        template_revision: pin.clone(),
+        slots: vec![EditorSlot::Positioned { x, y: 0.4 }],
+    };
+    let initial = AnnotationIntent::CreateDiscovery {
+        geometry: pose(0.35),
+    };
+    let CommandResult::DiscoveryChanged(receipt, id) =
+        command(&shown.revision, "first", &initial).await.unwrap()
+    else {
+        panic!("missing discovery receipt")
+    };
+    let after_first = repo.rebuild_image_state(&f.image_id).await.unwrap();
+    assert_eq!(after_first.current_annotation(&id).unwrap().version, 1);
+    assert_eq!(after_first.migration_companion_box(&id).unwrap().version, 1);
+    assert!(
+        matches!(DatasetRepository::new(repo.root()).annotation_command(None, &f.annotator, context(&assignment), &lease, &shown.revision,"first",&initial).await.unwrap(),CommandResult::DiscoveryChanged(replayed, created) if replayed == receipt && created == id)
+    );
+    // A second queued click fails independently. The first discovery remains
+    // durable and the original operation cannot be reused for another geometry.
+    let next = AnnotationIntent::CreateDiscovery {
+        geometry: pose(0.7),
+    };
+    assert!(command(&shown.revision, "next", &next).await.is_err());
+    assert!(command(&shown.revision, "first", &next).await.is_err());
+    assert_eq!(
+        after_first,
+        repo.rebuild_image_state(&f.image_id).await.unwrap()
+    );
+    let shown = display().await;
+    let CommandResult::DiscoveryChanged(_, second) =
+        command(&shown.revision, "next", &next).await.unwrap()
+    else {
+        panic!("missing second discovery")
+    };
+    assert_ne!(id, second);
+    let shown = display().await;
+    let edit = |version| AnnotationIntent::EditDiscovery {
+        annotation_id: id.to_string(),
+        expected_version: version,
+        geometry: pose(0.5),
+    };
+    assert!(command(&shown.revision, "edit", &edit(2)).await.is_err());
+    for _ in 0..2 {
+        assert!(
+            matches!(command(&shown.revision,"edit",&edit(1)).await.unwrap(),CommandResult::DiscoveryChanged(_,edited) if edited == id)
+        );
+    }
+    let edited = repo.rebuild_image_state(&f.image_id).await.unwrap();
+    assert_eq!(edited.current_annotation(&id).unwrap().version, 2);
+    assert_eq!(edited.migration_companion_box(&id).unwrap().version, 2);
+    let shown = display().await;
+    let delete = |version| AnnotationIntent::RemoveDiscovery {
+        annotation_id: id.to_string(),
+        expected_version: version,
+    };
+    assert!(
+        command(&shown.revision, "delete", &delete(1))
+            .await
+            .is_err()
+    );
+    for _ in 0..2 {
+        assert!(
+            matches!(command(&shown.revision,"delete",&delete(2)).await.unwrap(),CommandResult::DiscoveryChanged(_,removed) if removed == id)
+        );
+    }
+    let final_state = repo.rebuild_image_state(&f.image_id).await.unwrap();
+    assert!(final_state.current_annotation(&id).unwrap().deleted);
+    assert!(
+        final_state
+            .current_annotation(&edited.migration_companion_box(&id).unwrap().annotation_id)
+            .unwrap()
+            .deleted
+    );
+    assert!(!final_state.current_annotation(&second).unwrap().deleted);
+    assert!(!final_state.migration_confirmations.contains_key(&f.task_id));
+    assert!(
+        !final_state
+            .workflow_confirmations
+            .contains_key(&assignment.assignment_id)
+    );
+    assert!(final_state.assignments.iter().any(
+        |a| a.assignment_id == assignment.assignment_id && a.status == AssignmentStatus::Active
+    ));
 }

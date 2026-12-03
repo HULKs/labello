@@ -3,6 +3,22 @@ use labello_contract::annotation_work::*;
 use labello_contract::review_work::*;
 use labello_domain::{KeypointState, ReviewCorrectionChange as Change, TemplateRevision};
 
+// Stored poses allow floating-point tolerance at the image boundary. The
+// editor's normalized coordinates use the closed unit interval.
+fn positioned(point: labello_domain::NormalizedPoint) -> EditorSlot {
+    EditorSlot::Positioned {
+        x: point.x.clamp(0.0, 1.0),
+        y: point.y.clamp(0.0, 1.0),
+    }
+}
+
+fn occluded(point: labello_domain::NormalizedPoint) -> EditorSlot {
+    EditorSlot::Occluded {
+        x: point.x.clamp(0.0, 1.0),
+        y: point.y.clamp(0.0, 1.0),
+    }
+}
+
 pub(super) fn history_index(
     history: &[labello_domain::WorkflowHistoryEntry],
     state: &ImageState,
@@ -15,6 +31,30 @@ pub(super) fn history_index(
     history
         .iter()
         .position(|entry| entry.assignment_id == *root && entry.image_id == state.image_id)
+}
+
+/// The displayed Overview lease owns the migration cursor until its selected
+/// guide is resolved. An Objects lease always addresses its captured group.
+pub(super) fn displayed_guide_group(
+    state: &ImageState,
+    task: &TaskId,
+    item: &WorkflowItem,
+) -> StorageResult<Option<labello_domain::ObjectGroupId>> {
+    if !state.conversions.contains_key(task) {
+        return Ok(None);
+    }
+    Ok(match item {
+        WorkflowItem::Object {
+            object: WorkflowObject::Migration { object_group_id },
+        } => Some(object_group_id.clone()),
+        WorkflowItem::Overview => match state.migration_cursor(task, None)? {
+            labello_domain::MigrationCursor::Object {
+                object_group_id, ..
+            } => Some(object_group_id),
+            labello_domain::MigrationCursor::FullImage => None,
+        },
+        _ => None,
+    })
 }
 
 impl DatasetRepository {
@@ -129,12 +169,8 @@ impl DatasetRepository {
                                 .find(|p| &p.name == name)
                                 .map(|k| (&k.state, k.point))
                             {
-                                Some((KeypointState::Visible, Some(p))) => {
-                                    EditorSlot::Positioned { x: p.x, y: p.y }
-                                }
-                                Some((KeypointState::Hidden, Some(p))) => {
-                                    EditorSlot::Occluded { x: p.x, y: p.y }
-                                }
+                                Some((KeypointState::Visible, Some(p))) => positioned(p),
+                                Some((KeypointState::Hidden, Some(p))) => occluded(p),
                                 Some((KeypointState::Absent, _)) if !partial => EditorSlot::Absent,
                                 _ => EditorSlot::Unanswered,
                             }
@@ -149,6 +185,7 @@ impl DatasetRepository {
         };
         let exclusions = state.bounding_box_exclusions();
         let mut annotations = Vec::new();
+        let mut companion_guides = Vec::new();
         let mut suppressed = Vec::new();
         for v in state
             .active_annotations()
@@ -166,6 +203,9 @@ impl DatasetRepository {
                     retained_annotation_id: retained.to_string(),
                 });
             } else {
+                if let Some(guide) = companion_guide(state, v) {
+                    companion_guides.push(guide);
+                }
                 annotations.push(annotation);
             }
         }
@@ -181,6 +221,7 @@ impl DatasetRepository {
                 };
                 if in_scope && annotations.is_empty() && suppressed.is_empty() {
                     suggestions.push(EditorSuggestion {
+                        confidence: suggestion.confidence,
                         suggestion_id: suggestion.suggestion_id.clone(),
                         class_id: suggestion.class_id.to_string(),
                         geometry: geometry(&suggestion.geometry, false)?,
@@ -258,17 +299,16 @@ impl DatasetRepository {
             })
         };
         let selection = state.conversions.get(&a.task_id);
-        let guide = match (selection, item) {
-            (
-                Some(selection),
-                WorkflowItem::Object {
-                    object: WorkflowObject::Migration { object_group_id },
-                },
-            ) => Some(conversion_guide(
-                selection,
-                state.migration_target(&a.task_id, object_group_id)?,
-            )?),
-            _ => None,
+        let guide = if let Some(selection) = selection
+            && (a.kind == AssignmentKind::Annotation || item != &WorkflowItem::Overview)
+        {
+            displayed_guide_group(state, &a.task_id, item)?
+                .map(|group| {
+                    conversion_guide(selection, state.migration_target(&a.task_id, &group)?)
+                })
+                .transpose()?
+        } else {
+            None
         };
         let conversion = selection
             .map(|selection| -> StorageResult<ImageConversion> {
@@ -297,7 +337,9 @@ impl DatasetRepository {
                             annotation_id: pose.annotation_id.to_string(),
                             version: pose.version,
                             box_annotation_id: link.map(|c| c.box_annotation_id.to_string()),
-                            box_version: current.map(|a| a.version),
+                            box_version: link
+                                .and_then(|c| state.current_annotation(&c.box_annotation_id))
+                                .map(|a| a.version),
                             derived_from_version: link.map(|c| c.skeleton_version),
                             companion,
                         }
@@ -393,12 +435,8 @@ impl DatasetRepository {
                             .slots
                             .iter()
                             .map(|s| match s {
-                                labello_domain::PoseSlot::Positioned(p) => {
-                                    EditorSlot::Positioned { x: p.x, y: p.y }
-                                }
-                                labello_domain::PoseSlot::Occluded(p) => {
-                                    EditorSlot::Occluded { x: p.x, y: p.y }
-                                }
+                                labello_domain::PoseSlot::Positioned(p) => positioned(*p),
+                                labello_domain::PoseSlot::Occluded(p) => occluded(*p),
                                 labello_domain::PoseSlot::Absent => EditorSlot::Absent,
                                 labello_domain::PoseSlot::Unanswered => EditorSlot::Unanswered,
                             })
@@ -441,6 +479,28 @@ impl DatasetRepository {
         {
             if guide.is_some() {
                 capabilities.push(AnnotationAction::ResolveGuide);
+            }
+            if overview_confirm
+                && state.assignment_eligible(&a.task_id)
+                && let Some(view) = &conversion
+            {
+                capabilities.push(AnnotationAction::CreateDiscovery);
+                if !view.discoveries.is_empty() {
+                    capabilities.extend([
+                        AnnotationAction::EditDiscovery,
+                        AnnotationAction::RemoveDiscovery,
+                    ]);
+                }
+                if !view.guides.is_empty() {
+                    capabilities.push(AnnotationAction::RevisitGuide);
+                }
+                if view
+                    .discoveries
+                    .iter()
+                    .any(|d| !matches!(d.companion, CompanionStatus::Derived))
+                {
+                    capabilities.push(AnnotationAction::ReconcileCompanion);
+                }
             }
             capabilities.push(AnnotationAction::Leave);
             if history.previous {
@@ -621,6 +681,7 @@ impl DatasetRepository {
             None
         };
         Ok(Some(AnnotationEditor {
+            companion_guides,
             conversion,
             guide,
             review,
@@ -641,6 +702,72 @@ impl DatasetRepository {
             blocked,
         }))
     }
+}
+
+fn companion_guide(
+    state: &ImageState,
+    annotation: &labello_domain::AnnotationVersion,
+) -> Option<CompanionGuide> {
+    let labello_domain::RevisionSource::MigrationSkeleton {
+        annotation_id,
+        version,
+    } = &annotation.revision_source
+    else {
+        return None;
+    };
+    let link = state.migration_companions.get(annotation_id)?;
+    if link.box_annotation_id != annotation.annotation_id
+        || link.skeleton_version != *version
+        || !state.migration_companion_is_derived(annotation_id)
+    {
+        return None;
+    }
+    let source = state.annotations.get(annotation_id)?.iter().find(|a| {
+        a.version == *version
+            && !a.deleted
+            && a.task_id == link.migration_task_id
+            && a.class_id == link.class_id
+    })?;
+    let pose = source.geometry.as_skeleton()?;
+    if !pose.keypoints.iter().any(|k| k.point.is_some()) {
+        return None;
+    }
+    let keypoints = pose
+        .keypoints
+        .iter()
+        .map(|k| {
+            Some(GuideKeypoint {
+                name: k.name.clone(),
+                slot: match (&k.state, k.point) {
+                    (KeypointState::Visible, Some(p)) => positioned(p),
+                    (KeypointState::Hidden, Some(p)) => occluded(p),
+                    (KeypointState::Absent, None) => EditorSlot::Absent,
+                    _ => return None,
+                },
+            })
+        })
+        .collect::<Option<_>>()?;
+    let edges = state
+        .pose_history
+        .as_ref()
+        .and_then(|h| h.annotations.get(annotation_id))
+        .and_then(|versions| versions.get(version))
+        .map(|r| {
+            r.layout
+                .edges
+                .iter()
+                .map(|e| [e.from.clone(), e.to.clone()])
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(CompanionGuide {
+        box_annotation_id: annotation.annotation_id.to_string(),
+        box_version: annotation.version,
+        skeleton_annotation_id: annotation_id.to_string(),
+        skeleton_version: *version,
+        keypoints,
+        edges,
+    })
 }
 
 fn display_disposition(

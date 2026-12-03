@@ -56,6 +56,15 @@ visit without edits completes the history assignment while preserving the origin
 migration confirmation, task completion and review round. Exact retries do not
 create another submission or completion credit; stale digests still reject.
 
+The workspace records each discovery on its displayed annotation Overview lease.
+Create returns the new skeleton ID. An edit or removal supplies that ID and
+its displayed version. The command commits the skeleton and its linked box
+together. Redisplay the same lease after the receipt to obtain current versions.
+Retry a lost response with the same operation ID, revision and input. For rapid
+single-point placement, keep the next click as a separate draft until the first
+save returns its receipt. A failure during the next placement leaves the first
+discovery in the image.
+
 Delete or Remove added object removes the whole selected added skeleton. An
 unsaved addition is discarded locally and immediately returns to the overview.
 A saved addition returns to the overview after the server accepts its deletion;
@@ -158,3 +167,14 @@ Objects. A matching recorded pass item carries forward. Current item leases and
 review assignments keep their existing owners. Canceling setup retains all
 committed selections. Starting the same conversion with a new operation ID
 continues from its saved selections after a fresh preview. A changed source or destination configuration blocks resume.
+
+At annotation Overview, selecting a resolved guide for inspection leaves its
+disposition intact. An explicit revisit records the group on the displayed
+Overview lease. Reloading the queue in its owning workspace returns the same
+active lease and generation, including the selected guide. Another tab for the
+same worker can see the lease read-only. A pending guide prevents a fresh
+Overview claim. Saving or excluding the selected guide against the current
+versions resumes the full-image check.
+A companion reconciliation is a separate decision. It replaces the selected
+discovery's box using the exact pose and box versions shown to the worker.
+Independent box review and the old version's history remain available.
