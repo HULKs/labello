@@ -15937,6 +15937,7 @@
             ],
             "format": "uint64",
             "default": null,
+            "maximum": 9007199254740991,
             "minimum": 0
           },
           "relativePath": {
@@ -15976,6 +15977,7 @@
             "type": "integer",
             "format": "uint64",
             "default": 0,
+            "maximum": 9007199254740991,
             "minimum": 0
           }
         }

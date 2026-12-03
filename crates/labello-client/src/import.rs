@@ -698,6 +698,7 @@ pub struct ImportDiagnosticSourceReference {
     #[serde(default)]
     pub annotation_id: Option<String>,
     #[serde(default)]
+    #[schemars(range(max = 9007199254740991_u64))]
     pub line: Option<u64>,
 }
 
@@ -811,6 +812,7 @@ pub struct ImportDiagnosticsPage {
     #[serde(default)]
     pub next_cursor: Option<String>,
     #[serde(default)]
+    #[schemars(range(max = 9007199254740991_u64))]
     pub total: u64,
 }
 
