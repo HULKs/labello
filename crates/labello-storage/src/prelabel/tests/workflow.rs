@@ -1043,3 +1043,181 @@ async fn failed_predictions_leave_untouched_overview_claimable() {
         WorkflowPreparationStatus::Failed
     );
 }
+
+#[tokio::test]
+async fn review_reset_blocks_first_display_after_success() {
+    use labello_contract::predictions::*;
+    let mut f = prepared_queue(false).await;
+    let user = UserId::from("worker");
+    let selection = WorkflowSelection {
+        task_id: "boxes".into(),
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Objects,
+    };
+    let prefetched = f
+        .repo
+        .claim_workflow_item(&user, &selection, &[])
+        .await
+        .unwrap()
+        .unwrap();
+    let mut metadata = f.repo.load_dataset_config().await.unwrap();
+    metadata.tasks[1].enabled = true;
+    metadata.tasks.swap(0, 1);
+    f.repo.save_dataset(&metadata).await.unwrap();
+    f.service = PrelabelService::new(
+        f.temp.path(),
+        &f.temp.path().join("models"),
+        PrelabelLimits {
+            max_work_items: 1,
+            ..Default::default()
+        },
+        Arc::new(f.runner.clone()),
+    )
+    .await
+    .unwrap();
+    let admin = UserId::from("admin");
+    let request = PredictionScopeRequest {
+        action: ScopeAction::Reset,
+        scope: ScopeSelection::Workflow {
+            workflow_id: "boxes".into(),
+        },
+    };
+    let plan = f
+        .service
+        .prediction_scope_preview(&f.dataset, &f.repo, &admin, &request)
+        .await
+        .unwrap();
+    assert!(plan.retained_results > 0);
+    f.service
+        .change_prediction_scope(
+            &f.dataset,
+            &f.repo,
+            &admin,
+            &ChangePredictionScope {
+                request,
+                revision: plan.revision,
+            },
+        )
+        .await
+        .unwrap();
+    let before = f.repo.load_image_state(&prefetched.image_id).await.unwrap();
+    assert!(matches!(
+        f.repo.display_workflow_item(&user, context(&prefetched)).await,
+        Err(crate::StorageError::AssignmentConflict(reason)) if reason == "prediction was reset before display"
+    ));
+    assert!(
+        f.repo
+            .revalidate_assignment_on_image(
+                &user,
+                &prefetched.assignment_id,
+                &prefetched.image_id,
+                &selection.task_id,
+                selection.kind.clone()
+            )
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        before,
+        f.repo
+            .rebuild_image_state(&prefetched.image_id)
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn first_display_after_reset_and_resume_checks_generation_across_restart() {
+    use crate::assignment::{ItemClaim, Workspace, WorkspaceLease};
+    let f = prepared_queue(false).await;
+    let user = UserId::from("worker");
+    let selection = WorkflowSelection {
+        task_id: "boxes".into(),
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Objects,
+    };
+    let seen = f
+        .repo
+        .claim_workflow_item(&user, &selection, &[])
+        .await
+        .unwrap()
+        .unwrap();
+    let state = f
+        .repo
+        .display_workflow_item(&user, context(&seen))
+        .await
+        .unwrap();
+    let suggestion = state.workflow_preparations[&selection.task_id].prelabels[0].clone();
+    let tab = Workspace("prefetch".into());
+    let ItemClaim::Claimed(prefetched) = f
+        .repo
+        .acquire_workspace_item(
+            &user,
+            &selection,
+            &tab,
+            true,
+            std::slice::from_ref(&seen.assignment_id),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected prefetched item")
+    };
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: prefetched.generation,
+    };
+    let metadata = f.repo.load_dataset_config().await.unwrap();
+    let scope = PrelabelScope {
+        task_id: Some(selection.task_id.clone()),
+        config_id: Some(suggestion.config_id.clone()),
+    };
+    // Stop at the durable boundary before either maintenance sweep.
+    let mut control = f.service.lock(&f.dataset).await.unwrap();
+    for reset in [true, false] {
+        f.service
+            .apply_scope(&f.repo, &f.dataset, &metadata, &mut control, &scope, reset)
+            .await
+            .unwrap();
+    }
+    drop(control);
+    let unchanged = f
+        .repo
+        .load_image_state(&prefetched.assignment.image_id)
+        .await
+        .unwrap();
+    for repo in [f.repo.clone(), DatasetRepository::new(f.repo.root())] {
+        assert!(matches!(
+            repo.display_workspace_item(&user, context(&prefetched.assignment), &lease).await,
+            Err(crate::StorageError::AssignmentConflict(reason)) if reason == "prediction was reset before display"
+        ));
+        assert_eq!(
+            unchanged,
+            repo.rebuild_image_state(&prefetched.assignment.image_id)
+                .await
+                .unwrap()
+        );
+    }
+    let repo = DatasetRepository::new(f.repo.root());
+    let displayed = repo
+        .display_workflow_item(&user, context(&seen))
+        .await
+        .unwrap();
+    assert_eq!(
+        displayed.workflow_preparations[&selection.task_id].prelabels[0],
+        suggestion
+    );
+    repo.save_workflow_draft(&user, context(&seen), suggestion.geometry.clone(), 0)
+        .await
+        .unwrap();
+    f.service
+        .authorize_acceptance(
+            &f.dataset,
+            &repo,
+            &seen.image_id,
+            &BTreeMap::from([(AnnotationId::from("accepted"), suggestion.evidence.unwrap())]),
+        )
+        .await
+        .unwrap();
+}

@@ -97,12 +97,13 @@ impl PrelabelService {
             .load_dataset_config()
             .await
             .map_err(|_| PrelabelFailure::Storage)?;
-        self.apply_scope(dataset, &metadata, &mut control, &scope, reset)
+        self.apply_scope(repo, dataset, &metadata, &mut control, &scope, reset)
             .await
     }
 
     pub(super) async fn apply_scope(
         &self,
+        repo: &DatasetRepository,
         dataset: &DatasetId,
         metadata: &DatasetMetadata,
         control: &mut Control,
@@ -171,7 +172,12 @@ impl PrelabelService {
                 }
             }
         }
-        self.commit(dataset, control, next).await?;
+        {
+            // Order the durable reset against the first ItemSeen event, even when
+            // the subsequent bounded preparation pass skips the leased image.
+            let _admission = repo.assignment_claim_lock.lock().await;
+            self.commit(dataset, control, next).await?;
+        }
         if reset {
             let running = self.inner.running.lock().await;
             for run in &control.runs {

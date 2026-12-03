@@ -218,7 +218,10 @@ remaining hints and existing objects.
 
 Displaying an item records a durable seen event. Config/model changes and resets
 replace unseen unused predictions, including prefetched or claimed items never
-displayed. Previously displayed objects retain their original evidence across
+displayed. Before recording first display, the server compares the captured
+dataset and workflow/model generations with private control. A reset therefore
+takes effect even when the preparation sweep skips that image or the server
+restarts before the sweep. Previously displayed objects retain their original evidence across
 Skip, partial saves, history and restart. An already displayed Overview rejects
 late predictions. Completed work never reopens merely because generation finishes.
 

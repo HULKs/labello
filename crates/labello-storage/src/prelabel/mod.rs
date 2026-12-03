@@ -16,7 +16,9 @@ use std::{
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
 mod admission;
+mod display;
 mod files;
+pub(crate) use display::DisplayControl;
 mod predictions;
 mod runs;
 mod scope;
@@ -24,7 +26,7 @@ mod selection;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::prepared_command_dataset;
+pub(crate) use tests::{prepared_command_dataset, signed_fixture_evidence};
 mod workflow;
 pub use predictions::AcceptanceGuard;
 
@@ -172,7 +174,7 @@ impl Default for Control {
         }
     }
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct ScopeControl {
     #[serde(default)]
     updated_at: Option<Timestamp>,
@@ -337,12 +339,20 @@ impl PrelabelService {
         task: &TaskId,
         config: &PrelabelConfigId,
     ) -> PrelabelGeneration {
-        let scope = control
-            .scopes
+        Self::scope_generation(control.generation, &control.scopes, task, config)
+    }
+
+    fn scope_generation(
+        generation: u64,
+        scopes: &[ScopeControl],
+        task: &TaskId,
+        config: &PrelabelConfigId,
+    ) -> PrelabelGeneration {
+        let scope = scopes
             .iter()
             .find(|s| &s.task_id == task && &s.config_id == config);
         PrelabelGeneration {
-            generation: control.generation,
+            generation,
             scope_generation: scope.map_or(0, |s| s.generation),
             paused: scope.is_some_and(|s| s.paused),
         }

@@ -164,7 +164,7 @@ impl PrelabelService {
             {
                 return Err(PrelabelFailure::NotReady);
             }
-            self.apply_scope(dataset, &metadata, &mut control, &scope, reset)
+            self.apply_scope(repo, dataset, &metadata, &mut control, &scope, reset)
                 .await?;
         }
         // The pause state is durable. Maintenance retries preparation if this sweep fails.

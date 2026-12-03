@@ -1,6 +1,29 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+pub(crate) async fn signed_fixture_evidence(
+    datasets_root: &Path,
+    provenance: PrelabelProvenance,
+    predicted_geometry: AnnotationGeometry,
+) -> PrelabelEvidence {
+    let service = PrelabelService::new(
+        datasets_root,
+        datasets_root,
+        PrelabelLimits::default(),
+        Arc::new(Arc::new(Runner::default())),
+    )
+    .await
+    .unwrap();
+    let control = service.lock(&provenance.dataset_id).await.unwrap();
+    let mut evidence = PrelabelEvidence {
+        provenance,
+        predicted_geometry,
+        signature: String::new(),
+    };
+    evidence.signature = predictions::sign(&control.key, &evidence).unwrap();
+    evidence
+}
+
 #[derive(Default)]
 struct Runner {
     calls: AtomicUsize,
