@@ -143,10 +143,15 @@ impl DatasetRepository {
         let mut next = state.clone();
         let mut payloads = Vec::new();
         for change in &submission.changes {
+            let effective_task = state.pose_task_for_target(
+                task,
+                context.assignment_id,
+                change.pose_target(state, &task.task_id),
+            )?;
             plan_review_change(
                 &mut next,
                 &mut payloads,
-                task,
+                &effective_task,
                 metadata,
                 image,
                 user,

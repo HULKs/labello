@@ -57,6 +57,69 @@ pub(super) fn displayed_guide_group(
     })
 }
 
+fn editor_template(r: &TemplateRevision) -> StorageResult<EditorTemplate> {
+    Ok(EditorTemplate {
+        revision: r.pin()?.revision,
+        allow_hidden: r.layout.allow_hidden,
+        allow_absent: r.layout.allow_absent,
+        required: r
+            .layout
+            .keypoints
+            .iter()
+            .filter(|k| k.required)
+            .map(|k| k.name.clone())
+            .collect(),
+        edges: r
+            .layout
+            .edges
+            .iter()
+            .map(|e| [e.from.clone(), e.to.clone()])
+            .collect(),
+        keypoints: r.layout.keypoints.iter().map(|k| k.name.clone()).collect(),
+    })
+}
+
+fn project_geometry(
+    g: &AnnotationGeometry,
+    partial: bool,
+    template: Option<&EditorTemplate>,
+) -> StorageResult<EditorGeometry> {
+    Ok(match g {
+        AnnotationGeometry::BoundingBox(b) => EditorGeometry::Box {
+            x: b.x,
+            y: b.y,
+            width: b.width,
+            height: b.height,
+        },
+        AnnotationGeometry::Skeleton(s) => {
+            let t = template.ok_or_else(|| {
+                StorageError::AssignmentConflict("pose template unavailable".into())
+            })?;
+            let slots = t
+                .keypoints
+                .iter()
+                .map(|name| {
+                    match s
+                        .keypoints
+                        .iter()
+                        .find(|p| &p.name == name)
+                        .map(|k| (&k.state, k.point))
+                    {
+                        Some((KeypointState::Visible, Some(p))) => positioned(p),
+                        Some((KeypointState::Hidden, Some(p))) => occluded(p),
+                        Some((KeypointState::Absent, _)) if !partial => EditorSlot::Absent,
+                        _ => EditorSlot::Unanswered,
+                    }
+                })
+                .collect();
+            EditorGeometry::Pose {
+                template_revision: t.revision.clone(),
+                slots,
+            }
+        }
+    })
+}
+
 impl DatasetRepository {
     pub(super) async fn project_workspace(
         &self,
@@ -123,65 +186,76 @@ impl DatasetRepository {
             .and_then(|h| h.assignments.get(&a.assignment_id))
             .cloned()
             .or_else(|| TemplateRevision::legacy(task, captured));
-        let template = revision
-            .as_ref()
-            .map(|r| {
-                Ok::<_, StorageError>(EditorTemplate {
-                    revision: r.pin()?.revision,
-                    allow_hidden: r.layout.allow_hidden,
-                    allow_absent: r.layout.allow_absent,
-                    required: r
-                        .layout
-                        .keypoints
-                        .iter()
-                        .filter(|k| k.required)
-                        .map(|k| k.name.clone())
-                        .collect(),
-                    edges: r
-                        .layout
-                        .edges
-                        .iter()
-                        .map(|e| [e.from.clone(), e.to.clone()])
-                        .collect(),
-                    keypoints: r.layout.keypoints.iter().map(|k| k.name.clone()).collect(),
-                })
-            })
-            .transpose()?;
-        let geometry = |g: &AnnotationGeometry, partial: bool| -> StorageResult<EditorGeometry> {
-            Ok(match g {
-                AnnotationGeometry::BoundingBox(b) => EditorGeometry::Box {
-                    x: b.x,
-                    y: b.y,
-                    width: b.width,
-                    height: b.height,
-                },
-                AnnotationGeometry::Skeleton(s) => {
-                    let t = template.as_ref().ok_or_else(|| {
-                        StorageError::AssignmentConflict("pose template unavailable".into())
-                    })?;
-                    let slots = t
-                        .keypoints
-                        .iter()
-                        .map(|name| {
-                            match s
-                                .keypoints
+        let template = revision.as_ref().map(editor_template).transpose()?;
+        let geometry =
+            |g: &AnnotationGeometry, partial| project_geometry(g, partial, template.as_ref());
+        let history = metadata.pose_templates.get(&a.task_id);
+        let mut historical_templates = std::collections::BTreeMap::new();
+        let mut project_pose = |g: &AnnotationGeometry,
+                                partial: bool,
+                                target: Option<(&AnnotationId, u32)>,
+                                draft: Option<&labello_domain::PoseDraft>|
+         -> StorageResult<EditorGeometry> {
+            if g.as_skeleton().is_none() {
+                return geometry(g, partial);
+            }
+            let unavailable =
+                || StorageError::AssignmentConflict("captured pose template unavailable".into());
+            let default = revision.as_ref().ok_or_else(unavailable)?;
+            let captured = if let Some(d) = draft {
+                if default.pin()? == d.pin {
+                    default
+                } else {
+                    history
+                        .and_then(|h| {
+                            h.revisions
                                 .iter()
-                                .find(|p| &p.name == name)
-                                .map(|k| (&k.state, k.point))
-                            {
-                                Some((KeypointState::Visible, Some(p))) => positioned(p),
-                                Some((KeypointState::Hidden, Some(p))) => occluded(p),
-                                Some((KeypointState::Absent, _)) if !partial => EditorSlot::Absent,
-                                _ => EditorSlot::Unanswered,
-                            }
+                                .find(|r| r.pin().as_ref().ok() == Some(&d.pin))
                         })
-                        .collect();
-                    EditorGeometry::Pose {
-                        template_revision: t.revision.clone(),
-                        slots,
-                    }
+                        .ok_or_else(unavailable)?
                 }
-            })
+            } else if let Some((id, version)) = target {
+                match state
+                    .pose_history
+                    .as_ref()
+                    .and_then(|h| h.annotations.get(id))
+                    .and_then(|v| v.get(&version))
+                {
+                    Some(r) => r,
+                    None if history.is_some_and(|h| h.revisions.len() > 1) => {
+                        return Err(unavailable());
+                    }
+                    None => default,
+                }
+            } else {
+                default
+            };
+            if captured.template_id != default.template_id {
+                return Err(unavailable());
+            }
+            let layout = if captured == default {
+                template.as_ref().ok_or_else(unavailable)?
+            } else {
+                historical_templates
+                    .entry(captured.pin()?.revision)
+                    .or_insert(editor_template(captured)?)
+            };
+            if let Some(d) = draft {
+                return Ok(EditorGeometry::Pose {
+                    template_revision: layout.revision.clone(),
+                    slots: d
+                        .slots
+                        .iter()
+                        .map(|s| match s {
+                            labello_domain::PoseSlot::Positioned(p) => positioned(*p),
+                            labello_domain::PoseSlot::Occluded(p) => occluded(*p),
+                            labello_domain::PoseSlot::Absent => EditorSlot::Absent,
+                            labello_domain::PoseSlot::Unanswered => EditorSlot::Unanswered,
+                        })
+                        .collect(),
+                });
+            }
+            project_geometry(g, partial, Some(layout))
         };
         let exclusions = state.bounding_box_exclusions();
         let mut annotations = Vec::new();
@@ -195,7 +269,12 @@ impl DatasetRepository {
                 annotation_id: v.annotation_id.to_string(),
                 version: v.version,
                 class_id: v.class_id.to_string(),
-                geometry: geometry(&v.geometry, false)?,
+                geometry: project_pose(
+                    &v.geometry,
+                    false,
+                    Some((&v.annotation_id, v.version)),
+                    None,
+                )?,
             };
             if let Some(retained) = exclusions.get(&v.annotation_id) {
                 suppressed.push(SuppressedAnnotation {
@@ -376,6 +455,9 @@ impl DatasetRepository {
         {
             blocked.push(EditorBlock::MigrationCommandRequired);
         }
+        let pinned = state.resumed_pose_drafts(&a.assignment_id)?;
+        let mut pins = pinned.into_iter().flatten();
+        let mut disposition_pins = std::collections::BTreeMap::new();
         let mut draft = if let Some(d) = state.pending_workflow_edits(&a.task_id, item, &a.kind) {
             let mut changes = Vec::new();
             for c in &d.edits.changes {
@@ -387,7 +469,12 @@ impl DatasetRepository {
                     } => EditorChange::Add {
                         annotation_id: annotation_id.to_string(),
                         class_id: class_id.to_string(),
-                        geometry: geometry(g, true)?,
+                        geometry: project_pose(
+                            g,
+                            true,
+                            None,
+                            g.as_skeleton().and_then(|_| pins.next()),
+                        )?,
                     },
                     Change::Edit {
                         annotation_id,
@@ -396,7 +483,12 @@ impl DatasetRepository {
                     } => EditorChange::Edit {
                         annotation_id: annotation_id.to_string(),
                         expected_version: *expected_version,
-                        geometry: geometry(g, true)?,
+                        geometry: project_pose(
+                            g,
+                            true,
+                            Some((annotation_id, *expected_version)),
+                            g.as_skeleton().and_then(|_| pins.next()),
+                        )?,
                     },
                     Change::Remove {
                         annotation_id,
@@ -405,7 +497,20 @@ impl DatasetRepository {
                         annotation_id: annotation_id.to_string(),
                         expected_version: *expected_version,
                     },
-                    Change::MigrationObject { .. } => continue,
+                    Change::MigrationObject {
+                        object_group_id,
+                        replacement,
+                        ..
+                    } => {
+                        if matches!(
+                            replacement,
+                            labello_domain::MigrationReviewCorrection::Skeleton { .. }
+                        ) && let Some(pin) = pins.next()
+                        {
+                            disposition_pins.insert(object_group_id, pin);
+                        }
+                        continue;
+                    }
                 });
             }
             Some(AnnotationDraft::Overview { changes })
@@ -415,49 +520,22 @@ impl DatasetRepository {
             && let Some(d) = state.workflow_object_draft(&a.task_id, item)
         {
             Some(AnnotationDraft::Object {
-                geometry: geometry(&d.geometry, true)?,
+                geometry: project_pose(
+                    &d.geometry,
+                    true,
+                    state
+                        .active_annotations()
+                        .find(|v| {
+                            v.task_id == a.task_id
+                                && state.workflow_object_matches_annotation(item, v)
+                        })
+                        .map(|v| (&v.annotation_id, v.version)),
+                    pins.next(),
+                )?,
             })
         } else {
             None
         };
-        if let Some(pinned) = state.resumed_pose_drafts(&a.assignment_id)?
-            && let Some(draft) = &mut draft
-        {
-            let mut pins = pinned.iter();
-            let mut restore = |geometry: &mut EditorGeometry| -> StorageResult<()> {
-                if matches!(geometry, EditorGeometry::Pose { .. }) {
-                    let d = pins.next().ok_or_else(|| {
-                        StorageError::AssignmentConflict("missing pinned draft".into())
-                    })?;
-                    *geometry = EditorGeometry::Pose {
-                        template_revision: d.pin.revision.clone(),
-                        slots: d
-                            .slots
-                            .iter()
-                            .map(|s| match s {
-                                labello_domain::PoseSlot::Positioned(p) => positioned(*p),
-                                labello_domain::PoseSlot::Occluded(p) => occluded(*p),
-                                labello_domain::PoseSlot::Absent => EditorSlot::Absent,
-                                labello_domain::PoseSlot::Unanswered => EditorSlot::Unanswered,
-                            })
-                            .collect(),
-                    };
-                }
-                Ok(())
-            };
-            match draft {
-                AnnotationDraft::Object { geometry } => restore(geometry)?,
-                AnnotationDraft::Overview { changes } => {
-                    for c in changes {
-                        if let EditorChange::Edit { geometry, .. }
-                        | EditorChange::Add { geometry, .. } = c
-                        {
-                            restore(geometry)?;
-                        }
-                    }
-                }
-            }
-        }
         let history = self.review_history_cache.workflow_history(
             &a.assigned_to,
             &WorkflowSelection {
@@ -546,11 +624,13 @@ impl DatasetRepository {
                         replacement: match replacement {
                             labello_domain::MigrationReviewCorrection::Skeleton { skeleton } => {
                                 DispositionProposal::Skeleton {
-                                    geometry: geometry(
+                                    geometry: project_pose(
                                         &AnnotationGeometry::Skeleton(skeleton.clone()),
                                         !labello_domain::pose_writes_enabled(
                                             metadata.schema_version,
                                         ),
+                                        None,
+                                        disposition_pins.get(object_group_id).copied(),
                                     )?,
                                 }
                             }
@@ -693,6 +773,7 @@ impl DatasetRepository {
             suppressed,
             draft,
             template,
+            historical_templates: historical_templates.into_values().collect(),
             class_ids: task.class_ids.iter().map(ToString::to_string).collect(),
             preview: PreviewReference {
                 dataset_id: metadata.dataset_id.to_string(),

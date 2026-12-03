@@ -191,6 +191,8 @@ pub struct AnnotationEditor {
     pub suggestions: Vec<EditorSuggestion>,
     pub draft: Option<AnnotationDraft>,
     pub template: Option<EditorTemplate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub historical_templates: Vec<EditorTemplate>,
     pub class_ids: Vec<String>,
     pub preview: PreviewReference,
     pub history: HistoryCursor,

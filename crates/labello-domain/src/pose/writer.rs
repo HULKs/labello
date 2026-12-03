@@ -31,15 +31,13 @@ impl EventLogEntry {
                 .cloned()
                 .ok_or_else(|| invalid("pose task requires an explicit template mapping"))
         };
-        let pin_for = |id: &AssignmentId| {
-            state
-                .pose_history
-                .as_ref()
-                .and_then(|h| h.assignments.get(id))
-                .cloned()
-                .ok_or_else(|| invalid("pose assignment requires a revision pin"))
-        };
-        let assignment_fact = |assignment: &Assignment| -> DomainResult<Option<PoseFacts>> {
+        self.bind_pose_command_drafts(state)?;
+        if self.pose.is_some() {
+            return Ok(());
+        }
+        let assignment_fact = |assignment: &Assignment,
+                               context: Option<&WorkflowAssignmentContext>|
+         -> DomainResult<Option<PoseFacts>> {
             if assignment.status == AssignmentStatus::Active
                 && metadata
                     .task(&assignment.task_id)
@@ -49,7 +47,41 @@ impl EventLogEntry {
                     .as_ref()
                     .is_some_and(|h| h.assignments.contains_key(&assignment.assignment_id))
             {
-                let revision = revision_for(&assignment.task_id)?;
+                let current = revision_for(&assignment.task_id)?;
+                let owner = context.and_then(|c| {
+                    c.source_assignment_id.as_ref().or_else(|| {
+                        state
+                            .pending_pose_draft_owner(assignment, &c.item)
+                            .map(|(id, _)| id)
+                    })
+                });
+                let revision = if let Some(owner) = owner {
+                    let captured = state
+                        .pose_history
+                        .as_ref()
+                        .and_then(|h| h.assignments.get(owner));
+                    let task = metadata.task(&assignment.task_id).expect("pose task");
+                    let history = &metadata.pose_templates[&assignment.task_id];
+                    let proven = captured
+                        .or_else(|| {
+                            let context = state.workflow_assignments.get(owner)?;
+                            history.revisions.iter().find(|r| {
+                                let candidate = TemplateRevision::task_with_layout(task, Some(r));
+                                TemplateRevision::legacy(&candidate, context).as_ref() == Some(r)
+                            })
+                        })
+                        .ok_or_else(|| {
+                            invalid("historical assignment needs explicit template mapping")
+                        })?;
+                    if !history.revisions.contains(proven)
+                        || proven.template_id != current.template_id
+                    {
+                        return Err(invalid("historical assignment belongs to another template"));
+                    }
+                    proven.clone()
+                } else {
+                    current
+                };
                 if state
                     .assignments
                     .iter()
@@ -122,7 +154,15 @@ impl EventLogEntry {
                 assignment_id: Some(owner.assignment_id.clone()),
                 revisions: [(
                     annotation.annotation_id.clone(),
-                    pin_for(&owner.assignment_id)?,
+                    state
+                        .pose_revision_for_target(
+                            &owner.assignment_id,
+                            state
+                                .current_annotation(&annotation.annotation_id)
+                                .map(|a| (&a.annotation_id, a.version)),
+                        )?
+                        .ok_or_else(|| invalid("pose assignment requires a revision pin"))?
+                        .clone(),
                 )]
                 .into(),
             }))
@@ -130,7 +170,7 @@ impl EventLogEntry {
         self.pose = match &self.payload {
             EventPayload::AssignmentUpdated { assignment }
             | EventPayload::ReviewAssignmentOpened { assignment, .. } => {
-                assignment_fact(assignment)?
+                assignment_fact(assignment, None)?
             }
             EventPayload::AnnotationVersionCreated { annotation, .. } => {
                 annotation_fact(annotation, None)?
@@ -141,58 +181,16 @@ impl EventLogEntry {
                 ..
             } => annotation_fact(annotation, Some(&correction.assignment_id))?,
             EventPayload::Workflow { event } => match event.as_ref() {
-                WorkflowEvent::AssignmentOpened { assignment, .. } => assignment_fact(assignment)?,
-                WorkflowEvent::DraftSaved {
-                    geometry,
-                    assignment_id,
-                    ..
-                } => geometry
-                    .as_skeleton()
-                    .map(|pose| draft_facts(&pin_for(assignment_id)?, &[pose]))
-                    .transpose()?,
-                WorkflowEvent::EditsSaved {
-                    edits,
-                    assignment_id,
-                    ..
-                } => {
-                    let poses: Vec<_> = edits
-                        .changes
-                        .iter()
-                        .filter_map(|change| match change {
-                            ReviewCorrectionChange::Edit { geometry, .. }
-                            | ReviewCorrectionChange::Add { geometry, .. } => {
-                                geometry.as_skeleton()
-                            }
-                            ReviewCorrectionChange::MigrationObject {
-                                replacement: MigrationReviewCorrection::Skeleton { skeleton },
-                                ..
-                            } => Some(skeleton),
-                            _ => None,
-                        })
-                        .collect();
-                    if poses.is_empty() {
-                        None
-                    } else {
-                        Some(draft_facts(&pin_for(assignment_id)?, &poses)?)
-                    }
-                }
+                WorkflowEvent::AssignmentOpened {
+                    assignment,
+                    context,
+                } => assignment_fact(assignment, Some(context))?,
                 _ => None,
             },
             _ => None,
         };
         Ok(())
     }
-}
-
-fn draft_facts(
-    revision: &TemplateRevision,
-    poses: &[&SkeletonGeometry],
-) -> DomainResult<PoseFacts> {
-    let drafts = poses
-        .iter()
-        .map(|geometry| PoseDraft::from_pinned(revision, geometry))
-        .collect::<DomainResult<_>>()?;
-    Ok(PoseFacts::Drafts { drafts })
 }
 
 impl PoseDraft {

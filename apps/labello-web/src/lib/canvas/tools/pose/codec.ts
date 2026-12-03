@@ -25,7 +25,7 @@ import {
 import {
 	slotPermitted,
 	templateCatalog,
-	templateFromWire,
+	projectionTemplates,
 	type PoseTemplate,
 	type SlotLabels,
 	type TemplateLookup
@@ -139,14 +139,15 @@ export function posesFromAnnotations(
  * no editable poses, and every pose annotation is reported unreadable.
  */
 export function poseDraftFromProjection(
-	projection: { annotations: readonly EditorAnnotation[]; template?: EditorTemplate | null },
+	projection: {
+		annotations: readonly EditorAnnotation[];
+		template?: EditorTemplate | null;
+		historicalTemplates?: readonly EditorTemplate[];
+	},
 	original: Size,
 	options: { labels?: SlotLabels; role?: PoseRole; canCreate?: boolean } = {}
 ): PoseDecodeResult & { draft: PoseDraft } {
-	const template = projection.template
-		? templateFromWire(projection.template, options.labels)
-		: undefined;
-	const templates = template ? [template] : [];
+	const templates = projectionTemplates(projection, options.labels);
 	const decoded = posesFromAnnotations(
 		projection.annotations,
 		templateCatalog(templates),
@@ -158,7 +159,7 @@ export function poseDraftFromProjection(
 		draft: {
 			objects: decoded.objects,
 			templates,
-			pin: options.canCreate === false ? undefined : template?.revision
+			pin: options.canCreate === false ? undefined : templates[0]?.revision
 		}
 	};
 }

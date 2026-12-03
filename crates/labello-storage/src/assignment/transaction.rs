@@ -141,14 +141,6 @@ impl DatasetRepository {
             {
                 event.event_id = id.clone();
             }
-            if next_state.schema_version == labello_domain::POSE_SCHEMA_VERSION
-                && receipt_id.is_some()
-            {
-                event.schema_version = next_state.schema_version;
-                if let Some(history) = &next_state.pose_history {
-                    event.bind_pose_command_drafts(history)?;
-                }
-            }
             event.bounding_box_visibility = next_state.bounding_box_visibility;
             if let Some(config) = &v4_config {
                 event.prepare_v4_for_assignment(
