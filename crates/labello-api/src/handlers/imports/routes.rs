@@ -752,3 +752,23 @@ pub(super) async fn cancel_import(
     complete_idempotency(&state, &actor.user_id, key, &operation, &response).await?;
     Ok(Json(response))
 }
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ImportSourceCapabilities {
+    available: bool,
+    server_roots: Vec<client::ServerImportRoot>,
+    upload_chunk_bytes: labello_contract::DecimalU64,
+}
+
+pub(super) async fn source_capabilities(
+    state: State<ApiState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<ImportSourceCapabilities>> {
+    let Json(caps) = capabilities(state, headers).await?;
+    Ok(Json(ImportSourceCapabilities {
+        available: caps.available,
+        server_roots: caps.server_roots,
+        upload_chunk_bytes: labello_contract::DecimalU64(caps.limits.upload_chunk_bytes),
+    }))
+}

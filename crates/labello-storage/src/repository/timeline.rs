@@ -220,6 +220,15 @@ pub(super) fn limit(value: Option<u16>) -> StorageResult<usize> {
 }
 
 impl DatasetRepository {
+    pub async fn inspection_state(&self, id: &ImageId) -> StorageResult<ImageState> {
+        self.load_image_record(id).await?;
+        let lock = self.image_lock(id);
+        let _guard = lock.lock().await;
+        self.load_image_state_with_events(id)
+            .await
+            .map(|(state, _)| state)
+    }
+
     pub async fn inspection_timeline(
         &self,
         id: &ImageId,

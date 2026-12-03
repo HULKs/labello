@@ -36,6 +36,22 @@ fn documented_routes(
             }),
         )
         .api_route(
+            "/datasets/{dataset_id}/progress/images",
+            get_with(inspection::progress_images, |op| {
+                op.security_requirement("session")
+                    .id("datasetProgressImages")
+                    .response::<409, Json<labello_contract::ErrorEnvelope>>()
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/inspect/{image_id}/annotations",
+            get_with(inspection::annotations, |op| {
+                op.security_requirement("session")
+                    .id("inspectionAnnotations")
+                    .response::<409, Json<labello_contract::ErrorEnvelope>>()
+            }),
+        )
+        .api_route(
             "/datasets/{dataset_id}/inspect/{image_id}/metadata",
             get_with(inspection::detail, |op| {
                 op.security_requirement("session").id("inspectionMetadata")
@@ -47,6 +63,13 @@ fn documented_routes(
                 op.security_requirement("session")
                     .id("inspectDataset")
                     .response::<409, Json<labello_contract::ErrorEnvelope>>()
+            }),
+        )
+        .api_route(
+            "/jobs/import/capabilities",
+            get_with(imports::source_capabilities, |op| {
+                op.security_requirement("session")
+                    .id("importSourceCapabilities")
             }),
         )
         .layer(axum::middleware::map_response(inspection::private_response))
@@ -319,6 +342,11 @@ fn documented_routes(
             "/datasets",
             get_with(list_datasets, |op| {
                 op.id("listDatasets").security_requirement("session")
+            })
+            .post_with(create_dataset, |op| {
+                contract::work_command(op)
+                    .id("createDataset")
+                    .response::<200, Json<CreatedDataset>>()
             }),
         )
         .api_route(
@@ -487,7 +515,7 @@ fn mounted_routes(
 
         "/deployment/readiness" => get(deployment::readiness);
         "/auth/github/login" => get(oauth_routes::github_login);
-        "/datasets" => post(create_dataset);
+
         "/datasets/{dataset_id}" => get(get_dataset);
         "/datasets/{dataset_id}/users" => get(list_dataset_users);
         "/datasets/{dataset_id}/roles" => put(set_dataset_roles);

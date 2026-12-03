@@ -55,6 +55,20 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
     assert_eq!(capabilities["available"], true);
     assert_eq!(capabilities["profiles"].as_array().unwrap().len(), 4);
 
+    for (actor, expected) in [("admin", StatusCode::OK), ("viewer", StatusCode::FORBIDDEN)] {
+        let response = activity_response(&app, "/jobs/import/capabilities", Some(actor)).await;
+        assert_eq!(response.status(), expected);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+        if expected == StatusCode::OK {
+            let sources = response_json(response).await;
+            assert_eq!(sources["serverRoots"], capabilities["serverRoots"]);
+            assert_eq!(
+                sources["uploadChunkBytes"],
+                capabilities["limits"]["uploadChunkBytes"].to_string()
+            );
+        }
+    }
+
     let missing_key = import_json_request(
         &app,
         "POST",
@@ -166,10 +180,7 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             "labels/train/a.txt".to_string(),
             b"0 0.5 0.5 0.5 0.5\n".to_vec(),
         ),
-        (
-            "labels/val/b.txt".to_string(),
-            b"0 0.5 0.5 0.5 0.5\n".to_vec(),
-        ),
+        ("labels/val/b.txt".to_string(), Vec::new()),
     ]);
     let yolo_pose = BTreeMap::from([
         (
@@ -457,10 +468,11 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             )
             .await;
             assert_eq!(incomplete.0, StatusCode::UNPROCESSABLE_ENTITY);
+            app = restarted_import_router(temp.path()).await;
         }
         for (file_index, (path, bytes)) in files.iter().enumerate() {
             let digest = blake3::hash(bytes).to_hex().to_string();
-            let response = app
+            let upload = || app
                 .clone()
                 .oneshot(
                     Request::builder()
@@ -476,14 +488,21 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
                         )
                         .header("upload-offset", "0")
                         .header("upload-length", bytes.len().to_string())
-                        .header("digest", digest)
+                        .header("digest", digest.as_str())
                         .header(header::CONTENT_TYPE, "application/octet-stream")
                         .body(Body::from(bytes.clone()))
                         .unwrap(),
-                )
-                .await
-                .unwrap();
+                );
+            let response = upload().await.unwrap();
             assert_eq!(response.status(), StatusCode::OK, "upload {path}");
+            if bytes.is_empty() {
+                let progress = response_json(response).await;
+                assert_eq!(progress["complete"], true);
+                assert_eq!(progress["acceptedOffset"], "0");
+                let replay = upload().await.unwrap();
+                assert_eq!(replay.status(), StatusCode::OK);
+                assert_eq!(response_json(replay).await, progress);
+            }
         }
         app = restarted_import_router(temp.path()).await;
         if descriptor_kind == "yolo_dataset" {
@@ -616,7 +635,7 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
                 .as_array()
                 .unwrap()
                 .iter()
-                .all(|file| file["complete"] == true || file["byteSize"] == 0)
+                .all(|file| file["complete"] == true)
         );
         let sealed = import_json_request(
             &app,
@@ -760,7 +779,7 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
                     .contains(&json!("skeleton"))
             );
         }
-        let expected_geometry_tasks = if matches!(case_index, 0 | 1 | 3 | 4) {
+        let expected_geometry_tasks = if matches!(case_index, 1 | 3 | 4) {
             2
         } else {
             1
@@ -771,12 +790,12 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         );
         assert_eq!(
             preflight.1["preflightReport"]["coverage"]["verifiedEmpty"],
-            0
+            usize::from(case_index == 0)
         );
         assert_eq!(preflight.1["preflightReport"]["coverage"]["incomplete"], 0);
         assert_eq!(
             preflight.1["preflightReport"]["coverageByGeometry"]["boundingBoxes"]["complete"],
-            if matches!(case_index, 0 | 4) { 2 } else { 1 }
+            if case_index == 4 { 2 } else { 1 }
         );
         assert_eq!(
             preflight.1["preflightReport"]["coverageByGeometry"]["skeletons"]["complete"],
@@ -1208,6 +1227,16 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         assert_eq!(dataset.status(), StatusCode::OK);
 
         if case_index == 0 {
+            let repo = labello_storage::DatasetRepository::new(temp.path().join(dataset_id));
+            let index = repo.load_images_index().await.unwrap();
+            let val_hash = blake3::hash(&files["images/val/b.png"]).to_hex();
+            let val = &index.images_by_hash[val_hash.as_str()];
+            let state = repo.load_image_state(&val.image_id).await.unwrap();
+            assert_eq!(state.active_annotations().count(), 0);
+            assert_eq!(
+                state.import_coverage[&TaskId::from("skeleton:mapped-person")],
+                ImportCoverage::VerifiedEmpty
+            );
             check_imported_multipart_swap(temp.path(), dataset_id).await;
         }
         let collision = import_json_request(

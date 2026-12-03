@@ -36,6 +36,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/datasets/{dataset_id}/progress/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["datasetProgressImages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["datasetProgressImagesHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/datasets/{dataset_id}/inspect/{image_id}/annotations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["inspectionAnnotations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["inspectionAnnotationsHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/datasets/{dataset_id}/inspect/{image_id}/metadata": {
         parameters: {
             query?: never;
@@ -65,6 +97,22 @@ export interface paths {
         delete?: never;
         options?: never;
         head: operations["inspectDatasetHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/import/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["importSourceCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["importSourceCapabilitiesHead"];
         patch?: never;
         trace?: never;
     };
@@ -752,7 +800,7 @@ export interface paths {
         };
         get: operations["listDatasets"];
         put?: never;
-        post?: never;
+        post: operations["createDataset"];
         delete?: never;
         options?: never;
         head: operations["listDatasetsHead"];
@@ -1076,6 +1124,12 @@ export interface components {
             reason: components["schemas"]["UnsupportedReason"];
             /** @constant */
             status: "unsupported";
+        };
+        AfterIdQuery: {
+            after?: string | null;
+            /** Format: uint16 */
+            limit?: number | null;
+            revision?: string | null;
         };
         /** @enum {string} */
         AnnotationAction: "resolveGuide" | "confirmSuggestion" | "confirmSuggestionDeletion" | "saveDraft" | "confirm" | "skip" | "previous" | "forward" | "leave";
@@ -1461,9 +1515,19 @@ export interface components {
             sourceDatasetId: string;
             sourceRevision: string;
         };
+        CreateDatasetRequest: {
+            adminUserId: string;
+            datasetId: string;
+            name: string;
+            schemaSourceDatasetId?: string | null;
+            sourceRevision?: string | null;
+        };
         CreateSnapshot: {
             datasetId: string;
             idempotencyKey: string;
+        };
+        CreatedDataset: {
+            datasetId: string;
         };
         /** @enum {string} */
         CrossSplitDuplicatePolicy: "block" | "merge_memberships";
@@ -1953,6 +2017,11 @@ export interface components {
             sourceKeypointNames: string[];
             targetTaskId: string;
         };
+        ImportSourceCapabilities: {
+            available: boolean;
+            serverRoots: components["schemas"]["ServerImportRoot"][];
+            uploadChunkBytes: components["schemas"]["DecimalU64"];
+        };
         ImportSourceConfiguration: {
             descriptors: components["schemas"]["ImportDescriptorSelection"][];
             /** @default [] */
@@ -2028,6 +2097,65 @@ export interface components {
             /** Format: uint32 */
             unreadable: number;
         };
+        InspectionAdminColumns: {
+            bytes: components["schemas"]["DecimalU64"];
+            canonicalPath: string;
+            /** Format: uint32 */
+            completedWorkflows: number;
+            /** Format: uint32 */
+            height: number;
+            /** Format: uint32 */
+            width: number;
+        };
+        InspectionAnnotation: {
+            annotationId: string;
+            classId: string;
+            edges?: {
+                from: string;
+                to: string;
+            }[] | null;
+            geometry: {
+                /** @enum {string} */
+                type: "bounding_box";
+                geometry: {
+                    /** Format: float */
+                    height: number;
+                    /** Format: float */
+                    width: number;
+                    /** Format: float */
+                    x: number;
+                    /** Format: float */
+                    y: number;
+                };
+            } | {
+                /** @enum {string} */
+                type: "skeleton";
+                geometry: {
+                    keypoints: {
+                        name: string;
+                        point?: {
+                            /** Format: float */
+                            x: number;
+                            /** Format: float */
+                            y: number;
+                        } | null;
+                        /** @enum {string} */
+                        state: "visible" | "hidden" | "absent";
+                    }[];
+                };
+            };
+            objectGroupId?: string | null;
+            workflowId: string;
+        };
+        InspectionAnnotations: {
+            items: components["schemas"]["InspectionAnnotation"][];
+            nextAfter?: string | null;
+            revision: string;
+            sequence: components["schemas"]["DecimalU64"];
+            workflowStatus?: {
+                [key: string]: string;
+            } | null;
+        };
         InspectionMetadata: {
             bytes: components["schemas"]["DecimalU64"];
             canonicalPath: string;
@@ -2046,6 +2174,9 @@ export interface components {
             items: components["schemas"]["InspectionTile"][];
             nextCursor?: string | null;
             total: components["schemas"]["DecimalU64"];
+            workflowNames: {
+                [key: string]: string;
+            };
         };
         InspectionQuery: {
             /** @default null */
@@ -2088,6 +2219,7 @@ export interface components {
         /** @enum {string} */
         InspectionSort: "path" | "lastChange" | "status";
         InspectionTile: {
+            admin?: components["schemas"]["InspectionAdminColumns"] | null;
             fileName: string;
             imageId: string;
         };
@@ -2335,6 +2467,28 @@ export interface components {
             datasetId: string;
             imageId: string;
         };
+        ProgressImage: {
+            imageId: string;
+            needsRepair: boolean;
+            outsideFullCoverage: boolean;
+            /** Format: uint32 */
+            remaining?: number | null;
+            reviewOnly: boolean;
+            unknown: boolean;
+        };
+        ProgressImagePage: {
+            /** @constant */
+            status: "building";
+        } | {
+            /** @constant */
+            status: "unavailable";
+        } | {
+            items: components["schemas"]["ProgressImage"][];
+            nextAfter?: string | null;
+            revision: string;
+            /** @constant */
+            status: "ready";
+        };
         ProgressSample: {
             /** Format: uint32 */
             completeImages: number;
@@ -2486,6 +2640,10 @@ export interface components {
         };
         Scope: {
             datasetId?: string | null;
+        };
+        ServerImportRoot: {
+            displayName: string;
+            rootId: string;
         };
         /** @description Presence in the viewer’s datasets. Contains no assignment, image, or session identifiers. */
         ServerPresence: {
@@ -2964,6 +3122,168 @@ export interface operations {
             };
         };
     };
+    datasetProgressImages: {
+        parameters: {
+            query?: {
+                after?: string | null;
+                limit?: number | null;
+                revision?: string | null;
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgressImagePage"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    datasetProgressImagesHead: {
+        parameters: {
+            query?: {
+                after?: string | null;
+                limit?: number | null;
+                revision?: string | null;
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    inspectionAnnotations: {
+        parameters: {
+            query?: {
+                after?: string | null;
+                limit?: number | null;
+                revision?: string | null;
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionAnnotations"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    inspectionAnnotationsHead: {
+        parameters: {
+            query?: {
+                after?: string | null;
+                limit?: number | null;
+                revision?: string | null;
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     inspectionMetadata: {
         parameters: {
             query?: never;
@@ -3107,6 +3427,60 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    importSourceCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportSourceCapabilities"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    importSourceCapabilitiesHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6498,6 +6872,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DatasetSummary"][];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createDataset: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDatasetRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedDataset"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Safe public error with the request ID from the response header */
