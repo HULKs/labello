@@ -5,8 +5,11 @@ import type {
 	AnnotationCommandOutcome,
 	AuthOptions,
 	BuildIdentity,
+	CapabilityManifest,
 	DatasetSummary,
 	LabelloPaths,
+	QueueBoundary,
+	QueueChoices,
 	SessionInfo,
 	TakeoverResult,
 	WorkspaceDeparture,
@@ -15,20 +18,25 @@ import type {
 	WorkspaceTarget,
 	WorkspaceToken
 } from './contract.js';
+import { decodeDatasetSchema, type DatasetSchema } from './dataset-schema.js';
+import { decodeReasons, type WorkflowReason } from './reasons.js';
 import {
+	decodeCapabilities,
 	decodeAuthOptions,
 	decodeBuildIdentity,
 	decodeCommandOutcome,
 	decodeDatasets,
 	decodeNothing,
+	decodeQueueChoices,
 	decodeSessionInfo,
 	decodeTakeover,
 	decodeWorkspaceItem,
 	decodeWorkspaceOutcome,
 	decodeWorkspaceToken
 } from './decode.js';
+import { createAdministration, type Administration } from './administration.js';
 import { createResources, type Resources } from './resources.js';
-import { settle, type ApiFailure, type ApiResult } from './settle.js';
+import { settle, type ApiFailure, type ApiResult, type Exchange } from './settle.js';
 
 export type { ApiFailure, ApiResult } from './settle.js';
 
@@ -45,7 +53,7 @@ export interface LabelloApiOptions {
 	onUnauthorized?: (failure: ApiFailure) => void;
 }
 
-export interface LabelloApi extends Resources {
+export interface LabelloApi extends Administration, Resources {
 	/** `GET /me`. A 401 is an answer here: the visitor is signed out. */
 	session(): Promise<ApiResult<SessionInfo>>;
 	authOptions(): Promise<ApiResult<AuthOptions>>;
@@ -64,9 +72,18 @@ export interface LabelloApi extends Resources {
 	acquireWork(body: AcquireWorkspaceItem): Promise<ApiResult<WorkspaceOutcome>>;
 	displayWork(target: WorkspaceTarget): Promise<ApiResult<WorkspaceItem>>;
 	takeOverWork(target: WorkspaceTarget): Promise<ApiResult<TakeoverResult>>;
-	releaseWork(target: WorkspaceTarget): Promise<ApiResult<null>>;
+	/** Give one item up. `keepalive` lets the request outlive the page. */
+	releaseWork(target: WorkspaceTarget, options?: { keepalive?: boolean }): Promise<ApiResult<null>>;
 	leaveWork(body: WorkspaceDeparture): Promise<ApiResult<null>>;
 	workCommand(body: AnnotationCommand): Promise<ApiResult<AnnotationCommandOutcome>>;
+	/** Ranked workflows and an optional switch at an item boundary (A1). Never claims. */
+	queueChoices(body: QueueBoundary): Promise<ApiResult<QueueChoices>>;
+	/** Kind and conversion descriptors; the editor registry resolves against them. */
+	capabilities(): Promise<ApiResult<CapabilityManifest>>;
+	/** Classes and workflows of a dataset, for any member (legacy route; see `dataset-schema.ts`). */
+	datasetSchema(datasetId: string): Promise<ApiResult<DatasetSchema>>;
+	/** Why an image's work came back (legacy route; see `reasons.ts`). */
+	workflowReasons(datasetId: string, imageId: string): Promise<ApiResult<WorkflowReason[]>>;
 }
 
 const unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -101,6 +118,17 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 	};
 	client.use(csrf);
 
+	const baseUrl = options.baseUrl ?? '/api';
+	const send = options.fetch ?? ((request: Request) => globalThis.fetch(request));
+	/** A read of a route outside the generated contract, in `openapi-fetch`'s shape. */
+	async function legacyGet(path: string): Promise<Exchange> {
+		const response = await send(
+			new Request(`${baseUrl}${path}`, { credentials: 'same-origin', cache: 'no-store' })
+		);
+		const body: unknown = await response.json().catch(() => undefined);
+		return response.ok ? { data: body, response } : { error: body, response };
+	}
+
 	// Every 401 outside the session read means the session may have changed.
 	async function watched<T>(pending: Promise<ApiResult<T>>): Promise<ApiResult<T>> {
 		const result = await pending;
@@ -132,11 +160,29 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 			watched(settle(() => client.POST('/work/display', { body }), decodeWorkspaceItem)),
 		takeOverWork: (body) =>
 			watched(settle(() => client.POST('/work/takeover', { body }), decodeTakeover)),
-		releaseWork: (body) =>
-			watched(settle(() => client.POST('/work/release', { body }), decodeNothing)),
+		releaseWork: (body, { keepalive = false } = {}) =>
+			watched(settle(() => client.POST('/work/release', { body, keepalive }), decodeNothing)),
 		leaveWork: (body) => watched(settle(() => client.POST('/work/leave', { body }), decodeNothing)),
 		workCommand: (body) =>
 			watched(settle(() => client.POST('/work/command', { body }), decodeCommandOutcome)),
-		...createResources(client, watched)
+		queueChoices: (body) =>
+			watched(settle(() => client.POST('/work/queue-choices', { body }), decodeQueueChoices)),
+		capabilities: () => settle(() => client.GET('/capabilities'), decodeCapabilities),
+		datasetSchema: (datasetId) =>
+			watched(
+				settle(() => legacyGet(`/datasets/${encodeURIComponent(datasetId)}`), decodeDatasetSchema)
+			),
+		workflowReasons: (datasetId, imageId) =>
+			watched(
+				settle(
+					() =>
+						legacyGet(
+							`/datasets/${encodeURIComponent(datasetId)}/images/${encodeURIComponent(imageId)}/reasons`
+						),
+					decodeReasons
+				)
+			),
+		...createResources(client, watched),
+		...createAdministration(client, watched)
 	};
 }

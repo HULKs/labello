@@ -53,9 +53,11 @@
 				? 'exports'
 				: job.kind === 'snapshot'
 					? 'snapshots'
-					: job.kind === 'prelabel'
+					: job.kind === 'prelabel' || job.kind === 'conversion'
 						? 'automation'
-						: undefined;
+						: job.kind === 'ingest'
+							? 'images'
+							: undefined;
 		return section
 			? resolve('/datasets/[datasetId]/admin/[section=adminSection]', {
 					datasetId: job.dataset,

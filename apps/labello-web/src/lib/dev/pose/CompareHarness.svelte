@@ -52,7 +52,7 @@
 	void source.load({ datasetId: 'harness', imageId: 'frame-3' });
 	$effect(() => {
 		const size = source.original;
-		controller.setImage(size, size ? source.ref?.imageId : undefined);
+		controller.setImage(size, size ? source.shown?.imageId : undefined);
 	});
 
 	let focusId = $state<string>();

@@ -1,4 +1,15 @@
-import type { BoxGeometry, ObjectSource, WorkKind, WorkPass } from '#lib/api/contract.js';
+import type {
+	BoxGeometry,
+	EditorChange,
+	EditorGeometry,
+	ExclusionCategory,
+	ObjectSource,
+	ReviewChange,
+	WorkKind,
+	WorkPass
+} from '#lib/api/contract.js';
+import { decodeGeometry } from '#lib/api/decode.js';
+import type { WorkContent } from '#lib/work/content.js';
 
 /**
  * Browser draft records (decision 13, F5). A record protects input the server
@@ -63,7 +74,38 @@ export function objectIdentity(source: ObjectSource): string {
 }
 
 /** Recoverable input, one member per editor kind (decision 13, New task types). */
-export type DraftPayload = { kind: 'objectBox'; geometry: BoxGeometry };
+export type DraftPayload =
+	| { kind: 'objectBox'; geometry: BoxGeometry }
+	| { kind: 'objectPose'; geometry: Extract<EditorGeometry, { kind: 'pose' }> }
+	| { kind: 'overview'; changes: EditorChange[] }
+	| { kind: 'review'; changes: ReviewChange[]; comment: string | null };
+
+/** The record payload that stores `content`. */
+export function payloadFor(content: WorkContent): DraftPayload {
+	switch (content.kind) {
+		case 'box':
+			return { kind: 'objectBox', geometry: content };
+		case 'pose':
+			return { kind: 'objectPose', geometry: content };
+		case 'overview':
+			return { kind: 'overview', changes: content.changes };
+		case 'review':
+			return { kind: 'review', changes: content.changes, comment: content.comment };
+	}
+}
+
+/** The content a payload stores. */
+export function payloadContent(payload: DraftPayload): WorkContent {
+	switch (payload.kind) {
+		case 'objectBox':
+		case 'objectPose':
+			return payload.geometry;
+		case 'overview':
+			return { kind: 'overview', changes: payload.changes };
+		case 'review':
+			return { kind: 'review', changes: payload.changes, comment: payload.comment };
+	}
+}
 
 export interface DraftRecord {
 	schema: typeof draftSchema;
@@ -158,7 +200,7 @@ function isFiniteNumber(value: unknown): value is number {
 	return typeof value === 'number' && Number.isFinite(value);
 }
 
-function decodeGeometry(value: unknown): BoxGeometry | undefined {
+function decodeBox(value: unknown): BoxGeometry | undefined {
 	if (!isRecord(value)) return undefined;
 	if (
 		value.kind !== 'box' ||
@@ -172,10 +214,130 @@ function decodeGeometry(value: unknown): BoxGeometry | undefined {
 	return { kind: 'box', x: value.x, y: value.y, width: value.width, height: value.height };
 }
 
+function decodeAnyGeometry(value: unknown): EditorGeometry | undefined {
+	try {
+		const geometry = decodeGeometry(value);
+		if (geometry.kind === 'box') return decodeBox(geometry);
+		return geometry.slots.every(decodeSlot) ? geometry : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function decodeSlot(value: unknown): boolean {
+	if (!isRecord(value)) return false;
+	if (value.state === 'absent' || value.state === 'unanswered') return true;
+	return (
+		(value.state === 'positioned' || value.state === 'occluded') &&
+		isFiniteNumber(value.x) &&
+		isFiniteNumber(value.y)
+	);
+}
+
+function isVersion(value: unknown): value is number {
+	return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+function decodeChange(value: unknown): EditorChange | undefined {
+	if (!isRecord(value) || !isText(value.annotationId)) return undefined;
+	const annotationId = value.annotationId;
+	switch (value.kind) {
+		case 'add': {
+			const geometry = decodeAnyGeometry(value.geometry);
+			if (!geometry || !isText(value.classId)) return undefined;
+			return { kind: 'add', annotationId, classId: value.classId, geometry };
+		}
+		case 'edit': {
+			const geometry = decodeAnyGeometry(value.geometry);
+			if (!geometry || !isVersion(value.expectedVersion)) return undefined;
+			return { kind: 'edit', annotationId, expectedVersion: value.expectedVersion, geometry };
+		}
+		case 'remove':
+			if (!isVersion(value.expectedVersion)) return undefined;
+			return { kind: 'remove', annotationId, expectedVersion: value.expectedVersion };
+		default:
+			return undefined;
+	}
+}
+
+function decodeReviewChange(value: unknown): ReviewChange | undefined {
+	if (!isRecord(value)) return undefined;
+	if (value.kind === 'annotation') {
+		const change = decodeChange(value.change);
+		return change && { kind: 'annotation', change };
+	}
+	if (value.kind !== 'disposition' || !isText(value.objectGroupId)) return undefined;
+	if (!isVersion(value.expectedVersion) || !isRecord(value.replacement)) return undefined;
+	const replacement = value.replacement;
+	if (replacement.kind === 'skeleton') {
+		const geometry = decodeAnyGeometry(replacement.geometry);
+		return geometry
+			? {
+					kind: 'disposition',
+					objectGroupId: value.objectGroupId,
+					expectedVersion: value.expectedVersion,
+					replacement: { kind: 'skeleton', geometry }
+				}
+			: undefined;
+	}
+	if (replacement.kind !== 'exclude' || !exclusionCategories.has(replacement.reason as string))
+		return undefined;
+	return {
+		kind: 'disposition',
+		objectGroupId: value.objectGroupId,
+		expectedVersion: value.expectedVersion,
+		replacement: {
+			kind: 'exclude',
+			reason: replacement.reason as ExclusionCategory,
+			note: typeof replacement.note === 'string' ? replacement.note : null
+		}
+	};
+}
+
+const exclusionCategories = new Set<string>([
+	'noValidSkeleton',
+	'insufficientVisibleFeatures',
+	'invalidSourceBox',
+	'duplicateSourceObject',
+	'objectNotPresent',
+	'other'
+] satisfies ExclusionCategory[]);
+
+function decodeList<T>(value: unknown, decode: (entry: unknown) => T | undefined): T[] | undefined {
+	if (!Array.isArray(value) || value.length > 10_001) return undefined;
+	const out: T[] = [];
+	for (const entry of value) {
+		const decoded = decode(entry);
+		if (!decoded) return undefined;
+		out.push(decoded);
+	}
+	return out;
+}
+
 function decodePayload(value: unknown): DraftPayload | undefined {
-	if (!isRecord(value) || value.kind !== 'objectBox') return undefined;
-	const geometry = decodeGeometry(value.geometry);
-	return geometry && { kind: 'objectBox', geometry };
+	if (!isRecord(value)) return undefined;
+	switch (value.kind) {
+		case 'objectBox': {
+			const geometry = decodeBox(value.geometry);
+			return geometry && { kind: 'objectBox', geometry };
+		}
+		case 'objectPose': {
+			const geometry = decodeAnyGeometry(value.geometry);
+			return geometry?.kind === 'pose' ? { kind: 'objectPose', geometry } : undefined;
+		}
+		case 'overview': {
+			const changes = decodeList(value.changes, decodeChange);
+			return changes && { kind: 'overview', changes };
+		}
+		case 'review': {
+			const changes = decodeList(value.changes, decodeReviewChange);
+			const comment = value.comment;
+			if (!changes || (comment !== null && typeof comment !== 'string')) return undefined;
+			return { kind: 'review', changes, comment };
+		}
+		default:
+			return undefined;
+	}
 }
 
 function decodeTarget(value: unknown): DraftTarget | undefined {
@@ -253,7 +415,8 @@ export interface RecoverableDraft {
 	key: string;
 	revision: string;
 	updatedAt: number;
-	geometry: BoxGeometry;
+	/** The recorded content: geometry for an Objects pass, changes otherwise. */
+	geometry: WorkContent;
 	schema: 1 | typeof draftSchema;
 	/** The lease it was written under, when the schema recorded it. */
 	assignmentId?: string;
@@ -270,7 +433,7 @@ export function decodeLegacy(value: unknown, storedKey: string): RecoverableDraf
 		key: storedKey,
 		revision: value.revision,
 		updatedAt: value.updatedAt,
-		geometry: payload.geometry,
+		geometry: payloadContent(payload),
 		schema: 1,
 		assignmentId: isText(target.assignmentId) ? target.assignmentId : undefined,
 		generation: isGeneration(value.generation) ? value.generation : undefined
@@ -283,7 +446,7 @@ export function recoverable(record: DraftRecord): RecoverableDraft {
 		key: record.key,
 		revision: record.revision,
 		updatedAt: record.updatedAt,
-		geometry: record.payload.geometry,
+		geometry: payloadContent(record.payload),
 		schema: draftSchema,
 		assignmentId: record.target.assignmentId,
 		generation: record.target.generation

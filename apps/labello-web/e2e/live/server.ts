@@ -2,15 +2,19 @@ import { spawn } from 'node:child_process';
 import { existsSync, openSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { liveApiPort, liveWebPort } from './ports';
+import { seedUpgradeable, upgrade } from './upgraded';
 
 const repositoryRoot = resolve(import.meta.dirname, '../../../..');
 
 /**
  * Starts a labello-server on a fresh, disposable datasets root and returns
- * the teardown. Build it first with `cargo build --locked -p labello-server`,
- * or point LABELLO_SERVER_BIN at another build.
+ * the teardown. New datasets are v3, so one is seeded and upgraded to v4 with
+ * the operator tools before the journeys run. Build both first with
+ * `cargo build --locked -p labello-server` and
+ * `cargo build --locked -p labello-storage --bins`, or point
+ * LABELLO_SERVER_BIN at another build with the tools beside it.
  */
 export default async function startLabelloServer(): Promise<() => Promise<void>> {
 	const binary = resolve(
@@ -50,36 +54,48 @@ export default async function startLabelloServer(): Promise<() => Promise<void>>
 		].join('\n')
 	);
 	const log = openSync(join(root, 'server.log'), 'a');
-	const server = spawn(binary, [], {
-		cwd: root,
-		env: { ...process.env, LABELLO_CONFIG: config, LABELLO_LOG_FORMAT: 'text' },
-		stdio: ['ignore', log, log]
-	});
-	let exited = false;
-	server.once('exit', () => (exited = true));
-
-	const health = `http://127.0.0.1:${liveApiPort}/health`;
-	const deadline = Date.now() + 60_000;
-	for (;;) {
-		if (exited) throw new Error(`labello-server exited during startup; see ${root}/server.log`);
-		try {
-			if ((await fetch(health)).ok) break;
-		} catch {
-			// Not listening yet.
+	async function start(): Promise<() => Promise<void>> {
+		const server = spawn(binary, [], {
+			cwd: root,
+			env: { ...process.env, LABELLO_CONFIG: config, LABELLO_LOG_FORMAT: 'text' },
+			stdio: ['ignore', log, log]
+		});
+		let exited = false;
+		server.once('exit', () => (exited = true));
+		const health = `http://127.0.0.1:${liveApiPort}/health`;
+		const deadline = Date.now() + 60_000;
+		for (;;) {
+			if (exited) throw new Error(`labello-server exited during startup; see ${root}/server.log`);
+			try {
+				if ((await fetch(health)).ok) break;
+			} catch {
+				// Not listening yet.
+			}
+			if (Date.now() > deadline) {
+				server.kill();
+				throw new Error(`labello-server did not become healthy; see ${root}/server.log`);
+			}
+			await new Promise((done) => setTimeout(done, 200));
 		}
-		if (Date.now() > deadline) {
-			server.kill();
-			throw new Error(`labello-server did not become healthy; see ${root}/server.log`);
-		}
-		await new Promise((done) => setTimeout(done, 200));
-	}
-
-	return async () => {
-		if (!exited) {
+		return async () => {
+			if (exited) return;
 			const stopped = new Promise((done) => server.once('exit', done));
 			server.kill('SIGTERM');
 			await stopped;
-		}
+		};
+	}
+
+	let stop = await start();
+	try {
+		await seedUpgradeable();
+	} finally {
+		await stop();
+	}
+	await upgrade(dirname(binary), join(root, 'datasets'), root);
+	stop = await start();
+
+	return async () => {
+		await stop();
 		if (!process.env.LABELLO_E2E_KEEP_ROOT) await rm(root, { recursive: true, force: true });
 	};
 }

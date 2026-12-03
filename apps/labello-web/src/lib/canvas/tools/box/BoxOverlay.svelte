@@ -85,7 +85,9 @@
 			case 'context':
 				return strokes.context;
 			case 'guide':
-				return strokes.guide;
+				return object.superseded
+					? { ...strokes.original, color: strokes.guide.color }
+					: strokes.guide;
 			case 'suppressed':
 				return strokes.suppressed;
 			default:
@@ -133,6 +135,7 @@
 					stroke={halo}
 					stroke-width={style.halo}
 					stroke-dasharray={style.dash.length ? style.dash.join(' ') : undefined}
+					stroke-linecap={object.superseded ? 'round' : undefined}
 					vector-effect="non-scaling-stroke"
 				/>
 				<rect
@@ -146,6 +149,7 @@
 					stroke={color}
 					stroke-width={style.stroke}
 					stroke-dasharray={style.dash.length ? style.dash.join(' ') : undefined}
+					stroke-linecap={object.superseded ? 'round' : undefined}
 					vector-effect="non-scaling-stroke"
 				/>
 			</g>
@@ -329,6 +333,26 @@
 		{/each}
 	</svg>
 {/if}
+
+<!-- The current box is named above its top edge, the earlier one below its bottom edge,
+     so the two never cover each other when they share a corner. -->
+{#each visible as object (object.id)}
+	{#if object.tag}
+		{@const at = rectToScreen(object.rect, t)}
+		<div
+			class="absolute flex h-[22px] items-center rounded-mark border border-black px-1.5 text-xs leading-none font-bold whitespace-nowrap"
+			style:top="{object.superseded
+				? Math.min(at.y + at.height + 2, frame.container.height - tagHeight)
+				: Math.max(0, at.y - tagHeight - 2)}px"
+			style:left="{Math.max(0, at.x)}px"
+			style:background-color={strokes.guide.color}
+			style:color={classInk}
+			data-testid="guide-tag"
+		>
+			{object.tag}
+		</div>
+	{/if}
+{/each}
 
 {#if tagged && tagPosition && tagSize}
 	{@const color = colorOf({ classId: tagged.classId })}

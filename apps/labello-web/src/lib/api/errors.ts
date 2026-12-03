@@ -37,6 +37,26 @@ export function staleRevision(failure: ApiFailure | undefined): boolean {
 	);
 }
 
+/**
+ * Whether a command may have taken effect although it failed: no answer, or
+ * one that is not the server's own (a proxy's error page, a cut-off body).
+ */
+export function outcomeUnknown(failure: ApiFailure): boolean {
+	return (
+		failure.kind === 'unreachable' ||
+		(failure.kind === 'unexpected' && (failure.status < 400 || failure.status >= 500))
+	);
+}
+
+/**
+ * Whether a refusal of a command sent `again` proves that its first, unanswered
+ * attempt did nothing either. One for who is asking, or for now, does not.
+ */
+export function refusedAgain(failure: ApiFailure): boolean {
+	const status = statusOf(failure) ?? 0;
+	return !outcomeUnknown(failure) && status < 500 && ![401, 403, 429].includes(status);
+}
+
 /** A fresh identity for an operation the server deduplicates. */
 export function newOperationId(): string {
 	return crypto.randomUUID();

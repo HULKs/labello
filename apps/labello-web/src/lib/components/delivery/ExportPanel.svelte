@@ -43,7 +43,7 @@
 
 	const configuration = createQuery(() => ({
 		queryKey: dataset.key('configuration'),
-		queryFn: async () => unwrap(await api.admin.configuration(datasetId)),
+		queryFn: async () => unwrap(await api.configuration.read(datasetId)),
 		enabled: !!dataset.userId,
 		staleTime: 60_000
 	}));

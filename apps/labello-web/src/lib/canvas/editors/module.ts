@@ -37,6 +37,8 @@ export interface ObjectListProps<Editor> {
 export interface InspectorProps<Editor> {
 	editor: Editor;
 	image: Size;
+	/** Class colours, for kinds whose fields show them. */
+	palette?: RendererPalette;
 	class?: string;
 }
 

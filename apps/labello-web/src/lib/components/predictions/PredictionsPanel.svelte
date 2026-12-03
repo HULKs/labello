@@ -129,7 +129,7 @@
 			<Notice state="warning" level={3} {...copy.unavailable} />
 		{/if}
 		<section aria-labelledby="prediction-workflows" class="flex flex-col gap-3">
-			<h2 id="prediction-workflows" class="text-lg font-bold">{copy.workflows}</h2>
+			<h3 id="prediction-workflows" class="text-lg font-bold">{copy.workflows}</h3>
 			{#if workflows.isError && !workflows.data}
 				<p class="text-sm text-lb-danger" role="alert">{copy.loadFailed}</p>
 			{:else if !workflows.data}
@@ -188,7 +188,7 @@
 		class="flex flex-col gap-4 self-start border-t-4 border-lb-ink pt-4 lg:sticky lg:top-4"
 		aria-labelledby="prediction-estimate"
 	>
-		<h2 id="prediction-estimate" class="text-xl font-bold">{copy.estimate}</h2>
+		<h3 id="prediction-estimate" class="text-xl font-bold">{copy.estimate}</h3>
 		<dl class="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm" data-testid="prediction-summary">
 			<dt class="text-lb-muted">{copy.estimateRows.total}</dt>
 			<dd class="text-right font-semibold tabular-nums">
@@ -219,7 +219,7 @@
 </div>
 
 <section aria-labelledby="prediction-runs" class="mt-12 flex flex-col gap-3">
-	<h2 id="prediction-runs" class="text-xl font-bold">{copy.runs}</h2>
+	<h3 id="prediction-runs" class="text-xl font-bold">{copy.runs}</h3>
 	{#if jobs.data && !runs.length}
 		<p class="text-sm text-lb-muted">{copy.noRuns}</p>
 	{:else if runs.length}

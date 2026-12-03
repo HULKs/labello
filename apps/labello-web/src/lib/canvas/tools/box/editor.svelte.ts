@@ -129,6 +129,16 @@ export class BoxEditor implements EditingTool<BoxDraft> {
 		this.#onChange?.({ draft: this.draft, cause: 'edit', edit });
 	}
 
+	replace(draft: BoxDraft): void {
+		if (this.readOnly) return;
+		this.cancel();
+		this.#history.record(this.draft);
+		this.#revision += 1;
+		this.draft = draft;
+		if (!findObject(draft, this.selectedId)) this.selectedId = undefined;
+		this.#onChange?.({ draft, cause: 'edit' });
+	}
+
 	/** Set the selected box's geometry from the inspector fields. */
 	setRect(id: string, rect: Rect, image: Size): void {
 		const object = findObject(this.draft, id);

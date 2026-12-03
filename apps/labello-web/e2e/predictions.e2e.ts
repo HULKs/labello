@@ -8,7 +8,7 @@ const runs = (page: Page) => page.getByRole('list', { name: 'Recent runs' });
 
 async function openPredictions(page: Page, scenario = 'dataAdmin') {
 	await page.goto(`/datasets/robots/admin/automation?scenario=${scenario}`);
-	await expect(page.getByRole('heading', { level: 1, name: 'Predictions' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 2, name: 'Predictions' })).toBeVisible();
 	await expect(page.getByTestId('prediction-state')).toHaveText('Matches the selection.');
 }
 

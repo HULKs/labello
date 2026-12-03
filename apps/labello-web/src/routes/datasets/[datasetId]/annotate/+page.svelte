@@ -1,8 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { useWork } from '#lib/app-context.js';
-	import BoxObjectsWorkspace from '#lib/components/work/BoxObjectsWorkspace.svelte';
-	import StartWorkflow from '#lib/components/work/StartWorkflow.svelte';
+	import WorkWorkspace from '#lib/components/work/WorkWorkspace.svelte';
 	import { workflowFromRoute } from '#lib/work/route.js';
 
 	// Opening this route never claims: the workspace asks for explicit intent, and
@@ -12,8 +11,4 @@
 	const datasetId = $derived(page.params.datasetId ?? '');
 </script>
 
-<BoxObjectsWorkspace {work} {selection}>
-	{#snippet chooser()}
-		<StartWorkflow {datasetId} />
-	{/snippet}
-</BoxObjectsWorkspace>
+<WorkWorkspace {work} kind="annotation" {datasetId} {selection} />

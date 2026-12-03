@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { BoxGeometry } from '#lib/api/contract.js';
 import {
 	draftKey,
 	draftSchema,
@@ -184,7 +185,7 @@ describe('IndexedDB draft store', () => {
 		for (const entry of [crashed, replaced, elsewhere]) await tab.put(entry);
 		const now = slot(target({ assignmentId: 'tab_1', generation: '3' }));
 		const found = await store.others(now);
-		expect(found.map((entry) => [entry.key, entry.geometry.x])).toEqual([
+		expect(found.map((entry) => [entry.key, (entry.geometry as BoxGeometry).x])).toEqual([
 			[replaced.key, 0.35],
 			[crashed.key, 0.37]
 		]);

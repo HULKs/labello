@@ -3,14 +3,40 @@ import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { createLabelloApi, type ApiResult } from '#lib/api/client.js';
 import type { WorkspaceOutcome } from '#lib/api/contract.js';
-import { recorded, recordedWork } from '#lib/dev/fixtures.js';
+import { recorded } from '#lib/dev/fixtures.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import { scenarioCsrfToken, scenarioSelection, type ScenarioName } from '#lib/dev/scenarios.js';
-import { canvas as canvasCopy, start, work as copy } from '#lib/strings/en.js';
+import { recordedCapabilities, type CapabilityManifest } from '#lib/api/contract.js';
+import { decodeDatasetSchema } from '#lib/api/dataset-schema.js';
+import { canvas as canvasCopy, start, work as copy, workspace } from '#lib/strings/en.js';
 import { WorkCoordinator, type StrandedInput } from '#lib/work/coordinator.svelte.js';
 import { MemoryDrafts } from '#lib/test/memory-drafts.js';
 import WithActions from '#lib/test/WithActions.svelte';
-import BoxObjectsWorkspace from './BoxObjectsWorkspace.svelte';
+import WorkWorkspace from './WorkWorkspace.svelte';
+
+const reads = {
+	schema: {
+		data: decodeDatasetSchema({
+			datasetId: 'ds',
+			name: 'Pitch frames',
+			labelClasses: [{ classId: 'pixel', name: 'Pixel', color: '#7ccbff', description: null }],
+			tasks: [
+				{
+					taskId: scenarioSelection.taskId,
+					name: 'Pixel boxes',
+					annotationType: 'bounding_box',
+					classIds: ['pixel'],
+					review: { workflow: 'none' },
+					skeleton: null,
+					enabled: true
+				}
+			]
+		}),
+		isError: false
+	},
+	capabilities: { data: recordedCapabilities as unknown as CapabilityManifest },
+	progress: { data: undefined }
+};
 
 async function mount(
 	scenario: ScenarioName,
@@ -19,6 +45,8 @@ async function mount(
 		holdAcquire?: (call: number) => Promise<ApiResult<WorkspaceOutcome>> | undefined;
 		drafts?: MemoryDrafts;
 		search?: boolean;
+		/** Someone else changes the object after it was first displayed. */
+		changes?: boolean;
 	} = {}
 ) {
 	const seen: string[] = [];
@@ -26,8 +54,10 @@ async function mount(
 	const fetch = scenarioFetch(scenario);
 	const api = createLabelloApi({
 		fetch: async (request) => {
-			seen.push(new URL(request.url).pathname);
-			if (request.method === 'POST') bodies.push(await request.clone().text());
+			const body = request.method === 'POST' ? await request.clone().text() : '';
+			// Reservations ahead are covered by queue.spec.ts.
+			if (!body.includes('"prefetch":true')) seen.push(new URL(request.url).pathname);
+			if (body) bodies.push(body);
 			return fetch(request);
 		},
 		csrfToken: () => scenarioCsrfToken
@@ -36,32 +66,52 @@ async function mount(
 	const imageFetch = (url: string, init: { signal: AbortSignal }) =>
 		fetch(new Request(new URL(url, location.origin), init));
 	let acquires = 0;
+	let displays = 0;
+	const displayWork: typeof api.displayWork = async (target) => {
+		const result = await api.displayWork(target);
+		displays += 1;
+		if (!options.changes || displays === 1 || !result.ok || !result.value.editor) return result;
+		const { editor } = result.value;
+		const annotations = editor.annotations.map((entry) => ({
+			...entry,
+			version: entry.version + 1
+		}));
+		return { ok: true, value: { ...result.value, editor: { ...editor, annotations } } };
+	};
 	const drafts = options.drafts ?? new MemoryDrafts();
 	const work = new WorkCoordinator(
 		{
 			...api,
+			displayWork,
 			acquireWork: (body) => options.holdAcquire?.(++acquires) ?? api.acquireWork(body)
 		},
 		{ drafts: () => drafts, channel: () => undefined }
 	);
 	work.follow(scenarioSelection, 'scenario-annotator');
 	if (options.start ?? true) work.start(scenarioSelection);
+	await page.viewport(1440, 900);
+	const props = {
+		work,
+		kind: 'annotation' as const,
+		datasetId: scenarioSelection.datasetId,
+		reads
+	};
 	const rendered = await render(WithActions, {
-		component: BoxObjectsWorkspace,
-		inner: { work, selection: scenarioSelection, imageFetch },
+		component: WorkWorkspace,
+		inner: { ...props, selection: scenarioSelection, imageFetch },
 		search: options.search ?? false
 	});
 	// The workspace renders inside an action scope, as in the shell.
 	const screen = {
-		rerender: (props: { work: WorkCoordinator; selection: typeof scenarioSelection | undefined }) =>
-			rendered.rerender({ component: BoxObjectsWorkspace, inner: { ...props, imageFetch } })
+		rerender: (next: {
+			work: WorkCoordinator;
+			selection: { datasetId: string; taskId: string } | undefined;
+		}) => rendered.rerender({ component: WorkWorkspace, inner: { ...props, ...next, imageFetch } })
 	};
 	const sent = (path: string) => seen.filter((seenPath) => seenPath.endsWith(path)).length;
 	const confirms = () => bodies.filter((body) => body.includes('"kind":"confirm"')).length;
 	return { work, screen, sent, confirms, drafts };
 }
-
-const source = recordedWork.claimed.item.source ?? recorded.claimed.source;
 
 /** An earlier session's record of the object, as recovery lists it. */
 function earlier(id: string, x: number): StrandedInput {
@@ -78,10 +128,12 @@ function earlier(id: string, x: number): StrandedInput {
 }
 const confirmButton = () => page.getByRole('button', { name: copy.confirm });
 
-describe('box-object workspace', () => {
+describe('work workspace', () => {
 	it('names the claimed object and confirms it with the Space shortcut', async () => {
 		await mount('claimed');
-		await expect.element(page.getByRole('heading', { name: copy.source(source) })).toBeVisible();
+		await expect
+			.element(page.getByTestId('object-source'))
+			.toHaveTextContent(workspace.source.annotation);
 		const button = confirmButton();
 		await expect.element(button).toHaveAttribute('aria-disabled', 'false');
 		await expect.element(button).toHaveAttribute('aria-keyshortcuts', 'Space');
@@ -99,13 +151,10 @@ describe('box-object workspace', () => {
 		const canvas = page.getByRole('application', { name: canvasCopy.label });
 		await expect.element(canvas).toBeVisible();
 		await expect.poll(() => canvas.element().querySelector('img')?.dataset.quality).toBe('preview');
-		await page.getByRole('button', { name: 'Load original detail' }).click();
+		await userEvent.keyboard('l');
 		await expect
 			.poll(() => canvas.element().querySelector('img')?.dataset.quality)
 			.toBe('original');
-		await expect
-			.element(page.getByTestId('detail-status'))
-			.toHaveTextContent(canvasCopy.detail.loaded);
 	});
 
 	it.each([
@@ -120,7 +169,7 @@ describe('box-object workspace', () => {
 		await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'true');
 		await expect
 			.element(confirmButton())
-			.toHaveAccessibleDescription(`${copy.unavailableReason} ${copy.confirmShortcutHint}`);
+			.toHaveAccessibleDescription(`${workspace.unavailable.waiting} ${copy.confirmShortcutHint}`);
 	});
 
 	it('shows the request reference for a rejected request', async () => {
@@ -131,7 +180,7 @@ describe('box-object workspace', () => {
 	});
 
 	it('asks for a reload after a conflict and keeps the primary decision unavailable', async () => {
-		await mount('conflict');
+		await mount('conflict', { changes: true });
 		const button = confirmButton();
 		await expect.element(button).toHaveAttribute('aria-disabled', 'false');
 		await button.click();
@@ -146,22 +195,22 @@ describe('box-object workspace', () => {
 	it('offers a retry that reuses the confirmation after a lost response', async () => {
 		await mount('duplicateReceipt');
 		await confirmButton().click();
-		const alert = page.getByRole('alert').filter({ hasText: copy.confirmUnreachable });
+		const alert = page.getByRole('alert').filter({ hasText: copy.unknownOutcome(copy.confirm) });
 		await expect.element(alert).toBeVisible();
-		await alert.getByRole('button', { name: copy.retry }).click();
+		await alert.getByRole('button', { name: copy.retryNamed(copy.confirm) }).click();
 		await expect.element(page.getByRole('heading', { name: copy.empty.title })).toBeVisible();
 	});
 
 	it('locks the box while a lost confirmation’s outcome is unknown', async () => {
 		await mount('duplicateReceipt');
-		const left = page.getByLabelText(copy.box.left);
-		await left.fill('20');
+		const left = page.getByLabelText(canvasCopy.fields.x);
+		await left.fill('320');
 		await confirmButton().click();
 		await expect
-			.element(page.getByRole('alert').filter({ hasText: copy.confirmUnreachable }))
+			.element(page.getByRole('alert').filter({ hasText: copy.unknownOutcome(copy.confirm) }))
 			.toBeVisible();
 		await expect.element(left).toBeDisabled();
-		await expect.element(left).toHaveValue('20.0');
+		await expect.element(left).toHaveValue('320');
 	});
 
 	it('lists every unsettled entry, oldest first, until it is copied or discarded', async () => {
@@ -298,12 +347,16 @@ describe('box-object workspace', () => {
 		await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'true');
 		await expect
 			.element(confirmButton())
-			.toHaveAccessibleDescription(`${copy.notStartedReason} ${copy.confirmShortcutHint}`);
+			.toHaveAccessibleDescription(
+				`${workspace.unavailable.notStarted} ${copy.confirmShortcutHint}`
+			);
 		await userEvent.keyboard(' ');
 		expect(sent('/acquire')).toBe(0);
 		expect(sent('/workspaces')).toBe(0);
 		await notice.getByRole('button', { name: start.open }).click();
-		await expect.element(page.getByRole('heading', { name: copy.source(source) })).toBeVisible();
+		await expect
+			.element(page.getByTestId('object-source'))
+			.toHaveTextContent(workspace.source.annotation);
 		expect(sent('/acquire')).toBe(1);
 	});
 
@@ -317,8 +370,10 @@ describe('box-object workspace', () => {
 			await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'false');
 			await screen.rerender({ work, selection: undefined });
 			if (followed) work.follow(undefined, 'scenario-annotator');
-			await expect.element(page.getByRole('heading', { name: start.title })).toBeVisible();
-			await expect.element(page.getByRole('link', { name: start.choose })).toBeVisible();
+			await expect
+				.element(page.getByRole('heading', { name: workspace.choose.annotate.title }))
+				.toBeVisible();
+			await expect.element(page.getByRole('link', { name: 'Pixel boxes, Objects' })).toBeVisible();
 			await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'true');
 			await userEvent.keyboard(' ');
 			await confirmButton().click({ force: true });
@@ -371,24 +426,22 @@ describe('box-object workspace', () => {
 			.getByRole('status')
 			.filter({ has: page.getByRole('heading', { name: copy.takeover.title }) });
 		await expect.element(notice).toBeVisible();
-		await expect
-			.element(page.getByRole('group', { name: copy.box.legend }))
-			.not.toBeInTheDocument();
+		await expect.element(page.getByLabelText(canvasCopy.fields.x)).toBeDisabled();
 		await expect
 			.element(confirmButton())
-			.toHaveAccessibleDescription(`${copy.readOnlyReason} ${copy.confirmShortcutHint}`);
+			.toHaveAccessibleDescription(`${workspace.unavailable.readOnly} ${copy.confirmShortcutHint}`);
 		await notice.getByRole('button', { name: 'Take over' }).click();
-		await expect.element(page.getByLabelText(copy.box.left)).toBeEnabled();
+		await expect.element(page.getByLabelText(canvasCopy.fields.x)).toBeEnabled();
 		await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'false');
 	});
 
 	it('says "Saved on this device" only after the device commit', async () => {
 		const drafts = new MemoryDrafts();
 		await mount('claimed', { drafts });
-		const left = page.getByLabelText(copy.box.left);
+		const left = page.getByLabelText(canvasCopy.fields.x);
 		await expect.element(left).toBeEnabled();
 		drafts.hold();
-		await left.fill('20');
+		await left.fill('320');
 		const status = page.getByTestId('save-status');
 		await expect.element(status).toHaveTextContent(copy.save.deviceSaving);
 		drafts.release();
@@ -401,14 +454,14 @@ describe('box-object workspace', () => {
 		await mount('claimed', { drafts });
 		const dialog = page.getByRole('dialog', { name: copy.protection.title });
 		await expect.element(dialog).toBeVisible();
-		await expect.element(page.getByLabelText(copy.box.left)).toBeDisabled();
+		await expect.element(page.getByLabelText(canvasCopy.fields.x)).toBeDisabled();
 		await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'true');
 		// Retry is the primary, least destructive choice and takes focus.
 		const retry = dialog.getByRole('button', { name: copy.retry });
 		await expect.element(retry).toHaveFocus();
 		await retry.click();
 		await expect.element(dialog).not.toBeInTheDocument();
-		await expect.element(page.getByLabelText(copy.box.left)).toBeEnabled();
+		await expect.element(page.getByLabelText(canvasCopy.fields.x)).toBeEnabled();
 		expect(drafts.calls.filter((call) => call === 'read')).toHaveLength(2);
 	});
 
@@ -420,11 +473,11 @@ describe('box-object workspace', () => {
 		await expect.element(dialog).toBeVisible();
 		await userEvent.keyboard('{Escape}');
 		await expect.element(dialog).not.toBeInTheDocument();
-		await expect.element(page.getByLabelText(copy.box.left)).toBeDisabled();
+		await expect.element(page.getByLabelText(canvasCopy.fields.x)).toBeDisabled();
 		const inline = page.getByRole('alert').filter({ hasText: copy.protection.title });
 		await inline.getByRole('button', { name: 'Continue without local protection' }).click();
-		await expect.element(page.getByLabelText(copy.box.left)).toBeEnabled();
-		await page.getByLabelText(copy.box.left).fill('20');
+		await expect.element(page.getByLabelText(canvasCopy.fields.x)).toBeEnabled();
+		await page.getByLabelText(canvasCopy.fields.x).fill('320');
 		await expect.element(page.getByTestId('save-status')).toHaveTextContent(copy.save.unprotected);
 	});
 });

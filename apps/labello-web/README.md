@@ -250,8 +250,95 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   through `workSessionGuard` they are unbounded, because the shell bounds
   the wait itself and then offers to keep waiting.
 
-Until the canvas tool lands, the box is edited with four keyboard fields in
-percent of the image (`BoxFields.svelte`).
+## Annotation workspace
+
+`/datasets/{id}/annotate` and `/datasets/{id}/review` mount one workspace,
+`src/lib/components/work/WorkWorkspace.svelte` (packages 32 and 33):
+
+- **Layout.** The Workflow panel (workflows grouped by class, with Objects
+  and Overview links, image counts, "last workflow on" and "needs review
+  next"), the context bar (pass title, kind and workflow, save state, image
+  view tools), the canvas well, the Inspector (object source, the editor's
+  inspector and object list, class, Reset) and the decision bar. At 1288 px
+  and wider the panels sit beside the canvas and `W`/`I` collapse them;
+  narrower, they open as drawers that return focus to their toggle. Below
+  600 px the decision bar drops shortcut hints. The workspace fills the
+  viewport below the app bar, so the decision bar never scrolls away.
+- **Editors.** The canvas editor comes from the capability manifest through
+  the editor registry, falling back to the bundled box and pose editors.
+  Scene adapters (`src/lib/work/scene/`) turn the item into an editor draft
+  and every committed edit back into coordinator content (`WorkContent`):
+  the focus object's geometry in Objects, additions and removals in
+  Overview, annotation changes plus dispositions and comment in review. The
+  coordinator saves it on the device and the server exactly as before; a
+  conversion's frozen source box is drawn under the pose as a guide.
+- **Decisions.** Every decision is a catalog action (`Space` confirms,
+  `X` skips, `A`/`D` accept or discard a prediction, `N` marks an optional
+  keypoint Not present). They open once the server records the item as
+  displayed.
+- **Review.** A review is a change list in both passes; in Objects only the
+  reviewed object is editable. `O` or the Compare control shows the
+  submission read-only over the editor, whose undo history survives. The
+  Inspector lists changes, return reasons, the decision still in force and
+  the self-review exception. A correction needs a change; its comment has a
+  2,000-byte budget, and approving sends none. Nothing can be decided before
+  the image is on screen. `Y`/`N` decide directly, except on poses, where `N`
+  stays with the points.
+- **Workflow suggestion (A1).** At each item boundary and when a queue runs
+  out the workspace asks `/work/queue-choices`. A suggestion appears as a
+  strip above the decision bar that announces politely and never takes
+  focus. **Stay here** tells the server and keeps the strip quiet until the
+  next item. With **Continue with other workflows** on, an exhausted queue
+  opens the suggested workflow.
+- **Touchline.** Counts come from `GET /datasets/{id}/progress`, folding
+  three or more workflows left together; a building read shows the previous
+  sample as updating.
+
+On a schema v3 dataset the server refuses a changed pose with an explicit
+Not present answer (`requiresUpgradedDataset`); the draft stays on the device
+and the decision bar says so.
+
+## Converting boxes to poses
+
+Admin, Automation holds one panel (`components/conversion/ConversionPanel.svelte`,
+`conversion/conversion-form.svelte.ts`): which boxes, where the poses go, a live
+count with anything that blocks it, and Start conversion. A start whose boxes
+changed is counted again; it goes through silently when the count is the same
+and shows the new count otherwise. A conversion that created its workflow is
+continued by choosing that workflow again.
+
+An annotator then gets one source box at a time in the Objects pass, drawn as
+it was when the conversion started. Four decisions stay distinct: **Save
+object** stores the pose, **Skip for now** keeps partial work and leaves the box
+in the queue, **Exclude object** records a reason, and **Submit image** (the
+Overview pass) concludes the whole image. If the box changed meanwhile, saving
+or excluding confirms its current version. Reviewers change a reason in the
+Inspector, or place the missing pose on the canvas, as part of one correction.
+
+The server accepts a pose only when every point has an answer and one is on the
+image. A scene adapter's `unfinished` says what is missing beside the decision.
+
+## Administration and settings
+
+`admin/+layout.svelte` mounts `AdminShell` per account and dataset. It owns the
+section navigation and one `ConfigurationEditor` that every section edits. Save
+sends all staged changes as one revision-checked write. A conflict offers to
+reapply them on top of what someone else saved. Staged changes stay on the
+device, keyed by account and dataset, and are restored only after the server has
+authorized the person again. A section that doesn't edit the configuration
+(exports, snapshots) renders inside the shell and ignores the editor.
+
+Class and workflow IDs are generated and fixed. On storage version 4 the points
+of existing pose workflows are locked, because the configuration route can't
+change a pinned layout.
+
+Image uploads (`lib/admin/image-upload.svelte.ts`) belong to the admin area: they
+continue while another section is open and stop when the area closes.
+
+Settings is the shell's overlay. `PreferencesEditor` stages shortcuts and
+preferences; the action registry follows only what is saved. Specs of these
+classes are `*.svelte.spec.ts`, because the Node project compiles runes for the
+server, where `const copy = $state.snapshot(value)` keeps the live object.
 
 ## Canvas and the box editor
 
@@ -578,6 +665,7 @@ production builds, which `npm run check:bundle` enforces.
 | `buildStuck`       | The server reports a newer build even after the reload                                                                   |
 | `logoutRejected`   | Every sign-out is rejected with `csrfFailure`; the tab rechecks `GET /me` and stays signed in                            |
 | `githubSignIn`     | Signed out with GitHub sign-in advertised; the mocked OAuth round trip signs in at once and returns to `returnTo`        |
+| `workbench`        | Dataset `robots`: box, prediction, pose, conversion and review items across four workflows, with workflow suggestions    |
 | `dataAdmin`        | A server administrator who is data admin of `robots`                                                                     |
 | `inspectStale`     | As `dataAdmin`; the first return to review finds the image changed by someone else                                       |
 | `inspectUnknown`   | As `dataAdmin`; the first return to review is saved but its answer is lost                                               |
@@ -625,7 +713,8 @@ advance on every read. The scenario administrator has a prediction service.
 ## Live mode
 
 `npm run test:e2e:live` expects `target/debug/labello-server`. Build it with
-`cargo build --locked -p labello-server` from the repository root, or set
+`cargo build --locked -p labello-server` and
+`cargo build --locked -p labello-storage --bins` from the repository root, or set
 `LABELLO_SERVER_BIN`. The setup writes a configuration with a temporary
 datasets root, loopback development login and the preview origin, starts the
 server, and removes the root afterwards.

@@ -105,6 +105,24 @@ describe('shortcut dispatch', () => {
 		expect(runs).toBe(0);
 	});
 
+	it('gives a shared chord to the enabled action, so a disabled sibling never swallows it', () => {
+		const registry = new ActionRegistry({ apple: false });
+		const runs: string[] = [];
+		let correcting = false;
+		registry.register('confirmAndNext', { run: () => runs.push('confirm'), enabled: () => false });
+		registry.register('approve', { run: () => runs.push('approve'), enabled: () => !correcting });
+		registry.register('submitCorrection', {
+			run: () => runs.push('correct'),
+			enabled: () => correcting
+		});
+		press(registry, document.body, ' ');
+		release(registry, ' ');
+		correcting = true;
+		press(registry, document.body, ' ');
+		release(registry, ' ');
+		expect(runs).toEqual(['approve', 'correct']);
+	});
+
 	it('leaves keys to text fields, except actions allowed there', () => {
 		const registry = new ActionRegistry({ apple: false });
 		const ran: string[] = [];

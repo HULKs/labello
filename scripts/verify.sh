@@ -260,6 +260,7 @@ EOF
         require_literal docs/verification.md "$web_command"
     done <<'EOF'
 cargo build --locked -p labello-server
+cargo build --locked -p labello-storage --bins
 npm ci
 npm run check
 npm run lint
@@ -381,8 +382,10 @@ browser_build() {
 }
 
 web_checks() {
-    # The live journeys start the debug server binary built from this checkout.
+    # The live journeys start the debug server built from this checkout and
+    # upgrade one dataset to v4 with the operator tools.
     run cargo build --locked -p labello-server
+    run cargo build --locked -p labello-storage --bins
     (
         cd apps/labello-web
         run npm ci

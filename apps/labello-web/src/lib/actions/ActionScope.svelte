@@ -22,6 +22,7 @@
 	onpointerdowncapture={(event: PointerEvent) => actions.handlePointerdown(event)}
 	onpointerupcapture={(event: PointerEvent) => actions.handlePointerup(event)}
 	onpointercancelcapture={(event: PointerEvent) => actions.handlePointercancel(event)}
+	onmouseup={(event: MouseEvent) => actions.handleMouseup(event)}
 	onclickcapture={(event: MouseEvent) => actions.handleClick(event)}
 	onblur={() => actions.releaseAll()}
 />

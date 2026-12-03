@@ -100,7 +100,22 @@ export function chordsEqual(a: Chord, b: Chord): boolean {
 	return a.key === b.key && a.primary === b.primary && a.shift === b.shift && a.alt === b.alt;
 }
 
+/** The chord of a secondary mouse button, in the server's key names. */
+export function chordFromMouse(event: MouseEvent, apple = isApplePlatform()): Chord | undefined {
+	const key = ({ 2: 'MouseRight', 3: 'MouseExtra1', 4: 'MouseExtra2' } as const)[event.button];
+	if (!key) return undefined;
+	return {
+		key,
+		primary: apple ? event.metaKey : event.ctrlKey,
+		shift: event.shiftKey,
+		alt: event.altKey
+	};
+}
+
 const keyNames: Record<string, string> = {
+	MouseRight: 'Right-click',
+	MouseExtra1: 'Mouse 4',
+	MouseExtra2: 'Mouse 5',
 	Space: 'Space',
 	ArrowLeft: '←',
 	ArrowRight: '→',

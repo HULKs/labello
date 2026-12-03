@@ -135,6 +135,33 @@ const specs = {
 		overflow: 'pinned',
 		completion: true
 	},
+	// Converting a box to a pose (package 34): resolving one source box, and
+	// submitting the whole image once every box is resolved.
+	saveObject: {
+		shortcuts: ['Space'],
+		binding: 'next_image',
+		context: 'workImage',
+		group: 'decision',
+		overflow: 'pinned',
+		completion: true
+	},
+	submitImage: {
+		shortcuts: ['Space'],
+		binding: 'next_image',
+		context: 'workImage',
+		group: 'decision',
+		overflow: 'pinned',
+		completion: true
+	},
+	// Opens the reason; only confirmExclusion records anything.
+	excludeObject: { context: 'workImage', group: 'editing', overflow: 4 },
+	confirmExclusion: {
+		context: 'workImage',
+		group: 'workflow',
+		overflow: 48,
+		completion: true,
+		destructive: true
+	},
 	// Workflow commands on the workspace's notices. No shortcuts: each is
 	// offered only while its control is on screen.
 	startWork: { context: 'workWorkspace', group: 'workflow', overflow: 27, completion: true },
@@ -371,6 +398,16 @@ const specs = {
 	// A5: the Proposed / Original comparison toggle uses O.
 	toggleOriginal: { shortcuts: ['O'], context: 'review', group: 'review', overflow: 6 },
 	reset: { context: 'workImage', group: 'editing', overflow: 26, destructive: true },
+	// Conversion panel (package 34).
+	startConversion: { context: 'data', group: 'data', overflow: 'pinned' },
+	repeatConversion: { context: 'data', group: 'data', overflow: 2 },
+	cancelConversion: { context: 'data', group: 'data', overflow: 3 },
+	// Administration and settings (package 40).
+	saveConfiguration: { context: 'data', group: 'data', overflow: 'pinned' },
+	discardConfiguration: { context: 'data', group: 'data', overflow: 1 },
+	uploadImages: { context: 'data', group: 'data', overflow: 'pinned' },
+	scanImages: { context: 'data', group: 'data', overflow: 1 },
+	savePreferences: { context: 'data', group: 'data', overflow: 'pinned' },
 	// Inspect (package 35). Image navigation follows the gallery convention.
 	nextImage: { shortcuts: ['J'], context: 'inspect', group: 'inspect', overflow: 1 },
 	previousImage: { shortcuts: ['K'], context: 'inspect', group: 'inspect', overflow: 2 },

@@ -10,10 +10,9 @@
 	import { cn } from '#lib/utils.js';
 
 	/**
-	 * The claimed object's image in the shared viewport, view only: the Data
-	 * Saver preview, navigation and an explicit original-detail load. The box
-	 * projection carries no geometry yet, so no objects are drawn; the
-	 * annotation workspace (package 32) adds the editor from the registry.
+	 * An image in the shared viewport, view only, for Inspect: the Data Saver
+	 * preview, navigation and an explicit original-detail load. Work draws and
+	 * edits objects through `WorkCanvas`.
 	 */
 	let {
 		datasetId,
@@ -33,7 +32,7 @@
 	$effect(() => () => source.dispose());
 	$effect(() => {
 		const size = source.original;
-		controller.setImage(size, size ? source.ref?.imageId : undefined);
+		controller.setImage(size, size ? source.shown?.imageId : undefined);
 	});
 
 	offerViewportActions(controller, { source: () => source });

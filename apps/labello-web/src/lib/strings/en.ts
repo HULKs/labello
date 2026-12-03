@@ -1,10 +1,14 @@
 import type {
 	AnnotationBlockReason,
+	AnnotationIntent,
 	ClaimBlockReason,
 	DatasetRole,
+	EffectiveDecision,
 	ErrorCode,
-	ObjectSource
+	ObjectSource,
+	ReviewBlock
 } from '#lib/api/contract.js';
+import type { WorkContent } from '#lib/work/content.js';
 
 /**
  * English product strings (F1). Components read copy from here so a later
@@ -15,6 +19,9 @@ import type {
 function unknownSource(source: never): never {
 	throw new Error(`Unknown object source ${JSON.stringify(source)}`);
 }
+
+/** The decision a command carries: a conversion's exclusion and pose share one intent. */
+export type DecidedAs = AnnotationIntent['kind'] | 'exclude';
 
 export interface Notice {
 	title: string;
@@ -42,6 +49,34 @@ export const actionCopy = {
 	confirmNoObjects: {
 		label: 'Confirm no objects',
 		description: 'Record that this image has no objects of this class, then open the next one.'
+	},
+	saveObject: {
+		label: 'Save object',
+		description: 'Save this box’s pose and open the next object.'
+	},
+	submitImage: {
+		label: 'Submit image',
+		description: 'Submit the whole image once every box is converted or excluded.'
+	},
+	excludeObject: {
+		label: 'Exclude object',
+		description: 'Record why this box gets no pose.'
+	},
+	confirmExclusion: {
+		label: 'Confirm exclusion',
+		description: 'Record the chosen reason and leave this box without a pose.'
+	},
+	startConversion: {
+		label: 'Start conversion',
+		description: 'Make the boxes of the chosen workflow available for posing.'
+	},
+	repeatConversion: {
+		label: 'Send again',
+		description: 'Find out whether a conversion whose start got no answer is running.'
+	},
+	cancelConversion: {
+		label: 'Cancel conversion',
+		description: 'Stop the running conversion. Finished poses are kept.'
 	},
 	approve: { label: 'Approve', description: 'Approve this submission and open the next one.' },
 	submitCorrection: {
@@ -195,6 +230,26 @@ export const actionCopy = {
 		description: 'Switch between the proposed objects and the submission before correction.'
 	},
 	reset: { label: 'Reset', description: 'Discard your changes to this image.' },
+	saveConfiguration: {
+		label: 'Save changes',
+		description: 'Save every staged change to this dataset’s settings.'
+	},
+	discardConfiguration: {
+		label: 'Discard changes',
+		description: 'Go back to this dataset’s saved settings.'
+	},
+	uploadImages: {
+		label: 'Upload a folder',
+		description: 'Choose a folder of images and add them to this dataset.'
+	},
+	scanImages: {
+		label: 'Scan folders',
+		description: 'Look for new and changed images in this dataset’s folders.'
+	},
+	savePreferences: {
+		label: 'Save settings',
+		description: 'Save your shortcuts and preferences to your account.'
+	},
 	nextImage: {
 		label: 'Next image',
 		description: 'Open the next image in this list.'
@@ -531,8 +586,7 @@ export const overlays = {
 	statisticsDescription:
 		'Image completeness, the leaderboard and daily activity, sampled by the server.',
 	settings: 'Settings',
-	settingsPending:
-		'Your keyboard shortcuts and preferences appear here in a later version of this client.'
+	settingsDescription: 'Your keyboard shortcuts and preferences. They follow your account.'
 };
 
 export const pending = {
@@ -540,7 +594,6 @@ export const pending = {
 		`${screen} isn’t built yet in this client. Use the current Labello app for it until then.`,
 	review: 'Review',
 	inspect: 'Inspect',
-	admin: (section: string) => `Admin: ${section}`,
 	adminSections: {
 		overview: 'Overview',
 		people: 'People',
@@ -672,8 +725,26 @@ export const work = {
 	} satisfies Record<ClaimBlockReason, Notice>,
 	conflict:
 		'This object changed after you opened it. Reload it to see the current version, then confirm again.',
-	confirmUnreachable:
-		'Couldn’t reach the server. Your confirmation isn’t recorded yet. Retry sends the same confirmation.',
+	/** A decision by the name on its button, for the retry of exactly that one. */
+	decided: {
+		confirm: actionCopy.confirmAndNext.label,
+		confirmSuggestion: actionCopy.confirmAndNext.label,
+		confirmSuggestionDeletion: actionCopy.discardSuggestion.label,
+		resolveGuide: actionCopy.saveObject.label,
+		exclude: actionCopy.excludeObject.label,
+		approveUnchanged: actionCopy.approve.label,
+		submitCorrection: actionCopy.submitCorrection.label,
+		skip: actionCopy.skip.label,
+		previous: actionCopy.previous.label,
+		forward: 'Next image'
+	} as Record<DecidedAs, string>,
+	unknownOutcome: (decision: string) =>
+		`The answer to “${decision}” didn’t arrive, so it may already be recorded. Retry it to find out. It is never recorded twice.`,
+	retryNamed: (decision: string) => `Retry “${decision}”`,
+	stayed:
+		'Your changes couldn’t be saved to the server, so this item stays open. They are saved on this device. Try again when the server answers.',
+	stayedUnprotected:
+		'Your changes couldn’t be saved to the server, so this item stays open. They are only in this tab. Try again when the server answers.',
 	unexpected:
 		'Labello received a response it doesn’t understand. Reload the page to get the current version.',
 	rejected: {
@@ -830,9 +901,28 @@ export const work = {
 		},
 		copied: 'Copied the box values',
 		copyFailed: 'Couldn’t copy. Select the values and copy them yourself.',
-		values: (box: { x: number; y: number; width: number; height: number }) => {
+		values: (content: WorkContent): string => {
 			const percent = (value: number) => `${(Math.round(value * 1000) / 10).toFixed(1)}%`;
-			return `Left ${percent(box.x)}, Top ${percent(box.y)}, Width ${percent(box.width)}, Height ${percent(box.height)}`;
+			switch (content.kind) {
+				case 'box':
+					return `Left ${percent(content.x)}, Top ${percent(content.y)}, Width ${percent(content.width)}, Height ${percent(content.height)}`;
+				case 'pose':
+					return content.slots
+						.map((slot, index) =>
+							slot.state === 'positioned' || slot.state === 'occluded'
+								? `Point ${index + 1} ${slot.state === 'occluded' ? 'occluded ' : ''}at ${percent(slot.x)}, ${percent(slot.y)}`
+								: `Point ${index + 1} ${slot.state === 'absent' ? 'not present' : 'unanswered'}`
+						)
+						.join('; ');
+				case 'overview':
+				case 'review': {
+					const count = content.changes.length;
+					const changes = count === 1 ? '1 change' : `${formatCount(count)} changes`;
+					return content.kind === 'review' && content.comment
+						? `${changes}, comment: ${content.comment}`
+						: changes;
+				}
+			}
 		}
 	},
 	takeover: {
@@ -841,6 +931,17 @@ export const work = {
 		lost: 'Another tab took this object first. Check again to see where it is now.',
 		movedAway: 'This object is now open in another tab.',
 		done: 'You can edit this object here now.'
+	},
+	/** Decisions on the displayed item and what the live region says after them. */
+	decisions: {
+		approved: 'Approved.',
+		corrected: 'Correction submitted.',
+		next: (done: string) => `${done} Finding the next item.`,
+		skipped: 'Skipped. Your work on it is saved.',
+		skipping: 'Skipping. Finding the next item.',
+		opening: 'Opening the image',
+		previous: 'Opened the previous image.',
+		forward: 'Opened the next image you worked on.'
 	},
 	leaving: {
 		waiting: 'Finishing your last change before leaving',
@@ -1076,7 +1177,7 @@ export const comparison = {
 		excluded: 'Excluded',
 		skeleton: 'Skeleton proposed',
 		exclude: (reason: string) => `Excluded: ${reason}`,
-		guide: (id: string) => `Guide ${id}`,
+		guide: (ordinal: number) => `Source box ${formatCount(ordinal)}`,
 		reasons: {
 			noValidSkeleton: 'No valid skeleton',
 			insufficientVisibleFeatures: 'Too few visible features',
@@ -1095,6 +1196,695 @@ export const notFound = {
 	failedTitle: 'This page couldn’t open',
 	body: 'Check the address, or start again from your datasets.',
 	home: 'Go to datasets'
+};
+
+/** The annotation and review workspaces (packages 32 and 33). */
+export const workspace = {
+	workflowPanel: 'Workflow',
+	inspector: 'Inspector',
+	destination: { annotation: 'Annotate', review: 'Review' },
+	objects: 'Objects',
+	overview: 'Overview',
+	passes: 'Pass',
+	/** The context bar title: the pass, and the workflow under it. */
+	title: (pass: 'objects' | 'overview') => (pass === 'overview' ? 'Overview' : 'Objects'),
+	images: (count: number) => (count === 1 ? '1 image' : `${formatCount(count)} images`),
+	lastWorkflowOn: (count: number) =>
+		`Last workflow on ${count === 1 ? '1 image' : `${formatCount(count)} images`}`,
+	needsReviewNext: (name: string, count: number) =>
+		`${name}: ${count === 1 ? '1 image needs' : `${formatCount(count)} images need`} review next.`,
+	kinds: {
+		bounding_box: 'Bounding box',
+		skeleton: 'Pose'
+	} as Record<string, string>,
+	kindName: (kindId: string) => workspace.kinds[kindId] ?? kindId,
+	noWorkflows: {
+		title: 'No workflows to open here',
+		body: 'This dataset has no workflow you can work on with your roles. Ask a dataset administrator for access.'
+	},
+	schemaUnavailable: 'Couldn’t load this dataset’s workflows. Reload the page to try again.',
+	choose: {
+		annotate: {
+			title: 'Choose a workflow',
+			body: 'Pick a workflow and a pass to start labeling. Opening a workflow reserves nothing until you start.'
+		},
+		review: {
+			title: 'Choose a workflow to review',
+			body: 'Pick a workflow to review submitted images. Opening a workflow reserves nothing until you start.'
+		}
+	},
+	startReview: 'Start reviewing',
+	contextLine: (kind: string, workflow: string) => `${kind}, ${workflow}.`,
+	/** The Objects pass: what the object on screen came from. */
+	source: {
+		annotation: 'Drawn by an annotator.',
+		prelabel: 'From a prediction.',
+		prelabelMoved: 'From a prediction. You moved it.',
+		migration: 'Converted from a box.'
+	},
+	newClass: 'Class for new objects',
+	showSuppressed: 'Show suppressed',
+	readOnlyKind: 'This workflow’s objects can be viewed but not edited in this version of Labello.',
+	unreadable: (count: number) =>
+		count === 1
+			? 'One object uses a format this version of Labello can’t draw. It stays unchanged.'
+			: `${count} objects use a format this version of Labello can’t draw. They stay unchanged.`,
+	nextHint: {
+		objects: 'Next: the next object in this workflow.',
+		overview: 'Next: the next image in this workflow.'
+	},
+	moreActions: 'More actions',
+	decisions: 'Decisions',
+	viewTools: 'Image view',
+	pointTools: 'Points',
+	editTools: 'Editing',
+	unavailable: {
+		notStarted: 'Start to get an image',
+		readOnly: 'Take over to decide in this tab',
+		waiting: 'Nothing to decide yet',
+		opening: 'Opening the image'
+	},
+	switchSuggestion: {
+		region: 'Workflow suggestion',
+		reviewer: (name: string, count: number) =>
+			`Switch to ${name}? On ${formatCount(count)} available ${count === 1 ? 'image' : 'images'}, this is the last workflow.`,
+		annotator: (name: string, count: number, review: boolean) =>
+			`${name} is the last workflow on ${formatCount(count)} ${count === 1 ? 'image' : 'images'}.${review ? (count === 1 ? ' It’ll need review after labeling.' : ' They’ll need review after labeling.') : ''}`,
+		switchTo: (name: string) => `Switch to ${name}`,
+		stay: 'Stay here'
+	},
+	exhausted: {
+		title: 'This workflow is done for now',
+		body: 'Nothing is left for you here. Pick another workflow, or turn on Continue with other workflows in Settings to move on automatically.',
+		switching: (name: string) => `This workflow is done for now. Opening ${name}.`
+	},
+	progressLink: 'Progress',
+	resetLabel: 'Reset',
+	/** What reviewers said about the work on screen, for its annotator. */
+	feedback: { heading: 'From review', failed: 'Review feedback didn’t load.' },
+	/** The review workspace (package 33). */
+	review: {
+		empty: {
+			title: 'Nothing needs review here',
+			body: 'Every submission in this pass is reviewed or reserved by someone else. New submissions appear here when they are ready.'
+		},
+		compare: 'Compare with the submission',
+		comparingReadOnly: 'Comparing. Choose Proposed to edit.',
+		selfReview: {
+			title: 'You’re reviewing your own work',
+			body: 'No other reviewer is available for this image, so your decision counts as its review.'
+		},
+		effective: {
+			approved:
+				'The last review approved this submission. That stays in force until you approve or submit a correction.',
+			rejected:
+				'The last review rejected this submission. That stays in force until you approve or submit a correction.'
+		} satisfies Record<EffectiveDecision, string>,
+		returned: {
+			heading: 'Returned from Inspect',
+			by: (actor: string, at: string) => `${actor}, ${at}`,
+			/** An RFC 3339 timestamp as `2026-01-01 12:00 UTC`; unparsable input is shown as sent. */
+			at: (timestamp: string) => {
+				const date = new Date(timestamp);
+				if (Number.isNaN(date.getTime())) return timestamp;
+				const iso = date.toISOString();
+				return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+			}
+		},
+		comment: {
+			label: 'Comment for the annotator',
+			help: 'Sent with your correction.',
+			idle: 'Change something to add a comment. Approving sends no comment.',
+			bytes: (used: number, limit: number) => `${formatCount(used)} of ${formatCount(limit)} bytes`,
+			tooLong: (limit: number) => `Shorten the comment to ${formatCount(limit)} bytes or fewer.`
+		},
+		conversion: {
+			heading: 'Converted boxes',
+			counts: (annotated: number, excluded: number, pending: number) =>
+				[
+					`${formatCount(annotated)} posed`,
+					`${formatCount(excluded)} excluded`,
+					...(pending ? [`${formatCount(pending)} left`] : [])
+				].join(', '),
+			changeReason: 'Change reason',
+			keep: 'Keep as submitted',
+			proposed: 'Your correction'
+		},
+		submitObjects: 'Submit this object’s correction and open the next object.',
+		submitOverview: 'Submit your corrections to this image and open the next image.',
+		blocked: {
+			ownedByAnotherWorkspace: 'Another tab holds this image. Take over to decide here.',
+			displayRequired: 'Wait for the image to open.',
+			overviewRequired: 'Decide this image in Overview.',
+			historyBoundary: 'There is no earlier image to go back to.',
+			pendingChanges: 'Your corrections are still saving.',
+			noSubstantiveChanges: 'Nothing changed. Approve the submission instead.',
+			independentReviewerRequired:
+				'Another reviewer is available for this image. Labello opens independent work first.'
+		} satisfies Record<ReviewBlock, string>
+	}
+};
+
+/** Why a pose can't be submitted yet: the server needs an answer for every point. */
+export const unfinishedPose = {
+	noPoint: 'Place at least one point.',
+	unanswered: (count: number) =>
+		count === 1 ? 'Answer 1 more point.' : `Answer ${formatCount(count)} more points.`,
+	guideLabel: 'a box'
+};
+
+/** Converting boxes to poses in the annotation workspace (package 34). */
+export const guide = {
+	heading: 'Source box',
+	from: (workflow: string, version: number) => `From ${workflow}, box version ${version}.`,
+	changed: (version: number) =>
+		`The box changed after the conversion started (now version ${version}). The canvas shows it as it is now and, dotted, as it was. Saving or excluding accepts it as it is now.`,
+	moved: (version: number) =>
+		`The box has been edited since (now version ${version}). The canvas shows it as it is now and, dotted, as it was.`,
+	currentTag: (version: number) => `Box now (version ${version})`,
+	frozenTag: (version: number) => `Box before (version ${version})`,
+	deleted: 'The box was deleted after the conversion started. This object can only be excluded.',
+	saved: 'A pose is saved for this box. Saving again replaces it.',
+	excluded: (reason: string) => `Excluded: ${reason}.`,
+	skipLabel: 'Skip for now',
+	exclude: {
+		title: 'Exclude this object?',
+		body: 'The box gets no pose. The reason stays in the image’s history, and a reviewer can change it.',
+		correctionBody:
+			'The box gets no pose. This is part of your correction and is sent when you submit it.',
+		category: 'Reason',
+		choose: 'Choose a reason',
+		note: 'Note',
+		noteHelp: (used: number, limit: number) =>
+			`Optional. ${formatCount(used)} of ${formatCount(limit)} bytes.`,
+		noteRequiredHelp: 'Say what the reason is.',
+		noteTooLong: (limit: number) => `Shorten the note to ${formatCount(limit)} bytes or fewer.`,
+		confirm: 'Exclude object'
+	}
+};
+
+/** Admin, Automation: converting a box workflow into poses (package 34). */
+export const conversion = {
+	title: 'Convert boxes to poses',
+	intro:
+		'Annotators pose each box one by one. The boxes stay as they are, and labeling them can continue.',
+	source: 'Boxes from',
+	destination: 'Poses go to',
+	newWorkflow: 'A new workflow',
+	copyFrom: 'Copy points and instructions from',
+	newId: 'New workflow ID',
+	newIdHelp: 'Also its name until you rename it in Schema.',
+	idErrors: {
+		invalid: 'Enter an ID of up to 128 bytes without slashes.',
+		taken: 'A workflow with this ID exists. Choose another ID.'
+	},
+	noSources: {
+		title: 'No boxes to convert',
+		body: 'Converting needs an enabled box workflow with exactly one class. Add one in Schema.'
+	},
+	noDestinations: {
+		title: 'No matching pose workflow',
+		body: (className: string) =>
+			`Add a pose workflow for ${className} in Schema. It defines the points to place.`
+	},
+	loadFailed: 'Couldn’t load this dataset’s workflows.',
+	retry: 'Try again',
+	preview: 'What will be converted',
+	rows: {
+		images: 'Images',
+		boxes: 'Boxes',
+		annotated: 'Already posed',
+		excluded: 'Excluded',
+		outstanding: 'Left to pose',
+		conflicts: 'Boxes changed since'
+	},
+	conflictsHelp:
+		'Annotators see the changed box and confirm it with the pose. Nothing is overwritten.',
+	counting: 'Counting boxes…',
+	counted: 'Up to date.',
+	countFailed: 'Couldn’t count the boxes. Check your connection and try again.',
+	cannotStart: 'This conversion can’t start yet:',
+	blocked: {
+		noSource: 'Choose the boxes to convert.',
+		noDestination: 'Choose where the poses go.',
+		id: 'Fix the new workflow’s ID.',
+		counting: 'Wait for the count.',
+		failed: 'The boxes couldn’t be counted.',
+		blockers: 'Resolve what’s listed above.'
+	},
+	configurationChanged:
+		'One of these workflows changed since its conversion started. Restore its settings to continue.',
+	/** The server's reasons (`conversion_jobs/plan.rs`) in this client's words. */
+	ineligible: (reason: string) => ineligibleReasons[reason] ?? `The server says: ${reason}.`,
+	changed: {
+		title: 'The boxes changed',
+		body: 'The count above is new. Check it, then start again.'
+	},
+	failed: 'The conversion didn’t start. Nothing changed. Try again.',
+	unknown: (source: string, destination: string) =>
+		`The server’s answer didn’t arrive, so the conversion from ${source} to ${destination} may have started. Send it again to find out. It never starts twice.`,
+	started: 'Conversion started.',
+	runs: 'Conversions',
+	noRuns: 'No conversion has run on this dataset.',
+	runsFailed: 'Couldn’t load the conversions.',
+	progress: (processed: number, total: number | null | undefined) =>
+		total == null
+			? `${formatCount(processed)} images prepared`
+			: `${formatCount(processed)} of ${formatCount(total)} images prepared`,
+	runCounts: (counts: { annotated: number; excluded: number; outstanding: number }) =>
+		`${formatCount(counts.annotated)} posed, ${formatCount(counts.excluded)} excluded, ${formatCount(counts.outstanding)} left`,
+	resume: 'Canceled. Choose the same workflows and start again to continue; finished poses count.',
+	cancelFailed: 'Couldn’t cancel. The conversion may have finished already.',
+	states: {
+		queued: 'Waiting',
+		scanning: 'Preparing',
+		publishing: 'Preparing images',
+		cancelPending: 'Canceling',
+		completed: 'Ready to pose',
+		cancelled: 'Canceled',
+		failed: 'Failed',
+		interrupted: 'Interrupted',
+		inputsChanged: 'Stopped: inputs changed',
+		expired: 'Expired'
+	} as Record<string, string>
+};
+
+const ineligibleReasons: Record<string, string> = {
+	'Upgrade the dataset to v4 before converting a task':
+		'This dataset uses an older storage version. Ask the server operator to upgrade it.',
+	'Map the destination template before conversion':
+		'The pose workflow was added after this dataset’s upgrade, so poses can’t be recorded in it yet. Choose another one.',
+	'Destination already has annotation work':
+		'The pose workflow already has work of its own. Choose a new workflow instead.',
+	'Destination already uses different guides':
+		'The pose workflow is already being filled from other boxes. Choose a new workflow instead.',
+	'Source and destination must use the same single class':
+		'Both workflows have to use the same single class.',
+	'This task already belongs to a conversion': 'This conversion is already running or finished.',
+	'Select enabled workflows with compatible guide tasks':
+		'Both workflows have to be enabled, and the pose workflow can’t be filled from other boxes.',
+	'Too many guides on one image': 'An image has more boxes than one conversion can hold.'
+};
+
+const roleNames: Record<string, string> = {
+	annotator: 'Annotator',
+	reviewer: 'Reviewer',
+	data_admin: 'Data admin',
+	adjudicator: 'Adjudicator (retired)'
+};
+
+/** Administration: the sections of one dataset, saved together (package 40). */
+export const admin = {
+	sections: 'Admin sections',
+	sectionMenu: (section: string) => `Admin section: ${section}`,
+	fieldsToFix: (count: number) => `${count} ${count === 1 ? 'field' : 'fields'} to fix`,
+	loadFailed: 'Couldn’t load this dataset’s settings.',
+	retry: 'Try again',
+	remove: 'Remove',
+	removeNamed: (name: string) => `Remove ${name}`,
+	roles: roleNames,
+	bar: {
+		label: 'Staged changes',
+		changes: (count: number) => `${count} unsaved ${count === 1 ? 'change' : 'changes'}`,
+		saving: 'Saving changes',
+		saved: 'Changes saved.',
+		fix: 'Fix before saving:',
+		unprotected: 'This browser can’t keep them if you leave.',
+		blocked: 'Fix the marked fields first.',
+		clean: 'Nothing has changed.',
+		unknown:
+			'The server didn’t answer, so your changes may already be saved. Save again to find out.',
+		denied: 'Nothing was saved. You may no longer administer this dataset.',
+		refused: 'The server couldn’t save these changes. Nothing was saved.'
+	},
+	discard: {
+		title: 'Discard every unsaved change?',
+		body: 'This drops the changes of all sections, including people’s roles.',
+		confirm: 'Discard changes',
+		keep: 'Keep editing'
+	},
+	leave: {
+		title: 'Leave without saving?',
+		body: 'Your changes stay on this device. You can restore them when you come back.',
+		lost: 'This browser couldn’t keep your changes. Leaving loses them.',
+		uploadTitle: 'Leave and stop the upload?',
+		uploading: 'Files that arrived are kept. Upload the folder again to continue.',
+		confirm: 'Leave',
+		keep: 'Keep editing'
+	},
+	conflict: {
+		title: 'Someone else saved settings first',
+		body: 'Reapply puts your changes on top of theirs, and you can check them before saving.',
+		mine: 'Your changes',
+		none: 'Everything you changed is already saved.',
+		reapply: 'Reapply my changes',
+		discard: 'Discard mine'
+	},
+	recovery: {
+		title: 'Restore unsaved changes?',
+		body: 'You left these changes on this device. Nothing is saved until you press Save changes.',
+		changes: 'Changes from last time',
+		restore: 'Restore changes',
+		restoring: 'Checking your access',
+		discard: 'Discard them',
+		failed: 'Couldn’t check your access to this dataset. Your changes are still here. Try again.'
+	},
+	change: {
+		caption: 'Changed settings',
+		field: 'Setting',
+		before: 'Saved',
+		after: 'Yours',
+		empty: 'None',
+		added: 'Added',
+		removed: 'Removed',
+		/** `Ball: Color`, `Kim Lee: Roles`, `Images kept ready`. */
+		label: (area: string, subject: string, field: string) => {
+			const name = changeFields[field] ?? field;
+			const group = { class: 'Classes', workflow: 'Workflows', model: 'Models' }[area];
+			return subject ? `${subject}: ${name}` : group ? `${group}: ${name}` : name;
+		}
+	},
+	errors: (error: { code: string; params: Record<string, string> }, className?: string): string =>
+		configurationErrors[error.code]?.(error.params, className) ??
+		'The server refused this value. Change it and save again.',
+	useColor: (color: string) => `Use ${color}`,
+	overview: {
+		name: 'Dataset name',
+		facts: { images: 'Images', people: 'People', workflows: 'Enabled workflows' },
+		next: 'Next',
+		addImages: 'Add images',
+		addWorkflows: 'Add classes and workflows',
+		invite: 'Give someone a role',
+		ready: 'Images, workflows and people are in place.'
+	},
+	people: {
+		search: 'Search people',
+		caption: 'People and their roles',
+		person: 'Person',
+		failed: 'Couldn’t load the list of people.',
+		none: 'Nobody else has signed in yet. People appear here after their first sign-in.',
+		noMatch: 'Nobody matches. Try part of a name or account ID.',
+		role: (role: string, person: string) => `${role} for ${person}`,
+		unsaved: 'Unsaved',
+		self: 'You',
+		help: 'Clearing every role removes someone from this dataset.',
+		lock: {
+			self: 'You can’t remove your own Data admin role. Ask another data admin.',
+			last: 'A dataset needs at least one data admin.',
+			saving: 'Wait until the changes are saved.'
+		},
+		retired: 'The Adjudicator role is retired.'
+	},
+	schema: {
+		classes: 'Classes',
+		noClasses: 'No classes yet. Add the first thing people should label.',
+		addClass: 'Add a class',
+		className: 'Name',
+		newClassName: 'New class name',
+		color: 'Color',
+		pickColor: (name: string) => `Pick a color for ${name || 'this class'}`,
+		description: 'Description',
+		start: 'Start with',
+		boxes: 'Boxes',
+		poses: 'Poses',
+		add: 'Add',
+		boxWorkflow: (name: string) => `${name} boxes`,
+		poseWorkflow: (name: string) => `${name} poses`,
+		boxInstructions: (name: string) => `Draw a box around every ${name.toLowerCase()}.`,
+		poseInstructions: (name: string) => `Place the points of every ${name.toLowerCase()}.`,
+		addWorkflow: (kind: string, name: string) => `Add ${kind.toLowerCase()} for ${name}`,
+		workflows: 'Workflows',
+		noWorkflows:
+			'No workflows yet. A workflow is one thing people label, such as boxes for a class.',
+		kinds: { bounding_box: 'Boxes', skeleton: 'Poses' } as Record<string, string>,
+		disabled: 'Disabled',
+		enabled: 'Enabled',
+		enabledHelp: 'Disabled workflows keep their work, and nobody gets new work in them.',
+		workflowName: 'Workflow name',
+		workflowClass: 'Class',
+		noClass: 'Choose a class',
+		review: 'Review',
+		reviews: { none: 'None', approval: 'Approval' },
+		model: 'Suggestions',
+		noModel: 'None',
+		noSuitableModel: 'Add a model that fits this workflow in Automation.',
+		instructions: 'Instructions',
+		instructionsTitle: 'Title',
+		instructionsText: 'Text',
+		exampleImages: 'Example images',
+		exampleImagesHelp: 'One file path per line, inside the dataset’s folder.',
+		points: 'Points',
+		pointName: (index: number) => `Point ${index + 1}`,
+		requiredPoint: 'Required',
+		moveUp: (name: string) => `Move ${name || 'this point'} up`,
+		moveDown: (name: string) => `Move ${name || 'this point'} down`,
+		addPoint: 'Add a point',
+		connections: 'Connections',
+		from: 'From',
+		to: 'To',
+		connect: 'Connect',
+		allowHidden: 'Points can be marked Occluded',
+		allowAbsent: 'Points can be marked Not present',
+		pinned: 'These points can’t change, because recorded poses depend on them.',
+		pinUnknown: 'These points stay locked until it’s known whether recorded poses depend on them.',
+		pinsFailed: 'Couldn’t check which points can change.',
+		pinnedRemoved: (name: string) => `${name} can’t be removed`,
+		restorePoints: 'Use the saved points',
+		restoreWorkflow: 'Put it back',
+		unrecordable:
+			'Poses can’t be recorded in a workflow added here yet. Ask the server operator before people start.',
+		removeClass: {
+			title: (name: string) => `Remove ${name}?`,
+			/** What the staged removal does to everything else that uses the class. */
+			body: (effect: { disabled: string[]; unlinked: string[]; models: string[] }) => {
+				const { disabled, unlinked, models } = effect;
+				if (!disabled.length && !unlinked.length && !models.length)
+					return 'No workflow or model uses this class.';
+				return [
+					disabled.length && `This disables ${joinNames(disabled)}.`,
+					unlinked.length &&
+						`${joinNames(unlinked)} ${unlinked.length === 1 ? 'no longer uses' : 'no longer use'} this class.`,
+					models.length &&
+						`${joinNames(models)} ${models.length === 1 ? 'stops' : 'stop'} suggesting it.`,
+					'Saved labels are kept.'
+				]
+					.filter(Boolean)
+					.join(' ');
+			}
+		},
+		removeWorkflow: {
+			title: (name: string) => `Remove ${name}?`,
+			body: 'Nobody can open this workflow after you save. Saved labels are kept.'
+		},
+		unsavedOnly: 'Nothing is removed until you save.'
+	},
+	queue: {
+		title: 'Work queue',
+		preloadQueueSize: 'Images kept ready per person',
+		historyDepth: 'Images people can go back to',
+		switchDwell: 'Images before suggesting another workflow',
+		limit: 'Limit images waiting for a full check',
+		maxPendingOverviews: 'Waiting images at most',
+		limitHelp: 'Over this number, people get images to check before new objects.',
+		iouThreshold: 'Hide overlapping boxes above',
+		iouHelp: 'From 0 to 1. At 1, every box is shown. Hidden boxes are kept.'
+	},
+	models: {
+		title: 'Suggestion models',
+		none: 'No models yet. The server operator puts model files in the server’s models folder.',
+		add: 'Add a model',
+		fresh: 'New model',
+		name: 'Name',
+		file: 'Model file',
+		fileHelp: 'The name of an .onnx file in the server’s models folder.',
+		version: 'Version',
+		available: 'Show suggestions to annotators',
+		confidence: 'Lowest confidence',
+		overlap: 'Merge overlaps above',
+		thresholdHelp: 'From 0 to 1.',
+		checking: 'Checking the model',
+		checkFailed:
+			'The model couldn’t be checked. It may be missing, or models are off on this server.',
+		unsupported: 'This file has no detection or pose output Labello can use.',
+		output: 'Output',
+		chooseOutput: 'Choose an output',
+		ready: (classes: number, points: number, size: number) =>
+			`${points ? `Poses with ${points} points` : 'Boxes'}, ${classes} ${classes === 1 ? 'class' : 'classes'}, ${size} px input`,
+		mapping: 'Model classes',
+		mapTo: (name: string) => `Class for ${name}`,
+		unmapped: 'Not used',
+		chooseClass: 'Choose a class',
+		leaveOut: (count: number) =>
+			count === 1 ? 'Don’t use the class left' : `Don’t use the ${formatCount(count)} classes left`,
+		outputClass: (index: number) => `Model class ${index}`,
+		points: 'Points in model order',
+		pointsHelp: 'Separate the names with commas. They have to match the pose workflow.',
+		removeTitle: (name: string) => `Remove ${name}?`,
+		removeBody: 'Workflows that use this model lose their suggestions when you save.'
+	},
+	images: {
+		folders: 'Folders',
+		foldersHelp: 'Paths inside the dataset’s folder that are scanned for images.',
+		folder: (index: number) => `Folder ${index + 1}`,
+		addFolder: 'Add a folder',
+		upload: 'Add images',
+		uploadHelp: 'Images Labello already knows are recognized, also under another name.',
+		explore: 'Explore images in Inspect',
+		uploading: (done: number, total: number) =>
+			`${formatCount(done)} of ${formatCount(total)} files uploaded`,
+		noImages: 'This folder has no PNG, JPEG or WebP images.',
+		uploadFailed: (done: number, total: number) =>
+			`The upload stopped after ${formatCount(done)} of ${formatCount(total)} files. Upload the folder again to continue.`,
+		scanFailed: 'The scan didn’t start. Try again.',
+		scanUnknown:
+			'The server didn’t answer, so the scan may have started. If it isn’t listed below, try again.',
+		lock: {
+			members: 'Save or discard the changed roles in People first.',
+			configuration: 'Save or discard the changed settings first.',
+			busy: 'Wait until the current upload finishes.',
+			scanning: 'Wait until the current scan finishes.'
+		},
+		scans: 'Scans',
+		noScans: 'No scan has run yet.',
+		states: {
+			queued: 'Waiting',
+			scanning: 'Scanning',
+			publishing: 'Adding images',
+			cancelPending: 'Canceling',
+			completed: 'Finished',
+			cancelled: 'Canceled',
+			failed: 'Failed',
+			interrupted: 'Interrupted',
+			inputsChanged: 'Stopped: folders changed'
+		} as Record<string, string>,
+		counts: (counts: {
+			newImages: number;
+			duplicateFiles: number;
+			detachedImages: number;
+			unreadable: number;
+		}) =>
+			[
+				`${formatCount(counts.newImages)} new`,
+				counts.duplicateFiles && `${formatCount(counts.duplicateFiles)} duplicates`,
+				counts.detachedImages && `${formatCount(counts.detachedImages)} missing`,
+				counts.unreadable && `${formatCount(counts.unreadable)} unreadable`
+			]
+				.filter(Boolean)
+				.join(', ')
+	}
+};
+
+const changeFields: Record<string, string> = {
+	name: 'Name',
+	imageRoots: 'Folders',
+	preloadQueueSize: 'Images kept ready per person',
+	historyDepth: 'Images people can go back to',
+	maxPendingOverviews: 'Waiting images at most',
+	switchDwell: 'Images before suggesting another workflow',
+	boundingBoxVisibility: 'Hide overlapping boxes above',
+	roles: 'Roles',
+	color: 'Color',
+	description: 'Description',
+	classIds: 'Class',
+	annotationType: 'Type',
+	instructions: 'Instructions',
+	reviewWorkflow: 'Review',
+	prelabelConfigIds: 'Suggestions',
+	skeleton: 'Points',
+	manualBoxGuideMigration: 'Conversion',
+	enabled: 'Enabled',
+	order: 'Order',
+	added: 'Added',
+	removed: 'Removed',
+	model: 'Model file',
+	outputProcessing: 'Thresholds',
+	availableToAnnotators: 'Shown to annotators',
+	yolo: 'Output and classes',
+	execution: 'Runs on'
+};
+
+/** Configuration errors by the server's code. */
+const configurationErrors: Record<
+	string,
+	(params: Record<string, string>, className?: string) => string
+> = {
+	required: () => 'Enter a value.',
+	outOfRange: ({ min, max }) =>
+		min && max ? `Enter a number from ${min} to ${max}.` : 'Enter a number in range.',
+	invalidValue: () => 'Enter a valid value.',
+	invalidPath: () => 'Enter a path inside the dataset, without “..” or backslashes.',
+	invalidClassCount: () => 'Choose a class, or disable this workflow.',
+	unknownClass: () => 'This class no longer exists. Choose another one.',
+	duplicateName: () => 'Another point has this name.',
+	duplicateId: () => 'This ID is already used.',
+	invalidId: () => 'Use an ID without slashes.',
+	pinned: () => 'Recorded poses depend on this workflow’s points, so they can’t change.',
+	pinUnknown: () => 'It isn’t known yet whether recorded poses depend on these points.',
+	unknownKeypoint: () => 'This connection names a point that no longer exists.',
+	chooseClasses: () => 'This is another model. Choose a class for each of its classes.',
+	unknownModel: () => 'This model no longer exists. Choose another one.',
+	prelabelSelection: () => 'Choose one model at most.',
+	invalidModel: () => 'Choose an output and map at least one class.',
+	invalidReview: () => 'Choose None or Approval.',
+	lastAdmin: () => admin.people.lock.last,
+	selfDemotion: () => admin.people.lock.self,
+	unsupportedRole: () => admin.people.retired,
+	'classColor.syntax': () => 'Enter a color such as #ff9a2e.',
+	'classColor.haloContrast': () => 'Too dark to see on images.',
+	'classColor.lowChroma': () => 'Too gray to tell apart on images.',
+	'classColor.tooLight': () => 'Too light: it looks like a field line.',
+	'classColor.grassHue': () => 'Too close to the color of grass.',
+	'classColor.tooSimilar': (_, className) =>
+		`Too close to the color of ${className ?? 'another class'}.`,
+	'classColor.paletteCapacity': () => 'No color is left that differs enough. Remove a class first.'
+};
+
+/** Account settings: shortcuts and preferences. */
+export const settings = {
+	loadFailed: 'Couldn’t load your settings.',
+	retry: 'Try again',
+	work: 'Work',
+	continueLabel: 'Continue with other workflows',
+	continueHelp: 'When a workflow runs out, Labello opens the next one for you.',
+	pan: 'Hold to drag the image',
+	modifiers: { control: 'Ctrl', alt: 'Alt', shift: 'Shift', command: 'Command' } as const,
+	shortcuts: 'Keyboard shortcuts',
+	search: 'Search shortcuts',
+	conflictsOnly: (count: number) => `Only conflicts (${count})`,
+	noMatch: 'No shortcut matches. Try the action’s name or its key.',
+	change: (action: string, chord: string) => `Change the shortcut for ${action}, now ${chord}`,
+	recording: 'Press a key',
+	recordingHelp: 'Press the new key, right-click, or press a side mouse button. Esc cancels.',
+	reset: (action: string) => `Reset the shortcut for ${action}`,
+	resetAll: 'Reset all to defaults',
+	conflict: (others: string) => `Also used by ${others}. Change one of them.`,
+	groups: {
+		decision: 'Deciding',
+		navigation: 'Moving between images',
+		panels: 'Panels',
+		editing: 'Editing',
+		suggestions: 'Suggestions',
+		keypoints: 'Points',
+		view: 'View',
+		review: 'Review',
+		app: 'App'
+	} as Record<string, string>,
+	/** One key serves every primary decision, so it has one name here. */
+	primaryDecision: 'Confirm, submit or approve',
+	blocked: 'Resolve the conflicting shortcuts first.',
+	clean: 'Nothing has changed.',
+	saved: 'Settings saved.',
+	failed: 'Couldn’t confirm that your settings are saved. Try again.',
+	discard: 'Discard changes',
+	unsaved: 'You have unsaved changes.'
+};
+
+/** The workflow's instructions, opened over the work. */
+export const tutorial = {
+	title: (workflow: string) => `How to label ${workflow}`,
+	empty: 'This workflow has no instructions yet.',
+	example: (index: number, total: number) => `Example ${index} of ${total}`,
+	unavailable: 'This example image isn’t available.'
 };
 
 const utcFormat = new Intl.DateTimeFormat('en-GB', {
@@ -1729,7 +2519,6 @@ export const importPanel = {
 };
 
 export const delivery = {
-	exportTitle: 'Exports',
 	exportIntro:
 		'Downloads finished images with their labels in a training format. Unfinished and excluded images are left out and counted.',
 	format: 'Format',
@@ -1847,7 +2636,6 @@ export const delivery = {
 	detailsFailed: 'The details couldn’t be loaded.',
 	detailOmitted: (reason: string) => `Left out: ${reason}`,
 	detailBlocked: (reason: string) => `Blocked: ${reason}`,
-	snapshotTitle: 'Snapshots',
 	snapshotIntro:
 		'A snapshot keeps this dataset’s labels, configuration and history as they are now. Labello can’t restore one by itself; download it to keep it elsewhere.',
 	included: 'Included',

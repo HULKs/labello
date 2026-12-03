@@ -23,7 +23,6 @@ import type {
 	SchemaCopyRequest,
 	SchemaPreview,
 	StartImport,
-	Configuration,
 	DatasetProgress,
 	RankingQuery,
 	StatisticsChart,
@@ -38,6 +37,7 @@ import type {
 	TimelinePage,
 	TimelineQuery
 } from './contract.js';
+import { decodeProgress } from './decode.js';
 import { listOf, shaped } from './shape.js';
 import { settle, type ApiResult } from './settle.js';
 
@@ -72,7 +72,6 @@ const scoped = {
 	serverDay: 'string',
 	unit: 'string'
 } as const;
-const decodeProgress = shaped<DatasetProgress>('dataset progress', { status: 'string' });
 const decodeSummary = shaped<StatisticsSummary>('statistics summary', {
 	...scoped,
 	data: 'object'
@@ -167,14 +166,6 @@ const decodeCopied = (value: unknown): string => {
 	if (typeof value !== 'string') throw new TypeError('schema copy: expected the new dataset ID');
 	return value;
 };
-const decodeConfiguration = shaped<Configuration>('configuration', {
-	expectedRevision: 'string',
-	name: 'string',
-	labelClasses: 'array',
-	tasks: 'array',
-	members: 'object'
-});
-
 /** Dataset reads and commands of the feature screens, typed by the generated contract. */
 export interface Resources {
 	inspect: {
@@ -264,10 +255,6 @@ export interface Resources {
 		schemaPreview(datasetId: string): Promise<ApiResult<SchemaPreview>>;
 		/** Creates a dataset with the source's schema; answers with the new ID. */
 		copySchema(body: SchemaCopyRequest): Promise<ApiResult<string>>;
-	};
-	admin: {
-		/** Data admins only: the editable configuration, with workflow and class names. */
-		configuration(datasetId: string): Promise<ApiResult<Configuration>>;
 	};
 }
 
@@ -540,18 +527,6 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 				),
 			copySchema: (body) =>
 				watched(settle(() => client.POST('/dataset-schema-copies', { body }), decodeCopied))
-		},
-		admin: {
-			configuration: (dataset_id) =>
-				watched(
-					settle(
-						() =>
-							client.GET('/datasets/{dataset_id}/configuration', {
-								params: { path: { dataset_id } }
-							}),
-						decodeConfiguration
-					)
-				)
 		}
 	};
 }

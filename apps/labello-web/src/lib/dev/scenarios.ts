@@ -1,4 +1,5 @@
 import { delay, http, HttpResponse, sse, type HttpHandler } from 'msw';
+import { recordedCapabilities } from '#lib/api/contract.js';
 import type {
 	AcquireWorkspaceItem,
 	AnnotationCommand,
@@ -16,6 +17,12 @@ import type {
 import { syntheticFetch } from './canvas/synthetic.js';
 import { DataWorld, type WorldOptions } from './data-world.js';
 import { recorded, recordedWork } from './fixtures.js';
+import {
+	administrationControls,
+	administrationHandlers,
+	type AdministrationControls
+} from './administration.js';
+import { workbenchDataset, workbenchHandlers, type WorkbenchControls } from './workbench.js';
 import { DeliveryWorld } from './delivery-world.js';
 import { ImportWorld } from './import-world.js';
 import { statsHandlers } from './stats-world.js';
@@ -45,6 +52,7 @@ export const scenarioNames = [
 	'buildStuck',
 	'logoutRejected',
 	'githubSignIn',
+	'workbench',
 	'dataAdmin',
 	'inspectStale',
 	'inspectUnknown',
@@ -78,6 +86,7 @@ export const scenarioDescriptions: Record<ScenarioName, string> = {
 	buildStuck: 'The server keeps reporting a newer build after a reload',
 	logoutRejected: 'Sign-out is rejected by request verification',
 	githubSignIn: 'Signed out; GitHub sign-in returns at once, signed in',
+	workbench: 'Box, pose, prediction, review and conversion work on one dataset',
 	dataAdmin: 'Data admin of Robot boxes, a server administrator',
 	inspectStale: 'Data admin; the first return to review finds the image changed',
 	inspectUnknown: 'Data admin; the first return to review is saved but its answer is lost',
@@ -128,6 +137,10 @@ export interface ScenarioControls {
 	releaseSaves(): void;
 	/** Draft saves the server committed so far. */
 	committedSaves(): number;
+	/** The workbench scenario's server: its commands and preferences. */
+	workbench: WorkbenchControls;
+	/** The workbench scenario's admin sections. */
+	administration: AdministrationControls;
 }
 
 const api = (path: string) => `*/api${path}`;
@@ -332,11 +345,35 @@ function sessionHandlers(options: SessionOptions, events = new ScenarioEvents())
 		`labello.dev.scenarioSession.${options.scenario}`,
 		{ signedIn: options.signedInAtStart === false ? null : 0, logins: 0 }
 	);
+	const preferences = new SharedState<Record<string, object>>(
+		`labello.dev.scenarioPreferences.${options.scenario}`,
+		{}
+	);
 	const current = () => {
 		const index = state.get().signedIn;
 		return index === null ? undefined : accounts[index % accounts.length];
 	};
 	return [
+		http.get(api('/keybindings'), () => {
+			const account = current();
+			if (!account) return envelope(401, unauthenticated);
+			return HttpResponse.json(
+				preferences.get()[account.userId] ?? {
+					schemaVersion: 1,
+					userId: account.userId,
+					bindings: {},
+					panDragModifier: 'control',
+					continueWithOtherWorkflows: false
+				}
+			);
+		}),
+		http.put(api('/keybindings'), async ({ request }) => {
+			const account = current();
+			if (!account) return envelope(401, unauthenticated);
+			const saved = (await request.json()) as object;
+			preferences.set({ ...preferences.get(), [account.userId]: saved });
+			return HttpResponse.json(saved);
+		}),
 		http.get(api('/me'), async () => {
 			if (sessionUnreachableHere()) return HttpResponse.error();
 			const account = current();
@@ -411,6 +448,43 @@ function imageHandlers(): HttpHandler[] {
 	return [
 		http.get(api('/datasets/:datasetId/images/:imageId/encoded-preview'), respond),
 		http.get(api('/datasets/:datasetId/images/:imageId/detail'), respond)
+	];
+}
+
+/** The recorded claim's dataset as members read it: one box workflow. */
+const recordedSchema = {
+	datasetId: 'ds',
+	name: 'Pitch frames',
+	labelClasses: [{ classId: 'pixel', name: 'Pixel', color: '#7ccbff', description: null }],
+	tasks: [
+		{
+			taskId: recordedWork.claimed.item.taskId,
+			name: 'Pixel boxes',
+			annotationType: 'bounding_box',
+			classIds: ['pixel'],
+			instructions: { title: 'Pixel boxes', exampleText: '', exampleImages: [] },
+			skeleton: null,
+			review: { workflow: 'none', allowReviewerCorrections: true },
+			prelabelConfigIds: [],
+			enabled: true
+		}
+	]
+};
+
+/** Reads every work route makes besides its item: schema, kinds, progress, queue choices. */
+function readHandlers(): HttpHandler[] {
+	return [
+		http.get(api('/datasets/ds'), () => HttpResponse.json(recordedSchema)),
+		http.get(api('/capabilities'), () => HttpResponse.json(recordedCapabilities)),
+		http.get(api('/datasets/:datasetId/images/:imageId/reasons'), () => HttpResponse.json([])),
+		http.post(api('/work/queue-choices'), () =>
+			HttpResponse.json({
+				workflows: [],
+				suggestedTaskId: null,
+				exhausted: false,
+				continueWithOtherWorkflows: false
+			})
+		)
 	];
 }
 
@@ -493,6 +567,7 @@ function workServer(options: ServerOptions, controls: ScenarioControls): HttpHan
 
 	return [
 		...imageHandlers(),
+		...readHandlers(),
 		http.post(api('/workspaces'), async () => {
 			const lost = await network();
 			if (lost) return lost;
@@ -500,9 +575,11 @@ function workServer(options: ServerOptions, controls: ScenarioControls): HttpHan
 			return HttpResponse.json({ workspaceToken: `scenario-workspace-${workspaces}` });
 		}),
 		http.post(api('/work/acquire'), async ({ request }) => {
+			const { selection, prefetch } = (await request.json()) as AcquireWorkspaceItem;
+			// One item: there is never another to reserve ahead.
+			if (prefetch) return HttpResponse.json({ outcome: 'empty' } satisfies WorkspaceOutcome);
 			const lost = await network();
 			if (lost) return lost;
-			const { selection } = (await request.json()) as AcquireWorkspaceItem;
 			if (departed.has(selection.workspaceToken)) return conflict();
 			if (options.acquire) return options.acquire();
 			if (item.done) return HttpResponse.json({ outcome: 'empty' } satisfies WorkspaceOutcome);
@@ -628,7 +705,9 @@ export function createScenarioControls(): ScenarioControls {
 		holdSaves: false,
 		commandsOffline: false,
 		releaseSaves: () => {},
-		committedSaves: () => 0
+		committedSaves: () => 0,
+		workbench: { commands: () => [], continueWithOtherWorkflows: false, reset: () => {} },
+		administration: administrationControls()
 	};
 }
 
@@ -639,7 +718,7 @@ const worldDatasets: WorldOptions['datasets'] = [
 ];
 
 /** Dataset content for the feature screens: the same world behind every scenario. */
-function dataHandlers(name: ScenarioName): HttpHandler[] {
+function dataHandlers(name: ScenarioName, controls: ScenarioControls): HttpHandler[] {
 	return new DataWorld({
 		datasets: worldDatasets,
 		staleFirstReturn: name === 'inspectStale',
@@ -655,6 +734,7 @@ function dataHandlers(name: ScenarioName): HttpHandler[] {
 		)
 		.concat(
 			new DeliveryWorld({
+				otherJobs: () => controls.administration.jobs(),
 				datasets: worldDatasets,
 				creator: administrator.userId,
 				staleOnce: name === 'exportStale',
@@ -681,7 +761,13 @@ export function scenarioHandlers(
 	name: ScenarioName,
 	controls: ScenarioControls = createScenarioControls()
 ): HttpHandler[] {
-	return [...baseHandlers(name, controls), ...dataHandlers(name)];
+	const administration = administrationHandlers(workbenchDataset, controls.administration);
+	const data = dataHandlers(name, controls);
+	// The workbench edits its own configuration; elsewhere the data screens' one answers first.
+	return [
+		...baseHandlers(name, controls),
+		...(name === 'workbench' ? [...administration, ...data] : [...data, ...administration])
+	];
 }
 
 function baseHandlers(name: ScenarioName, controls: ScenarioControls): HttpHandler[] {
@@ -739,6 +825,13 @@ function baseHandlers(name: ScenarioName, controls: ScenarioControls): HttpHandl
 			return [...session({ rejectLogout: true }), ...server()];
 		case 'githubSignIn':
 			return [...session({ signedInAtStart: false, githubOauth: true }), ...server()];
+		case 'workbench':
+			return [
+				...session({ accounts: [administrator] }),
+				...imageHandlers(),
+				...workbenchHandlers(controls.workbench),
+				...readHandlers()
+			];
 		case 'dataAdmin':
 		case 'inspectStale':
 		case 'inspectUnknown':

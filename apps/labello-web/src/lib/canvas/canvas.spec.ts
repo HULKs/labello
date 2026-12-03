@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { recordedCapabilities, type CapabilityManifest } from '#lib/api/contract.js';
 import {
 	bundledEditors,
@@ -483,6 +483,50 @@ describe('image source', () => {
 		expect(revoked).toEqual(['blob:1']);
 		images.dispose();
 		expect(revoked).toEqual(['blob:1', 'blob:2']);
+		expect(images.liveUrls).toBe(0);
+	});
+
+	it('opens a preloaded image without another request, and drops what is no longer next', async () => {
+		const requested: string[] = [];
+		const aborted: string[] = [];
+		const { images } = source((url, { signal }) => {
+			const id = url.split('/')[5]!;
+			requested.push(id);
+			signal.addEventListener('abort', () => aborted.push(id));
+			return Promise.resolve(png(1280, 960));
+		});
+		const ref = (imageId: string) => ({ datasetId: 'd', imageId });
+		await images.load(ref('a'));
+		images.preload(['a', 'b', 'c'].map(ref));
+		expect(requested).toEqual(['a', 'b', 'c']);
+		// Preloading changes nothing on screen.
+		expect(images.shows(ref('a'))).toBe(true);
+		expect(images.liveUrls).toBe(1);
+		await images.load(ref('b'));
+		expect(requested).toEqual(['a', 'b', 'c']);
+		expect(images.shows(ref('b'))).toBe(true);
+		images.preload([ref('d')]);
+		expect(aborted).toEqual(['a', 'c']);
+		images.dispose();
+		expect(aborted).toEqual(['a', 'c', 'd']);
+	});
+
+	it('never passes off the previous image as one that is loading or failed', async () => {
+		let answer: ((response: Response) => void) | undefined;
+		const { images } = source((url) =>
+			url.includes('/a/')
+				? Promise.resolve(png(1280, 960))
+				: new Promise((resolve) => (answer = resolve))
+		);
+		await images.load({ datasetId: 'd', imageId: 'a' });
+		const next = images.load({ datasetId: 'd', imageId: 'b' });
+		expect(images.picture).toBeDefined();
+		expect(images.shows({ datasetId: 'd', imageId: 'b' })).toBe(false);
+		await vi.waitFor(() => expect(answer).toBeDefined());
+		answer?.(new Response(null, { status: 500 }));
+		await next;
+		expect(images.phase).toBe('failed');
+		expect(images.picture).toBeUndefined();
 		expect(images.liveUrls).toBe(0);
 	});
 

@@ -37,6 +37,7 @@ export type SessionInfo = Schemas['SessionInfo'];
 export type SessionAccount = Schemas['SessionAccount'];
 export type DatasetSummary = Schemas['DatasetSummary'];
 export type DatasetRole = Schemas['DatasetRole'];
+export type Configuration = Schemas['Configuration'];
 export type SessionEvent = Schemas['SessionEvent'];
 
 /**
@@ -118,6 +119,9 @@ export type GeneratePredictions = Schemas['GeneratePredictions'];
 export { default as predictionSelectionFixture } from '../../../../../crates/labello-contract/fixtures/prediction-selection.json';
 
 export type QueueChoices = Schemas['QueueChoices'];
+export type QueueBoundary = Schemas['QueueBoundary'];
+export type WorkflowOpportunity = Schemas['WorkflowOpportunity'];
+export { default as recordedQueueChoices } from '../../../../../crates/labello-contract/fixtures/queue-choices.json';
 
 // Kind and conversion descriptors (package 15). The editor registry is keyed by them.
 export type CapabilityManifest = Schemas['CapabilityManifest'];
@@ -137,6 +141,25 @@ export type ProposedAnnotation = Schemas['ProposedAnnotation'];
 export type OriginalDisposition = Schemas['OriginalDisposition'];
 export type DispositionProposal = Schemas['DispositionProposal'];
 export type ExclusionCategory = Schemas['ExclusionCategory'];
+export type DatasetProgress = Schemas['DatasetProgress'];
+export type ProgressSample = Schemas['ProgressSample'];
+export type ConversionGuide = Schemas['ConversionGuide'];
+export type ReviewOperation = Schemas['ReviewOperation'];
+export type ReviewBlock = Schemas['ReviewBlock'];
+export type ReviewAction = Schemas['ReviewAction'];
+export type EffectiveDecision = Schemas['EffectiveDecision'];
+export type ReviewReturnReason = Schemas['ReviewReturnReason'];
+export type VersionReviewReceipt = Schemas['VersionReviewReceipt'];
+export type SuppressedAnnotation = Schemas['SuppressedAnnotation'];
+export type DispositionState = Schemas['DispositionState'];
+export { default as recordedReviewWorkspace } from '../../../../../crates/labello-contract/fixtures/review-workspace.json';
+
+// In-place conversion (package 34).
+export type ConvertTask = Schemas['ConvertTask'];
+export type ConversionPreview = Schemas['ConversionPreview'];
+export type ConversionCounts = Schemas['ConversionCounts'];
+export type ConversionBlocker = Schemas['ConversionBlocker'];
+export type StartConversion = Schemas['StartConversion'];
 
 // Inspection (package 35).
 export type InspectionPage = Schemas['InspectionPage'];
@@ -149,12 +172,9 @@ export type InspectionReturnResult = Schemas['InspectionReturnResult'];
 export type TimelinePage = Schemas['TimelinePage'];
 export type TimelineQuery = Schemas['TimelineQuery'];
 export type TimelineRow = Schemas['TimelineRow'];
-export type Configuration = Schemas['Configuration'];
 export { default as recordedInspectionEvent } from '../../../../../crates/labello-contract/fixtures/inspection-event.json';
 
 // Statistics and completeness (package 36).
-export type DatasetProgress = Schemas['DatasetProgress'];
-export type ProgressSample = Schemas['ProgressSample'];
 export type ActionCounts = Schemas['ActionCounts'];
 export type StatisticsPeriod = Schemas['Period'];
 export type StatisticsSummary =

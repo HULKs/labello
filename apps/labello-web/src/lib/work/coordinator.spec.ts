@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createLabelloApi, type ApiResult, type LabelloApi } from '#lib/api/client.js';
 import type {
+	AcquireWorkspaceItem,
 	AnnotationCommand,
 	BoxGeometry,
 	WorkspaceDeparture,
@@ -13,8 +14,12 @@ import {
 	draftSchema,
 	legacyDraftKey,
 	objectIdentity,
+	payloadContent,
 	type DraftRecord
 } from '#lib/drafts/record.js';
+
+/** The content a stored record holds, or undefined. */
+const contentOf = (record: DraftRecord | undefined) => record && payloadContent(record.payload);
 import { recorded, recordedWork } from '#lib/dev/fixtures.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import {
@@ -26,6 +31,7 @@ import {
 } from '#lib/dev/scenarios.js';
 import { work as copy } from '#lib/strings/en.js';
 import { MemoryDrafts } from '#lib/test/memory-drafts.js';
+import { baselineOf } from './content.js';
 import { workSessionGuard } from './session-barrier.js';
 import { sessionGuardContract } from './session-guard.contract.js';
 import {
@@ -33,7 +39,7 @@ import {
 	retryDelay,
 	saveState,
 	serverSaveDelay,
-	type ItemIdentity,
+	type DisplayedItem,
 	type LeaseChannel,
 	type Scheduler,
 	type WorkCoordinatorOptions,
@@ -56,8 +62,12 @@ function scenarioApi(
 	return createLabelloApi({
 		baseUrl: `${origin}/api`,
 		csrfToken: () => scenarioCsrfToken,
-		fetch: (request) => {
-			seen.push(request.clone());
+		fetch: async (request) => {
+			// Reservations ahead are covered by queue.spec.ts.
+			const acquiring = new URL(request.url).pathname === '/api/work/acquire';
+			const ahead =
+				acquiring && ((await request.clone().json()) as AcquireWorkspaceItem).prefetch === true;
+			if (!ahead) seen.push(request.clone());
 			return fetch(request);
 		}
 	});
@@ -119,11 +129,16 @@ function begin(work: WorkCoordinator, selection: WorkflowSelection = scenarioSel
 }
 
 /** The object on screen, as the workspace passes it to decisions. */
-function shown(work: WorkCoordinator): ItemIdentity | undefined {
+function shown(work: WorkCoordinator): DisplayedItem | undefined {
 	const view = work.view;
 	const selection = work.selection;
 	if ((view.kind !== 'claimed' && view.kind !== 'readOnly') || !selection) return undefined;
-	return { selection, imageId: view.item.imageId, assignmentId: view.item.assignmentId };
+	return {
+		selection,
+		imageId: view.item.imageId,
+		assignmentId: view.item.assignmentId,
+		baseline: baselineOf(view.item)
+	};
 }
 
 function sent(seen: Request[], path: string) {
@@ -265,7 +280,7 @@ describe('work coordinator: acquisition and confirmation', () => {
 		expect(new Set(tokens).size).toBe(2);
 	});
 
-	it('requires a reload after a stale revision and confirms with the fresh one', async () => {
+	it('confirms with the fresh revision when only the rest of the image changed', async () => {
 		const seen: Request[] = [];
 		const ids = ['op-stale', 'op-fresh'];
 		const { work } = coordinator(scenarioApi('conflict', seen), {
@@ -273,16 +288,6 @@ describe('work coordinator: acquisition and confirmation', () => {
 		});
 		begin(work);
 		await ready(work);
-		work.confirm(shown(work));
-		await vi.waitFor(() =>
-			expect(work.view.kind === 'claimed' && work.view.confirmation.kind).toBe('conflict')
-		);
-		work.confirm(shown(work));
-		const stale = shown(work);
-		if (stale) work.reload(stale);
-		await vi.waitFor(() =>
-			expect(work.view.kind === 'claimed' && work.view.confirmation.kind).toBe('idle')
-		);
 		work.confirm(shown(work));
 		await settled(work, 'empty');
 		const confirms = await commands(seen);
@@ -302,7 +307,7 @@ describe('work coordinator: acquisition and confirmation', () => {
 		await vi.waitFor(() =>
 			expect(work.view.kind === 'claimed' && work.view.confirmation.kind).toBe('unreachable')
 		);
-		work.confirm(shown(work));
+		work.retryDecision(shown(work));
 		// The replay returns the original receipt; the next claim is reconciled later.
 		await settled(work, 'retryLater');
 		const texts = await Promise.all(
@@ -583,7 +588,7 @@ describe('work coordinator: tab leases', () => {
 		// The first tab does not know yet. It still writes its own lease's record,
 		// which nobody applies; its save is refused by the server, and it moves on.
 		first.edit(shown(first), movedAgain);
-		await vi.waitFor(() => expect(store.get(key())?.payload.geometry).toEqual(movedAgain));
+		await vi.waitFor(() => expect(contentOf(store.get(key()))).toEqual(movedAgain));
 		time.fire(serverSaveDelay);
 		await settled(first, 'readOnly');
 		expect(first.status).toBe(copy.takeover.movedAway);
@@ -625,7 +630,7 @@ describe('work coordinator: device drafts and saves', () => {
 		store.release();
 		await vi.waitFor(() => expect(saveState(work.draft)).toBe('device'));
 		expect(work.hasUnsavedInput).toBe(false);
-		expect(store.get(key())?.payload.geometry).toEqual(moved);
+		expect(contentOf(store.get(key()))).toEqual(moved);
 		expect(sent(seen, '/work/command')).toHaveLength(0);
 		expect(time.fire(serverSaveDelay)).toBe(1);
 		await vi.waitFor(() => expect(saveState(work.draft)).toBe('server'));
@@ -787,7 +792,7 @@ describe('work coordinator: draft protection (D12) and recovery', () => {
 		await vi.waitFor(() => expect(work.draft?.protection).toBe('ready'));
 		expect(store.calls.filter((call) => call === 'read')).toHaveLength(2);
 		work.edit(shown(work), moved);
-		await vi.waitFor(() => expect(store.get(key())?.payload.geometry).toEqual(moved));
+		await vi.waitFor(() => expect(contentOf(store.get(key()))).toEqual(moved));
 		expect(saveState(work.draft)).toBe('device');
 		expect(await commands(seen)).toEqual([]);
 	});
@@ -890,7 +895,7 @@ describe('work coordinator: draft protection (D12) and recovery', () => {
 		expect(work.draft).toBeUndefined();
 		await wait();
 		expect(seen.slice(before).map((request) => new URL(request.url).pathname)).toEqual([]);
-		expect(store.get(key())?.payload.geometry).toEqual(moved);
+		expect(contentOf(store.get(key()))).toEqual(moved);
 	});
 
 	it('leaves on prepareSessionChange while the session still exists', async () => {
@@ -997,7 +1002,7 @@ describe('work coordinator: no edit is lost or silently overwritten (review regr
 		work.edit(shown(work), thirtyFive);
 		expect(work.draft?.local).toEqual(twenty);
 		expect(store.get(key())?.revision).toBe(covered);
-		work.confirm(shown(work));
+		work.retryDecision(shown(work));
 		await settled(work, 'retryLater');
 		const confirms = (await commands(seen)).filter((body) => body.intent.kind === 'confirm');
 		expect(confirms.map((body) => body.intent)).toEqual([
@@ -1027,7 +1032,7 @@ describe('work coordinator: no edit is lost or silently overwritten (review regr
 		// A newer revision reaches this item's record meanwhile (35 %).
 		const newer = { ...stored(thirtyFive), revision: 'newer-edit:1' };
 		store.records.set(key(), newer);
-		work.confirm(shown(work));
+		work.retryDecision(shown(work));
 		await settled(work, 'retryLater');
 		await wait();
 		expect(store.get(key())).toEqual(newer);
@@ -1056,7 +1061,7 @@ describe('work coordinator: no edit is lost or silently overwritten (review regr
 		// Editing writes this assignment's own record and leaves the other untouched.
 		work.edit(shown(work), twenty);
 		await vi.waitFor(() => expect(saveState(work.draft)).toBe('device'));
-		expect(store.get(key())?.payload.geometry).toEqual(twenty);
+		expect(contentOf(store.get(key()))).toEqual(twenty);
 		expect(store.get(earlier.key)).toEqual(earlier);
 		// Confirming deletes only this assignment's record.
 		work.confirm(shown(work));
@@ -1114,7 +1119,7 @@ describe('work coordinator: no edit is lost or silently overwritten (review regr
 		// now stale, lease: harmless, because the server refuses its commands.
 		first.edit(shown(first), fortyOne);
 		await vi.waitFor(() => expect(saveState(first.draft)).toBe('device'));
-		expect(store.get(key())?.payload.geometry).toEqual(fortyOne);
+		expect(contentOf(store.get(key()))).toEqual(fortyOne);
 		expect(second.draft?.local).toEqual(original);
 
 		// A third tab that takes over later opens at the server value and offers it.
@@ -1191,7 +1196,10 @@ describe('work coordinator: no edit is lost or silently overwritten (review regr
 			generation: '2',
 			item: { assignmentId: 'tab_scenario-1' }
 		});
-		expect(sent(seen, '/work/acquire')).toHaveLength(1);
+		const claims = (await bodies<AcquireWorkspaceItem>(seen, '/work/acquire')).filter(
+			(body) => !body.prefetch
+		);
+		expect(claims).toHaveLength(1);
 		work.edit(shown(work), twenty);
 		work.confirm(shown(work));
 		await settled(work, 'empty');
@@ -1263,7 +1271,7 @@ describe('work coordinator: the server lease is the only fence (re-review findin
 		first.edit(shown(first), moved);
 		await vi.waitFor(() => expect(saveState(first.draft)).toBe('device'));
 		expect(first.draft?.device).toBe('idle');
-		expect(window.store.get(key())?.payload.geometry).toEqual(moved);
+		expect(contentOf(window.store.get(key()))).toEqual(moved);
 
 		window.release();
 		await ready(second);
@@ -1274,7 +1282,7 @@ describe('work coordinator: the server lease is the only fence (re-review findin
 		time.fire(serverSaveDelay);
 		await settled(first, 'readOnly');
 		expect(first.stranded).toEqual([]);
-		expect(window.store.get(key())?.payload.geometry).toEqual(moved);
+		expect(contentOf(window.store.get(key()))).toEqual(moved);
 	});
 
 	it('lets two tabs take over at once without either blocking the other on the device', async () => {
@@ -1338,7 +1346,7 @@ describe('work coordinator: the server lease is the only fence (re-review findin
 				geometry: moved
 			})
 		]);
-		expect(window.store.get(key())?.payload.geometry).toEqual(moved);
+		expect(contentOf(window.store.get(key()))).toEqual(moved);
 	});
 });
 

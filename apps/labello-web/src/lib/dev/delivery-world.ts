@@ -22,6 +22,8 @@ import { imageId, statusOf, worldWorkflows, type WorldDataset } from './data-wor
 const api = (path: string) => `*/api${path}`;
 
 export interface DeliveryOptions {
+	/** Jobs of other mock servers, listed before this one's. */
+	otherJobs?: () => JobResource[];
 	datasets: WorldDataset[];
 	creator: string;
 	/** The first export meets a moved revision; the new preview has the same outcome. */
@@ -403,8 +405,11 @@ export class DeliveryWorld {
 			}),
 			http.get(api('/jobs'), ({ request }) => {
 				const kind = new URL(request.url).searchParams.get('kind');
-				const listed = this.#jobs.filter((job) => !kind || job.kind === kind);
-				return HttpResponse.json(listed.map((job) => this.#advance(job)));
+				const listed = [
+					...(this.options.otherJobs?.() ?? []),
+					...this.#jobs.map((job) => this.#advance(job))
+				];
+				return HttpResponse.json(listed.filter((job) => !kind || job.kind === kind));
 			}),
 			http.get(api('/jobs/:id'), ({ params }) => {
 				const job = this.#jobs.find((entry) => entry.id === params.id);

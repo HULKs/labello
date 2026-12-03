@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { Dialog } from 'bits-ui';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { useShell } from '#lib/app-context.js';
@@ -15,11 +16,13 @@
 	let {
 		overlay,
 		onclose,
-		returnFocus
+		returnFocus,
+		settings
 	}: {
 		overlay: Overlay | undefined;
 		onclose: () => void;
 		returnFocus: () => HTMLElement | null;
+		settings: Snippet;
 	} = $props();
 
 	const shell = useShell();
@@ -72,13 +75,14 @@
 			<div
 				class="min-h-0 flex-1 overflow-y-auto px-[max(1.25rem,env(safe-area-inset-left))] py-6 sm:px-6"
 			>
-				{#if overlay?.kind === 'stats'}
+				{#if overlay?.kind === 'settings'}
+					<Dialog.Description class="mb-6 max-w-[60ch] text-base text-lb-muted">
+						{copy.settingsDescription}
+					</Dialog.Description>
+					{@render settings()}
+				{:else if overlay?.kind === 'stats'}
 					<Dialog.Description class="sr-only">{copy.statisticsDescription}</Dialog.Description>
 					<StatisticsPanel scope={overlay.scope} />
-				{:else}
-					<Dialog.Description class="max-w-[60ch] text-base text-lb-muted">
-						{copy.settingsPending}
-					</Dialog.Description>
 				{/if}
 			</div>
 		</Dialog.Content>

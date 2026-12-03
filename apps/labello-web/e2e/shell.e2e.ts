@@ -4,6 +4,8 @@ import { expect, test, type Page } from '@playwright/test';
 function counter(page: Page, path: RegExp) {
 	const seen = { count: 0 };
 	page.on('request', (request) => {
+		// Reserving the queue ahead opens nothing.
+		if (/"prefetch":true/.test(request.postData() ?? '')) return;
 		if (path.test(new URL(request.url()).pathname)) seen.count += 1;
 	});
 	return seen;
@@ -109,7 +111,7 @@ test.describe('Statistics and Settings overlays', () => {
 		const display = counter(page, /\/api\/work\/display$/);
 		await page.goto('/datasets/ds/annotate?workflow=bounding_box:pixel&scenario=claimed');
 		await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
-		const object = page.getByRole('heading', { name: 'Box drawn by an annotator' });
+		const object = page.getByTestId('work-item');
 		await expect(object).toBeVisible();
 
 		const statistics = page.getByRole('banner').getByRole('button', { name: 'Statistics' });
@@ -161,7 +163,7 @@ test.describe('Statistics and Settings overlays', () => {
 		await page.setViewportSize({ width: 1024, height: 320 });
 		await page.goto('/datasets/ds/annotate?workflow=bounding_box:pixel&scenario=claimed');
 		await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
-		await expect(page.getByRole('heading', { name: 'Box drawn by an annotator' })).toBeVisible();
+		await expect(page.getByTestId('work-item')).toBeVisible();
 		const scrollable = await page.evaluate(
 			() => document.documentElement.scrollHeight - window.innerHeight
 		);
@@ -304,6 +306,11 @@ test.describe('account changes', () => {
 		});
 		await expect(accountButton(second, 'Scenario annotator')).toHaveCount(0);
 		await expect(second.getByRole('heading', { name: 'Pitch frames' })).toHaveCount(0);
+
+		// A failed check waits for the person instead of asking again and again.
+		const reads = counter(second, /\/api\/me$/);
+		await second.waitForTimeout(1_000);
+		expect(reads.count).toBeLessThanOrEqual(1);
 
 		await second.evaluate(() => sessionStorage.removeItem('labello.dev.unreachableSession'));
 		await second.getByRole('button', { name: 'Check again' }).click();
