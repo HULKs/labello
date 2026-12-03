@@ -2313,6 +2313,17 @@ async fn exercise_manual_migration(fixture: ApiMigrationFixture) {
         submitted.image_state.task_states[&fixture.task_id].status,
         TaskStatus::Submitted
     );
+    let assert_submitter = async |expected: &str| {
+        let path = format!("/datasets/ds/images/{}/review-submitters", fixture.image_id);
+        let (status, body) = import_json_request(&fixture.app, "GET", &path, "reviewer_2", None, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        let entries = body.as_array().unwrap().iter()
+            .filter(|entry| entry["taskId"] == fixture.task_id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["userId"], expected);
+    };
+    assert_submitter("annotator").await;
     let sequence = submitted.image_state.current_sequence;
     let retry = successful_migration(
         migration_request(
@@ -2437,6 +2448,7 @@ async fn exercise_manual_migration(fixture: ApiMigrationFixture) {
     assert_eq!(corrected.task_states[&fixture.task_id].status, TaskStatus::Submitted);
     assert_ne!(corrected.review_round(&fixture.task_id), before.review_round(&fixture.task_id));
     assert_eq!(corrected.effective_reviews_for_task(&fixture.task_id).count(), 0);
+    assert_submitter("reviewer_1").await;
     let final_review: Assignment = serde_json::from_value(
         claim_assignment_for_task(
             &fixture.app,

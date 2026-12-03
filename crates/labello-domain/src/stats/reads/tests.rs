@@ -237,6 +237,35 @@ fn benchmark_statistics_reads() {
 }
 
 #[test]
+fn first_recorded_day_uses_selected_contributor_history_outside_the_visible_period() {
+    let mut stats = fixture();
+    let user = UserId::from("ada");
+    let history = &mut stats
+        .contributors
+        .as_mut()
+        .unwrap()
+        .get_mut(&user)
+        .unwrap()
+        .history;
+    history[0].day = "invalid".into();
+    history[1].day = "2026-03-01".into();
+    let early = "2020-01-01".parse().unwrap();
+    let late = "2030-01-01".parse().unwrap();
+    let first = |user: Option<&UserId>, date| {
+        chart_series(&stats, user, date, date)
+            .unwrap()
+            .earliest_activity_day
+    };
+    assert_eq!(first(None, early), Some("2026-03-01".parse().unwrap()));
+    assert_eq!(first(Some(&user), late), first(None, early));
+    assert_eq!(
+        first(Some(&UserId::from("bea")), late),
+        Some("2026-06-01".parse().unwrap())
+    );
+    assert_eq!(first(Some(&UserId::from("missing")), late), None);
+}
+
+#[test]
 fn quiet_chart_carries_displayed_opening_score() {
     let mut stats = fixture();
     let user = UserId::from("ada");

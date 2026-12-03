@@ -360,9 +360,11 @@ pub(crate) async fn get_image_state(
 
 pub(crate) async fn get_review_submitters(
     State(state): State<ApiState>,
-    Path((dataset_id, image_id)): Path<(DatasetId, ImageId)>,
+    Path(path): Path<inspection::ImagePath>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Vec<labello_client::ReviewSubmitter>>> {
+    let dataset_id = DatasetId::from(path.dataset_id);
+    let image_id = ImageId::from(path.image_id);
     image_id.validate_path_segment()?;
     let actor = actor_from_headers(&state, &headers)?;
     let repo = state.repo(&dataset_id)?;
@@ -377,7 +379,9 @@ pub(crate) async fn get_review_submitters(
         .map(|(task, round)| (task.clone(), round.submitted_by.clone()))
         .collect();
     for (task, confirmation) in &image_state.migration_confirmations {
-        submitters.insert(task.clone(), confirmation.actor_user_id.clone());
+        submitters
+            .entry(task.clone())
+            .or_insert_with(|| confirmation.actor_user_id.clone());
     }
     Ok(Json(
         submitters

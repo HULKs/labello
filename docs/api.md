@@ -393,6 +393,12 @@ existing provenance and migration statistics. Each eligible image/task occupies
 one state count. The task table and summary use this same contract. Audit review
 records and contributor activity remain available through their existing APIs.
 
+The image-scoped `imageReviewSubmitters` operation returns one entry per
+submitted workflow. Match the editor's task ID to its current review round.
+For a migrated image with a full-image confirmation and no current review
+round, the entry identifies the worker who confirmed the image. An account
+without a public GitHub identity still has a stable Labello user ID.
+
 ### Saved workflow reasons
 
 `GET /datasets/{dataset_id}/images/{image_id}/reasons` requires a session and any
@@ -1157,6 +1163,11 @@ scores, daily tiers and focus are unavailable. Activity counts remain readable.
   requested UTC dates. Each entry carries the actual winner, rule version and
   label boost. If the server cannot interpret a stored focus rule version,
   the request returns HTTP 500 with code `unsupportedFocusRule` and no field errors.
+  `data.series.earliestActivityDay` is the earliest UTC date in the selected
+  contributor history across the caller's accessible datasets. An explicit
+  `datasetId` limits it to that dataset, and `userId` limits it to that
+  contributor. It is independent of the requested dates and omitted when
+  the selection has no recorded day.
   The series includes totals and the displayed opening score
   before the range, daily and cumulative components, compressed
   score, activity intensity and dataset throughput. Missing dates have zero

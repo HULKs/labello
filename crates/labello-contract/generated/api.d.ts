@@ -148,6 +148,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/datasets/{dataset_id}/images/{image_id}/review-submitters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["imageReviewSubmitters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["imageReviewSubmittersHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/imports/{import_id}/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["importDiagnosticExamples"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["importDiagnosticExamplesHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/presence": {
         parameters: {
             query?: never;
@@ -1496,9 +1528,6 @@ export interface components {
             /** @default  */
             relativePath?: string;
         };
-        BrowseSourcePath: {
-            import_id: string;
-        };
         BuildIdentity: {
             releaseTag: string | null;
             sourceCommit: string | null;
@@ -2419,6 +2448,76 @@ export interface components {
             suggestedDatasetId: string;
             suggestedName: string;
         };
+        ImportDiagnostic: {
+            code: string;
+            diagnosticId: string;
+            /**
+             * @default {
+             *       "blocksCommit": false,
+             *       "changesCoverage": false,
+             *       "discardsMetadata": false,
+             *       "requiresAcknowledgement": false
+             *     }
+             */
+            impact?: components["schemas"]["ImportDiagnosticImpact"];
+            /** @default  */
+            safeSummary?: string;
+            severity: components["schemas"]["ImportDiagnosticSeverity"];
+            /** @default null */
+            source?: components["schemas"]["ImportDiagnosticSourceReference"] | null;
+            sourceProfile: components["schemas"]["ImportProfile"];
+        };
+        ImportDiagnosticImpact: {
+            /** @default false */
+            blocksCommit?: boolean;
+            /** @default false */
+            changesCoverage?: boolean;
+            /** @default false */
+            discardsMetadata?: boolean;
+            /** @default false */
+            requiresAcknowledgement?: boolean;
+        };
+        /** @enum {string} */
+        ImportDiagnosticSeverity: "error" | "warning_requires_ack" | "warning" | "info" | "unknown";
+        ImportDiagnosticSourceReference: {
+            /** @default null */
+            annotationId?: string | null;
+            /** @default null */
+            categoryId?: string | null;
+            /**
+             * Format: uint64
+             * @default null
+             */
+            line?: number | null;
+            /** @default null */
+            relativePath?: string | null;
+            /** @default null */
+            sourceImageId?: string | null;
+        };
+        ImportDiagnosticsPage: {
+            /** @default [] */
+            diagnostics?: components["schemas"]["ImportDiagnostic"][];
+            /** @default null */
+            nextCursor?: string | null;
+            /**
+             * Format: uint64
+             * @default 0
+             */
+            total?: number;
+        };
+        ImportDiagnosticsQuery: {
+            /** @default null */
+            code?: string | null;
+            /** @default null */
+            cursor?: string | null;
+            /**
+             * Format: uint32
+             * @default 100
+             */
+            limit?: number;
+            /** @default null */
+            severity?: components["schemas"]["ImportDiagnosticSeverity"] | null;
+        };
         ImportDraft: {
             acceptedHash?: string | null;
             attestations: components["schemas"]["ImportAttestations"];
@@ -2475,6 +2574,9 @@ export interface components {
         };
         /** @enum {string} */
         ImportGeometryPolicy: "direct" | "keypoint_envelope_v1" | "manual_box_guide_v1" | "box_relative_template_v1" | "omit";
+        ImportJobPath: {
+            import_id: string;
+        };
         ImportMappingParameter: {
             name: string;
             /** Format: double */
@@ -3213,6 +3315,14 @@ export interface components {
             reason: components["schemas"]["UnsupportedReason"];
             /** @constant */
             status: "unsupported";
+        };
+        /** @description Public presentation for a submission author, scoped to one image and workflow. */
+        ReviewSubmitter: {
+            githubLogin?: string | null;
+            githubUserId?: string | null;
+            imageId: string;
+            taskId: string;
+            userId: string;
         };
         ReviewWorkspace: {
             changes: components["schemas"]["ReviewChange"][];
@@ -4230,6 +4340,134 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
+            };
+        };
+    };
+    imageReviewSubmitters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewSubmitter"][];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    imageReviewSubmittersHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    importDiagnosticExamples: {
+        parameters: {
+            query?: {
+                code?: string | null;
+                cursor?: string | null;
+                limit?: number;
+                severity?: components["schemas"]["ImportDiagnosticSeverity"] | null;
+            };
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportDiagnosticsPage"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    importDiagnosticExamplesHead: {
+        parameters: {
+            query?: {
+                code?: string | null;
+                cursor?: string | null;
+                limit?: number;
+                severity?: components["schemas"]["ImportDiagnosticSeverity"] | null;
+            };
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -5269,6 +5507,8 @@ export interface operations {
                                     /** Format: int64 */
                                     displayedScore?: number | null;
                                 }[];
+                                /** Format: date */
+                                earliestActivityDay?: string | null;
                                 opening: {
                                     /** Format: uint */
                                     accepted: number;

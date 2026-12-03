@@ -701,6 +701,16 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             assert_eq!(blocked.1["summary"]["annotations"], 2);
             assert!(blocked.1["acceptedHash"].is_null());
             assert!(blocked.1["diagnostics"].as_array().unwrap().iter().any(|d| d["id"] == "annotations_per_image_limit" && d["blocking"] == true));
+            let endpoint =
+                format!("/imports/{import_id}/diagnostics?limit=1&code=annotations_per_image_limit");
+            let (status, page) =
+                import_json_request(&app, "GET", &endpoint, "admin", None, Value::Null).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(page["total"].as_u64().unwrap() >= 1);
+            let occurrence = &page["diagnostics"][0];
+            assert_eq!(occurrence["code"], "annotations_per_image_limit");
+            assert_eq!(occurrence["impact"]["blocksCommit"], true);
+            assert!(occurrence["diagnosticId"].is_string());
             app = restarted_import_router(temp.path()).await;
         }
         if case_index == 4 {
@@ -1111,6 +1121,41 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         assert!(diagnostics["diagnostics"].is_array());
         assert!(diagnostics["total"].is_number());
 
+        let endpoint = format!("/imports/{import_id}/diagnostics");
+        let filtered = import_json_request(
+            &app,
+            "GET",
+            &format!("{endpoint}?limit=1&code=missing"),
+            "admin",
+            None,
+            json!({}),
+        )
+        .await;
+        assert_eq!(filtered.0, StatusCode::OK);
+        assert_eq!(filtered.1["total"], 0);
+        assert_eq!(filtered.1["diagnostics"], json!([]));
+        assert!(filtered.1["nextCursor"].is_null());
+        for selector in ["cursor=invalid", "limit=0"] {
+            assert_eq!(
+                import_json_request(
+                    &app,
+                    "GET",
+                    &format!("{endpoint}?{selector}"),
+                    "admin",
+                    None,
+                    json!({})
+                )
+                .await
+                .0,
+                StatusCode::BAD_REQUEST
+            );
+        }
+        assert_eq!(
+            import_json_request(&app, "GET", &endpoint, "other", None, json!({}))
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
         let hidden_from_other_owner = app
             .clone()
             .oneshot(

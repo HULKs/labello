@@ -161,6 +161,13 @@ operational limitation.
 A retryable operation can resume only while the sealed source and accepted
 plan still match.
 
+The import owner can page through the current plan's diagnostic occurrences
+with `GET /imports/{import_id}/diagnostics`. Filter by code or severity and
+pass the returned `nextCursor` with the same filters. An occurrence keeps its
+ID across pages and filters of the same plan. Source references are relative
+and appear only for retained examples. Restart at the first page after changing
+the filters or replacing the plan in a dry run.
+
 ## Mapping and workflow semantics
 
 Source categories map to Labello classes and task definitions. Direct source

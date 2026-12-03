@@ -329,11 +329,14 @@ mod assignment_response_tests {
 }
 
 /// Public presentation for a submission author, scoped to one image and workflow.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewSubmitter {
+    #[schemars(with = "String")]
     pub image_id: ImageId,
+    #[schemars(with = "String")]
     pub task_id: TaskId,
+    #[schemars(with = "String")]
     pub user_id: UserId,
     pub github_login: Option<String>,
     pub github_user_id: Option<String>,

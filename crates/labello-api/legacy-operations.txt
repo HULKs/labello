@@ -11,7 +11,6 @@ GET /datasets/{dataset_id}/images/{image_id}/encoded-preview
 GET /datasets/{dataset_id}/images/{image_id}/file
 GET /datasets/{dataset_id}/images/{image_id}/preview
 GET /datasets/{dataset_id}/images/{image_id}/record
-GET /datasets/{dataset_id}/images/{image_id}/review-submitters
 GET /datasets/{dataset_id}/ingest-jobs/{job_id}
 GET /datasets/{dataset_id}/offline-bundle
 GET /datasets/{dataset_id}/prelabel-management
@@ -26,7 +25,6 @@ GET /health
 GET /import-capabilities
 GET /imports
 GET /imports/{import_id}
-GET /imports/{import_id}/diagnostics
 GET /imports/{import_id}/plan
 GET /stats
 HEAD /auth/github/login

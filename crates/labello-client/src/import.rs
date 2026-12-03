@@ -659,7 +659,9 @@ pub struct ImportOutputEstimate {
     pub required_free_bytes: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportDiagnosticSeverity {
     Error,
@@ -671,7 +673,7 @@ pub enum ImportDiagnosticSeverity {
     Unknown,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportDiagnosticImpact {
     #[serde(default)]
@@ -684,7 +686,7 @@ pub struct ImportDiagnosticImpact {
     pub discards_metadata: bool,
 }
 
-#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportDiagnosticSourceReference {
     #[serde(default)]
@@ -758,7 +760,7 @@ pub struct ImportPreflightReport {
     pub required_acknowledgements: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportDiagnosticsQuery {
     #[serde(default)]
@@ -786,7 +788,7 @@ fn default_diagnostic_page_size() -> u32 {
     100
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportDiagnostic {
     pub diagnostic_id: String,
@@ -801,7 +803,7 @@ pub struct ImportDiagnostic {
     pub source: Option<ImportDiagnosticSourceReference>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportDiagnosticsPage {
     #[serde(default)]
