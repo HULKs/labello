@@ -225,6 +225,11 @@ already be visible when syncing its parent directory fails. Storage still
 sends the notice in that case, and the write returns the sync error. Request
 idempotency records are private replay state.
 
+A completed import in activity can reopen the dataset created by that job.
+The link requires a matching published destination and a current dataset role.
+It remains available after restart under the same conditions. A job that has
+not published successfully has no dataset link.
+
 ## Code ownership
 
 Import representations remain separate across domain, storage, wire, API, and

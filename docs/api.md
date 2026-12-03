@@ -792,6 +792,12 @@ ordinary guide-task review flow and are never approved by migration review.
 
 The common activity list at `GET /jobs` includes the bootstrap administrator's own imports. Their IDs also resolve at `GET /jobs/{id}`. The import payload includes the durable UI URL, confirmed file count and accepted byte count. The session SSE stream sends `importProgress` with the job ID, phase, confirmed files and accepted bytes to its authorized owner. Reconnect by reading the job again.
 
+A succeeded import job's `dataset` links to its published destination while
+the caller retains a dataset role and the published import identity still
+matches. The owner can reopen the job after losing dataset access. Its
+`dataset` field is then null, as it is before success or after failure or
+cancellation.
+
 | Method and route | Contract |
 | --- | --- |
 | `POST /jobs/import` | Reserve a new destination and start a browser or server-folder job. The folder name supplies default destination fields. Requires an idempotency key. |

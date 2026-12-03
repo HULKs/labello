@@ -652,11 +652,8 @@ pub(super) async fn start_job(
         },
     };
     let Json(created) = create_import(State(state.clone()), headers, Json(request)).await?;
-    Ok(Json(
-        require_owned_job(&state, &created.import_id, &owner)
-            .await?
-            .resource(),
-    ))
+    let job = require_owned_job(&state, &created.import_id, &owner).await?;
+    Ok(Json(super::jobs::with_accessible_destination(&state, &owner, job.resource()).await?))
 }
 
 #[derive(Serialize, JsonSchema)]

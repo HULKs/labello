@@ -1234,6 +1234,10 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         } else {
             draft
         };
+        let activity = format!("/jobs/{import_id}");
+        let (status, pending) = import_json_request(&app, "GET", &activity, "admin", None, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(pending["dataset"].is_null());
         let endpoint = format!("/jobs/import/{import_id}/commit");
         let stale = import_json_request(
             &app,
@@ -1256,7 +1260,12 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         .await;
         assert_eq!(committed.0, StatusCode::OK, "{}", committed.1);
         assert_eq!(committed.1["datasetId"], dataset_id);
-        published.push((import_id.clone(), plan_hash, case_index));
+        let (status, finished) = import_json_request(&app, "GET", &activity, "admin", None, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(finished["outcome"], "completed");
+        assert_eq!(finished["dataset"], dataset_id);
+        assert_eq!(import_json_request(&app, "GET", &activity, "other", None, Value::Null).await.0, StatusCode::NOT_FOUND);
+        published.push((import_id.clone(), plan_hash, case_index, dataset_id.to_string()));
 
         let dataset = app
             .clone()
@@ -1321,7 +1330,19 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             .with_bootstrap_admins([UserId::from("admin")])
             .with_import_service(restarted_service),
     );
-    for (import_id, plan_hash, case_index) in published {
+    for (import_id, plan_hash, case_index, dataset_id) in published {
+        let path = format!("/jobs/{import_id}");
+        let reopen = async || {
+            let (status, result) = import_json_request(&restarted, "GET", &path, "admin", None, Value::Null).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(result["outcome"], "completed");
+            let (status, page) = import_json_request(&restarted, "GET", "/jobs?kind=import", "admin", None, Value::Null).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(page.as_array().unwrap().contains(&result));
+            result["dataset"].clone()
+        };
+        assert_eq!(reopen().await, dataset_id);
+
         let job = restarted
             .clone()
             .oneshot(
@@ -1345,6 +1366,18 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         )
         .await;
         assert_eq!(replay.0, StatusCode::OK, "{}", replay.1);
+        if case_index == 0 {
+            let repo = labello_storage::DatasetRepository::new(temp.path().join(&dataset_id));
+            let mut config = repo.load_dataset_config().await.unwrap();
+            config.role_assignments.retain(|grant| grant.user_id.as_str() != "admin");
+            repo.save_dataset(&config).await.unwrap();
+            assert!(reopen().await.is_null());
+        } else if case_index == 1 {
+            // A readable directory at the retained ID is insufficient without matching publication evidence.
+            let marker = temp.path().join(&dataset_id).join(".labello/import-complete.json");
+            std::fs::rename(&marker, marker.with_extension("saved")).unwrap();
+            assert!(reopen().await.is_null());
+        }
     }
 }
 

@@ -831,6 +831,19 @@ mod tests {
     }
 
     #[test]
+    fn only_a_successful_publication_names_a_destination() {
+        use storage::ImportJobPhase::*;
+        let mut job = job(storage::ImportProfile::UltralyticsYoloDetectV1);
+        for phase in [Registering, Uploading, Sealed, Preflighting, AwaitingDecision,
+                      Building, Verifying, Committing, Cancelled, Failed, Expired] {
+            job.phase = phase;
+            assert!(job.resource().dataset.is_none());
+        }
+        job.phase = Succeeded;
+        assert_eq!(job.resource().dataset.as_deref(), Some(job.destination_dataset_id.as_str()));
+    }
+
+    #[test]
     fn reports_and_diagnostic_pages_use_storage_occurrence_counts() {
         let plan = report_plan();
         let report = convert_report(&plan);
