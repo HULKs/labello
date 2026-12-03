@@ -517,7 +517,7 @@ export class ImportForm {
 					// Another check moved the revision on: read it and check again.
 					last = answer.failure;
 					const latest = await this.routes.draft(this.jobId);
-					if (!latest.ok && latest.failure.kind !== 'rejected')
+					if (!latest.ok && (latest.failure.kind !== 'rejected' || latest.failure.status !== 404))
 						return this.#checkFailed(latest.failure);
 					// An interrupted check leaves no draft: the next one starts without a revision.
 					this.draft = latest.ok ? latest.value : null;
@@ -618,7 +618,13 @@ export class ImportForm {
 			// Stale: check again without asking. Only a different outcome needs the user.
 			const before = draft.acceptedHash;
 			const latest = await this.routes.draft(this.jobId);
-			if (latest.ok) this.draft = latest.value;
+			if (!latest.ok) {
+				this.#checkFailed(latest.failure);
+				this.commitFailure = latest.failure;
+				this.commitState = 'failed';
+				return;
+			}
+			this.draft = latest.value;
 			this.checkedKey = null;
 			if (!(await this.check()) || this.draft?.acceptedHash !== before) {
 				this.commitState = 'changed';

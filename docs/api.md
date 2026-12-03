@@ -794,7 +794,7 @@ The common activity list at `GET /jobs` includes the bootstrap administrator's o
 | `POST /jobs/import/{id}/files/resume` | Match up to 256 rehashed files by relative path, byte size and full BLAKE3 digest. Results follow request order. A new path returns null and a conflicting identity returns 409. |
 | `GET /jobs/import/{id}/detection` | Inspect complete staged descriptors within the parser byte limit. Return opaque descriptor IDs, suggested profiles, splits and destination fields. |
 | `POST /jobs/import/{id}/dry-run` | Submit the source selection, attestations, authority, optional mappings, and optional destination fields `datasetId` and `name`. A destination collision returns a field error on `datasetId`. The first edit omits the revision. Later edits must supply the current revision. Returns the versioned draft with output counts, transformations, per-diagnostic `requiresAcknowledgement` and `acknowledged` flags, and the accepted hash when committable. |
-| `GET /jobs/import/{id}/draft` | Recover the current draft after a reload or a conflicting edit. |
+| `GET /jobs/import/{id}/draft` | Recover the current draft after a reload or a conflicting edit. An owned import awaiting its first check returns 404 while registering, uploading or sealed. Missing or inaccessible jobs also return 404. A stale plan or an incompatible job phase returns 409. |
 | `POST /jobs/import/{id}/commit` | Supply the accepted hash and exact draft revision. A stale pair returns 409. An exact retry after publication returns the existing destination. |
 | `POST /jobs/{id}/cancel` | Acknowledge cancellation after storage confirms it. Publication is protected. |
 

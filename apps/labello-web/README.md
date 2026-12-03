@@ -566,7 +566,7 @@ the same folder and resumes from the server's offsets, or adopts the saved
 draft when a check already sealed the source. A folder that doesn't match, or
 that nothing here can match, sends nothing; the user may start over with it.
 
-Detection suggests a name, ID, format and splits. A suggestion that arrives while the ID field has focus waits until blur. Typing an ID keeps the entered value. Every change runs a dry run with
+Opening an import loads the saved settings before the form accepts edits. If that read fails, Try again repeats it. A missing draft opens a new form only after the server confirms the owned import is queued. Detection suggests a name, ID, format and splits. A suggestion that arrives while the ID field has focus waits until blur. Typing an ID keeps the entered value. Every change runs a dry run with
 the draft's current revision about 400 ms after the last edit; a 409 rereads
 the draft and checks again without asking. Findings show the server's count
 and consequence, a policy choice and an acknowledgement where required. The

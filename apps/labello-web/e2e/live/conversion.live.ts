@@ -73,6 +73,13 @@ test('D09/D10: Not present on the first keypoint is stored and survives a reload
 	await expect(row(page, 'left hand')).toContainText('Not present');
 	await decide(page, /Confirm & next|Submit & next/);
 	await expect(page.getByTestId('work-item')).toHaveCount(0);
+	// This workflow now contains human work. Conversion must preserve it.
+	await navigateInApp(page, `/datasets/${upgradedDataset}/admin/automation`);
+	const panel = page.getByTestId('conversion-panel');
+	await panel.getByLabel('Poses go to').selectOption('robot-pose');
+	await expect(panel.getByTestId('conversion-blockers')).toContainText(
+		'already has work of its own'
+	);
 });
 
 test('converted boxes are reviewed, corrected in Overview and round-trip through YOLO pose', async ({
@@ -82,10 +89,6 @@ test('converted boxes are reviewed, corrected in Overview and round-trip through
 	await navigateInApp(page, `/datasets/${upgradedDataset}/admin/automation`);
 	const panel = page.getByTestId('conversion-panel');
 	await expect(panel.getByLabel('Boxes from')).toHaveValue('robot-boxes');
-	// The pose workflow holds the pose above, so the server refuses to fill it.
-	await expect(panel.getByTestId('conversion-blockers')).toContainText(
-		'already has work of its own'
-	);
 	await panel.getByLabel('Poses go to').selectOption({ label: 'A new workflow' });
 	await panel.getByLabel('New workflow ID').fill('posed-robots');
 	await expect(panel.getByTestId('conversion-summary')).toContainText('Left to pose 2');

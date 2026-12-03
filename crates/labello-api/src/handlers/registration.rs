@@ -217,7 +217,10 @@ fn documented_routes(
         .api_route(
             "/jobs/import/{id}/draft",
             get_with(imports::draft, |op| {
-                op.security_requirement("session").id("importDraft")
+                op.security_requirement("session")
+                    .id("importDraft")
+                    .response::<404, Json<labello_contract::ErrorEnvelope>>()
+                    .response::<409, Json<labello_contract::ErrorEnvelope>>()
             }),
         )
         .api_route(

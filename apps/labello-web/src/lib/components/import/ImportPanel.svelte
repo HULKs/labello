@@ -130,7 +130,7 @@
 	});
 	offerAction('importDataset', {
 		run: () => void form.submit(),
-		enabled: () => open && !busy && !reason && !!form.detection,
+		enabled: () => open && session.restoration === 'ready' && !busy && !reason && !!form.detection,
 		disabledReason: () => reason
 	});
 	offerAction('cancelImport', {
@@ -257,6 +257,14 @@
 					{copy.cancel.startAgain}
 				</Button>{/snippet}
 		</Notice>
+	{:else if session.restoration === 'loading'}
+		<p role="status">{copy.loadingDraft}</p>
+	{:else if session.restoration === 'failed'}
+		<Notice state="danger" {...copy.restoreFailed}>
+			{#snippet actions()}<Button onclick={() => session.retryRestore()}>
+					{copy.detectAgain}
+				</Button>{/snippet}
+		</Notice>
 	{:else}
 		<div class="grid gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
 			<div
@@ -324,7 +332,7 @@
 							{/if}
 						</div>
 					{/if}
-					{#if session.restored && !upload && !form.sourceReady}
+					{#if !upload && !form.sourceReady}
 						<Notice state="warning" level={3} {...copy.upload.reselect}>
 							{#snippet actions()}
 								<FolderPicker

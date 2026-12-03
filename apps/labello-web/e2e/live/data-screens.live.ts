@@ -1,6 +1,7 @@
 import { expect, test, type Request } from '@playwright/test';
+import type { ImportDraft, ImportEdit } from '../../src/lib/api/contract';
 import { seedBox, seedDataset } from './data-seed';
-import { ok, signIn, uniqueDataset } from './seed';
+import { ok, send, signIn, uniqueDataset } from './seed';
 import { yoloFolder } from '../folders';
 
 test('Inspect lists real images, opens one with its history and flags a linked image outside the filters', async ({
@@ -124,6 +125,90 @@ test('Import uploads a real YOLO folder, checks it live and creates the dataset 
 	await page.getByRole('button', { name: 'Import dataset' }).click();
 	await expect(page).toHaveURL(`/datasets/${datasetId}/annotate`, { timeout: 60_000 });
 	expect(await ok(page, 'GET', `/datasets/${datasetId}/inspect`)).toBeTruthy();
+});
+
+test('a reopened import recovers its checked settings before edits or submission', async ({
+	page
+}, info) => {
+	await signIn(page);
+	await page.goto('/datasets/new');
+	await page
+		.getByTestId('folder-input')
+		.setInputFiles(yoloFolder(info.outputPath('folders'), 'restore', 4));
+	const view = page.getByTestId('import-panel');
+	const destination = view.getByRole('textbox', { name: 'ID' });
+	const attestation = view.getByRole('checkbox', { name: /These labels are ground truth/ });
+	const submit = view.getByRole('button', { name: 'Import dataset' });
+	const first = uniqueDataset('first-choice');
+	const second = uniqueDataset('second-choice');
+	await expect(view.getByRole('textbox', { name: 'Name' })).not.toHaveValue('');
+	await destination.fill(first);
+	await attestation.check();
+	await expect(view.getByTestId('check-state')).toHaveText('Checked against the uploaded files.');
+	let attempts = 0;
+	let releaseDraft!: () => void;
+	const heldDraft = new Promise<void>((resolve) => (releaseDraft = resolve));
+	let releaseCheck!: () => void;
+	const heldCheck = new Promise<void>((resolve) => (releaseCheck = resolve));
+	const checks: ImportEdit['datasetId'][] = [];
+	const destinationOf = (request: Request) => (request.postDataJSON() as ImportEdit).datasetId;
+	let commits = 0;
+	page.on('request', (request) => {
+		if (request.url().endsWith('/dry-run')) checks.push(destinationOf(request));
+		if (request.url().endsWith('/commit')) commits++;
+	});
+	await page.route('**/api/jobs/import/*/draft', async (route) => {
+		if (++attempts === 1) return route.abort('failed');
+		const response = await route.fetch();
+		expect(response.status()).toBe(200);
+		await heldDraft;
+		await route.fulfill({ response });
+	});
+	try {
+		await page.reload();
+		await expect(
+			view.getByRole('heading', { name: 'Couldn’t load the import settings' })
+		).toBeVisible();
+		await expect(destination).toHaveCount(0);
+		await expect(submit).toHaveCount(0);
+		await view.screenshot({ path: info.outputPath('restore-error.png') });
+		await view.getByRole('button', { name: 'Try again' }).click();
+		await expect(view.getByRole('status')).toHaveText('Loading import settings…');
+		await expect(attestation).toHaveCount(0);
+		await expect(destination).toHaveCount(0);
+		await expect(submit).toHaveCount(0);
+		await view.screenshot({ path: info.outputPath('restore-pending.png') });
+		expect(checks).toEqual([]);
+		expect(commits).toBe(0);
+		releaseDraft();
+		await expect(destination).toHaveValue(first);
+		await expect(attestation).toBeChecked();
+		await expect(view.getByTestId('check-state')).toHaveText('Checked against the uploaded files.');
+		await page.route('**/api/jobs/import/*/dry-run', async (route) => {
+			await heldCheck;
+			await route.continue();
+		});
+		await destination.fill(second);
+		await submit.click();
+		await expect.poll(() => checks.at(-1)).toBe(second);
+		expect(commits).toBe(0);
+		const checked = page.waitForResponse(
+			(r) => r.url().endsWith('/dry-run') && destinationOf(r.request()) === second
+		);
+		const committed = page.waitForRequest((r) => r.url().endsWith('/commit'));
+		releaseCheck();
+		const draft = (await (await checked).json()) as ImportDraft;
+		expect((await committed).postDataJSON()).toEqual({
+			revision: draft.revision,
+			acceptedHash: draft.acceptedHash
+		});
+		await expect(page).toHaveURL(`/datasets/${second}/annotate`, { timeout: 30_000 });
+		expect(commits).toBe(1);
+		expect((await send(page, 'GET', `/datasets/${first}/inspect`)).status).toBe(404);
+	} finally {
+		releaseDraft();
+		releaseCheck();
+	}
 });
 
 test('Export previews and downloads a finished imported dataset; a snapshot joins the catalog', async ({

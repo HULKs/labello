@@ -198,6 +198,19 @@ describe('ImportForm', () => {
 		expect(fake.commits.map((commit) => commit.revision)).toEqual(['rev-1', 'rev-3']);
 	});
 
+	it('stops a stale submission when the saved draft cannot be recovered', async () => {
+		const fake = server({ staleCommits: 1 });
+		fake.routes.draft = () => Promise.resolve(conflict);
+		const form = new ImportForm('job', fake.routes, 'f');
+		ready(form);
+		await form.submit();
+		expect(form.commitState).toBe('failed');
+		expect(form.current).toBe(false);
+		expect(form.pending).toBe(false);
+		expect(fake.commits).toHaveLength(1);
+		expect(fake.edits).toHaveLength(1);
+	});
+
 	it('asks again when the re-check changes the outcome', async () => {
 		const fake = server({ staleCommits: 1, hashes: ['hash-a', 'unused', 'hash-b'] });
 		const form = new ImportForm('job', fake.routes, 'f');
