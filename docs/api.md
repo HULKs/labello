@@ -410,6 +410,12 @@ existing provenance and migration statistics. Each eligible image/task occupies
 one state count. The task table and summary use this same contract. Audit review
 records and contributor activity remain available through their existing APIs.
 
+The image-scoped `imageReviewSubmitters` operation returns one entry per
+submitted workflow. Match the editor's task ID to its current review round.
+For a migrated image with a full-image confirmation and no current review
+round, the entry identifies the worker who confirmed the image. An account
+without a public GitHub identity still has a stable Labello user ID.
+
 ### Saved workflow reasons
 
 `GET /datasets/{dataset_id}/images/{image_id}/reasons` requires a session and any
@@ -457,7 +463,7 @@ inside the existing optional submission reason and retain its 2000-byte limit.
 | `POST /datasets/{dataset_id}/assignments/complete` | Assigned annotator | `AssignmentActionRequest` → `Assignment` |
 | `POST /datasets/{dataset_id}/assignments/reopen` | Owner of exact prior annotation or eligible review assignment | `AssignmentActionRequest` → `Assignment` |
 | `GET /datasets/{dataset_id}/images/{image_id}` | Any role | No input → `ImageState`. For staged mixed histories the response includes the replayed v4 pose history. |
-| `GET /datasets/{dataset_id}/images/{image_id}/review-submitters` | Any role | No input → `ReviewSubmitter[]`: image/task/user IDs and optional public GitHub login/account ID for current review-round or migration-confirmation authors; no private account fields or history mutation |
+| `GET /datasets/{dataset_id}/images/{image_id}/review-submitters` | Any role | No input → `ReviewSubmitter[]`: image/task/user IDs and optional public GitHub login/account ID for current review-round authors (migration confirmation author if no round exists); no private account fields or history mutation |
 | `GET /datasets/{dataset_id}/images/{image_id}/reasons` | Any role | No input → `WorkflowReasonEntry[]`; see [saved reasons](#saved-workflow-reasons) |
 | `POST /datasets/{dataset_id}/images/{image_id}/return-to-review` | Reviewer or data admin | `ReturnToReviewRequest` → `ImageState`; exact sequence, atomic selected workflows |
 | `GET /datasets/{dataset_id}/images/{image_id}/record` | Any role | No input → `ImageRecord` |
@@ -802,6 +808,12 @@ ordinary guide-task review flow and are never approved by migration review.
 ## Dataset import routes
 
 The common activity list at `GET /jobs` includes the bootstrap administrator's own imports. Their IDs also resolve at `GET /jobs/{id}`. The import payload includes the durable UI URL, confirmed file count and accepted byte count. The session SSE stream sends `importProgress` with the job ID, phase, confirmed files and accepted bytes to its authorized owner. Reconnect by reading the job again.
+
+A succeeded import job's `dataset` links to its published destination while
+the caller retains a dataset role and the published import identity still
+matches. The owner can reopen the job after losing dataset access. Its
+`dataset` field is then null, as it is before success or after failure or
+cancellation.
 
 | Method and route | Contract |
 | --- | --- |
@@ -1212,6 +1224,11 @@ scores, daily tiers and focus are unavailable. Activity counts remain readable.
   requested UTC dates. Each entry carries the actual winner, rule version and
   label boost. If the server cannot interpret a stored focus rule version,
   the request returns HTTP 500 with code `unsupportedFocusRule` and no field errors.
+  `data.series.earliestActivityDay` is the earliest UTC date in the selected
+  contributor history across the caller's accessible datasets. An explicit
+  `datasetId` limits it to that dataset, and `userId` limits it to that
+  contributor. It is independent of the requested dates and omitted when
+  the selection has no recorded day.
   The series includes totals and the displayed opening score
   before the range, daily and cumulative components, compressed
   score, activity intensity and dataset throughput. Missing dates have zero

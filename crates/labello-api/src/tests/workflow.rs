@@ -2313,6 +2313,17 @@ async fn exercise_manual_migration(fixture: ApiMigrationFixture) {
         submitted.image_state.task_states[&fixture.task_id].status,
         TaskStatus::Submitted
     );
+    let assert_submitter = async |expected: &str| {
+        let path = format!("/datasets/ds/images/{}/review-submitters", fixture.image_id);
+        let (status, body) = import_json_request(&fixture.app, "GET", &path, "reviewer_2", None, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        let entries = body.as_array().unwrap().iter()
+            .filter(|entry| entry["taskId"] == fixture.task_id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["userId"], expected);
+    };
+    assert_submitter("annotator").await;
     let sequence = submitted.image_state.current_sequence;
     let retry = successful_migration(
         migration_request(
@@ -2437,6 +2448,7 @@ async fn exercise_manual_migration(fixture: ApiMigrationFixture) {
     assert_eq!(corrected.task_states[&fixture.task_id].status, TaskStatus::Submitted);
     assert_ne!(corrected.review_round(&fixture.task_id), before.review_round(&fixture.task_id));
     assert_eq!(corrected.effective_reviews_for_task(&fixture.task_id).count(), 0);
+    assert_submitter("reviewer_1").await;
     let final_review: Assignment = serde_json::from_value(
         claim_assignment_for_task(
             &fixture.app,
@@ -2528,6 +2540,84 @@ async fn exercise_manual_migration(fixture: ApiMigrationFixture) {
     assert_eq!(
         reloaded.task_states[&fixture.task_id].status,
         TaskStatus::Completed
+    );
+    let endpoint = format!("/datasets/ds/images/{}/return-to-review", fixture.image_id);
+    let (status, _) = import_json_request(
+        &fixture.app,
+        "POST",
+        &endpoint,
+        "reviewer_2",
+        None,
+        json!({"requestId":"returned-migration","expectedSequence":sequence,
+            "taskIds":[fixture.task_id],"reason":"Second review"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let returned = fixture
+        .repository
+        .rebuild_image_state(&fixture.image_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        returned.review_rounds[&fixture.task_id]
+            .submitted_by
+            .as_str(),
+        "reviewer_2"
+    );
+    assert_eq!(
+        returned.migration_confirmations[&fixture.task_id]
+            .actor_user_id
+            .as_str(),
+        "reviewer_1"
+    );
+    assert_submitter("reviewer_2").await;
+
+    let state = ApiState::new(fixture._temp.path());
+    for (user, login, account) in [
+        ("reviewer_1", "first-reviewer", "101"),
+        ("reviewer_2", "returning-reviewer", "202"),
+    ] {
+        state
+            .server_store
+            .upsert_user(UserAccount {
+                user_id: user.into(),
+                display_name: "Internal display name".into(),
+                github_login: Some(login.into()),
+                github_user_id: Some(account.into()),
+                created_at: now(),
+                updated_at: now(),
+            })
+            .unwrap();
+    }
+    let session = state.create_session("reviewer_1".into()).unwrap();
+    let response = production_router(state)
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/datasets/ds/images/{}/review-submitters",
+                    fixture.image_id
+                ))
+                .header(
+                    header::COOKIE,
+                    format!("labello_session={}", session.cookie),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let entries = response_json(response).await;
+    let profile = entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["taskId"] == fixture.task_id.as_str())
+        .unwrap();
+    assert_eq!(
+        profile,
+        &json!({"imageId":fixture.image_id,"taskId":fixture.task_id,
+        "userId":"reviewer_2","githubLogin":"returning-reviewer","githubUserId":"202"})
     );
 }
 

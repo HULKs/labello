@@ -221,9 +221,10 @@ Review additionally shows the submission author avatar. The summary is passive t
 Inspector opening and focus return. Profile presentation loads with review images
 through `get_review_submitters` and the existing request/epoch gate. It matches
 image, workflow and authoritative submitter ID before using public profile data.
-Ordinary review uses `ReviewRound.submitted_by`; migration review uses the current
-confirmation author. Profile-request failure falls back to the known submitter ID
-without blocking review. Missing submission provenance reads Submitter unavailable.
+Review uses the current round’s `submitted_by`, including after a migration
+returns to review. A migration with no recorded round uses its confirmation
+author. Profile-request failure falls back to the known submitter ID without
+blocking review. Missing submission provenance reads Submitter unavailable.
 Retained image-loading presentation includes the avatar and attribution, and is
 cleared with the same view/workflow/account scope as the rest of the bar.
 

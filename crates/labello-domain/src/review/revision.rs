@@ -231,6 +231,17 @@ impl ImageState {
         self.review_rounds.get(task_id)
     }
 
+    /// A return to review opens a new round while retaining the migration confirmation.
+    pub fn review_submitter(&self, task_id: &TaskId) -> Option<&UserId> {
+        self.review_round(task_id)
+            .map(|round| &round.submitted_by)
+            .or_else(|| {
+                self.migration_confirmations
+                    .get(task_id)
+                    .map(|confirmation| &confirmation.actor_user_id)
+            })
+    }
+
     /// Audit history is retained in `reviews`; this iterator omits explicitly
     /// superseded decisions without conflating separate submission rounds.
     pub fn effective_reviews(&self) -> impl Iterator<Item = &ReviewRecord> {

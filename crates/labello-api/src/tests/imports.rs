@@ -701,6 +701,16 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             assert_eq!(blocked.1["summary"]["annotations"], 2);
             assert!(blocked.1["acceptedHash"].is_null());
             assert!(blocked.1["diagnostics"].as_array().unwrap().iter().any(|d| d["id"] == "annotations_per_image_limit" && d["blocking"] == true));
+            let endpoint =
+                format!("/imports/{import_id}/diagnostics?limit=1&code=annotations_per_image_limit");
+            let (status, page) =
+                import_json_request(&app, "GET", &endpoint, "admin", None, Value::Null).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(page["total"].as_u64().unwrap() >= 1);
+            let occurrence = &page["diagnostics"][0];
+            assert_eq!(occurrence["code"], "annotations_per_image_limit");
+            assert_eq!(occurrence["impact"]["blocksCommit"], true);
+            assert!(occurrence["diagnosticId"].is_string());
             app = restarted_import_router(temp.path()).await;
         }
         if case_index == 4 {
@@ -1111,6 +1121,41 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         assert!(diagnostics["diagnostics"].is_array());
         assert!(diagnostics["total"].is_number());
 
+        let endpoint = format!("/imports/{import_id}/diagnostics");
+        let filtered = import_json_request(
+            &app,
+            "GET",
+            &format!("{endpoint}?limit=1&code=missing"),
+            "admin",
+            None,
+            json!({}),
+        )
+        .await;
+        assert_eq!(filtered.0, StatusCode::OK);
+        assert_eq!(filtered.1["total"], 0);
+        assert_eq!(filtered.1["diagnostics"], json!([]));
+        assert!(filtered.1["nextCursor"].is_null());
+        for selector in ["cursor=invalid", "limit=0"] {
+            assert_eq!(
+                import_json_request(
+                    &app,
+                    "GET",
+                    &format!("{endpoint}?{selector}"),
+                    "admin",
+                    None,
+                    json!({})
+                )
+                .await
+                .0,
+                StatusCode::BAD_REQUEST
+            );
+        }
+        assert_eq!(
+            import_json_request(&app, "GET", &endpoint, "other", None, json!({}))
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
         let hidden_from_other_owner = app
             .clone()
             .oneshot(
@@ -1189,6 +1234,10 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         } else {
             draft
         };
+        let activity = format!("/jobs/{import_id}");
+        let (status, pending) = import_json_request(&app, "GET", &activity, "admin", None, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(pending["dataset"].is_null());
         let endpoint = format!("/jobs/import/{import_id}/commit");
         let stale = import_json_request(
             &app,
@@ -1211,7 +1260,12 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         .await;
         assert_eq!(committed.0, StatusCode::OK, "{}", committed.1);
         assert_eq!(committed.1["datasetId"], dataset_id);
-        published.push((import_id.clone(), plan_hash, case_index));
+        let (status, finished) = import_json_request(&app, "GET", &activity, "admin", None, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(finished["outcome"], "completed");
+        assert_eq!(finished["dataset"], dataset_id);
+        assert_eq!(import_json_request(&app, "GET", &activity, "other", None, Value::Null).await.0, StatusCode::NOT_FOUND);
+        published.push((import_id.clone(), plan_hash, case_index, dataset_id.to_string()));
 
         let dataset = app
             .clone()
@@ -1276,7 +1330,19 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             .with_bootstrap_admins([UserId::from("admin")])
             .with_import_service(restarted_service),
     );
-    for (import_id, plan_hash, case_index) in published {
+    for (import_id, plan_hash, case_index, dataset_id) in published {
+        let path = format!("/jobs/{import_id}");
+        let reopen = async || {
+            let (status, result) = import_json_request(&restarted, "GET", &path, "admin", None, Value::Null).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(result["outcome"], "completed");
+            let (status, page) = import_json_request(&restarted, "GET", "/jobs?kind=import", "admin", None, Value::Null).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(page.as_array().unwrap().contains(&result));
+            result["dataset"].clone()
+        };
+        assert_eq!(reopen().await, dataset_id);
+
         let job = restarted
             .clone()
             .oneshot(
@@ -1300,6 +1366,18 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         )
         .await;
         assert_eq!(replay.0, StatusCode::OK, "{}", replay.1);
+        if case_index == 0 {
+            let repo = labello_storage::DatasetRepository::new(temp.path().join(&dataset_id));
+            let mut config = repo.load_dataset_config().await.unwrap();
+            config.role_assignments.retain(|grant| grant.user_id.as_str() != "admin");
+            repo.save_dataset(&config).await.unwrap();
+            assert!(reopen().await.is_null());
+        } else if case_index == 1 {
+            // A readable directory at the retained ID is insufficient without matching publication evidence.
+            let marker = temp.path().join(&dataset_id).join(".labello/import-complete.json");
+            std::fs::rename(&marker, marker.with_extension("saved")).unwrap();
+            assert!(reopen().await.is_null());
+        }
     }
 }
 
@@ -1834,4 +1912,239 @@ async fn import_resume_at_capacity_returns_current_offsets_and_rejects_changed_b
     )
     .await;
     assert_eq!(changed.0, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn parser_diagnostics_expose_only_public_summaries() {
+    for (profile, descriptor, kind, contents, code, summary) in [
+        (
+            "ultralytics_yolo_pose_v1",
+            "dataset.yaml",
+            "yolo_dataset",
+            "path: .\ntrain: images/train\nnames: [person]\nkpt_shape: [1, 3]\nkpt_names:\n  0: [nose]\n",
+            "yolo_keypoint_bounds",
+            "A YOLO keypoint falls outside the image.",
+        ),
+        (
+            "ultralytics_yolo_detect_v1",
+            "dataset.yaml",
+            "yolo_dataset",
+            "names: [\nunclosed: [",
+            "yolo_yaml_invalid",
+            "The YOLO descriptor is invalid.",
+        ),
+        (
+            "coco_instances_gt_v1",
+            "instances.json",
+            "coco_instances",
+            "{",
+            "coco_json_invalid",
+            "The COCO descriptor is invalid.",
+        ),
+    ] {
+        let datasets = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(source.path().join("images/train")).unwrap();
+        std::fs::create_dir_all(source.path().join("labels/train")).unwrap();
+        std::fs::write(source.path().join(descriptor), contents).unwrap();
+        std::fs::write(source.path().join("images/train/a.png"), png_bytes(4, 4)).unwrap();
+        std::fs::write(
+            source.path().join("labels/train/a.txt"),
+            b"0 0.5 0.5 0.5 0.5 1.5 0.3 2\n",
+        )
+        .unwrap();
+        let service = labello_storage::ImportService::new(
+            datasets.path(),
+            labello_storage::ImportConfig {
+                enabled: true,
+                import_roots: vec![labello_storage::ImportRoot {
+                    root_id: "fixture".into(),
+                    path: source.path().into(),
+                    allowed_owners: vec!["admin".into()],
+                }],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let app = router(ApiState::new(datasets.path()).with_import_service(service));
+        let attestations =
+            json!({"groundTruth":true,"exhaustive":true,"coverageScope":[],"provenance":"fixture"});
+        let (status, job) = import_json_request(&app, "POST", "/imports", "admin", Some("create"), json!({
+            "profile":profile, "destinationDatasetId":"synthetic", "destinationName":"Synthetic",
+            "source":{"transport":"server_directory","importRootId":"fixture","relativePath":""},
+            "attestations":attestations
+        })).await;
+        assert_eq!(status, StatusCode::OK, "{code} create");
+        let id = job["importId"].as_str().unwrap();
+        let (status, files) = import_json_request(
+            &app,
+            "POST",
+            &format!("/imports/{id}/source/browse"),
+            "admin",
+            None,
+            json!({"mode":"descriptors","profile":profile}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{code} browse");
+        let file = files["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["relativePath"] == descriptor)
+            .unwrap();
+        let mut selection = json!({"sourceNamespace":"synthetic","descriptors":[{"descriptorFileId":file["fileId"],
+            "kind":kind,"release":"v1","split":"train"}],"selectedSplits":["train"],"selectedCategoryKeys":[]});
+        if kind == "coco_instances" {
+            let (status, images) = import_json_request(
+                &app,
+                "POST",
+                &format!("/imports/{id}/source/browse"),
+                "admin",
+                None,
+                json!({"mode":"images","relativePath":"images/train"}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            selection["descriptors"][0]["imageRootFileId"] = images["entries"][0]["fileId"].clone();
+        }
+        let (status, _) = import_json_request(
+            &app,
+            "POST",
+            &format!("/imports/{id}/seal"),
+            "admin",
+            Some("seal"),
+            json!({"source":selection,"attestations":attestations}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{code} seal");
+        let (status, dry_run) = import_json_request(
+            &app,
+            "POST",
+            &format!("/jobs/import/{id}/dry-run"),
+            "admin",
+            None,
+            json!({"source":selection,"attestations":attestations,"authority":"final"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{code} dry run");
+        let (status, page) = import_json_request(
+            &app,
+            "GET",
+            &format!("/imports/{id}/diagnostics?code={code}"),
+            "admin",
+            None,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{code} diagnostics");
+        let occurrence = &page["diagnostics"][0];
+        assert_eq!(occurrence["code"], code);
+        assert!(occurrence["source"].is_null());
+        // Keep parser-controlled text out of assertion failure output.
+        assert!(
+            occurrence["safeSummary"] == summary,
+            "{code} occurrence summary"
+        );
+        let (status, plan) = import_json_request(
+            &app,
+            "GET",
+            &format!("/imports/{id}/plan"),
+            "admin",
+            None,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{code} plan");
+        let report = plan["report"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["code"] == code)
+            .unwrap();
+        assert!(report["safeSummary"] == summary, "{code} plan summary");
+        let row = dry_run["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["id"] == code)
+            .unwrap();
+        assert!(row["consequence"] == summary, "{code} draft summary");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn server_directory_copy_failure_redacts_the_source_and_releases_the_destination() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::PermissionsExt;
+
+    let datasets = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let selected = source.path().join("selected");
+    let private_name = "synthetic-private-directory";
+    let unreadable = selected.join(private_name);
+    std::fs::create_dir_all(&unreadable).unwrap();
+    std::fs::write(selected.join("dataset.yaml"), b"names: [person]\n").unwrap();
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&unreadable).is_ok() {
+        // A privileged test runner bypasses directory permissions. Build a
+        // subtree that exceeds the walker's pathname limit, using short paths
+        // relative to open directory handles at each step.
+        let mut dir = std::fs::File::open(&unreadable).unwrap();
+        for _ in 0..18 {
+            let path = std::path::PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()))
+                .join("d".repeat(240));
+            std::fs::create_dir(&path).unwrap();
+            dir = std::fs::File::open(path).unwrap();
+        }
+    }
+    let service = labello_storage::ImportService::new(
+        datasets.path(),
+        labello_storage::ImportConfig {
+            enabled: true,
+            import_roots: vec![labello_storage::ImportRoot {
+                root_id: "granted".into(),
+                path: source.path().into(),
+                allowed_owners: vec!["admin".into()],
+            }],
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let app = router(ApiState::new(datasets.path()).with_import_service(service));
+    let body = json!({
+        "destinationDatasetId":"synthetic","destinationName":"Synthetic","profile":"ultralytics_yolo_detect_v1",
+        "source":{"transport":"server_directory","importRootId":"granted","relativePath":"selected"},
+        "attestations":{"groundTruth":true,"exhaustive":true,"coverageScope":[],"provenance":"fixture"}
+    });
+    let (status, error) = import_json_request(
+        &app,
+        "POST",
+        "/imports",
+        "admin",
+        Some("failed-copy"),
+        body.clone(),
+    )
+    .await;
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let wire = error.to_string();
+    assert!(
+        !wire.contains(private_name),
+        "source directory appeared in serialized error"
+    );
+    assert!(!wire.contains("/proc/self/fd/") && !wire.contains(source.path().to_str().unwrap()));
+    assert!(
+        error["error"]
+            == "unprocessable entity: The server could not read the selected source directory."
+    );
+    assert!(!datasets.path().join("synthetic").exists());
+
+    std::fs::rename(unreadable, source.path().join("quarantined")).unwrap();
+    let (status, job) =
+        import_json_request(&app, "POST", "/imports", "admin", Some("retry-copy"), body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(job["lifecycle"], "uploading");
 }
