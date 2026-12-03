@@ -142,6 +142,7 @@ pub(super) async fn return_work(
 #[derive(Deserialize, JsonSchema)]
 pub(super) struct AfterIdQuery {
     after: Option<String>,
+    revision: Option<String>,
     limit: Option<u16>,
 }
 
@@ -164,7 +165,9 @@ contract_schema!(InspectionAnnotation);
 #[serde(rename_all = "camelCase")]
 pub(super) struct InspectionAnnotations {
     sequence: DecimalU64,
-    workflow_status: std::collections::BTreeMap<String, String>,
+    revision: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workflow_status: Option<std::collections::BTreeMap<String, String>>,
     items: Vec<InspectionAnnotation>,
     next_after: Option<String>,
 }
@@ -204,6 +207,22 @@ pub(super) async fn annotations(
     let id = ImageId::from(path.image_id);
     id.validate_path_segment()?;
     let mut state = repo.inspection_state(&id).await?;
+    let revision = blake3::hash(&serde_json::to_vec(&(
+        admin_config::revision(&metadata)?,
+        &id,
+        state.current_sequence,
+    ))?)
+    .to_hex()
+    .to_string();
+    if query.after.is_some() != query.revision.is_some()
+        || query
+            .revision
+            .as_ref()
+            .is_some_and(|expected| expected != &revision)
+    {
+        return Err(labello_storage::StorageError::StaleInspectionCursor.into());
+    }
+    let first_page = query.after.is_none();
     state.bounding_box_visibility = Some(metadata.bounding_box_visibility);
     let excluded = state.bounding_box_exclusions();
     use std::ops::Bound::{Excluded, Unbounded};
@@ -246,25 +265,28 @@ pub(super) async fn annotations(
         .next()
         .and_then(|_| items.last())
         .map(|a| a.annotation_id.clone());
-    let workflow_status = metadata
-        .tasks
-        .iter()
-        .map(|t| {
-            let status = state
-                .task_states
-                .get(&t.task_id)
-                .map_or(&TaskStatus::Pending, |s| &s.status);
-            (
-                t.task_id.to_string(),
-                serde_json::to_value(status)
-                    .unwrap()
-                    .as_str()
-                    .unwrap()
-                    .to_owned(),
-            )
-        })
-        .collect();
+    let workflow_status = first_page.then(|| {
+        metadata
+            .tasks
+            .iter()
+            .map(|t| {
+                let status = state
+                    .task_states
+                    .get(&t.task_id)
+                    .map_or(&TaskStatus::Pending, |s| &s.status);
+                (
+                    t.task_id.to_string(),
+                    serde_json::to_value(status)
+                        .unwrap()
+                        .as_str()
+                        .unwrap()
+                        .to_owned(),
+                )
+            })
+            .collect()
+    });
     Ok(Json(InspectionAnnotations {
+        revision,
         sequence: DecimalU64(state.current_sequence),
         items,
         next_after,

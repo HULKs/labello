@@ -154,14 +154,19 @@ async fn ordered_inspection_roles_filters_and_pinned_timeline() {
     )
     .await
     .unwrap();
-    let item = &read(&annotations, member).await.1["items"][0];
+    let first = read(&annotations, member).await.1;
+    let revision = first["revision"].as_str().unwrap();
+    let item = &first["items"][0];
     assert_eq!(item["annotationId"], "annotation");
     assert_eq!(item["geometry"]["type"], "bounding_box");
     assert_eq!(item.as_object().unwrap().len(), 4);
     assert_eq!(
-        read(&format!("{annotations}?after=annotation"), member)
-            .await
-            .1["items"],
+        read(
+            &format!("{annotations}?after=annotation&revision={revision}"),
+            member
+        )
+        .await
+        .1["items"],
         json!([])
     );
     for (query, expected) in [
@@ -427,10 +432,25 @@ async fn annotation_pages_preserve_visibility_groups_and_configuration_revision(
     let pose = &first["items"][0];
     assert_eq!(pose["annotationId"], "b-pose");
     assert_eq!(pose["objectGroupId"], "linked");
-    let continuation = format!("{url}&after={}",first["nextAfter"].as_str().unwrap());
+    let continuation = format!(
+        "{url}&after={}&revision={}",
+        first["nextAfter"].as_str().unwrap(),
+        first["revision"].as_str().unwrap()
+    );
     let (status, second) = read(&continuation).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(second["items"][0]["annotationId"], "c-winner");
     assert_eq!(second["items"][0]["objectGroupId"], pose["objectGroupId"]);
+    assert!(second.get("workflowStatus").is_none());
     assert!(second["nextAfter"].is_null());
+
+    metadata.bounding_box_visibility.iou_threshold = 1.0;
+    repo.save_dataset(&metadata).await.unwrap();
+    let (status, stale) = read(&continuation).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(stale["code"], "staleInspectionCursor");
+    let (_, fresh) = read(&url).await;
+    assert_eq!(fresh["sequence"], first["sequence"]);
+    assert_ne!(fresh["revision"], first["revision"]);
+    assert_eq!(fresh["items"][0]["annotationId"], "a-loser");
 }

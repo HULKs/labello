@@ -47,6 +47,7 @@ fn documented_routes(
             get_with(inspection::annotations, |op| {
                 op.security_requirement("session")
                     .id("inspectionAnnotations")
+                    .response::<409, Json<labello_contract::ErrorEnvelope>>()
             }),
         )
         .api_route(
