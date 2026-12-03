@@ -73,7 +73,14 @@ export async function seedUpgradeable(): Promise<void> {
 		labelClasses: [{ classId: 'robot', name: 'Robot', color: '#FF5FD2', description: null }],
 		tasks: [
 			{ ...task, taskId: 'robot-boxes', name: 'Robot boxes', annotationType: 'bounding_box' },
-			{ ...task, taskId: 'robot-pose', name: 'Robot pose', annotationType: 'skeleton', skeleton }
+			{
+				...task,
+				review: { workflow: 'approval', allowReviewerCorrections: false },
+				taskId: 'robot-pose',
+				name: 'Robot pose',
+				annotationType: 'skeleton',
+				skeleton
+			}
 		]
 	});
 	const form = new FormData();

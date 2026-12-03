@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
@@ -40,6 +40,8 @@
 	const queries = useQueryClient();
 	const dataset = new DatasetView(shell, () => datasetId);
 	const form = untrack(() => new ExportForm(datasetId, api.exports));
+
+	onDestroy(() => form.submission.stop());
 
 	const configuration = createQuery(() => ({
 		queryKey: dataset.key('configuration'),
@@ -126,6 +128,7 @@
 
 	async function submit() {
 		const job = await form.submit();
+		if (form.submission.stopped) return;
 		if (!job) {
 			// Edited meanwhile: the answer isn't about what is on screen.
 			if (form.submission.state === 'idle') feedback.toast(copy.notStarted, { tone: 'error' });
@@ -140,6 +143,7 @@
 		if (cancelling.includes(job.id)) return;
 		cancelling = [...cancelling, job.id];
 		const answer = await api.jobs.cancel(job.id);
+		if (form.submission.stopped) return;
 		cancelling = cancelling.filter((id) => id !== job.id);
 		if (!answer.ok) {
 			feedback.toast(copy.cancelFailed, { tone: 'error' });

@@ -10,12 +10,14 @@
 	 */
 	let {
 		dispositions,
+		guideNumbers,
 		proposals,
 		editable,
 		onexclude,
 		onkeep
 	}: {
 		dispositions: readonly OriginalDisposition[];
+		guideNumbers?: ReadonlyMap<string, number>;
 		/** The local draft's replacement for a box, by its object group. */
 		proposals: ReadonlyMap<string, DispositionProposal>;
 		editable: boolean;
@@ -58,7 +60,9 @@
 				shown.kind === 'excluded' || shown.kind === 'exclude'
 					? copy.changeReason
 					: guide.exclude.confirm}
-			{@const name = comparison.disposition.guide(index + 1)}
+			{@const name = comparison.disposition.guide(
+				guideNumbers?.get(entry.objectGroupId) ?? index + 1
+			)}
 			<li class="flex flex-col gap-1 border-t border-lb-rule py-2 text-sm first:border-t-0">
 				<span class="font-semibold text-lb-ink">{name}</span>
 				<span class="text-lb-muted">

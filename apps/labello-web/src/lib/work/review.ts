@@ -49,7 +49,7 @@ export function localProposal(
 	annotations: readonly EditorAnnotation[],
 	review: ReviewWorkspace,
 	local: WorkContent | undefined,
-	guide?: ConversionGuide | null
+	guides: readonly ConversionGuide[] = []
 ): Pick<ReviewWorkspace, 'changes' | 'proposal' | 'dispositions'> {
 	if (local?.kind !== 'review')
 		return {
@@ -68,8 +68,9 @@ export function localProposal(
 	const proposal = withChanges(annotations, annotationChanges(local))
 		.annotations.filter((entry) => !excluded.has(entry.annotationId))
 		.map(({ annotationId, classId, geometry }) => ({ annotationId, classId, geometry }));
-	const posed = guide && replaced.get(guide.disposition.objectGroupId);
-	if (guide && posed?.kind === 'skeleton') {
+	for (const guide of guides) {
+		const posed = replaced.get(guide.disposition.objectGroupId);
+		if (posed?.kind !== 'skeleton') continue;
 		proposal.push({
 			annotationId: guide.outputId,
 			classId: guide.annotation.classId,

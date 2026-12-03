@@ -40,7 +40,7 @@ function templates(input: SceneInput): PoseTemplate[] {
  * conversion started, the box as it was is drawn too, dotted and named.
  */
 function guides(input: SceneInput): BoxDraft | undefined {
-	const guide = input.item.editor?.guide;
+	const guide = input.overviewGuide ?? input.item.editor?.guide;
 	if (!guide) return undefined;
 	const { annotation, frozenGeometry, frozenVersion, deleted } = guide;
 	const box = (id: string, geometry: EditorGeometry, extra: Partial<BoxObject>): BoxObject[] => {
@@ -149,8 +149,9 @@ function replacementPose(
 	pinned: readonly PoseTemplate[]
 ): PoseObject | undefined {
 	const editor = input.item.editor!;
-	const guide = editor.guide;
-	if (input.kind !== 'review' || input.item.source?.kind !== 'migration') return undefined;
+	const guide = input.overviewGuide ?? editor.guide;
+	if (input.kind !== 'review' || (!input.overviewGuide && input.item.source?.kind !== 'migration'))
+		return undefined;
 	if (!guide || guide.deleted || guide.disposition.status.kind === 'annotated') return undefined;
 	const group = guide.disposition.objectGroupId;
 	const proposed = dispositionChanges(input.local).find(
@@ -202,6 +203,23 @@ function wholeImage(input: SceneInput): Scene<PoseDraft> {
 	const focusId = reviewedId(input);
 	const excluded = excludedPoses(input);
 	const replacement = replacementPose(input, pinned);
+	// Keep poses proposed for other excluded boxes visible while editing this one.
+	const proposals = dispositionChanges(input.local);
+	const context = (editor.conversion?.guides ?? []).flatMap((guide) => {
+		if (
+			input.kind !== 'review' ||
+			input.item.variant !== 'overview' ||
+			guide.outputId === replacement?.id ||
+			!proposals.some(
+				(change) =>
+					change.objectGroupId === guide.disposition.objectGroupId &&
+					change.replacement.kind === 'skeleton'
+			)
+		)
+			return [];
+		const pose = replacementPose({ ...input, overviewGuide: guide, editable: false }, pinned);
+		return pose ? [{ ...pose, role: 'context' as const }] : [];
+	});
 	const roles = (objects: PoseObject[]) =>
 		objects.map((object) =>
 			(focusId === undefined || object.id === focusId) && !excluded.has(object.id)
@@ -218,6 +236,7 @@ function wholeImage(input: SceneInput): Scene<PoseDraft> {
 				...roles(current.objects).map((object) =>
 					added.has(object.id) ? { ...object, version: undefined } : object
 				),
+				...context,
 				...(replacement ? [replacement] : [])
 			],
 			templates: pinned,
@@ -233,7 +252,7 @@ function wholeImage(input: SceneInput): Scene<PoseDraft> {
 
 /** The draft's disposition changes after editing the pose on an excluded box. */
 function replaced(input: SceneInput, draft: PoseDraft, id: string): ReviewChange[] {
-	const disposition = input.item.editor!.guide!.disposition;
+	const disposition = (input.overviewGuide ?? input.item.editor!.guide!).disposition;
 	const pose = draft.objects.find((object) => object.id === id);
 	const geometry = pose?.slots.some(hasPoint) ? poseToWire(pose, input.original) : undefined;
 	const rest = dispositionChanges(input.local).filter(

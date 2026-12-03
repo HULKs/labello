@@ -36,25 +36,18 @@ const readPage = async (jobs: Reads, before?: string) =>
 	unwrap(await jobs.list({ limit: pageSize, ...(before && { before }) }));
 
 /** Every job the account may see, page by page. */
-async function scan(jobs: Reads): Promise<JobResource[]> {
-	const all: JobResource[] = [];
+async function scan(jobs: Reads, previous: readonly JobResource[]): Promise<JobResource[]> {
+	const result: JobResource[] = [];
+	let anchor: number;
 	for (;;) {
-		const page = await readPage(jobs, all.at(-1)?.id);
-		all.push(...page);
-		if (page.length < pageSize) return all;
+		const page = await readPage(jobs, result.at(-1)?.id);
+		result.push(...page);
+		if (page.length < pageSize) return result;
+		// A random import ID is a cursor, never a creation-time comparison.
+		anchor = previous.findIndex((job) => job.id === result.at(-1)!.id);
+		if (anchor !== -1) break;
 	}
-}
-
-/**
- * `known`, brought up to date with its first page and the running jobs beyond
- * it. The server lists jobs by descending ID, so what the page doesn't reach
- * keeps its place.
- */
-async function update(jobs: Reads, known: () => JobResource[]): Promise<JobResource[]> {
-	const page = await readPage(jobs);
-	if (page.length < pageSize) return page;
-	const last = page.at(-1)!.id;
-	const older = known().filter((job) => job.id < last);
+	const older = previous.slice(anchor + 1);
 	const read = await Promise.all(
 		older.filter(running).map(async (job) => {
 			const answer = await jobs.get(job.id);
@@ -66,7 +59,7 @@ async function update(jobs: Reads, known: () => JobResource[]): Promise<JobResou
 		})
 	);
 	return [
-		...page,
+		...result,
 		...older.flatMap((job) => {
 			const fresh = read.find((entry) => entry.id === job.id);
 			return fresh ? (fresh.job ? [fresh.job] : []) : [job];
@@ -81,8 +74,7 @@ export function jobsQuery(jobs: Reads, userId: string) {
 	return {
 		queryKey: listKey(userId),
 		queryFn: ({ client }: { client: QueryClient }) => {
-			const known = () => client.getQueryData<JobResource[]>(listKey(userId));
-			return known() ? update(jobs, () => known() ?? []) : scan(jobs);
+			return scan(jobs, client.getQueryData<JobResource[]>(listKey(userId)) ?? []);
 		},
 		enabled: !!userId
 	};
@@ -90,8 +82,18 @@ export function jobsQuery(jobs: Reads, userId: string) {
 
 /** A job this tab just started joins the list at once. */
 export function rememberJob(client: QueryClient, userId: string, job: JobResource): void {
-	client.setQueryData<JobResource[]>(
-		listKey(userId),
-		(list) => list && [job, ...list.filter((entry) => entry.id !== job.id)]
-	);
+	client.setQueryData<JobResource[]>(listKey(userId), (list) => {
+		if (!list) return list;
+		if (list.some((entry) => entry.id === job.id))
+			return list.map((entry) => (entry.id === job.id ? job : entry));
+		const at = job.createdAtMs;
+		if (at == null) return [job, ...list];
+		const index = list.findIndex(
+			(entry) =>
+				entry.createdAtMs == null ||
+				entry.createdAtMs < at ||
+				(entry.createdAtMs === at && entry.id < job.id)
+		);
+		return index < 0 ? [...list, job] : [...list.slice(0, index), job, ...list.slice(index)];
+	});
 }

@@ -3,7 +3,7 @@
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
 	import { useApi, useShell } from '#lib/app-context.js';
-	import type { ConversionBlocker, JobResource } from '#lib/api/contract.js';
+	import type { ConversionBlocker, ConversionCounts, JobResource } from '#lib/api/contract.js';
 	import { unwrap } from '#lib/api/errors.js';
 	import { className } from '#lib/api/dataset-schema.js';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
@@ -16,7 +16,7 @@
 	import { datasetJobs, jobsQuery, jobState, rememberJob, running } from '#lib/delivery/jobs.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
 	import { queryKeys } from '#lib/query.js';
-	import { conversion as copy, formatCount } from '#lib/strings/en.js';
+	import { conversion as copy, formatUtc, formatCount } from '#lib/strings/en.js';
 
 	/**
 	 * Convert boxes to poses (MIG-01, decision U1): which boxes, where the
@@ -40,13 +40,15 @@
 		queryFn: async () => unwrap(await api.capabilities()),
 		staleTime: Infinity
 	}));
+	const jobs = createQuery(() => jobsQuery(api.jobs, dataset.userId));
 	const form = untrack(
 		() =>
 			new ConversionForm(
 				datasetId,
 				api.conversions,
 				() => schema.data,
-				() => capabilities.data
+				() => capabilities.data,
+				() => datasetJobs(jobs.data, datasetId, 'conversion')
 			)
 	);
 
@@ -67,7 +69,6 @@
 		return () => clearTimeout(timer);
 	});
 
-	const jobs = createQuery(() => jobsQuery(api.jobs, dataset.userId));
 	const conversions = $derived(datasetJobs(jobs.data, datasetId, 'conversion'));
 	const runs = $derived(conversions.slice(0, 5));
 	const active = $derived(runs.find((job) => running(job) && job.cancelable));
@@ -133,8 +134,37 @@
 
 	const preview = $derived(form.current ? form.preview : null);
 	const boxes = $derived(preview ? preview.pending + preview.annotated + preview.excluded : 0);
-	const blocker = (entry: ConversionBlocker) =>
-		typeof entry === 'string' ? copy.configurationChanged : copy.ineligible(entry.ineligible);
+	const blocker = (
+		entry: ConversionBlocker,
+		code?: NonNullable<ConversionCounts['blockerCodes']>[number]
+	) =>
+		code && code in blockerCopy
+			? blockerCopy[code]
+			: typeof entry === 'string'
+				? copy.configurationChanged
+				: copy.ineligible(entry.ineligible);
+	const blockerCopy = {
+		configurationChanged: copy.configurationChanged,
+		upgradeRequired: 'Ask the server operator to upgrade this dataset to v4.',
+		sourceMissing: 'Choose an available box workflow.',
+		invalidDestination: 'Enter a valid destination workflow ID.',
+		copyMissing: 'Choose an available pose workflow to copy.',
+		destinationChoice: 'Choose an existing workflow or name a new one and select its template.',
+		templateMissing: 'The destination has no pinned pose template.',
+		unsupportedKinds: 'These workflow types cannot be converted.',
+		unsupportedSelection: 'This conversion does not support the selected guides.',
+		incompatibleWorkflows: 'Choose enabled workflows with compatible guide tasks.',
+		incompatibleClass: 'Both workflows must use the same single class.',
+		differentGuides: 'The destination uses a different guide workflow.',
+		destinationUsed:
+			'The pose workflow already has work of its own. Choose a new workflow instead.',
+		destinationChanged: 'The destination gained work after conversion started.',
+		guideLimit: 'One image has too many source boxes.',
+		guideMissing: 'A source box is missing.',
+		imageReserved: 'Another conversion has reserved this image.',
+		guideChanged: 'A source box no longer matches its frozen identity.',
+		taskReserved: 'This workflow already belongs to a conversion.'
+	} satisfies Record<NonNullable<ConversionCounts['blockerCodes']>[number], string>;
 	const sourceClass = $derived.by(() => {
 		const id = form.sources.find((task) => task.taskId === form.source)?.classIds[0];
 		return (id && className(schema.data, id)) || id || '';
@@ -144,6 +174,14 @@
 	const count = (value: number | undefined) => (value === undefined ? '—' : formatCount(value));
 </script>
 
+{#snippet workflows(value: NonNullable<ConversionCounts['workflows']>)}
+	<dl class="text-sm break-words">
+		{#each [['Source', value.source], ['Destination', value.destination], ['Copied from', value.copied]] as const as [label, workflow] (label)}
+			{#if workflow}<dt class="text-lb-muted">{label}</dt>
+				<dd>{workflow.name} <code>({workflow.id})</code></dd>{/if}
+		{/each}
+	</dl>
+{/snippet}
 <div class="flex flex-col gap-6" data-testid="conversion-panel">
 	<p class="max-w-[60ch] text-lb-muted">{copy.intro}</p>
 	{#if (schema.isError && !schema.data) || (capabilities.isError && !capabilities.data)}
@@ -237,6 +275,7 @@
 						<dd class="text-right font-semibold tabular-nums">{count(preview.conflicts)}</dd>
 					{/if}
 				</dl>
+				{#if preview?.workflows}{@render workflows(preview.workflows)}{/if}
 				{#if preview?.conflicts}
 					<p class="text-sm text-lb-muted">{copy.conflictsHelp}</p>
 				{/if}
@@ -245,7 +284,7 @@
 						<p id="conversion-blocked" class="font-semibold">{copy.cannotStart}</p>
 						<ul class="flex flex-col gap-1" aria-labelledby="conversion-blocked">
 							{#each preview.blockers as entry, index (index)}
-								<li>{blocker(entry)}</li>
+								<li>{blocker(entry, preview.blockerCodes?.[index])}</li>
 							{/each}
 						</ul>
 					</div>
@@ -304,6 +343,13 @@
 								{copy.runCounts(counts)}
 							{/if}
 						</span>
+						{#if counts?.workflows}{@render workflows(counts.workflows)}{/if}
+						{#each counts?.blockers ?? [] as entry, i (i)}<p>
+								{blocker(entry, counts?.blockerCodes?.[i])}
+							</p>{/each}
+						{#if job.createdAtMs != null}<time datetime={new Date(job.createdAtMs).toISOString()}>
+								{formatUtc(new Date(job.createdAtMs).toISOString())}
+							</time>{/if}
 						{#if job.id === active?.id}
 							<ActionButton id="cancelConversion" showShortcut={false} class="ml-auto" />
 						{:else if index === 0 && view.key === 'cancelled'}

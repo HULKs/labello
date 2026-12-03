@@ -57,6 +57,7 @@ export interface ComparisonScene {
 export interface ComparisonInput {
 	/** The original submission: `AnnotationEditor.annotations`. */
 	originals: readonly EditorAnnotation[];
+	guideNumbers?: ReadonlyMap<string, number>;
 	review: Pick<ReviewWorkspace, 'changes' | 'proposal' | 'dispositions'>;
 }
 
@@ -171,7 +172,10 @@ export function comparisonScene(
 	const dispositions = new Map(
 		input.review.dispositions.map((disposition, index) => [
 			disposition.objectGroupId,
-			{ status: disposition.status, ordinal: index + 1 }
+			{
+				status: disposition.status,
+				ordinal: input.guideNumbers?.get(disposition.objectGroupId) ?? index + 1
+			}
 		])
 	);
 	const changes: ChangeEntry[] = input.review.changes.map((change, index): ChangeEntry => {

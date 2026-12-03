@@ -1426,9 +1426,6 @@ export class WorkCoordinator {
 	 */
 	async #refill(visit: Visit, selection: WorkflowSelection, shown: WorkspaceItem): Promise<void> {
 		if (this.#away || visit.refilling || !visit.token || shown.editor?.history.forward) return;
-		// The server can't save a pose while its author holds another object of the
-		// same image and workflow (`pose/writer.rs`), and the next one may be there.
-		if (shown.variant === 'objects' && shown.editor?.template) return;
 		const refilling = (visit.refilling = { again: false });
 		try {
 			while (this.#visit === visit && visit.reserved.length < reservedLimit) {

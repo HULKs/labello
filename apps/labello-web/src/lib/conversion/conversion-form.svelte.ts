@@ -57,13 +57,13 @@ export class ConversionForm {
 	 */
 	#unanswered = $state.raw<readonly StartConversion[]>([]);
 	asking = $state(false);
-	#stopped = false;
 
 	constructor(
 		readonly datasetId: string,
 		private readonly routes: ConversionRoutes,
 		private readonly schema: () => DatasetSchema | undefined,
-		private readonly manifest: () => CapabilityManifest | undefined
+		private readonly manifest: () => CapabilityManifest | undefined,
+		private readonly history: () => readonly JobResource[] = () => []
 	) {
 		this.submission = new Submission(
 			{
@@ -105,7 +105,8 @@ export class ConversionForm {
 	 */
 	async ask(): Promise<JobResource | null> {
 		const body = this.#unanswered[0];
-		if (!body || this.asking || this.submission.state === 'submitting') return null;
+		if (this.submission.stopped || !body || this.asking || this.submission.state === 'submitting')
+			return null;
 		this.asking = true;
 		const answer = await this.#send(body);
 		this.asking = false;
@@ -115,7 +116,7 @@ export class ConversionForm {
 
 	/** The panel closed: requests on their way land, nothing follows them. */
 	stop(): void {
-		this.#stopped = true;
+		this.submission.stop();
 	}
 
 	#pairs(): [string, string][] {
@@ -217,16 +218,29 @@ export class ConversionForm {
 
 	/**
 	 * A conversion that created its workflow is resumed and counted only under
-	 * its original request, which names the workflow it copied. The job does
-	 * not report that name, so ask with each candidate.
+	 * its original request. Older job controls omit the copied workflow, so
+	 * their candidate templates still need checking.
 	 */
 	async #findOriginal(task: ConvertTask): Promise<boolean> {
 		const destination = this.destinations.find((entry) => entry.taskId === task.destinationTask);
 		if (task.copyWorkflow || destination?.guideTaskId !== task.sourceTask) return false;
+		for (const job of this.history()) {
+			const links = 'conversion' in job.payload && job.payload.conversion.workflows;
+			if (
+				links &&
+				links.source.id === task.sourceTask &&
+				links.destination.id === task.destinationTask &&
+				links.copied
+			) {
+				this.copied[task.destinationTask] = links.copied.id;
+				return true;
+			}
+		}
 		for (const { taskId } of this.templates) {
-			if (this.#stopped) return false;
+			if (this.submission.stopped) return false;
 			if (taskId === task.destinationTask) continue;
 			const answer = await this.routes.dryRun({ ...task, copyWorkflow: taskId });
+			if (this.submission.stopped) return false;
 			if (!answer.ok || !(answer.value.images || !answer.value.blockers.length)) continue;
 			this.copied[task.destinationTask] = taskId;
 			return true;
@@ -251,7 +265,7 @@ export class ConversionForm {
 	}
 
 	async refresh(force = false): Promise<boolean> {
-		if (this.counting || this.#stopped) return false;
+		if (this.counting || this.submission.stopped) return false;
 		if (force) this.previewKey = null;
 		this.counting = true;
 		try {
@@ -259,6 +273,8 @@ export class ConversionForm {
 				const { key, task } = this;
 				if (!task || this.previewKey === key) break;
 				const answer = await this.routes.dryRun(task);
+				if (this.submission.stopped) return false;
+				if (this.key !== key) continue;
 				if (!answer.ok) {
 					this.failure = answer.failure;
 					return false;

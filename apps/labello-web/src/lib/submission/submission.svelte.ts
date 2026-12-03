@@ -22,6 +22,15 @@ export type SubmissionState = 'idle' | 'submitting' | 'changed' | 'failed';
  */
 export class Submission<Options, Checked extends { revision: string }> {
 	#pending = $state(false);
+	#stopped = false;
+
+	stop(): void {
+		this.#stopped = true;
+	}
+
+	get stopped(): boolean {
+		return this.#stopped;
+	}
 	/** How the last submission ended, and the selection it was about. */
 	#ended = $state.raw<{ as: 'changed' | 'failed'; key: string } | null>(null);
 	failure = $state.raw<ApiFailure | null>(null);
@@ -51,7 +60,7 @@ export class Submission<Options, Checked extends { revision: string }> {
 		shown: Checked,
 		onchanged: (checked: Checked) => void
 	): Promise<JobResource | null> {
-		if (this.#pending) return null;
+		if (this.#stopped || this.#pending) return null;
 		this.#pending = true;
 		this.#ended = null;
 		this.failure = null;
@@ -65,9 +74,11 @@ export class Submission<Options, Checked extends { revision: string }> {
 			let checked = shown;
 			for (let attempt = 0; attempt < 2; attempt += 1) {
 				const answer = await this.routes.submit(options, checked.revision);
+				if (this.#stopped) return null;
 				if (answer.ok) return answer.value;
 				if (!staleRevision(answer.failure)) return end('failed', answer.failure);
 				const again = await this.routes.check(options);
+				if (this.#stopped) return null;
 				if (!again.ok) return end('failed', again.failure);
 				checked = again.value;
 				if (
