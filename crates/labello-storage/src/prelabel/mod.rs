@@ -16,14 +16,17 @@ use std::{
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
 mod admission;
+mod display;
 mod files;
+pub(crate) use display::DisplayControl;
 mod predictions;
 mod runs;
+mod scope;
 mod selection;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::prepared_command_dataset;
+pub(crate) use tests::{prepared_command_dataset, signed_fixture_evidence};
 mod workflow;
 pub use predictions::AcceptanceGuard;
 
@@ -171,7 +174,7 @@ impl Default for Control {
         }
     }
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct ScopeControl {
     #[serde(default)]
     updated_at: Option<Timestamp>,
@@ -281,7 +284,7 @@ impl PrelabelService {
                     run.summary.updated_at = now();
                 }
             }
-            self.persist(dataset, &control).await?;
+            self.publish_control(dataset, &mut control, None).await?;
             self.cleanup_files(dataset, &control).await?;
             datasets.insert(dataset.clone(), Arc::new(Mutex::new(control)));
         }
@@ -290,45 +293,58 @@ impl PrelabelService {
         Ok(lock.lock_owned().await)
     }
 
-    async fn persist(&self, dataset: &DatasetId, control: &Control) -> Result<()> {
-        let notice = self
-            .inner
-            .feed
-            .read()
-            .clone()
-            .map(|feed| (feed, crate::changes::Change::DatasetJobs(dataset.clone())));
-        crate::fsjson::write_json_with_notice(
-            &self.directory(dataset)?.join("control.json"),
-            control,
-            notice,
-        )
-        .await
-        .map_err(|_| PrelabelFailure::Storage)
+    async fn commit(&self, dataset: &DatasetId, guard: &mut Control, next: Control) -> Result<()> {
+        self.publish_control(dataset, guard, Some(next)).await
     }
 
-    async fn commit(&self, dataset: &DatasetId, guard: &mut Control, next: Control) -> Result<()> {
-        // Publish durable control first; a failed write must never appear successful in memory.
-        self.persist(dataset, &next).await?;
+    async fn publish_control(
+        &self,
+        dataset: &DatasetId,
+        current: &mut Control,
+        replacement: Option<Control>,
+    ) -> Result<()> {
+        let directory = self.directory(dataset)?;
+        let path = directory.join("control.json");
+        let parent = tokio::fs::File::open(directory)
+            .await
+            .map_err(|_| PrelabelFailure::Storage)?
+            .into_std()
+            .await;
+        let staged = crate::fsjson::stage_json(&path, replacement.as_ref().unwrap_or(current))
+            .await
+            .map_err(|_| PrelabelFailure::Storage)?;
+
+        // The rename and installation must execute in one poll under the caller's
+        // control lock (and assignment admission lock for a scope change). A
+        // detached rename could otherwise outlive either guard on cancellation.
+        std::fs::rename(staged, path).map_err(|_| PrelabelFailure::Storage)?;
+        let previous = replacement.map(|next| std::mem::replace(current, next));
         if let Some(feed) = self.inner.feed.read().as_ref() {
-            for run in &next.runs {
-                if guard.runs.iter().any(|old| old.summary == run.summary) {
-                    continue;
-                }
-                // Older managed run IDs have a prefix. Their dataset notice
-                // still prompts Activity to fetch the original opaque ID.
-                if let Ok(id) = uuid::Uuid::parse_str(&run.summary.run_id) {
-                    let job = run.resource(dataset);
-                    feed.publish(crate::changes::Change::JobProgress(
-                        dataset.clone(),
-                        id,
-                        job.phase,
-                        job.progress,
-                    ));
+            feed.publish(crate::changes::Change::DatasetJobs(dataset.clone()));
+            if let Some(previous) = previous {
+                for run in &current.runs {
+                    if previous.runs.iter().any(|old| old.summary == run.summary) {
+                        continue;
+                    }
+                    // Older managed IDs still receive the dataset-level notice.
+                    if let Ok(id) = uuid::Uuid::parse_str(&run.summary.run_id) {
+                        let job = run.resource(dataset);
+                        feed.publish(crate::changes::Change::JobProgress(
+                            dataset.clone(),
+                            id,
+                            job.phase,
+                            job.progress,
+                        ));
+                    }
                 }
             }
         }
-        *guard = next;
-        Ok(())
+        // Once visible, even an unsuccessful directory sync must leave the
+        // cache on the new generation. Finish the sync if the waiter goes away.
+        tokio::task::spawn_blocking(move || parent.sync_all())
+            .await
+            .map_err(|_| PrelabelFailure::Storage)?
+            .map_err(|_| PrelabelFailure::Storage)
     }
 
     fn generation(
@@ -336,12 +352,20 @@ impl PrelabelService {
         task: &TaskId,
         config: &PrelabelConfigId,
     ) -> PrelabelGeneration {
-        let scope = control
-            .scopes
+        Self::scope_generation(control.generation, &control.scopes, task, config)
+    }
+
+    fn scope_generation(
+        generation: u64,
+        scopes: &[ScopeControl],
+        task: &TaskId,
+        config: &PrelabelConfigId,
+    ) -> PrelabelGeneration {
+        let scope = scopes
             .iter()
             .find(|s| &s.task_id == task && &s.config_id == config);
         PrelabelGeneration {
-            generation: control.generation,
+            generation,
             scope_generation: scope.map_or(0, |s| s.generation),
             paused: scope.is_some_and(|s| s.paused),
         }

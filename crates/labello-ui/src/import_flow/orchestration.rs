@@ -297,6 +297,7 @@ impl LabelloApp {
                         relative_path,
                         offset,
                         mode,
+                        profile: None,
                     },
                 });
             }

@@ -189,3 +189,43 @@ pub(super) async fn generate(
             })?,
     ))
 }
+
+pub(super) async fn scope_preview(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(path): Path<DatasetPath>,
+    Json(request): Json<PredictionScopeRequest>,
+) -> ApiResult<Json<PredictionScopePreview>> {
+    let dataset = DatasetId::from(path.dataset_id);
+    let repo = prediction_repo(&state, &headers, &dataset).await?;
+    let actor = actor_from_headers(&state, &headers)?;
+    Ok(Json(
+        state
+            .prelabel_service()?
+            .prediction_scope_preview(&dataset, &repo, &actor.user_id, &request)
+            .await
+            .map_err(failure)?,
+    ))
+}
+
+pub(super) async fn change_scope(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(path): Path<DatasetPath>,
+    Json(request): Json<ChangePredictionScope>,
+) -> ApiResult<axum::http::StatusCode> {
+    let dataset = DatasetId::from(path.dataset_id);
+    let repo = prediction_repo(&state, &headers, &dataset).await?;
+    let actor = actor_from_headers(&state, &headers)?;
+    state
+        .prelabel_service()?
+        .change_prediction_scope(&dataset, &repo, &actor.user_id, &request)
+        .await
+        .map_err(|e| match e {
+            PrelabelFailure::Stale => {
+                ApiError::ConfigConflict(vec![admin_config::field("revision", "staleRevision")])
+            }
+            other => failure(other),
+        })?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}

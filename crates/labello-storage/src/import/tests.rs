@@ -3705,7 +3705,7 @@ async fn server_source_browser_lists_folders_and_staged_descriptor_files() {
             &owner,
             "release",
             0,
-            ImportBrowseMode::Descriptors,
+            ImportBrowseMode::Descriptors(None),
         )
         .await
         .unwrap();
