@@ -1414,6 +1414,9 @@ export class WorkCoordinator {
 		visit.reserved = visit.reserved.filter((entry) => entry.assignmentId !== shown.assignmentId);
 		this.upcoming = visit.reserved.map((entry) => entry.imageId);
 		if (visit.refilling || !visit.token || shown.editor?.history.forward) return;
+		// The server can't save a pose while its author holds another object of the
+		// same image and workflow (`pose/writer.rs`), and the next one may be there.
+		if (shown.variant === 'objects' && shown.editor?.template) return;
 		visit.refilling = true;
 		try {
 			while (this.#visit === visit && visit.reserved.length < reservedLimit) {
@@ -1977,11 +1980,29 @@ export class WorkCoordinator {
 				return;
 			}
 		}
-		const revision = await this.#revision(current);
+		// The revision covers the whole image, so reserving or deciding a neighbouring
+		// object refuses this one too. What was decided on is compared again before
+		// the decision is sent a second time.
+		if (await this.#decideOnce(epoch, current, operationId, decision, seen, false)) return;
 		if (this.#current !== current) return;
+		await this.#decideOnce(epoch, current, this.#newOperationId(), decision, seen, true);
+	}
+
+	/** Resolves to `false` when the server refused a stale revision and `last` is not set. */
+	async #decideOnce(
+		epoch: number,
+		current: Current,
+		operationId: string,
+		decision: Decision,
+		seen: { baseline: string; local: WorkContent | undefined },
+		last: boolean
+	): Promise<boolean> {
+		const draft = this.draft;
+		const revision = await this.#revision(current);
+		if (this.#current !== current) return true;
 		if (!revision) {
 			this.#setConfirmation({ kind: 'failed', failure: { kind: 'unreachable' } });
-			return;
+			return true;
 		}
 		if (
 			concludes(decision) &&
@@ -1989,7 +2010,7 @@ export class WorkCoordinator {
 				(!!draft && !!seen.local && !sameContent(draft.local, seen.local)))
 		) {
 			this.#setConfirmation({ kind: 'conflict' });
-			return;
+			return true;
 		}
 		const body: AnnotationCommand = {
 			target: this.#targetOf(current),
@@ -2000,16 +2021,29 @@ export class WorkCoordinator {
 		if (draft && draft.recovery === 'failed') {
 			// The scan behind this confirmation failed: nothing was sent.
 			this.#setConfirmation({ kind: 'idle' });
-			return;
+			return true;
 		}
 		current.pendingConfirm = body;
 		current.pendingDecision = decision.kind;
 		current.confirmCovers = draft?.sequence ?? 0;
-		await this.#send(epoch, current, body);
+		await this.#send(epoch, current, body, last);
+		return last || this.#current !== current || !current.stale || !this.#sending();
 	}
 
-	/** Send a decision, first time or again, and act on its answer. */
-	async #send(epoch: number, current: Current, body: AnnotationCommand): Promise<void> {
+	#sending(): boolean {
+		return this.view.kind === 'claimed' && this.view.confirmation.kind === 'sending';
+	}
+
+	/**
+	 * Send a decision, first time or again, and act on its answer. Unless
+	 * `last`, a conflict is left to the caller, with the decision still sending.
+	 */
+	async #send(
+		epoch: number,
+		current: Current,
+		body: AnnotationCommand,
+		last = true
+	): Promise<void> {
 		if (this.#current !== current) return;
 		const draft = this.draft;
 		const kind = current.pendingDecision;
@@ -2104,7 +2138,7 @@ export class WorkCoordinator {
 		current.pendingDecision = undefined;
 		if (failure.kind === 'rejected' && failure.envelope.code === 'conflict') {
 			current.stale = true;
-			this.#setConfirmation({ kind: 'conflict', envelope: failure.envelope });
+			if (last) this.#setConfirmation({ kind: 'conflict', envelope: failure.envelope });
 			return;
 		}
 		this.#setConfirmation({ kind: 'failed', failure });

@@ -28,13 +28,8 @@ test('acquires, displays and confirms a real box object across a stale revision'
 	await expect(confirm).toHaveAttribute('aria-disabled', 'false');
 
 	// Displaying again renews the lease, so this tab's revision is stale.
+	// The object itself is unchanged: the confirmation goes through on the fresh one.
 	expect((await send(page, 'POST', '/work/display', { json: target })).status).toBe(200);
-	await confirm.click();
-	await expect(page.getByRole('alert').filter({ hasText: 'This object changed' })).toBeVisible();
-	await expect(confirm).toHaveAttribute('aria-disabled', 'true');
-
-	await page.getByRole('button', { name: 'Reload object' }).click();
-	await expect(confirm).toHaveAttribute('aria-disabled', 'false');
 	const committed = page.waitForResponse(
 		(response) =>
 			response.url().endsWith('/api/work/command') &&

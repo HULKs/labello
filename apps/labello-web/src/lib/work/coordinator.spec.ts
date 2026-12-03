@@ -280,7 +280,7 @@ describe('work coordinator: acquisition and confirmation', () => {
 		expect(new Set(tokens).size).toBe(2);
 	});
 
-	it('requires a reload after a stale revision and confirms with the fresh one', async () => {
+	it('confirms with the fresh revision when only the rest of the image changed', async () => {
 		const seen: Request[] = [];
 		const ids = ['op-stale', 'op-fresh'];
 		const { work } = coordinator(scenarioApi('conflict', seen), {
@@ -288,16 +288,6 @@ describe('work coordinator: acquisition and confirmation', () => {
 		});
 		begin(work);
 		await ready(work);
-		work.confirm(shown(work));
-		await vi.waitFor(() =>
-			expect(work.view.kind === 'claimed' && work.view.confirmation.kind).toBe('conflict')
-		);
-		work.confirm(shown(work));
-		const stale = shown(work);
-		if (stale) work.reload(stale);
-		await vi.waitFor(() =>
-			expect(work.view.kind === 'claimed' && work.view.confirmation.kind).toBe('idle')
-		);
 		work.confirm(shown(work));
 		await settled(work, 'empty');
 		const confirms = await commands(seen);

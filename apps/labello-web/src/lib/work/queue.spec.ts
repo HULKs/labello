@@ -12,7 +12,7 @@ import { WorkCoordinator, type DisplayedItem } from './coordinator.svelte.js';
 const claimed = recordedWork.claimed.item;
 const selection = { datasetId: 'ds', taskId: claimed.taskId };
 
-async function open(options: { size?: number; forward?: boolean } = {}) {
+async function open(options: { size?: number; forward?: boolean; pose?: boolean } = {}) {
 	const log: string[] = [];
 	const prefetches: AcquireWorkspaceItem[] = [];
 	const boundaries: QueueBoundary[] = [];
@@ -24,6 +24,16 @@ async function open(options: { size?: number; forward?: boolean } = {}) {
 		writable: true,
 		editor: {
 			...claimed.editor!,
+			...(options.pose && {
+				template: {
+					revision: 't',
+					keypoints: ['head'],
+					required: [],
+					edges: [],
+					allowHidden: true,
+					allowAbsent: true
+				}
+			}),
 			history: { previous: false, forward: options.forward ?? false }
 		}
 	});
@@ -117,6 +127,13 @@ describe('items reserved ahead', () => {
 });
 
 describe('queue choices at a boundary', () => {
+	it('reserves no second pose, because the server could not save the first', async () => {
+		const { work, prefetches } = await open({ pose: true });
+		await new Promise((done) => setTimeout(done, 20));
+		expect(prefetches).toEqual([]);
+		expect(work.upcoming).toEqual([]);
+	});
+
 	it('asks before the next item is displayed, which closes the boundary for the server', async () => {
 		const { work, log, ready, seen } = await open();
 		work.confirm(seen());

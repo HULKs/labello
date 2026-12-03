@@ -406,7 +406,7 @@ test('a lost confirmation reply locks the box; Retry replays it and deletes only
 	await left(page).fill('320');
 	await expect(saveStatus(page)).toHaveText(/Saved on this device|Saved to server/);
 	await page.getByRole('button', { name: 'Confirm & next' }).click();
-	const unknown = page.getByRole('alert').filter({ hasText: 'confirmation isn’t recorded yet' });
+	const unknown = page.getByRole('alert').filter({ hasText: 'it may already be recorded' });
 	await expect(unknown).toBeVisible();
 	// The outcome may already be final: no new edit is accepted meanwhile.
 	await expect(left(page)).toBeDisabled();
