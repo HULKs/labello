@@ -674,6 +674,10 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             .unwrap();
         let sealed_job = response_json(sealed_job).await;
         assert_eq!(sealed_job["lifecycle"], "sealed");
+        if case_index == 0 {
+            let empty = import_json_request(&app, "GET", &format!("/jobs/import/{import_id}/draft"), "admin", None, json!({})).await;
+            assert_eq!(empty.0, StatusCode::NOT_FOUND);
+        }
         assert_eq!(
             sealed_job["recovery"]["source"]["descriptors"][0]["descriptorFileId"]
                 .as_str()
@@ -1180,6 +1184,30 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         .await;
         assert_eq!(draft.0, StatusCode::OK);
         assert_eq!(draft.1["acceptedHash"], plan_hash);
+        if case_index == 0 {
+            let path = format!("/jobs/import/{import_id}/draft");
+            let nonowner = import_json_request(&app, "GET", &path, "other", None, json!({})).await;
+            assert_eq!(nonowner.0, StatusCode::NOT_FOUND);
+
+            // Simulate a saved generation whose accepted hash is missing from its job.
+            let directory = temp.path().join(".labello-server/imports/jobs").join(&import_id);
+            let record = directory.join("job.json");
+            let original = std::fs::read(&record).unwrap();
+            let mut stale: serde_json::Value = serde_json::from_slice(&original).unwrap();
+            stale["planHash"] = serde_json::Value::Null;
+            std::fs::write(&record, serde_json::to_vec(&stale).unwrap()).unwrap();
+            let conflict = import_json_request(&app, "GET", &path, "admin", None, json!({})).await;
+            assert_eq!(conflict.0, StatusCode::CONFLICT);
+            std::fs::write(&record, original).unwrap();
+
+            let artifacts = directory.join("spool/preflight-artifacts.json");
+            let saved = directory.join("spool/saved-for-recovery-test.json");
+            std::fs::rename(&artifacts, &saved).unwrap();
+            let broken = import_json_request(&app, "GET", &path, "admin", None, json!({})).await;
+            assert_eq!(broken.0, StatusCode::INTERNAL_SERVER_ERROR);
+            assert!(!broken.1.to_string().contains("preflight-artifacts"));
+            std::fs::rename(saved, artifacts).unwrap();
+        }
         // The fifth fixture also checks a legacy seed-only workflow. The four
         // profiles publish the exact result of a final editable-panel dry run.
         let draft = if case_index < 4 {
@@ -1788,6 +1816,11 @@ async fn import_registration_racing_cancellation_keeps_the_acknowledged_outcome(
     let detail = format!("/jobs/{id}");
     let hidden = import_json_request(&app, "GET", &detail, "other", None, json!({})).await;
     assert_eq!(hidden.0, StatusCode::NOT_FOUND);
+    let draft = format!("/jobs/import/{id}/draft");
+    let empty = import_json_request(&app, "GET", &draft, "admin", None, json!({})).await;
+    assert_eq!(empty.0, StatusCode::NOT_FOUND);
+    let denied = import_json_request(&app, "GET", &draft, "viewer", None, json!({})).await;
+    assert_eq!(denied.0, StatusCode::FORBIDDEN);
     let cancel = format!("{detail}/cancel");
     let upload = format!("/jobs/import/{id}/files/register");
     let file = json!({"clientFileId":"f","relativePath":"private-name.txt","byteSize":1,"blake3":blake3::hash(b"x").to_hex().to_string()});
@@ -1811,6 +1844,8 @@ async fn import_registration_racing_cancellation_keeps_the_acknowledged_outcome(
     let terminal = import_json_request(&app, "GET", &detail, "admin", None, json!({})).await;
     assert_eq!(terminal.1["outcome"], "cancelled");
     assert!(!terminal.1.to_string().contains("private-name"));
+    let closed = import_json_request(&app, "GET", &draft, "admin", None, json!({})).await;
+    assert_eq!(closed.0, StatusCode::CONFLICT);
     let retry = import_json_request(&app, "POST", &cancel, "admin", None, json!({})).await;
     assert_eq!(retry.1, terminal.1);
 }

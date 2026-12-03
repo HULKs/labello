@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os';
 import { defineConfig, devices } from '@playwright/test';
 
 // Smoke tests against named MSW scenarios on the Vite dev server. No Labello
@@ -9,6 +10,8 @@ export default defineConfig({
 	testMatch: '*.e2e.ts',
 	forbidOnly: !!process.env.CI,
 	retries: 0,
+	// Respect the CPUs allocated to this run when several worktrees share a host.
+	workers: Math.max(1, Math.floor(availableParallelism() / 2)),
 	reporter: process.env.CI ? 'line' : 'list',
 	use: {
 		baseURL: `http://127.0.0.1:${port}`,

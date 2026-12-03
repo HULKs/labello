@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { AnnotationCommand } from '../../src/lib/api/contract';
 import { navigateInApp, openWorkflow, openWorkflowForm, signIn, ok, send } from './seed';
+import { roundTripConvertedPoses } from './pose-round-trip';
 import { upgradedDataset } from './upgraded';
 
 // Packages 32 and 34 against a real dataset on the v4 storage version: a
@@ -31,6 +33,26 @@ async function placeHead(page: Page) {
 	await expect(row(page, 'head')).not.toContainText('Unanswered');
 }
 
+async function saveCompletedPose(page: Page) {
+	const receipt = page.waitForResponse((response) => {
+		if (!response.url().endsWith('/api/work/command')) return false;
+		const { intent } = response.request().postDataJSON() as AnnotationCommand;
+		return (
+			intent.kind === 'saveDraft' &&
+			intent.draft.kind === 'overview' &&
+			intent.draft.changes.some(
+				(change) =>
+					change.kind !== 'remove' &&
+					change.geometry.kind === 'pose' &&
+					change.geometry.slots.every((slot) => slot.state !== 'unanswered')
+			)
+		);
+	});
+	await placeHead(page);
+	expect(await (await receipt).json()).toMatchObject({ outcome: 'committed' });
+	await expect(page.getByTestId('save-status')).toHaveText('Saved to server');
+}
+
 test('D09/D10: Not present on the first keypoint is stored and survives a reload', async ({
 	page
 }) => {
@@ -41,8 +63,7 @@ test('D09/D10: Not present on the first keypoint is stored and survives a reload
 	await blur(page);
 	await page.keyboard.press('n');
 	await expect(row(page, 'left hand')).toContainText('Not present');
-	await placeHead(page);
-	await expect(page.getByTestId('save-status')).toHaveText('Saved to server');
+	await saveCompletedPose(page);
 
 	await page.reload();
 	await page.getByRole('button', { name: /^Start/ }).click();
@@ -52,17 +73,22 @@ test('D09/D10: Not present on the first keypoint is stored and survives a reload
 	await expect(row(page, 'left hand')).toContainText('Not present');
 	await decide(page, /Confirm & next|Submit & next/);
 	await expect(page.getByTestId('work-item')).toHaveCount(0);
+	// This workflow now contains human work. Conversion must preserve it.
+	await navigateInApp(page, `/datasets/${upgradedDataset}/admin/automation`);
+	const panel = page.getByTestId('conversion-panel');
+	await panel.getByLabel('Poses go to').selectOption('robot-pose');
+	await expect(panel.getByTestId('conversion-blockers')).toContainText(
+		'already has work of its own'
+	);
 });
 
-test('boxes are converted: one posed, one excluded, then the image submitted', async ({ page }) => {
+test('converted boxes are reviewed, corrected in Overview and round-trip through YOLO pose', async ({
+	page
+}, info) => {
 	await signIn(page);
 	await navigateInApp(page, `/datasets/${upgradedDataset}/admin/automation`);
 	const panel = page.getByTestId('conversion-panel');
 	await expect(panel.getByLabel('Boxes from')).toHaveValue('robot-boxes');
-	// The pose workflow holds the pose above, so the server refuses to fill it.
-	await expect(panel.getByTestId('conversion-blockers')).toContainText(
-		'already has work of its own'
-	);
 	await panel.getByLabel('Poses go to').selectOption({ label: 'A new workflow' });
 	await panel.getByLabel('New workflow ID').fill('posed-robots');
 	await expect(panel.getByTestId('conversion-summary')).toContainText('Left to pose 2');
@@ -134,7 +160,10 @@ test('boxes are converted: one posed, one excluded, then the image submitted', a
 		.getByRole('listitem')
 		.filter({ hasText: 'Skeleton proposed' });
 	await expect(corrected).toContainText('Source box 2');
-	await page.keyboard.press('n');
+	// Give the replacement a visible optional point so the archive preserves two distinct poses.
+	await row(page, 'left hand').getByRole('button').first().click();
+	await canvas(page).focus();
+	await page.keyboard.press('Enter');
 	const command = page.waitForResponse(
 		(r) =>
 			r.url().endsWith('/api/work/command') &&
@@ -142,7 +171,23 @@ test('boxes are converted: one posed, one excluded, then the image submitted', a
 				'submitCorrection'
 	);
 	await decide(page, /Submit correction/);
-	expect(await (await command).json()).toMatchObject({ outcome: 'reviewed' });
+	expect(await (await command).json()).toMatchObject({
+		outcome: 'reviewed',
+		requiredNextPass: 'objects'
+	});
+	await openWorkflow(page, 'posed-robots', 'Objects');
+	const reviewedObject = page.waitForResponse(
+		(response) =>
+			response.url().endsWith('/api/work/command') &&
+			(response.request().postDataJSON() as AnnotationCommand).intent.kind === 'approveUnchanged'
+	);
+	await decide(page, /^Approve/);
+	expect(await (await reviewedObject).json()).toMatchObject({ outcome: 'reviewed' });
+	await expect(page.getByTestId('work-item')).toHaveCount(0);
+	await openWorkflow(page, 'posed-robots', 'Overview');
+	await decide(page, /^Approve/);
+	await expect(page.getByTestId('work-item')).toHaveCount(0);
+	await roundTripConvertedPoses(page, upgradedDataset, info.outputPath());
 });
 
 test('v4 pins a newly configured pose workflow and rejects changes to its saved layout', async ({
@@ -167,8 +212,7 @@ test('v4 pins a newly configured pose workflow and rejects changes to its saved 
 	await expect(canvas(page).locator('img')).toBeVisible();
 	await blur(page);
 	await page.keyboard.press('n');
-	await placeHead(page);
-	await expect(page.getByTestId('save-status')).toHaveText('Saved to server');
+	await saveCompletedPose(page);
 	for (const remove of [false, true]) {
 		const changed = structuredClone(saved);
 		const index = changed.tasks.findIndex((t) => t.taskId === pose.taskId);

@@ -1,13 +1,14 @@
 """Check the package 01 ledger against the pinned inventory tables."""
 
 import csv
+import json
 import re
 from pathlib import Path
 
 
 COLUMNS = (
     "id", "baseline", "disposition", "decision", "role", "current_caller",
-    "fixture", "successor_case", "expectation", "source",
+    "fixture", "successor_case", "expectation", "source", "qualification_target",
 )
 
 
@@ -23,8 +24,39 @@ GENERIC_ASSERTIONS = {
 }
 
 
+def check_presets(directory, root):
+    rows = (directory / "presets.md").read_text(encoding="utf-8").splitlines()
+    presets = []
+    for row in rows:
+        if not row.startswith("| `"):
+            continue
+        names, evidence = row.split("|")[1:3]
+        presets.extend(re.findall(r"`([a-z-]+)`", names))
+        for path in re.findall(r"`((?:e2e|src|crates)/[^`]+)`", evidence):
+            base = root if path.startswith("crates/") else root / "apps/labello-web"
+            if not (base / path).is_file():
+                raise ValueError(f"Unknown preset evidence {path}")
+    if len(presets) != 80 or len(set(presets)) != len(presets):
+        raise ValueError("Expected 80 distinct inspector presets")
+    catalog = root / "crates/labello-ui/src/inspector_presets.rs"
+    if catalog.exists():
+        native = set(re.findall(r'Self::\w+ => "([a-z-]+)"', catalog.read_text()))
+        if native != set(presets):
+            raise ValueError(f"Inspector presets differ: {sorted(native ^ set(presets))}")
+
+
 def check():
     directory = Path(__file__).resolve().parent
+    root = directory.parents[4]
+    check_presets(directory, root)
+    api = root / "crates/labello-api"
+    paths = json.loads((api / "openapi.json").read_text())["paths"]
+    operations = {
+        f"{method.upper()} {path}": operation["operationId"]
+        for path, methods in paths.items() for method, operation in methods.items()
+    }
+    legacy = set((api / "legacy-operations.txt").read_text().splitlines())
+    targets = set(operations.values()) | {"mounted-legacy", "WP44", "WP45", "pending-consumer"}
     inventory = {}
     for report in sorted((directory.parent / "inventory").glob("*.md")):
         for line in report.read_text(encoding="utf-8").splitlines():
@@ -61,6 +93,25 @@ def check():
                 raise ValueError(f"Generic successor assertion for {case}")
             if inventory.get(case) != row["baseline"]:
                 raise ValueError(f"Inventory observation differs for {case}")
+            scope = row["qualification_target"].split()
+            for target in scope:
+                if target.startswith("web/"):
+                    valid = (root / "apps/labello-web" / target[4:]).is_file()
+                elif target.startswith("rust/"):
+                    valid = (root / "crates" / target[5:]).is_file()
+                else:
+                    valid = target in targets
+                if not valid:
+                    raise ValueError(f"Unknown qualification target {target} in {case}")
+            if case.startswith("API-"):
+                route = row["baseline"].replace("{*file_path}", "{file_path}")
+                registered = operations.get(route)
+                if registered is None and route in legacy:
+                    registered = "mounted-legacy"
+                if registered != scope[0]:
+                    raise ValueError(f"Review route registration for {case}: {route}")
+            if row["disposition"] == "drop" and "WP45" not in scope:
+                raise ValueError(f"Review removal evidence for {case}")
             referenced_witnesses.update(
                 ref for ref in row["successor_case"].split() if ref.startswith("W02-")
             )
@@ -73,7 +124,7 @@ def check():
         raise ValueError("Expected API-001 through API-109")
     if referenced_witnesses != defect_ids:
         raise ValueError("Defect witnesses and parity case references differ")
-    print(f"Checked {len(seen)} inventory IDs, including 109 method/path rows.")
+    print(f"Checked {len(seen)} inventory IDs, including 109 method/path rows, and 80 inspector presets.")
 
 
 if __name__ == "__main__":
