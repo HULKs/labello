@@ -13,8 +13,12 @@ import {
 	draftSchema,
 	legacyDraftKey,
 	objectIdentity,
+	payloadContent,
 	type DraftRecord
 } from '#lib/drafts/record.js';
+
+/** The content a stored record holds, or undefined. */
+const contentOf = (record: DraftRecord | undefined) => record && payloadContent(record.payload);
 import { recorded, recordedWork } from '#lib/dev/fixtures.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import {
@@ -583,7 +587,7 @@ describe('work coordinator: tab leases', () => {
 		// The first tab does not know yet. It still writes its own lease's record,
 		// which nobody applies; its save is refused by the server, and it moves on.
 		first.edit(shown(first), movedAgain);
-		await vi.waitFor(() => expect(store.get(key())?.payload.geometry).toEqual(movedAgain));
+		await vi.waitFor(() => expect(contentOf(store.get(key()))).toEqual(movedAgain));
 		time.fire(serverSaveDelay);
 		await settled(first, 'readOnly');
 		expect(first.status).toBe(copy.takeover.movedAway);
@@ -625,7 +629,7 @@ describe('work coordinator: device drafts and saves', () => {
 		store.release();
 		await vi.waitFor(() => expect(saveState(work.draft)).toBe('device'));
 		expect(work.hasUnsavedInput).toBe(false);
-		expect(store.get(key())?.payload.geometry).toEqual(moved);
+		expect(contentOf(store.get(key()))).toEqual(moved);
 		expect(sent(seen, '/work/command')).toHaveLength(0);
 		expect(time.fire(serverSaveDelay)).toBe(1);
 		await vi.waitFor(() => expect(saveState(work.draft)).toBe('server'));
@@ -787,7 +791,7 @@ describe('work coordinator: draft protection (D12) and recovery', () => {
 		await vi.waitFor(() => expect(work.draft?.protection).toBe('ready'));
 		expect(store.calls.filter((call) => call === 'read')).toHaveLength(2);
 		work.edit(shown(work), moved);
-		await vi.waitFor(() => expect(store.get(key())?.payload.geometry).toEqual(moved));
+		await vi.waitFor(() => expect(contentOf(store.get(key()))).toEqual(moved));
 		expect(saveState(work.draft)).toBe('device');
 		expect(await commands(seen)).toEqual([]);
 	});
@@ -890,7 +894,7 @@ describe('work coordinator: draft protection (D12) and recovery', () => {
 		expect(work.draft).toBeUndefined();
 		await wait();
 		expect(seen.slice(before).map((request) => new URL(request.url).pathname)).toEqual([]);
-		expect(store.get(key())?.payload.geometry).toEqual(moved);
+		expect(contentOf(store.get(key()))).toEqual(moved);
 	});
 
 	it('leaves on prepareSessionChange while the session still exists', async () => {
@@ -1056,7 +1060,7 @@ describe('work coordinator: no edit is lost or silently overwritten (review regr
 		// Editing writes this assignment's own record and leaves the other untouched.
 		work.edit(shown(work), twenty);
 		await vi.waitFor(() => expect(saveState(work.draft)).toBe('device'));
-		expect(store.get(key())?.payload.geometry).toEqual(twenty);
+		expect(contentOf(store.get(key()))).toEqual(twenty);
 		expect(store.get(earlier.key)).toEqual(earlier);
 		// Confirming deletes only this assignment's record.
 		work.confirm(shown(work));
@@ -1114,7 +1118,7 @@ describe('work coordinator: no edit is lost or silently overwritten (review regr
 		// now stale, lease: harmless, because the server refuses its commands.
 		first.edit(shown(first), fortyOne);
 		await vi.waitFor(() => expect(saveState(first.draft)).toBe('device'));
-		expect(store.get(key())?.payload.geometry).toEqual(fortyOne);
+		expect(contentOf(store.get(key()))).toEqual(fortyOne);
 		expect(second.draft?.local).toEqual(original);
 
 		// A third tab that takes over later opens at the server value and offers it.
@@ -1263,7 +1267,7 @@ describe('work coordinator: the server lease is the only fence (re-review findin
 		first.edit(shown(first), moved);
 		await vi.waitFor(() => expect(saveState(first.draft)).toBe('device'));
 		expect(first.draft?.device).toBe('idle');
-		expect(window.store.get(key())?.payload.geometry).toEqual(moved);
+		expect(contentOf(window.store.get(key()))).toEqual(moved);
 
 		window.release();
 		await ready(second);
@@ -1274,7 +1278,7 @@ describe('work coordinator: the server lease is the only fence (re-review findin
 		time.fire(serverSaveDelay);
 		await settled(first, 'readOnly');
 		expect(first.stranded).toEqual([]);
-		expect(window.store.get(key())?.payload.geometry).toEqual(moved);
+		expect(contentOf(window.store.get(key()))).toEqual(moved);
 	});
 
 	it('lets two tabs take over at once without either blocking the other on the device', async () => {
@@ -1338,7 +1342,7 @@ describe('work coordinator: the server lease is the only fence (re-review findin
 				geometry: moved
 			})
 		]);
-		expect(window.store.get(key())?.payload.geometry).toEqual(moved);
+		expect(contentOf(window.store.get(key()))).toEqual(moved);
 	});
 });
 

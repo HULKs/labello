@@ -5,6 +5,7 @@ import type {
 	ErrorCode,
 	ObjectSource
 } from '#lib/api/contract.js';
+import type { WorkContent } from '#lib/work/content.js';
 
 /**
  * English product strings (F1). Components read copy from here so a later
@@ -789,9 +790,28 @@ export const work = {
 		},
 		copied: 'Copied the box values',
 		copyFailed: 'Couldn’t copy. Select the values and copy them yourself.',
-		values: (box: { x: number; y: number; width: number; height: number }) => {
+		values: (content: WorkContent): string => {
 			const percent = (value: number) => `${(Math.round(value * 1000) / 10).toFixed(1)}%`;
-			return `Left ${percent(box.x)}, Top ${percent(box.y)}, Width ${percent(box.width)}, Height ${percent(box.height)}`;
+			switch (content.kind) {
+				case 'box':
+					return `Left ${percent(content.x)}, Top ${percent(content.y)}, Width ${percent(content.width)}, Height ${percent(content.height)}`;
+				case 'pose':
+					return content.slots
+						.map((slot, index) =>
+							slot.state === 'positioned' || slot.state === 'occluded'
+								? `Point ${index + 1} ${slot.state === 'occluded' ? 'occluded ' : ''}at ${percent(slot.x)}, ${percent(slot.y)}`
+								: `Point ${index + 1} ${slot.state === 'absent' ? 'not present' : 'unanswered'}`
+						)
+						.join('; ');
+				case 'overview':
+				case 'review': {
+					const count = content.changes.length;
+					const changes = count === 1 ? '1 change' : `${formatCount(count)} changes`;
+					return content.kind === 'review' && content.comment
+						? `${changes}, comment: ${content.comment}`
+						: changes;
+				}
+			}
 		}
 	},
 	takeover: {
@@ -800,6 +820,17 @@ export const work = {
 		lost: 'Another tab took this object first. Check again to see where it is now.',
 		movedAway: 'This object is now open in another tab.',
 		done: 'You can edit this object here now.'
+	},
+	/** Decisions on the displayed item and what the live region says after them. */
+	decisions: {
+		approved: 'Approved.',
+		corrected: 'Correction submitted.',
+		next: (done: string) => `${done} Finding the next item.`,
+		skipped: 'Skipped. Your work on it is saved.',
+		skipping: 'Skipping. Finding the next item.',
+		opening: 'Opening the image',
+		previous: 'Opened the previous image.',
+		forward: 'Opened the next image you worked on.'
 	},
 	leaving: {
 		waiting: 'Finishing your last change before leaving',
@@ -1054,4 +1085,87 @@ export const notFound = {
 	failedTitle: 'This page couldn’t open',
 	body: 'Check the address, or start again from your datasets.',
 	home: 'Go to datasets'
+};
+
+/** The annotation and review workspaces (packages 32 and 33). */
+export const workspace = {
+	workflowPanel: 'Workflow',
+	inspector: 'Inspector',
+	destination: { annotation: 'Annotate', review: 'Review' },
+	objects: 'Objects',
+	overview: 'Overview',
+	passes: 'Pass',
+	/** The context bar title: the pass, and the workflow under it. */
+	title: (pass: 'objects' | 'overview') => (pass === 'overview' ? 'Overview' : 'Objects'),
+	images: (count: number) => (count === 1 ? '1 image' : `${formatCount(count)} images`),
+	lastWorkflowOn: (count: number) =>
+		`Last workflow on ${count === 1 ? '1 image' : `${formatCount(count)} images`}`,
+	needsReviewNext: (name: string, count: number) =>
+		`${name}: ${count === 1 ? '1 image needs' : `${formatCount(count)} images need`} review next.`,
+	kinds: {
+		bounding_box: 'Bounding box',
+		skeleton: 'Pose'
+	} as Record<string, string>,
+	kindName: (kindId: string) => workspace.kinds[kindId] ?? kindId,
+	noWorkflows: {
+		title: 'No workflows to open here',
+		body: 'This dataset has no workflow you can work on with your roles. Ask a dataset administrator for access.'
+	},
+	schemaUnavailable: 'Couldn’t load this dataset’s workflows. Reload the page to try again.',
+	choose: {
+		annotate: {
+			title: 'Choose a workflow',
+			body: 'Pick a workflow and a pass to start labeling. Opening a workflow reserves nothing until you start.'
+		},
+		review: {
+			title: 'Choose a workflow to review',
+			body: 'Pick a workflow to review submitted images. Opening a workflow reserves nothing until you start.'
+		}
+	},
+	startReview: 'Start reviewing',
+	contextLine: (kind: string, workflow: string) => `${kind}, ${workflow}.`,
+	/** The Objects pass: what the object on screen came from. */
+	source: {
+		annotation: 'Drawn by an annotator.',
+		prelabel: 'From a prediction.',
+		prelabelMoved: 'From a prediction. You moved it.',
+		migration: 'Converted from a box.'
+	},
+	newClass: 'Class for new objects',
+	showSuppressed: 'Show suppressed',
+	readOnlyKind: 'This workflow’s objects can be viewed but not edited in this version of Labello.',
+	unreadable: (count: number) =>
+		count === 1
+			? 'One object uses a format this version of Labello can’t draw. It stays unchanged.'
+			: `${count} objects use a format this version of Labello can’t draw. They stay unchanged.`,
+	nextHint: {
+		objects: 'Next: the next object in this workflow.',
+		overview: 'Next: the next image in this workflow.'
+	},
+	moreActions: 'More actions',
+	decisions: 'Decisions',
+	viewTools: 'Image view',
+	pointTools: 'Points',
+	editTools: 'Editing',
+	unavailable: {
+		notStarted: 'Start to get an image',
+		readOnly: 'Take over to decide in this tab',
+		waiting: 'Nothing to decide yet'
+	},
+	switchSuggestion: {
+		region: 'Workflow suggestion',
+		reviewer: (name: string, count: number) =>
+			`Switch to ${name}? On ${formatCount(count)} available ${count === 1 ? 'image' : 'images'}, this is the last workflow.`,
+		annotator: (name: string, count: number, review: boolean) =>
+			`${name} is the last workflow on ${formatCount(count)} ${count === 1 ? 'image' : 'images'}.${review ? (count === 1 ? ' It’ll need review after labeling.' : ' They’ll need review after labeling.') : ''}`,
+		switchTo: (name: string) => `Switch to ${name}`,
+		stay: 'Stay here'
+	},
+	exhausted: {
+		title: 'This workflow is done for now',
+		body: 'Nothing is left for you here. Pick another workflow, or turn on Continue with other workflows in Settings to move on automatically.',
+		switching: (name: string) => `This workflow is done for now. Opening ${name}.`
+	},
+	progressLink: 'Progress',
+	resetLabel: 'Reset'
 };

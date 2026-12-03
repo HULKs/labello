@@ -109,7 +109,7 @@ test.describe('Statistics and Settings overlays', () => {
 		const display = counter(page, /\/api\/work\/display$/);
 		await page.goto('/datasets/ds/annotate?workflow=bounding_box:pixel&scenario=claimed');
 		await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
-		const object = page.getByRole('heading', { name: 'Box drawn by an annotator' });
+		const object = page.getByTestId('work-item');
 		await expect(object).toBeVisible();
 
 		const statistics = page.getByRole('banner').getByRole('button', { name: 'Statistics' });
@@ -161,7 +161,7 @@ test.describe('Statistics and Settings overlays', () => {
 		await page.setViewportSize({ width: 1024, height: 320 });
 		await page.goto('/datasets/ds/annotate?workflow=bounding_box:pixel&scenario=claimed');
 		await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
-		await expect(page.getByRole('heading', { name: 'Box drawn by an annotator' })).toBeVisible();
+		await expect(page.getByTestId('work-item')).toBeVisible();
 		const scrollable = await page.evaluate(
 			() => document.documentElement.scrollHeight - window.innerHeight
 		);

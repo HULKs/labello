@@ -1,13 +1,17 @@
 import createClient, { type Middleware } from 'openapi-fetch';
 import type {
+	DatasetProgress,
 	AcquireWorkspaceItem,
 	AnnotationCommand,
 	AnnotationCommandOutcome,
 	AuthOptions,
 	BuildIdentity,
+	CapabilityManifest,
 	DatasetSummary,
 	ErrorEnvelope,
 	LabelloPaths,
+	QueueBoundary,
+	QueueChoices,
 	SessionInfo,
 	TakeoverResult,
 	WorkspaceDeparture,
@@ -16,14 +20,18 @@ import type {
 	WorkspaceTarget,
 	WorkspaceToken
 } from './contract.js';
+import { decodeDatasetSchema, type DatasetSchema } from './dataset-schema.js';
 import {
 	ContractMismatch,
+	decodeCapabilities,
 	decodeAuthOptions,
 	decodeBuildIdentity,
 	decodeCommandOutcome,
 	decodeDatasets,
 	decodeErrorEnvelope,
 	decodeNothing,
+	decodeQueueChoices,
+	decodeProgress,
 	decodeSessionInfo,
 	decodeTakeover,
 	decodeWorkspaceItem,
@@ -77,6 +85,14 @@ export interface LabelloApi {
 	releaseWork(target: WorkspaceTarget): Promise<ApiResult<null>>;
 	leaveWork(body: WorkspaceDeparture): Promise<ApiResult<null>>;
 	workCommand(body: AnnotationCommand): Promise<ApiResult<AnnotationCommandOutcome>>;
+	/** Ranked workflows and an optional switch at an item boundary (A1). Never claims. */
+	queueChoices(body: QueueBoundary): Promise<ApiResult<QueueChoices>>;
+	/** Kind and conversion descriptors; the editor registry resolves against them. */
+	capabilities(): Promise<ApiResult<CapabilityManifest>>;
+	/** Classes and workflows of a dataset, for any member (legacy route; see `dataset-schema.ts`). */
+	datasetSchema(datasetId: string): Promise<ApiResult<DatasetSchema>>;
+	/** The dataset's completion counts for the touchline. */
+	progress(datasetId: string): Promise<ApiResult<DatasetProgress>>;
 }
 
 const unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -144,6 +160,17 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 	};
 	client.use(csrf);
 
+	const baseUrl = options.baseUrl ?? '/api';
+	const send = options.fetch ?? ((request: Request) => globalThis.fetch(request));
+	/** A read of a route outside the generated contract, in `openapi-fetch`'s shape. */
+	async function legacyGet(path: string): Promise<Exchange> {
+		const response = await send(
+			new Request(`${baseUrl}${path}`, { credentials: 'same-origin', cache: 'no-store' })
+		);
+		const body: unknown = await response.json().catch(() => undefined);
+		return response.ok ? { data: body, response } : { error: body, response };
+	}
+
 	// Every 401 outside the session read means the session may have changed.
 	async function watched<T>(pending: Promise<ApiResult<T>>): Promise<ApiResult<T>> {
 		const result = await pending;
@@ -179,6 +206,23 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 			watched(settle(() => client.POST('/work/release', { body }), decodeNothing)),
 		leaveWork: (body) => watched(settle(() => client.POST('/work/leave', { body }), decodeNothing)),
 		workCommand: (body) =>
-			watched(settle(() => client.POST('/work/command', { body }), decodeCommandOutcome))
+			watched(settle(() => client.POST('/work/command', { body }), decodeCommandOutcome)),
+		queueChoices: (body) =>
+			watched(settle(() => client.POST('/work/queue-choices', { body }), decodeQueueChoices)),
+		capabilities: () => settle(() => client.GET('/capabilities'), decodeCapabilities),
+		datasetSchema: (datasetId) =>
+			watched(
+				settle(() => legacyGet(`/datasets/${encodeURIComponent(datasetId)}`), decodeDatasetSchema)
+			),
+		progress: (datasetId) =>
+			watched(
+				settle(
+					() =>
+						client.GET('/datasets/{dataset_id}/progress', {
+							params: { path: { dataset_id: datasetId } }
+						}),
+					decodeProgress
+				)
+			)
 	};
 }

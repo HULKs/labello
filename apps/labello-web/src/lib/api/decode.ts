@@ -1,4 +1,5 @@
 import type {
+	DatasetProgress,
 	AcquireOutcome,
 	AnnotationAction,
 	AnnotationBlockReason,
@@ -8,6 +9,7 @@ import type {
 	AuthOptions,
 	BoxObjectItem,
 	BuildIdentity,
+	CapabilityManifest,
 	EditorAnnotation,
 	EditorBlock,
 	EditorChange,
@@ -25,6 +27,7 @@ import type {
 	ErrorCode,
 	ErrorEnvelope,
 	ObjectSource,
+	QueueChoices,
 	SessionEvent,
 	SessionInfo
 } from './contract.js';
@@ -413,7 +416,53 @@ function annotationEditor(value: unknown): AnnotationEditor | null {
 			imageId: text(preview.imageId, 'preview reference')
 		},
 		template: optionalShape(editor.template, 'editor template'),
-		review: optionalShape(editor.review, 'review workspace')
+		review: optionalShape(editor.review, 'review workspace'),
+		guide: conversionGuide(editor.guide)
+	};
+}
+
+function conversionGuide(value: unknown): AnnotationEditor['guide'] {
+	if (value === undefined || value === null) return null;
+	const guide = record(value, 'conversion guide');
+	const disposition = record(guide.disposition, 'conversion guide');
+	return {
+		annotation: editorAnnotation(guide.annotation),
+		deleted: flag(guide.deleted, 'conversion guide'),
+		disposition: {
+			objectGroupId: text(disposition.objectGroupId, 'conversion guide'),
+			version: finite(disposition.version, 'conversion guide'),
+			status: record(disposition.status, 'conversion guide') as NonNullable<
+				AnnotationEditor['guide']
+			>['disposition']['status']
+		},
+		frozenGeometry: decodeGeometry(guide.frozenGeometry),
+		frozenVersion: finite(guide.frozenVersion, 'conversion guide'),
+		outputId: text(guide.outputId, 'conversion guide'),
+		requiresReconciliation: flag(guide.requiresReconciliation, 'conversion guide')
+	};
+}
+
+/** `POST /work/queue-choices`: ranked workflows, an optional switch and exhaustion (A1). */
+export function decodeQueueChoices(value: unknown): QueueChoices {
+	const choices = record(value, 'queue choices');
+	const suggested = choices.suggestedTaskId;
+	return {
+		continueWithOtherWorkflows: flag(choices.continueWithOtherWorkflows, 'queue choices'),
+		exhausted: flag(choices.exhausted, 'queue choices'),
+		suggestedTaskId:
+			suggested === undefined || suggested === null ? null : text(suggested, 'queue choices'),
+		workflows: list(choices.workflows, 'queue choices', (entry) => {
+			const workflow = record(entry, 'workflow opportunity');
+			return {
+				taskId: text(workflow.taskId, 'workflow opportunity'),
+				name: text(workflow.name, 'workflow opportunity'),
+				leadingPass: member(workflow.leadingPass, workPasses, 'work pass'),
+				availableImages: finite(workflow.availableImages, 'workflow opportunity'),
+				lastWorkflowImages: finite(workflow.lastWorkflowImages, 'workflow opportunity'),
+				needsReviewNext: finite(workflow.needsReviewNext, 'workflow opportunity'),
+				estimatedYield: finite(workflow.estimatedYield, 'workflow opportunity')
+			};
+		})
 	};
 }
 
@@ -521,4 +570,40 @@ export function decodeNothing(value: unknown): null {
 		(typeof value === 'object' && Object.keys(value).length === 0);
 	if (!empty) throw new ContractMismatch('empty');
 	return null;
+}
+
+/**
+ * `GET /capabilities`. The registry reads the kind keys and draft schemas; the
+ * rest of each descriptor is passed through as the generated type.
+ */
+export function decodeCapabilities(value: unknown): CapabilityManifest {
+	const manifest = record(value, 'capabilities');
+	list(manifest.kinds, 'capabilities', (entry) => {
+		const kind = record(entry, 'kind capability');
+		const key = record(kind.key, 'kind capability');
+		text(key.id, 'kind capability');
+		finite(key.revision, 'kind capability');
+		text(kind.displayName, 'kind capability');
+		return kind;
+	});
+	return manifest as unknown as CapabilityManifest;
+}
+
+/** The progress read: only the status is checked here, the counts are drawn as numbers. */
+export function decodeProgress(value: unknown): DatasetProgress {
+	const progress = record(value, 'dataset progress');
+	if (
+		progress.status !== 'building' &&
+		progress.status !== 'ready' &&
+		progress.status !== 'unavailable'
+	)
+		throw new ContractMismatch('dataset progress');
+	const sample = progress.status === 'ready' ? progress.sample : progress.previous;
+	if (sample !== undefined && sample !== null) {
+		const counts = record(sample, 'progress sample');
+		for (const key of ['indexedImages', 'completeImages', 'outsideFullCoverage'])
+			if (typeof counts[key] !== 'number') throw new ContractMismatch('progress sample');
+		if (!Array.isArray(counts.remainingHistogram)) throw new ContractMismatch('progress sample');
+	}
+	return value as DatasetProgress;
 }

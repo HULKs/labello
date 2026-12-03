@@ -53,6 +53,10 @@
 		class?: string;
 		ref?: HTMLButtonElement | null;
 		[key: `data-${string}`]: unknown;
+		/** For toggles and disclosure buttons. */
+		'aria-pressed'?: boolean;
+		'aria-expanded'?: boolean;
+		'aria-controls'?: string;
 	} = $props();
 
 	const actions = useActions();

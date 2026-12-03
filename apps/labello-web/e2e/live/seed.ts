@@ -97,7 +97,11 @@ export async function ok(page: Page, method: string, path: string, body?: Body):
  * Seed one bounding-box object through the current administration routes. The
  * form write echoes the opening `expectedRevision` with every other field.
  */
-export async function seedOneObject(page: Page, datasetId: string, size = { width: 8, height: 6 }) {
+export async function seedOneObject(
+	page: Page,
+	datasetId: string,
+	size = { width: 1600, height: 1200 }
+) {
 	await ok(page, 'POST', '/datasets', {
 		json: { datasetId, name: 'Playwright', adminUserId: 'admin' }
 	});
@@ -174,10 +178,15 @@ export async function signIn(page: Page) {
 	await expect(page.getByRole('heading', { name: 'Datasets', level: 1 })).toBeVisible();
 }
 
-/** Open the dataset's Annotate screen, which offers the workflow form while no workflow is chosen. */
+/** Open the dataset's Annotate screen, which lists its workflows while none is chosen. */
 export async function openWorkflowForm(page: Page, datasetId: string) {
 	await page.goto(`/datasets/${datasetId}/annotate`);
-	await expect(page.getByRole('heading', { name: 'Open a workflow' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Choose a workflow' })).toBeVisible();
+}
+
+/** Open a workflow's pass from the list: the press that starts work there. */
+export async function openWorkflow(page: Page, name = 'Ball boxes', pass = 'Objects') {
+	await page.getByRole('link', { name: `${name}, ${pass}` }).click();
 }
 
 export async function signInAndSeed(page: Page, datasetId: string) {

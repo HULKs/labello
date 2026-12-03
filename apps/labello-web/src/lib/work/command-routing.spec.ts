@@ -17,6 +17,7 @@ const commands = [
 	'checkAgain',
 	'reload',
 	'confirm',
+	'decide',
 	'takeOver',
 	'retrySave',
 	'retryProtection',
@@ -46,7 +47,10 @@ const reads = [
 	'stranded',
 	'strandedText',
 	'busy',
-	'follow'
+	'follow',
+	'boundaries',
+	// Queue choices never claim. Stay here only resets the suggestion dwell.
+	'queueChoices'
 ] as const;
 /**
  * Members called by the editor and the shell's lifecycle rather than by an

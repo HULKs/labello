@@ -1,4 +1,5 @@
 import { delay, http, HttpResponse, sse, type HttpHandler } from 'msw';
+import { recordedCapabilities } from '#lib/api/contract.js';
 import type {
 	AcquireWorkspaceItem,
 	AnnotationCommand,
@@ -15,6 +16,7 @@ import type {
 } from '#lib/api/contract.js';
 import { syntheticFetch } from './canvas/synthetic.js';
 import { recorded, recordedWork } from './fixtures.js';
+import { workbenchHandlers, type WorkbenchControls } from './workbench.js';
 
 /**
  * Named scenarios for development, component tests and the Playwright
@@ -40,7 +42,8 @@ export const scenarioNames = [
 	'buildUpdate',
 	'buildStuck',
 	'logoutRejected',
-	'githubSignIn'
+	'githubSignIn',
+	'workbench'
 ] as const;
 
 export type ScenarioName = (typeof scenarioNames)[number];
@@ -61,7 +64,8 @@ export const scenarioDescriptions: Record<ScenarioName, string> = {
 	buildUpdate: 'A new server build appears while a confirmation is saving',
 	buildStuck: 'The server keeps reporting a newer build after a reload',
 	logoutRejected: 'Sign-out is rejected by request verification',
-	githubSignIn: 'Signed out; GitHub sign-in returns at once, signed in'
+	githubSignIn: 'Signed out; GitHub sign-in returns at once, signed in',
+	workbench: 'Box, pose, prediction, review and conversion work on one dataset'
 };
 
 export function isScenarioName(value: unknown): value is ScenarioName {
@@ -99,6 +103,8 @@ export interface ScenarioControls {
 	releaseSaves(): void;
 	/** Draft saves the server committed so far. */
 	committedSaves(): number;
+	/** The workbench scenario's server: its commands and preferences. */
+	workbench: WorkbenchControls;
 }
 
 const api = (path: string) => `*/api${path}`;
@@ -382,6 +388,45 @@ function imageHandlers(): HttpHandler[] {
 	];
 }
 
+/** The recorded claim's dataset as members read it: one box workflow. */
+const recordedSchema = {
+	datasetId: 'ds',
+	name: 'Pitch frames',
+	labelClasses: [{ classId: 'pixel', name: 'Pixel', color: '#7ccbff', description: null }],
+	tasks: [
+		{
+			taskId: recordedWork.claimed.item.taskId,
+			name: 'Pixel boxes',
+			annotationType: 'bounding_box',
+			classIds: ['pixel'],
+			instructions: { title: 'Pixel boxes', exampleText: '', exampleImages: [] },
+			skeleton: null,
+			review: { workflow: 'none', allowReviewerCorrections: true },
+			prelabelConfigIds: [],
+			enabled: true
+		}
+	]
+};
+
+/** Reads every work route makes besides its item: schema, kinds, progress, queue choices. */
+function readHandlers(): HttpHandler[] {
+	return [
+		http.get(api('/datasets/ds'), () => HttpResponse.json(recordedSchema)),
+		http.get(api('/capabilities'), () => HttpResponse.json(recordedCapabilities)),
+		http.get(api('/datasets/:datasetId/progress'), () =>
+			HttpResponse.json({ status: 'building', previous: null })
+		),
+		http.post(api('/work/queue-choices'), () =>
+			HttpResponse.json({
+				workflows: [],
+				suggestedTaskId: null,
+				exhausted: false,
+				continueWithOtherWorkflows: false
+			})
+		)
+	];
+}
+
 interface ServerOptions {
 	/** Answer acquisitions with this outcome instead of the object. */
 	acquire?: () => Response;
@@ -461,6 +506,7 @@ function workServer(options: ServerOptions, controls: ScenarioControls): HttpHan
 
 	return [
 		...imageHandlers(),
+		...readHandlers(),
 		http.post(api('/workspaces'), async () => {
 			const lost = await network();
 			if (lost) return lost;
@@ -596,7 +642,8 @@ export function createScenarioControls(): ScenarioControls {
 		holdSaves: false,
 		commandsOffline: false,
 		releaseSaves: () => {},
-		committedSaves: () => 0
+		committedSaves: () => 0,
+		workbench: { commands: () => [], continueWithOtherWorkflows: false, reset: () => {} }
 	};
 }
 
@@ -658,5 +705,12 @@ export function scenarioHandlers(
 			return [...session({ rejectLogout: true }), ...server()];
 		case 'githubSignIn':
 			return [...session({ signedInAtStart: false, githubOauth: true }), ...server()];
+		case 'workbench':
+			return [
+				...session({ accounts: [administrator] }),
+				...imageHandlers(),
+				...workbenchHandlers(controls.workbench),
+				...readHandlers()
+			];
 	}
 }

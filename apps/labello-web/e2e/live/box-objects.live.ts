@@ -1,13 +1,16 @@
 import { expect, test } from '@playwright/test';
 import {
 	navigateInApp,
+	openWorkflow,
 	openWorkflowForm,
 	seedOneObject,
 	send,
 	signIn,
-	taskId,
 	uniqueDataset
 } from './seed';
+
+// The Inspector sits beside the canvas from 1288 px wide.
+test.use({ viewport: { width: 1440, height: 900 } });
 
 test('acquires, displays and confirms a real box object across a stale revision', async ({
 	page
@@ -18,9 +21,8 @@ test('acquires, displays and confirms a real box object across a stale revision'
 
 	await openWorkflowForm(page, datasetId);
 	const displayed = page.waitForResponse('**/api/work/display');
-	await page.getByLabel('Workflow ID').fill(taskId);
-	await page.getByRole('button', { name: 'Start labeling' }).click();
-	await expect(page.getByRole('heading', { name: 'Box drawn by an annotator' })).toBeVisible();
+	await openWorkflow(page);
+	await expect(page.getByTestId('object-source')).toHaveText('Drawn by an annotator.');
 	const target = (await displayed).request().postDataJSON() as unknown;
 	const confirm = page.getByRole('button', { name: 'Confirm & next' });
 	await expect(confirm).toHaveAttribute('aria-disabled', 'false');
@@ -63,9 +65,8 @@ test('shows the real Data Saver preview and swaps in original detail without mov
 	const datasetId = uniqueDataset('e2e-canvas');
 	await seedOneObject(page, datasetId, { width: 1600, height: 1200 });
 	await openWorkflowForm(page, datasetId);
-	await page.getByLabel('Workflow ID').fill(taskId);
-	await page.getByRole('button', { name: 'Start labeling' }).click();
-	await expect(page.getByRole('heading', { name: 'Box drawn by an annotator' })).toBeVisible();
+	await openWorkflow(page);
+	await expect(page.getByTestId('object-source')).toHaveText('Drawn by an annotator.');
 
 	// The server's Data Saver preview (1280 wide), laid out in original pixels.
 	const canvas = page.getByRole('application', { name: 'Annotation canvas' });
@@ -77,7 +78,6 @@ test('shows the real Data Saver preview and swaps in original detail without mov
 			laidOut: element.style.width
 		}));
 	expect(await pixels()).toEqual({ natural: 1280, laidOut: '1600px' });
-	await expect(page.getByTestId('detail-status')).toHaveText('Data Saver preview');
 
 	await canvas.focus();
 	await page.keyboard.press('+');
@@ -85,17 +85,12 @@ test('shows the real Data Saver preview and swaps in original detail without mov
 	expect(Number(zoom)).toBeCloseTo(1.25, 6);
 	const transform = await image.evaluate((element: HTMLImageElement) => element.style.transform);
 
-	await page.getByRole('button', { name: 'Load original detail' }).click();
+	await page.keyboard.press('l');
 	await expect(image).toHaveAttribute('data-quality', 'original');
-	await expect(page.getByTestId('detail-status')).toHaveText('Showing original pixels');
 	expect(await pixels()).toEqual({ natural: 1600, laidOut: '1600px' });
 	await expect(canvas).toHaveAttribute('data-zoom', zoom!);
 	expect(await image.evaluate((element: HTMLImageElement) => element.style.transform)).toBe(
 		transform
-	);
-	await expect(page.getByRole('button', { name: 'Load original detail' })).toHaveAttribute(
-		'aria-disabled',
-		'true'
 	);
 });
 
@@ -121,8 +116,7 @@ for (const leave of ['Back', 'a different workflow'] as const) {
 		});
 
 		await openWorkflowForm(page, datasetId);
-		await page.getByLabel('Workflow ID').fill(taskId);
-		await page.getByRole('button', { name: 'Start labeling' }).click();
+		await openWorkflow(page);
 		const confirm = page.getByRole('button', { name: 'Confirm & next' });
 		await expect(confirm).toHaveAttribute('aria-disabled', 'false');
 		const status = page.getByTestId('work-status');

@@ -250,8 +250,45 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   through `workSessionGuard` they are unbounded, because the shell bounds
   the wait itself and then offers to keep waiting.
 
-Until the canvas tool lands, the box is edited with four keyboard fields in
-percent of the image (`BoxFields.svelte`).
+## Annotation workspace
+
+`/datasets/{id}/annotate` and `/datasets/{id}/review` mount one workspace,
+`src/lib/components/work/WorkWorkspace.svelte` (packages 32 and 33):
+
+- **Layout.** The Workflow panel (workflows grouped by class, with Objects
+  and Overview links, image counts, "last workflow on" and "needs review
+  next"), the context bar (pass title, kind and workflow, save state, image
+  view tools), the canvas well, the Inspector (object source, the editor's
+  inspector and object list, class, Reset) and the decision bar. At 1288 px
+  and wider the panels sit beside the canvas and `W`/`I` collapse them;
+  narrower, they open as drawers that return focus to their toggle. Below
+  600 px the decision bar drops shortcut hints. The workspace fills the
+  viewport below the app bar, so the decision bar never scrolls away.
+- **Editors.** The canvas editor comes from the capability manifest through
+  the editor registry, falling back to the bundled box and pose editors.
+  Scene adapters (`src/lib/work/scene/`) turn the item into an editor draft
+  and every committed edit back into coordinator content (`WorkContent`):
+  the focus object's geometry in Objects, additions and removals in
+  Overview, annotation changes plus dispositions and comment in review. The
+  coordinator saves it on the device and the server exactly as before; a
+  conversion's frozen source box is drawn under the pose as a guide.
+- **Decisions.** Every decision is a catalog action (`Space` confirms,
+  `X` skips, `A`/`D` accept or discard a prediction, `N` marks an optional
+  keypoint Not present). They open once the server records the item as
+  displayed.
+- **Workflow suggestion (A1).** At each item boundary and when a queue runs
+  out the workspace asks `/work/queue-choices`. A suggestion appears as a
+  strip above the decision bar that announces politely and never takes
+  focus. **Stay here** tells the server and keeps the strip quiet until the
+  next item. With **Continue with other workflows** on, an exhausted queue
+  opens the suggested workflow.
+- **Touchline.** Counts come from `GET /datasets/{id}/progress`, folding
+  three or more workflows left together; a building read shows the previous
+  sample as updating.
+
+On a schema v3 dataset the server refuses a changed pose with an explicit
+Not present answer (`requiresUpgradedDataset`); the draft stays on the device
+and the decision bar says so.
 
 ## Canvas and the box editor
 
@@ -435,6 +472,7 @@ production builds, which `npm run check:bundle` enforces.
 | `buildStuck`       | The server reports a newer build even after the reload                                                                   |
 | `logoutRejected`   | Every sign-out is rejected with `csrfFailure`; the tab rechecks `GET /me` and stays signed in                            |
 | `githubSignIn`     | Signed out with GitHub sign-in advertised; the mocked OAuth round trip signs in at once and returns to `returnTo`        |
+| `workbench`        | Dataset `robots`: box, prediction, pose, conversion and review items across four workflows, with workflow suggestions    |
 
 Tests hold a tab's `GET /me`, `POST /logout`, local sign-in or box
 confirmation by setting `labello.dev.hold.me`, `.logout`, `.login` or

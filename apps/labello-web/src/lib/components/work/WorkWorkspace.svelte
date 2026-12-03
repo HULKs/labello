@@ -1,0 +1,877 @@
+<script lang="ts">
+	import { untrack, type Snippet } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import {
+		ChevronLeft,
+		Fullscreen,
+		Hand,
+		LocateFixed,
+		PanelLeft,
+		PanelRight,
+		SkipForward,
+		ZoomIn
+	} from '@lucide/svelte';
+	import type { QueueChoices, WorkKind, WorkspaceItem } from '#lib/api/contract.js';
+	import type { ActionId } from '#lib/actions/catalog.js';
+	import { offerAction, useActions } from '#lib/actions/registry.svelte.js';
+	import { offerEditingActions, offerViewportActions } from '#lib/canvas/actions.svelte.js';
+	import { bundledEditors, editingFor } from '#lib/canvas/editors/registry.js';
+	import { ImageSource, type ImageFetch } from '#lib/canvas/image-source.svelte.js';
+	import { offerPoseActions } from '#lib/canvas/tools/pose/actions.svelte.js';
+	import { PoseEditor } from '#lib/canvas/tools/pose/editor.svelte.js';
+	import type { EditingTool } from '#lib/canvas/types.js';
+	import { ViewportController } from '#lib/canvas/viewport.svelte.js';
+	import ActionBar from '#lib/components/actions/ActionBar.svelte';
+	import type { BarItem } from '#lib/components/actions/types.js';
+	import ActionButton from '#lib/components/actions/ActionButton.svelte';
+	import OfferedActionButton from '#lib/components/actions/OfferedActionButton.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Drawer } from '#lib/components/ui/drawer/index.js';
+	import { Touchline } from '#lib/components/ui/touchline/index.js';
+	import { createRendererPalette } from '#lib/design/palette.js';
+	import { findFeedback } from '#lib/feedback/feedback.svelte.js';
+	import { canvas as canvasCopy, start, work as copy, workspace } from '#lib/strings/en.js';
+	import { itemContent, sameContent, type WorkContent } from '#lib/work/content.js';
+	import {
+		sameSelection,
+		type ItemIdentity,
+		type WorkCoordinator,
+		type WorkflowSelection
+	} from '#lib/work/coordinator.svelte.js';
+	import { failureNotice } from '#lib/work/failure.js';
+	import { fillViewport } from '#lib/work/fill-viewport.js';
+	import { workflowQuery } from '#lib/work/route.js';
+	import { annotationChanges, sceneFor, withChanges } from '#lib/work/scene/index.js';
+	import {
+		completionCounts,
+		datasetQueries,
+		type WorkspaceReads
+	} from '#lib/work/workspace-data.svelte.js';
+	import { taskById } from '#lib/api/dataset-schema.js';
+	import OutcomeNotice from './OutcomeNotice.svelte';
+	import SaveStatus from './SaveStatus.svelte';
+	import StrandedChanges from './StrandedChanges.svelte';
+	import SwitchSuggestion from './SwitchSuggestion.svelte';
+	import WorkCanvas from './WorkCanvas.svelte';
+	import WorkFeedback from './WorkFeedback.svelte';
+	import WorkflowChooser from './WorkflowChooser.svelte';
+	import WorkflowPanel from './WorkflowPanel.svelte';
+	import WorkInspector from './WorkInspector.svelte';
+
+	/**
+	 * The annotation and review workspace (packages 32 and 33): Workflow panel,
+	 * context bar, the kind's editor on the canvas, Inspector and the decision
+	 * bar with one primary decision. Every decision is a catalogue action that
+	 * calls the work coordinator; every edit goes to the coordinator's draft
+	 * through `WorkCanvas`. Nothing here names an annotation kind.
+	 */
+	let {
+		work,
+		kind,
+		datasetId,
+		selection,
+		imageFetch,
+		reads,
+		passExtras
+	}: {
+		work: WorkCoordinator;
+		kind: WorkKind;
+		datasetId: string;
+		selection: WorkflowSelection | undefined;
+		/** How the claimed image is fetched; the same-origin API by default. */
+		imageFetch?: ImageFetch;
+		/** The dataset reads; the shell's queries by default. */
+		reads?: WorkspaceReads;
+		/** Extra Inspector content for a pass, such as the migration decisions. */
+		passExtras?: Snippet<[{ item: WorkspaceItem; target: ItemIdentity | undefined }]>;
+	} = $props();
+
+	const feedback = findFeedback();
+	const actions = useActions();
+	const wide = new MediaQuery('min-width: 1288px');
+	const compact = new MediaQuery('max-width: 599.98px');
+	// svelte-ignore state_referenced_locally
+	const data = reads ?? datasetQueries(() => datasetId);
+	const schema = $derived(data.schema.data);
+
+	// --- what the route shows ---------------------------------------------------
+
+	const view = $derived(work.viewFor(selection));
+	const draft = $derived(work.draftFor(selection));
+	const started = $derived(work.isActive(selection));
+	const claimed = $derived(view.kind === 'claimed' ? view : undefined);
+	const readOnly = $derived(view.kind === 'readOnly' ? view : undefined);
+	const shown = $derived<WorkspaceItem | undefined>(claimed?.item ?? readOnly?.item);
+	const target = $derived<ItemIdentity | undefined>(
+		shown && selection
+			? { selection, imageId: shown.imageId, assignmentId: shown.assignmentId }
+			: undefined
+	);
+	const confirmation = $derived(claimed?.confirmation);
+	const pass = $derived(selection?.variant ?? 'objects');
+	const task = $derived(taskById(schema, selection?.taskId));
+	const tasks = $derived(
+		(schema?.tasks ?? []).filter(
+			(entry) => entry.enabled && (kind === 'annotation' || entry.review === 'approval')
+		)
+	);
+	const visible = $derived(!!shown && !!selection && (!!readOnly || !!claimed?.displayed));
+	const editorProjection = $derived(shown?.editor ?? undefined);
+
+	// --- editor resolution: the projection's kind against the server's manifest ---
+
+	const kindId = $derived(editorProjection?.kindId);
+	const editing = $derived.by(() => {
+		if (!kindId) return undefined;
+		const manifest = data.capabilities.data;
+		if (manifest) return editingFor(manifest, kindId);
+		const bundled = bundledEditors.find(
+			(module) => module.key.id === kindId && module.key.revision === editorProjection?.kindRevision
+		);
+		return bundled ? { status: 'editable' as const, editor: bundled } : undefined;
+	});
+	const module = $derived(
+		editing?.status === 'editable'
+			? editing.editor
+			: bundledEditors.find((entry) => entry.key.id === kindId)
+	);
+	const adapter = $derived(sceneFor(kindId));
+	const kindReadOnly = $derived(!!kindId && editing?.status !== 'editable');
+
+	const palette = $derived(
+		createRendererPalette(
+			schema?.classes.map((entry) => ({
+				id: entry.classId,
+				name: entry.name,
+				color: entry.color
+			})) ?? (editorProjection?.classIds ?? []).map((id) => ({ id, name: id }))
+		)
+	);
+	const className = (id: string) => palette.byId.get(id)?.name;
+	const labels = (slotId: string) => slotId.replaceAll('_', ' ');
+
+	const editable = $derived(work.editable(target) && !kindReadOnly);
+	const local = $derived<WorkContent | undefined>(
+		draft?.local ?? (shown ? itemContent(shown, kind)?.server : undefined)
+	);
+
+	// --- image and viewport --------------------------------------------------------
+
+	// svelte-ignore state_referenced_locally
+	const source = new ImageSource({ fetch: imageFetch });
+	const controller = new ViewportController();
+	let editor = $state.raw<EditingTool | undefined>();
+	const poseEditor = $derived(editor instanceof PoseEditor ? editor : undefined);
+	let showSuppressed = $state(false);
+	let newClass = $state<string | undefined>();
+
+	$effect(() => {
+		const imageId = visible ? shown?.imageId : undefined;
+		untrack(() => {
+			if (imageId) void source.load({ datasetId, imageId });
+		});
+	});
+	$effect(() => () => source.dispose());
+	$effect(() => {
+		const size = source.original;
+		controller.setImage(size, size ? source.ref?.imageId : undefined);
+	});
+	// New objects default to the workflow's first class.
+	$effect(() => {
+		const classes = task?.classIds ?? editorProjection?.classIds ?? [];
+		if (!newClass || !classes.includes(newClass)) newClass = classes[0];
+	});
+
+	// --- decisions ---------------------------------------------------------------------
+
+	const protecting = $derived(
+		draft?.protection === 'reading' ||
+			draft?.protection === 'readFailed' ||
+			!!draft?.conflict ||
+			draft?.recovery === 'scanning' ||
+			draft?.recovery === 'failed'
+	);
+	const canDecide = $derived(
+		!!claimed?.displayed &&
+			!protecting &&
+			confirmation?.kind !== 'sending' &&
+			confirmation?.kind !== 'conflict'
+	);
+	const sending = $derived(confirmation?.kind === 'sending');
+
+	const objectCount = $derived.by(() => {
+		if (!editorProjection || !local) return 0;
+		return withChanges(editorProjection.annotations, annotationChanges(local)).annotations.length;
+	});
+	const reviewChanged = $derived(
+		local?.kind === 'review' && (local.changes.length > 0 || !!local.comment?.trim())
+	);
+	const primary = $derived<ActionId>(
+		kind === 'review'
+			? reviewChanged
+				? 'submitCorrection'
+				: 'approve'
+			: pass === 'overview'
+				? objectCount === 0
+					? 'confirmNoObjects'
+					: task?.review === 'approval'
+						? 'submitAndNext'
+						: 'confirmAndNext'
+				: 'confirmAndNext'
+	);
+	const primaries: ActionId[] = [
+		'confirmAndNext',
+		'submitAndNext',
+		'confirmNoObjects',
+		'approve',
+		'submitCorrection'
+	];
+	for (const id of primaries) {
+		offerAction(id, {
+			run: () => work.confirm(target),
+			enabled: () => canDecide && primary === id
+		});
+	}
+	const isPrediction = $derived(shown?.source?.kind === 'prelabel');
+	offerAction('acceptSuggestion', {
+		run: () => work.confirm(target),
+		enabled: () => canDecide && isPrediction
+	});
+	offerAction('discardSuggestion', {
+		run: () => work.decide(target, { kind: 'deleteSuggestion' }),
+		enabled: () => canDecide && isPrediction
+	});
+	offerAction('previous', {
+		run: () => work.decide(target, { kind: 'previous' }),
+		enabled: () => canDecide && !!editorProjection?.history.previous
+	});
+	offerAction('skip', {
+		run: () => work.decide(target, { kind: 'skip' }),
+		enabled: () => canDecide
+	});
+	offerAction('reset', {
+		run: () => draft && work.edit(target, draft.original),
+		enabled: () => editable && !!draft && !sameContent(draft.local, draft.original)
+	});
+
+	// --- editing and view actions ------------------------------------------------
+
+	offerViewportActions(controller, { tool: () => editor, source: () => source });
+	offerEditingActions(() => editor);
+	offerPoseActions(() => poseEditor);
+	// The Objects pass decides about one object: deleting a prediction is a
+	// decision (D), and its other objects are context.
+	offerAction('deleteObject', {
+		run: () => editor?.deleteSelected(),
+		enabled: () => pass !== 'objects' && !!editor?.canDelete
+	});
+	offerAction('showSuppressed', {
+		run: () => (showSuppressed = !showSuppressed),
+		enabled: () => !!editorProjection?.suppressed.length
+	});
+
+	// --- panels ------------------------------------------------------------------------
+
+	let workflowOpen = $state(false);
+	let inspectorOpen = $state(false);
+	let workflowCollapsed = $state(false);
+	let inspectorCollapsed = $state(false);
+	let workflowToggle = $state<HTMLButtonElement | null>(null);
+	let inspectorToggle = $state<HTMLButtonElement | null>(null);
+	offerAction('toggleWorkflowPanel', {
+		run: () => {
+			if (wide.current) workflowCollapsed = !workflowCollapsed;
+			else workflowOpen = !workflowOpen;
+		}
+	});
+	offerAction('toggleInspectorPanel', {
+		run: () => {
+			if (wide.current) inspectorCollapsed = !inspectorCollapsed;
+			else inspectorOpen = !inspectorOpen;
+		},
+		enabled: () => !!shown
+	});
+
+	// --- workflows: open, switch, suggest ---------------------------------------------
+
+	const route = $derived(
+		kind === 'review' ? '/datasets/[datasetId]/review' : '/datasets/[datasetId]/annotate'
+	);
+	let pending: WorkflowSelection | undefined;
+	let opened: WorkflowSelection | undefined;
+	let continuing: WorkflowSelection | undefined;
+
+	/** The workflow the next start opens: a clicked one, or the route's. */
+	function opening(): WorkflowSelection {
+		const next = pending ??
+			selection ?? { datasetId, taskId: tasks[0]?.taskId ?? '', kind, variant: 'objects' };
+		pending = undefined;
+		opened = next;
+		return next;
+	}
+
+	function adjacent(step: 1 | -1): WorkflowSelection {
+		const index = tasks.findIndex((entry) => entry.taskId === selection?.taskId);
+		const next = continuing
+			? continuing
+			: tasks.length
+				? {
+						datasetId,
+						taskId: tasks[(index + step + tasks.length) % tasks.length]!.taskId,
+						kind,
+						variant: pass
+					}
+				: (selection ?? { datasetId, taskId: '', kind, variant: pass });
+		continuing = undefined;
+		opened = next;
+		return next;
+	}
+
+	function navigate() {
+		const next = opened;
+		opened = undefined;
+		if (!next || sameSelection(next, selection)) return;
+		const path = resolve(route, { datasetId: next.datasetId });
+		// The path is resolved; only the workflow query is appended.
+		// eslint-disable-next-line svelte/no-navigation-without-resolve
+		void goto(`${path}${workflowQuery(next)}`);
+	}
+
+	offerAction('startWork', {
+		run: () => {
+			work.start(opening());
+			navigate();
+		},
+		// A workflow link may be pressed before it sets `pending`, so listed
+		// workflows keep Start available for the press that opens one.
+		enabled: () => !!(pending ?? selection) || tasks.length > 0
+	});
+	offerAction('nextWorkflow', {
+		run: () => {
+			work.start(adjacent(1));
+			navigate();
+		},
+		enabled: () => tasks.length > 1 || !!continuing
+	});
+	offerAction('previousWorkflow', {
+		run: () => {
+			work.start(adjacent(-1));
+			navigate();
+		},
+		enabled: () => tasks.length > 1
+	});
+
+	function openWorkflow(next: WorkflowSelection) {
+		workflowOpen = false;
+		pending = next;
+		if (!actions.activate('startWork')) pending = undefined;
+	}
+
+	let choices = $state.raw<QueueChoices | undefined>();
+	let stayed = $state.raw<Set<string>>(new Set());
+	/** Stay here quiets the strip until the next item boundary, whatever the server suggests next. */
+	let quietAt = $state(-1);
+	let choicesFor = 0;
+
+	async function refreshChoices(at: WorkflowSelection | undefined, stayHere = false) {
+		if (!at) return;
+		const request = ++choicesFor;
+		const result = await work.queueChoices(at, stayHere);
+		if (request !== choicesFor || !sameSelection(at, selection)) return;
+		if (result?.ok) choices = result.value;
+	}
+
+	// Ask at every item boundary and whenever the queue runs out (A1).
+	$effect(() => {
+		void work.boundaries;
+		const at = selection;
+		const active = started;
+		const empty = view.kind === 'empty';
+		untrack(() => {
+			if (active || empty) void refreshChoices(at);
+		});
+	});
+
+	const suggestion = $derived.by(() => {
+		const suggested = choices?.suggestedTaskId;
+		if (!suggested || !selection || suggested === selection.taskId || stayed.has(suggested))
+			return undefined;
+		if (quietAt === work.boundaries) return undefined;
+		return choices?.workflows.find((entry) => entry.taskId === suggested);
+	});
+
+	function switchTo() {
+		const next = suggestion;
+		if (!next) return;
+		openWorkflow({
+			datasetId,
+			taskId: next.taskId,
+			kind,
+			variant: next.leadingPass ?? 'objects'
+		});
+	}
+
+	function stayHere() {
+		const next = suggestion;
+		if (!next) return;
+		stayed = new Set([...stayed, next.taskId]);
+		quietAt = work.boundaries;
+		void refreshChoices(selection, true);
+	}
+
+	// Continue with other workflows (Settings): an exhausted queue opens the
+	// suggested workflow without a press.
+	$effect(() => {
+		const next = suggestion;
+		const exhausted = view.kind === 'empty' && !!choices?.exhausted;
+		const allowed = !!choices?.continueWithOtherWorkflows;
+		if (!next || !exhausted || !allowed) return;
+		untrack(() => {
+			continuing = {
+				datasetId,
+				taskId: next.taskId,
+				kind,
+				variant: next.leadingPass ?? 'objects'
+			};
+			feedback?.toast(workspace.exhausted.switching(next.name));
+			actions.activate('nextWorkflow');
+		});
+	});
+
+	// "Restored unsaved changes" with Discard, as an undoable toast (8 s).
+	let announcedRestore = 0;
+	$effect(() => {
+		const restored = draft?.restored ?? 0;
+		if (restored <= announcedRestore) return;
+		announcedRestore = restored;
+		untrack(() => {
+			const restoredTarget = target;
+			feedback?.toast(copy.restored, {
+				action: { label: copy.discard, run: () => work.discardRestored(restoredTarget) }
+			});
+		});
+	});
+
+	// --- copy ------------------------------------------------------------------------
+
+	// The bar lists what this item can use; everything stays in command search.
+	const barItems = $derived<BarItem[]>([
+		...(poseEditor ? [{ id: 'toggleOccluded' as const }, { id: 'markNotPresent' as const }] : []),
+		...(isPrediction
+			? [{ id: 'acceptSuggestion' as const }, { id: 'discardSuggestion' as const }]
+			: []),
+		{ id: 'undo' },
+		{ id: 'redo' },
+		...(pass === 'objects' ? [] : [{ id: 'deleteObject' as const }]),
+		{ id: 'loadOriginalDetail' },
+		{ id: 'zoomOut' }
+	]);
+
+	const unavailable = $derived(
+		claimed || !selection
+			? undefined
+			: readOnly
+				? workspace.unavailable.readOnly
+				: started
+					? workspace.unavailable.waiting
+					: workspace.unavailable.notStarted
+	);
+	const progress = $derived(completionCounts(data.progress.data));
+	const moved = $derived(!!draft && isPrediction && !sameContent(draft.local, draft.original));
+	const canCreate = $derived(
+		editable && pass === 'overview' && (kind === 'annotation' || !!editorProjection?.review)
+	);
+</script>
+
+{#snippet workflowList()}
+	{#if schema}
+		<WorkflowPanel
+			{schema}
+			{tasks}
+			{kind}
+			{datasetId}
+			{selection}
+			{choices}
+			{palette}
+			onopen={openWorkflow}
+		/>
+	{:else if data.schema.isError}
+		<p class="px-4 py-3 text-sm text-lb-muted" role="alert">{workspace.schemaUnavailable}</p>
+	{/if}
+{/snippet}
+
+{#snippet inspector()}
+	{#if shown && module}
+		<WorkInspector
+			{module}
+			{editor}
+			image={source.original}
+			{palette}
+			source={shown.source}
+			{moved}
+			classIds={task?.classIds ?? editorProjection?.classIds ?? []}
+			bind:newClass
+			{canCreate}
+		>
+			{#snippet notices()}
+				{#if kindReadOnly}
+					<p class="px-4 text-sm text-lb-muted" role="note">
+						{editing?.status === 'readOnly' ? editing.message : workspace.readOnlyKind}
+					</p>
+				{/if}
+				{#if passExtras}{@render passExtras({ item: shown, target })}{/if}
+			{/snippet}
+			{#snippet footer()}
+				<div class="flex flex-wrap gap-2 border-t border-lb-rule px-4 pt-4">
+					<ActionButton id="reset" />
+					{#if editorProjection?.suppressed.length}
+						<ActionButton
+							id="showSuppressed"
+							variant="quiet"
+							aria-pressed={showSuppressed}
+							label={workspace.showSuppressed}
+						/>
+					{/if}
+				</div>
+			{/snippet}
+		</WorkInspector>
+	{/if}
+{/snippet}
+
+<div
+	use:fillViewport
+	class="flex min-h-0 flex-col"
+	data-testid="work-workspace"
+	data-view={view.kind}
+	data-kind={kind}
+>
+	{#if progress}
+		<Touchline
+			counts={progress.counts}
+			updating={progress.updating}
+			progressHref={resolve('/datasets/[datasetId]', { datasetId })}
+		/>
+	{/if}
+	<div class="flex min-h-0 flex-1">
+		{#if wide.current && !workflowCollapsed && selection}
+			<aside
+				aria-label={workspace.workflowPanel}
+				class="flex w-70 shrink-0 flex-col overflow-y-auto border-r border-lb-rule bg-lb-surface"
+			>
+				<h2 class="px-4 pt-4 pb-1 text-lg font-semibold">{workspace.workflowPanel}</h2>
+				{@render workflowList()}
+			</aside>
+		{/if}
+
+		<div class="flex min-w-0 flex-1 flex-col">
+			<!-- Context bar: pass, kind and workflow, save state, view tools -->
+			<div
+				class="flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 border-b border-lb-rule bg-lb-surface px-2 py-1 sm:flex-nowrap sm:py-0"
+			>
+				{#if selection}
+					<ActionButton
+						id="toggleWorkflowPanel"
+						variant="quiet"
+						iconOnly
+						bind:ref={workflowToggle}
+						aria-expanded={wide.current ? !workflowCollapsed : workflowOpen}
+					>
+						{#snippet icon()}<PanelLeft aria-hidden="true" />{/snippet}
+					</ActionButton>
+				{/if}
+				<div
+					class="order-first flex min-w-0 basis-full flex-col items-center px-2 text-center sm:order-none sm:flex-1 sm:basis-auto"
+				>
+					<h1 class="text-lg leading-tight font-semibold text-lb-ink">
+						{selection ? workspace.title(pass) : workspace.destination[kind]}
+					</h1>
+					{#if selection}
+						<p class="flex max-w-full min-w-0 items-center gap-2 text-sm text-lb-muted">
+							<span class="truncate" title={selection.taskId}>
+								{workspace.contextLine(
+									kindId ? workspace.kindName(kindId) : task ? workspace.kindName(task.kindId) : '',
+									task?.name ?? selection.taskId
+								)}
+							</span>
+							<span class="shrink-0"><SaveStatus {draft} /></span>
+						</p>
+					{/if}
+				</div>
+				{#if visible}
+					<div
+						role="toolbar"
+						aria-label={workspace.viewTools}
+						class="mx-auto flex items-center sm:mx-0"
+					>
+						<ActionButton id="togglePan" variant="quiet" iconOnly>
+							{#snippet icon()}<Hand aria-hidden="true" />{/snippet}
+						</ActionButton>
+						<ActionButton id="fit" variant="quiet" iconOnly>
+							{#snippet icon()}<Fullscreen aria-hidden="true" />{/snippet}
+						</ActionButton>
+						<ActionButton id="zoomIn" variant="quiet" iconOnly>
+							{#snippet icon()}<ZoomIn aria-hidden="true" />{/snippet}
+						</ActionButton>
+						<ActionButton id="refocus" variant="quiet" iconOnly>
+							{#snippet icon()}<LocateFixed aria-hidden="true" />{/snippet}
+						</ActionButton>
+					</div>
+					<ActionButton
+						id="toggleInspectorPanel"
+						variant="quiet"
+						iconOnly
+						bind:ref={inspectorToggle}
+						aria-expanded={wide.current ? !inspectorCollapsed : inspectorOpen}
+					>
+						{#snippet icon()}<PanelRight aria-hidden="true" />{/snippet}
+					</ActionButton>
+				{/if}
+			</div>
+
+			<!-- Canvas well -->
+			<div class="flex min-h-0 flex-1 flex-col bg-lb-ground">
+				{#if !shown}
+					<div
+						class="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto px-4 py-6 sm:px-10 sm:py-12"
+					>
+						<StrandedChanges {work} {selection} />
+						{#if !selection}
+							<WorkflowChooser {kind}>
+								{@render workflowList()}
+								{#if schema && !tasks.length}
+									<div class="p-4">
+										<OutcomeNotice
+											state="pending"
+											title={workspace.noWorkflows.title}
+											body={workspace.noWorkflows.body}
+										>
+											{#snippet actions()}
+												<Button href={resolve('/datasets')}>{start.choose}</Button>
+											{/snippet}
+										</OutcomeNotice>
+									</div>
+								{/if}
+							</WorkflowChooser>
+						{:else if !started}
+							<OutcomeNotice
+								state="pending"
+								title={copy.notStarted.title}
+								body={copy.notStarted.body}
+							>
+								{#snippet actions()}
+									<ActionButton
+										id="startWork"
+										variant="primary"
+										label={kind === 'review' ? workspace.startReview : undefined}
+									/>
+								{/snippet}
+							</OutcomeNotice>
+						{:else if view.kind === 'idle' || view.kind === 'acquiring'}
+							<p role="status" class="text-lb-muted">{copy.acquiring}</p>
+						{:else if view.kind === 'empty'}
+							<OutcomeNotice
+								state="complete"
+								title={choices?.exhausted ? workspace.exhausted.title : copy.empty.title}
+								body={choices?.exhausted ? workspace.exhausted.body : copy.empty.body}
+							>
+								{#snippet actions()}
+									<OfferedActionButton id="checkForWork" run={() => work.checkAgain(selection)} />
+								{/snippet}
+							</OutcomeNotice>
+						{:else if view.kind === 'blocked'}
+							{@const notice = copy.blocked[view.reason]}
+							<OutcomeNotice state="warning" title={notice.title} body={notice.body}>
+								{#snippet actions()}
+									<OfferedActionButton id="checkForWork" run={() => work.checkAgain(selection)} />
+								{/snippet}
+							</OutcomeNotice>
+						{:else if view.kind === 'retryLater'}
+							<OutcomeNotice
+								state="progress"
+								title={copy.retryLater.title}
+								body={copy.retryLater.body}
+							>
+								{#snippet actions()}
+									<OfferedActionButton
+										id="checkForWork"
+										label={copy.checkNow}
+										run={() => work.checkAgain(selection)}
+									/>
+								{/snippet}
+							</OutcomeNotice>
+						{:else if view.kind === 'failed'}
+							{@const notice = failureNotice(view.failure)}
+							<OutcomeNotice
+								state="danger"
+								urgent
+								title={notice.title}
+								body={notice.body}
+								reference={notice.reference}
+							>
+								{#snippet actions()}
+									<OfferedActionButton
+										id="checkForWork"
+										label={copy.retry}
+										run={() => work.checkAgain(selection)}
+									/>
+								{/snippet}
+							</OutcomeNotice>
+						{/if}
+					</div>
+				{:else}
+					<section
+						aria-label={canvasCopy.label}
+						class="relative flex min-h-0 flex-1 flex-col"
+						data-testid="work-item"
+						data-image={shown.imageId}
+					>
+						<StrandedChanges {work} {selection} />
+						{#if readOnly}
+							<div class="border-b border-lb-rule bg-lb-surface px-4 py-3">
+								<OutcomeNotice
+									state="pending"
+									title={copy.takeover.title}
+									body={readOnly.takeover.kind === 'lost' ? copy.takeover.lost : copy.takeover.body}
+								>
+									{#snippet actions()}
+										<OfferedActionButton
+											id="takeOver"
+											variant="primary"
+											busy={readOnly.takeover.kind === 'sending'}
+											run={() => target && work.takeOver(target)}
+										/>
+										<OfferedActionButton id="checkForWork" run={() => work.checkAgain(selection)} />
+									{/snippet}
+								</OutcomeNotice>
+							</div>
+						{:else if claimed && !claimed.displayed}
+							<p role="status" class="px-4 py-3 text-lb-muted">{copy.opening}</p>
+						{:else if draft?.protection === 'reading'}
+							<p role="status" class="px-4 py-3 text-lb-muted">{copy.protection.reading}</p>
+						{/if}
+						{#if visible && module && adapter && local}
+							<WorkCanvas
+								item={shown}
+								{kind}
+								{local}
+								{editable}
+								{module}
+								{adapter}
+								{source}
+								{controller}
+								{palette}
+								{labels}
+								classId={newClass}
+								{showSuppressed}
+								{className}
+								bind:editor
+								onedit={(content: WorkContent) => work.edit(target, content)}
+							>
+								{#snippet status({ phase })}
+									<div class="absolute inset-0 grid place-items-center p-6 text-center">
+										{#if phase === 'failed'}
+											<div class="flex flex-col items-center gap-3" role="alert">
+												<p class="font-semibold text-lb-ink">{canvasCopy.unavailable}</p>
+												<p class="text-sm text-lb-muted">{canvasCopy.unavailableBody}</p>
+												<Button class="pointer-events-auto" onclick={() => source.retry()}>
+													{canvasCopy.retry}
+												</Button>
+											</div>
+										{:else}
+											<p class="text-lb-muted" role="status">{canvasCopy.loading}</p>
+										{/if}
+									</div>
+								{/snippet}
+							</WorkCanvas>
+						{/if}
+					</section>
+				{/if}
+			</div>
+		</div>
+
+		{#if wide.current && !inspectorCollapsed && shown}
+			<aside
+				aria-label={workspace.inspector}
+				class="flex w-80 shrink-0 flex-col overflow-y-auto border-l border-lb-rule bg-lb-surface"
+			>
+				<h2 class="px-4 pt-4 text-lg font-semibold">{workspace.inspector}</h2>
+				{@render inspector()}
+			</aside>
+		{/if}
+	</div>
+
+	{#if suggestion && selection}
+		<SwitchSuggestion
+			opportunity={suggestion}
+			{kind}
+			review={taskById(schema, suggestion.taskId)?.review === 'approval'}
+			onswitch={switchTo}
+			onstay={stayHere}
+		/>
+	{/if}
+
+	<!-- Decision bar: one primary decision, always bottom right -->
+	<div
+		class="flex min-h-16 shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 border-t border-lb-rule bg-lb-surface px-2 py-2 sm:px-4"
+	>
+		{#if selection}
+			<div role="toolbar" aria-label={workspace.decisions} class="flex items-center gap-2">
+				<ActionButton id="previous" iconOnly={!wide.current}>
+					{#snippet icon()}<ChevronLeft aria-hidden="true" />{/snippet}
+				</ActionButton>
+				<ActionButton id="skip" iconOnly={!wide.current}>
+					{#snippet icon()}<SkipForward aria-hidden="true" />{/snippet}
+				</ActionButton>
+			</div>
+			{#if visible}
+				<!-- The bar measures labels in an invisible row; keep that row from widening the page. -->
+				<div class="relative max-w-[40%] min-w-11 flex-1 overflow-x-clip px-0.5 py-1">
+					<ActionBar label={workspace.editTools} items={barItems} />
+				</div>
+			{/if}
+		{/if}
+		<WorkFeedback
+			{work}
+			{selection}
+			{draft}
+			{target}
+			{confirmation}
+			{unavailable}
+			unavailableId="decision-unavailable"
+		/>
+		<!-- Announce only for the workflow this route shows and the coordinator holds. -->
+		<p class="sr-only" role="status" data-testid="work-status">{started ? work.status : ''}</p>
+		<ActionButton
+			id={primary}
+			variant="primary"
+			size="decision"
+			class="ml-auto min-w-0 px-3 sm:min-w-40 sm:px-5"
+			showShortcut={!compact.current}
+			busy={sending}
+			describedBy={unavailable ? 'decision-unavailable' : undefined}
+		/>
+	</div>
+</div>
+
+{#if !wide.current}
+	<Drawer
+		bind:open={workflowOpen}
+		side="left"
+		title={workspace.workflowPanel}
+		toggleAction="toggleWorkflowPanel"
+		returnFocus={() => workflowToggle}
+	>
+		{@render workflowList()}
+	</Drawer>
+	<Drawer
+		bind:open={inspectorOpen}
+		side="right"
+		title={workspace.inspector}
+		toggleAction="toggleInspectorPanel"
+		returnFocus={() => inspectorToggle}
+	>
+		{@render inspector()}
+	</Drawer>
+{/if}

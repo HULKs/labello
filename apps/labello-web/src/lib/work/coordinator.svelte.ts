@@ -3,10 +3,12 @@ import type {
 	AnnotationBlockReason,
 	AnnotationCommand,
 	AnnotationIntent,
-	BoxGeometry,
 	ClaimBlockReason,
 	ErrorEnvelope,
-	ObjectSource,
+	ExclusionCategory,
+	QueueChoices,
+	WorkKind,
+	WorkPass,
 	WorkspaceDeparture,
 	WorkspaceItem,
 	WorkspaceOutcome,
@@ -16,20 +18,60 @@ import {
 	compareGenerations,
 	draftKey,
 	draftSchema,
-	objectIdentity,
-	sameBox,
+	payloadContent,
+	payloadFor,
 	type DraftRecord,
 	type RecoverableDraft
 } from '#lib/drafts/record.js';
 import { indexedDbDraftStore, type DraftSlot, type DraftStore } from '#lib/drafts/store.js';
 import { work as copy } from '#lib/strings/en.js';
+import {
+	baseFingerprint,
+	cloneContent,
+	isGeometry,
+	itemContent,
+	objectOf,
+	sameContent,
+	type WorkContent
+} from './content.js';
 import { guardCleared, type BarrierState, type GuardResult } from './session-guard.js';
 
-/** The workflow a route shows: the bounding-box Objects pass of one task. */
+export type { WorkContent } from './content.js';
+
+/**
+ * The workflow a route shows: one task's pass for one role. `kind` defaults
+ * to annotation and `variant` to the Objects pass, the box slice's workflow.
+ */
 export interface WorkflowSelection {
 	datasetId: string;
 	taskId: string;
+	kind?: WorkKind;
+	variant?: WorkPass;
 }
+
+export function kindOf(selection: WorkflowSelection): WorkKind {
+	return selection.kind ?? 'annotation';
+}
+
+export function passOf(selection: WorkflowSelection): WorkPass {
+	return selection.variant ?? 'objects';
+}
+
+/**
+ * A decision on the displayed item. `confirm` is the primary decision of
+ * every pass and role (Confirm & next, Submit & next, Confirm no objects,
+ * Approve, Submit correction, Save object); the intent follows from the
+ * item and the draft. The others are the decision bar's secondary commands.
+ */
+export type Decision =
+	| { kind: 'confirm' }
+	| { kind: 'skip' }
+	| { kind: 'previous' }
+	| { kind: 'forward' }
+	/** Exclude a conversion guide with an audited reason. Terminal. */
+	| { kind: 'exclude'; reason: ExclusionCategory; note: string | null }
+	/** Agree that a predicted object is not there. */
+	| { kind: 'deleteSuggestion' };
 
 /** The object a decision is about, as the user saw it. */
 export interface ItemIdentity {
@@ -40,11 +82,11 @@ export interface ItemIdentity {
 
 export type Confirmation =
 	| { kind: 'idle' }
-	| { kind: 'sending'; operationId: string }
+	| { kind: 'sending'; operationId: string; decision?: Decision['kind'] }
 	/** A stale revision: nothing was recorded. */
 	| { kind: 'conflict'; envelope: ErrorEnvelope }
 	/** The outcome is unknown; a retry resends the same command with the same operation ID. */
-	| { kind: 'unreachable'; operationId: string }
+	| { kind: 'unreachable'; operationId: string; decision?: Decision['kind'] }
 	| { kind: 'blocked'; reason: AnnotationBlockReason }
 	| { kind: 'failed'; failure: ApiFailure };
 
@@ -82,12 +124,12 @@ export type Protection =
 
 export interface DraftState {
 	assignmentId: string;
-	/** The committed geometry the confirmation's edit is relative to. */
-	original: BoxGeometry;
-	/** What the server holds: its draft, or the committed geometry. */
-	server: BoxGeometry;
+	/** The committed content the confirmation's edit is relative to. */
+	original: WorkContent;
+	/** What the server holds: its draft, or the committed content. */
+	server: WorkContent;
 	/** What the user sees and edits. */
-	local: BoxGeometry;
+	local: WorkContent;
 	/** Local edit generation; each edit increments it. */
 	sequence: number;
 	/** The highest generation committed on this device. */
@@ -102,13 +144,13 @@ export interface DraftState {
 	deviceRevision?: string;
 	/** Increments each time a device record was restored automatically. */
 	restored: number;
-	/** The geometry to return to when the user discards restored changes. */
-	beforeRestore?: BoxGeometry;
+	/** The content to return to when the user discards restored changes. */
+	beforeRestore?: WorkContent;
 	/**
 	 * This work's device record, not restored automatically because the
 	 * server content moved on since it was written. Awaits a choice.
 	 */
-	conflict?: BoxGeometry;
+	conflict?: WorkContent;
 	/**
 	 * The scan for this object's records under other leases (recovery):
 	 * `scanning` and `failed` block confirming and make leaving ask, so an
@@ -142,7 +184,8 @@ export interface StrandedInput {
 	/** The lease the input was made under, when known. */
 	assignmentId?: string;
 	generation?: string;
-	geometry: BoxGeometry;
+	/** The input: geometry in an Objects pass, changes otherwise. */
+	geometry: WorkContent;
 	/** The device record an `earlierSession` entry shows. */
 	device?: { key: string; revision: string };
 }
@@ -188,7 +231,14 @@ export function sameSelection(
 	a: WorkflowSelection | undefined,
 	b: WorkflowSelection | undefined
 ): boolean {
-	return !!a && !!b && a.datasetId === b.datasetId && a.taskId === b.taskId;
+	return (
+		!!a &&
+		!!b &&
+		a.datasetId === b.datasetId &&
+		a.taskId === b.taskId &&
+		kindOf(a) === kindOf(b) &&
+		passOf(a) === passOf(b)
+	);
 }
 
 /** Cross-tab notice that a lease moved. Carries identifiers only. */
@@ -255,6 +305,8 @@ interface Current {
 	pendingSave?: Pending;
 	/** An unanswered confirmation, resent unchanged by Retry. */
 	pendingConfirm?: AnnotationCommand;
+	/** The decision the unanswered confirmation carries. */
+	pendingDecision?: Decision['kind'];
 	/** The edit generation the pending confirmation carries. */
 	confirmCovers: number;
 	saveAttempts: number;
@@ -264,7 +316,7 @@ interface Current {
 interface Pending {
 	body: AnnotationCommand;
 	sequence: number;
-	geometry: BoxGeometry;
+	geometry: WorkContent;
 }
 
 /**
@@ -285,50 +337,24 @@ function newVisit(): Visit {
 
 const inactive: WorkView = { kind: 'idle' };
 
+/** The draft-save intent for `content`: an annotation draft, or a reviewer's proposal. */
+function saveIntent(content: WorkContent): AnnotationIntent {
+	switch (content.kind) {
+		case 'review':
+			return { kind: 'saveReviewDraft', changes: content.changes, comment: content.comment };
+		case 'overview':
+			return { kind: 'saveDraft', draft: { kind: 'overview', changes: content.changes } };
+		default:
+			return { kind: 'saveDraft', draft: { kind: 'object', geometry: content } };
+	}
+}
+
 function unsaved(draft: DraftState | undefined): boolean {
 	return !!draft && draft.sequence > Math.max(draft.deviceSequence, draft.serverSequence);
 }
 
 /** An answer that arrived after the epoch it was requested in ended. */
 const obsolete: unique symbol = Symbol('obsolete');
-
-function boxes(
-	item: WorkspaceItem
-): { original: BoxGeometry; server: BoxGeometry; version: number | null } | undefined {
-	const editor = item.editor;
-	const source = item.source;
-	if (!editor || !source) return undefined;
-	let original: BoxGeometry | undefined;
-	let version: number | null = null;
-	if (source.kind === 'annotation') {
-		const annotation = editor.annotations.find(
-			(entry) => entry.annotationId === source.annotationId
-		);
-		if (annotation?.geometry.kind === 'box') {
-			original = annotation.geometry;
-			version = annotation.version;
-		}
-	} else if (source.kind === 'prelabel') {
-		const suggestion = editor.suggestions.find(
-			(entry) => entry.suggestionId === source.suggestionId
-		);
-		if (suggestion?.geometry.kind === 'box') original = suggestion.geometry;
-	}
-	if (!original) return undefined;
-	const draft = editor.draft;
-	const server =
-		draft?.kind === 'object' && draft.geometry.kind === 'box' ? draft.geometry : original;
-	return { original: { ...original }, server: { ...server }, version };
-}
-
-/** The server content a device record is relative to (`DraftRecord.base`). */
-function baseFingerprint(
-	source: ObjectSource,
-	version: number | null,
-	server: BoxGeometry
-): string {
-	return JSON.stringify([source, version, [server.x, server.y, server.width, server.height]]);
-}
 
 /**
  * The one browser command coordinator (decision 13, F6, F8). It owns every
@@ -369,6 +395,11 @@ export class WorkCoordinator {
 	 * after WorkGuard asked.
 	 */
 	stranded = $state<StrandedInput[]>([]);
+	/**
+	 * Item boundaries passed in this tab: confirmations and review decisions
+	 * that advanced. The workspace asks for queue choices at each (A1).
+	 */
+	boundaries = $state(0);
 
 	#api: LabelloApi;
 	#scheduler: Scheduler;
@@ -578,12 +609,12 @@ export class WorkCoordinator {
 		void this.#enqueue(() => this.#takeOver(epoch, visit, selection, view.item));
 	}
 
-	/** Record a local edit of the displayed box. Not a server command: autosave follows. */
-	edit(target: ItemIdentity | undefined, geometry: BoxGeometry): void {
+	/** Record a local edit of the displayed item. Not a server command: autosave follows. */
+	edit(target: ItemIdentity | undefined, geometry: WorkContent): void {
 		if (!this.editable(target)) return;
 		const draft = this.draft;
-		if (!draft || sameBox(draft.local, geometry)) return;
-		draft.local = { ...geometry };
+		if (!draft || sameContent(draft.local, geometry)) return;
+		draft.local = cloneContent(geometry);
 		draft.sequence += 1;
 		this.#persist();
 		this.#scheduleSave(serverSaveDelay);
@@ -681,6 +712,15 @@ export class WorkCoordinator {
 	 * displayed object of the active workflow on the current route.
 	 */
 	confirm(target: ItemIdentity | undefined): void {
+		this.decide(target, { kind: 'confirm' });
+	}
+
+	/**
+	 * Decide on the item the user sees: the primary decision, Skip, Previous,
+	 * forward, or a terminal exclusion. One at a time, like a confirmation:
+	 * a lost answer is resent unchanged by Retry, whatever was asked for.
+	 */
+	decide(target: ItemIdentity | undefined, decision: Decision): void {
 		const view = this.view;
 		const current = this.#current;
 		if (!target || view.kind !== 'claimed' || !view.displayed || !current) return;
@@ -695,8 +735,33 @@ export class WorkCoordinator {
 		this.#cancelSave = undefined;
 		// Reuse the unanswered confirmation's operation ID: Retry resends it unchanged.
 		const operationId = current.pendingConfirm?.operationId ?? this.#newOperationId();
-		this.#setConfirmation({ kind: 'sending', operationId });
-		void this.#enqueueInput(() => this.#confirm(this.#epoch, current, operationId));
+		const kind = current.pendingDecision ?? decision.kind;
+		this.#setConfirmation({ kind: 'sending', operationId, decision: kind });
+		void this.#enqueueInput(() => this.#confirm(this.#epoch, current, operationId, decision));
+	}
+
+	/**
+	 * The account's queue choices for the active workflow at an item boundary
+	 * (A1): ranked workflows, an optional switch and exhaustion. `stayHere`
+	 * dismisses a suggestion and starts a new dwell. Reads only; never claims.
+	 */
+	async queueChoices(
+		selection: WorkflowSelection | undefined,
+		stayHere = false
+	): Promise<ApiResult<QueueChoices> | undefined> {
+		if (!selection || !this.isActive(selection)) return undefined;
+		const token = this.#visit.token;
+		if (!token) return undefined;
+		return this.#api.queueChoices({
+			selection: {
+				datasetId: selection.datasetId,
+				taskId: selection.taskId,
+				kind: kindOf(selection),
+				variant: passOf(selection),
+				workspaceToken: token
+			},
+			stayHere
+		});
 	}
 
 	/**
@@ -982,8 +1047,8 @@ export class WorkCoordinator {
 			await this.#leave({
 				datasetId: selection.datasetId,
 				taskId: selection.taskId,
-				kind: 'annotation',
-				variant: 'objects',
+				kind: kindOf(selection),
+				variant: passOf(selection),
 				workspaceToken: token,
 				transferred: Object.fromEntries(visit.transferred)
 			});
@@ -1024,7 +1089,7 @@ export class WorkCoordinator {
 		return {
 			workspaceToken: current.token,
 			generation: current.item.generation,
-			kind: 'annotation',
+			kind: kindOf(current.selection),
 			item: {
 				datasetId: current.selection.datasetId,
 				taskId: current.item.taskId,
@@ -1040,18 +1105,18 @@ export class WorkCoordinator {
 	 */
 	#slotFor(selection: WorkflowSelection, item: WorkspaceItem): DraftSlot | undefined {
 		const owner = this.#owner;
-		const source = item.source;
-		if (!owner || !source) return undefined;
+		const object = objectOf(item.source);
+		if (!owner || !object) return undefined;
 		return {
 			owner: { origin: this.#origin, userId: owner },
 			target: {
 				datasetId: selection.datasetId,
 				taskId: item.taskId,
 				imageId: item.imageId,
-				object: objectIdentity(source),
+				object,
 				assignmentId: item.assignmentId,
 				generation: item.generation,
-				kind: 'annotation',
+				kind: kindOf(selection),
 				variant: item.variant
 			}
 		};
@@ -1085,7 +1150,7 @@ export class WorkCoordinator {
 		const fresh = found.filter((record) => {
 			const id = `device:${record.key}:${record.revision}`;
 			if (this.#settled.has(id) || this.stranded.some((entry) => entry.id === id)) return false;
-			return !server || !sameBox(record.geometry, server);
+			return !server || !sameContent(record.geometry, server);
 		});
 		if (fresh.length === 0) return;
 		this.stranded = [
@@ -1098,7 +1163,7 @@ export class WorkCoordinator {
 				object: slot.target.object,
 				assignmentId: record.assignmentId,
 				generation: record.generation,
-				geometry: { ...record.geometry },
+				geometry: cloneContent(record.geometry),
 				device: { key: record.key, revision: record.revision }
 			}))
 		];
@@ -1124,8 +1189,8 @@ export class WorkCoordinator {
 				selection: {
 					datasetId: selection.datasetId,
 					taskId: selection.taskId,
-					kind: 'annotation',
-					variant: 'objects',
+					kind: kindOf(selection),
+					variant: passOf(selection),
 					workspaceToken: token.value
 				}
 			})
@@ -1183,7 +1248,7 @@ export class WorkCoordinator {
 		const target: WorkspaceTarget = {
 			workspaceToken: token,
 			generation: claimed.generation,
-			kind: 'annotation',
+			kind: kindOf(selection),
 			item: {
 				datasetId: selection.datasetId,
 				taskId: claimed.taskId,
@@ -1218,13 +1283,13 @@ export class WorkCoordinator {
 			{ kind: 'claimed', item, displayed: true, confirmation: { kind: 'idle' } },
 			announce
 		);
-		const found = boxes(item);
+		const found = itemContent(item, kindOf(selection));
 		if (!found) return;
 		this.draft = {
 			assignmentId: item.assignmentId,
 			original: found.original,
 			server: found.server,
-			local: { ...found.server },
+			local: cloneContent(found.server),
 			sequence: 0,
 			deviceSequence: 0,
 			serverSequence: 0,
@@ -1260,21 +1325,21 @@ export class WorkCoordinator {
 		if (this.draft !== draft || this.#current !== current) return;
 		draft.protection = 'ready';
 		if (!stored) return;
-		const geometry = stored.payload.geometry;
+		const geometry = payloadContent(stored.payload);
 		draft.deviceRevision = stored.revision;
-		if (sameBox(geometry, draft.server)) return;
+		if (sameContent(geometry, draft.server)) return;
 		const source = current.item.source;
-		const found = boxes(current.item);
-		if (!source || !found) return;
+		const found = itemContent(current.item, kindOf(current.selection));
+		if (!found) return;
 		if (stored.base === baseFingerprint(source, found.version, found.server)) {
-			draft.beforeRestore = { ...draft.local };
-			draft.local = { ...geometry };
+			draft.beforeRestore = cloneContent(draft.local);
+			draft.local = cloneContent(geometry);
 			draft.sequence = 1;
 			draft.deviceSequence = 1;
 			draft.restored += 1;
 			this.#scheduleSave(0);
 		} else {
-			draft.conflict = { ...geometry };
+			draft.conflict = cloneContent(geometry);
 		}
 	}
 
@@ -1298,7 +1363,7 @@ export class WorkCoordinator {
 					object: slot.target.object,
 					assignmentId: slot.target.assignmentId,
 					generation: slot.target.generation,
-					geometry: { ...draft.local }
+					geometry: cloneContent(draft.local)
 				}
 			];
 		}
@@ -1330,7 +1395,7 @@ export class WorkCoordinator {
 		const result = await this.#api.takeOverWork({
 			workspaceToken: token,
 			generation: observed.generation,
-			kind: 'annotation',
+			kind: kindOf(selection),
 			item: {
 				datasetId: selection.datasetId,
 				taskId: observed.taskId,
@@ -1406,11 +1471,11 @@ export class WorkCoordinator {
 	#rebase(current: Current, item: WorkspaceItem): void {
 		current.item = item;
 		const draft = this.draft;
-		const found = boxes(item);
+		const found = itemContent(item, kindOf(current.selection));
 		if (!draft || !found) return;
 		draft.original = found.original;
 		draft.server = found.server;
-		if (draft.sequence <= draft.serverSequence) draft.local = { ...found.server };
+		if (draft.sequence <= draft.serverSequence) draft.local = cloneContent(found.server);
 		const view = this.view;
 		if (view.kind === 'claimed') this.view = { ...view, item };
 	}
@@ -1451,13 +1516,13 @@ export class WorkCoordinator {
 				this.#retrySaveLater(current, draft);
 				return;
 			}
-			const geometry = { ...draft.local };
+			const geometry = cloneContent(draft.local);
 			pending = {
 				body: {
 					target: this.#targetOf(current),
 					expectedRevision: revision,
 					operationId: this.#newOperationId(),
-					intent: { kind: 'saveDraft', draft: { kind: 'object', geometry } }
+					intent: saveIntent(geometry)
 				},
 				sequence: draft.sequence,
 				geometry
@@ -1473,7 +1538,7 @@ export class WorkCoordinator {
 			current.saveAttempts = 0;
 			if (pending.sequence > draft.serverSequence) {
 				draft.serverSequence = pending.sequence;
-				draft.server = { ...pending.geometry };
+				draft.server = cloneContent(pending.geometry);
 			}
 			// The server has everything up to this edit: its device record is synced.
 			// A newer edit keeps the record (`#discardDeviceRecord` checks).
@@ -1550,14 +1615,14 @@ export class WorkCoordinator {
 	async #writeLoop(current: Current, draft: DraftState): Promise<void> {
 		const slot = this.#slot(current);
 		const source = current.item.source;
-		if (!slot || !source) return;
+		if (!slot) return;
 		this.#writing = true;
 		try {
 			do {
 				this.#writeAgain = false;
 				if (draft.protection !== 'ready' || draft.sequence <= draft.deviceSequence) break;
 				const sequence = draft.sequence;
-				const found = boxes(current.item);
+				const found = itemContent(current.item, kindOf(current.selection));
 				const record: DraftRecord = {
 					schema: draftSchema,
 					key: draftKey(slot.owner, slot.target),
@@ -1566,7 +1631,7 @@ export class WorkCoordinator {
 					base: baseFingerprint(source, found?.version ?? null, draft.server),
 					revision: this.#nextRevision(),
 					updatedAt: this.#now(),
-					payload: { kind: 'objectBox', geometry: { ...draft.local } }
+					payload: payloadFor(cloneContent(draft.local))
 				};
 				draft.device = 'writing';
 				try {
@@ -1628,18 +1693,58 @@ export class WorkCoordinator {
 		return true;
 	}
 
-	#confirmIntent(current: Current, draft: DraftState | undefined): AnnotationIntent {
-		const source = current.item.source;
+	#confirmIntent(
+		current: Current,
+		draft: DraftState | undefined,
+		decision: Decision
+	): AnnotationIntent {
 		const local = draft?.local;
-		const changed = !!draft && !!local && !sameBox(local, draft.original);
+		const changed = !!draft && !!local && !sameContent(local, draft.original);
+		switch (decision.kind) {
+			case 'previous':
+			case 'forward':
+				return { kind: decision.kind };
+			case 'deleteSuggestion':
+				return { kind: 'confirmSuggestionDeletion' };
+			case 'exclude':
+				return {
+					kind: 'resolveGuide',
+					disposition: { kind: 'exclude', reason: decision.reason, note: decision.note },
+					reconcileVersion: this.#reconcileVersion(current)
+				};
+			case 'skip': {
+				// Skip saves partial work and releases the item; a reviewer's skip carries nothing.
+				if (kindOf(current.selection) === 'review' || !local || !changed) {
+					return { kind: 'skip', draft: null };
+				}
+				const save = saveIntent(cloneContent(local));
+				return { kind: 'skip', draft: save.kind === 'saveDraft' ? save.draft : null };
+			}
+			case 'confirm':
+				break;
+		}
+		if (local?.kind === 'review') {
+			return local.changes.length === 0 && !local.comment
+				? { kind: 'approveUnchanged' }
+				: { kind: 'submitCorrection', changes: local.changes, comment: local.comment };
+		}
+		if (local?.kind === 'overview') return { kind: 'confirm', changes: local.changes };
+		const source = current.item.source;
+		if (source?.kind === 'migration' && local && isGeometry(local)) {
+			return {
+				kind: 'resolveGuide',
+				disposition: { kind: 'skeleton', geometry: cloneContent(local) },
+				reconcileVersion: this.#reconcileVersion(current)
+			};
+		}
 		if (source?.kind === 'prelabel') {
 			return {
 				kind: 'confirmSuggestion',
 				annotationId: this.#newOperationId(),
-				geometry: changed && local ? { ...local } : null
+				geometry: changed && local && isGeometry(local) ? cloneContent(local) : null
 			};
 		}
-		if (source?.kind === 'annotation' && changed && local) {
+		if (source?.kind === 'annotation' && changed && local && isGeometry(local)) {
 			const annotation = current.item.editor?.annotations.find(
 				(entry) => entry.annotationId === source.annotationId
 			);
@@ -1651,7 +1756,7 @@ export class WorkCoordinator {
 							kind: 'edit',
 							annotationId: annotation.annotationId,
 							expectedVersion: annotation.version,
-							geometry: { ...local }
+							geometry: cloneContent(local)
 						}
 					]
 				};
@@ -1660,11 +1765,46 @@ export class WorkCoordinator {
 		return { kind: 'confirm', changes: [] };
 	}
 
-	async #confirm(epoch: number, current: Current, operationId: string): Promise<void> {
+	/** A changed guide is resolved against the version the user saw. */
+	#reconcileVersion(current: Current): number | null {
+		const guide = current.item.editor?.guide;
+		return guide?.requiresReconciliation ? guide.annotation.version : null;
+	}
+
+	/** Leave the item on screen and open the next one (a review decision, a skip). */
+	async #advance(epoch: number, current: Current, announce: string, status: string) {
+		if (this.#current !== current || epoch !== this.#epoch) return;
+		this.#dropItem();
+		if (!this.#active) return;
+		this.status = status;
+		const next = this.#beginAcquire();
+		this.view = { kind: 'acquiring' };
+		await this.#acquire(next, 0, announce);
+	}
+
+	async #confirm(
+		epoch: number,
+		current: Current,
+		operationId: string,
+		decision: Decision = { kind: 'confirm' }
+	): Promise<void> {
 		if (this.#current !== current) return;
 		const draft = this.draft;
 		let body = current.pendingConfirm;
 		if (!body) {
+			if (
+				(decision.kind === 'previous' || decision.kind === 'forward') &&
+				draft &&
+				draft.sequence > draft.serverSequence
+			) {
+				// History moves only between saved items: send the edit first.
+				await this.#saveOnce(current, draft);
+				if (this.#current !== current) return;
+				if (draft.sequence > draft.serverSequence) {
+					this.#setConfirmation({ kind: 'failed', failure: { kind: 'unreachable' } });
+					return;
+				}
+			}
 			const revision = await this.#revision(current);
 			if (this.#current !== current) return;
 			if (!revision) {
@@ -1675,7 +1815,7 @@ export class WorkCoordinator {
 				target: this.#targetOf(current),
 				expectedRevision: revision,
 				operationId,
-				intent: this.#confirmIntent(current, draft)
+				intent: this.#confirmIntent(current, draft, decision)
 			};
 			if (draft && draft.recovery === 'failed') {
 				// The scan behind this confirmation failed: nothing was sent.
@@ -1683,45 +1823,93 @@ export class WorkCoordinator {
 				return;
 			}
 			current.pendingConfirm = body;
+			current.pendingDecision = decision.kind;
 			current.confirmCovers = draft?.sequence ?? 0;
 		}
-		// The confirmation carries the full geometry; an unanswered draft save is moot.
+		const kind = current.pendingDecision ?? decision.kind;
+		// The confirmation carries the full content; an unanswered draft save is moot.
 		current.pendingSave = undefined;
-		this.#setConfirmation({ kind: 'sending', operationId: body.operationId });
+		this.#setConfirmation({ kind: 'sending', operationId: body.operationId, decision: kind });
 		this.#carrying += 1;
 		const result = await this.#api.workCommand(body).finally(() => (this.#carrying -= 1));
-		if (result.ok && result.value.outcome === 'confirmed') {
+		const outcome = result.ok ? result.value : undefined;
+		if (outcome && outcome.outcome !== 'blocked') {
+			current.pendingConfirm = undefined;
+			current.pendingDecision = undefined;
+		}
+		if (outcome?.outcome === 'confirmed') {
 			// The receipt is final. Acquiring the next item never undoes it. Only
 			// the device record the confirmation covers is deleted; a newer one stays.
 			void this.#discardDeviceRecord(current, draft, current.confirmCovers).then((covered) => {
 				if (!covered) this.status = copy.laterEditKept;
 			});
 			if (this.#current !== current || epoch !== this.#epoch) return;
+			this.boundaries += 1;
 			this.#dropItem();
 			const selection = this.#active;
 			if (!selection) return;
 			this.status = copy.confirmedNext;
 			const next = this.#beginAcquire();
 			this.view = { kind: 'acquiring' };
-			await this.#show(next, selection, current.token, result.value.next, 0, copy.confirmed);
+			await this.#show(next, selection, current.token, outcome.next, 0, copy.confirmed);
+			return;
+		}
+		if (outcome?.outcome === 'reviewed') {
+			void this.#discardDeviceRecord(current, draft, current.confirmCovers);
+			if (this.#current === current && epoch === this.#epoch) this.boundaries += 1;
+			const done = outcome.requiredNextPass ? copy.decisions.corrected : copy.decisions.approved;
+			await this.#advance(epoch, current, done, copy.decisions.next(done));
+			return;
+		}
+		if (outcome?.outcome === 'committed') {
+			// A skip: partial work is saved with it and the item is released.
+			void this.#discardDeviceRecord(current, draft, current.confirmCovers);
+			await this.#advance(epoch, current, copy.decisions.skipped, copy.decisions.skipping);
+			return;
+		}
+		if (outcome?.outcome === 'navigated') {
+			if (this.#current !== current || epoch !== this.#epoch) return;
+			const selection = this.#active;
+			if (!selection) return;
+			const { item } = outcome.target;
+			this.#dropItem();
+			this.status = copy.decisions.opening;
+			const next = this.#beginAcquire();
+			this.view = { kind: 'acquiring' };
+			await this.#display(
+				next,
+				selection,
+				current.token,
+				{
+					...current.item,
+					imageId: item.imageId,
+					assignmentId: item.assignmentId,
+					generation: outcome.target.generation,
+					writable: true
+				},
+				kind === 'previous' ? copy.decisions.previous : copy.decisions.forward
+			);
 			return;
 		}
 		if (this.#current !== current) return;
-		if (result.ok) {
+		if (outcome) {
 			current.pendingConfirm = undefined;
+			current.pendingDecision = undefined;
 			this.#setConfirmation(
-				result.value.outcome === 'blocked'
-					? { kind: 'blocked', reason: result.value.reason }
+				outcome.outcome === 'blocked'
+					? { kind: 'blocked', reason: outcome.reason }
 					: { kind: 'failed', failure: { kind: 'unexpected', status: 200 } }
 			);
 			return;
 		}
+		if (result.ok) return;
 		const { failure } = result;
 		if (failure.kind === 'unreachable') {
-			this.#setConfirmation({ kind: 'unreachable', operationId: body.operationId });
+			this.#setConfirmation({ kind: 'unreachable', operationId: body.operationId, decision: kind });
 			return;
 		}
 		current.pendingConfirm = undefined;
+		current.pendingDecision = undefined;
 		if (failure.kind === 'rejected' && failure.envelope.code === 'conflict') {
 			current.stale = true;
 			this.#setConfirmation({ kind: 'conflict', envelope: failure.envelope });

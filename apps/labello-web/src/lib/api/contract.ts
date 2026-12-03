@@ -103,6 +103,9 @@ export type PredictionDryRun = Schemas['PredictionDryRun'];
 export { default as predictionSelectionFixture } from '../../../../../crates/labello-contract/fixtures/prediction-selection.json';
 
 export type QueueChoices = Schemas['QueueChoices'];
+export type QueueBoundary = Schemas['QueueBoundary'];
+export type WorkflowOpportunity = Schemas['WorkflowOpportunity'];
+export { default as recordedQueueChoices } from '../../../../../crates/labello-contract/fixtures/queue-choices.json';
 
 // Kind and conversion descriptors (package 15). The editor registry is keyed by them.
 export type CapabilityManifest = Schemas['CapabilityManifest'];
@@ -122,3 +125,13 @@ export type ProposedAnnotation = Schemas['ProposedAnnotation'];
 export type OriginalDisposition = Schemas['OriginalDisposition'];
 export type DispositionProposal = Schemas['DispositionProposal'];
 export type ExclusionCategory = Schemas['ExclusionCategory'];
+export type DatasetProgress = Schemas['DatasetProgress'];
+export type ProgressSample = Schemas['ProgressSample'];
+export type ConversionGuide = Schemas['ConversionGuide'];
+export type ReviewOperation = Schemas['ReviewOperation'];
+export type ReviewBlock = Schemas['ReviewBlock'];
+export type ReviewReturnReason = Schemas['ReviewReturnReason'];
+export type VersionReviewReceipt = Schemas['VersionReviewReceipt'];
+export type SuppressedAnnotation = Schemas['SuppressedAnnotation'];
+export type DispositionState = Schemas['DispositionState'];
+export { default as recordedReviewWorkspace } from '../../../../../crates/labello-contract/fixtures/review-workspace.json';
