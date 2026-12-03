@@ -12,6 +12,13 @@ async fn run() -> Result<()> {
             let report = capture(Path::new(dataset)).await?;
             serde_json::to_writer(std::io::stdout().lock(), &report)?;
         }
+        [mode, dataset] if mode == "normalize" => {
+            let lock = fs::File::open(dataset)?;
+            fs2::FileExt::try_lock_exclusive(&lock)?;
+            labello_storage::DatasetRepository::new(Path::new(dataset))
+                .load_dataset_config()
+                .await?;
+        }
         [mode, before, after] if mode == "compare" => compare(
             serde_json::from_reader(fs::File::open(before)?)?,
             serde_json::from_reader(fs::File::open(after)?)?,
