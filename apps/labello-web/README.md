@@ -305,7 +305,9 @@ Admin, Automation holds one panel (`components/conversion/ConversionPanel.svelte
 count with anything that blocks it, and Start conversion. A start whose boxes
 changed is counted again; it goes through silently when the count is the same
 and shows the new count otherwise. A conversion that created its workflow is
-continued by choosing that workflow again.
+continued by choosing that workflow again. The preview and run history show the
+recorded source, destination and copied workflow identities when available.
+Activity follows server creation order across pages and shows recorded creation times.
 
 An annotator then gets one source box at a time in the Objects pass, drawn as
 it was when the conversion started. Four decisions stay distinct: **Save
@@ -313,7 +315,12 @@ object** stores the pose, **Skip for now** keeps partial work and leaves the box
 in the queue, **Exclude object** records a reason, and **Submit image** (the
 Overview pass) concludes the whole image. If the box changed meanwhile, saving
 or excluding confirms its current version. Reviewers change a reason in the
-Inspector, or place the missing pose on the canvas, as part of one correction.
+Inspector. In review Overview they can select an eligible excluded source box
+and place its pose on the canvas as part of the leased correction. The image
+inspector counts canonical posed and excluded guides, shows pending guides,
+and reports Overview confirmation separately. Discoveries show their pose and
+linked box versions, derivation and companion status. Review receipts belong
+to the exact linked box version.
 
 The server accepts a pose only when every point has an answer and one is on the
 image. A scene adapter's `unfinished` says what is missing beside the decision.

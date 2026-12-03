@@ -5,7 +5,7 @@
 	import { useApi, useShell } from '#lib/app-context.js';
 	import type { JobResource } from '#lib/api/contract.js';
 	import { jobsQuery, jobState, running } from '#lib/delivery/jobs.js';
-	import { activity as copy, delivery } from '#lib/strings/en.js';
+	import { activity as copy, delivery, formatUtc } from '#lib/strings/en.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { buttonVariants } from '#lib/components/ui/button/variants.js';
 	import { StateLabel } from '#lib/components/ui/state/index.js';
@@ -32,13 +32,11 @@
 		// The one poller: panels read what this keeps current.
 		refetchInterval: (query) => (query.state.data?.some(running) ? 3000 : false)
 	}));
-	const working = $derived((jobs.data ?? []).filter(running));
-	const active = $derived(working.length);
-	// Everything that runs, then the latest of the rest.
-	const list = $derived([
-		...working,
-		...(jobs.data ?? []).filter((job) => !running(job)).slice(0, 20)
-	]);
+	const active = $derived((jobs.data ?? []).filter(running).length);
+	const list = $derived.by(() => {
+		let finished = 0;
+		return (jobs.data ?? []).filter((job) => running(job) || ++finished <= 20);
+	});
 	let open = $state(false);
 
 	function datasetName(id: string | null | undefined): string {
@@ -115,6 +113,11 @@
 							{/if}
 							<span class="flex flex-wrap items-center gap-x-3 text-sm">
 								<StateLabel state={state.glyph} label={delivery.jobState[state.key] ?? state.key} />
+								{#if job.createdAtMs != null}
+									<time datetime={new Date(job.createdAtMs).toISOString()}>
+										{formatUtc(new Date(job.createdAtMs).toISOString())}
+									</time>
+								{/if}
 								{#if running(job)}
 									<span class="tabular-nums">
 										{copy.progress(job.progress.processed, job.progress.total)}

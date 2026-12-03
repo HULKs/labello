@@ -97,6 +97,38 @@ describe('conversion form', () => {
 		expect(sent[0]!.operationId).not.toBe(sent[1]!.operationId);
 	});
 
+	it.each(['start', 'recheck'] as const)(
+		'closing during %s prevents further requests',
+		async (stage) => {
+			const revisions: string[] = [];
+			let checks = 0;
+			const filled = new ConversionForm(
+				'robots',
+				{
+					dryRun: () => {
+						checks++;
+						if (stage === 'recheck' && checks === 2) filled.stop();
+						return Promise.resolve({ ok: true, value: preview(String(checks)) });
+					},
+					start: (body) => {
+						revisions.push(body.revision);
+						return Promise.resolve(stale);
+					}
+				},
+				() => schema,
+				() => manifest
+			);
+			filled.autofill();
+			await filled.refresh();
+			const result = filled.submit();
+			if (stage === 'start') filled.stop();
+			expect(await result).toBeNull();
+			expect(await filled.submit()).toBeNull();
+			expect(revisions).toEqual(['1']);
+			expect(checks).toBe(stage === 'start' ? 1 : 2);
+		}
+	);
+
 	it('shows the new count instead of starting when the boxes changed', async () => {
 		const filled = form([preview('1'), preview('2', 4)], [stale]);
 		await filled.refresh();

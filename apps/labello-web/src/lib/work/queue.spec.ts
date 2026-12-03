@@ -191,11 +191,10 @@ describe('items reserved ahead when the page goes away', () => {
 });
 
 describe('queue choices at a boundary', () => {
-	it('reserves no second pose, because the server could not save the first', async () => {
+	it('reserves subsequent poses under distinct leases', async () => {
 		const { work, prefetches } = await open({ pose: true });
-		await new Promise((done) => setTimeout(done, 20));
-		expect(prefetches).toEqual([]);
-		expect(work.upcoming).toEqual([]);
+		await vi.waitFor(() => expect(prefetches).toHaveLength(3));
+		expect(work.upcoming).toEqual(['image-1', 'image-2']);
 	});
 
 	it('asks before the next item is displayed, which closes the boundary for the server', async () => {

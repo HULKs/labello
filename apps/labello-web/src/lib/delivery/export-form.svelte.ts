@@ -193,13 +193,14 @@ export class ExportForm {
 
 	/** Preview the options on screen, one request at a time, until they match. */
 	async refresh(): Promise<boolean> {
-		if (this.previewing) return false;
+		if (this.submission.stopped || this.previewing) return false;
 		this.previewing = true;
 		try {
 			for (let round = 0; round < 4 && !this.problems.length; round += 1) {
 				const key = this.key;
 				if (this.previewKey === key) break;
 				const answer = await this.routes.preview(this.datasetId, this.options);
+				if (this.submission.stopped) return false;
 				if (!answer.ok) {
 					this.previewFailure = answer.failure;
 					return false;

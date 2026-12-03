@@ -162,6 +162,7 @@ function versionOf(item: WorkspaceItem): string {
 		editor.annotations.filter((entry) => !source || about.has(entry.annotationId)),
 		editor.suggestions.filter((entry) => !source || about.has(entry.suggestionId)),
 		guide,
+		...(editor.review && !source && editor.conversion ? [editor.conversion.guides] : []),
 		editor.review?.dispositions ?? null,
 		editor.template ?? null
 	]);
