@@ -104,12 +104,48 @@ export interface Displayed {
 	original: Size;
 }
 
+/** `value` without `keys`. */
+function without<T extends object, K extends keyof T>(value: T, ...keys: K[]): Omit<T, K> {
+	const rest = { ...value };
+	for (const key of keys) delete rest[key];
+	return rest;
+}
+
 /**
- * The committed content, with its versions, that a decision on `item`
- * acknowledges. An Objects pass decides about one object, so others' work on
- * the same image never invalidates it. The saved draft is not part of it.
+ * What a decision on `item` acknowledges: everything the server sent for the
+ * screen. Only the fields named here are left out, so whatever a later scene
+ * draws is covered without a change here. They are the revision and lease,
+ * which reserving a neighbouring object moves, what those allow, and the
+ * user's own draft, which the coordinator compares as `WorkContent`.
  */
 export function baselineOf(item: WorkspaceItem): string {
+	const { editor } = item;
+	return canonical({
+		...without(item, 'revision', 'generation', 'writable'),
+		editor: editor && {
+			...without(editor, 'draft', 'history', 'capabilities', 'blocked'),
+			review:
+				editor.review &&
+				without(
+					editor.review,
+					// The work revision again.
+					'targetToken',
+					'operations',
+					'changes',
+					'comment',
+					'draftSequence',
+					'proposal'
+				)
+		}
+	});
+}
+
+/**
+ * The committed content, with its versions, that changes on this device are
+ * relative to. An Objects pass is about one object, so others' work on the
+ * same image never separates a device record from it.
+ */
+function versionOf(item: WorkspaceItem): string {
 	const { editor, source } = item;
 	if (!editor) return canonical([source ?? null, null]);
 	const guide = editor.guide ?? null;
@@ -138,7 +174,7 @@ export interface ItemContent {
 	server: WorkContent;
 	/**
 	 * The committed state the content is relative to: the object's persisted
-	 * version in an Objects pass, `baselineOf` the projection where the content
+	 * version in an Objects pass, `versionOf` the projection where the content
 	 * is a change list or a converted box's pose.
 	 */
 	version: number | string | null;
@@ -168,7 +204,7 @@ export function itemContent(item: WorkspaceItem, kind: WorkKind): ItemContent | 
 		return {
 			original: { kind: 'review', changes: [], comment: null },
 			server: { kind: 'review', changes: [...review.changes], comment: review.comment ?? null },
-			version: baselineOf(item)
+			version: versionOf(item)
 		};
 	}
 	const source = item.source;
@@ -179,7 +215,7 @@ export function itemContent(item: WorkspaceItem, kind: WorkKind): ItemContent | 
 			original,
 			server:
 				draft?.kind === 'overview' ? { kind: 'overview', changes: [...draft.changes] } : original,
-			version: baselineOf(item)
+			version: versionOf(item)
 		};
 	}
 	let original: EditorGeometry | undefined;
@@ -209,7 +245,7 @@ export function itemContent(item: WorkspaceItem, kind: WorkKind): ItemContent | 
 		} else {
 			original = emptyPose(item);
 		}
-		version = baselineOf(item);
+		version = versionOf(item);
 	}
 	if (!original) return undefined;
 	const draft = editor.draft;

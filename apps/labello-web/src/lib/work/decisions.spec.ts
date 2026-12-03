@@ -59,14 +59,14 @@ const committed: ApiResult<AnnotationCommandOutcome> = {
 	value: { outcome: 'committed' } as AnnotationCommandOutcome
 };
 
-async function open(kind: 'annotation' | 'review' = 'review') {
+async function open(kind: 'annotation' | 'review' = 'review', shown = editor()) {
 	const selection: WorkflowSelection = {
 		datasetId: 'ds',
 		taskId: claimed.taskId,
 		kind,
 		variant: 'overview'
 	};
-	const server = { editor: editor(), revision: 1, done: false };
+	const server = { editor: shown, revision: 1, done: false };
 	const item = (): WorkspaceItem => ({
 		...claimed,
 		source: null,
@@ -142,11 +142,53 @@ describe('a decision is made on what is displayed', () => {
 		await vi.waitFor(() => expect(confirmation()).toBe('conflict'));
 		expect(intents()).not.toContain('approveUnchanged');
 		// The current originals are on screen now, and are what a new approval is about.
-		expect(seen().baseline).toBe(baselineOf({ ...claimed, source: null, editor: server.editor }));
+		expect(seen().baseline).not.toBe(drawn.baseline);
 		work.reload(seen());
 		await vi.waitFor(() => expect(confirmation()).toBe('idle'));
 		work.confirm(seen());
 		await vi.waitFor(() => expect(intents()).toContain('approveUnchanged'));
+	});
+
+	it('does not approve again after a refusal when a suppressed box changed', async () => {
+		const suppressed = (x: number): AnnotationEditor => ({
+			...editor(),
+			suppressed: [
+				{
+					annotation: { annotationId: 'hidden', classId: 'pixel', geometry: box(x), version: 1 },
+					retainedAnnotationId: 'robot'
+				}
+			]
+		});
+		const { work, server, answers, seen, confirmation, intents } = await open(
+			'review',
+			suppressed(0.2)
+		);
+		const drawn = seen();
+		answers.push(() => {
+			server.editor = suppressed(0.6);
+			return recordedConflict();
+		});
+		work.confirm(drawn);
+		await vi.waitFor(() => expect(confirmation()).toBe('conflict'));
+		expect(intents()).toEqual(['approveUnchanged']);
+		// The box as it is now is on screen, and is what the next approval is about.
+		expect(work.view).toMatchObject({ item: { editor: server.editor } });
+		expect(seen().baseline).not.toBe(drawn.baseline);
+	});
+
+	it('approves again after a refusal that only moved the revision and lease', async () => {
+		const { work, server, answers, seen, intents } = await open();
+		answers.push(() => {
+			const now = editor();
+			server.editor = {
+				...now,
+				history: { previous: !now.history.previous, forward: now.history.forward },
+				review: { ...now.review!, targetToken: 'moved' }
+			};
+			return recordedConflict();
+		});
+		work.confirm(seen());
+		await vi.waitFor(() => expect(intents()).toEqual(['approveUnchanged', 'approveUnchanged']));
 	});
 
 	it('moves unsaved corrections onto the versions now displayed', async () => {
