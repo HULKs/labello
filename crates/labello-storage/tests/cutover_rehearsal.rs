@@ -105,3 +105,48 @@ async fn normalize_adjudication_before_capturing_the_activation_baseline() {
     operator("activate", Some(&baseline));
     DatasetRepository::new(&root).load_dataset().await.unwrap();
 }
+
+#[tokio::test]
+async fn capture_compares_committed_focus_windows_even_without_contributors() {
+    let dir = tempfile::tempdir().unwrap();
+    let dataset = dir.path().join("ds_synthetic");
+    let scoring = dataset.join(".labello/scoring");
+    fs::create_dir_all(&scoring).unwrap();
+    fs::write(
+        dataset.join("labello.dataset.toml"),
+        include_str!("fixtures/dataset-v3.toml"),
+    )
+    .unwrap();
+    let baseline = dir.path().join("before");
+    let candidate = dir.path().join("after");
+    let capture = |out: &Path| {
+        let run = Command::new(env!("CARGO_BIN_EXE_labello-replay-capture"))
+            .arg(&dataset)
+            .output()
+            .unwrap();
+        assert!(run.status.success());
+        fs::write(out, run.stdout).unwrap();
+    };
+    let compare = || {
+        Command::new(env!("CARGO_BIN_EXE_labello-replay-capture"))
+            .arg("compare")
+            .arg(&baseline)
+            .arg(&candidate)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    let record =
+        br#"{"startsAt":"2026-01-01T00:00:00Z","endsAt":"2026-01-01T00:20:00Z","taskId":null}"#;
+    let journal = scoring.join("windows.jsonl");
+    fs::write(&journal, [record.as_slice(), b"\n"].concat()).unwrap();
+    capture(&baseline);
+    fs::write(&journal, [record.as_slice(), b"\n{"].concat()).unwrap();
+    capture(&candidate);
+    assert!(compare());
+    assert!(fs::read(&journal).unwrap().ends_with(b"\n{"));
+    fs::write(&journal, []).unwrap();
+    capture(&candidate);
+    assert!(!compare());
+}
