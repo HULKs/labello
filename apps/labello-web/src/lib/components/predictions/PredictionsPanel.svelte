@@ -3,10 +3,10 @@
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
 	import { useApi, useShell } from '#lib/app-context.js';
-	import type { JobResource, PredictionBlocker } from '#lib/api/contract.js';
+	import type { JobResource, PredictionBlocker, PredictionWorkflow } from '#lib/api/contract.js';
 	import { unwrap } from '#lib/api/errors.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
-	import { datasetJobs, jobState, running } from '#lib/delivery/jobs.js';
+	import { datasetJobs, everyJob, jobState, running } from '#lib/delivery/jobs.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
 	import {
 		blockerCount,
@@ -61,7 +61,7 @@
 	const jobsKey = $derived([...queryKeys.jobs(dataset.userId), 'list', 'prelabel']);
 	const jobs = createQuery(() => ({
 		queryKey: jobsKey,
-		queryFn: async () => unwrap(await api.jobs.list({ kind: 'prelabel', limit: 20 })),
+		queryFn: () => everyJob(api.jobs, 'prelabel'),
 		enabled: !!dataset.userId,
 		refetchInterval: (query) =>
 			datasetJobs(query.state.data, datasetId, 'prelabel').some(running) ? 2000 : false
@@ -71,7 +71,7 @@
 	const blocked = $derived(available ? form.blockedBy : 'unavailable');
 	offerAction('generatePredictions', {
 		run: () => void generate(),
-		enabled: () => !blocked && form.submitState !== 'submitting',
+		enabled: () => !blocked && form.submission.state !== 'submitting',
 		disabledReason: () => (blocked ? copy.blocked[blocked] : undefined)
 	});
 
@@ -96,6 +96,27 @@
 		const count = blockerCount(blocker);
 		return count === undefined ? reason : copy.blockerWithCount(count, reason);
 	};
+	// The workflow's own record says why it isn't ready, chosen or not.
+	const obstacles = (row: PredictionWorkflow) => {
+		const { preparation } = row;
+		const own =
+			preparation.status === 'failed'
+				? [blockerText(preparation.reason)]
+				: preparation.status === 'paused'
+					? [
+							copy.pausedScope(
+								workflowName(preparation.scope.workflowId),
+								preparation.scope.configId
+							)
+						]
+					: [];
+		const estimated = (estimateOf(row.workflowId)?.blockers ?? [])
+			.filter((blocker) => blocker !== 'paused' || preparation.status !== 'paused')
+			.map(blockerText);
+		return [...own, ...estimated].filter((text, index, all) => all.indexOf(text) === index);
+	};
+	const workflowName = (id: string) =>
+		workflows.data?.find((row) => row.workflowId === id)?.name ?? id;
 	const state = $derived(
 		!form.selected.length
 			? ''
@@ -125,6 +146,7 @@
 				<ul class="flex flex-col border-t border-lb-rule">
 					{#each workflows.data as row (row.workflowId)}
 						{@const estimate = estimateOf(row.workflowId)}
+						{@const stops = obstacles(row)}
 						<li class="flex flex-col gap-1 border-b border-lb-rule py-3">
 							<label class="flex min-h-11 items-center gap-3">
 								<input
@@ -154,10 +176,10 @@
 									</span>
 								{/if}
 							</p>
-							{#if estimate?.blockers.length}
+							{#if stops.length}
 								<ul class="pl-8 text-sm text-lb-danger" aria-label={copy.blocked.blockers}>
-									{#each estimate.blockers as blocker, index (index)}
-										<li>{blockerText(blocker)}</li>
+									{#each stops as text (text)}
+										<li>{text}</li>
 									{/each}
 								</ul>
 							{/if}
@@ -188,15 +210,15 @@
 			</dd>
 		</dl>
 		<p class="text-sm text-lb-muted" role="status" data-testid="prediction-state">{state}</p>
-		{#if form.submitState === 'changed'}
+		{#if form.submission.state === 'changed'}
 			<Notice state="warning" level={3} {...copy.changed} />
-		{:else if form.submitState === 'failed'}
+		{:else if form.submission.state === 'failed'}
 			<p class="text-sm text-lb-danger" role="alert">{copy.submitFailed}</p>
 		{/if}
 		<ActionButton
 			id="generatePredictions"
 			variant="primary"
-			busy={form.submitState === 'submitting'}
+			busy={form.submission.state === 'submitting'}
 			showShortcut={false}
 		/>
 	</aside>

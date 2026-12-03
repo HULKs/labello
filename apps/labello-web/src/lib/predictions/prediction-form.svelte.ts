@@ -5,7 +5,7 @@ import type {
 	PredictionBlocker,
 	PredictionDryRun
 } from '#lib/api/contract.js';
-import { staleRevision } from '#lib/api/errors.js';
+import { Submission } from '#lib/submission/submission.svelte.js';
 
 export interface PredictionRoutes {
 	dryRun(datasetId: string, workflowIds: string[]): Promise<ApiResult<PredictionDryRun>>;
@@ -35,8 +35,8 @@ const outcomeOf = (estimate: PredictionDryRun) =>
 
 /**
  * Which workflows to generate predictions for, with their live estimate
- * (decision U1). Generate submits the estimate's revision; a stale one is
- * estimated again silently and generates when the outcome is unchanged.
+ * (decision U1). Generate submits the selection and revision of the estimate on
+ * screen through a `Submission`, which edits can't disturb.
  */
 export class PredictionForm {
 	selected = $state<string[]>([]);
@@ -44,12 +44,23 @@ export class PredictionForm {
 	estimateKey = $state<string | null>(null);
 	estimating = $state(false);
 	estimateFailure = $state<ApiFailure | null>(null);
-	submitState = $state<'idle' | 'submitting' | 'changed' | 'failed'>('idle');
+	readonly submission: Submission<string[], PredictionDryRun>;
 
 	constructor(
 		readonly datasetId: string,
 		private readonly routes: PredictionRoutes
-	) {}
+	) {
+		this.submission = new Submission(
+			{
+				check: (workflowIds) => routes.dryRun(datasetId, workflowIds),
+				submit: (workflowIds, revision) =>
+					routes.generate(datasetId, { revision, selection: { workflowIds } }),
+				outcome: outcomeOf,
+				ready: (estimate) => estimate.workflows.every((entry) => !entry.blockers.length)
+			},
+			() => this.key
+		);
+	}
 
 	get key(): string {
 		return JSON.stringify([...this.selected].sort());
@@ -62,7 +73,6 @@ export class PredictionForm {
 	toggle(workflowId: string, on: boolean): void {
 		const rest = this.selected.filter((entry) => entry !== workflowId);
 		this.selected = on ? [...rest, workflowId] : rest;
-		this.submitState = 'idle';
 	}
 
 	/** The estimate's totals for the selection. */
@@ -106,26 +116,13 @@ export class PredictionForm {
 
 	/** The single Generate action. Returns the admitted job, or null. */
 	async submit(): Promise<JobResource | null> {
-		if (this.submitState === 'submitting' || this.blockedBy) return null;
-		this.submitState = 'submitting';
-		for (let attempt = 0; attempt < 2; attempt += 1) {
-			const shown = this.estimate!;
-			const answer = await this.routes.generate(this.datasetId, {
-				revision: shown.revision,
-				selection: { workflowIds: [...this.selected] }
-			});
-			if (answer.ok) {
-				this.submitState = 'idle';
-				return answer.value;
-			}
-			if (!staleRevision(answer.failure)) {
-				this.submitState = 'failed';
-				return null;
-			}
-			if (!(await this.refresh(true)) || outcomeOf(this.estimate!) !== outcomeOf(shown)) break;
-			if (this.blockedBy) break;
-		}
-		this.submitState = 'changed';
-		return null;
+		if (this.blockedBy) return null;
+		const key = this.key;
+		return this.submission.run([...this.selected], this.estimate!, (estimate) => {
+			// After an edit the new selection is estimated by itself.
+			if (this.key !== key) return;
+			this.estimate = estimate;
+			this.estimateKey = key;
+		});
 	}
 }

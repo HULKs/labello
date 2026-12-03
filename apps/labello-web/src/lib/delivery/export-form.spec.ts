@@ -87,7 +87,7 @@ describe('ExportForm', () => {
 		await form.refresh();
 		expect(await form.submit()).toEqual(job);
 		expect(submits.map((entry) => entry.revision)).toEqual(['rev-1', 'rev-2']);
-		expect(form.submitState).toBe('idle');
+		expect(form.submission.state).toBe('idle');
 	});
 
 	it('asks again when the re-preview changes the outcome', async () => {
@@ -96,9 +96,90 @@ describe('ExportForm', () => {
 		form.setProfile('ultralytics_yolo_detect_v1', [robot]);
 		await form.refresh();
 		expect(await form.submit()).toBeNull();
-		expect(form.submitState).toBe('changed');
+		expect(form.submission.state).toBe('changed');
 		expect(form.preview?.includedImages).toBe(9);
 		expect(submits).toHaveLength(1);
+	});
+
+	it('holds one submission and its options while the selection is edited', async () => {
+		const { routes, submits } = server({ stale: 1 });
+		const release: (() => void)[] = [];
+		const form = new ExportForm('robots', {
+			...routes,
+			submit: async (body) => {
+				await new Promise<void>((resolve) => release.push(resolve));
+				return routes.submit(body);
+			}
+		});
+		form.setProfile('ultralytics_yolo_detect_v1', [robot, ball]);
+		await form.refresh();
+		const first = form.submit();
+		form.toggleClass(ball, false);
+		await form.refresh();
+		expect(form.submission.state).toBe('submitting');
+		expect(await form.submit()).toBeNull();
+		expect(release).toHaveLength(1);
+
+		release[0]!();
+		await expect.poll(() => release.length).toBe(2);
+		form.toggleSplit('test', false);
+		release[1]!();
+		expect(await first).toEqual(job);
+		expect(submits).toHaveLength(2);
+		for (const body of submits) {
+			expect(body.options.classes).toEqual([robot, ball]);
+			expect(body.options.splits).toEqual(['train', 'val', 'test']);
+		}
+		expect(submits[1]!.revision).not.toBe(submits[0]!.revision);
+		expect(form.submission.state).toBe('idle');
+	});
+
+	it('sends the chosen split of every conflicting image and the class order', async () => {
+		const seen: SubmitExport['options'][] = [];
+		const { routes, submits } = server();
+		const needing = ['a', 'b', 'c'];
+		const form = new ExportForm('robots', {
+			...routes,
+			preview: async (dataset, options) => {
+				seen.push(options);
+				const answer = await routes.preview(dataset, options);
+				if (!answer.ok) return answer;
+				const choices = options.splitChoices ?? {};
+				// Like the server, name only the first two, and refuse a needless choice.
+				const conflicts = needing.filter((id) => !(id in choices)).slice(0, 2);
+				const needless = Object.keys(choices).filter((id) => !needing.includes(id));
+				const row = (reason: string) => (imageId: string) => ({
+					reason,
+					imageId,
+					target: 'splits',
+					memberships: ['train', 'val']
+				});
+				const blockers = [
+					...conflicts.map(row('split_conflict')),
+					...needless.map(row('unexpected_split_choice'))
+				];
+				return { ok: true, value: { ...answer.value, blockers, blockingImages: blockers.length } };
+			}
+		});
+		form.setProfile('ultralytics_yolo_detect_v1', [robot, ball]);
+		form.moveClass(ball, -1);
+		await form.refresh();
+		expect(form.conflicts.map((entry) => entry.imageId)).toEqual(['a', 'b']);
+		expect(form.blockedBy).toBe('blockers');
+		form.chooseEverySplit('val');
+		await form.refresh();
+		expect(form.blockedBy).toBeNull();
+		form.chooseSplit('a', 'train');
+		needing.splice(1, 1);
+		await form.refresh();
+		expect(form.blockedBy).toBeNull();
+		expect(form.conflicts.map((entry) => entry.imageId)).toEqual(['a', 'c']);
+		expect(await form.submit()).toEqual(job);
+		expect(submits[0]!.options).toMatchObject({
+			classOrder: [ball, robot],
+			splitChoices: { a: 'train', c: 'val' }
+		});
+		expect(seen.at(-1)).toEqual(submits[0]!.options);
 	});
 
 	it('does not export with blockers or nothing to include', async () => {

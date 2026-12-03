@@ -82,8 +82,33 @@ describe('PredictionForm', () => {
 		form.toggle('bounding_box:robot', true);
 		await form.refresh();
 		expect(await form.submit()).toBeNull();
-		expect(form.submitState).toBe('changed');
+		expect(form.submission.state).toBe('changed');
 		expect(form.totals.total).toBe(38);
+	});
+
+	it('holds one submission while the selection is edited', async () => {
+		const { routes, generated } = server();
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const sent: string[][] = [];
+		const form = new PredictionForm('robots', {
+			...routes,
+			generate: async (dataset, body) => {
+				sent.push(body.selection.workflowIds);
+				await held;
+				return routes.generate(dataset, body);
+			}
+		});
+		form.toggle('bounding_box:robot', true);
+		await form.refresh();
+		const first = form.submit();
+		form.toggle('bounding_box:ball', true);
+		await form.refresh();
+		expect(await form.submit()).toBeNull();
+		release();
+		expect(await first).toEqual(job);
+		expect(sent).toEqual([['bounding_box:robot']]);
+		expect(generated).toHaveLength(1);
 	});
 
 	it('reads the recorded paused blocker', () => {

@@ -401,10 +401,12 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   image outside the current results is shown and marked; an absent or
   forbidden image has its own notice.
 - **Return to review** (`inspect/return.svelte.ts`) sends 1–100 completed
-  workflows and a reason of at most 2,000 bytes. A stale image keeps the
-  reason, shows what changed and needs a new confirmation with a new request
-  ID; a lost answer retries the identical request. The typed reason survives a
-  reload in session storage.
+  workflows and a reason of at most 2,000 bytes. Reviewers without admin
+  access are offered the workflows the member list reports as completed; the
+  endpoint decides. A stale image keeps the reason, shows what changed and
+  needs a new confirmation with a new request ID. The request is kept in
+  session storage, per account, before it is sent, so a lost answer retries
+  the identical request even after a reload.
 - Overlays are not drawn yet: the contract has no member read of an image's
   current annotations.
 
@@ -476,13 +478,18 @@ is not built yet.
   selected), splits and the fallback split. Every change runs
   `POST /datasets/:id/exports/dry-run` about 400 ms after the last edit, and
   the preview shows included, empty, left-out and blocking images, objects,
-  source size, omission reasons and blockers. **Export** submits the shown
-  revision. A 409 `staleRevision` previews again silently and exports when
+  source size, omission reasons and blockers. Images an import put in several
+  splits get a split choice, and the class numbering can be changed; both are
+  part of the previewed options. **Export** submits through a `Submission`
+  (`src/lib/submission/`), which pins the options and revision on screen, so
+  editing meanwhile neither changes nor repeats the request. A 409
+  `staleRevision` checks the pinned options again silently and exports when
   the outcome is unchanged; otherwise the new preview is shown with a notice.
-  Recent exports poll while one runs and offer Download until they expire,
-  Cancel export for the running one, and paged details of left-out images.
+  Recent exports poll while one runs, name who started each, and offer Download
+  until they expire, Cancel per running export, and paged details of left-out
+  images.
 - **Snapshots** lists what a snapshot includes and omits, the dataset's
-  snapshots with archive and manifest downloads, and **Create snapshot** with
+  snapshots with archive, manifest and single-file downloads, and **Create snapshot** with
   one idempotency key per intended snapshot. The job's progress shows until
   the new snapshot joins the list.
 
@@ -492,19 +499,18 @@ Admin › Automation shows **Predictions** (`src/lib/components/predictions/`):
 the workflows bound to a model with their preparation and latest run, all
 prepared ones selected. Every selection change runs
 `POST /datasets/:id/predictions/dry-run`; counts and blockers (paused, job
-active, unavailable images and more) show inline per workflow. **Generate
-predictions** submits the estimate's revision; a 409 `staleRevision`
-estimates again silently and generates when the estimate is unchanged.
+active, unavailable images and more) show inline per workflow, and a failed or
+paused preparation says why even when the workflow isn't chosen. **Generate
+predictions** uses the same `Submission` as Export.
 Without a prediction service (`prelabelAvailable` false) the panel says so
 and Generate stays unavailable. Recent runs show progress and counts. Model
 configuration stays in the current app.
 
 The app bar's **Activity** indicator (`ActivityIndicator.svelte`) appears for
 accounts that can start jobs (dataset creators and data admins). It reads
-`GET /jobs`, shows how many run, and opens a list linking each job to its
-screen. Stream job events revalidate it, starting a job invalidates every job
-read of the account, and it polls only while something runs. It is hidden
-below the `sm` breakpoint, like Statistics.
+every page of `GET /jobs`, shows how many run, and opens a list linking each
+job to its screen, on phones too. Stream job events revalidate it, starting a job invalidates every job
+read of the account, and it polls only while something runs.
 
 ## Content Security Policy
 

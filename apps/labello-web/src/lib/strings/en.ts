@@ -1743,6 +1743,18 @@ export const delivery = {
 	splits: 'Splits',
 	fallbackSplit: 'Images without a split go to',
 	splitNames: { train: 'Train', val: 'Validation', test: 'Test' } as Record<string, string>,
+	classOrder: 'Class numbers in the files',
+	classNumbers: (names: readonly string[]) =>
+		`Numbered ${names.map((name, index) => `${index} ${name}`).join(', ')}`,
+	reorder: 'Change numbering',
+	classUp: (name: string) => `Move ${name} up`,
+	classDown: (name: string) => `Move ${name} down`,
+	conflicts: 'Images in several splits',
+	conflictsIntro: 'Each image can be exported in one split only.',
+	everyConflict: 'Put all of them in',
+	conflictFor: (image: string) => `Split for ${image}`,
+	conflictIn: (splits: readonly string[]) => `in ${splits.join(' and ')}`,
+	chooseSplit: 'Choose a split',
 	problems: {
 		noClasses: 'Choose at least one class.',
 		noSplits: 'Choose at least one split.'
@@ -1768,12 +1780,16 @@ export const delivery = {
 	} as Record<string, string>,
 	blockers: 'What stops the export',
 	blockerRow: (reason: string, target: string) => `${reason}: ${target}`,
-	splitConflict: (memberships: readonly string[]) => `in ${memberships.join(' and ')}`,
 	quota: (projected: string, limit: string) => `${projected} would exceed the ${limit} limit`,
 	moreBlockers: (count: number) => `and ${formatCount(count)} more`,
 	previewing: 'Updating the preview…',
 	previewed: 'Matches the options above.',
 	previewFailed: 'The preview couldn’t be loaded. Change an option to try again.',
+	refusals: {
+		ambiguousClass: 'A class is chosen from two workflows. Keep it in one of them.',
+		incompatibleSkeletons: 'The chosen classes have different keypoints. Export them separately.',
+		selectionSize: 'An export can hold up to 256 classes.'
+	} as Record<string, string>,
 	blocked: {
 		noClasses: 'Choose at least one class to export.',
 		noSplits: 'Choose at least one split to export.',
@@ -1815,6 +1831,10 @@ export const delivery = {
 			: `${formatCount(processed)} images`,
 	jobContents: (images: number, objects: number, omitted: number) =>
 		`${formatCount(images)} ${images === 1 ? 'image' : 'images'}, ${formatCount(objects)} ${objects === 1 ? 'object' : 'objects'}, ${formatCount(omitted)} left out`,
+	startedBy: (who: string | null) => (who ? `Started by ${who}` : 'Started by you'),
+	cancelFailed: 'The export couldn’t be cancelled. Try again.',
+	cancelFor: (job: string) => `Cancel export ${job}`,
+	cancelWhich: 'Several exports are running. Cancel one in the list.',
 	download: 'Download',
 	downloadExport: (contents: string) => `Download export: ${contents}`,
 	details: 'Details',
@@ -1837,6 +1857,12 @@ export const delivery = {
 	archiveFor: (when: string) => `Archive of the snapshot from ${when}`,
 	manifest: 'Manifest',
 	manifestFor: (when: string) => `Manifest of the snapshot from ${when}`,
+	files: 'Files',
+	filesFor: (when: string) => `Files of the snapshot from ${when}`,
+	findFile: 'Find a file',
+	fileCount: (shown: number, total: number) =>
+		`${formatCount(shown)} of ${formatCount(total)} files`,
+	noFiles: 'No file matches.',
 	creating: 'Creating the snapshot…',
 	created: 'Snapshot created.',
 	createFailed: 'The snapshot couldn’t be created. Try again.',
@@ -1863,6 +1889,8 @@ export const predictions = {
 		failed: 'Preparation failed',
 		paused: 'Paused'
 	} as Record<string, string>,
+	pausedScope: (workflow: string, config: string) =>
+		`Predictions are paused for ${workflow} with model ${config}`,
 	lastRun: (when: string) => `Last run ${when}`,
 	estimate: 'What will be generated',
 	estimateRows: { total: 'Images', reusable: 'Already predicted', fresh: 'To generate' },
