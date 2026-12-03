@@ -318,3 +318,112 @@ fn inspection_timeline_event_inventory() {
         ])
     );
 }
+
+#[tokio::test]
+async fn annotation_pages_preserve_visibility_groups_and_configuration_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = ApiState::new(dir.path());
+    let app = router(api.clone());
+    create_dataset(&app).await;
+    configure_pixel_task(&app).await;
+    upload_test_image(&app, "pixel.png", &png_bytes(2, 2)).await;
+    let repo = api.repo(&"ds".into()).unwrap();
+    let mut metadata = repo.load_dataset_config().await.unwrap();
+    let mut pose_task = metadata.tasks[0].clone();
+    pose_task.task_id = "skeleton:pixel".into();
+    pose_task.annotation_type = AnnotationType::Skeleton;
+    pose_task.skeleton = Some(SkeletonSpec {
+        keypoints: vec![KeypointSpec {
+            name: "nose".into(),
+            required: true,
+        }],
+        edges: Vec::new(),
+        allow_hidden: true,
+        allow_absent: false,
+    });
+    metadata.tasks.push(pose_task);
+    repo.save_dataset(&metadata).await.unwrap();
+    let index = repo.load_images_index().await.unwrap();
+    let id = &index.images_by_hash.values().next().unwrap().image_id;
+    let bbox = AnnotationGeometry::BoundingBox(BoundingBox {
+        x: 0.1,
+        y: 0.1,
+        width: 0.5,
+        height: 0.5,
+    });
+    let annotator = Actor {
+        user_id: "admin".into(),
+        role: DatasetRole::Annotator,
+    };
+    for (name, kind, geometry) in [
+        ("a-loser", AnnotationType::BoundingBox, bbox.clone()),
+        (
+            "b-pose",
+            AnnotationType::Skeleton,
+            AnnotationGeometry::Skeleton(migration_skeleton(0.5)),
+        ),
+        ("c-winner", AnnotationType::BoundingBox, bbox),
+    ] {
+        let mut annotation = AnnotationVersion::native(
+            name.into(),
+            if kind == AnnotationType::Skeleton {
+                "skeleton:pixel"
+            } else {
+                "bounding_box:pixel"
+            }
+            .into(),
+            "pixel".into(),
+            kind,
+            geometry,
+            annotator.user_id.clone(),
+            now(),
+        );
+        if name != "a-loser" {
+            annotation.object_group_id = Some("linked".into());
+        }
+        repo.append_payload(
+            id,
+            &annotator,
+            EventPayload::AnnotationVersionCreated {
+                annotation,
+                previous_version: None,
+                reason: None,
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let reviewer = Actor {
+        user_id: "reviewer_2".into(),
+        role: DatasetRole::Reviewer,
+    };
+    repo.append_payload(
+        id,
+        &reviewer,
+        EventPayload::ReviewRecorded {
+            review: labello_domain::ReviewRecord {
+                review_id: "accepted-box".into(),
+                target: labello_domain::ReviewTarget::AnnotationVersion {
+                    annotation_id: "c-winner".into(),
+                    version: 1,
+                },
+                reviewer_user_id: reviewer.user_id.clone(),
+                decision: ReviewDecision::Approved,
+                timestamp: now(),
+                comment: None,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let url = format!("/datasets/ds/inspect/{id}/annotations?limit=1");
+    let read = async |url: &str| {
+        let response = activity_response(&app, url, Some("reviewer_2")).await;
+        let status = response.status();
+        (status, response_json(response).await)
+    };
+    let (status, first) = read(&url).await;
+    assert_eq!(status, StatusCode::OK);
+    let pose = &first["items"][0];
+    assert_eq!(pose["annotationId"], "b-pose");
+}

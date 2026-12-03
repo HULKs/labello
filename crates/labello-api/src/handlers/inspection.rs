@@ -201,14 +201,16 @@ pub(super) async fn annotations(
     }
     let id = ImageId::from(path.image_id);
     id.validate_path_segment()?;
-    let state = repo.inspection_state(&id).await?;
+    let mut state = repo.inspection_state(&id).await?;
+    state.bounding_box_visibility = Some(metadata.bounding_box_visibility);
+    let excluded = state.bounding_box_exclusions();
     use std::ops::Bound::{Excluded, Unbounded};
     let after = query.after.map(labello_domain::AnnotationId::from);
     let mut annotations = state
         .annotations
         .range((after.map_or(Unbounded, Excluded), Unbounded))
         .filter_map(|(_, versions)| versions.last())
-        .filter(|a| !a.deleted);
+        .filter(|a| !a.deleted && !excluded.contains_key(&a.annotation_id));
     let items: Vec<_> = annotations
         .by_ref()
         .take(usize::from(limit))
