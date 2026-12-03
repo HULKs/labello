@@ -114,7 +114,9 @@ test.describe('Statistics and Settings overlays', () => {
 		const object = page.getByTestId('work-item');
 		await expect(object).toBeVisible();
 
-		const statistics = page.getByRole('banner').getByRole('button', { name: 'Statistics' });
+		const statistics = page
+			.getByRole('banner')
+			.getByRole('button', { name: 'Statistics', exact: true });
 		await statistics.click();
 		const dialog = page.getByRole('dialog', { name: 'Statistics' });
 		await expect(dialog).toBeVisible();

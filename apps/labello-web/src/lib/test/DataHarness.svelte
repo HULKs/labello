@@ -21,6 +21,7 @@
 		api,
 		userId,
 		catalog,
+		catalogState = 'success',
 		header = false
 	}: {
 		component: Component<Props>;
@@ -28,6 +29,7 @@
 		api: LabelloApi;
 		userId: string;
 		catalog: DatasetSummary[];
+		catalogState?: ShellServices['catalogState'];
 		/** Also mount the header's Activity, which keeps the shared job list current. */
 		header?: boolean;
 	} = $props();
@@ -37,8 +39,16 @@
 	provideApi(api);
 	// svelte-ignore state_referenced_locally
 	const session = { kind: 'signedIn', info: { account: { userId }, canCreateDatasets: true } };
-	// svelte-ignore state_referenced_locally
-	provideShell({ session, catalog, refreshCatalog: () => {} } as unknown as ShellServices);
+	provideShell({
+		session,
+		get catalog() {
+			return catalog;
+		},
+		get catalogState() {
+			return catalogState;
+		},
+		refreshCatalog: () => {}
+	} as unknown as ShellServices);
 	provideActions(new ActionRegistry({ apple: false }));
 	provideFeedback(new Feedback());
 	const Inner = $derived(component);

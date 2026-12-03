@@ -1,5 +1,7 @@
 import type { Client } from 'openapi-fetch';
 import type {
+	ServerPresence,
+	WorkspaceHeader,
 	ChartQuery,
 	InspectionAnnotations,
 	ProgressImagePage,
@@ -174,6 +176,7 @@ const decodeCopied = (value: unknown): string => {
 };
 /** Dataset reads and commands of the feature screens, typed by the generated contract. */
 export interface Resources {
+	presence(signal?: AbortSignal): Promise<ApiResult<ServerPresence>>;
 	inspect: {
 		annotations(
 			dataset: string,
@@ -195,6 +198,7 @@ export interface Resources {
 		): Promise<ApiResult<InspectionReturnResult>>;
 	};
 	stats: {
+		header(dataset: string, signal?: AbortSignal): Promise<ApiResult<WorkspaceHeader>>;
 		images(dataset_id: string, query: RevisionQuery): Promise<ApiResult<ProgressImagePage>>;
 		/** Whole-image completeness of one dataset, sampled by a background scan. */
 		progress(datasetId: string): Promise<ApiResult<DatasetProgress>>;
@@ -275,6 +279,34 @@ export interface Resources {
 export function createResources(client: Client<LabelloPaths>, watched: Watch): Resources {
 	const at = (dataset_id: string, image_id: string) => ({ path: { dataset_id, image_id } });
 	return {
+		presence: (signal) =>
+			watched(
+				settle(
+					() => client.GET('/presence', { signal }),
+					(value) => {
+						const root = shaped<ServerPresence>('presence', { users: 'array' })(value);
+						const users = root.users.map((raw) => {
+							const user = shaped<ServerPresence['users'][number]>('lease holder', {
+								userId: 'string',
+								githubLogin: 'string?',
+								githubUserId: 'string?',
+								datasets: 'array'
+							})(raw);
+							return {
+								...user,
+								datasets: listOf(
+									'present datasets',
+									shaped<(typeof user.datasets)[number]>('present dataset', {
+										datasetId: 'string',
+										name: 'string'
+									})
+								)(user.datasets)
+							};
+						});
+						return { users };
+					}
+				)
+			),
 		inspect: {
 			annotations: (dataset, image, query) =>
 				watched(
@@ -333,6 +365,27 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 				)
 		},
 		stats: {
+			header: (dataset_id, signal) =>
+				watched(
+					settle(
+						() =>
+							client.GET('/datasets/{dataset_id}/stats/me', {
+								signal,
+								params: { path: { dataset_id } }
+							}),
+						shaped<WorkspaceHeader>('workspace streak', {
+							datasetId: 'string',
+							userId: 'string',
+							sampledAt: 'string',
+							serverDay: 'string?',
+							streakDays: 'number?',
+							annotationGoal: 'number?',
+							reviewGoal: 'number?',
+							confirmedAnnotationItems: 'number?',
+							confirmedReviewItems: 'number?'
+						})
+					)
+				),
 			images: (dataset_id, query) =>
 				watched(
 					settle(
