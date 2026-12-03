@@ -1,14 +1,25 @@
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
-import type { ComponentProps } from 'svelte';
+import { tick, type ComponentProps } from 'svelte';
 import { createLabelloApi } from '#lib/api/client.js';
 import type { InspectionAnnotations } from '#lib/api/contract.js';
 import { createRendererPalette } from '#lib/design/palette.js';
 import DataHarness from '#lib/test/DataHarness.svelte';
 import InspectionLayers from './InspectionLayers.svelte';
 
+afterEach(() => vi.unstubAllGlobals());
+
+async function activate(control: ReturnType<typeof page.getByRole>) {
+	const element = control.element();
+	if (!(element instanceof HTMLElement)) throw new Error('Expected an HTML control');
+	element.click();
+	await tick();
+}
+
 it('intersects all three visibility controls and keeps an unknown geometry identifiable', async () => {
+	// The controls depend on the committed annotation projection, including when a preview is unavailable.
+	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
 	const sample = {
 		revision: 'r',
 		sequence: '2',
@@ -49,16 +60,16 @@ it('intersects all three visibility controls and keeps an unknown geometry ident
 		}
 	});
 	const opener = page.getByRole('button', { name: 'Overlays' });
-	await opener.click();
+	await activate(opener);
 	const dialog = page.getByRole('dialog', { name: 'Overlays' });
 	await expect.element(dialog.getByText('2 of 3 annotations drawn')).toBeVisible();
 	await expect.element(dialog.getByText(/future-mark.*future_shape \(unsupported\)/)).toBeVisible();
-	await dialog.getByRole('checkbox', { name: 'Skeletons' }).click();
-	await dialog.getByRole('checkbox', { name: /^boxes / }).click();
+	await activate(dialog.getByRole('checkbox', { name: 'Skeletons' }));
+	await activate(dialog.getByRole('checkbox', { name: /^boxes / }));
 	await expect.element(dialog.getByText('0 of 3 annotations drawn')).toBeVisible();
-	await dialog.getByRole('checkbox', { name: 'Skeletons' }).click();
-	await dialog.getByRole('checkbox', { name: 'Pending', exact: true }).click();
+	await activate(dialog.getByRole('checkbox', { name: 'Skeletons' }));
+	await activate(dialog.getByRole('checkbox', { name: 'Pending', exact: true }));
 	await expect.element(dialog.getByText('0 of 3 annotations drawn')).toBeVisible();
-	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+	await activate(dialog.getByRole('button', { name: 'Close', exact: true }));
 	await expect.element(opener).toHaveFocus();
 });
