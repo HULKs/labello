@@ -30,3 +30,29 @@ export function yoloFolder(root: string, name = 'pitch_frames', frames = 4, bare
 	}
 	return folder;
 }
+
+/** A COCO instances folder nested inside the disposable server's import root. */
+export function cocoFolder(root: string) {
+	const folder = join(root, 'coco');
+	mkdirSync(join(folder, 'annotations'), { recursive: true });
+	mkdirSync(join(folder, 'images'), { recursive: true });
+	writeFileSync(join(folder, 'images', 'ball.png'), png(32, 24));
+	writeFileSync(
+		join(folder, 'annotations', 'instances_train.json'),
+		JSON.stringify({
+			images: [{ id: 1, file_name: 'ball.png', width: 32, height: 24 }],
+			categories: [{ id: 1, name: 'ball', supercategory: 'object' }],
+			annotations: [
+				{
+					id: 1,
+					image_id: 1,
+					category_id: 1,
+					bbox: [4, 3, 12, 10],
+					area: 120,
+					iscrowd: 0,
+					segmentation: [[4, 3, 16, 3, 16, 13, 4, 13]]
+				}
+			]
+		})
+	);
+}

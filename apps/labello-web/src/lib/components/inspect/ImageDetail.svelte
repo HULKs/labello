@@ -11,14 +11,15 @@
 	import { decimal } from '#lib/api/shape.js';
 	import type { DatasetView } from '#lib/data/dataset.svelte.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
-	import { emptyFilters } from '#lib/inspect/filters.js';
-	import { matchesFilters } from '#lib/inspect/membership.js';
+	import type { RendererPalette } from '#lib/design/palette.js';
+
 	import { ReturnFlow } from '#lib/inspect/return.svelte.js';
 	import { formatBytes, formatSize, inspect, ui } from '#lib/strings/en.js';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { StateLabel } from '#lib/components/ui/state/index.js';
 	import Notice from '#lib/components/data/Notice.svelte';
+	import { readAnnotations } from '#lib/inspect/annotations.js';
 	import ObjectImage from '#lib/components/work/ObjectImage.svelte';
 	import ReturnDialog from './ReturnDialog.svelte';
 	import Timeline from './Timeline.svelte';
@@ -37,7 +38,7 @@
 		fileName,
 		outside,
 		workflowName,
-		workflowIds,
+		palette,
 		onclose,
 		headingRef = $bindable(null)
 	}: {
@@ -47,8 +48,7 @@
 		/** Selected by link but outside the current results. */
 		outside: boolean;
 		workflowName: (id: string) => string;
-		/** The dataset's workflows, for members who can't read an image's workflow status. */
-		workflowIds: readonly string[];
+		palette: RendererPalette;
 		onclose: () => void;
 		headingRef?: HTMLElement | null;
 	} = $props();
@@ -58,6 +58,16 @@
 	const feedback = useFeedback();
 	const id = $props.id();
 
+	const annotationKey = $derived(dataset.key('inspect', 'annotations', imageId));
+	const annotations = createQuery(() => ({
+		queryKey: annotationKey,
+		queryFn: ({ signal }) => {
+			const datasetId = dataset.id,
+				image = imageId;
+			return readAnnotations((query) => api.inspect.annotations(datasetId, image, query), signal);
+		},
+		enabled: !!dataset.userId
+	}));
 	const timelineKey = $derived(dataset.key('inspect', 'timeline', imageId));
 	const metadataKey = $derived(dataset.key('inspect', 'metadata', imageId));
 
@@ -84,7 +94,7 @@
 	}));
 
 	const rows = $derived(timeline.data?.pages.flatMap((page) => page.items) ?? []);
-	const sequence = $derived(timeline.data?.pages[0]?.pinnedSequence);
+	const sequence = $derived(annotations.data?.sequence);
 	const failure = $derived(failureOf(timeline.error));
 	const unavailable = $derived.by(() => {
 		const status = statusOf(failure);
@@ -94,7 +104,7 @@
 	});
 	const meta = $derived(metadata.data);
 	const name = $derived(fileName ?? meta?.canonicalPath.split('/').at(-1) ?? imageId);
-	const statuses = $derived(meta ? Object.entries(meta.workflowStatus) : []);
+	const statuses = $derived(Object.entries(annotations.data?.workflowStatus ?? {}));
 
 	// --- return to review --------------------------------------------------------
 
@@ -107,42 +117,18 @@
 		)
 	);
 	const unanswered = $derived(flow.phase.kind === 'unknown');
-	// Reviewers can't read an image's workflow status: ask the list which are completed.
-	const completedKey = $derived(dataset.key('inspect', 'completed', imageId, workflowIds));
-	const completed = createQuery(() => ({
-		queryKey: completedKey,
-		queryFn: async () => {
-			const matches = await Promise.all(
-				workflowIds.map((workflow) =>
-					matchesFilters(
-						async (query) => unwrap(await api.inspect.list(dataset.id, query)),
-						{ ...emptyFilters, workflow, status: 'completed' },
-						imageId
-					)
-				)
-			);
-			return workflowIds.filter((_, index) => matches[index]);
-		},
-		enabled: !!owner && returnOpen && !dataset.isAdmin,
-		staleTime: 0
-	}));
 	const candidates = $derived(
-		dataset.isAdmin
+		annotations.data
 			? statuses.map(([workflow, status]) => ({
 					id: workflow,
 					name: workflowName(workflow),
 					status
 				}))
-			: completed.data?.map((workflow) => ({
-					id: workflow,
-					name: workflowName(workflow),
-					status: 'completed'
-				}))
+			: undefined
 	);
 	let opened = $state<Record<string, string>>({});
 	const changes = $derived.by(() => {
-		if (!meta) return [];
-		return Object.entries(meta.workflowStatus)
+		return statuses
 			.filter(([workflow, status]) => opened[workflow] !== undefined && opened[workflow] !== status)
 			.map(([workflow, status]) =>
 				inspect.returnDialog.changed(
@@ -157,8 +143,7 @@
 		// A return without an answer can be repeated whatever the image looks like now.
 		if (unanswered) return undefined;
 		if (!sequence) return inspect.counting;
-		if (!dataset.isAdmin) return undefined;
-		if (!meta) return inspect.counting;
+
 		if (!candidates?.some((candidate) => candidate.status === 'completed'))
 			return inspect.returnDialog.noCompleted;
 		return undefined;
@@ -166,7 +151,7 @@
 
 	offerAction('returnToReview', {
 		run: () => {
-			opened = { ...(meta?.workflowStatus ?? {}) };
+			opened = { ...(annotations.data?.workflowStatus ?? {}) };
 			returnOpen = true;
 		},
 		enabled: () => !returnReason,
@@ -176,7 +161,7 @@
 	async function refresh(): Promise<void> {
 		await Promise.all([
 			queryClient.resetQueries({ queryKey: timelineKey }),
-			queryClient.refetchQueries({ queryKey: dataset.isAdmin ? metadataKey : completedKey })
+			queryClient.refetchQueries({ queryKey: annotationKey })
 		]);
 	}
 
@@ -184,7 +169,7 @@
 		feedback.toast(inspect.returnDialog.done);
 		void queryClient.invalidateQueries({ queryKey: timelineKey });
 		void queryClient.invalidateQueries({ queryKey: metadataKey });
-		void queryClient.invalidateQueries({ queryKey: completedKey });
+		void queryClient.invalidateQueries({ queryKey: annotationKey });
 	}
 </script>
 
@@ -244,8 +229,17 @@
 		{#if unavailable}
 			<Notice state="warning" title={unavailable.title} body={unavailable.body} level={3} />
 		{:else}
-			<ObjectImage datasetId={dataset.id} {imageId} class="h-[min(52vh,30rem)] shrink-0" />
-			<p class="text-xs text-lb-muted">{copy.overlaysUnavailable}</p>
+			<ObjectImage
+				marks={annotations.data?.items ?? []}
+				{palette}
+				datasetId={dataset.id}
+				{imageId}
+				class="h-[min(52vh,30rem)] shrink-0"
+			/>
+			{#if annotations.isError}<p role="alert">
+					{copy.overlaysFailed}
+					<Button onclick={() => annotations.refetch()}>Retry</Button>
+				</p>{:else if annotations.isPending}<p role="status">{copy.overlaysLoading}</p>{/if}
 			{#if dataset.isAdmin}
 				{#if meta}
 					<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">

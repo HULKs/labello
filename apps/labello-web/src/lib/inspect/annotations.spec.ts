@@ -1,0 +1,54 @@
+import { expect, it } from 'vitest';
+import type { InspectionAnnotations } from '#lib/api/contract.js';
+import type { ApiResult } from '#lib/api/client.js';
+import { readAnnotations } from './annotations.js';
+import type { RevisionQuery } from '#lib/api/resources.js';
+
+it('discards the first cut and its statuses when the continuation is stale', async () => {
+	const requests: RevisionQuery[] = [];
+	const page = (revision: string, nextAfter: string | null): ApiResult<InspectionAnnotations> => ({
+		ok: true,
+		value: {
+			sequence: '8',
+			revision,
+			items: [
+				{
+					annotationId: revision,
+					workflowId: 'w',
+					classId: 'ball',
+					geometry: { type: 'bounding_box', geometry: { x: 0, y: 0, width: 1, height: 1 } }
+				}
+			],
+			workflowStatus: { w: revision },
+			nextAfter
+		}
+	});
+	const results = [
+		page('old', 'a'),
+		{
+			ok: false as const,
+			failure: {
+				kind: 'rejected' as const,
+				status: 409,
+				envelope: {
+					code: 'staleInspectionCursor' as const,
+					fieldErrors: [],
+					message: 'changed',
+					requestId: 'test'
+				}
+			}
+		},
+		page('fresh', null)
+	];
+	const answer = await readAnnotations((q) => {
+		requests.push(q);
+		return Promise.resolve(results.shift()!);
+	}, new AbortController().signal);
+	expect(requests).toEqual([
+		{ limit: 100 },
+		{ after: 'a', revision: 'old', limit: 100 },
+		{ limit: 100 }
+	]);
+	expect(answer.items.map((a) => a.annotationId)).toEqual(['fresh']);
+	expect(answer.workflowStatus).toEqual({ w: 'fresh' });
+});

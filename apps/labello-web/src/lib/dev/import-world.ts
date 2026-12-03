@@ -291,11 +291,25 @@ export class ImportWorld {
 	handlers(): HttpHandler[] {
 		const { options } = this;
 		return [
+			http.get(api('/jobs/import/capabilities'), () =>
+				HttpResponse.json({
+					available: true,
+					uploadChunkBytes: '8388608',
+					serverRoots: [{ rootId: 'training', displayName: 'Training frames' }]
+				})
+			),
+			http.post(api('/datasets'), async ({ request }) => {
+				const body = (await request.json()) as { datasetId: string };
+				return this.#taken(body.datasetId)
+					? conflict()
+					: HttpResponse.json({ datasetId: body.datasetId });
+			}),
 			http.post(
 				api('/jobs/import'),
 				this.#persist(async ({ request }) => {
 					const body = (await request.json()) as {
 						folderName: string;
+						source?: { transport: string };
 						name?: string;
 						datasetId?: string;
 					};
@@ -322,9 +336,16 @@ export class ImportWorld {
 						dataset: null,
 						diagnosticsLink: '',
 						outcome: null,
-						payload: { import: { acceptedBytes: '0', acceptedFiles: 0, detailUrl: '' } },
+						payload: {
+							import: {
+								acceptedBytes: '0',
+								acceptedFiles: body.source?.transport === 'server_directory' ? 1 : 0,
+								detailUrl: ''
+							}
+						},
 						progress: { processed: 0, total: null },
-						recoverableAction: null
+						recoverableAction:
+							body.source?.transport === 'server_directory' ? null : 'reselectFolder'
 					};
 					this.#jobs.set(id, {
 						resource,

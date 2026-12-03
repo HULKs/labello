@@ -1,4 +1,8 @@
 <script lang="ts">
+	import { ClassGlyph } from '#lib/components/ui/class-chip/index.js';
+	import { defaultClassColors, type RendererPalette } from '#lib/design/palette.js';
+	import type { ToolFrame } from '#lib/canvas/types.js';
+	import type { InspectionAnnotations } from '#lib/api/contract.js';
 	import { untrack } from 'svelte';
 	import { Fullscreen, ScanSearch } from '@lucide/svelte';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
@@ -15,11 +19,20 @@
 	 * edits objects through `WorkCanvas`.
 	 */
 	let {
+		marks = [],
+		palette,
 		datasetId,
 		imageId,
 		fetch,
 		class: className
-	}: { datasetId: string; imageId: string; fetch?: ImageFetch; class?: string } = $props();
+	}: {
+		marks?: InspectionAnnotations['items'];
+		palette?: RendererPalette;
+		datasetId: string;
+		imageId: string;
+		fetch?: ImageFetch;
+		class?: string;
+	} = $props();
 
 	// svelte-ignore state_referenced_locally
 	const source = new ImageSource({ fetch });
@@ -58,6 +71,101 @@
 		label={copy.label}
 		class="min-h-48 flex-1"
 	>
+		{#snippet overlay(frame: ToolFrame)}
+			{#if source.phase === 'ready' && marks.length}
+				{@const width = frame.image.width * frame.transform.scale}
+				{@const height = frame.image.height * frame.transform.scale}
+				<svg
+					role="group"
+					aria-label="Committed annotations"
+					class="absolute overflow-visible"
+					style:left="{frame.transform.offsetX}px"
+					style:top="{frame.transform.offsetY}px"
+					style:width="{width}px"
+					style:height="{height}px"
+				>
+					{#each marks as mark (mark.annotationId)}
+						{@const entry = palette?.byId.get(mark.classId)}
+						{@const color = entry?.color ?? defaultClassColors[0]}
+						<g
+							role="img"
+							transform="scale({width} {height})"
+							aria-label={entry?.name ?? mark.classId}
+							stroke={color}
+							fill="none"
+							style:filter={mark.geometry.type === 'skeleton'
+								? 'drop-shadow(0 1px 1px black)'
+								: undefined}
+						>
+							<title>{entry?.name ?? mark.classId} · {mark.workflowId}</title>
+							{#if mark.geometry.type === 'bounding_box'}
+								{@const box = mark.geometry.geometry}
+								<rect
+									x={box.x}
+									y={box.y}
+									width={box.width}
+									height={box.height}
+									stroke="black"
+									stroke-width="4"
+									vector-effect="non-scaling-stroke"
+									aria-hidden="true"
+								/>
+								<rect
+									x={box.x}
+									y={box.y}
+									width={box.width}
+									height={box.height}
+									vector-effect="non-scaling-stroke"
+									stroke-width="2"
+								/>
+							{:else}
+								{@const points = mark.geometry.geometry.keypoints}
+								{#each mark.edges ?? [] as edge (edge.from + ' ' + edge.to)}
+									{@const from = points.find((p) => p.name === edge.from)?.point}
+									{@const to = points.find((p) => p.name === edge.to)?.point}
+									{#if from && to}<line
+											x1={from.x}
+											y1={from.y}
+											x2={to.x}
+											y2={to.y}
+											vector-effect="non-scaling-stroke"
+											stroke-width="2"
+										/>{/if}
+								{/each}
+								{#each points as p (p.name)}
+									{#if p.point}<ellipse
+											cx={p.point.x}
+											cy={p.point.y}
+											rx={3 / width}
+											ry={3 / height}
+											fill={p.state === 'visible' ? color : 'none'}
+											vector-effect="non-scaling-stroke"
+											stroke-width="2"
+										/>{/if}
+								{/each}
+							{/if}
+						</g>
+					{/each}
+					<!-- Draw class marks last so an overlapping outline cannot hide a glyph. -->
+					{#each marks as mark (mark.annotationId)}
+						{#if mark.geometry.type === 'bounding_box'}
+							{@const box = mark.geometry.geometry}
+							{@const entry = palette?.byId.get(mark.classId)}
+							<g
+								aria-hidden="true"
+								data-class-id={mark.classId}
+								transform="translate({box.x * width - 5} {box.y * height - 5})"
+							>
+								<ClassGlyph
+									shape={entry?.glyph ?? 'circle'}
+									color={entry?.color ?? defaultClassColors[0]}
+									size={10}
+								/>
+							</g>
+						{/if}
+					{/each}
+				</svg>{/if}
+		{/snippet}
 		{#snippet status({ phase })}
 			<div class="absolute inset-0 grid place-items-center p-6 text-center">
 				{#if phase === 'failed'}

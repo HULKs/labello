@@ -26,8 +26,9 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Notice from '#lib/components/data/Notice.svelte';
 	import DatasetTouchline from '#lib/components/stats/DatasetTouchline.svelte';
+	import { createRendererPalette } from '#lib/design/palette.js';
 	import AdminCells from './AdminCells.svelte';
-	import { statsKey } from '#lib/stats/queries.js';
+
 	import ImageDetail from './ImageDetail.svelte';
 	import InspectFilterBar from './InspectFilterBar.svelte';
 	import InspectResults from './InspectResults.svelte';
@@ -56,34 +57,31 @@
 	const location = $derived(readInspectUrl(new URL(page.url.href)));
 
 	const configuration = createQuery(() => ({
-		queryKey: dataset.key('configuration'),
-		queryFn: async () => unwrap(await api.configuration.read(datasetId)),
-		enabled: !!dataset.userId && dataset.isAdmin,
+		queryKey: dataset.key('schema'),
+		queryFn: async () => unwrap(await api.datasetSchema(datasetId)),
+		enabled: !!dataset.userId,
 		staleTime: 60_000
 	}));
+	const palette = $derived(
+		createRendererPalette(
+			configuration.data?.classes.map((c) => ({ id: c.classId, name: c.name, color: c.color })) ??
+				[]
+		)
+	);
 	const workflows = $derived.by((): WorkflowOption[] | undefined => {
 		const config = configuration.data;
 		if (!config) return undefined;
 		const className = (id: string) =>
-			config.labelClasses.find((entry) => entry.classId === id)?.name ?? id;
+			config.classes.find((entry) => entry.classId === id)?.name ?? id;
 		return config.tasks.map((task) => ({
 			id: task.taskId,
 			name: task.name,
 			classes: task.classIds.map((id) => ({ id, name: className(id) }))
 		}));
 	});
-	// Members without the configuration learn the workflows' names from the statistics.
-	const summary = createQuery(() => ({
-		queryKey: statsKey(dataset.userId, datasetId, 'summary'),
-		queryFn: async () => unwrap(await api.stats.summary(datasetId)),
-		enabled: !!dataset.userId && !dataset.isAdmin,
-		staleTime: 60_000
-	}));
-	const workflowNames = $derived(
-		summary.data?.data.datasets.find((entry) => entry.datasetId === datasetId)?.workflowNames
-	);
+
 	function workflowName(id: string): string {
-		return workflows?.find((entry) => entry.id === id)?.name ?? workflowNames?.[id] ?? id;
+		return workflows?.find((entry) => entry.id === id)?.name ?? win.workflowNames[id] ?? id;
 	}
 
 	// --- the result window ----------------------------------------------------------
@@ -92,7 +90,7 @@
 		(cursor) => api.inspect.list(datasetId, { ...toQuery(location.filters, 50), cursor }),
 		{ onRestart: () => feedback.announce(copy.restarted) }
 	);
-	const listKey = $derived(`${datasetId}\n${filterKey(location.filters)}`);
+	const listKey = $derived(`${dataset.userId}\n${datasetId}\n${filterKey(location.filters)}`);
 	let shownKey: string | undefined;
 	$effect(() => {
 		const key = listKey;
@@ -325,8 +323,8 @@
 					onopen={(imageId: string) => void openImage(imageId)}
 				>
 					{#snippet adminCells(tile: InspectionTile)}<AdminCells
-							{dataset}
-							imageId={tile.imageId}
+							meta={tile.admin}
+							total={Object.keys(win.workflowNames).length}
 						/>{/snippet}
 				</InspectResults>
 				{#if win.failure}
@@ -354,7 +352,7 @@
 						fileName={selectedIndex >= 0 ? win.tile(selectedIndex)?.fileName : undefined}
 						{outside}
 						{workflowName}
-						workflowIds={Object.keys(workflowNames ?? {})}
+						{palette}
 						bind:headingRef={heading}
 						onclose={() => void closeImage()}
 					/>

@@ -133,6 +133,7 @@ export class DataWorld {
 	/** Return requests already applied, by request ID: an identical retry replays. */
 	#applied = new Map<string, { body: string; sequence: number }>();
 	#staleCursorServed = false;
+	#progressChanged = false;
 
 	constructor(options: WorldOptions) {
 		this.options = options;
@@ -248,7 +249,20 @@ export class DataWorld {
 				const page = indexes.slice(offset, offset + limit);
 				const items: InspectionTile[] = page.map((index) => ({
 					imageId: imageId(index),
-					fileName: fileName(index)
+					fileName: fileName(index),
+					...(dataset.datasetId === 'robots'
+						? {
+								admin: {
+									width: 1600,
+									height: 1200,
+									bytes: String(180000 + index * 731),
+									canonicalPath: 'images/day2/' + fileName(index),
+									completedWorkflows: this.state(dataset, index).statuses.filter(
+										(status) => status === 'completed'
+									).length
+								}
+							}
+						: {})
 				}));
 				const next = offset + limit < indexes.length ? offset + limit : undefined;
 				return HttpResponse.json({
@@ -259,6 +273,67 @@ export class DataWorld {
 					total: String(indexes.length),
 					items,
 					nextCursor: next === undefined ? null : btoa(JSON.stringify([key, next]))
+				});
+			}),
+			http.get(api('/datasets/:datasetId/inspect/:imageId/annotations'), ({ params }) => {
+				const ds = this.dataset(params.datasetId);
+				if (!ds || this.indexOf(ds, String(params.imageId)) < 0) return envelope(404, notFound);
+				const state = this.state(ds, this.indexOf(ds, String(params.imageId)));
+				return HttpResponse.json({
+					revision: 'geometry-1',
+					sequence: String(state.sequence),
+					workflowStatus: Object.fromEntries(
+						worldWorkflows.map((w, i) => [w.taskId, state.statuses[i]])
+					),
+					items: [
+						{
+							annotationId: 'box-1',
+							classId: 'robot',
+							workflowId: worldWorkflows[0].taskId,
+							geometry: {
+								type: 'bounding_box',
+								geometry: { x: 0.2, y: 0.25, width: 0.38, height: 0.42 }
+							}
+						}
+					]
+				});
+			}),
+			http.get(api('/datasets/:datasetId/progress/images'), ({ params, request }) => {
+				const ds = this.dataset(params.datasetId);
+				if (!ds) return envelope(404, notFound);
+				const query = new URL(request.url).searchParams;
+				if (
+					this.options.staleFirstReturn &&
+					query.has('after') &&
+					query.get('revision') !== 'sample-2'
+				) {
+					this.#progressChanged = true;
+					return envelope(409, {
+						code: 'staleInspectionCursor',
+						message: 'Image set changed',
+						fieldErrors: [],
+						requestId: 'scenario-progress'
+					});
+				}
+				const start = query.has('after') ? this.indexOf(ds, query.get('after')!) + 1 : 0;
+				const items = Array.from({ length: Math.min(50, ds.images - start) }, (_, offset) => {
+					const i = start + offset,
+						open = this.state(ds, i).statuses.filter((s) => s !== 'completed'),
+						outside = i % 40 === 39;
+					return {
+						imageId: imageId(i),
+						remaining: outside ? null : open.length,
+						reviewOnly: !outside && !!open.length && open.every((s) => s === 'submitted'),
+						outsideFullCoverage: outside,
+						needsRepair: false,
+						unknown: false
+					};
+				});
+				return HttpResponse.json({
+					status: 'ready',
+					items,
+					revision: this.#progressChanged ? 'sample-2' : 'sample-1',
+					nextAfter: start + items.length < ds.images ? items.at(-1)?.imageId : null
 				});
 			}),
 			http.get(
