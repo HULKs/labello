@@ -158,8 +158,20 @@ non-terminal jobs outside the protected build, verification, and commit
 phases. See [Operations](operations.md#dataset-import) for the current
 operational limitation.
 
+If the server cannot traverse a selected source directory, creation returns 422
+with a bounded message and cancels the import. After correcting the source,
+the owner can create a new import with the same destination.
+
 A retryable operation can resume only while the sealed source and accepted
 plan still match.
+
+The import owner can page through the current plan's diagnostic occurrences
+with `GET /imports/{import_id}/diagnostics`. Filter by code or severity and
+pass the returned `nextCursor` with the same filters. An occurrence keeps its
+ID across pages and filters of the same plan. Source references are relative
+and appear only for retained examples. Summary text omits parser input and
+source locations. Restart at the first page after changing the filters or
+replacing the plan in a dry run.
 
 ## Mapping and workflow semantics
 
@@ -217,6 +229,11 @@ control invalidates the owner's import reads. A job-control replacement can
 already be visible when syncing its parent directory fails. Storage still
 sends the notice in that case, and the write returns the sync error. Request
 idempotency records are private replay state.
+
+A completed import in activity can reopen the dataset created by that job.
+The link requires a matching published destination and a current dataset role.
+It remains available after restart under the same conditions. A job that has
+not published successfully has no dataset link.
 
 ## Code ownership
 

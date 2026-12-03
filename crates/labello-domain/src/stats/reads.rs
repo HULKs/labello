@@ -231,6 +231,8 @@ pub fn ranked_page(
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChartSeries {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earliest_activity_day: Option<NaiveDate>,
     pub total_activity: usize,
     pub opening: ContributorDayRead,
     pub opening_displayed_score: Option<i64>,
@@ -264,6 +266,7 @@ pub fn chart_series(
     start: NaiveDate,
     end: NaiveDate,
 ) -> Option<ChartSeries> {
+    let mut earliest_activity_day: Option<NaiveDate> = None;
     let mut opening = ContributorDay::default();
     let mut days = BTreeMap::new();
     for (_, person) in stats
@@ -276,6 +279,8 @@ pub fn chart_series(
             let Ok(date) = day.day.parse::<NaiveDate>() else {
                 continue;
             };
+            earliest_activity_day =
+                Some(earliest_activity_day.map_or(date, |first| first.min(date)));
             if date < start {
                 opening.accumulate(day)
             } else if date <= end {
@@ -312,6 +317,7 @@ pub fn chart_series(
         })
         .collect();
     Some(ChartSeries {
+        earliest_activity_day,
         opening_displayed_score: (stats.scoring_status() == ScoringStatus::Supported)
             .then(|| displayed_score(opening.score.total())),
         opening: ContributorDayRead::new(opening, stats.scoring_status()),

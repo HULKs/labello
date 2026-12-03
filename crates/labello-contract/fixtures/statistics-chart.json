@@ -18,6 +18,7 @@
       ]
     },
     "series": {
+      "earliestActivityDay": "2026-06-01",
       "totalActivity": 0,
       "opening": {
         "score": {

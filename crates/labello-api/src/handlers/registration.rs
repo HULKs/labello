@@ -86,6 +86,20 @@ fn documented_routes(
             })
             .layer(DefaultBodyLimit::max(imports::MAX_JSON_BODY)),
         )
+        .api_route(
+            "/datasets/{dataset_id}/images/{image_id}/review-submitters",
+            get_with(workflow::get_review_submitters, |op| {
+                op.security_requirement("session")
+                    .id("imageReviewSubmitters")
+            }),
+        )
+        .api_route(
+            "/imports/{import_id}/diagnostics",
+            get_with(imports::import_diagnostics, |op| {
+                op.security_requirement("session")
+                    .id("importDiagnosticExamples")
+            }),
+        )
         .layer(axum::middleware::map_response(inspection::private_response))
         .api_route(
             "/presence",
@@ -633,7 +647,6 @@ fn mounted_routes(
         "/datasets/{dataset_id}/assignments/complete" => post(workflow::complete_assignment);
         "/datasets/{dataset_id}/assignments/reopen" => post(workflow::reopen_assignment);
         "/datasets/{dataset_id}/images/{image_id}" => get(workflow::get_image_state);
-        "/datasets/{dataset_id}/images/{image_id}/review-submitters" => get(workflow::get_review_submitters);
         "/datasets/{dataset_id}/images/{image_id}/record" => get(workflow::get_image_record);
         "/datasets/{dataset_id}/images/{image_id}/file" => get(workflow::get_image_file);
         "/datasets/{dataset_id}/images/{image_id}/detail" => get(workflow::get_original_detail);
@@ -752,7 +765,6 @@ fn imports_routes(chunk_limit: DefaultBodyLimit) -> Router<ApiState> {
         "/imports/{import_id}/seal" => post(imports::seal_import);
         "/imports/{import_id}/preflight" => post(imports::preflight_import);
         "/imports/{import_id}/plan" => get(imports::get_import_plan).put(imports::update_import_plan);
-        "/imports/{import_id}/diagnostics" => get(imports::import_diagnostics);
         "/imports/{import_id}/commit" => post(imports::commit_import);
         "/imports/{import_id}/cancel" => post(imports::cancel_import);
     }
