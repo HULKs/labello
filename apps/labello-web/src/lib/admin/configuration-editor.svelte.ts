@@ -11,7 +11,7 @@ import {
 	valueAt,
 	type ConfigurationSection
 } from './configuration.js';
-import type { StagedDraft, StagedDrafts } from './recovery.js';
+import type { DraftRef, StagedDrafts, StoredDraft } from './recovery.js';
 
 export interface ConfigurationRoutes {
 	read(datasetId: string): Promise<ApiResult<Configuration>>;
@@ -32,11 +32,14 @@ export class ConfigurationEditor {
 	/** What someone else saved meanwhile; the changes wait for reapply or discard. */
 	conflict = $state.raw<Configuration | null>(null);
 	/** Changes a previous visit left on this device, waiting for a decision. */
-	recovered = $state.raw<StagedDraft | null>(null);
+	recovered = $state.raw<StoredDraft | null>(null);
 	recovering = $state(false);
 	/** Staged changes could not be kept on this device. */
 	unprotected = $state(false);
 	#rejected = $state.raw<{ errors: FieldError[]; submitted: Configuration } | null>(null);
+	/** This editor's record on the device, and the records its changes came from. */
+	#kept: DraftRef | undefined;
+	#restored: readonly DraftRef[] = [];
 	#opened = false;
 	#closed = false;
 
@@ -107,10 +110,7 @@ export class ConfigurationEditor {
 		this.failure = null;
 	}
 
-	/**
-	 * The admin area closed. A save on its way still lands, and the draft it
-	 * saved is forgotten, unless a later visit already keeps another one.
-	 */
+	/** The admin area closed. A save on its way still lands, and the draft it saved is forgotten. */
 	close(): void {
 		this.#closed = true;
 	}
@@ -118,15 +118,28 @@ export class ConfigurationEditor {
 	/** Keep staged changes on this device. Call whenever they may have changed. */
 	protect(): void {
 		if (this.#closed) return;
-		// A draft still waiting for its decision is not overwritten.
-		if (this.recovered || !this.baseline || !this.staged) return;
+		if (!this.baseline || !this.staged) return;
 		if (this.dirty) {
 			const staged = $state.snapshot(this.staged);
-			this.unprotected = !this.drafts.write({ baseline: this.baseline, staged });
+			const kept = this.drafts.write({ baseline: this.baseline, staged }, this.#restored);
+			this.unprotected = !kept;
+			this.#kept = kept ?? this.#kept;
 		} else {
 			this.unprotected = false;
-			this.drafts.forget();
+			this.#forget();
 		}
+	}
+
+	/** Another tab removed `key`: what is still unsaved here is kept again. */
+	removed(key: string | null): void {
+		if (this.dirty && (key === null || key === this.#kept?.key)) this.protect();
+	}
+
+	/** The changes are saved or dropped: exactly the records that held them go. */
+	#forget(): void {
+		this.drafts.forget(this.#kept ? [this.#kept, ...this.#restored] : this.#restored);
+		this.#kept = undefined;
+		this.#restored = [];
 	}
 
 	/** Whether everything is saved now. */
@@ -141,7 +154,7 @@ export class ConfigurationEditor {
 		this.failure = null;
 		const answer = await this.routes.save(this.datasetId, submitted);
 		if (this.#closed) {
-			if (answer.ok && same(this.drafts.read()?.staged, kept)) this.drafts.forget();
+			if (answer.ok && same($state.snapshot(this.staged), kept)) this.#forget();
 			return answer.ok;
 		}
 		if (answer.ok) {
@@ -212,13 +225,14 @@ export class ConfigurationEditor {
 		this.#adopt(current.value);
 		this.staged = reapply(draft.baseline, draft.staged, current.value);
 		this.recovered = null;
+		this.#restored = draft.refs;
 		this.protect();
 	}
 
 	discardRecovered(): void {
+		if (this.recovered) this.drafts.forget(this.recovered.refs);
 		this.recovered = null;
 		this.failure = null;
-		this.drafts.forget();
 	}
 }
 

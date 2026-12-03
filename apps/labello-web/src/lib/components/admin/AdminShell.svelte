@@ -72,6 +72,13 @@
 		if (current) untrack(() => editor.receive(current));
 	});
 	$effect(() => editor.protect());
+	$effect(() => {
+		const removed = (event: StorageEvent) => {
+			if (event.storageArea === localStorage && event.newValue === null) editor.removed(event.key);
+		};
+		addEventListener('storage', removed);
+		return () => removeEventListener('storage', removed);
+	});
 
 	const people = createQuery(() => ({
 		queryKey: dataset.key('people'),

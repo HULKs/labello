@@ -163,6 +163,10 @@ describe('configuration editor', () => {
 		const server = { current, next: [] as ApiResult<Configuration>[], sent: [] as Configuration[] };
 		const held = new Map<string, string>();
 		const storage = {
+			get length() {
+				return held.size;
+			},
+			key: (at: number) => [...held.keys()][at] ?? null,
 			getItem: (key: string) => held.get(key) ?? null,
 			setItem: (key: string, value: string) => void held.set(key, value),
 			removeItem: (key: string) => void held.delete(key)
@@ -251,6 +255,67 @@ describe('configuration editor', () => {
 			members: { kim: ['annotator', 'reviewer'] }
 		});
 		second.discard();
+		expect(held.size).toBe(0);
+	});
+
+	it('keeps one record for each tab, and deletes only what was saved or discarded', async () => {
+		const { open, held } = setup();
+		const first = open();
+		const second = open();
+		first.receive(base());
+		second.receive(base());
+		first.staged!.switchDwell = 3;
+		first.protect();
+		second.staged!.historyDepth = 9;
+		second.protect();
+		expect(held.size).toBe(2);
+
+		// Saving or undoing in one tab leaves the other's record alone.
+		expect(await second.save()).toBe(true);
+		expect(held.size).toBe(1);
+		second.staged!.name = 'Typo';
+		second.protect();
+		second.discard();
+		expect(held.size).toBe(1);
+
+		// A third tab decides about the record it was shown, not a later one.
+		const third = open();
+		third.receive(base());
+		expect(third.recovered?.staged.switchDwell).toBe(3);
+		first.staged!.switchDwell = 4;
+		first.protect();
+		third.discardRecovered();
+		expect(held.size).toBe(1);
+
+		// Discarded elsewhere, the changes still open here are kept again.
+		const fourth = open();
+		fourth.receive(base());
+		expect(fourth.recovered?.staged.switchDwell).toBe(4);
+		const [key] = held.keys();
+		fourth.discardRecovered();
+		expect(held.size).toBe(0);
+		first.removed(key!);
+		expect(held.size).toBe(1);
+	});
+
+	it('offers restored changes once, and forgets every record behind them when saved', async () => {
+		const { open, held } = setup();
+		const first = open();
+		first.receive(base());
+		first.staged!.switchDwell = 3;
+		first.protect();
+		first.close();
+		const second = open();
+		second.receive(base());
+		await second.restore();
+		second.staged!.switchDwell = 5;
+		second.protect();
+		second.close();
+		const third = open();
+		third.receive(base());
+		expect(third.recovered?.staged.switchDwell).toBe(5);
+		await third.restore();
+		expect(await third.save()).toBe(true);
 		expect(held.size).toBe(0);
 	});
 });
