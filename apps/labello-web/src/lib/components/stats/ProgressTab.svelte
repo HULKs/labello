@@ -18,6 +18,7 @@
 	import { DataTable, type Column } from '#lib/components/ui/table/index.js';
 	import { RampSwatch } from '#lib/components/ui/touchline/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import ProgressImages from './ProgressImages.svelte';
 	import Notice from '#lib/components/data/Notice.svelte';
 
 	/**
@@ -239,7 +240,7 @@
 						<p class="text-lb-muted">{copy.progress.unknownBody}</p>
 					</div>
 				{/if}
-				<p class="max-w-[60ch] text-sm text-lb-muted">{copy.progress.gridDeferred}</p>
+				{#key dataset.userId + '/' + datasetId}<ProgressImages {dataset} />{/key}
 			</section>
 
 			<section class="flex flex-col gap-3" aria-labelledby="progress-blockers">

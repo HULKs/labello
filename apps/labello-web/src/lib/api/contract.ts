@@ -206,3 +206,9 @@ export type PublishedImport = Schemas['PublishedImport'];
 export type SchemaPreview = Schemas['Preview'];
 export type SchemaCopyRequest = Schemas['CopyRequest'];
 export { default as recordedImportDraft } from '../../../../../crates/labello-contract/fixtures/import-draft.json';
+
+export type InspectionAnnotations = Schemas['InspectionAnnotations'];
+export type ProgressImagePage = Schemas['ProgressImagePage'];
+export type ImportSourceCapabilities = Schemas['ImportSourceCapabilities'];
+export type CreateDatasetRequest = Schemas['CreateDatasetRequest'];
+export type CreatedDataset = Schemas['CreatedDataset'];

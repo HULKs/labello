@@ -412,6 +412,7 @@ const specs = {
 	nextImage: { shortcuts: ['J'], context: 'inspect', group: 'inspect', overflow: 1 },
 	previousImage: { shortcuts: ['K'], context: 'inspect', group: 'inspect', overflow: 2 },
 	returnToReview: { context: 'inspect', group: 'inspect', overflow: 3 },
+	openServerFolder: { context: 'data', group: 'data', overflow: 'pinned' },
 	createDataset: { context: 'data', group: 'data', overflow: 'pinned' },
 	importDataset: { context: 'data', group: 'data', overflow: 'pinned' },
 	cancelImport: { context: 'data', group: 'data', overflow: 1 },

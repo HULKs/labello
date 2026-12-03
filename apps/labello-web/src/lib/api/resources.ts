@@ -1,6 +1,11 @@
 import type { Client } from 'openapi-fetch';
 import type {
 	ChartQuery,
+	InspectionAnnotations,
+	ProgressImagePage,
+	ImportSourceCapabilities,
+	CreateDatasetRequest,
+	CreatedDataset,
 	ChunkProgress,
 	ExportDiagnostics,
 	GeneratePredictions,
@@ -41,6 +46,7 @@ import { decodeProgress } from './decode.js';
 import { listOf, shaped } from './shape.js';
 import { settle, type ApiResult } from './settle.js';
 
+export type RevisionQuery = { after?: string; revision?: string; limit?: number };
 type Watch = <T>(pending: Promise<ApiResult<T>>) => Promise<ApiResult<T>>;
 
 const decodeInspectionPage = shaped<InspectionPage>('inspection page', {
@@ -169,6 +175,11 @@ const decodeCopied = (value: unknown): string => {
 /** Dataset reads and commands of the feature screens, typed by the generated contract. */
 export interface Resources {
 	inspect: {
+		annotations(
+			dataset: string,
+			image: string,
+			query: RevisionQuery
+		): Promise<ApiResult<InspectionAnnotations>>;
 		list(datasetId: string, query: InspectionQuery): Promise<ApiResult<InspectionPage>>;
 		timeline(
 			datasetId: string,
@@ -184,6 +195,7 @@ export interface Resources {
 		): Promise<ApiResult<InspectionReturnResult>>;
 	};
 	stats: {
+		images(dataset_id: string, query: RevisionQuery): Promise<ApiResult<ProgressImagePage>>;
 		/** Whole-image completeness of one dataset, sampled by a background scan. */
 		progress(datasetId: string): Promise<ApiResult<DatasetProgress>>;
 		/** Eligible pair completion; without a dataset, across every accessible one. */
@@ -202,6 +214,7 @@ export interface Resources {
 		cancel(jobId: string): Promise<ApiResult<JobResource>>;
 	};
 	imports: {
+		capabilities(): Promise<ApiResult<ImportSourceCapabilities>>;
 		start(body: StartImport, key: string): Promise<ApiResult<JobResource>>;
 		/** At most 256 files per call, each with its full-file BLAKE3. */
 		register(
@@ -251,6 +264,7 @@ export interface Resources {
 		create(datasetId: string, key: string): Promise<ApiResult<JobResource>>;
 	};
 	schemas: {
+		create(body: CreateDatasetRequest): Promise<ApiResult<CreatedDataset>>;
 		/** Classes and workflows of a dataset, pinned to its revision, for copying. */
 		schemaPreview(datasetId: string): Promise<ApiResult<SchemaPreview>>;
 		/** Creates a dataset with the source's schema; answers with the new ID. */
@@ -262,6 +276,20 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 	const at = (dataset_id: string, image_id: string) => ({ path: { dataset_id, image_id } });
 	return {
 		inspect: {
+			annotations: (dataset, image, query) =>
+				watched(
+					settle(
+						() =>
+							client.GET('/datasets/{dataset_id}/inspect/{image_id}/annotations', {
+								params: { ...at(dataset, image), query }
+							}),
+						shaped<InspectionAnnotations>('annotations', {
+							items: 'array',
+							revision: 'string',
+							sequence: 'string'
+						})
+					)
+				),
 			list: (dataset_id, query) =>
 				watched(
 					settle(
@@ -305,6 +333,16 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 				)
 		},
 		stats: {
+			images: (dataset_id, query) =>
+				watched(
+					settle(
+						() =>
+							client.GET('/datasets/{dataset_id}/progress/images', {
+								params: { path: { dataset_id }, query }
+							}),
+						shaped<ProgressImagePage>('image progress', { status: 'string' })
+					)
+				),
 			progress: (dataset_id) =>
 				watched(
 					settle(
@@ -343,6 +381,16 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 				)
 		},
 		imports: {
+			capabilities: () =>
+				watched(
+					settle(
+						() => client.GET('/jobs/import/capabilities'),
+						shaped<ImportSourceCapabilities>('import capabilities', {
+							available: 'boolean',
+							serverRoots: 'array'
+						})
+					)
+				),
 			start: (body, key) =>
 				watched(
 					settle(
@@ -515,6 +563,13 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 				)
 		},
 		schemas: {
+			create: (body) =>
+				watched(
+					settle(
+						() => client.POST('/datasets', { body }),
+						shaped<CreatedDataset>('created dataset', { datasetId: 'string' })
+					)
+				),
 			schemaPreview: (dataset_id) =>
 				watched(
 					settle(

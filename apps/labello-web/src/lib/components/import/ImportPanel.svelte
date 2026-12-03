@@ -438,7 +438,24 @@
 										</fieldset>
 									{/if}
 								{/if}
-								{#if !yolo && form.imageFolders.length > 1}
+								{#if !yolo && !form.imageFolders.length && form.sourceReady}
+									{#each form.descriptors.filter( (entry) => form.chosenDescriptors.includes(entry.fileId) ) as entry, index (entry.fileId)}
+										<Field
+											label={copy.imageFolder(nameOf(entry.fileId, index, entry.splits))}
+											help="Enter the relative path of one image in the image folder."
+										>
+											{#snippet control(attrs)}<Input
+													{...attrs}
+													value={form.imageRoots[entry.fileId] ?? ''}
+													oninput={(event: Event) =>
+														form.chooseImageRoot(
+															entry.fileId,
+															(event.currentTarget as HTMLInputElement).value
+														)}
+												/>{/snippet}
+										</Field>
+									{/each}
+								{:else if !yolo && form.imageFolders.length > 1}
 									{#each form.descriptors as entry, index (entry.fileId)}
 										{#if form.chosenDescriptors.includes(entry.fileId)}
 											<Field

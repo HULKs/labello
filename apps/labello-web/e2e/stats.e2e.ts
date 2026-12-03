@@ -23,6 +23,11 @@ test.describe('statistics', () => {
 		await expect(histogram.getByRole('row', { name: /Outside full coverage 2/ })).toBeVisible();
 		await expect(dialog.getByText('2 images are outside full coverage.')).toBeVisible();
 
+		await expect(dialog.getByRole('link', { name: /img-0001/ })).toBeVisible();
+		await dialog.getByRole('button', { name: 'Next images' }).click();
+		await expect(dialog.getByRole('link', { name: /img-0051/ })).toBeVisible();
+		await expect(dialog.getByRole('link', { name: /img-0001/ })).toHaveCount(0);
+
 		// Last blockers carry the workflow's name from the members' summary read.
 		const blockers = dialog.getByRole('table', {
 			name: 'Last workflow left, by workflow and next action'
@@ -32,6 +37,20 @@ test.describe('statistics', () => {
 			'/datasets/robots/inspect?workflow=bounding_box%3Aball'
 		);
 		await expect(dialog.getByTestId('blocker-totals')).toContainText('25 images');
+	});
+
+	test('restarts stale image paging even when the first page was just cached', async ({ page }) => {
+		await page.goto('/datasets/robots/inspect?scenario=inspectStale&stats=robots');
+		const dialog = statistics(page);
+		const next = dialog.getByRole('button', { name: 'Next images' });
+		const stale = page.waitForResponse(
+			(r) => r.url().includes('/progress/images?') && r.status() === 409
+		);
+		await next.click();
+		await stale;
+		await expect(dialog.getByRole('link', { name: /img-0001/ })).toBeVisible();
+		await next.click();
+		await expect(dialog.getByRole('link', { name: /img-0051/ })).toBeVisible();
 	});
 
 	test('the touchline on Inspect opens the same Progress', async ({ page }) => {

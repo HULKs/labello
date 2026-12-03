@@ -27,18 +27,23 @@ async function resolveFinding(page: Page) {
 test.describe('new dataset', () => {
 	test.use({ viewport: { width: 1440, height: 1000 } });
 
-	test('offers three sources, with the ones the contract lacks disabled and explained', async ({
-		page
-	}) => {
+	test('opens an authorized server root or creates an empty dataset', async ({ page }) => {
 		await page.goto('/datasets?scenario=dataAdmin');
 		await page.getByRole('link', { name: 'New dataset' }).click();
 		const sources = page.getByRole('radiogroup', { name: 'Start from' });
-		await expect(sources.getByRole('radio', { name: 'Empty' })).toBeDisabled();
+		await expect(sources.getByRole('radio', { name: 'Empty' })).toBeEnabled();
 		await expect(sources.getByRole('radio', { name: 'Import from folder' })).toBeChecked();
-		await expect(page.getByText(/can’t create an empty dataset yet/)).toBeVisible();
 		const location = page.getByRole('radiogroup', { name: 'Folder' });
-		await expect(location.getByRole('radio', { name: 'On the server' })).toBeDisabled();
-		await expect(page.getByRole('button', { name: 'Choose folder' })).toBeVisible();
+		await location.getByRole('radio', { name: 'On the server' }).click();
+		await expect(page.getByLabel('Import root')).toHaveValue('training');
+		await page.getByRole('button', { name: 'Open folder' }).click();
+		await expect(page).toHaveURL(/imports\/import-1$/);
+		await page.goto('/datasets/new?scenario=dataAdmin');
+		await sources.getByRole('radio', { name: 'Empty' }).click();
+		await page.getByRole('textbox', { name: 'Name' }).fill('Empty season');
+		await expect(page.getByRole('textbox', { name: 'ID' })).toHaveValue('empty-season');
+		await page.getByRole('button', { name: 'Create dataset' }).click();
+		await expect(page).toHaveURL(/datasets\/empty-season/);
 	});
 
 	test('copies a schema with an ID that follows the name, and retries a moved source silently', async ({

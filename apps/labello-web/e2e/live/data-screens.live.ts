@@ -18,6 +18,7 @@ test('Inspect lists real images, opens one with its history and flags a linked i
 	const detail = page.getByTestId('inspect-detail');
 	await expect(detail.getByRole('heading', { level: 2 }).first()).toBeFocused();
 	await expect(detail.getByRole('heading', { name: 'Workflow status' })).toBeVisible();
+	await expect(detail.getByLabel('Committed annotations').locator('rect')).toBeVisible();
 	await expect(detail.getByText('Ball boxes').first()).toBeVisible();
 	await expect(detail.getByRole('list', { name: 'History' }).getByRole('listitem')).not.toHaveCount(
 		0
@@ -52,6 +53,7 @@ test('Statistics counts real images, ranks and lists activity from the server re
 		'0 of 3 images fully labeled',
 		{ timeout: 15_000 }
 	);
+	await expect(dialog.getByRole('link', { name: /1 remaining/ })).toHaveCount(3);
 	await expect(dialog.getByText('3 images have one workflow left.')).toBeVisible();
 	await expect(dialog.getByTestId('progress-pairs')).toContainText(
 		'0 of 3 eligible image–workflow pairs complete'
@@ -174,4 +176,25 @@ test('Predictions explain a server without a prediction service; Activity lists 
 			.getByRole('dialog', { name: 'Activity' })
 			.getByRole('link', { name: `Snapshot in Live ${datasetId}` })
 	).toHaveAttribute('href', `/datasets/${datasetId}/admin/snapshots`);
+});
+
+test('Create an empty dataset and import from a granted server folder', async ({ page }) => {
+	await signIn(page);
+	await page.goto('/datasets/new');
+	await page.getByRole('radio', { name: 'Empty' }).click();
+	await page.getByRole('textbox', { name: 'Name' }).fill('Empty season');
+	await page.getByRole('button', { name: 'Create dataset' }).click();
+	await expect(page).toHaveURL(/datasets\/empty-season/);
+	await page.goto('/datasets/new');
+	await page.getByRole('radio', { name: 'On the server' }).click();
+	await page.getByLabel('Folder within root').fill('training');
+	await page.getByRole('button', { name: 'Open folder' }).click();
+	const view = page.getByTestId('import-panel');
+	await expect(view.getByRole('textbox', { name: 'Name' })).toHaveValue('training');
+	await view
+		.getByRole('textbox', { name: 'Where the labels come from' })
+		.fill('Synthetic server folder');
+	await view.getByRole('checkbox', { name: /These labels are ground truth/ }).check();
+	await view.getByRole('button', { name: 'Import dataset' }).click();
+	await expect(page).toHaveURL(/datasets\/training/, { timeout: 60000 });
 });

@@ -3,6 +3,7 @@ import { existsSync, openSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { yoloFolder } from '../folders';
 import { liveApiPort, liveWebPort } from './ports';
 import { seedUpgradeable, upgrade } from './upgraded';
 
@@ -26,6 +27,7 @@ export default async function startLabelloServer(): Promise<() => Promise<void>>
 		);
 	}
 	const root = await mkdtemp(join(tmpdir(), 'labello-web-e2e-'));
+	yoloFolder(join(root, 'imports'), 'training');
 	const config = join(root, 'labello.server.toml');
 	// Loopback-only development login on a throwaway root: no credentials involved.
 	await writeFile(
@@ -43,13 +45,17 @@ export default async function startLabelloServer(): Promise<() => Promise<void>>
 			'[previews]',
 			`cacheRoot = ${JSON.stringify(join(root, 'previews'))}`,
 			'',
-			// Browser-folder import only: no server roots are offered.
+			// Grant access only to the fixture under this disposable root.
 			'[import]',
 			'enabled = true',
-			'serverRoots = []',
+
 			'retainRawSource = false',
 			'failedRetentionHours = 24',
 			'successfulMetadataRetentionDays = 30',
+			'[[import.serverRoots]]',
+			'id = "fixtures"',
+			`path = ${JSON.stringify(join(root, 'imports'))}`,
+			'allowedOwners = ["admin"]',
 			''
 		].join('\n')
 	);

@@ -24,6 +24,7 @@ export class InspectWindow {
 	readonly pageSize: number;
 	readonly retainPages: number;
 	total = $state<number | undefined>(undefined);
+	workflowNames = $state<Record<string, string>>({});
 	failure = $state<ApiFailure | undefined>(undefined);
 	loading = $state(false);
 	/** Page indexes currently held, for tests and diagnostics. */
@@ -74,6 +75,7 @@ export class InspectWindow {
 		this.#cursors = [null];
 		this.#generation = undefined;
 		this.pages.clear();
+		this.workflowNames = {};
 		this.total = undefined;
 		this.failure = undefined;
 		this.loading = false;
@@ -137,6 +139,7 @@ export class InspectWindow {
 					return;
 				}
 				this.#generation = generation;
+				this.workflowNames = result.value.workflowNames;
 				this.total = decimal(total);
 				this.pages.set(page, items);
 				if (nextCursor) this.#cursors[page + 1] = nextCursor;

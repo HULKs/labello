@@ -484,7 +484,7 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   **Fit** and **Load original detail** (`L`). **Next image** (`J`) and
   **Previous image** (`K`) step through the list. Data admins see dimensions,
   file size, all known paths and workflow status, and the table's admin
-  columns, read per visible row. Every member sees the paged history. A linked
+  columns returned with each list page. Every member sees the paged history. A linked
   image outside the current results is shown and marked; an absent or
   forbidden image has its own notice.
 - **Return to review** (`inspect/return.svelte.ts`) sends 1–100 completed
@@ -494,8 +494,7 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   needs a new confirmation with a new request ID. The request is kept in
   session storage, per account, before it is sent, so a lost answer retries
   the identical request even after a reload.
-- Overlays are not drawn yet: the contract has no member read of an image's
-  current annotations.
+- Inspect draws committed boxes and skeletons when all annotation pages for the selected image have arrived at the same revision. A stale continuation restarts the read.
 
 ## Statistics
 
@@ -521,8 +520,7 @@ the overlay's URL state.
 - Reads sit under the dataset's (or the account's dataset list) query key, so
   `datasetChanged` and `resync` revalidate them, and they refresh after UTC
   midnight. The browser computes no score.
-- The per-image completeness grid is not shown: the contract has no
-  per-image completeness read.
+- Image completeness links each image to Inspect and pages by revision. A stale cursor returns the grid to the first page.
 
 ## New dataset and import
 
@@ -538,8 +536,8 @@ the overlay's URL state.
   out. The server answers a start whose destination matches an open import with
   that import, so each start reserves a destination ID of its own; the first
   check replaces it with the chosen ID and reports a taken one on its field.
-- **Empty** and server folders are disabled with the reason: the contract has
-  no empty-dataset route and no read of the import roots.
+- **Empty** creates a dataset with the signed-in user as administrator.
+- **On the server** offers the import roots available to the signed-in user. Select a root and optional relative folder to open its import settings.
 
 The import panel uploads while the user fills in the form: files are hashed
 with BLAKE3 in a worker, registered 256 at a time and sent in chunks of at

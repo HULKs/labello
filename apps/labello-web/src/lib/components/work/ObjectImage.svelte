@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { defaultClassColors, type RendererPalette } from '#lib/design/palette.js';
+	import type { ToolFrame } from '#lib/canvas/types.js';
+	import type { InspectionAnnotations } from '#lib/api/contract.js';
 	import { untrack } from 'svelte';
 	import { Fullscreen, ScanSearch } from '@lucide/svelte';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
@@ -15,11 +18,20 @@
 	 * edits objects through `WorkCanvas`.
 	 */
 	let {
+		marks = [],
+		palette,
 		datasetId,
 		imageId,
 		fetch,
 		class: className
-	}: { datasetId: string; imageId: string; fetch?: ImageFetch; class?: string } = $props();
+	}: {
+		marks?: InspectionAnnotations['items'];
+		palette?: RendererPalette;
+		datasetId: string;
+		imageId: string;
+		fetch?: ImageFetch;
+		class?: string;
+	} = $props();
 
 	// svelte-ignore state_referenced_locally
 	const source = new ImageSource({ fetch });
@@ -58,6 +70,62 @@
 		label={copy.label}
 		class="min-h-48 flex-1"
 	>
+		{#snippet overlay(frame: ToolFrame)}
+			{#if source.phase === 'ready' && marks.length}
+				<svg
+					aria-label="Committed annotations"
+					class="absolute overflow-visible"
+					viewBox="0 0 1 1"
+					preserveAspectRatio="none"
+					style:left="{frame.transform.offsetX}px"
+					style:top="{frame.transform.offsetY}px"
+					style:width="{frame.image.width * frame.transform.scale}px"
+					style:height="{frame.image.height * frame.transform.scale}px"
+				>
+					{#each marks as mark (mark.annotationId)}
+						{@const color = palette?.byId.get(mark.classId)?.color ?? defaultClassColors[0]}
+						<g stroke={color} fill="none" style="filter:drop-shadow(0 1px 1px black)">
+							<title>{mark.workflowId} · {mark.classId}</title>
+							{#if mark.geometry.type === 'bounding_box'}
+								{@const box = mark.geometry.geometry}
+								<rect
+									x={box.x}
+									y={box.y}
+									width={box.width}
+									height={box.height}
+									vector-effect="non-scaling-stroke"
+									stroke-width="2"
+								/>
+							{:else}
+								{@const points = mark.geometry.geometry.keypoints}
+								{#each mark.edges ?? [] as edge (edge.from + ' ' + edge.to)}
+									{@const from = points.find((p) => p.name === edge.from)?.point}
+									{@const to = points.find((p) => p.name === edge.to)?.point}
+									{#if from && to}<line
+											x1={from.x}
+											y1={from.y}
+											x2={to.x}
+											y2={to.y}
+											vector-effect="non-scaling-stroke"
+											stroke-width="2"
+										/>{/if}
+								{/each}
+								{#each points as p (p.name)}
+									{#if p.point}<ellipse
+											cx={p.point.x}
+											cy={p.point.y}
+											rx={3 / (frame.image.width * frame.transform.scale)}
+											ry={3 / (frame.image.height * frame.transform.scale)}
+											fill={p.state === 'visible' ? color : 'none'}
+											vector-effect="non-scaling-stroke"
+											stroke-width="2"
+										/>{/if}
+								{/each}
+							{/if}
+						</g>
+					{/each}
+				</svg>{/if}
+		{/snippet}
 		{#snippet status({ phase })}
 			<div class="absolute inset-0 grid place-items-center p-6 text-center">
 				{#if phase === 'failed'}

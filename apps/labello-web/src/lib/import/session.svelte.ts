@@ -232,4 +232,10 @@ export class ImportSession {
 	}
 }
 
-const needsNoFolder = (job: JobResource) => job.recoverableAction === 'editImport';
+const needsNoFolder = (job: JobResource) =>
+	job.recoverableAction === 'editImport' ||
+	(job.kind === 'import' &&
+		job.phase === 'queued' &&
+		!job.recoverableAction &&
+		'import' in job.payload &&
+		job.payload.import.acceptedFiles > 0);
