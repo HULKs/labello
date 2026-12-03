@@ -195,6 +195,46 @@ export const actionCopy = {
 		description: 'Switch between the proposed objects and the submission before correction.'
 	},
 	reset: { label: 'Reset', description: 'Discard your changes to this image.' },
+	nextImage: {
+		label: 'Next image',
+		description: 'Open the next image in this list.'
+	},
+	previousImage: {
+		label: 'Previous image',
+		description: 'Open the previous image in this list.'
+	},
+	createDataset: {
+		label: 'Create dataset',
+		description: 'Create the new dataset from the chosen source.'
+	},
+	importDataset: {
+		label: 'Import dataset',
+		description: 'Create a new dataset from the uploaded folder and its labels.'
+	},
+	cancelImport: {
+		label: 'Cancel import',
+		description: 'Stop this import and discard its uploaded files.'
+	},
+	exportDataset: {
+		label: 'Export',
+		description: 'Build a download of the finished images with these options.'
+	},
+	cancelExport: {
+		label: 'Cancel export',
+		description: 'Stop the running export of this dataset.'
+	},
+	generatePredictions: {
+		label: 'Generate predictions',
+		description: 'Run the prediction model on the chosen workflows’ images.'
+	},
+	createSnapshot: {
+		label: 'Create snapshot',
+		description: 'Copy this dataset’s labels, configuration and history as they are now.'
+	},
+	returnToReview: {
+		label: 'Return to review',
+		description: 'Reopen completed workflows on this image for a new review, with a reason.'
+	},
 	searchActions: {
 		label: 'Search actions',
 		description: 'Find any action you can take here and its shortcut.'
@@ -455,7 +495,8 @@ export const catalog = {
 		body: 'Check your connection, then try again.'
 	} satisfies Notice,
 	stale: 'Couldn’t refresh the list. It may be out of date.',
-	retry: 'Try again'
+	retry: 'Try again',
+	loading: 'Loading…'
 };
 
 export const access = {
@@ -487,8 +528,8 @@ export const access = {
 export const overlays = {
 	statistics: 'Statistics',
 	statisticsScope: (scope: string) => (scope === 'all' ? 'All datasets' : scope),
-	statisticsPending:
-		'Progress, leaderboards and daily activity appear here in a later version of this client.',
+	statisticsDescription:
+		'Image completeness, the leaderboard and daily activity, sampled by the server.',
 	settings: 'Settings',
 	settingsPending:
 		'Your keyboard shortcuts and preferences appear here in a later version of this client.'
@@ -1054,4 +1095,864 @@ export const notFound = {
 	failedTitle: 'This page couldn’t open',
 	body: 'Check the address, or start again from your datasets.',
 	home: 'Go to datasets'
+};
+
+const utcFormat = new Intl.DateTimeFormat('en-GB', {
+	timeZone: 'UTC',
+	year: 'numeric',
+	month: 'short',
+	day: 'numeric',
+	hour: '2-digit',
+	minute: '2-digit'
+});
+
+/** Instants as `2 Dec 2026, 09:12 UTC`: the server's day boundaries are UTC. */
+export function formatUtc(instant: string): string {
+	const date = new Date(instant);
+	return Number.isNaN(date.getTime()) ? instant : `${utcFormat.format(date)} UTC`;
+}
+
+const byteUnits = ['bytes', 'KB', 'MB', 'GB', 'TB'] as const;
+
+/** Byte sizes in decimal units with one decimal: `184.2 KB`. */
+export function formatBytes(bytes: number): string {
+	let value = bytes;
+	let unit = 0;
+	while (value >= 1000 && unit < byteUnits.length - 1) {
+		value /= 1000;
+		unit += 1;
+	}
+	return unit === 0 ? `${formatCount(value)} bytes` : `${value.toFixed(1)} ${byteUnits[unit]}`;
+}
+
+/** An event or action identifier read as words: `task_submitted` → `Task submitted`. */
+export function humanize(identifier: string): string {
+	const words = identifier
+		.replace(/([a-z])([A-Z])/g, '$1 $2')
+		.replace(/[_:-]+/g, ' ')
+		.trim()
+		.toLowerCase();
+	return words ? words[0]!.toUpperCase() + words.slice(1) : identifier;
+}
+
+export const inspect = {
+	title: 'Inspect',
+	results: 'Images',
+	search: 'Search images',
+	searchPlaceholder: 'Image ID, hash or path',
+	workflow: 'Workflow',
+	allWorkflows: 'All workflows',
+	status: 'Status',
+	anyStatus: 'Any status',
+	statuses: {
+		pending: 'Pending',
+		in_progress: 'In progress',
+		submitted: 'Awaiting review',
+		needs_correction: 'Needs correction',
+		completed: 'Completed'
+	} as Record<string, string>,
+	statusName: (value: string) => inspect.statuses[value] ?? value,
+	sort: 'Sort',
+	sorts: { path: 'Path', lastChange: 'Last change', status: 'Status' } as const,
+	order: 'Order',
+	ascending: 'Ascending',
+	descending: 'Descending',
+	sortLabel: (sort: string, descending: boolean) =>
+		`Sort: ${sort.toLowerCase()}, ${descending ? 'descending' : 'ascending'}`,
+	moreFilters: 'More filters',
+	moreFiltersCount: (count: number) => (count ? `More filters (${count})` : 'More filters'),
+	className: 'Class',
+	anyClass: 'Any class',
+	classNeedsWorkflow: 'Choose a workflow first. Classes match within it.',
+	actor: 'Changed by',
+	actorHelp: 'Account ID of the person who recorded the change.',
+	action: 'Change',
+	actionHelp: 'Event type, such as task_submitted.',
+	from: 'Changed from (UTC)',
+	until: 'Changed until (UTC)',
+	untilBeforeFrom: 'Choose a day on or after the first day.',
+	eventHelp: 'Actor, change and dates must all match one recorded event. Days are UTC.',
+	clearFilters: 'Clear filters',
+	apply: 'Apply',
+	view: 'View',
+	grid: 'Grid',
+	table: 'Table',
+	count: (total: number) => `${formatCount(total)} ${total === 1 ? 'image' : 'images'}`,
+	counting: 'Counting images…',
+	loadingMore: 'Loading images…',
+	empty: {
+		title: 'No images match',
+		body: 'Change or clear the filters to see more images.'
+	} satisfies Notice,
+	emptyDataset: {
+		title: 'This dataset has no images yet',
+		body: 'Images appear here after a data admin adds them to the dataset.'
+	} satisfies Notice,
+	failed: {
+		title: 'Images couldn’t be loaded',
+		body: 'The server didn’t answer. Check your connection and try again.'
+	} satisfies Notice,
+	retry: 'Retry',
+	restarted: 'The image list changed while you were browsing. It now starts from the top.',
+	changed: 'Images in this dataset changed since the list loaded.',
+	refresh: 'Refresh',
+	columns: {
+		image: 'Image',
+		imageId: 'Image ID',
+		size: 'Size',
+		bytes: 'File size',
+		path: 'Path',
+		workflows: 'Workflows'
+	},
+	tableCaption: 'Images in this dataset',
+	adminColumnsLoading: 'Loading…',
+	tileName: (fileName: string, selected: boolean) =>
+		selected ? `${fileName}, selected` : fileName,
+	detail: {
+		region: 'Image details',
+		close: 'Close image',
+		imageId: 'Image ID',
+		size: 'Size',
+		bytes: 'File size',
+		path: 'Path',
+		knownPaths: (count: number) =>
+			`Show all ${formatCount(count)} known ${count === 1 ? 'path' : 'paths'}`,
+		duplicatePaths: 'Duplicate files',
+		workflowStatus: 'Workflow status',
+		noWorkflows: 'No workflows are configured.',
+		outsideResults: 'Not in the current results',
+		outsideResultsBody:
+			'This image doesn’t match the filters. It stays open until you choose another.',
+		absent: {
+			title: 'This image isn’t in the dataset',
+			body: 'It may have been removed, or the link is mistyped. Choose an image from the list.'
+		} satisfies Notice,
+		forbidden: {
+			title: 'You can’t open this image',
+			body: 'Your roles in this dataset no longer include it. Ask a dataset administrator.'
+		} satisfies Notice,
+		failed: {
+			title: 'This image couldn’t be loaded',
+			body: 'The server didn’t answer. Try again.'
+		} satisfies Notice,
+		overlaysUnavailable:
+			'Overlays aren’t available in this client yet. The image shows without annotations.'
+	},
+	history: {
+		title: 'History',
+		count: (count: number) => `${formatCount(count)} ${count === 1 ? 'event' : 'events'}`,
+		empty: 'Nothing has been recorded for this image yet.',
+		earlier: 'Show earlier events',
+		loading: 'Loading history…',
+		failed: 'History couldn’t be loaded.',
+		sequence: (sequence: string) => `#${sequence}`,
+		decision: (decision: string) => `Decision: ${decision}`,
+		reason: (reason: string) => `“${reason}”`,
+		reviews: (count: number) => `${formatCount(count)} ${count === 1 ? 'review' : 'reviews'}`,
+		exclusion: (category: string) => `Excluded: ${category}`
+	},
+	returnDialog: {
+		title: 'Return to review',
+		body: 'Reopen completed workflows on this image for a new review. Geometry and earlier decisions stay as they are.',
+		workflows: 'Workflows to return',
+		noCompleted: 'No workflow on this image is completed, so nothing can be returned.',
+		reason: 'Reason',
+		reasonHelp: 'Reviewers see this reason. At most 2,000 bytes.',
+		submit: 'Return to review',
+		sending: 'Returning…',
+		problems: {
+			noWorkflow: 'Choose at least one workflow.',
+			tooManyWorkflows: 'Choose at most 100 workflows.',
+			noReason: 'Enter a reason.',
+			reasonTooLong: 'The reason is longer than 2,000 bytes.'
+		},
+		stale: {
+			title: 'This image changed',
+			body: 'Someone changed this image since you opened it. Check the workflows below, then return it again. Your reason is kept.'
+		} satisfies Notice,
+		changed: (workflow: string, before: string, after: string) =>
+			`${workflow}: ${before} → ${after}`,
+		unchanged: 'The selected workflows are unchanged.',
+		reconfirm: 'Return again',
+		unknown: {
+			title: 'We couldn’t tell whether the return was saved',
+			body: 'The connection dropped before the server answered. Retry sends the same return, so it can’t be applied twice.'
+		} satisfies Notice,
+		retry: 'Retry',
+		rejected:
+			'The server refused this return. A workflow may not be completed any more, or someone is working on it.',
+		edit: 'Change selection',
+		done: 'Returned to review.',
+		unavailable: 'Only reviewers and data admins can return workflows.'
+	}
+};
+
+const plural = (count: number, one: string, many: string) =>
+	`${formatCount(count)} ${count === 1 ? one : many}`;
+
+/** Statistics overlay (package 36). Units follow decision 11: never a bare number. */
+export const stats = {
+	scope: 'Statistics scope',
+	allDatasets: 'All accessible datasets',
+	views: 'Statistics views',
+	tabs: { progress: 'Progress', leaderboard: 'Leaderboard', activity: 'Activity' },
+	description: 'Image completeness, the leaderboard and daily activity, sampled by the server.',
+	sampled: (instant: string) => `Updated ${formatUtc(instant)}`,
+	serverDay: (day: string) => `Server day ${day} (UTC)`,
+	failed: {
+		title: 'Statistics couldn’t be loaded',
+		body: 'The server didn’t answer. Check your connection and try again.'
+	} satisfies Notice,
+	retry: 'Retry',
+	loading: 'Loading statistics…',
+	progress: {
+		headline: (complete: number, total: number) =>
+			`${formatCount(complete)} of ${plural(total, 'image', 'images')} fully labeled`,
+		headlineRest: (total: number) => `of ${plural(total, 'image', 'images')} fully labeled`,
+		headlineLabel: 'Fully labeled images',
+		percent: (value: number) => `${value}% of images`,
+		oneLeft: (count: number) =>
+			count === 1
+				? '1 image has one workflow left.'
+				: `${formatCount(count)} images have one workflow left.`,
+		updating: 'Updating image counts',
+		updatingFirst: {
+			title: 'Counting images',
+			body: 'The server is reading every image’s history. Counts appear in a moment.'
+		} satisfies Notice,
+		unavailable: {
+			title: 'Image counts are out of date',
+			body: 'The last count failed. These numbers are from the previous count; the server retries on its own.'
+		} satisfies Notice,
+		unavailableFirst: {
+			title: 'Image counts aren’t available',
+			body: 'The server couldn’t count this dataset’s images. It retries on its own.'
+		} satisfies Notice,
+		denominator: (from: number, to: number) =>
+			to > from
+				? `The dataset grew from ${formatCount(from)} to ${formatCount(to)} images, so the share of fully labeled images can drop while work continues.`
+				: `The dataset shrank from ${formatCount(from)} to ${formatCount(to)} images.`,
+		noImages: {
+			title: 'This dataset has no images yet',
+			body: 'Completeness appears once images are added.'
+		} satisfies Notice,
+		noWorkflows: {
+			title: 'No workflow is enabled',
+			body: 'An image is fully labeled when every enabled workflow is done. Enable a workflow to start counting.'
+		} satisfies Notice,
+		histogram: 'Images by workflows left',
+		histogramCaption: 'Images by how many workflows are left',
+		buckets: {
+			done: 'Fully labeled',
+			one: 'One workflow left',
+			two: 'Two left',
+			more: 'Three or more left',
+			outside: 'Outside full coverage',
+			unknown: 'History unreadable',
+			unconfigured: 'No enabled workflow'
+		},
+		imagesUnit: (count: number) => plural(count, 'image', 'images'),
+		pairs: (completed: number, eligible: number) =>
+			`${formatCount(completed)} of ${formatCount(eligible)} eligible image–workflow pairs complete`,
+		pairsPercent: (percent: number) => `${percent.toFixed(2)}% of workflow assignments complete`,
+		pairsNone: 'No image–workflow pair is eligible yet.',
+		enabled: (count: number) => plural(count, 'workflow enabled', 'workflows enabled'),
+		repair: (count: number) => plural(count, 'image needs repair', 'images need repair'),
+		lastBlockers: 'Last workflow on an image',
+		lastBlockersBody:
+			'Images where this is the only workflow left. Finishing these completes whole images.',
+		lastBlockersCaption: 'Last workflow left, by workflow and next action',
+		noLastBlockers: 'No image is one workflow away from done.',
+		columns: {
+			workflow: 'Workflow',
+			images: 'Images',
+			needsLabeling: 'Needs labeling',
+			needsReview: 'Needs review',
+			preparation: 'Preparing',
+			repair: 'Repair'
+		},
+		allWorkflows: 'All workflows',
+		outside: (count: number) => `${plural(count, 'image is', 'images are')} outside full coverage.`,
+		outsideBody:
+			'A workflow was excluded on them, with a reason. They count toward the total but can’t become fully labeled until that changes.',
+		showInInspect: 'Show in Inspect',
+		unknown: (count: number) =>
+			`${plural(count, 'image has', 'images have')} a history the server couldn’t read.`,
+		unknownBody: 'A data admin can repair them. They count toward the total.',
+		nextAction: 'What unfinished images need next',
+		nextActions: {
+			labelingOnly: 'Labeling only',
+			reviewOnly: 'Review only',
+			mixed: 'Labeling and review',
+			waitingForPreparation: 'Waiting for preparation',
+			needsRepair: 'Repair'
+		} as Record<string, string>,
+		gridDeferred:
+			'A square per image needs a per-image completeness read the server doesn’t offer yet.',
+		datasetsCaption: 'Workflow assignment completion by dataset',
+		datasetColumn: 'Dataset',
+		completeColumn: 'Complete',
+		eligibleColumn: 'Eligible pairs',
+		shareColumn: 'Share',
+		openDataset: (name: string) => `Show ${name}`,
+		perWorkflowCaption: 'Workflow assignment completion by workflow',
+		notEligible: 'Nothing eligible'
+	},
+	leaderboard: {
+		metric: 'Ranked by',
+		metrics: {
+			score: 'Score',
+			labeled: 'Labeled',
+			reviewed: 'Reviewed',
+			acceptance: 'Acceptance',
+			streak: 'Streak'
+		} as Record<string, string>,
+		units: {
+			score: 'points',
+			labeled: 'confirmed items',
+			reviewed: 'confirmed items',
+			acceptance: 'of decisions received accepted',
+			streak: 'UTC days in a row'
+		} as Record<string, string>,
+		unitNote: {
+			score: 'Points are shown compressed (square root). Exact points are in each row.',
+			labeled: 'Confirmed items: labeled items that passed review or needed none.',
+			reviewed: 'Confirmed items: review decisions that stand.',
+			acceptance: 'Accepted share of the review decisions each person received.',
+			streak: 'Consecutive UTC days with confirmed labeling, across accessible datasets.'
+		} as Record<string, string>,
+		period: 'Period',
+		periods: {
+			today: 'Today',
+			week: 'Last 7 days',
+			month: 'Last month',
+			quarter: 'Last quarter',
+			year: 'Last year',
+			overall: 'All time'
+		} as Record<string, string>,
+		podium: 'Podium',
+		place: (rank: number) => ['First', 'Second', 'Third'][rank - 1] ?? `Rank ${rank}`,
+		tied: (count: number) => `and ${plural(count, 'more', 'more')} tied`,
+		tiedLabel: (count: number) =>
+			`${plural(count, 'more person shares', 'more people share')} the last podium place`,
+		exact: 'Exact points',
+		caption: 'Ranking',
+		columns: { rank: 'Rank', name: 'Name', value: 'Value', exact: 'Exact' },
+		unranked: '—',
+		unrankedNote: 'People with no decisions received have no acceptance rank.',
+		empty: {
+			title: 'No one is ranked yet',
+			body: 'Rankings appear once someone has confirmed work in this period.'
+		} satisfies Notice,
+		unsupported: {
+			title: 'Scores can’t be shown',
+			body: 'This dataset’s scores were recorded under a newer scoring version than this server reads. Labeled, reviewed, acceptance and streak still work.'
+		} satisfies Notice,
+		page: (first: number, last: number, total: number) =>
+			`${formatCount(first)}–${formatCount(last)} of ${formatCount(total)}`,
+		previous: 'Previous page',
+		next: 'Next page',
+		you: 'You'
+	},
+	activity: {
+		range: 'Range',
+		ranges: {
+			'7': '7 days',
+			'30': '30 days',
+			'90': '90 days',
+			'365': 'Year'
+		} as Record<string, string>,
+		mine: 'My activity',
+		team: 'Everyone',
+		who: 'Whose activity',
+		chart: 'Daily activity',
+		chartLabel: (labeled: number, reviewed: number, days: number) =>
+			`Daily confirmed items over ${plural(days, 'day', 'days')}: ${formatCount(labeled)} labeled and ${formatCount(reviewed)} reviewed in total. The table below lists every day.`,
+		legendLabeled: 'Labeled (confirmed items)',
+		legendReviewed: 'Reviewed (confirmed items)',
+		tableCaption: 'Activity by UTC day',
+		columns: {
+			day: 'Day (UTC)',
+			labeled: 'Labeled',
+			reviewed: 'Reviewed',
+			accepted: 'Accepted',
+			rejected: 'Rejected',
+			score: 'Score',
+			annotations: 'Revisions',
+			reviews: 'Reviews'
+		},
+		units: {
+			items: 'Labeled, reviewed, accepted and rejected count confirmed items.',
+			score: 'Score is the compressed cumulative score at the end of each day.',
+			throughput:
+				'Revisions and reviews count active human-revision annotations and recorded reviews, by anyone.'
+		},
+		streak: (days: number) =>
+			`${plural(days, 'day', 'days')} labeling streak, across accessible datasets`,
+		opening: (score: number) => `Score before this range: ${formatCount(score)}`,
+		throughput: 'Dataset throughput',
+		throughputCaption: 'Active human-revision annotations and recorded reviews by UTC day',
+		empty: 'Nothing was recorded in this range.',
+		focus: (count: number) => plural(count, 'focus window', 'focus windows')
+	}
+};
+
+/** New dataset and import (package 37). One panel, one action (decision U1). */
+export const newDataset = {
+	title: 'New dataset',
+	back: 'Datasets',
+	startFrom: 'Start from',
+	sources: { empty: 'Empty', copy: 'Copy schema from…', folder: 'Import from folder' },
+	emptyUnavailable:
+		'This client can’t create an empty dataset yet: the server contract has no route for it.',
+	name: 'Name',
+	id: 'ID',
+	idHelp: 'Used in links and on disk. It can’t change later.',
+	idFree: 'Available when created',
+	problems: {
+		nameMissing: 'Enter a name.',
+		idMissing: 'Enter an ID.',
+		idUnsafe: 'Use one path segment: no slashes, and not “.” or “..”.',
+		idTooLong: 'Use at most 255 bytes.',
+		idTaken: 'Another dataset or import already uses this ID. Choose another.',
+		notGroundTruth: 'Confirm that these labels are ground truth.',
+		finalNeedsExhaustive:
+			'Final ground truth needs every object labeled. Confirm it, or choose review.',
+		noSplit: 'Choose at least one split.',
+		repeatedKeypoint: 'Give each keypoint its own name.',
+		noImageFolder: 'Choose the folder that holds the images.',
+		provenanceMissing: 'Say where these labels come from.'
+	} as Record<string, string>,
+	copy: {
+		source: 'Copy classes and workflows from',
+		chooseSource: 'Choose a dataset',
+		noSources: 'You aren’t a data admin of any dataset, so there is nothing to copy from.',
+		preview: 'What will be copied',
+		classes: (count: number) => `${formatCount(count)} ${count === 1 ? 'class' : 'classes'}`,
+		workflows: (count: number) => `${formatCount(count)} ${count === 1 ? 'workflow' : 'workflows'}`,
+		images: 'Images, labels and history are not copied.',
+		previewFailed: 'The classes and workflows couldn’t be loaded. Try again.',
+		changed: {
+			title: 'The source dataset changed',
+			body: 'Its classes or workflows changed while you were choosing. Check them below, then create the dataset again.'
+		} satisfies Notice,
+		failed: 'The dataset couldn’t be created. Check your connection and try again.',
+		created: (name: string) => `${name} created.`
+	},
+	folder: {
+		location: 'Folder',
+		local: 'On this computer',
+		server: 'On the server',
+		serverUnavailable:
+			'Server folders aren’t offered yet: the contract has no read of the import roots you may use.',
+		choose: 'Choose folder',
+		chooseAgain: 'Choose another folder',
+		chooseHelp: 'A YOLO or COCO dataset folder with its images and label files.',
+		empty: 'That folder has no files this client can upload.',
+		starting: 'Starting the import…',
+		tooMany:
+			'Too many imports are open. Finish or cancel one from Activity, then try again. The folder stays chosen.',
+		tryAgain: (folder: string) => `Try “${folder}” again`,
+		startFailed: 'The import couldn’t start. Check your connection and try again.',
+		notAllowed: 'Only server administrators can import datasets.'
+	}
+};
+
+export const importPanel = {
+	title: 'Import dataset',
+	folderSummary: (images: number, labels: number, descriptors: number) =>
+		`${formatCount(images)} ${images === 1 ? 'image' : 'images'}, ${formatCount(labels)} label ${labels === 1 ? 'file' : 'files'}, ${formatCount(descriptors)} ${descriptors === 1 ? 'descriptor' : 'descriptors'}`,
+	hidden: (count: number) =>
+		`${formatCount(count)} hidden ${count === 1 ? 'file is' : 'files are'} left out.`,
+	upload: {
+		hashing: (done: string, total: string) => `Reading files, ${done} of ${total}.`,
+		registering: 'Registering files…',
+		uploading: (done: string, total: string) =>
+			`Uploading, ${done} of ${total}. You can keep editing; the import waits for the upload.`,
+		done: 'All files uploaded.',
+		problems: {
+			unreadable: 'A file couldn’t be read. It may have moved or changed. Choose the folder again.',
+			rejected: 'The server refused a file. Choose the folder again, or start a new import.',
+			unreachable: 'The upload lost its connection.',
+			noProgress:
+				'The server accepted no bytes for a chunk, so the upload stopped instead of repeating it.',
+			changed:
+				'This folder isn’t the one this import uploaded. Choose that folder, or start over with this one.',
+			unknownSource:
+				'This browser can’t tell which folder this import uploaded, so nothing was sent. Start over to import this folder.'
+		} as Record<string, string>,
+		retry: 'Resume upload',
+		reselect: {
+			title: 'Choose the folder again',
+			body: 'This browser doesn’t keep access to the folder after a reload. Choose the same folder: files already uploaded are matched and skipped.'
+		} satisfies Notice,
+		startOver: 'Start over with this folder',
+		startOverFailed: 'The new import couldn’t start. Try again.'
+	},
+	dataset: 'Dataset',
+	format: 'Format',
+	descriptor: 'Dataset descriptor',
+	descriptors: 'Annotation files',
+	/** A descriptor the browser can't name: another browser uploaded it. */
+	descriptorNumber: (number: number, splits: readonly string[]) =>
+		`Descriptor ${formatCount(number)} (${splits.join(', ')})`,
+	imageFolder: (descriptor: string) => `Image folder for ${descriptor}`,
+	detectFailed: 'The uploaded files couldn’t be inspected.',
+	detectAgain: 'Try again',
+	profiles: {
+		ultralytics_yolo_detect_v1: 'YOLO detection',
+		ultralytics_yolo_pose_v1: 'YOLO pose',
+		coco_instances_gt_v1: 'COCO instances',
+		coco_keypoints_gt_v1: 'COCO keypoints'
+	} as Record<string, string>,
+	detecting: 'Looking for a dataset descriptor…',
+	noDescriptor: {
+		title: 'No dataset descriptor found',
+		body: 'The folder needs a YOLO data.yaml or a COCO annotations file. Choose another folder.'
+	} satisfies Notice,
+	found: (profile: string, splits: readonly string[]) =>
+		splits.length ? `Found ${profile}. Splits: ${splits.join(', ')}.` : `Found ${profile}.`,
+	splits: 'Splits',
+	labels: 'Imported labels',
+	authority: {
+		final: 'Final ground truth',
+		finalHelp: 'Images count as complete for these workflows. Nobody reviews them.',
+		needsReview: 'Need review',
+		needsReviewHelp: 'Every image goes to review first.'
+	},
+	groundTruth: 'These labels are ground truth, not model predictions.',
+	exhaustive:
+		'Every object of these classes in these images has a label. An image with no label for a class truly contains none.',
+	provenance: 'Where the labels come from',
+	provenanceHelp: 'Kept with the dataset’s history.',
+	classes: 'Classes and workflows',
+	classesHelp: 'Each class in the folder becomes a class here. Rename, recolour or leave one out.',
+	classesCaption: 'Class mapping',
+	columns: {
+		source: 'In the folder',
+		include: 'Import',
+		name: 'Class',
+		color: 'Colour',
+		workflow: 'Workflow'
+	},
+	includeClass: (name: string) => `Import ${name}`,
+	className: (source: string) => `Class name for ${source}`,
+	classColor: (name: string) => `Colour for ${name}`,
+	classOptions: (name: string) => `Labels and workflows for ${name}`,
+	classAuthority: 'Imported labels',
+	likeImport: 'Same as the import',
+	boxes: 'Boxes',
+	boxSources: {
+		direct: 'From the folder',
+		keypoints: 'Drawn around the keypoints',
+		omit: 'Leave out'
+	} as Record<string, string>,
+	keypoints: 'Keypoints',
+	keypointSources: {
+		direct: 'From the folder',
+		guide: 'Annotated later, inside each box',
+		template: 'Placed in each box',
+		omit: 'Leave out'
+	} as Record<string, string>,
+	boxesWorkflow: 'Box workflow',
+	keypointsWorkflow: 'Keypoint workflow',
+	keypointNames: 'Keypoint names',
+	keypointNamesHelp: 'In order, separated by commas.',
+	repeatedKeypoint: (name: string) => `“${name}” is named twice. Give each keypoint its own name.`,
+	pointAt: (name: string, axis: 'x' | 'y') =>
+		`${name}: ${axis === 'x' ? 'from the left' : 'from the top'}, 0 to 1`,
+	refused: {
+		className: 'Enter a class name.',
+		classId: 'This class ID can’t be used.',
+		color: 'Choose another colour: this one is too close to another class or too dark.'
+	} as Record<string, string>,
+	refusedOther: 'The server refused this value.',
+	refusedMappings:
+		'These class settings don’t fit together. Check the keypoint names and workflows.',
+	classesPending: 'Classes appear after the first check.',
+	findings: 'Findings',
+	noFindings: 'Nothing needs a decision.',
+	findingCount: (count: number, consequence: string) => `${formatCount(count)} ${consequence}`,
+	choice: (field: string) => `What to do: ${humanize(field)}`,
+	acknowledge: 'I understand what happens to these.',
+	summary: 'What will be created',
+	summaryRows: {
+		images: 'Images',
+		objects: 'Objects',
+		annotations: 'Annotations',
+		tasks: 'Workflows',
+		skipped: 'Skipped objects',
+		clipped: 'Clipped to the image'
+	},
+	checking: 'Checking…',
+	checked: 'Checked against the uploaded files.',
+	unchecked: 'Not checked yet.',
+	checkFailed: 'The import couldn’t be checked. Change a field, or choose Import to try again.',
+	checkRefused: 'The server refused a setting.',
+	blocked: {
+		settings: 'Fix the highlighted fields to import.',
+		upload: 'Import waits for the upload.',
+		checking: 'Checking the latest settings…',
+		unchecked: 'Waiting for the first check.',
+		findings: 'Resolve the findings above to import.'
+	} as Record<string, string>,
+	waiting: 'Import starts when the upload and the check finish.',
+	committing: 'Creating the dataset…',
+	changed: {
+		title: 'The import changed',
+		body: 'A newer check gives a different result. Review the summary, then import again.'
+	} satisfies Notice,
+	commitFailed: 'The dataset couldn’t be created. Try again.',
+	published: (name: string) => `${name} created.`,
+	cancel: {
+		pending: 'Cancelling… The server is stopping the import.',
+		done: {
+			title: 'Import cancelled',
+			body: 'Its uploaded files are discarded. Start again from New dataset.'
+		} satisfies Notice,
+		failed: 'The import couldn’t be cancelled. Try again.',
+		startAgain: 'New dataset'
+	},
+	finished: {
+		title: 'This import is finished',
+		body: 'Open the dataset it created, or start a new import.'
+	} satisfies Notice,
+	failedJob: {
+		title: 'This import failed',
+		body: 'Cancel it to discard its files, then start again.'
+	} satisfies Notice,
+	missing: {
+		title: 'This import doesn’t exist',
+		body: 'It may have finished, expired or belong to someone else.'
+	} satisfies Notice,
+	openDataset: 'Open dataset'
+};
+
+export const delivery = {
+	exportTitle: 'Exports',
+	exportIntro:
+		'Downloads finished images with their labels in a training format. Unfinished and excluded images are left out and counted.',
+	format: 'Format',
+	profiles: {
+		ultralytics_yolo_detect_v1: 'YOLO detection',
+		ultralytics_yolo_pose_v1: 'YOLO pose'
+	} as Record<string, string>,
+	classes: 'Classes',
+	classesFor: (workflow: string) => `Classes from ${workflow}`,
+	noClassesForProfile: 'No workflow of this dataset has classes for this format.',
+	classesLoading: 'Loading classes…',
+	classesUnavailable: 'The dataset’s classes couldn’t be loaded. Try again.',
+	splits: 'Splits',
+	fallbackSplit: 'Images without a split go to',
+	splitNames: { train: 'Train', val: 'Validation', test: 'Test' } as Record<string, string>,
+	classOrder: 'Class numbers in the files',
+	classNumbers: (names: readonly string[]) =>
+		`Numbered ${names.map((name, index) => `${index} ${name}`).join(', ')}`,
+	reorder: 'Change numbering',
+	classUp: (name: string) => `Move ${name} up`,
+	classDown: (name: string) => `Move ${name} down`,
+	conflicts: 'Images in several splits',
+	conflictsIntro: 'Each image can be exported in one split only.',
+	everyConflict: 'Put all of them in',
+	conflictFor: (image: string) => `Split for ${image}`,
+	conflictIn: (splits: readonly string[]) => `in ${splits.join(' and ')}`,
+	chooseSplit: 'Choose a split',
+	problems: {
+		noClasses: 'Choose at least one class.',
+		noSplits: 'Choose at least one split.'
+	} as Record<string, string>,
+	preview: 'What will be exported',
+	previewRows: {
+		includedImages: 'Images',
+		emptyImages: 'Of these, without objects',
+		objects: 'Objects',
+		omittedImages: 'Left out',
+		blockingImages: 'Blocking',
+		sourceBytes: 'Source size'
+	},
+	omissions: 'Why images are left out',
+	omissionReasons: {
+		unselected_split: 'In a split you didn’t choose',
+		unfinished: 'Not finished',
+		excluded_coverage: 'Excluded from a workflow',
+		incomplete_coverage: 'Not covered by every chosen workflow',
+		unverified_annotations: 'Labels not verified',
+		changed_review_policy: 'Review policy changed since labeling',
+		unresolved_migration: 'Conversion not resolved'
+	} as Record<string, string>,
+	blockers: 'What stops the export',
+	blockerRow: (reason: string, target: string) => `${reason}: ${target}`,
+	quota: (projected: string, limit: string) => `${projected} would exceed the ${limit} limit`,
+	moreBlockers: (count: number) => `and ${formatCount(count)} more`,
+	previewing: 'Updating the preview…',
+	previewed: 'Matches the options above.',
+	previewFailed: 'The preview couldn’t be loaded. Change an option to try again.',
+	refusals: {
+		ambiguousClass: 'A class is chosen from two workflows. Keep it in one of them.',
+		incompatibleSkeletons: 'The chosen classes have different keypoints. Export them separately.',
+		selectionSize: 'An export can hold up to 256 classes.'
+	} as Record<string, string>,
+	blocked: {
+		noClasses: 'Choose at least one class to export.',
+		noSplits: 'Choose at least one split to export.',
+		previewing: 'Waiting for the preview.',
+		failed: 'The preview couldn’t be loaded.',
+		blockers: 'Resolve what stops the export first.',
+		empty: 'No finished image matches these options.'
+	} as Record<string, string>,
+	changed: {
+		title: 'The export changed',
+		body: 'The dataset changed while you were choosing. Check the new preview, then export again.'
+	} satisfies Notice,
+	submitFailed: 'The export couldn’t start. Try again.',
+	notStarted: 'The export you chose before the last change didn’t start.',
+	started: 'Export started. It appears below when it’s ready.',
+	jobs: 'Recent exports',
+	noJobs: 'No exports yet.',
+	jobsFailed: 'Recent exports couldn’t be loaded.',
+	jobColumns: {
+		state: 'State',
+		contents: 'Contents',
+		available: 'Available until',
+		actions: 'Actions'
+	},
+	jobState: {
+		queued: 'Queued',
+		scanning: 'Building',
+		cancelPending: 'Cancelling',
+		publishing: 'Publishing',
+		completed: 'Ready',
+		cancelled: 'Cancelled',
+		failed: 'Failed',
+		interrupted: 'Interrupted',
+		inputsChanged: 'Dataset changed',
+		expired: 'Expired'
+	} as Record<string, string>,
+	jobProgress: (processed: number, total: number | null | undefined) =>
+		total
+			? `${formatCount(processed)} of ${formatCount(total)} images`
+			: `${formatCount(processed)} images`,
+	jobContents: (images: number, objects: number, omitted: number) =>
+		`${formatCount(images)} ${images === 1 ? 'image' : 'images'}, ${formatCount(objects)} ${objects === 1 ? 'object' : 'objects'}, ${formatCount(omitted)} left out`,
+	startedBy: (who: string | null) => (who ? `Started by ${who}` : 'Started by you'),
+	cancelFailed: 'The export couldn’t be cancelled. Try again.',
+	cancelFor: (job: string) => `Cancel export ${job}`,
+	cancelWhich: 'Several exports are running. Cancel one in the list.',
+	download: 'Download',
+	downloadExport: (contents: string) => `Download export: ${contents}`,
+	details: 'Details',
+	detailsFor: (job: string) => `Details for export ${job}`,
+	detailsEmpty: 'Nothing was left out or blocked.',
+	detailsMore: 'Show more',
+	detailsFailed: 'The details couldn’t be loaded.',
+	detailOmitted: (reason: string) => `Left out: ${reason}`,
+	detailBlocked: (reason: string) => `Blocked: ${reason}`,
+	snapshotTitle: 'Snapshots',
+	snapshotIntro:
+		'A snapshot keeps this dataset’s labels, configuration and history as they are now. Labello can’t restore one by itself; download it to keep it elsewhere.',
+	included: 'Included',
+	omitted: 'Not included',
+	snapshots: 'Snapshots',
+	noSnapshots: 'No snapshots yet.',
+	catalogFailed: 'Snapshots couldn’t be loaded.',
+	snapshotColumns: { created: 'Created', files: 'Files', size: 'Size', downloads: 'Downloads' },
+	archive: 'Archive',
+	archiveFor: (when: string) => `Archive of the snapshot from ${when}`,
+	manifest: 'Manifest',
+	manifestFor: (when: string) => `Manifest of the snapshot from ${when}`,
+	files: 'Files',
+	filesFor: (when: string) => `Files of the snapshot from ${when}`,
+	findFile: 'Find a file',
+	fileCount: (shown: number, total: number) =>
+		`${formatCount(shown)} of ${formatCount(total)} files`,
+	noFiles: 'No file matches.',
+	creating: 'Creating the snapshot…',
+	created: 'Snapshot created.',
+	createFailed: 'The snapshot couldn’t be created. Try again.',
+	retry: 'Try again',
+	loading: 'Loading…'
+};
+
+export const predictions = {
+	title: 'Predictions',
+	intro:
+		'Generate model predictions ahead of labeling, so annotators start from a suggestion. Predictions that are still valid are reused.',
+	unavailable: {
+		title: 'No prediction service',
+		body: 'This server has no prediction service configured, so predictions can’t be generated.'
+	} satisfies Notice,
+	workflows: 'Workflows with a model',
+	noWorkflows: 'No workflow of this dataset is bound to a prediction model.',
+	loadFailed: 'The workflows couldn’t be loaded.',
+	loading: 'Loading…',
+	model: (config: string) => `Model ${config}`,
+	preparation: {
+		prepared: 'Prepared',
+		pending: 'Preparing',
+		failed: 'Preparation failed',
+		paused: 'Paused'
+	} as Record<string, string>,
+	pausedScope: (workflow: string, config: string) =>
+		`Predictions are paused for ${workflow} with model ${config}`,
+	lastRun: (when: string) => `Last run ${when}`,
+	estimate: 'What will be generated',
+	estimateRows: { total: 'Images', reusable: 'Already predicted', fresh: 'To generate' },
+	estimateFor: (name: string, total: number, reusable: number) =>
+		`${name}: ${formatCount(total)} ${total === 1 ? 'image' : 'images'}, ${formatCount(reusable)} reused`,
+	blockers: {
+		disabled: 'The workflow is disabled',
+		modelUnavailable: 'The model isn’t available',
+		modelIncompatible: 'The model doesn’t fit this workflow',
+		resultBytesLimit: 'The results would be too large',
+		generationFailed: 'The last generation failed',
+		paused: 'Predictions are paused for this workflow',
+		jobActive: 'A generation is already running',
+		noEligibleImages: 'No image needs predictions',
+		capacityReached: 'The server is at capacity; try later',
+		imagesUnavailable: 'images can’t be read',
+		resultLimit: 'predictions would exceed the result limit'
+	} as Record<string, string>,
+	blockerWithCount: (count: number, reason: string) => `${formatCount(count)} ${reason}`,
+	estimating: 'Updating the estimate…',
+	estimated: 'Matches the selection.',
+	estimateFailed: 'The estimate couldn’t be loaded. Change the selection to try again.',
+	blocked: {
+		noSelection: 'Choose at least one workflow.',
+		estimating: 'Waiting for the estimate.',
+		failed: 'The estimate couldn’t be loaded.',
+		blockers: 'Resolve what stops generation first.',
+		nothing: 'Every chosen image already has predictions.',
+		unavailable: 'This server has no prediction service.'
+	} as Record<string, string>,
+	changed: {
+		title: 'The estimate changed',
+		body: 'The dataset changed while you were choosing. Check the new estimate, then generate again.'
+	} satisfies Notice,
+	submitFailed: 'Generation couldn’t start. Try again.',
+	notStarted: 'The generation you chose before the last change didn’t start.',
+	started: 'Generating predictions.',
+	runs: 'Recent runs',
+	noRuns: 'No predictions generated yet.',
+	runCounts: (generated: number, empty: number, skipped: number, failed: number) =>
+		`${formatCount(generated)} generated, ${formatCount(empty)} empty, ${formatCount(skipped)} skipped, ${formatCount(failed)} failed`
+};
+
+export const activity = {
+	label: 'Activity',
+	running: (count: number) => `Activity: ${formatCount(count)} running`,
+	idle: 'Activity: nothing running',
+	title: 'Activity',
+	empty: 'Nothing has run recently.',
+	failed: 'Activity couldn’t be loaded.',
+	kinds: {
+		import: 'Import',
+		export: 'Export',
+		ingest: 'Ingest',
+		prelabel: 'Predictions',
+		snapshot: 'Snapshot',
+		conversion: 'Conversion'
+	} as Record<string, string>,
+	open: (kind: string, where: string) => `${kind} in ${where}`,
+	progress: (processed: number, total: number | null | undefined) =>
+		total ? `${formatCount(processed)} of ${formatCount(total)}` : formatCount(processed)
 };

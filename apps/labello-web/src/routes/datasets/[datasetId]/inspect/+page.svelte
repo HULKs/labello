@@ -1,6 +1,8 @@
 <script lang="ts">
-	import PendingScreen from '#lib/components/screens/PendingScreen.svelte';
-	import { pending } from '#lib/strings/en.js';
+	import { page } from '$app/state';
+	import InspectScreen from '#lib/components/inspect/InspectScreen.svelte';
 </script>
 
-<PendingScreen title={pending.inspect} />
+{#key page.params.datasetId}
+	<InspectScreen datasetId={page.params.datasetId ?? ''} />
+{/key}
