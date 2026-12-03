@@ -30,6 +30,8 @@
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
 	import Notice from '#lib/components/data/Notice.svelte';
 	import ClassOptions from './ClassOptions.svelte';
+	import type { BrowsePage } from '#lib/api/contract.js';
+	import SourceBrowser from './SourceBrowser.svelte';
 	import FolderPicker from './FolderPicker.svelte';
 
 	/**
@@ -334,6 +336,28 @@
 							{/snippet}
 						</Notice>
 					{/if}
+					{#if job.data && userId}{#key JSON.stringify( [userId, jobId, form.profile, form.sourceReady] )}
+							<SourceBrowser
+								label="Browse staged descriptors"
+								rootName="Staged source"
+								read={(relativePath: string, offset: number, signal: AbortSignal) =>
+									api.imports.browseSource(
+										jobId,
+										{
+											mode: 'descriptors',
+											profile: form.profile === 'unknown' ? undefined : form.profile,
+											relativePath,
+											offset
+										},
+										signal
+									)}
+								accept={(entry: BrowsePage['entries'][number]) =>
+									form.descriptors.some((d) => d.fileId === entry.fileId)}
+								onchoose={(_: string, id: string | null) => {
+									if (id && !form.chosenDescriptors.includes(id)) form.chooseDescriptor(id, true);
+								}}
+							/>
+						{/key}{/if}
 				</section>
 
 				<!-- What the dataset is called and what the folder holds -->
@@ -397,6 +421,7 @@
 										)}
 									</p>
 								{/if}
+
 								{#if form.descriptors.length > 1}
 									{#if yolo}
 										<Field label={copy.descriptor} class="w-64">
@@ -438,6 +463,30 @@
 										</fieldset>
 									{/if}
 								{/if}
+								{#if !yolo && form.sourceReady}
+									{#each form.descriptors.filter( (d) => form.chosenDescriptors.includes(d.fileId) ) as entry, index (entry.fileId)}
+										{#key JSON.stringify([userId, jobId, form.profile])}
+											<SourceBrowser
+												label={'Browse images for ' + nameOf(entry.fileId, index, entry.splits)}
+												rootName="Staged source"
+												read={(relativePath: string, offset: number, signal: AbortSignal) =>
+													api.imports.browseSource(
+														jobId,
+														{ mode: 'images', relativePath, offset },
+														signal
+													)}
+												onchoose={(relativePath: string) =>
+													form.chooseImageRoot(entry.fileId, relativePath)}
+											/>
+										{/key}
+										{#if form.imageFolders.length === 1 && form.imageRoots[entry.fileId]}
+											<p class="text-sm break-all">
+												Selected image for {nameOf(entry.fileId, index, entry.splits)} · {form.files.find(
+													(f) => f.fileId === form.imageRoots[entry.fileId]
+												)?.path ?? form.imageRoots[entry.fileId]}
+											</p>
+										{/if}
+									{/each}{/if}
 								{#if !yolo && !form.imageFolders.length && form.sourceReady}
 									{#each form.descriptors.filter( (entry) => form.chosenDescriptors.includes(entry.fileId) ) as entry, index (entry.fileId)}
 										<Field
@@ -481,6 +530,11 @@
 															)}
 													>
 														<option value="" disabled>—</option>
+														{#if form.imageRoots[entry.fileId] && !form.imageFolders.some((folder) => folder.fileId === form.imageRoots[entry.fileId])}
+															<option value={form.imageRoots[entry.fileId]}>
+																{form.imageRoots[entry.fileId]}
+															</option>
+														{/if}
 														{#each form.imageFolders as images (images.fileId)}
 															<option value={images.fileId}>{images.path || '/'}</option>
 														{/each}

@@ -16,6 +16,7 @@
 	import { Segmented } from '#lib/components/ui/segmented/index.js';
 	import Notice from '#lib/components/data/Notice.svelte';
 	import CopySchemaPanel from './CopySchemaPanel.svelte';
+	import SourceBrowser from './SourceBrowser.svelte';
 	import FolderPicker from './FolderPicker.svelte';
 
 	/**
@@ -163,8 +164,10 @@
 									{...attrs}
 									value={root?.rootId ?? ''}
 									disabled={starting}
-									onchange={(event: Event) =>
-										(selectedRoot = (event.currentTarget as HTMLSelectElement).value)}
+									onchange={(event: Event) => {
+										selectedRoot = (event.currentTarget as HTMLSelectElement).value;
+										path = '';
+									}}
 								>
 									{#each roots as r (r.rootId)}<option value={r.rootId}>
 											{r.displayName}
@@ -182,6 +185,17 @@
 									bind:value={path}
 								/>{/snippet}
 						</Field>
+						{#if root && info}{#key JSON.stringify([info.account.userId, root.rootId])}
+								<SourceBrowser
+									label="Browse server folders"
+									rootName={root.displayName}
+									folders
+									disabled={starting}
+									read={(relativePath: string, offset: number, signal: AbortSignal) =>
+										api.imports.browseRoot(root.rootId, { relativePath, offset }, signal)}
+									onchoose={(value: string) => (path = value)}
+								/>
+							{/key}{/if}
 						<div>
 							<ActionButton
 								id="openServerFolder"

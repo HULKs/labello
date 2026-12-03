@@ -574,6 +574,13 @@ the same folder and resumes from the server's offsets, or adopts the saved
 draft when a check already sealed the source. A folder that doesn't match, or
 that nothing here can match, sends nothing; the user may start over with it.
 
+Before opening a server folder, **Browse server folders** shows directories in
+the selected root grant. On an open import, the staged source browser selects
+detected descriptors and COCO representative images from completed files
+registered to the job. A representative image selects its folder for that
+descriptor. The pickers page through one directory at a time and return to the
+first page when the directory, profile or source changes.
+
 Detection fills name, ID, format and splits. Every change runs a dry run with
 the draft's current revision about 400 ms after the last edit; a 409 rereads
 the draft and checks again without asking. Findings show the server's count
@@ -620,6 +627,15 @@ predictions** uses the same `Submission` as Export.
 Without a prediction service (`prelabelAvailable` false) the panel says so
 and Generate stays unavailable. Recent runs show progress and counts. Model
 configuration stays in the current app.
+
+**Prediction preparation** lets a data administrator reset or resume a whole
+dataset, one workflow, a model or a workflow/model pair. The panel reads the
+current affected counts and paused pairs from the server. Reset requires
+confirmation. It removes unused hints, cancels entire matching runs (including
+items outside the selected scope), and pauses the pairs. Previously displayed
+predictions, saved annotations and provenance survive. Resume enables future
+preparation. Deleted hints stay deleted. A changed scope, revision or count
+clears the reset confirmation.
 
 The app bar's **Activity** indicator (`ActivityIndicator.svelte`) appears for
 accounts that can start jobs (dataset creators and data admins). It reads

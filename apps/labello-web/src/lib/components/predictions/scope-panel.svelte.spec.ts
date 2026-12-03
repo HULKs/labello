@@ -1,0 +1,70 @@
+import type { ComponentProps } from 'svelte';
+import { it, expect, vi } from 'vitest';
+import { render } from 'vitest-browser-svelte';
+import { page } from 'vitest/browser';
+import { createLabelloApi } from '#lib/api/client.js';
+import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
+import DataHarness from '#lib/test/DataHarness.svelte';
+import ScopePanel from './ScopePanel.svelte';
+
+it('requires fresh consent after a stale reset, discloses whole runs, and rereads the matching pause before Resume', async () => {
+	const api = createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
+	let revision = 1,
+		stale = true,
+		paused = false;
+	api.predictions.scope = (_id, body) =>
+		Promise.resolve({
+			ok: true,
+			value: {
+				revision: String(revision),
+				retainedResults: body.action === 'reset' && !paused ? revision : 0,
+				affectedRuns: body.action === 'reset' && !paused ? 2 : 0,
+				scopes: [{ configId: 'model-a', workflowId: 'robots', paused }]
+			}
+		});
+	const applied = vi.spyOn(api.predictions, 'changeScope').mockImplementation((_id, body) => {
+		revision++;
+		if (stale) {
+			stale = false;
+			return Promise.resolve({ ok: false, failure: { kind: 'unexpected', status: 409 } });
+		}
+		paused = body.action === 'reset';
+		return Promise.resolve({ ok: true, value: undefined });
+	});
+	const onchanged = vi.fn();
+	await render(DataHarness<ComponentProps<typeof ScopePanel>>, {
+		api,
+		userId: 'viewer',
+		catalog: [],
+		component: ScopePanel,
+		inner: { userId: 'viewer', datasetId: 'league', workflows: [], onchanged }
+	});
+	const reset = page.getByRole('button', { name: 'Reset and pause', exact: true });
+	const consent = page.getByRole('checkbox', { name: 'I confirm this reset and pause.' });
+	await expect
+		.poll(() => document.body.innerText.replace(/\s+/g, ' '))
+		.toContain('Cancel 2 whole matching runs');
+	await expect.element(reset).toBeDisabled();
+	await consent.click();
+	await page.getByLabelText('Applies to').selectOptions('model');
+	await expect.element(reset).toBeDisabled();
+	await consent.click();
+	await reset.click();
+	await expect
+		.poll(() => document.body.innerText.replace(/\s+/g, ' '))
+		.toContain('Remove 2 unused prediction results');
+	await expect.element(reset).toBeDisabled();
+	expect(applied).toHaveBeenCalledTimes(1);
+	await consent.click();
+	await reset.click();
+	await expect.element(page.getByText('Paused scopes', { exact: true })).toBeVisible();
+	await page.getByLabelText('Action', { exact: true }).selectOptions('resume');
+	await page.getByRole('button', { name: 'Resume preparation', exact: true }).click();
+	await expect.element(page.getByText('Prediction preparation resumed.')).toBeVisible();
+	expect(applied.mock.calls.map(([, body]) => body)).toEqual([
+		{ action: 'reset', scope: { kind: 'model', configId: 'model-a' }, revision: '1' },
+		{ action: 'reset', scope: { kind: 'model', configId: 'model-a' }, revision: '2' },
+		{ action: 'resume', scope: { kind: 'model', configId: 'model-a' }, revision: '3' }
+	]);
+	expect(onchanged).toHaveBeenCalledTimes(3);
+});

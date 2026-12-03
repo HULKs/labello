@@ -43,6 +43,7 @@ export class PredictionForm {
 	estimate = $state<PredictionDryRun | null>(null);
 	estimateKey = $state<string | null>(null);
 	estimating = $state(false);
+	private validation = 0;
 	estimateFailure = $state<ApiFailure | null>(null);
 	readonly submission: Submission<string[], PredictionDryRun>;
 
@@ -92,15 +93,21 @@ export class PredictionForm {
 	}
 
 	async refresh(force = false): Promise<boolean> {
-		if (this.submission.stopped || this.estimating) return false;
-		if (force) this.estimateKey = null;
+		if (this.submission.stopped) return false;
+		if (force) {
+			this.validation++;
+			this.estimateKey = null;
+		}
+		if (this.estimating) return false;
 		this.estimating = true;
 		try {
 			for (let round = 0; round < 4 && this.selected.length; round += 1) {
 				const key = this.key;
 				if (this.estimateKey === key) break;
+				const generation = this.validation;
 				const answer = await this.routes.dryRun(this.datasetId, [...this.selected]);
 				if (this.submission.stopped) return false;
+				if (generation !== this.validation || key !== this.key) continue;
 				if (!answer.ok) {
 					this.estimateFailure = answer.failure;
 					return false;
