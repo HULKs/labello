@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ScopePanel from './ScopePanel.svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
@@ -219,6 +220,17 @@
 		/>
 	</aside>
 </div>
+
+{#if available}
+	{#key JSON.stringify([dataset.userId, datasetId])}
+		<ScopePanel
+			{datasetId}
+			userId={dataset.userId}
+			workflows={workflows.data ?? []}
+			onchanged={() => void form.refresh(true)}
+		/>
+	{/key}
+{/if}
 
 <section aria-labelledby="prediction-runs" class="mt-12 flex flex-col gap-3">
 	<h3 id="prediction-runs" class="text-xl font-bold">{copy.runs}</h3>
