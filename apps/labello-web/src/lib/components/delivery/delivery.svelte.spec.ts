@@ -167,6 +167,23 @@ describe('export blockers and late answers', () => {
 	});
 });
 
+it('Activity keeps a newer completed job above an older running job', async () => {
+	const api = apiFor();
+	const jobs = [
+		exportJob('new', { createdAtMs: 2000, phase: 'finished', outcome: 'completed' }),
+		exportJob('old', { createdAtMs: 1000 })
+	];
+	api.jobs.list = async () => ({ ok: true, value: jobs });
+	await mount(SnapshotsPanel, { datasetId: 'robots' }, 'dataAdmin', api);
+	await page.getByRole('button', { name: 'Activity: 1 running' }).click();
+	const list = page.getByRole('list', { name: 'Activity' });
+	await expect.element(list).toBeVisible();
+	expect(Array.from(list.element().querySelectorAll('time'), (time) => time.dateTime)).toEqual([
+		new Date(2000).toISOString(),
+		new Date(1000).toISOString()
+	]);
+});
+
 describe('snapshots', () => {
 	it('offers each file of a snapshot as a download', async () => {
 		await mount(SnapshotsPanel, { datasetId: 'robots' });

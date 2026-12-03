@@ -57,7 +57,6 @@ export class ConversionForm {
 	 */
 	#unanswered = $state.raw<readonly StartConversion[]>([]);
 	asking = $state(false);
-	#stopped = false;
 
 	constructor(
 		readonly datasetId: string,
@@ -106,7 +105,7 @@ export class ConversionForm {
 	 */
 	async ask(): Promise<JobResource | null> {
 		const body = this.#unanswered[0];
-		if (!body || this.asking || this.submission.state === 'submitting') return null;
+		if (this.submission.stopped || !body || this.asking || this.submission.state === 'submitting') return null;
 		this.asking = true;
 		const answer = await this.#send(body);
 		this.asking = false;
@@ -116,7 +115,7 @@ export class ConversionForm {
 
 	/** The panel closed: requests on their way land, nothing follows them. */
 	stop(): void {
-		this.#stopped = true;
+		this.submission.stop();
 	}
 
 	#pairs(): [string, string][] {
@@ -237,10 +236,10 @@ export class ConversionForm {
 			}
 		}
 		for (const { taskId } of this.templates) {
-			if (this.#stopped) return false;
+			if (this.submission.stopped) return false;
 			if (taskId === task.destinationTask) continue;
 			const answer = await this.routes.dryRun({ ...task, copyWorkflow: taskId });
-			if (this.#stopped) return false;
+			if (this.submission.stopped) return false;
 			if (!answer.ok || !(answer.value.images || !answer.value.blockers.length)) continue;
 			this.copied[task.destinationTask] = taskId;
 			return true;
@@ -265,7 +264,7 @@ export class ConversionForm {
 	}
 
 	async refresh(force = false): Promise<boolean> {
-		if (this.counting || this.#stopped) return false;
+		if (this.counting || this.submission.stopped) return false;
 		if (force) this.previewKey = null;
 		this.counting = true;
 		try {
@@ -273,7 +272,7 @@ export class ConversionForm {
 				const { key, task } = this;
 				if (!task || this.previewKey === key) break;
 				const answer = await this.routes.dryRun(task);
-				if (this.#stopped) return false;
+				if (this.submission.stopped) return false;
 				if (this.key !== key) continue;
 				if (!answer.ok) {
 					this.failure = answer.failure;
