@@ -20,7 +20,9 @@ test('Inspect lists real images, opens one with its history and flags a linked i
 	await expect(detail.getByRole('heading', { level: 2 }).first()).toBeFocused();
 	await expect(detail.getByRole('heading', { name: 'Workflow status' })).toBeVisible();
 	await expect(detail.getByLabel('Committed annotations').locator('[data-glyph]')).toBeVisible();
-	await expect(detail.getByText('Ball boxes').first()).toBeVisible();
+	await expect(
+		detail.getByRole('region', { name: 'Workflow status' }).getByText('Ball boxes', { exact: true })
+	).toBeVisible();
 	await expect(detail.getByRole('list', { name: 'History' }).getByRole('listitem')).not.toHaveCount(
 		0
 	);
@@ -516,4 +518,15 @@ test('Inspect distinguishes same-color legacy box classes by glyph and accessibl
 		await expect(glyph.locator('path')).toHaveAttribute('stroke', '#000000');
 		await expect(glyph.locator('path')).toHaveAttribute('fill', ball.color.toLowerCase());
 	}
+	const panel = page.getByTestId('inspect-detail');
+	await panel.getByText('Overlays', { exact: true }).click();
+	const workflow = panel.getByRole('checkbox', { name: /Marker boxes/ });
+	await workflow.uncheck();
+	await expect(overlay.getByRole('img', { name: 'Field marker' })).toHaveCount(0);
+	await expect(overlay.getByRole('img', { name: 'Ball', exact: true })).toBeVisible();
+	await panel.getByRole('checkbox', { name: 'Bounding boxes', exact: true }).uncheck();
+	await workflow.check();
+	await expect(overlay).toHaveCount(0);
+	await panel.getByRole('checkbox', { name: 'Bounding boxes', exact: true }).check();
+	await expect(overlay.getByRole('img')).toHaveCount(2);
 });
