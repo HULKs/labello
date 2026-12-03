@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import type { WorkKind, WorkspaceItem } from '#lib/api/contract.js';
+	import CompanionPose from './CompanionPose.svelte';
+	import { PoseEditor } from '#lib/canvas/tools/pose/editor.svelte.js';
+	import { pendingCompanions } from '#lib/work/display-context.js';
 	import { useActions } from '#lib/actions/registry.svelte.js';
 	import type { RegisteredEditor } from '#lib/canvas/editors/module.js';
 	import type { ImageSource } from '#lib/canvas/image-source.svelte.js';
@@ -80,6 +83,7 @@
 	let loadedFor: string | undefined;
 	let loadedModule: RegisteredEditor | undefined;
 	let loadedBaseline: string | undefined;
+	let loadedGuide: string | undefined;
 	let current = $state.raw<EditingTool | undefined>();
 	/**
 	 * The content behind each draft in the editor's history. Undo returns the
@@ -121,6 +125,7 @@
 		displayed = undefined;
 		input = undefined;
 		loadedFor = undefined;
+		loadedGuide = undefined;
 		guideEditor.load({ objects: [] });
 	}
 	onDestroy(clear);
@@ -164,6 +169,9 @@
 				return;
 			}
 			const fresh = !loadedFor?.startsWith(`${item.assignmentId}/${item.imageId}/`);
+			const guideId = next.item.editor?.guide?.disposition.objectGroupId;
+			const changedGuide = loadedGuide !== guideId;
+			loadedGuide = guideId;
 			const built = adapter.build(next);
 			input = next;
 			scene = built;
@@ -186,13 +194,13 @@
 					canCreate: boolean;
 				};
 				tool.canCreate = built.canCreate;
-				tool.load(built.draft, { keepSelection: !fresh });
+				tool.load(built.draft, { keepSelection: !fresh && !changedGuide });
 			}
 			loadedFor = key;
 			loadedBaseline = baseline;
 			guideEditor.load(built.guides ?? { objects: [] });
 			const focus = built.focusId;
-			if (focus && (fresh || overviewGuide))
+			if (focus && (fresh || overviewGuide || changedGuide))
 				(current as { select?(id: string): void }).select?.(focus);
 			editor = current;
 			report();
@@ -203,6 +211,53 @@
 	$effect(() => {
 		const tool = current as { classId?: string } | undefined;
 		if (tool && classId !== undefined) tool.classId = classId;
+	});
+
+	$effect(() => {
+		const tool = current;
+		if (!(tool instanceof PoseEditor)) return;
+		const projection = item.editor;
+		if (
+			kind !== 'annotation' ||
+			item.variant !== 'overview' ||
+			!projection?.conversion ||
+			projection.guide
+		) {
+			tool.pendingObject = undefined;
+			return;
+		}
+		const changes = local.kind === 'overview' ? local.changes : [];
+		const first = changes[0];
+		tool.pendingObject = first?.annotationId;
+		if (first && first.kind !== 'remove' && !tool.selectedId) tool.select(first.annotationId);
+		tool.canCreate =
+			editable &&
+			projection.capabilities.includes('createDiscovery') &&
+			(!first ||
+				(changes.length === 1 &&
+					first.kind !== 'remove' &&
+					first.geometry.kind === 'pose' &&
+					first.geometry.slots.length === 1 &&
+					projection.template?.keypoints.length === 1));
+	});
+	const companions = $derived(
+		kind === 'annotation' &&
+			source.shows({ datasetId, imageId: item.imageId }) &&
+			displayed?.baseline === baselineOf(item)
+			? pendingCompanions(item, local)
+			: []
+	);
+	$effect(() => {
+		const tool = current;
+		if (!(tool instanceof BoxEditor)) return;
+		const pending = companions.map(({ box }) => box);
+		tool.pendingBoxes = pending.map((box) => box.annotationId);
+		if (!tool.selectedId && pending[0]) {
+			tool.select(pending[0].annotationId);
+			untrack(() => controller.focus(tool.selected?.rect));
+		}
+		const box = editable && pending.find((box) => box.annotationId === tool.selectedId);
+		tool.redrawBox = box ? { id: box.annotationId, version: box.version } : undefined;
 	});
 
 	const Overlay = $derived(module.Overlay);
@@ -220,6 +275,13 @@
 	class="min-h-0 flex-1"
 >
 	{#snippet overlay(frame)}
+		{#each current ? companions : [] as companion (companion.box.annotationId)}
+			<CompanionPose
+				guide={companion.guide}
+				{frame}
+				color={palette.byId.get(companion.box.classId)?.color ?? palette.strokes.guide.color}
+			/>
+		{/each}
 		{#if guideEditor.draft.objects.length}
 			<BoxOverlay editor={guideEditor} {frame} {palette} />
 		{/if}

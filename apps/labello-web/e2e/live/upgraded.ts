@@ -10,12 +10,13 @@ const run = promisify(execFile);
 
 /** A dataset on the v4 storage version, which stores Not present answers and conversions. */
 export const upgradedDataset = 'e2e-upgraded';
+export const discoveryDataset = 'e2e-discoveries';
 export const tools = ['labello-replay-capture', 'labello-upgrade'] as const;
 
 const api = `http://127.0.0.1:${liveApiPort}`;
 
 /** Two robot boxes on one image, and a pose workflow without work of its own. */
-export async function seedUpgradeable(): Promise<void> {
+export async function seedUpgradeable(id = upgradedDataset): Promise<void> {
 	const login = await fetch(`${api}/auth/local-admin`, {
 		method: 'POST',
 		headers: { origin: `http://127.0.0.1:${liveWebPort}` }
@@ -49,23 +50,29 @@ export async function seedUpgradeable(): Promise<void> {
 		return text ? (JSON.parse(text) as unknown) : null;
 	}
 
-	// Stop this server with an import ready for its owner to configure.
-	const job = (await send(
-		'POST',
-		'/jobs/import',
-		{
-			folderName: 'training',
-			datasetId: 'restart-fixture',
-			source: { transport: 'server_directory', importRootId: 'fixtures', relativePath: 'training' }
-		},
-		{ 'idempotency-key': crypto.randomUUID() }
-	)) as { id: string };
-	process.env.LABELLO_E2E_RESTART_IMPORT = job.id;
+	if (id === upgradedDataset) {
+		// Stop this server with an import ready for its owner to configure.
+		const job = (await send(
+			'POST',
+			'/jobs/import',
+			{
+				folderName: 'training',
+				datasetId: 'restart-fixture',
+				source: {
+					transport: 'server_directory',
+					importRootId: 'fixtures',
+					relativePath: 'training'
+				}
+			},
+			{ 'idempotency-key': crypto.randomUUID() }
+		)) as { id: string };
+		process.env.LABELLO_E2E_RESTART_IMPORT = job.id;
+	}
 
-	const dataset = `/datasets/${upgradedDataset}`;
+	const dataset = `/datasets/${id}`;
 	await send('POST', '/datasets', {
-		datasetId: upgradedDataset,
-		name: 'Upgraded',
+		datasetId: id,
+		name: id === upgradedDataset ? 'Upgraded' : 'Discovery fixture',
 		adminUserId: 'admin'
 	});
 	const metadata = (await send('GET', `${dataset}/admin`)) as Record<string, unknown>;
@@ -77,13 +84,16 @@ export async function seedUpgradeable(): Promise<void> {
 		prelabelConfigIds: [],
 		enabled: true
 	};
-	const keypoints = [
-		{ name: 'left_hand', required: false },
-		{ name: 'head', required: true }
-	];
+	const keypoints =
+		id === discoveryDataset
+			? [{ name: 'head', required: true }]
+			: [
+					{ name: 'left_hand', required: false },
+					{ name: 'head', required: true }
+				];
 	const skeleton = {
 		keypoints,
-		edges: [{ from: 'left_hand', to: 'head' }],
+		edges: keypoints.length > 1 ? [{ from: 'left_hand', to: 'head' }] : [],
 		allowHidden: true,
 		allowAbsent: true
 	};
@@ -154,6 +164,7 @@ export async function seedUpgradeable(): Promise<void> {
 		taskId: 'robot-boxes',
 		kind: 'annotation'
 	});
+	if (id !== upgradedDataset) return;
 	const selection = { taskId: 'robot-boxes', classId: 'robot' };
 	const eligible = (await send('POST', `${dataset}/exports/dry-run`, {
 		options: {
@@ -195,7 +206,12 @@ export async function seedUpgradeable(): Promise<void> {
 }
 
 /** The operator's upgrade (docs/operations.md) on the stopped server's dataset. */
-export async function upgrade(binaries: string, datasets: string, scratch: string): Promise<void> {
+export async function upgrade(
+	binaries: string,
+	datasets: string,
+	scratch: string,
+	id = upgradedDataset
+): Promise<void> {
 	const [capture, upgrader] = tools.map((name) => join(binaries, name)) as [string, string];
 	for (const tool of [capture, upgrader]) {
 		if (!existsSync(tool)) {
@@ -204,18 +220,18 @@ export async function upgrade(binaries: string, datasets: string, scratch: strin
 			);
 		}
 	}
-	const dataset = join(datasets, upgradedDataset);
-	const baseline = join(scratch, 'baseline.json');
+	const dataset = join(datasets, id);
+	const baseline = join(scratch, id + '-baseline.json');
 	const { stdout } = await run(process.env.LABELLO_E2E_BASELINE_CAPTURE ?? capture, [dataset], {
 		maxBuffer: 64 * 1024 * 1024
 	});
 	await writeFile(baseline, stdout);
-	const before = join(scratch, 'before-upgrade');
+	const before = join(scratch, id + '-before-upgrade');
 	await cp(datasets, before, { recursive: true });
 	await run(upgrader, ['upgrade', dataset]);
 	// Verification may write scoring windows. Activate only the untouched candidate.
-	const rehearsal = join(scratch, 'rehearsal');
+	const rehearsal = join(scratch, id + '-rehearsal');
 	await cp(datasets, rehearsal, { recursive: true });
-	await run(upgrader, ['verify', join(before, upgradedDataset), join(rehearsal, upgradedDataset)]);
+	await run(upgrader, ['verify', join(before, id), join(rehearsal, id)]);
 	await run(upgrader, ['activate', dataset, baseline]);
 }

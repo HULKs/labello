@@ -54,6 +54,42 @@ export const actionCopy = {
 		label: 'Save object',
 		description: 'Save this box’s pose and open the next object.'
 	},
+	nextCompanionGuide: {
+		label: 'Next guide',
+		description: 'Focus the next linked pose that needs a box on this image.'
+	},
+	deleteCompanionBox: {
+		label: 'Delete box and continue',
+		description: 'Remove this displayed companion box and finish its Objects item.'
+	},
+	saveDiscovery: {
+		label: 'Save discovery',
+		description: 'Save this added pose and stay in Overview.'
+	},
+	editDiscovery: {
+		label: 'Save discovery changes',
+		description: 'Update the selected discovery and stay in Overview.'
+	},
+	removeDiscovery: {
+		label: 'Remove discovery',
+		description: 'Remove the selected discovery and its derived box.'
+	},
+	revisitGuide: {
+		label: 'Revisit source box',
+		description: 'Open the selected resolved guide on this image.'
+	},
+	reconcileCompanion: {
+		label: 'Reconcile companion box',
+		description: 'Derive the linked box from the chosen pose version.'
+	},
+	refreshDiscovery: {
+		label: 'Refresh Overview',
+		description: 'Read the image after the discovery was saved.'
+	},
+	restoreDiscovery: {
+		label: 'Use placement as a draft',
+		description: 'Open the selected remembered placement for editing.'
+	},
 	submitImage: {
 		label: 'Submit image',
 		description: 'Submit the whole image once every box is converted or excluded.'
@@ -739,6 +775,11 @@ export const work = {
 		confirmSuggestion: actionCopy.confirmAndNext.label,
 		confirmSuggestionDeletion: actionCopy.discardSuggestion.label,
 		resolveGuide: actionCopy.saveObject.label,
+		revisitGuide: 'Revisit source box',
+		reconcileCompanion: 'Reconcile companion box',
+		createDiscovery: 'Save discovery',
+		editDiscovery: 'Save discovery changes',
+		removeDiscovery: 'Remove discovery',
 		exclude: actionCopy.excludeObject.label,
 		approveUnchanged: actionCopy.approve.label,
 		submitCorrection: actionCopy.submitCorrection.label,
@@ -873,6 +914,32 @@ export const work = {
 		body: 'This object changed on the server after you last edited it on this device. Keep your changes to replace the current version, or use the current version and discard yours.'
 	},
 	/** Input another tab's takeover left saved nowhere (F6). */
+	discovery: {
+		recovered: 'Placement restored for editing. Save it when ready.',
+		refresh: 'Your discovery change was recorded. Refresh to see the updated image and continue.',
+		pendingNext:
+			'The previous discovery was saved. Restore the next placement to continue editing it.',
+		unresolved:
+			'The previous save may already be recorded. Compare the saved discoveries on this image before restoring a placement.',
+		retainedTitle: 'Input from an earlier edit',
+		retainedBody:
+			'Review the saved image and the input this device kept. You can copy or discard the listed changes.',
+		name: (next: boolean) => (next ? 'Intended next placement' : 'Previous discovery'),
+		select: (next: boolean) => (next ? 'Select next placement' : 'Select previous placement'),
+		restore: (next: boolean) =>
+			next ? 'Use next placement as a draft' : 'Use previous placement as a new draft',
+		entry: (imageId: string) => `Discovery on image ${imageId}`,
+		deleted: (id: string, version: number) => `Requested removal of ${id} version ${version}`,
+		copied: 'Copied the discovery input',
+		discard:
+			'Discarding deletes the listed input from this device. Saved discoveries on the server keep their current versions.',
+		saved: 'Discovery saved.',
+		next: 'Discovery saved. Your next placement is ready to edit.',
+		removed: 'Discovery removed.',
+		revisited: 'Source box reopened.',
+		resolved: 'Source box resolved. Back in Overview.',
+		reconciled: 'Companion box reconciled.'
+	},
 	stranded: {
 		title: (count: number, origins: { takeover: boolean; earlier: boolean }) =>
 			origins.takeover && origins.earlier

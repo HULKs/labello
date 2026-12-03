@@ -50,7 +50,7 @@
 	}: {
 		id: string;
 		slots: readonly PoseSlot[];
-		template: PoseTemplate;
+		template: Pick<PoseTemplate, 'edges'>;
 		transform: Transform;
 		color: string;
 		form?: PoseForm;

@@ -16,7 +16,7 @@ import {
 import type { EditorGeometry, ReviewChange } from '#lib/api/contract.js';
 import { hasPoint } from '#lib/canvas/tools/pose/model.js';
 import { guide as guideCopy, unfinishedPose as copy } from '#lib/strings/en.js';
-import { emptyPose, sameContent, type WorkContent } from '../content.js';
+import { editSource, emptyPose, sameContent, type WorkContent } from '../content.js';
 import {
 	annotationChanges,
 	dispositionChanges,
@@ -69,7 +69,7 @@ function guides(input: SceneInput): BoxDraft | undefined {
 
 function objectsPass(input: SceneInput): Scene<PoseDraft> {
 	const editor = input.item.editor!;
-	const source = input.item.source!;
+	const source = editSource(input.item)!;
 	const pinned = templates(input);
 	const lookup = templateCatalog(pinned);
 	const role: PoseRole = input.editable ? 'editable' : 'locked';
@@ -193,6 +193,9 @@ function wholeImage(input: SceneInput): Scene<PoseDraft> {
 	const canCreate =
 		input.editable &&
 		pinned.length > 0 &&
+		(input.kind !== 'annotation' ||
+			!editor.conversion ||
+			editor.capabilities.includes('createDiscovery')) &&
 		(input.kind === 'annotation' ||
 			!!editor.review?.operations.some(
 				(operation) => operation.action === 'addMissingObject' && !operation.blocked
@@ -218,9 +221,19 @@ function wholeImage(input: SceneInput): Scene<PoseDraft> {
 		const pose = replacementPose({ ...input, overviewGuide: guide, editable: false }, pinned);
 		return pose ? [{ ...pose, role: 'context' as const }] : [];
 	});
+	const discoveryIds =
+		input.kind === 'annotation' && editor.conversion
+			? new Set(
+					editor.conversion.discoveries
+						.filter((entry) => entry.companion !== 'independent')
+						.map((entry) => entry.annotationId)
+				)
+			: undefined;
 	const roles = (objects: PoseObject[]) =>
 		objects.map((object) =>
-			(focusId === undefined || object.id === focusId) && !excluded.has(object.id)
+			(focusId === undefined || object.id === focusId) &&
+			!excluded.has(object.id) &&
+			(!discoveryIds || discoveryIds.has(object.id) || added.has(object.id))
 				? object
 				: { ...object, role: 'context' as const }
 		);

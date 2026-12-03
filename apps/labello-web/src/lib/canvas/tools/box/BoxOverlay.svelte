@@ -45,13 +45,20 @@
 	const selectedId = $derived(editor.selectedId);
 	const visible = $derived(
 		editor.draft.objects.filter(
-			(object) => object.id !== selectedId && (object.role !== 'suppressed' || showSuppressed)
+			(object) =>
+				object.id !== selectedId &&
+				!editor.pendingBoxes.includes(object.id) &&
+				(object.role !== 'suppressed' || showSuppressed)
 		)
 	);
 	/** Solid marks share one image-space group: panning changes one attribute, not one per box. */
 	const solid = $derived(visible.filter((object) => object.role !== 'suggested'));
 	const suggestions = $derived(visible.filter((object) => object.role === 'suggested'));
-	const active = $derived(editor.selected);
+	const active = $derived(
+		editor.selected && !editor.pendingBoxes.includes(editor.selected.id)
+			? editor.selected
+			: undefined
+	);
 	const activeRect = $derived(active ? rectToScreen(editor.rectOf(active), t) : undefined);
 	const focused = $derived(
 		editor.focusedId && editor.focusedId !== selectedId

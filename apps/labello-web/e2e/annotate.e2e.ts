@@ -137,7 +137,9 @@ test.describe('desktop', () => {
 		await expect(saveStatus(page)).toHaveText('Saved to server');
 		await blur(page);
 		await page.keyboard.press('Space');
-		await expect(page.getByTestId('object-source')).toHaveText('From a prediction.');
+		await expect(page.getByTestId('object-source')).toHaveText(
+			/From a prediction\.\s*· 90% confidence/
+		);
 		const sent = await commands(page);
 		const confirm = sent.find((command) => command.intent.kind === 'confirm');
 		expect(JSON.stringify(confirm?.intent)).toContain('"annotationId":"robot-1"');
@@ -172,7 +174,9 @@ test.describe('desktop', () => {
 		await open(page, 'Robot boxes, Objects');
 		await blur(page);
 		await page.keyboard.press('Space');
-		await expect(page.getByTestId('object-source')).toHaveText('From a prediction.');
+		await expect(page.getByTestId('object-source')).toHaveText(
+			/From a prediction\.\s*· 90% confidence/
+		);
 		// Decisions open once the server records the item as displayed.
 		await expect(page.getByRole('button', { name: 'Confirm & next' })).toHaveAttribute(
 			'aria-disabled',
@@ -234,7 +238,9 @@ test.describe('desktop', () => {
 		await expect(strip).toBeVisible();
 		await strip.getByRole('button', { name: 'Stay here' }).click();
 		await expect(strip).toHaveCount(0);
-		await expect(page.getByTestId('object-source')).toHaveText('From a prediction.');
+		await expect(page.getByTestId('object-source')).toHaveText(
+			/From a prediction\.\s*· 90% confidence/
+		);
 		// The server's next suggestion waits for the next item boundary.
 		await expect
 			.poll(async () =>

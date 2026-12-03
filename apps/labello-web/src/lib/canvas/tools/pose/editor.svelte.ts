@@ -77,6 +77,8 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 	gesture = $state.raw<PoseGesture | undefined>();
 	classId = $state('');
 	canCreate = $state(false);
+	/** A staged discovery must be saved or discarded before switching objects. */
+	pendingObject = $state<string>();
 	/** The visible part of the image, kept by the overlay, so list answers can place without a pointer. */
 	visible: Rect | undefined;
 	image: Size | undefined;
@@ -265,7 +267,8 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 	select(id: string | undefined, slot?: number): void {
 		if (id !== undefined) {
 			const object = findPose(this.draft, id);
-			if (!object || !isSelectable(object)) return;
+			if (!object || !isSelectable(object) || (this.pendingObject && id !== this.pendingObject))
+				return;
 			if (this.selectedId !== id) this.#history.seal();
 			this.selectedId = id;
 			this.activeSlot =
@@ -474,7 +477,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 	}
 
 	#hit(input: ToolPointer, frame: ToolFrame): PoseHit {
-		return poseHitTest(this.draft, input.point, {
+		const hit = poseHitTest(this.draft, input.point, {
 			image: frame.image,
 			scale: frame.transform.scale,
 			pointer: input.pointer,
@@ -482,6 +485,9 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 			canPlace: this.#canPlace,
 			readOnly: this.readOnly
 		});
+		return hit.kind === 'point' && this.pendingObject && hit.id !== this.pendingObject
+			? { kind: 'none' }
+			: hit;
 	}
 
 	hover(input: ToolPointer, frame: ToolFrame): string {

@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { BoxEditor } from '#lib/canvas/tools/box/editor.svelte.js';
 	import type { Snippet } from 'svelte';
-	import type { ObjectSource } from '#lib/api/contract.js';
+	import type { AnnotationEditor, ObjectSource } from '#lib/api/contract.js';
 	import type { RegisteredEditor } from '#lib/canvas/editors/module.js';
 	import type { Size } from '#lib/canvas/geometry.js';
 	import type { EditingTool } from '#lib/canvas/types.js';
@@ -21,6 +22,8 @@
 		image,
 		palette,
 		source,
+		confidence,
+		companions = [],
 		moved = false,
 		classIds,
 		newClass = $bindable(),
@@ -36,6 +39,8 @@
 		source: ObjectSource | null | undefined;
 		/** The object differs from the prediction it came from. */
 		moved?: boolean;
+		confidence?: number;
+		companions?: AnnotationEditor['companionGuides'];
 		classIds: readonly string[];
 		newClass: string | undefined;
 		canCreate: boolean;
@@ -64,7 +69,24 @@
 
 <div class={cn('flex flex-col gap-4 py-4', className)} data-testid="work-inspector">
 	{#if sourceLine}
-		<p class="px-4 text-sm text-lb-muted" data-testid="object-source">{sourceLine}</p>
+		<p class="px-4 text-sm text-lb-muted" data-testid="object-source">
+			{sourceLine}{#if confidence !== undefined}
+				· {new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 2 }).format(
+					confidence
+				)} confidence{/if}
+		</p>
+	{/if}
+	{#each companions as companion (companion.boxAnnotationId)}
+		<p class="px-4 text-sm text-lb-muted">
+			Source pose <code>{companion.skeletonAnnotationId}</code> · version {companion.skeletonVersion}
+			<br />Box <code>{companion.boxAnnotationId}</code> · version {companion.boxVersion}
+		</p>
+	{/each}
+	{#if companions.length && editor instanceof BoxEditor && editor.redrawBox}
+		<p class="px-4 text-sm text-lb-muted">
+			Drag from blank image space to redraw this box around its source points, or edit its position
+			and size below.
+		</p>
 	{/if}
 	{@render notices?.()}
 	{#if editor && image && Inspector}
