@@ -104,6 +104,10 @@ export type SubmitExport = Schemas['SubmitExport'];
 export type ExportDiagnostics = Schemas['ExportDiagnostics'];
 export type SnapshotRow = Schemas['SnapshotRow'];
 export type SnapshotCatalog = Schemas['SnapshotCatalog'];
+/** The part of a downloadable snapshot manifest the client reads; the contract calls it a file. */
+export interface SnapshotManifest {
+	files: { path: string; byteSize: number }[];
+}
 export { default as recordedDeliveryActivity } from '../../../../../crates/labello-contract/fixtures/export-snapshot-activity.json';
 
 export type PredictionDryRun = Schemas['PredictionDryRun'];

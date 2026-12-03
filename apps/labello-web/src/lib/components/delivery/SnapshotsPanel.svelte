@@ -5,7 +5,7 @@
 	import type { JobResource } from '#lib/api/contract.js';
 	import { newOperationId, unwrap } from '#lib/api/errors.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
-	import { datasetJobs, jobState, running } from '#lib/delivery/jobs.js';
+	import { datasetJobs, everyJob, jobState, running } from '#lib/delivery/jobs.js';
 	import { snapshotArchiveHref, snapshotManifestHref } from '#lib/delivery/links.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
 	import { queryKeys } from '#lib/query.js';
@@ -18,6 +18,7 @@
 	} from '#lib/strings/en.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { StateLabel } from '#lib/components/ui/state/index.js';
+	import SnapshotFiles from './SnapshotFiles.svelte';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
 
 	/**
@@ -42,28 +43,30 @@
 	const jobsKey = $derived([...queryKeys.jobs(dataset.userId), 'list', 'snapshot']);
 	const jobs = createQuery(() => ({
 		queryKey: jobsKey,
-		queryFn: async () => unwrap(await api.jobs.list({ kind: 'snapshot', limit: 20 })),
+		queryFn: () => everyJob(api.jobs, 'snapshot'),
 		enabled: !!dataset.userId,
 		refetchInterval: (query) =>
 			datasetJobs(query.state.data, datasetId, 'snapshot').some(running) ? 1500 : false
 	}));
-	const pending = $derived(datasetJobs(jobs.data, datasetId, 'snapshot').filter(running));
-	const failed = $derived(
-		datasetJobs(jobs.data, datasetId, 'snapshot').find(
-			(job) => job.outcome && job.outcome !== 'completed' && job.outcome !== 'cancelled'
-		)
-	);
+	const snapshotJobs = $derived(datasetJobs(jobs.data, datasetId, 'snapshot'));
+	const pending = $derived(snapshotJobs.filter(running));
 
-	// A finished snapshot job adds a row: read the catalog again.
+	// A completed snapshot job adds a row: read the catalog again.
 	let watched: string[] = [];
 	$effect(() => {
 		const ids = pending.map((job) => job.id);
-		if (watched.some((id) => !ids.includes(id))) {
-			void queries.invalidateQueries({ queryKey: dataset.key('snapshots') });
-			feedback.toast(copy.created);
+		for (const job of snapshotJobs) {
+			if (watched.includes(job.id) && !ids.includes(job.id)) ended(job);
 		}
 		watched = ids;
 	});
+
+	function ended(job: JobResource) {
+		if (job.outcome === 'completed') {
+			void queries.invalidateQueries({ queryKey: dataset.key('snapshots') });
+			feedback.toast(copy.created);
+		} else createFailed = true;
+	}
 
 	// One key per intended snapshot: a retry after a lost answer gets the same job.
 	let key = newOperationId();
@@ -85,6 +88,8 @@
 			return;
 		}
 		key = newOperationId();
+		// The retry of a lost answer may name a job that is over already.
+		if (!running(answer.value)) ended(answer.value);
 		queries.setQueryData<JobResource[]>(jobsKey, (list) => [
 			answer.value,
 			...(list ?? []).filter((entry) => entry.id !== answer.value.id)
@@ -92,6 +97,7 @@
 		void queries.invalidateQueries({ queryKey: queryKeys.jobs(dataset.userId) });
 	}
 
+	let open = $state<string | null>(null);
 	const rows = $derived(catalog.data?.snapshots ?? []);
 </script>
 
@@ -127,10 +133,6 @@
 		</div>
 		{#if createFailed}
 			<p class="text-sm text-lb-danger" role="alert">{copy.createFailed}</p>
-		{:else if failed && !pending.length}
-			<p class="text-sm text-lb-danger">
-				{copy.jobState[failed.outcome ?? 'failed']} · {copy.createFailed}
-			</p>
 		{/if}
 	</div>
 
@@ -186,8 +188,24 @@
 									>
 										{copy.manifest}
 									</Button>
+									<Button
+										size="sm"
+										variant="quiet"
+										aria-expanded={open === row.snapshotId}
+										aria-label={copy.filesFor(when)}
+										onclick={() => (open = open === row.snapshotId ? null : row.snapshotId)}
+									>
+										{copy.files}
+									</Button>
 								</td>
 							</tr>
+							{#if open === row.snapshotId}
+								<tr class="border-b border-lb-rule">
+									<td colspan="4" class="pb-4">
+										<SnapshotFiles {datasetId} snapshotId={row.snapshotId} {when} />
+									</td>
+								</tr>
+							{/if}
 						{/each}
 					</tbody>
 				</table>

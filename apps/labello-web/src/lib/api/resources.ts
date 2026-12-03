@@ -9,6 +9,7 @@ import type {
 	ExportOptions,
 	ExportPreview,
 	SnapshotCatalog,
+	SnapshotManifest,
 	SubmitExport,
 	ImportDetection,
 	ImportDraft,
@@ -149,6 +150,7 @@ const decodeSnapshotCatalog = shaped<SnapshotCatalog>('snapshot catalog', {
 	omitted: 'array',
 	snapshots: 'array'
 });
+const decodeSnapshotManifest = shaped<SnapshotManifest>('snapshot manifest', { files: 'array' });
 const decodePredictionWorkflow = shaped<PredictionWorkflow>('prediction workflow', {
 	workflowId: 'string',
 	name: 'string',
@@ -252,6 +254,8 @@ export interface Resources {
 	};
 	snapshots: {
 		catalog(datasetId: string): Promise<ApiResult<SnapshotCatalog>>;
+		/** The snapshot's files, read from its manifest. */
+		manifest(datasetId: string, snapshotId: string): Promise<ApiResult<SnapshotManifest>>;
 		/** Retries with the same key return the same job. */
 		create(datasetId: string, key: string): Promise<ApiResult<JobResource>>;
 	};
@@ -503,6 +507,16 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 								params: { path: { dataset_id } }
 							}),
 						decodeSnapshotCatalog
+					)
+				),
+			manifest: (dataset_id, snapshot_id) =>
+				watched(
+					settle(
+						() =>
+							client.GET('/datasets/{dataset_id}/snapshots/{snapshot_id}/manifest', {
+								params: { path: { dataset_id, snapshot_id } }
+							}),
+						decodeSnapshotManifest
 					)
 				),
 			create: (datasetId, idempotencyKey) =>

@@ -431,6 +431,20 @@ export class DeliveryWorld {
 				};
 				return HttpResponse.json(answer);
 			}),
+			http.get(api('/datasets/:datasetId/snapshots/:snapshotId/manifest'), ({ params }) => {
+				const dataset = this.#dataset(params.datasetId);
+				const row = this.#snapshots
+					.get(String(params.datasetId))
+					?.find((entry) => entry.snapshotId === params.snapshotId);
+				if (!dataset || !row) return envelope(404, 'notFound', []);
+				const named = ['labello.dataset.toml', 'images-index.json', 'notes/first round #1.json'];
+				const files = Array.from({ length: row.files }, (_, index) => ({
+					path: named[index] ?? `images/${imageId(index - named.length)}/events.jsonl`,
+					byteSize: 2048 + index * 64,
+					blake3: revisionOf(String(index))
+				}));
+				return HttpResponse.json({ snapshotId: row.snapshotId, files });
+			}),
 			http.get(api('/datasets/:datasetId/snapshots/catalog'), ({ params }) => {
 				const dataset = this.#dataset(params.datasetId);
 				if (!dataset) return envelope(404, 'notFound', []);
