@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BoxGeometry } from '#lib/api/contract.js';
+import { baseFingerprint } from '#lib/work/content.js';
 import {
 	draftKey,
 	draftSchema,
@@ -126,6 +127,113 @@ describe('IndexedDB draft store', () => {
 		await store.write(draft);
 		expect(await tab.get(draft.key)).toEqual(draft);
 		expect(await store.read(slot())).toEqual(draft);
+		tab.close();
+	});
+
+	it('recovers a schema 2 pose with historical edge roundoff and a separate unsynced slot', async () => {
+		const name = freshName();
+		const store = indexedDbDraftStore({ name });
+		const tab = await rawTab(name);
+		const draft = record();
+		const edge = { state: 'positioned' as const, x: 1 + 2 ** -23, y: -(2 ** -23) };
+		const edited = { state: 'occluded' as const, x: 0.3, y: 0.9 };
+		const pose = { kind: 'pose' as const, templateRevision: 'rev', slots: [edge, edited] };
+		const source = { kind: 'annotation' as const, annotationId: 'ann-1' };
+		// baseFingerprint records the canonical server geometry, before the second-slot edit.
+		const fingerprint = (x: number, y: number) =>
+			JSON.stringify([
+				source,
+				1,
+				JSON.stringify({
+					kind: 'pose',
+					slots: [{ state: 'positioned', x, y }, { state: 'absent' }],
+					templateRevision: 'rev'
+				})
+			]);
+		draft.base = fingerprint(edge.x, edge.y);
+		draft.payload = { kind: 'objectPose', geometry: pose };
+		await tab.put(draft);
+		const normalized = { ...pose, slots: [{ ...edge, x: 1, y: 0 }, edited] };
+		expect(await store.read(slot())).toEqual({
+			...draft,
+			base: baseFingerprint(source, 1, {
+				...pose,
+				slots: [{ state: 'positioned', x: 1, y: 0 }, { state: 'absent' }]
+			}),
+			payload: { kind: 'objectPose', geometry: normalized }
+		});
+		const next = slot(target({ generation: '2' }));
+		expect(await store.others(next)).toEqual([
+			expect.objectContaining({ key: draft.key, geometry: normalized })
+		]);
+		expect(await tab.get(draft.key)).toEqual(draft);
+		for (const x of [-0.000002, 1.000002]) {
+			edge.x = x;
+			await tab.put(draft);
+			expect(await store.read(slot())).toBeUndefined();
+			expect(await store.others(next)).toEqual([]);
+			expect(await tab.get(draft.key)).toEqual(draft);
+		}
+		tab.close();
+	});
+
+	it('recovers pose changes nested in historical Overview and review records', async () => {
+		const name = freshName();
+		const store = indexedDbDraftStore({ name });
+		const tab = await rawTab(name);
+		const pose = (x: number) => ({
+			kind: 'pose' as const,
+			slots: [{ state: 'occluded' as const, x, y: 1 }],
+			templateRevision: 'rev'
+		});
+		const before = pose(-(2 ** -23));
+		const after = pose(0);
+		const edit = (geometry: typeof before) => ({
+			kind: 'edit' as const,
+			annotationId: 'old',
+			expectedVersion: 3,
+			geometry
+		});
+		const changes = (geometry: typeof before) => [
+			{ kind: 'annotation', change: edit(geometry) },
+			{
+				kind: 'disposition',
+				objectGroupId: 'group',
+				expectedVersion: 4,
+				replacement: { kind: 'skeleton', geometry }
+			}
+		];
+		const overview: DraftTarget = { ...target(), variant: 'overview', object: 'image' };
+		const review: DraftTarget = { ...overview, kind: 'review' };
+		const legacyRecord = {
+			...legacy(review),
+			payload: { kind: 'review', changes: changes(before), comment: 'pending' }
+		};
+		await tab.put(legacyRecord);
+		expect(await store.others(slot(review))).toEqual([
+			expect.objectContaining({
+				schema: 1,
+				geometry: { kind: 'review', changes: changes(after), comment: 'pending' }
+			})
+		]);
+		expect(await tab.get(legacyRecord.key)).toEqual(legacyRecord);
+
+		const draft = record(overview);
+		const server = { kind: 'overview' as const, changes: [edit(before)] };
+		// In an Overview the captured version and server content can both contain poses.
+		const fingerprint = (geometry: typeof before) =>
+			JSON.stringify([
+				null,
+				JSON.stringify([{ annotationId: 'old', geometry, version: 3 }]),
+				JSON.stringify({ ...server, changes: [edit(geometry)] })
+			]);
+		draft.base = fingerprint(before);
+		draft.payload = server;
+		await tab.put(draft);
+		const restored = await store.read(slot(overview));
+		expect(restored?.payload).toEqual({ kind: 'overview', changes: [edit(after)] });
+		expect(restored?.base).toBe(fingerprint(after));
+		expect(await tab.get(draft.key)).toEqual(draft);
 		tab.close();
 	});
 

@@ -202,7 +202,10 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   or run its cleanup over these records. Schema 1 records are kept,
   never read as drafts, and offered for recovery when they decode. Records
   are bounded to 8 MiB. Every write and conditional delete is a single
-  transaction that resolves on commit (D11).
+  transaction that resolves on commit (D11). Reading a historical pose draft
+  clips image-edge roundoff within the domain tolerance of 0.000001. The same
+  normalization applies to the recorded server baseline used for comparison.
+  Recovery preserves the other slots and the original IndexedDB record.
 - **Restoring.** After the server confirms the exact item, the record of
   that exact lease is restored automatically when its server content still
   matches, with an undoable **Restored unsaved changes** toast offering

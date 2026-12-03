@@ -1037,7 +1037,44 @@ names the skeleton workflow to copy. The response counts images, pending guides,
 annotated guides, exclusions, outstanding Objects visits and conflicts, and lists
 admission blockers and an opaque `revision`. A `configurationChanged` blocker means the saved conversion no longer matches the source or destination configuration. Outstanding visits include unresolved correction-pass items. New previews with blockers return machine-readable `blockerCodes` in the same order as the existing `blockers` entries. Older controls may only have `blockers`. Preview and job conversion counts include `workflows` with source, destination and optional copied workflow IDs and display names. Historical controls may omit this field.
 
+On a writable annotation conversion Overview at the full-image cursor,
+`createDiscovery {geometry}` creates a missing pose. `editDiscovery
+{annotationId,expectedVersion,geometry}` updates one discovery and
+`removeDiscovery {annotationId,expectedVersion}` removes it. Supply the
+displayed pose template revision and slots. Each command returns `committed`
+with its receipt and `discoveryId`. A lost response can be replayed with the
+original operation ID and identical input. The lease stays active and these
+commands preserve image submission for the separate Overview confirmation.
+Redisplay the same target to read the new revision. A stale version, stale
+editor revision or independent companion conflict rejects the mutation.
+
 On an assigned converted workflow, annotators and reviewers receive `editor.conversion` for the assignment’s image and task. Its guides exclude skipped groups and include the source geometry, frozen revision, disposition and reserved output ID, including excluded guides at Overview. Count annotated and excluded dispositions toward resolved guides. Discoveries are separate. Each discovery identifies the current pose and linked box versions, the pose revision used for derivation, and whether the box is derived, independent (edited or reviewed), or missing. The `companionReviews` list gives effective review receipts for the current linked box versions, with the pass, reviewer, timestamp and decision. Overview confirmation is reported separately. In review Overview, an excluded guide with a live source and no outstanding dependency can be posed through `submitCorrection` with its object group ID and expected disposition version. The server applies the captured template and reserved output ID in the review transaction.
+
+On a displayed annotation Overview, `revisitGuide` takes `objectGroupId` and
+`expectedDispositionVersion`. Send it through `POST /work/command` when the
+editor lists that capability. The command records the selected resolved guide.
+Redisplay the same lease to recover `editor.guide`, including after a reload.
+On this lease `resolveGuide` returns a `committed` receipt and restores the
+full-image cursor after the guide is resolved. The original Objects receipt
+remains in history.
+
+An editable full-image Overview can also accept `reconcileCompanion` with
+`annotationId`, `expectedSkeletonVersion` and `expectedBoxVersion`. Use the
+current box version to consent to replacing an independently edited, reviewed or
+deleted box. Use null for a discovery without a recorded link. The server
+checks origin and both versions, appends the derived box and link together, and
+returns a `committed` receipt. An intervening human edit returns 409. Both
+commands bind the tab, lease generation and workspace revision. Replaying a
+committed operation with the same input returns its receipt.
+
+For ordinary box work, optional `editor.companionGuides` pairs a visible
+derived box ID and version with the keypoints of its exact source pose version.
+Edges come from that version's pinned layout when available. A human edit or
+review retires the overlay for that version. Select and save using the displayed
+box identity. Editor pose coordinates use the closed unit interval. The projection
+clips floating-point roundoff at an image edge while retaining the stored pose.
+Each `editor.suggestions` entry includes its retained `confidence` on the unit
+interval.
 
 `POST /jobs/conversion` takes the preview’s `revision`, the same selection in `task`, and a UUID in
 `operationId`. The returned conversion job supports the usual activity,
@@ -1100,7 +1137,8 @@ Use the workspace routes for generation-aware commands and read-only claims.
 
 `POST /work/command` requires the assignment role (annotator or reviewer), CSRF, a workspace
 target with lease generation, an operation ID, an expected revision and a typed
-intent. The annotation intents are `saveDraft`, `confirm`, `confirmSuggestion`,
+intent. The annotation intents include `revisitGuide`, `resolveGuide`,
+`reconcileCompanion`, `saveDraft`, `confirm`, `confirmSuggestion`,
 `confirmSuggestionDeletion`, `skip`, `previous`,
 `forward` and `leave`. Objects drafts carry partial geometry. Overview drafts
 and confirmations carry item-scoped changes. Skip accepts the current draft

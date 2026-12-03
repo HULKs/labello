@@ -758,6 +758,9 @@ async fn leased_prediction_decisions_match_annotation_batches() {
                     }
                 }
                 if let Some(displayed) = displayed {
+                    let suggestion = &displayed.editor.as_ref().unwrap().suggestions[0];
+                    assert_eq!(suggestion.suggestion_id, hint.suggestion_id);
+                    assert_eq!(suggestion.confidence, hint.confidence);
                     let revision = &displayed.revision;
                     assert!(
                         f.repo

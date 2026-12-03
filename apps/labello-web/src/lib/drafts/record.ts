@@ -214,24 +214,61 @@ function decodeBox(value: unknown): BoxGeometry | undefined {
 	return { kind: 'box', x: value.x, y: value.y, width: value.width, height: value.height };
 }
 
-function decodeAnyGeometry(value: unknown): EditorGeometry | undefined {
+// The previous browser writer could retain the domain's 1e-6 pose-coordinate
+// tolerance. Normalize only that roundoff in the recovered copy.
+function storedCoordinate(value: unknown): unknown {
+	return isFiniteNumber(value) && value >= -1e-6 && value <= 1 + 1e-6
+		? Math.min(1, Math.max(0, value))
+		: value;
+}
+
+function normalizeStoredPose(value: unknown): unknown {
+	if (!isRecord(value) || value.kind !== 'pose' || !Array.isArray(value.slots)) return value;
+	let changed = false;
+	const slots = value.slots.map((slot: unknown) => {
+		if (!isRecord(slot) || (slot.state !== 'positioned' && slot.state !== 'occluded')) return slot;
+		const x = storedCoordinate(slot.x);
+		const y = storedCoordinate(slot.y);
+		if (x === slot.x && y === slot.y) return slot;
+		changed = true;
+		return { ...slot, x, y };
+	});
+	return changed ? { ...value, slots } : value;
+}
+
+function decodeStoredGeometry(value: unknown): EditorGeometry | undefined {
 	try {
-		const geometry = decodeGeometry(value);
-		if (geometry.kind === 'box') return decodeBox(geometry);
-		return geometry.slots.every(decodeSlot) ? geometry : undefined;
+		return decodeGeometry(normalizeStoredPose(value));
 	} catch {
 		return undefined;
 	}
 }
 
-function decodeSlot(value: unknown): boolean {
-	if (!isRecord(value)) return false;
-	if (value.state === 'absent' || value.state === 'unanswered') return true;
-	return (
-		(value.state === 'positioned' || value.state === 'occluded') &&
-		isFiniteNumber(value.x) &&
-		isFiniteNumber(value.y)
-	);
+// baseFingerprint stores [source, version, canonical server content]. The
+// version can itself encode the captured Overview or review projection.
+function normalizeStoredBase(base: string): string {
+	try {
+		const parts: unknown = JSON.parse(base);
+		if (!Array.isArray(parts) || parts.length !== 3) return base;
+		let changed = false;
+		for (const i of [1, 2]) {
+			const part: unknown = parts[i];
+			if (typeof part !== 'string' || !part.includes('"pose"')) continue;
+			let clipped = false;
+			const normalized: unknown = JSON.parse(part, (_key, value: unknown) => {
+				const result = normalizeStoredPose(value);
+				if (result !== value) clipped = true;
+				return result;
+			});
+			if (clipped) {
+				parts[i] = JSON.stringify(normalized);
+				changed = true;
+			}
+		}
+		return changed ? JSON.stringify(parts) : base;
+	} catch {
+		return base;
+	}
 }
 
 function isVersion(value: unknown): value is number {
@@ -243,12 +280,12 @@ function decodeChange(value: unknown): EditorChange | undefined {
 	const annotationId = value.annotationId;
 	switch (value.kind) {
 		case 'add': {
-			const geometry = decodeAnyGeometry(value.geometry);
+			const geometry = decodeStoredGeometry(value.geometry);
 			if (!geometry || !isText(value.classId)) return undefined;
 			return { kind: 'add', annotationId, classId: value.classId, geometry };
 		}
 		case 'edit': {
-			const geometry = decodeAnyGeometry(value.geometry);
+			const geometry = decodeStoredGeometry(value.geometry);
 			if (!geometry || !isVersion(value.expectedVersion)) return undefined;
 			return { kind: 'edit', annotationId, expectedVersion: value.expectedVersion, geometry };
 		}
@@ -270,7 +307,7 @@ function decodeReviewChange(value: unknown): ReviewChange | undefined {
 	if (!isVersion(value.expectedVersion) || !isRecord(value.replacement)) return undefined;
 	const replacement = value.replacement;
 	if (replacement.kind === 'skeleton') {
-		const geometry = decodeAnyGeometry(replacement.geometry);
+		const geometry = decodeStoredGeometry(replacement.geometry);
 		return geometry
 			? {
 					kind: 'disposition',
@@ -322,7 +359,7 @@ function decodePayload(value: unknown): DraftPayload | undefined {
 			return geometry && { kind: 'objectBox', geometry };
 		}
 		case 'objectPose': {
-			const geometry = decodeAnyGeometry(value.geometry);
+			const geometry = decodeStoredGeometry(value.geometry);
 			return geometry?.kind === 'pose' ? { kind: 'objectPose', geometry } : undefined;
 		}
 		case 'overview': {
@@ -398,7 +435,7 @@ export function decodeDraft(value: unknown, storedKey: unknown): Decoded {
 			key,
 			owner: decodedOwner,
 			target,
-			base: value.base,
+			base: normalizeStoredBase(value.base),
 			revision: value.revision,
 			updatedAt: value.updatedAt,
 			payload
