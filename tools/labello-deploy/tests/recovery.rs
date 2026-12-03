@@ -4,7 +4,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     net::TcpListener,
     os::unix::{fs::PermissionsExt, process::ExitStatusExt},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     thread,
 };
@@ -19,6 +19,7 @@ const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 struct Host {
     root: tempfile::TempDir,
     archive: Vec<u8>,
+    binary: PathBuf,
 }
 
 impl Host {
@@ -73,11 +74,12 @@ esac
         Self {
             root,
             archive: archive.into_inner().unwrap(),
+            binary: env!("CARGO_BIN_EXE_labello-deploy").into(),
         }
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_labello-deploy"));
+        let mut cmd = Command::new(&self.binary);
         cmd.args(args)
             .env("LABELLO_DEPLOY_ROOT", self.root.path())
             .env(
@@ -243,4 +245,93 @@ fn previous_admission_allows_the_current_owner_to_restore() {
         fs::read_to_string(host.root.path().join(CONTROL)).unwrap(),
         "before candidate"
     );
+}
+
+#[test]
+fn incomplete_inventory_closes_ingress_for_worker_and_boot_without_changing_data() {
+    let host = Host::new();
+    host.receive("interrupted");
+    host.receive("queued");
+    host.write(CONTROL, "backup contents");
+    host.write("interrupt", "");
+    assert_eq!(
+        host.run(&["worker", "interrupted"]).status.signal(),
+        Some(9)
+    );
+    let root = host.root.path();
+    host.write(CONTROL, "candidate contents");
+    let requests = root.join("requests");
+    fs::create_dir(requests.join("partial")).unwrap();
+    for args in [vec!["worker", "queued"], vec!["recover"]] {
+        let live = root.join("caddy/stale");
+        std::os::unix::fs::symlink("live", &live).unwrap();
+        fs::rename(live, root.join("caddy/current")).unwrap();
+        host.write("gateway", "live\n");
+        if args == ["recover"] {
+            host.write("requests/partial/journal.json", "truncated");
+        }
+        assert!(!host.run(&args).status.success());
+        host.assert_maintenance();
+        assert_eq!(host.phase("queued"), "received");
+        assert_eq!(host.phase("interrupted"), "candidate_data_access_started");
+        assert_eq!(
+            fs::read_to_string(root.join(CONTROL)).unwrap(),
+            "candidate contents"
+        );
+    }
+}
+
+/// Supply the original WP44 worker from commit 5bb459bf to reproduce both
+/// legacy writes. The regular suite covers the same incomplete inventory above.
+#[test]
+#[ignore = "requires LABELLO_LEGACY_DEPLOY compiled from 5bb459bf"]
+fn legacy_live_reload_failure_and_interrupted_receipt_close_ingress() {
+    let mut host = Host::new();
+    let candidate = host.binary.clone();
+    host.binary = std::env::var_os("LABELLO_LEGACY_DEPLOY")
+        .expect("legacy executable")
+        .into();
+    host.receive("admitted");
+    host.write("fail-live", "");
+    assert!(!host.with_readiness("admitted").status.success());
+    assert_eq!(host.phase("admitted"), "manual_recovery");
+    let root = host.root.path();
+    assert_eq!(
+        fs::read_link(root.join("caddy/current")).unwrap(),
+        Path::new("live")
+    );
+    host.write(CONTROL, "admitted bytes");
+
+    // Keep stdin open so the old receiver blocks while unpacking. Kill the real
+    // process after its candidate directory is visible but before publication.
+    let mut receiver = host
+        .command(&["receive", "partial"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let partial = root.join("requests/partial");
+    let start = std::time::Instant::now();
+    while !partial.join("candidate").is_dir() && start.elapsed() < std::time::Duration::from_secs(5)
+    {
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+    receiver.kill().unwrap();
+    assert_eq!(receiver.wait().unwrap().signal(), Some(9));
+    assert!(partial.join("candidate").is_dir());
+    assert!(!partial.join("journal.json").exists());
+
+    host.binary = candidate;
+    let attempts = fs::read_to_string(root.join("gateway-attempts")).unwrap();
+    assert!(!host.run(&["recover"]).status.success());
+    host.assert_maintenance();
+    assert_eq!(
+        fs::read_to_string(root.join("gateway-attempts")).unwrap(),
+        attempts + "maintenance\n"
+    );
+    assert_eq!(host.phase("admitted"), "manual_recovery");
+    assert_eq!(
+        fs::read_to_string(root.join(CONTROL)).unwrap(),
+        "admitted bytes"
+    );
+    assert!(!partial.join("journal.json").exists());
 }

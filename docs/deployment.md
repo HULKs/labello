@@ -266,6 +266,11 @@ data.
 
 Workers and boot recovery read the complete set of published request journals
 under the host lock before changing the gateway, server, generations or data.
+If the manager cannot lock and read the complete inventory, it selects
+maintenance, requests the gateway reload, and exits before restoring data or
+admitting a request. This includes an older receiver interrupted after it
+created a published request directory but before it wrote its journal. Preserve
+the incomplete directory and all other requests for operator inspection.
 One unfinished transaction owns recovery. A newly received request waits for
 that transaction to finish or roll back. At the start of maintenance the owner
 records a digest of all other request IDs that have crossed admission. An

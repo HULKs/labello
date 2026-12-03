@@ -535,9 +535,7 @@ impl<P: Platform> DeploymentManager<P> {
 
     pub fn run(&self, request_id: &str) -> Result<DeploymentStatus> {
         validate_request_id(request_id)?;
-        self.initialize_layout()?;
-        let _lock = self.lock()?;
-        let mut journals = self.journals()?;
+        let (_lock, mut journals) = self.locked_journals(false)?;
         if let Some(owner) = self.transaction_owner(&journals, false)? {
             ensure!(owner == request_id, "another deployment requires recovery");
         }
@@ -571,9 +569,7 @@ impl<P: Platform> DeploymentManager<P> {
     }
 
     pub fn boot_recover(&self) -> Result<()> {
-        self.initialize_layout()?;
-        let _lock = self.lock()?;
-        let journals = self.journals()?;
+        let (_lock, journals) = self.locked_journals(true)?;
         self.transaction_owner(&journals, true)?;
         for mut journal in journals.into_values() {
             if journal.phase.terminal() {
@@ -619,13 +615,33 @@ impl<P: Platform> DeploymentManager<P> {
         Ok(())
     }
 
+    /// Recovery and admission require a complete, stable view of published requests.
+    /// Keep the lock through gateway selection even when enumeration or decoding fails.
+    fn locked_journals(&self, boot: bool) -> Result<(File, BTreeMap<String, Journal>)> {
+        let on_failure = |error| {
+            self.apply_maintenance(boot)?;
+            Err(error)
+        };
+        let lock = match self.lock() {
+            Ok(lock) => lock,
+            Err(error) => return on_failure(error),
+        };
+        match self.journals() {
+            Ok(journals) => Ok((lock, journals)),
+            Err(error) => on_failure(error),
+        }
+    }
+
     fn journals(&self) -> Result<BTreeMap<String, Journal>> {
         let mut journals = BTreeMap::new();
-        for entry in fs::read_dir(self.root.join("requests"))? {
+        let root = self.root.join("requests");
+        ensure!(
+            fs::symlink_metadata(&root)?.is_dir(),
+            "invalid request inventory"
+        );
+        for entry in fs::read_dir(root)? {
             let entry = entry?;
-            if !entry.file_type()?.is_dir() {
-                continue;
-            }
+            ensure!(entry.file_type()?.is_dir(), "invalid published request");
             let id = entry
                 .file_name()
                 .into_string()
@@ -676,13 +692,17 @@ impl<P: Platform> DeploymentManager<P> {
             Ok(())
         };
         // Even a failed journal write must not leave the live gateway selected.
+        self.apply_maintenance(boot)?;
+        record
+    }
+
+    fn apply_maintenance(&self, boot: bool) -> Result<()> {
         self.switch_caddy("maintenance")?;
         if boot {
-            self.platform.reload_caddy_on_recovery()?;
+            self.platform.reload_caddy_on_recovery()
         } else {
-            self.platform.reload_caddy()?;
+            self.platform.reload_caddy()
         }
-        record
     }
 
     fn execute(&self, journal: &mut Journal) -> Result<()> {
@@ -894,8 +914,12 @@ impl<P: Platform> DeploymentManager<P> {
     }
 
     fn load_journal(&self, request_id: &str) -> Result<Journal> {
-        let bytes =
-            fs::read(self.journal_path(request_id)).context("deployment journal missing")?;
+        let path = self.journal_path(request_id);
+        ensure!(
+            fs::symlink_metadata(&path)?.is_file(),
+            "invalid deployment journal file"
+        );
+        let bytes = fs::read(path).context("deployment journal missing")?;
         serde_json::from_slice(&bytes).context("deployment journal is invalid")
     }
 
