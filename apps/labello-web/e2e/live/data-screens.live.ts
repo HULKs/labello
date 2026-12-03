@@ -129,52 +129,85 @@ test('a named contributor’s chart and calendar match the scoped server history
 	await dialog.getByRole('radio', { name: 'Contributor history' }).click();
 	await expect(legend.getByRole('listitem').first()).toBeVisible();
 });
-test('Import uploads a real YOLO folder, checks it live and creates the dataset with one action', async ({
-	page
-}, info) => {
-	const datasetId = uniqueDataset('live-import');
-	await signIn(page);
-	await page.goto('/datasets/new');
-	const start = Date.now();
-	const stages = ['folder selection started'];
-	const starting = (request: Request) =>
-		request.method() === 'POST' && new URL(request.url()).pathname === '/api/jobs/import';
-	const record = (stage: string) => stages.push(`${Date.now() - start} ms ${stage}`);
-	page.on('request', (request) => {
-		if (starting(request)) record('start sent');
+for (const leave of [false, true]) {
+	const title = leave
+		? 'leaving a completed import before its receipt keeps the newly opened screen'
+		: 'Import uploads a real YOLO folder, checks it live and creates the dataset with one action';
+	test(title, async ({ page }, info) => {
+		const datasetId = uniqueDataset('live-import');
+		await signIn(page);
+		await page.goto('/datasets/new');
+		const start = Date.now();
+		const stages = ['folder selection started'];
+		const starting = (request: Request) =>
+			request.method() === 'POST' && new URL(request.url()).pathname === '/api/jobs/import';
+		const record = (stage: string) => stages.push(`${Date.now() - start} ms ${stage}`);
+		page.on('request', (request) => {
+			if (starting(request)) record('start sent');
+		});
+		page.on('response', (response) => {
+			if (starting(response.request())) record(`start answered ${response.status()}`);
+		});
+		page.on('requestfinished', (request) => {
+			if (starting(request)) record('start response finished');
+		});
+		page.on('requestfailed', (request) => {
+			if (starting(request)) record('start transport failed');
+		});
+		await page
+			.getByTestId('folder-input')
+			.setInputFiles(yoloFolder(info.outputPath('folders'), 'live_pitch', 4, 1));
+		try {
+			await expect(page).toHaveURL(/\/imports\//);
+		} catch (error) {
+			await info.attach('import-start', { body: stages.join('\n'), contentType: 'text/plain' });
+			throw error;
+		}
+		const view = page.getByTestId('import-panel');
+		await expect(view.getByText('All files uploaded.')).toBeVisible({ timeout: 30_000 });
+		await expect(view.getByRole('textbox', { name: 'Name' })).not.toHaveValue('');
+		await view.getByRole('textbox', { name: 'ID' }).fill(datasetId);
+		await view.getByRole('checkbox', { name: /These labels are ground truth/ }).check();
+		await expect(view.getByTestId('check-state')).toHaveText(
+			'Checked against the uploaded files.',
+			{
+				timeout: 30_000
+			}
+		);
+		await expect(view.getByRole('table', { name: 'Class mapping' })).toBeVisible();
+		await expect(view.getByTestId('summary')).toContainText(/Images\s*4/);
+		// The job stream can announce completion before the HTTP receipt reaches the panel.
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => (release = resolve));
+		await page.route('**/api/jobs/import/*/commit', async (route) => {
+			const response = await route.fetch();
+			expect(response.status()).toBe(200);
+			await held;
+			await route.fulfill({ response });
+		});
+		try {
+			await page.getByRole('button', { name: 'Import dataset' }).click();
+			const finished = view.getByRole('status', { name: 'This import is finished' });
+			await expect(finished).toBeVisible();
+			if (leave) {
+				await finished.getByRole('link', { name: 'New dataset' }).click();
+				await expect(page).toHaveURL('/datasets/new');
+			}
+			const receipt = page.waitForResponse((response) => response.url().endsWith('/commit'));
+			release();
+			await (await receipt).finished();
+			if (leave) {
+				await expect(page.getByTestId('folder-input')).toBeAttached();
+				await expect(page).toHaveURL('/datasets/new');
+			} else {
+				await expect(page).toHaveURL(`/datasets/${datasetId}/annotate`);
+			}
+		} finally {
+			release();
+		}
+		expect(await ok(page, 'GET', `/datasets/${datasetId}/inspect`)).toBeTruthy();
 	});
-	page.on('response', (response) => {
-		if (starting(response.request())) record(`start answered ${response.status()}`);
-	});
-	page.on('requestfinished', (request) => {
-		if (starting(request)) record('start response finished');
-	});
-	page.on('requestfailed', (request) => {
-		if (starting(request)) record('start transport failed');
-	});
-	await page
-		.getByTestId('folder-input')
-		.setInputFiles(yoloFolder(info.outputPath('folders'), 'live_pitch', 4, 1));
-	try {
-		await expect(page).toHaveURL(/\/imports\//);
-	} catch (error) {
-		await info.attach('import-start', { body: stages.join('\n'), contentType: 'text/plain' });
-		throw error;
-	}
-	const view = page.getByTestId('import-panel');
-	await expect(view.getByText('All files uploaded.')).toBeVisible({ timeout: 30_000 });
-	await expect(view.getByRole('textbox', { name: 'Name' })).not.toHaveValue('');
-	await view.getByRole('textbox', { name: 'ID' }).fill(datasetId);
-	await view.getByRole('checkbox', { name: /These labels are ground truth/ }).check();
-	await expect(view.getByTestId('check-state')).toHaveText('Checked against the uploaded files.', {
-		timeout: 30_000
-	});
-	await expect(view.getByRole('table', { name: 'Class mapping' })).toBeVisible();
-	await expect(view.getByTestId('summary')).toContainText(/Images\s*4/);
-	await page.getByRole('button', { name: 'Import dataset' }).click();
-	await expect(page).toHaveURL(`/datasets/${datasetId}/annotate`, { timeout: 60_000 });
-	expect(await ok(page, 'GET', `/datasets/${datasetId}/inspect`)).toBeTruthy();
-});
+}
 
 test('a reopened import recovers its checked settings before edits or submission', async ({
 	page

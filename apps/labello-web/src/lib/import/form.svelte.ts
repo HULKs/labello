@@ -616,12 +616,13 @@ export class ImportForm {
 				revision: draft.revision,
 				acceptedHash: draft.acceptedHash!
 			});
-			if (this.lifetime?.aborted) return;
+			// A terminal job event can stop the session before its own receipt arrives.
 			if (answer.ok) {
 				this.published = answer.value;
 				this.commitState = 'published';
 				return;
 			}
+			if (this.lifetime?.aborted) return;
 			if (!staleDraft(answer.failure)) {
 				this.commitFailure = answer.failure;
 				this.commitState = 'failed';
