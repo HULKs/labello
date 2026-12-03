@@ -70,3 +70,31 @@ it('rejects a continuation from another annotation revision and ignores a final 
 		}, ctl.signal)
 	).rejects.toThrow();
 });
+
+it.each(['cursor', 'annotation'] as const)(
+	'rejects a repeated %s across pages',
+	async (duplicate) => {
+		const mark = {
+			annotationId: 'box-1',
+			classId: 'ball',
+			workflowId: 'boxes',
+			geometry: { type: 'bounding_box' as const, geometry: { x: 0, y: 0, width: 1, height: 1 } }
+		};
+		const pages: InspectionAnnotations[] = [
+			{ revision: 'r', sequence: '1', nextAfter: 'anchor', items: [mark] },
+			{
+				revision: 'r',
+				sequence: '1',
+				nextAfter: duplicate === 'cursor' ? 'anchor' : null,
+				items: duplicate === 'annotation' ? [mark] : []
+			}
+		];
+		await expect(
+			readAnnotations(
+				async () => ({ ok: true, value: pages.shift()! }),
+				new AbortController().signal
+			)
+		).rejects.toThrow('Repeated inspection ' + duplicate);
+		expect(pages).toHaveLength(0);
+	}
+);

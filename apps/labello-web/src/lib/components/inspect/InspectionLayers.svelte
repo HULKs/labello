@@ -64,14 +64,6 @@
 	);
 </script>
 
-<ObjectImage
-	marks={visible}
-	{describe}
-	{datasetId}
-	{imageId}
-	{palette}
-	class="h-[min(52vh,30rem)] shrink-0"
-/>
 {#snippet controls()}
 	<p role="status" class="text-sm text-lb-muted">
 		{copy.count(visible.length, marks.length)}
@@ -129,21 +121,42 @@
 			)} · {kindLabel(m.geometry.type)}
 		</p>{/each}
 {/snippet}
-{#if sample}
-	{#if compact}<Button
-			variant="secondary"
-			bind:ref={trigger}
-			aria-haspopup="dialog"
-			aria-expanded={expanded}
-			onclick={() => (expanded = true)}
-		>
-			{copy.title}
-		</Button>
-		<Drawer bind:open={expanded} side="right" title={copy.title} returnFocus={() => trigger}>
-			<div class="grid gap-3 px-4 pb-4">{@render controls()}</div>
-		</Drawer>
-	{:else}<details class="rounded-panel border border-lb-rule px-3" bind:open={expanded}>
-			<summary class="min-h-11 cursor-pointer content-center font-semibold">{copy.title}</summary>
-			{#if expanded}<div class="grid gap-3 pb-3">{@render controls()}</div>{/if}
-		</details>{/if}
-{/if}
+<div class="grid min-w-0 shrink-0 gap-3" class:beside={!compact && expanded}>
+	<ObjectImage
+		marks={visible}
+		{describe}
+		{datasetId}
+		{imageId}
+		{palette}
+		class="h-[min(52vh,30rem)] shrink-0"
+	/>
+	{#if sample}
+		{#if compact}<Button
+				variant="secondary"
+				bind:ref={trigger}
+				aria-haspopup="dialog"
+				aria-expanded={expanded}
+				onclick={() => (expanded = true)}
+			>
+				{copy.title}
+			</Button>
+			<Drawer bind:open={expanded} side="right" title={copy.title} returnFocus={() => trigger}>
+				<div class="grid gap-3 px-4 pb-4">{@render controls()}</div>
+			</Drawer>
+		{:else}<details class="min-w-0 rounded-panel border border-lb-rule px-3" bind:open={expanded}>
+				<summary class="min-h-11 cursor-pointer content-center font-semibold">{copy.title}</summary>
+				{#if expanded}<div class="grid gap-3 pb-3">{@render controls()}</div>{/if}
+			</details>{/if}
+	{/if}
+</div>
+
+<style>
+	.beside {
+		grid-template-columns: minmax(0, 1fr) minmax(10rem, min(36%, 18rem));
+		align-items: start;
+	}
+	.beside details {
+		max-height: min(52vh, 30rem);
+		overflow-y: auto;
+	}
+</style>

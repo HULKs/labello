@@ -108,6 +108,7 @@ test.describe('inspect', () => {
 		await panel.getByText('Overlays', { exact: true }).click();
 		await panel.getByRole('checkbox', { name: 'Bounding boxes', exact: true }).uncheck();
 		await expect(marks.locator('[data-annotation-id="box-1"]')).toHaveCount(0);
+		await expect(marks).toBeInViewport();
 		await expect(marks.locator('text')).toHaveText('Robot · robot-1');
 		await panel.getByRole('checkbox', { name: /Robot pose/ }).uncheck();
 		await expect(marks).toHaveCount(0);
