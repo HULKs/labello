@@ -282,6 +282,10 @@ export const actionCopy = {
 		label: 'Cancel export',
 		description: 'Stop the running export of this dataset.'
 	},
+	applyPredictionScope: {
+		label: 'Apply prediction scope',
+		description: 'Apply the selected reset or resume action to this prediction scope.'
+	},
 	generatePredictions: {
 		label: 'Generate predictions',
 		description: 'Run the prediction model on the chosen workflows’ images.'

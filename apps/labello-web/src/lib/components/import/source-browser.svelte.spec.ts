@@ -18,10 +18,12 @@ const folder = { name: 'images', relativePath: 'images', kind: 'directory', file
 it('opens at the root, retries a changed page from zero, and selects the returned relative file', async () => {
 	const reads: [string, number][] = [];
 	const onchoose = vi.fn();
+	const refreshed = Promise.withResolvers<ApiResult<BrowsePage>>();
 	const read = (path: string, offset: number): Promise<ApiResult<BrowsePage>> => {
 		reads.push([path, offset]);
 		if (offset) return Promise.resolve({ ok: false, failure: { kind: 'unexpected', status: 409 } });
-		if (!path) return Promise.resolve(files('', [folder], 200));
+		if (!path)
+			return reads.length > 1 ? refreshed.promise : Promise.resolve(files('', [folder], 200));
 		return Promise.resolve(
 			files(path, [
 				{ name: 'ball.png', relativePath: 'images/ball.png', fileId: 'image-7', kind: 'file' }
@@ -37,6 +39,8 @@ it('opens at the root, retries a changed page from zero, and selects the returne
 	await button('Browse staged images').click();
 	await button('Next page').click();
 	await expect.element(page.getByText('The source changed. Showing the first page.')).toBeVisible();
+	expect(button('images/').query()).toBeNull();
+	refreshed.resolve(files('', [folder]));
 	await button('images/').click();
 	await button('ball.png').click();
 	expect(onchoose).toHaveBeenCalledWith('images/ball.png', 'image-7');
@@ -75,4 +79,33 @@ it('aborts pending reads on close and starts a fresh page on reopening', async (
 	finish(files('', [folder]));
 	await tick();
 	expect(button('images/').query()).toBeNull();
+});
+
+it('uses the returned offset and starts the chosen second-page directory at zero', async () => {
+	const read = vi.fn(async (path: string, offset: number) => {
+		if (path) return files(path, []);
+		return offset ? files('', [folder]) : files('', [], 200);
+	});
+	const onchoose = vi.fn();
+	await render(SourceBrowser, {
+		read,
+		onchoose,
+		rootName: 'Granted source',
+		label: 'Browse folders',
+		folders: true
+	});
+	await button('Browse folders').click();
+	await button('Next page').click();
+	await button('Previous page').click();
+	await button('Next page').click();
+	await button('images/').click();
+	await button('Choose this folder').click();
+	expect(read.mock.calls.map(([path, offset]) => [path, offset])).toEqual([
+		['', 0],
+		['', 200],
+		['', 0],
+		['', 200],
+		['images', 0]
+	]);
+	expect(onchoose).toHaveBeenCalledWith('images', null);
 });

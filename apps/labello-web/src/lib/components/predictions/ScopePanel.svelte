@@ -7,6 +7,8 @@
 	import { queryKeys } from '#lib/query.js';
 	import { formatUtc } from '#lib/strings/en.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import ActionButton from '#lib/components/actions/ActionButton.svelte';
+	import { offerAction } from '#lib/actions/registry.svelte.js';
 	import { Field, Select } from '#lib/components/ui/field/index.js';
 	let {
 		userId,
@@ -59,15 +61,18 @@
 		}
 	});
 	const body = $derived(scope && { action, scope });
-	const preview = createQuery(() => ({
-		queryKey: [...prefix, body],
-		enabled: !!userId && !!body,
-		queryFn: async ({ signal }) => unwrap(await api.predictions.scope(datasetId, body!, signal))
-	}));
-	const shown = $derived(
-		!all.isError && !preview.isError && !preview.isFetching && body ? preview.data : undefined
-	);
-	const token = $derived(shown ? JSON.stringify([datasetId, userId, body, shown]) : null);
+	const preview = createQuery(() => {
+		const requested = body;
+		const id = datasetId;
+		return {
+			queryKey: [...prefix, requested],
+			enabled: !!userId && !!requested,
+			queryFn: async ({ signal }) => unwrap(await api.predictions.scope(id, requested!, signal))
+		};
+	});
+	const checked = $derived(!all.isError && !preview.isError && body ? preview.data : undefined);
+	const token = $derived(checked ? JSON.stringify([userId, datasetId, body, checked]) : null);
+	const shown = $derived(!all.isFetching && !preview.isFetching ? checked : undefined);
 	const applicable = $derived(
 		shown &&
 			(action === 'resume'
@@ -84,17 +89,15 @@
 		consent = null;
 		notice = '';
 	}
+	const canApply = $derived(
+		!busy && !!shown && !!applicable && !!token && (action !== 'reset' || consent === token)
+	);
+	offerAction('applyPredictionScope', {
+		run: () => void apply(),
+		enabled: () => canApply
+	});
 	async function apply() {
-		if (
-			closed ||
-			busy ||
-			!applicable ||
-			!shown ||
-			!body ||
-			!token ||
-			(action === 'reset' && consent !== token)
-		)
-			return;
+		if (closed || !canApply || !shown || !body) return;
 		const captured = { ...body, revision: shown.revision };
 		busy = true;
 		consent = null;
@@ -125,11 +128,10 @@
 
 <section aria-labelledby="prediction-scope-heading" class="mt-10 flex max-w-[48rem] flex-col gap-3">
 	<h3 id="prediction-scope-heading" class="text-xl font-bold">Prediction preparation</h3>
-	{#if all.isError}<p role="alert">Couldn’t load prediction scopes.</p>{:else if !all.data}<p
-			role="status"
-		>
-			Loading prediction scopes…
-		</p>
+	{#if all.isError}<p role="alert">Couldn’t load prediction scopes.</p>
+		<Button class="self-start" onclick={() => void all.refetch()}>
+			Retry scopes
+		</Button>{:else if !all.data}<p role="status">Loading prediction scopes…</p>
 	{:else if !pairs.length}<p>No workflow and model pairs are available.</p>{:else}
 		{@const paused = pairs.filter((p) => p.paused)}
 		{#if paused.length}
@@ -204,11 +206,10 @@
 						</Select>{/snippet}
 				</Field>{/if}
 		</div>
-		{#if preview.isError}<p role="alert">Couldn’t check this scope.</p>{:else if !shown}<p
-				role="status"
-			>
-				Checking scope…
-			</p>{:else if action === 'reset'}
+		{#if preview.isError}<p role="alert">Couldn’t check this scope.</p>
+			<Button class="self-start" onclick={() => void preview.refetch()}>
+				Retry scope check
+			</Button>{:else if !shown}<p role="status">Checking scope…</p>{:else if action === 'reset'}
 			<p>
 				Remove {shown.retainedResults} unused prediction {shown.retainedResults === 1
 					? 'result'
@@ -230,14 +231,14 @@
 				Resume preparation for {shown.scopes.filter((p) => p.paused).length} paused workflow/model pairs.
 				Removed hints are not recovered.
 			</p>{/if}
-		<Button
-			class="self-start"
+		<ActionButton
+			id="applyPredictionScope"
+			label={action === 'reset' ? 'Reset and pause' : 'Resume preparation'}
 			variant={action === 'reset' ? 'danger' : 'secondary'}
-			disabled={busy || !applicable || (action === 'reset' && (!token || consent !== token))}
-			onclick={() => void apply()}
-		>
-			{action === 'reset' ? 'Reset and pause' : 'Resume preparation'}
-		</Button>
+			{busy}
+			class="self-start"
+			showShortcut={false}
+		/>
 	{/if}
 	{#if notice}<p role="status">{notice}</p>{/if}
 </section>

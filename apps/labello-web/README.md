@@ -777,3 +777,8 @@ empty.
 the other lease's record, a lost network and a reload, a late acknowledgement, pending
 navigation, the unload barrier, and a failed initial draft read. Each journey
 seeds its own dataset, so they can repeat against one server.
+
+Set `LABELLO_E2E_PREDICTIONS=1` for the live Predictions check to configure
+a disposable model directory and exercise Reset and Resume against the upgraded
+dataset. The check reloads the pause state and compares saved annotations before
+and after both actions. It runs without a model binary or inference job.

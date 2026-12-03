@@ -44,16 +44,16 @@ it('requires fresh consent after a stale reset, discloses whole runs, and reread
 	await expect
 		.poll(() => document.body.innerText.replace(/\s+/g, ' '))
 		.toContain('Cancel 2 whole matching runs');
-	await expect.element(reset).toBeDisabled();
+	await expect.element(reset).toHaveAttribute('aria-disabled', 'true');
 	await consent.click();
 	await page.getByLabelText('Applies to').selectOptions('model');
-	await expect.element(reset).toBeDisabled();
+	await expect.element(reset).toHaveAttribute('aria-disabled', 'true');
 	await consent.click();
 	await reset.click();
 	await expect
 		.poll(() => document.body.innerText.replace(/\s+/g, ' '))
 		.toContain('Remove 2 unused prediction results');
-	await expect.element(reset).toBeDisabled();
+	await expect.element(reset).toHaveAttribute('aria-disabled', 'true');
 	expect(applied).toHaveBeenCalledTimes(1);
 	await consent.click();
 	await reset.click();
@@ -67,4 +67,45 @@ it('requires fresh consent after a stale reset, discloses whole runs, and reread
 		{ action: 'resume', scope: { kind: 'model', configId: 'model-a' }, revision: '3' }
 	]);
 	expect(onchanged).toHaveBeenCalledTimes(3);
+});
+
+it('retires a pending reset on close and starts a different account without consent', async () => {
+	const api = createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
+	const reads = vi.spyOn(api.predictions, 'scope').mockResolvedValue({
+		ok: true,
+		value: {
+			revision: '1',
+			scopes: [{ configId: 'model', workflowId: 'robots', paused: false }],
+			affectedRuns: 1,
+			retainedResults: 4
+		}
+	});
+	const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.predictions.changeScope>>>();
+	const write = vi.spyOn(api.predictions, 'changeScope').mockReturnValue(pending.promise);
+	const onchanged = vi.fn();
+	const mount = (userId: string) =>
+		render(DataHarness<ComponentProps<typeof ScopePanel>>, {
+			api,
+			userId,
+			catalog: [],
+			component: ScopePanel,
+			inner: { userId, datasetId: 'league', workflows: [], onchanged }
+		});
+	const first = await mount('first');
+	const consent = page.getByRole('checkbox', { name: 'I confirm this reset and pause.' });
+	const reset = page.getByRole('button', { name: 'Reset and pause', exact: true });
+	await consent.click();
+	await reset.click();
+	await expect.element(page.getByLabelText('Applies to')).toBeDisabled();
+	expect(write).toHaveBeenCalledTimes(1);
+	await first.unmount();
+	const readCount = reads.mock.calls.length;
+	pending.resolve({ ok: false, failure: { kind: 'unexpected', status: 409 } });
+	await pending.promise;
+	expect(reads).toHaveBeenCalledTimes(readCount);
+	expect(onchanged).not.toHaveBeenCalled();
+	await mount('second');
+	await expect.element(consent).not.toBeChecked();
+	await expect.element(reset).toHaveAttribute('aria-disabled', 'true');
+	expect(write).toHaveBeenCalledTimes(1);
 });
