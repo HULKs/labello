@@ -27,11 +27,7 @@ pub struct PoseHistory {
 }
 
 impl PoseHistory {
-    pub(crate) fn apply(
-        &mut self,
-        event: &EventLogEntry,
-        assignments: &[Assignment],
-    ) -> DomainResult<()> {
+    pub(crate) fn apply(&mut self, event: &EventLogEntry, state: &ImageState) -> DomainResult<()> {
         let facts = event.pose.as_ref();
         match &event.payload {
             EventPayload::Workflow { event: workflow } => match workflow.as_ref() {
@@ -54,32 +50,11 @@ impl PoseHistory {
                         return Ok(());
                     }
                 }
-                WorkflowEvent::DraftSaved {
-                    assignment_id,
-                    geometry,
-                    ..
-                } => {
-                    return self.record_drafts(
-                        event,
-                        assignment_id,
-                        geometry.as_skeleton().into_iter(),
-                    );
-                }
-                WorkflowEvent::EditsSaved {
-                    assignment_id,
-                    edits,
-                    ..
-                } => {
-                    let poses = edits.changes.iter().filter_map(|change| match change {
-                        ReviewCorrectionChange::Edit { geometry, .. }
-                        | ReviewCorrectionChange::Add { geometry, .. } => geometry.as_skeleton(),
-                        ReviewCorrectionChange::MigrationObject {
-                            replacement: MigrationReviewCorrection::Skeleton { skeleton },
-                            ..
-                        } => Some(skeleton),
-                        _ => None,
-                    });
-                    return self.record_drafts(event, assignment_id, poses);
+                WorkflowEvent::DraftSaved { .. } | WorkflowEvent::EditsSaved { .. } => {
+                    let (id, inputs) = workflow
+                        .pose_draft_inputs(state)
+                        .ok_or_else(|| invalid("unknown pose draft assignment"))?;
+                    return self.record_drafts(event, id, inputs.into_iter());
                 }
                 _ => {}
             },
@@ -121,7 +96,7 @@ impl PoseHistory {
                         return Err(invalid("repair changed the annotation template pin"));
                     }
                 } else {
-                    self.validate_authoring_revision(event, assignments, annotation, kind)?;
+                    self.validate_authoring_revision(event, state, annotation, kind)?;
                 }
                 return self.record_annotations(facts, std::slice::from_ref(annotation));
             }
@@ -135,12 +110,7 @@ impl PoseHistory {
                 {
                     return Err(invalid("incorrect pose correction assignment"));
                 }
-                self.validate_authoring_revision(
-                    event,
-                    assignments,
-                    annotation,
-                    AssignmentKind::Review,
-                )?;
+                self.validate_authoring_revision(event, state, annotation, AssignmentKind::Review)?;
                 return self.record_annotations(facts, std::slice::from_ref(annotation.as_ref()));
             }
             EventPayload::ImportInitialized { annotations, .. } => {
@@ -163,10 +133,31 @@ impl PoseHistory {
         Ok(())
     }
 
+    /// New poses inherit the lease. A versioned edit inherits its target in the same template lineage.
+    pub fn target_revision<'a>(
+        &'a self,
+        default: &'a TemplateRevision,
+        target: Option<(&AnnotationId, u32)>,
+    ) -> DomainResult<&'a TemplateRevision> {
+        let Some((id, version)) = target else {
+            return Ok(default);
+        };
+        let Some(versions) = self.annotations.get(id) else {
+            return Ok(default);
+        };
+        let revision = versions
+            .get(&version)
+            .ok_or_else(|| invalid("pose target version has no recorded template"))?;
+        if revision.template_id != default.template_id {
+            return Err(invalid("pose target belongs to another template"));
+        }
+        Ok(revision)
+    }
+
     fn validate_authoring_revision(
         &self,
         event: &EventLogEntry,
-        assignments: &[Assignment],
+        state: &ImageState,
         annotation: &AnnotationVersion,
         kind: AssignmentKind,
     ) -> DomainResult<()> {
@@ -180,7 +171,7 @@ impl PoseHistory {
         else {
             return Err(invalid("pose annotation needs its authoring assignment"));
         };
-        if !assignments.iter().any(|assignment| {
+        if !state.assignments.iter().any(|assignment| {
             &assignment.assignment_id == id
                 && assignment.task_id == annotation.task_id
                 && assignment.assigned_to == event.actor_user_id
@@ -194,8 +185,18 @@ impl PoseHistory {
             .assignments
             .get(id)
             .ok_or_else(|| invalid("unpinned pose authoring assignment"))?;
-        if revisions.get(&annotation.annotation_id) != Some(required) {
-            return Err(invalid("annotation differs from authoring assignment pin"));
+        let target = state.current_annotation(&annotation.annotation_id);
+        if target.is_some_and(|previous| previous.task_id != annotation.task_id) {
+            return Err(invalid("pose annotation belongs to another workflow"));
+        }
+        let captured = revisions.get(&annotation.annotation_id);
+        if captured != Some(required) {
+            let previous = target.map(|a| (&a.annotation_id, a.version));
+            if captured != Some(self.target_revision(required, previous)?) {
+                return Err(invalid(
+                    "annotation differs from authoring assignment and target pins",
+                ));
+            }
         }
         Ok(())
     }
@@ -240,7 +241,7 @@ impl PoseHistory {
         &mut self,
         event: &EventLogEntry,
         id: &AssignmentId,
-        mut poses: impl Iterator<Item = &'a SkeletonGeometry>,
+        mut poses: impl Iterator<Item = DraftInput<'a>>,
     ) -> DomainResult<()> {
         let Some(PoseFacts::Drafts { drafts }) = &event.pose else {
             return if event.pose.is_none() && poses.next().is_none() {
@@ -254,10 +255,16 @@ impl PoseHistory {
             .get(id)
             .ok_or_else(|| invalid("pose draft needs a pinned assignment"))?;
         for draft in drafts {
-            let geometry = poses
+            let (target, geometry) = poses
                 .next()
                 .ok_or_else(|| invalid("missing edit geometry"))?;
-            if PoseDraft::from_pinned(revision, geometry)? != *draft {
+            // Earlier writers bound every change to the lease. Preserve those exact events.
+            let recorded = if draft.pin == revision.pin()? {
+                revision
+            } else {
+                self.target_revision(revision, target)?
+            };
+            if PoseDraft::from_pinned(recorded, geometry)? != *draft {
                 return Err(invalid("draft slot values disagree with edit geometry"));
             }
         }
@@ -270,6 +277,57 @@ impl PoseHistory {
 }
 
 impl ImageState {
+    pub fn pose_revision_for_target(
+        &self,
+        assignment: &AssignmentId,
+        target: Option<(&AnnotationId, u32)>,
+    ) -> DomainResult<Option<&TemplateRevision>> {
+        let Some(history) = &self.pose_history else {
+            return Ok(None);
+        };
+        let Some(default) = history.assignments.get(assignment) else {
+            return Ok(None);
+        };
+        history.target_revision(default, target).map(Some)
+    }
+
+    pub fn pose_task_for_target<'a>(
+        &self,
+        task: &'a TaskDefinition,
+        assignment: &AssignmentId,
+        target: Option<(&AnnotationId, u32)>,
+    ) -> DomainResult<std::borrow::Cow<'a, TaskDefinition>> {
+        Ok(TemplateRevision::task_with_layout(
+            task,
+            self.pose_revision_for_target(assignment, target)?,
+        ))
+    }
+
+    pub(super) fn pending_pose_draft_owner(
+        &self,
+        assignment: &Assignment,
+        item: &WorkflowItem,
+    ) -> Option<(&AssignmentId, u64)> {
+        if assignment.kind == AssignmentKind::Annotation
+            && let WorkflowItem::Object { object } = item
+        {
+            if self.workflow_annotation_confirmed(&assignment.task_id, object) {
+                return None;
+            }
+            let draft = self.workflow_object_draft(&assignment.task_id, item)?;
+            self.workflow_drafts
+                .iter()
+                .find(|(_, d)| d.sequence == draft.sequence)
+                .map(|(id, d)| (id, d.sequence))
+        } else {
+            let draft = self.pending_workflow_edits(&assignment.task_id, item, &assignment.kind)?;
+            self.workflow_edit_drafts
+                .iter()
+                .find(|(_, d)| d.sequence == draft.sequence)
+                .map(|(id, d)| (id, d.sequence))
+        }
+    }
+
     /// Resolve the current server draft for this lease. The editable draft must
     /// still match the revision selected at claim time.
     pub fn resumed_pose_drafts(
@@ -288,29 +346,18 @@ impl ImageState {
             .workflow_assignments
             .get(assignment_id)
             .ok_or_else(|| invalid("unknown workflow assignment"))?;
-        let sequence = if assignment.kind == AssignmentKind::Annotation
-            && context.item != WorkflowItem::Overview
-        {
-            if let WorkflowItem::Object { object } = &context.item
-                && self.workflow_annotation_confirmed(&assignment.task_id, object)
-            {
-                return Ok(None);
-            }
-            self.workflow_object_draft(&assignment.task_id, &context.item)
-                .map(|draft| draft.sequence)
-        } else {
-            self.pending_workflow_edits(&assignment.task_id, &context.item, &assignment.kind)
-                .map(|draft| draft.sequence)
-        };
-        let Some(drafts) = sequence.and_then(|seq| history.drafts.get(&seq)) else {
+        let Some((owner, sequence)) = self.pending_pose_draft_owner(assignment, &context.item)
+        else {
             return Ok(None);
         };
-        let pin = history
+        let Some(drafts) = history.drafts.get(&sequence) else {
+            return Ok(None);
+        };
+        if history
             .assignments
             .get(assignment_id)
-            .ok_or_else(|| invalid("unpinned assignment cannot resume pose draft"))?
-            .pin()?;
-        if drafts.iter().any(|d| d.pin != pin) {
+            .is_none_or(|pin| Some(pin) != history.assignments.get(owner))
+        {
             return Err(invalid("pose draft requires an explicit template mapping"));
         }
         Ok(Some(drafts))

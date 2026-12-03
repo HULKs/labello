@@ -143,6 +143,42 @@ describe('recorded box-object responses', () => {
 		expect(() => decodeRecordedWorkspace(fixture)).toThrow(ContractMismatch);
 	});
 
+	it('requires the exact captured layout of every pose in a workspace', () => {
+		const fixture = structuredClone(recordedWorkspaceResponses) as {
+			claimed: { item: { editor: Record<string, unknown> } };
+		};
+		const editor = fixture.claimed.item.editor;
+		const template = {
+			revision: 'current',
+			keypoints: ['snout'],
+			allowHidden: true,
+			allowAbsent: true,
+			required: [],
+			edges: []
+		};
+		const old = { ...template, revision: 'old', keypoints: ['nose', 'tail'] };
+		const geometry = {
+			kind: 'pose',
+			templateRevision: 'old',
+			slots: [{ state: 'absent' }, { state: 'unanswered' }]
+		};
+		Object.assign(editor, {
+			kindId: 'skeleton',
+			template,
+			annotations: [{ annotationId: 'a', version: 1, classId: 'pixel', geometry }]
+		});
+		expect(() => decodeRecordedWorkspace(fixture)).toThrow(ContractMismatch);
+		editor.historicalTemplates = [old];
+		expect(decodeRecordedWorkspace(fixture).claimed.item.editor?.historicalTemplates).toEqual([
+			old
+		]);
+		editor.historicalTemplates = [old, old];
+		expect(() => decodeRecordedWorkspace(fixture)).toThrow(ContractMismatch);
+		editor.historicalTemplates = [old];
+		geometry.slots.pop();
+		expect(() => decodeRecordedWorkspace(fixture)).toThrow(ContractMismatch);
+	});
+
 	it('reject workspace drift: unsafe generations and unknown editor blocks', () => {
 		const drifted = structuredClone(recordedWorkspaceResponses) as {
 			takeover: { generation: unknown };

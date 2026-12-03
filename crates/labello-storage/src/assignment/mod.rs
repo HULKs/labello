@@ -547,8 +547,14 @@ impl DatasetRepository {
             user_id: user_id.clone(),
             role: DatasetRole::Annotator,
         };
-        let mut payloads =
-            validate_annotation_batch(&state, task, image.dimensions(), &actor, payloads)?;
+        let mut payloads = validate_annotation_batch(
+            &state,
+            assignment_id,
+            task,
+            image.dimensions(),
+            &actor,
+            payloads,
+        )?;
         if state.workflow_assignments.contains_key(assignment_id) {
             workflow::workspace::require_legacy(assignment_id)?;
             return self
@@ -770,6 +776,7 @@ fn annotation_status_before_completion(
 
 fn validate_annotation_batch(
     state: &labello_domain::ImageState,
+    assignment: &AssignmentId,
     task: &labello_domain::TaskDefinition,
     image_dimensions: labello_domain::ImageDimensions,
     actor: &Actor,
@@ -779,14 +786,27 @@ fn validate_annotation_batch(
     let mut validated = Vec::with_capacity(payloads.len());
     for payload in payloads {
         match &payload {
-            EventPayload::AnnotationVersionCreated { annotation, .. } => {
+            EventPayload::AnnotationVersionCreated {
+                annotation,
+                previous_version,
+                ..
+            } => {
                 if annotation.task_id != task.task_id {
                     return Err(StorageError::InvalidAssignment(
                         "annotation task does not match assignment task".to_string(),
                     ));
                 }
                 annotation
-                    .validate_for_task(task, image_dimensions)
+                    .validate_for_task(
+                        state
+                            .pose_task_for_target(
+                                task,
+                                assignment,
+                                previous_version.map(|v| (&annotation.annotation_id, v)),
+                            )?
+                            .as_ref(),
+                        image_dimensions,
+                    )
                     .map_err(|error| StorageError::InvalidAssignment(error.to_string()))?;
                 if next_state.current_annotation(&annotation.annotation_id) == Some(annotation) {
                     continue;

@@ -60,6 +60,7 @@ contract_schema!(ModelInspection);
 
 mod admin_config;
 mod admin_schema;
+mod admin_template;
 mod box_objects;
 mod capabilities;
 mod workspace;
