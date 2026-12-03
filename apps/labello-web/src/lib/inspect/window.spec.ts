@@ -37,6 +37,7 @@ function server(total: number, options: { staleAt?: number; generationFrom?: num
 			ok: true,
 			value: {
 				generation,
+				workflowNames: {},
 				total: String(total),
 				items,
 				nextCursor: offset + 10 < total ? String(offset + 10) : null
@@ -113,7 +114,7 @@ describe('inspect result window', () => {
 		win.reset();
 		first({
 			ok: true,
-			value: { generation: 'old', total: '5', items: [], nextCursor: null }
+			value: { generation: 'old', workflowNames: {}, total: '5', items: [], nextCursor: null }
 		});
 		await settle();
 		expect(win.total).toBeUndefined();
@@ -125,7 +126,10 @@ describe('inspect result window', () => {
 			Promise.resolve<ApiResult<InspectionPage>>(
 				fail
 					? { ok: false, failure: { kind: 'unreachable' } }
-					: { ok: true, value: { generation: 'g', total: '0', items: [], nextCursor: null } }
+					: {
+							ok: true,
+							value: { generation: 'g', workflowNames: {}, total: '0', items: [], nextCursor: null }
+						}
 			)
 		);
 		win.reset();

@@ -36,6 +36,7 @@ function server() {
 		const next = start + limit < matching.length ? String(start + limit) : null;
 		return Promise.resolve({
 			generation: 'g',
+			workflowNames: {},
 			items,
 			nextCursor: next,
 			total: String(matching.length)

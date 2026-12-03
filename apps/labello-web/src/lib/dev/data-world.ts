@@ -253,6 +253,9 @@ export class DataWorld {
 				const next = offset + limit < indexes.length ? offset + limit : undefined;
 				return HttpResponse.json({
 					generation: 'generation-1',
+					workflowNames: Object.fromEntries(
+						worldWorkflows.map((workflow) => [workflow.taskId, workflow.name])
+					),
 					total: String(indexes.length),
 					items,
 					nextCursor: next === undefined ? null : btoa(JSON.stringify([key, next]))
