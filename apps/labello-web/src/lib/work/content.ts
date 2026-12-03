@@ -63,6 +63,8 @@ export function drawsSame(a: WorkContent, b: WorkContent): boolean {
  */
 export function onto(content: WorkContent, item: WorkspaceItem): WorkContent {
 	const editor = item.editor;
+	if (item.editor?.conversion && item.variant === 'overview' && content.kind === 'overview')
+		return content;
 	if (!editor || (content.kind !== 'overview' && content.kind !== 'review')) return content;
 	const change = (entry: EditorChange): EditorChange[] => {
 		if (entry.kind === 'add') return [entry];
@@ -122,6 +124,10 @@ export function baselineOf(item: WorkspaceItem): string {
 	const { editor } = item;
 	return canonical({
 		...without(item, 'revision', 'generation', 'writable'),
+		// A conversion command on Overview is tied to this exact displayed lease and revision.
+		...(item.variant === 'overview' &&
+			editor?.conversion &&
+			!editor.review && { lease: [item.generation, item.revision] }),
 		editor: editor && {
 			...without(editor, 'draft', 'history', 'capabilities', 'blocked'),
 			review:
@@ -145,8 +151,19 @@ export function baselineOf(item: WorkspaceItem): string {
  * relative to. An Objects pass is about one object, so others' work on the
  * same image never separates a device record from it.
  */
+export function editSource(item: WorkspaceItem): WorkspaceItem['source'] {
+	const guide = item.editor?.guide;
+	return (
+		item.source ??
+		(guide && item.variant === 'overview'
+			? { kind: 'migration', objectGroupId: guide.disposition.objectGroupId }
+			: null)
+	);
+}
+
 function versionOf(item: WorkspaceItem): string {
-	const { editor, source } = item;
+	const { editor } = item;
+	const source = editSource(item);
 	if (!editor) return canonical([source ?? null, null]);
 	const guide = editor.guide ?? null;
 	const about = new Set<string>();
@@ -208,7 +225,7 @@ export function itemContent(item: WorkspaceItem, kind: WorkKind): ItemContent | 
 			version: versionOf(item)
 		};
 	}
-	const source = item.source;
+	const source = editSource(item);
 	if (!source) {
 		const original: OverviewContent = { kind: 'overview', changes: [] };
 		const draft = editor.draft;

@@ -145,6 +145,38 @@ const specs = {
 		overflow: 'pinned',
 		completion: true
 	},
+	nextCompanionGuide: {
+		shortcuts: ['Space'],
+		binding: 'next_image',
+		context: 'workImage',
+		group: 'decision',
+		overflow: 'pinned',
+		completion: true
+	},
+	saveDiscovery: {
+		shortcuts: ['Space'],
+		binding: 'next_image',
+		context: 'workImage',
+		group: 'decision',
+		overflow: 'pinned',
+		completion: true
+	},
+	editDiscovery: {
+		shortcuts: ['Space'],
+		binding: 'next_image',
+		context: 'workImage',
+		group: 'decision',
+		overflow: 'pinned',
+		completion: true
+	},
+	removeDiscovery: {
+		shortcuts: ['Space'],
+		binding: 'next_image',
+		context: 'workImage',
+		group: 'decision',
+		overflow: 'pinned',
+		completion: true
+	},
 	submitImage: {
 		shortcuts: ['Space'],
 		binding: 'next_image',
@@ -164,6 +196,23 @@ const specs = {
 	},
 	// Workflow commands on the workspace's notices. No shortcuts: each is
 	// offered only while its control is on screen.
+	deleteCompanionBox: {
+		context: 'workImage',
+		group: 'workflow',
+		overflow: 53,
+		completion: true,
+		destructive: true
+	},
+	revisitGuide: { context: 'workImage', group: 'workflow', overflow: 49, completion: true },
+	reconcileCompanion: {
+		context: 'workImage',
+		group: 'workflow',
+		overflow: 50,
+		completion: true,
+		destructive: true
+	},
+	refreshDiscovery: { context: 'workImage', group: 'workflow', overflow: 51, completion: true },
+	restoreDiscovery: { context: 'workImage', group: 'editing', overflow: 52 },
 	startWork: { context: 'workWorkspace', group: 'workflow', overflow: 27, completion: true },
 	checkForWork: { context: 'workWorkspace', group: 'workflow', overflow: 28, completion: true },
 	reloadObject: { context: 'workImage', group: 'workflow', overflow: 29, completion: true },

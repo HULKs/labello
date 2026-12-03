@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { cocoFolder, yoloFolder } from '../folders';
 import { liveApiPort, liveWebPort } from './ports';
-import { seedUpgradeable, upgrade } from './upgraded';
+import { discoveryDataset, seedUpgradeable, upgrade } from './upgraded';
 
 const repositoryRoot = resolve(import.meta.dirname, '../../../..');
 
@@ -95,10 +95,12 @@ export default async function startLabelloServer(): Promise<() => Promise<void>>
 	let stop = await start();
 	try {
 		await seedUpgradeable();
+		await seedUpgradeable(discoveryDataset);
 	} finally {
 		await stop();
 	}
 	await upgrade(dirname(binary), join(root, 'datasets'), root);
+	await upgrade(dirname(binary), join(root, 'datasets'), root, discoveryDataset);
 	stop = await start();
 
 	return async () => {

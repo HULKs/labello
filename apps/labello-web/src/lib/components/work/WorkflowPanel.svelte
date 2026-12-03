@@ -5,7 +5,7 @@
 	import type { DatasetSchema, SchemaTask } from '#lib/api/dataset-schema.js';
 	import type { RendererPalette } from '#lib/design/palette.js';
 	import ClassGlyph from '#lib/components/ui/class-chip/ClassGlyph.svelte';
-	import { workspace as copy } from '#lib/strings/en.js';
+	import { formatUtc, workspace as copy } from '#lib/strings/en.js';
 	import { cn } from '#lib/utils.js';
 	import type { WorkflowSelection } from '#lib/work/coordinator.svelte.js';
 	import { workflowQuery } from '#lib/work/route.js';
@@ -23,6 +23,7 @@
 		datasetId,
 		selection,
 		choices,
+		focus,
 		palette,
 		onopen,
 		class: className
@@ -33,6 +34,7 @@
 		datasetId: string;
 		selection: WorkflowSelection | undefined;
 		choices: QueueChoices | undefined;
+		focus?: { taskId: string; percent: number; end: number };
 		palette: RendererPalette;
 		onopen: (selection: WorkflowSelection, event: MouseEvent) => void;
 		class?: string;
@@ -96,6 +98,18 @@
 							<span class="shrink-0 text-lb-muted">{copy.images(counts.availableImages)}</span>
 						{/if}
 					</div>
+					{#if kind === 'annotation' && focus?.taskId === task.taskId}
+						<p
+							id="focus-{task.taskId}"
+							class="text-sm font-semibold text-lb-signal"
+							title="Applies to labels in every class of this workflow."
+						>
+							+{focus.percent}% labeling score until
+							<time datetime={new Date(focus.end).toISOString()}>
+								{formatUtc(new Date(focus.end).toISOString())}
+							</time>
+						</p>
+					{/if}
 					<div role="group" aria-labelledby="wf-{task.taskId}" class="grid grid-cols-2 gap-1">
 						{#each passes as pass (pass)}
 							{@const here = current && selection?.variant === pass}
@@ -103,6 +117,9 @@
 							<a
 								href={href(task, pass)}
 								aria-current={here ? 'page' : undefined}
+								aria-describedby={kind === 'annotation' && focus?.taskId === task.taskId
+									? `focus-${task.taskId}`
+									: undefined}
 								aria-label={`${task.name}, ${copy.title(pass)}`}
 								onclick={(event) => {
 									if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey)

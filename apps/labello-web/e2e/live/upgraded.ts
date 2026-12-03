@@ -10,12 +10,13 @@ const run = promisify(execFile);
 
 /** A dataset on the v4 storage version, which stores Not present answers and conversions. */
 export const upgradedDataset = 'e2e-upgraded';
+export const discoveryDataset = 'e2e-discoveries';
 export const tools = ['labello-replay-capture', 'labello-upgrade'] as const;
 
 const api = `http://127.0.0.1:${liveApiPort}`;
 
 /** Two robot boxes on one image, and a pose workflow without work of its own. */
-export async function seedUpgradeable(): Promise<void> {
+export async function seedUpgradeable(id = upgradedDataset): Promise<void> {
 	const login = await fetch(`${api}/auth/local-admin`, {
 		method: 'POST',
 		headers: { origin: `http://127.0.0.1:${liveWebPort}` }
@@ -43,9 +44,9 @@ export async function seedUpgradeable(): Promise<void> {
 		return text ? (JSON.parse(text) as unknown) : null;
 	}
 
-	const dataset = `/datasets/${upgradedDataset}`;
+	const dataset = `/datasets/${id}`;
 	await send('POST', '/datasets', {
-		datasetId: upgradedDataset,
+		datasetId: id,
 		name: 'Upgraded',
 		adminUserId: 'admin'
 	});
@@ -58,13 +59,16 @@ export async function seedUpgradeable(): Promise<void> {
 		prelabelConfigIds: [],
 		enabled: true
 	};
-	const keypoints = [
-		{ name: 'left_hand', required: false },
-		{ name: 'head', required: true }
-	];
+	const keypoints =
+		id === discoveryDataset
+			? [{ name: 'head', required: true }]
+			: [
+					{ name: 'left_hand', required: false },
+					{ name: 'head', required: true }
+				];
 	const skeleton = {
 		keypoints,
-		edges: [{ from: 'left_hand', to: 'head' }],
+		edges: keypoints.length > 1 ? [{ from: 'left_hand', to: 'head' }] : [],
 		allowHidden: true,
 		allowAbsent: true
 	};
@@ -119,7 +123,12 @@ export async function seedUpgradeable(): Promise<void> {
 }
 
 /** The operator's upgrade (docs/operations.md) on the stopped server's dataset. */
-export async function upgrade(binaries: string, datasets: string, scratch: string): Promise<void> {
+export async function upgrade(
+	binaries: string,
+	datasets: string,
+	scratch: string,
+	id = upgradedDataset
+): Promise<void> {
 	const [capture, upgrader] = tools.map((name) => join(binaries, name)) as [string, string];
 	for (const tool of [capture, upgrader]) {
 		if (!existsSync(tool)) {
@@ -128,8 +137,8 @@ export async function upgrade(binaries: string, datasets: string, scratch: strin
 			);
 		}
 	}
-	const dataset = join(datasets, upgradedDataset);
-	const baseline = join(scratch, 'baseline.json');
+	const dataset = join(datasets, id);
+	const baseline = join(scratch, id + '-baseline.json');
 	const { stdout } = await run(capture, [dataset], { maxBuffer: 64 * 1024 * 1024 });
 	await writeFile(baseline, stdout);
 	await run(upgrader, ['upgrade', dataset]);

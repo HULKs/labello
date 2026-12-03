@@ -7,6 +7,7 @@
 	import OfferedActionButton from '#lib/components/actions/OfferedActionButton.svelte';
 	import {
 		sameSelection,
+		type DisplayedItem,
 		type StrandedInput,
 		type WorkCoordinator,
 		type WorkflowSelection
@@ -24,13 +25,33 @@
 	 * exactly those. Entries arriving meanwhile are named and kept. Copy
 	 * copies, and lets go of, the entries listed when it runs.
 	 */
-	let { work, selection }: { work: WorkCoordinator; selection: WorkflowSelection | undefined } =
+	let {
+		work,
+		selection,
+		seen
+	}: { work: WorkCoordinator; selection: WorkflowSelection | undefined; seen?: DisplayedItem } =
 		$props();
 
 	const feedback = findFeedback();
 	const entries = $derived(
 		work.stranded.filter((entry) => sameSelection(entry.selection, selection))
 	);
+	let choice = $state('');
+	const selected = $derived.by(() => {
+		for (const entry of entries) {
+			if (!entry.discoveryAttempt || entry.geometry.kind !== 'overview') continue;
+			for (const change of entry.geometry.changes) {
+				const localId = change.annotationId;
+				if (
+					choice === JSON.stringify([entry.id, localId]) &&
+					work.recoverablePlacement(seen, entry, localId)
+				) {
+					return { entry, localId, next: entry.discoveryAttempt.next === localId };
+				}
+			}
+		}
+	});
+	const discoveries = $derived(entries.some((entry) => !!entry.discoveryAttempt));
 	const origins = $derived({
 		takeover: entries.some((entry) => entry.origin === 'takeover'),
 		earlier: entries.some((entry) => entry.origin === 'earlierSession')
@@ -54,7 +75,7 @@
 	}
 
 	function copied(ok: boolean) {
-		if (ok) feedback?.toast(copy.stranded.copied);
+		if (ok) feedback?.toast(discoveries ? copy.discovery.copied : copy.stranded.copied);
 		else feedback?.toast(copy.stranded.copyFailed, { tone: 'error' });
 	}
 </script>
@@ -71,16 +92,47 @@
 			<span class="mt-1"><StateGlyph state="warning" /></span>
 			<div class="flex min-w-0 flex-col gap-2">
 				<h2 id="stranded-title" class="text-xl font-bold text-lb-ink">
-					{copy.stranded.title(entries.length, origins)}
+					{discoveries
+						? copy.discovery.retainedTitle
+						: copy.stranded.title(entries.length, origins)}
 				</h2>
-				<p id="stranded-body" class="text-base text-lb-muted">{copy.stranded.body(origins)}</p>
+				<p id="stranded-body" class="text-base text-lb-muted">
+					{discoveries ? copy.discovery.retainedBody : copy.stranded.body(origins)}
+				</p>
 				<!-- Selectable, so each entry's values survive even if the clipboard is refused. -->
 				<ul class="flex flex-col divide-y divide-lb-rule">
 					{#each entries as entry (entry.id)}
 						<li class="flex min-w-0 flex-col py-2" data-testid="stranded-entry">
 							<span class="text-sm text-lb-muted">
-								{copy.stranded.entry(entry.imageId, entry.origin)}
+								{entry.discoveryAttempt
+									? copy.discovery.entry(entry.imageId)
+									: copy.stranded.entry(entry.imageId, entry.origin)}
 							</span>
+							{#if entry.discoveryAttempt && entry.geometry.kind === 'overview'}
+								<p>
+									{copy.discovery.unresolved}
+								</p>
+								{#each entry.geometry.changes as change (change.annotationId)}
+									{#if change.kind !== 'remove'}
+										<p>
+											{copy.discovery.name(change.annotationId === entry.discoveryAttempt.next)} · {copy.stranded.values(
+												change.geometry
+											)}
+										</p>
+										{#if work.recoverablePlacement(seen, entry, change.annotationId)}
+											<label class="flex min-h-11 items-center gap-2">
+												<input
+													type="radio"
+													name="recover-placement"
+													value={JSON.stringify([entry.id, change.annotationId])}
+													bind:group={choice}
+												/>
+												{copy.discovery.select(change.annotationId === entry.discoveryAttempt.next)}
+											</label>
+										{/if}
+									{/if}
+								{/each}
+							{/if}
 							<span class="font-mono text-sm text-lb-ink select-all" data-testid="stranded-values">
 								{copy.stranded.values(entry.geometry)}
 							</span>
@@ -90,6 +142,13 @@
 			</div>
 		</div>
 		<div class="flex flex-wrap gap-3 pl-8">
+			{#if selected}
+				<OfferedActionButton
+					id="restoreDiscovery"
+					label={copy.discovery.restore(selected.next)}
+					run={() => selected && work.restoreDiscovery(seen, selected.entry.id, selected.localId)}
+				/>
+			{/if}
 			<OfferedActionButton
 				id="copyMyChanges"
 				variant="primary"
@@ -108,14 +167,18 @@
 <Dialog
 	bind:open={asking}
 	title={copy.stranded.discard.title(discarding.length)}
-	description={copy.stranded.discard.body}
+	description={discarding.some((entry) => !!entry.discoveryAttempt)
+		? copy.discovery.discard
+		: copy.stranded.discard.body}
 	initialFocus={() => keep}
 >
 	<ul class="flex flex-col divide-y divide-lb-rule" data-testid="discard-list">
 		{#each discarding as entry (entry.id)}
 			<li class="flex min-w-0 flex-col py-2">
 				<span class="text-sm text-lb-muted">
-					{copy.stranded.entry(entry.imageId, entry.origin)}
+					{entry.discoveryAttempt
+						? copy.discovery.entry(entry.imageId)
+						: copy.stranded.entry(entry.imageId, entry.origin)}
 				</span>
 				<span class="font-mono text-sm text-lb-ink">{copy.stranded.values(entry.geometry)}</span>
 			</li>

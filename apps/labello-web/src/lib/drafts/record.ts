@@ -107,7 +107,16 @@ export function payloadContent(payload: DraftPayload): WorkContent {
 	}
 }
 
+export interface DiscoveryAttempt {
+	/** ID of the local change sent to the server. A new pose gets its durable ID in the receipt. */
+	saving: string;
+	operationId: string;
+	/** A second one-point placement, kept separately from the unanswered object. */
+	next?: string;
+}
+
 export interface DraftRecord {
+	discoveryAttempt?: DiscoveryAttempt;
 	schema: typeof draftSchema;
 	key: string;
 	owner: DraftOwner;
@@ -419,11 +428,37 @@ export function decodeDraft(value: unknown, storedKey: unknown): Decoded {
 		!isRecord(owner) ||
 		!isText(owner.origin) ||
 		!isText(owner.userId) ||
-		!isText(value.base) ||
+		// The baseline contains the visible annotations on an Overview, and grows with the image.
+		typeof value.base !== 'string' ||
+		value.base.length === 0 ||
+		value.base.length > maxDraftBytes ||
 		!isText(value.revision) ||
 		!isFiniteNumber(value.updatedAt)
 	) {
 		return { kind: 'undecodable' };
+	}
+	const attempt = value.discoveryAttempt;
+	let discoveryAttempt: DiscoveryAttempt | undefined;
+	if (attempt !== undefined) {
+		if (
+			!isRecord(attempt) ||
+			!isText(attempt.saving) ||
+			!isText(attempt.operationId) ||
+			(attempt.next !== undefined && !isText(attempt.next)) ||
+			payload.kind !== 'overview' ||
+			!payload.changes.some((change) => change.annotationId === attempt.saving) ||
+			(attempt.next !== undefined &&
+				(attempt.next === attempt.saving ||
+					!payload.changes.some(
+						(change) => change.kind === 'add' && change.annotationId === attempt.next
+					)))
+		)
+			return { kind: 'undecodable' };
+		discoveryAttempt = {
+			saving: attempt.saving,
+			operationId: attempt.operationId,
+			next: attempt.next
+		};
 	}
 	const decodedOwner = { origin: owner.origin, userId: owner.userId };
 	const key = draftKey(decodedOwner, target);
@@ -438,6 +473,7 @@ export function decodeDraft(value: unknown, storedKey: unknown): Decoded {
 			base: normalizeStoredBase(value.base),
 			revision: value.revision,
 			updatedAt: value.updatedAt,
+			...(discoveryAttempt && { discoveryAttempt }),
 			payload
 		}
 	};
@@ -449,6 +485,7 @@ export function decodeDraft(value: unknown, storedKey: unknown): Decoded {
  * inspected, for the user's Discard.
  */
 export interface RecoverableDraft {
+	discoveryAttempt?: DiscoveryAttempt;
 	key: string;
 	revision: string;
 	updatedAt: number;
@@ -484,6 +521,7 @@ export function recoverable(record: DraftRecord): RecoverableDraft {
 		revision: record.revision,
 		updatedAt: record.updatedAt,
 		geometry: payloadContent(record.payload),
+		...(record.discoveryAttempt && { discoveryAttempt: record.discoveryAttempt }),
 		schema: draftSchema,
 		assignmentId: record.target.assignmentId,
 		generation: record.target.generation

@@ -57,6 +57,10 @@ export class BoxEditor implements EditingTool<BoxDraft> {
 	gesture = $state.raw<BoxGesture | undefined>();
 	classId = $state('');
 	canCreate = $state(false);
+	/** Untouched companion boxes are shown as their linked source points. */
+	pendingBoxes = $state.raw<readonly string[]>([]);
+	/** Drawing replaces the selected companion at this exact version. */
+	redrawBox = $state.raw<{ id: string; version: number }>();
 	#readOnly = $state(false);
 	/** Increments with every change to the undo stacks, for `canUndo` readers. */
 	#revision = $state(0);
@@ -234,12 +238,26 @@ export class BoxEditor implements EditingTool<BoxDraft> {
 		return 'pointer';
 	}
 
+	get #redrawTarget() {
+		const target = this.redrawBox;
+		const selected = this.selected;
+		return target &&
+			selected?.id === target.id &&
+			selected.version === target.version &&
+			isEditable(selected)
+			? target
+			: undefined;
+	}
+
 	#hit(input: ToolPointer, frame: ToolFrame) {
-		return hitTest(this.draft, this.selectedId, input.point, {
+		const draft = this.pendingBoxes.length
+			? { objects: this.draft.objects.filter((o) => !this.pendingBoxes.includes(o.id)) }
+			: this.draft;
+		return hitTest(draft, this.selectedId, input.point, {
 			image: frame.image,
 			scale: frame.transform.scale,
 			pointer: input.pointer,
-			canCreate: this.canCreate,
+			canCreate: this.canCreate || !!this.#redrawTarget,
 			readOnly: this.readOnly
 		});
 	}
@@ -251,10 +269,16 @@ export class BoxEditor implements EditingTool<BoxDraft> {
 	pointerDown(input: ToolPointer, frame: ToolFrame): boolean {
 		const hit = this.#hit(input, frame);
 		if (hit.kind === 'select') this.select(hit.id);
-		const gesture = beginGesture(this.draft, hit, input.point, {
-			image: frame.image,
-			scale: frame.transform.scale
-		});
+		const gesture = beginGesture(
+			this.draft,
+			hit,
+			input.point,
+			{
+				image: frame.image,
+				scale: frame.transform.scale
+			},
+			this.#redrawTarget
+		);
 		this.gesture = gesture;
 		return gesture !== undefined;
 	}
@@ -280,6 +304,14 @@ export class BoxEditor implements EditingTool<BoxDraft> {
 			scale: frame.transform.scale
 		});
 		this.gesture = undefined;
+		if (
+			finished.kind === 'create' &&
+			finished.replacement &&
+			(this.#redrawTarget?.id !== finished.replacement.id ||
+				this.#redrawTarget.version !== finished.replacement.version)
+		)
+			return;
+
 		const edit = commitGesture(this.draft, finished, {
 			image: frame.image,
 			scale: frame.transform.scale,

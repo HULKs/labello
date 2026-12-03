@@ -52,7 +52,7 @@ describe('action catalogue', () => {
 
 	it('makes every primary decision a pinned, fresh-press variant of next_image', () => {
 		const decisions = actionIds.filter((id) => catalog[id].group === 'decision');
-		expect(decisions).toHaveLength(7);
+		expect(decisions).toHaveLength(11);
 		for (const id of decisions) {
 			expect(catalog[id]).toMatchObject({
 				binding: 'next_image',
@@ -70,6 +70,10 @@ describe('action catalogue', () => {
 		const workflow = actionIds.filter((id) => catalog[id].group === 'workflow');
 		expect(workflow).toEqual([
 			'confirmExclusion',
+			'deleteCompanionBox',
+			'revisitGuide',
+			'reconcileCompanion',
+			'refreshDiscovery',
 			'startWork',
 			'checkForWork',
 			'reloadObject',

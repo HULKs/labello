@@ -333,6 +333,29 @@ and reports Overview confirmation separately. Discoveries show their pose and
 linked box versions, derivation and companion status. Review receipts belong
 to the exact linked box version.
 
+In annotation Overview, select a resolved source box and choose **Revisit source
+box** to edit it. Resolving the guide returns to the leased image. A discovery
+has its own Save, edit and removal commands. Only **Submit image** finishes
+Overview. Replacing an independently edited companion asks for confirmation
+against the displayed pose and box versions.
+
+With a one-point template, a second click on blank image space saves the
+preceding discovery. The device record keeps the first change and the intended
+next placement separately. A retry in the live workspace sends the same
+operation. After its receipt, the editor redisplays the lease and opens the
+next placement for editing. A reload creates a new workspace and requires an
+explicit takeover of a held lease. If the previous save lost its reply, compare
+the displayed discoveries with the remembered input. Selecting a placement and
+restoring it creates a local draft. Saving that draft is a separate decision.
+A different account cannot restore this input.
+
+Ordinary box annotation shows the linked pose points of an untouched derived
+companion. Drawing replaces the selected box at its displayed version. In
+Overview **Next guide** focuses the next pending box after the server saves
+the current draft. The last box enables **Submit & next**. Predictions show
+the displayed suggestion’s confidence. During a scoring focus interval, the
+rewarded workflow lists its bonus and UTC expiry.
+
 The server accepts a pose only when every point has an answer and one is on the
 image. A scene adapter's `unfinished` says what is missing beside the decision.
 

@@ -619,3 +619,33 @@ describe('viewport view changes', () => {
 		expect(calls).toBe(7);
 	});
 });
+
+it('a blank drag redraws only the exact pending companion and keeps the box identity', () => {
+	const changes: BoxChange[] = [];
+	const editor = new BoxEditor({ draft, onChange: (change) => changes.push(change) });
+	editor.select('a');
+	const begin = { pointer: 'mouse' as const, point: { x: 1200, y: 900 } };
+	const end = { pointer: 'mouse' as const, point: { x: 1450, y: 1150 } };
+	const scene = frame();
+	expect(editor.pointerDown(begin, scene)).toBe(false);
+	editor.redrawBox = { id: 'a', version: 4 };
+	expect(editor.pointerDown(begin, scene)).toBe(false);
+	editor.redrawBox = { id: 'a', version: 3 };
+	expect(editor.pointerDown(begin, scene)).toBe(true);
+	editor.redrawBox = undefined;
+	editor.pointerUp(end, scene);
+	expect(changes).toEqual([]);
+	editor.redrawBox = { id: 'a', version: 3 };
+	expect(editor.pointerDown(begin, scene)).toBe(true);
+	editor.pointerUp(end, scene);
+	expect(changes.map(({ edit }) => edit)).toEqual([
+		{
+			kind: 'change',
+			id: 'a',
+			before: draft.objects[0]!.rect,
+			rect: { x: 1200, y: 900, width: 250, height: 250 }
+		}
+	]);
+	expect(editor.draft.objects).toHaveLength(draft.objects.length);
+	expect(editor.selected?.version).toBe(3);
+});

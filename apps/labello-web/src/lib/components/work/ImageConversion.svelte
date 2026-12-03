@@ -1,5 +1,9 @@
 <script lang="ts">
 	import type { AnnotationEditor } from '#lib/api/contract.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import OfferedActionButton from '#lib/components/actions/OfferedActionButton.svelte';
+	import type { WorkCoordinator, DisplayedItem } from '#lib/work/coordinator.svelte.js';
+	import { reconcile, revisit } from '#lib/work/display-context.js';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { comparison, formatUtc } from '#lib/strings/en.js';
@@ -7,13 +11,40 @@
 		image,
 		selectable = false,
 		selected,
-		onselect
+		onselect,
+		commands
 	}: {
 		image: NonNullable<AnnotationEditor['conversion']>;
 		selectable?: boolean;
 		selected?: string;
 		onselect: (id: string) => void;
+		commands?: { work: WorkCoordinator; seen: DisplayedItem; revisit: boolean; reconcile: boolean };
 	} = $props();
+	let selectedGroup = $state('');
+	let replacing = $state<ReturnType<typeof reconcile>>();
+	let dialog = $state(false);
+	let cancel = $state<HTMLElement | null>(null);
+	let opener = $state<HTMLElement | null>(null);
+	const work = $derived(commands?.work);
+	const chosenGuide = $derived(
+		image.guides.find((g) => g.disposition.objectGroupId === selectedGroup)
+	);
+	const chosenRevisit = $derived(chosenGuide && revisit(chosenGuide));
+	const companion = $derived(
+		replacing?.kind === 'reconcileCompanion'
+			? image.discoveries.find((d) => d.annotationId === replacing?.annotationId)
+			: undefined
+	);
+	const exact = $derived.by(() => {
+		if (!replacing || !companion) return;
+		const offered = reconcile(companion);
+		if (
+			offered &&
+			offered.expectedBoxVersion === replacing.expectedBoxVersion &&
+			offered.expectedSkeletonVersion === replacing.expectedSkeletonVersion
+		)
+			return offered;
+	});
 	const annotated = $derived(
 		image.guides.filter((g) => g.disposition.status.kind === 'annotated').length
 	);
@@ -46,6 +77,16 @@
 				Source box {index + 1} · {status.kind === 'excluded'
 					? comparison.disposition.exclude(comparison.disposition.reasons[status.reason])
 					: comparison.disposition[status.kind]}
+				{#if commands?.revisit && revisit(guide)}
+					<label class="flex min-h-11 items-center gap-2">
+						<input
+							type="radio"
+							name="revisit-guide"
+							value={guide.disposition.objectGroupId}
+							bind:group={selectedGroup}
+						/>Select source box {index + 1}
+					</label>
+				{/if}
 				{#if selectable && status.kind === 'excluded' && !guide.deleted && !guide.requiresReconciliation}
 					<Button
 						variant="quiet"
@@ -57,6 +98,14 @@
 				{/if}
 			</li>{/each}
 	</ul>
+	{#if commands?.revisit && chosenRevisit}
+		<OfferedActionButton
+			id="revisitGuide"
+			class="self-start"
+			label={`Revisit source box ${image.guides.indexOf(chosenGuide!) + 1}`}
+			run={() => work && work.decide(commands.seen, chosenRevisit)}
+		/>
+	{/if}
 	<p>{image.discoveries.length} {image.discoveries.length === 1 ? 'discovery' : 'discoveries'}</p>
 	{#each image.discoveries as discovery (discovery.annotationId)}
 		<div class="border-t border-lb-rule py-2 break-words">
@@ -78,5 +127,46 @@
 					</p>
 				{:else}<p>No review recorded for this box version</p>{/each}
 			{/if}
+			{#if commands?.reconcile && reconcile(discovery)}
+				<Button
+					variant="secondary"
+					onclick={(event: MouseEvent) => {
+						opener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+						replacing = reconcile(discovery);
+						dialog = true;
+					}}
+				>
+					{discovery.companion === 'independent'
+						? 'Replace companion box…'
+						: 'Restore companion box…'}
+				</Button>
+			{/if}
 		</div>{/each}
 </section>
+
+{#if work && commands?.reconcile && companion && exact}
+	<Dialog
+		bind:open={dialog}
+		title={companion.companion === 'independent'
+			? 'Replace the companion box?'
+			: 'Restore the companion box?'}
+		description={`Derive a box from pose ${companion.annotationId} version ${companion.version}. ${companion.boxAnnotationId ? `This supersedes box ${companion.boxAnnotationId} version ${companion.boxVersion}. Its previous versions stay in history.` : 'This creates a linked companion box.'}`}
+		initialFocus={() => cancel}
+		returnFocus={() => opener}
+	>
+		{#snippet footer()}
+			<Button bind:ref={cancel} onclick={() => (dialog = false)}>Cancel</Button>
+			{#if dialog}
+				<OfferedActionButton
+					id="reconcileCompanion"
+					variant="dangerFilled"
+					label={companion.companion === 'independent' ? 'Replace box' : 'Restore box'}
+					run={() => {
+						work.decide(commands!.seen, exact!);
+						dialog = false;
+					}}
+				/>
+			{/if}
+		{/snippet}
+	</Dialog>
+{/if}

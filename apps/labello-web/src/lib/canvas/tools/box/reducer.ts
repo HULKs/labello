@@ -20,7 +20,7 @@ import type { BoxHit } from './hit-test.js';
 import { findObject, isEditable, type BoxDraft, type BoxEdit } from './model.js';
 
 export type BoxGesture =
-	| { kind: 'create'; origin: Point; preview: Rect }
+	| { kind: 'create'; origin: Point; preview: Rect; replacement?: { id: string; version: number } }
 	| { kind: 'move'; id: string; start: Point; original: Rect; preview: Rect }
 	| { kind: 'resize'; id: string; handle: Handle; original: Rect; preview: Rect }
 	/** A press on another box selects it; dragging it does nothing until it is selected (CNV-05). */
@@ -42,13 +42,15 @@ export function beginGesture(
 	draft: BoxDraft,
 	hit: BoxHit,
 	point: Point,
-	context: GestureContext
+	context: GestureContext,
+	replacement?: { id: string; version: number }
 ): BoxGesture | undefined {
 	switch (hit.kind) {
 		case 'create': {
 			const origin = point;
 			return {
 				kind: 'create',
+				...(replacement && { replacement }),
 				origin,
 				preview: rectFromCorners(origin, origin, context.image)
 			} as const;
@@ -123,6 +125,17 @@ export function commitGesture(
 	switch (gesture.kind) {
 		case 'create':
 			if (!meetsCreationFloor(gesture.preview, context.scale)) return undefined;
+			if (gesture.replacement) {
+				const current = findObject(draft, gesture.replacement.id);
+				if (
+					!current ||
+					!isEditable(current) ||
+					current.version !== gesture.replacement.version ||
+					!rectChanged(current.rect, gesture.preview, context.image)
+				)
+					return;
+				return { kind: 'change', id: current.id, rect: gesture.preview, before: current.rect };
+			}
 			return {
 				kind: 'add',
 				object: {

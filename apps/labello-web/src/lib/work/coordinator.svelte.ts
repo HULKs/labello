@@ -22,6 +22,7 @@ import {
 	payloadContent,
 	payloadFor,
 	type DraftRecord,
+	type DiscoveryAttempt,
 	type RecoverableDraft
 } from '#lib/drafts/record.js';
 import { indexedDbDraftStore, type DraftSlot, type DraftStore } from '#lib/drafts/store.js';
@@ -29,6 +30,7 @@ import { work as copy, type DecidedAs } from '#lib/strings/en.js';
 import {
 	baselineOf,
 	baseFingerprint,
+	editSource,
 	cloneContent,
 	isGeometry,
 	itemContent,
@@ -37,6 +39,9 @@ import {
 	sameContent,
 	type WorkContent
 } from './content.js';
+import { offersConversionAction, pendingCompanions } from './display-context.js';
+import { discoveryCommand, rememberedPlacement } from './discoveries.js';
+import type { ConversionAction } from './display-context.js';
 import { guardCleared, type BarrierState, type GuardResult } from './session-guard.js';
 
 export type { WorkContent } from './content.js';
@@ -67,6 +72,9 @@ export function passOf(selection: WorkflowSelection): WorkPass {
  * item and the draft. The others are the decision bar's secondary commands.
  */
 export type Decision =
+	| ConversionAction
+	| { kind: 'deleteCompanionBox'; annotationId: string; expectedVersion: number }
+	| { kind: 'saveDiscovery'; localId: string; next?: string }
 	| { kind: 'confirm' }
 	| { kind: 'skip' }
 	| { kind: 'previous' }
@@ -101,6 +109,7 @@ export type Confirmation =
 	| { kind: 'unreachable'; operationId: string; decided: DecidedAs }
 	/** Moving past the item would have lost edits the server does not have: it stays. */
 	| { kind: 'unsaved' }
+	| { kind: 'refreshDiscovery' }
 	| { kind: 'blocked'; reason: AnnotationBlockReason }
 	| { kind: 'failed'; failure: ApiFailure };
 
@@ -185,6 +194,7 @@ export interface DraftState {
  *   is never applied automatically; Discard deletes exactly that record.
  */
 export interface StrandedInput {
+	discoveryAttempt?: DiscoveryAttempt;
 	/**
 	 * Unique and never reused: the record key plus a sequence number for
 	 * `takeover`, the record key and revision for `earlierSession`.
@@ -315,6 +325,9 @@ export interface WorkCoordinatorOptions {
 
 /** The writable item on screen: its lease target and latest revision. */
 interface Current {
+	session: number;
+	discoveryAttempt?: DiscoveryAttempt;
+	discoveryReceipt?: string;
 	token: string;
 	selection: WorkflowSelection;
 	item: WorkspaceItem;
@@ -455,6 +468,7 @@ export class WorkCoordinator {
 	#writes = 0;
 
 	#owner = $state.raw<string | undefined>();
+	#session = 0;
 	/** The workflow the tab's route shows, as reported by the shell. */
 	#route = $state.raw<WorkflowSelection | undefined>();
 	/** The workflow commands act on. Set only by explicit intent. */
@@ -533,7 +547,11 @@ export class WorkCoordinator {
 		if (!this.#holds(view.item, target)) return false;
 		// Once a confirmation is sent, its outcome may be final: editing waits
 		// until it is known, so Retry never sends something other than what is shown.
-		if (view.confirmation.kind === 'sending' || view.confirmation.kind === 'unreachable') {
+		if (
+			view.confirmation.kind === 'sending' ||
+			view.confirmation.kind === 'unreachable' ||
+			view.confirmation.kind === 'refreshDiscovery'
+		) {
 			return false;
 		}
 		return (draft.protection === 'ready' || draft.protection === 'declined') && !draft.conflict;
@@ -782,6 +800,55 @@ export class WorkCoordinator {
 		const { confirmation } = view;
 		if (confirmation.kind === 'sending' || confirmation.kind === 'conflict') return;
 		if (current.pendingConfirm) return;
+		if (
+			decision.kind === 'confirm' &&
+			kindOf(current.selection) === 'annotation' &&
+			current.item.editor?.conversion &&
+			draft?.local.kind === 'overview' &&
+			draft.local.changes.length
+		)
+			return;
+		if (
+			kindOf(current.selection) === 'annotation' &&
+			(decision.kind === 'confirm' || decision.kind === 'deleteCompanionBox')
+		) {
+			const pending = pendingCompanions(current.item, draft?.local);
+			if (decision.kind === 'confirm' && pending.length) return;
+			if (
+				decision.kind === 'deleteCompanionBox' &&
+				(!this.editable(target) ||
+					current.item.variant !== 'objects' ||
+					!pending.some(
+						({ box }) =>
+							box.annotationId === decision.annotationId && box.version === decision.expectedVersion
+					))
+			)
+				return;
+		}
+		if (decision.kind === 'saveDiscovery') {
+			if (
+				!this.editable(target) ||
+				kindOf(current.selection) !== 'annotation' ||
+				draft?.local.kind !== 'overview'
+			)
+				return;
+			const change = draft.local.changes.find((entry) => entry.annotationId === decision.localId);
+			if (!change || !discoveryCommand(current.item, change)) return;
+			if (decision.next && !rememberedPlacement(current.item, draft.local, decision.next)) return;
+		}
+		if (decision.kind === 'revisitGuide' || decision.kind === 'reconcileCompanion') {
+			if (
+				!this.editable(target) ||
+				current.item.variant !== 'overview' ||
+				kindOf(current.selection) !== 'annotation' ||
+				current.item.editor?.guide ||
+				!current.item.editor ||
+				!offersConversionAction(current.item.editor, decision) ||
+				draft?.local.kind !== 'overview' ||
+				draft.local.changes.length
+			)
+				return;
+		}
 		this.#cancelSave?.();
 		this.#cancelSave = undefined;
 		const operationId = this.#newOperationId();
@@ -791,6 +858,61 @@ export class WorkCoordinator {
 		void this.#enqueueInput(() =>
 			this.#confirm(this.#epoch, current, operationId, decision, { baseline, local })
 		);
+	}
+
+	/** The discovery already committed. Updating the view only redisplays its lease. */
+	refreshDiscovery(target: ItemIdentity | undefined): void {
+		const current = this.#current;
+		if (
+			!target ||
+			!current ||
+			this.view.kind !== 'claimed' ||
+			this.view.confirmation.kind !== 'refreshDiscovery' ||
+			!this.#holds(current.item, target) ||
+			!current.pendingConfirm ||
+			!current.discoveryReceipt
+		)
+			return;
+		const body = current.pendingConfirm;
+		this.#setConfirmation({
+			kind: 'sending',
+			operationId: body.operationId,
+			decision: 'saveDiscovery'
+		});
+		void this.#enqueueInput(() => this.#finishDiscovery(this.#epoch, current, body));
+	}
+
+	/** A remembered placement is offered only on its displayed image, against the new lease's pin. */
+	recoverablePlacement(target: DisplayedItem | undefined, entry: StrandedInput, localId: string) {
+		const current = this.#current;
+		const draft = this.draft;
+		if (
+			!target ||
+			!current ||
+			!this.editable(target) ||
+			target.baseline !== baselineOf(current.item) ||
+			draft?.local.kind !== 'overview' ||
+			draft.local.changes.length ||
+			draft.recovery !== 'done' ||
+			!entry.discoveryAttempt ||
+			!sameSelection(entry.selection, current.selection) ||
+			entry.imageId !== current.item.imageId ||
+			entry.geometry.kind !== 'overview'
+		)
+			return;
+		return rememberedPlacement(current.item, entry.geometry, localId);
+	}
+
+	/** Recovery edits a fresh draft. Only an explicit save can create another discovery. */
+	restoreDiscovery(target: DisplayedItem | undefined, entryId: string, localId: string): void {
+		const entry = this.stranded.find((entry) => entry.id === entryId);
+		const placement = entry && this.recoverablePlacement(target, entry, localId);
+		if (!placement) return;
+		this.edit(target, {
+			kind: 'overview',
+			changes: [{ ...placement, annotationId: this.#newOperationId() }]
+		});
+		this.status = copy.discovery.recovered;
 	}
 
 	/** Resend the decision whose answer was lost, unchanged, to learn its outcome. */
@@ -912,7 +1034,21 @@ export class WorkCoordinator {
 	strandedText(ids?: readonly string[]): string | undefined {
 		const entries = this.stranded.filter((entry) => !ids || ids.includes(entry.id));
 		if (entries.length === 0) return undefined;
-		return entries.map((entry) => copy.stranded.values(entry.geometry)).join('\n');
+		return entries
+			.flatMap((entry) => {
+				const attempt = entry.discoveryAttempt;
+				if (!attempt || entry.geometry.kind !== 'overview')
+					return [copy.stranded.values(entry.geometry)];
+				return entry.geometry.changes.map((change) =>
+					change.kind === 'remove'
+						? copy.discovery.deleted(change.annotationId, change.expectedVersion)
+						: [
+								copy.discovery.name(change.annotationId === attempt.next),
+								copy.stranded.values(change.geometry)
+							].join(' · ')
+				);
+			})
+			.join('\n');
 	}
 
 	/**
@@ -1128,6 +1264,7 @@ export class WorkCoordinator {
 	#deactivate(): void {
 		const selection = this.#active;
 		const visit = this.#visit;
+		const session = this.#session;
 		const current = this.#current;
 		const draft = this.draft;
 		this.#epoch += 1;
@@ -1146,10 +1283,11 @@ export class WorkCoordinator {
 		void this.#enqueue(async () => {
 			// Read at run time: a claim or takeover still being answered counts too.
 			const token = visit.token;
-			if (!token) return;
+			if (!token || session !== this.#session) return;
 			if (current && draft && draft.sequence > draft.serverSequence && !draft.conflict) {
 				await this.#flush(current, draft);
 			}
+			if (session !== this.#session) return;
 			await this.#leave({
 				datasetId: selection.datasetId,
 				taskId: selection.taskId,
@@ -1163,6 +1301,7 @@ export class WorkCoordinator {
 
 	/** A different or no account: forget everything without sending anything. */
 	#endSession(): void {
+		this.#session += 1;
 		this.#epoch += 1;
 		this.#cancelRetry?.();
 		this.#cancelRetry = undefined;
@@ -1213,7 +1352,7 @@ export class WorkCoordinator {
 	 */
 	#slotFor(selection: WorkflowSelection, item: WorkspaceItem): DraftSlot | undefined {
 		const owner = this.#owner;
-		const object = objectOf(item.source);
+		const object = objectOf(editSource(item));
 		if (!owner || !object) return undefined;
 		return {
 			owner: { origin: this.#origin, userId: owner },
@@ -1272,6 +1411,7 @@ export class WorkCoordinator {
 				assignmentId: record.assignmentId,
 				generation: record.generation,
 				geometry: cloneContent(record.geometry),
+				discoveryAttempt: record.discoveryAttempt,
 				device: { key: record.key, revision: record.revision }
 			}))
 		];
@@ -1383,6 +1523,7 @@ export class WorkCoordinator {
 		}
 		const item = result.value;
 		const current: Current = {
+			session: this.#session,
 			token,
 			selection,
 			item,
@@ -1539,7 +1680,27 @@ export class WorkCoordinator {
 		const geometry = payloadContent(stored.payload);
 		draft.deviceRevision = stored.revision;
 		if (sameContent(geometry, draft.server)) return;
-		const source = current.item.source;
+		if (stored.discoveryAttempt) {
+			const id = `device:${stored.key}:${stored.revision}`;
+			if (!this.stranded.some((entry) => entry.id === id))
+				this.stranded = [
+					...this.stranded,
+					{
+						id,
+						origin: 'earlierSession',
+						selection: { ...current.selection },
+						imageId: current.item.imageId,
+						object: slot.target.object,
+						assignmentId: slot.target.assignmentId,
+						generation: slot.target.generation,
+						geometry,
+						discoveryAttempt: stored.discoveryAttempt,
+						device: { key: stored.key, revision: stored.revision }
+					}
+				];
+			return;
+		}
+		const source = editSource(current.item);
 		const found = itemContent(current.item, kindOf(current.selection));
 		if (!found) return;
 		if (stored.base === baseFingerprint(source, found.version, found.server)) {
@@ -1574,7 +1735,8 @@ export class WorkCoordinator {
 					object: slot.target.object,
 					assignmentId: slot.target.assignmentId,
 					generation: slot.target.generation,
-					geometry: cloneContent(draft.local)
+					geometry: cloneContent(draft.local),
+					discoveryAttempt: current.discoveryAttempt
 				}
 			];
 		}
@@ -1664,11 +1826,19 @@ export class WorkCoordinator {
 	 */
 	async #redisplay(current: Current): Promise<{ item?: WorkspaceItem; lost: boolean }> {
 		const result = await this.#api.displayWork(this.#targetOf(current));
+		if (this.#session !== current.session) return { lost: true };
 		if (!result.ok) {
 			const lost =
 				result.failure.kind === 'rejected' && result.failure.envelope.code === 'conflict';
 			if (lost) this.#leaseLost(current);
 			return { lost };
+		}
+		if (this.#current !== current) {
+			// A confirmed same-account departure still flushes earlier drafts against their
+			// displayed originals. A different baseline remains recoverable on this device.
+			return baselineOf(current.item) === baselineOf(result.value)
+				? { item: result.value, lost: false }
+				: { lost: true };
 		}
 		current.revision = result.value.revision;
 		current.stale = false;
@@ -1708,6 +1878,13 @@ export class WorkCoordinator {
 		const current = this.#current;
 		const draft = this.draft;
 		if (!current || !draft) return;
+		if (
+			current.item.variant === 'overview' &&
+			kindOf(current.selection) === 'annotation' &&
+			current.item.editor?.conversion &&
+			!current.item.editor.capabilities.includes('saveDraft')
+		)
+			return;
 		this.#cancelSave?.();
 		this.#cancelSave = this.#scheduler.after(delay, () => {
 			this.#cancelSave = undefined;
@@ -1721,13 +1898,22 @@ export class WorkCoordinator {
 	 * acknowledgement raises `serverSequence` but never replaces newer edits.
 	 */
 	async #saveOnce(current: Current, draft: DraftState): Promise<void> {
+		if (current.session !== this.#session) return;
 		if (draft.protection === 'reading' || draft.protection === 'readFailed' || draft.conflict)
+			return;
+		if (
+			current.item.variant === 'overview' &&
+			kindOf(current.selection) === 'annotation' &&
+			current.item.editor?.conversion &&
+			!current.item.editor.capabilities.includes('saveDraft')
+		)
 			return;
 		const onScreen = () => this.#current === current && this.draft === draft;
 		let pending = current.pendingSave;
 		if (!pending) {
 			if (draft.sequence <= draft.serverSequence) return;
 			const revision = await this.#revision(current);
+			if (current.session !== this.#session) return;
 			if (!revision) {
 				if (onScreen() && draft.serverStatus !== 'failed') draft.serverStatus = 'unreachable';
 				this.#retrySaveLater(current, draft);
@@ -1844,7 +2030,7 @@ export class WorkCoordinator {
 
 	async #writeLoop(current: Current, draft: DraftState): Promise<void> {
 		const slot = this.#slot(current);
-		const source = current.item.source;
+		const source = editSource(current.item);
 		if (!slot) return;
 		this.#writing = true;
 		try {
@@ -1927,10 +2113,30 @@ export class WorkCoordinator {
 		current: Current,
 		draft: DraftState | undefined,
 		decision: Decision
-	): AnnotationIntent {
+	): AnnotationIntent | undefined {
 		const local = draft?.local;
 		const changed = !!draft && !!local && !sameContent(local, draft.original);
 		switch (decision.kind) {
+			case 'deleteCompanionBox':
+				return {
+					kind: 'confirm',
+					changes: [
+						{
+							kind: 'remove',
+							annotationId: decision.annotationId,
+							expectedVersion: decision.expectedVersion
+						}
+					]
+				};
+			case 'saveDiscovery': {
+				const change =
+					local?.kind === 'overview' &&
+					local.changes.find((entry) => entry.annotationId === decision.localId);
+				return change ? discoveryCommand(current.item, change) : undefined;
+			}
+			case 'revisitGuide':
+			case 'reconcileCompanion':
+				return decision;
 			case 'previous':
 			case 'forward':
 				return { kind: decision.kind };
@@ -1962,7 +2168,7 @@ export class WorkCoordinator {
 				: { kind: 'submitCorrection', changes: local.changes, comment: local.comment };
 		}
 		if (local?.kind === 'overview') return { kind: 'confirm', changes: local.changes };
-		const source = current.item.source;
+		const source = editSource(current.item);
 		if (source?.kind === 'migration' && local && isGeometry(local)) {
 			return {
 				kind: 'resolveGuide',
@@ -2051,7 +2257,26 @@ export class WorkCoordinator {
 		// The revision covers the whole image, so reserving or deciding a neighbouring
 		// object refuses this one too. What was decided on is compared again before
 		// the decision is sent a second time.
-		if (await this.#decideOnce(epoch, current, operationId, decision, seen, false)) return;
+		const exactOverview =
+			decision.kind === 'deleteCompanionBox' ||
+			decision.kind === 'saveDiscovery' ||
+			decision.kind === 'revisitGuide' ||
+			decision.kind === 'reconcileCompanion' ||
+			(current.item.variant === 'overview' &&
+				!!current.item.editor?.guide &&
+				(decision.kind === 'confirm' || decision.kind === 'exclude'));
+		if (
+			await this.#decideOnce(
+				epoch,
+				current,
+				operationId,
+				decision,
+				seen,
+				exactOverview,
+				exactOverview
+			)
+		)
+			return;
 		if (this.#current !== current) return;
 		await this.#decideOnce(epoch, current, this.#newOperationId(), decision, seen, true);
 	}
@@ -2063,11 +2288,12 @@ export class WorkCoordinator {
 		operationId: string,
 		decision: Decision,
 		seen: { baseline: string; local: WorkContent | undefined },
-		last: boolean
+		last: boolean,
+		displayedRevision = false
 	): Promise<boolean> {
 		const draft = this.draft;
-		const revision = await this.#revision(current);
-		if (this.#current !== current) return true;
+		const revision = displayedRevision ? current.item.revision : await this.#revision(current);
+		if (this.#current !== current || epoch !== this.#epoch) return true;
 		if (!revision) {
 			this.#setConfirmation({ kind: 'failed', failure: { kind: 'unreachable' } });
 			return true;
@@ -2080,22 +2306,69 @@ export class WorkCoordinator {
 			this.#setConfirmation({ kind: 'conflict' });
 			return true;
 		}
+		const intent = this.#confirmIntent(current, draft, decision);
+		if (!intent) {
+			this.#setConfirmation({ kind: 'conflict' });
+			return true;
+		}
 		const body: AnnotationCommand = {
 			target: this.#targetOf(current),
 			expectedRevision: revision,
 			operationId,
-			intent: this.#confirmIntent(current, draft, decision)
+			intent
 		};
 		if (draft && draft.recovery === 'failed') {
 			// The scan behind this confirmation failed: nothing was sent.
 			this.#setConfirmation({ kind: 'idle' });
 			return true;
 		}
+		if (decision.kind === 'saveDiscovery') {
+			if (!draft) return true;
+			const attempt = { saving: decision.localId, next: decision.next, operationId };
+			const persisted = await this.#rememberDiscovery(current, draft, attempt);
+			if (this.#current !== current || epoch !== this.#epoch) return true;
+			if (!persisted) {
+				this.#setConfirmation({ kind: 'unsaved' });
+				return true;
+			}
+			current.discoveryAttempt = attempt;
+		}
 		current.pendingConfirm = body;
 		current.pendingDecision = decision.kind;
 		current.confirmCovers = draft?.sequence ?? 0;
 		await this.#send(epoch, current, body, last);
 		return last || this.#current !== current || !current.stale || !this.#sending();
+	}
+
+	/** Keep the prior discovery and its intended next click together before a write can commit. */
+	async #rememberDiscovery(current: Current, draft: DraftState, attempt: DiscoveryAttempt) {
+		// The user may explicitly save one object after declining device protection.
+		if (draft.protection === 'declined') return !attempt.next;
+		const slot = this.#slot(current);
+		if (!slot || draft.protection !== 'ready') return false;
+		await this.#deviceIdle();
+		if (this.#current !== current) return false;
+		const found = itemContent(current.item, 'annotation');
+		const revision = this.#nextRevision();
+		try {
+			await this.#store().write({
+				key: draftKey(slot.owner, slot.target),
+				schema: draftSchema,
+				owner: slot.owner,
+				target: slot.target,
+				base: baseFingerprint(editSource(current.item), found?.version ?? null, draft.server),
+				revision,
+				updatedAt: this.#now(),
+				payload: payloadFor(cloneContent(draft.local)),
+				discoveryAttempt: attempt
+			});
+		} catch {
+			draft.device = 'failed';
+			return false;
+		}
+		draft.deviceRevision = revision;
+		draft.deviceSequence = draft.sequence;
+		return true;
 	}
 
 	#sending(): boolean {
@@ -2121,6 +2394,27 @@ export class WorkCoordinator {
 		this.#carrying += 1;
 		const result = await this.#api.workCommand(body).finally(() => (this.#carrying -= 1));
 		const outcome = result.ok ? result.value : undefined;
+		if (current.discoveryAttempt && outcome?.outcome === 'committed') {
+			if (this.#current !== current || epoch !== this.#epoch) return;
+			const id = outcome.discoveryId;
+			if (
+				outcome.receipt.operationId !== body.operationId ||
+				!id ||
+				(body.intent.kind !== 'createDiscovery' &&
+					(!('annotationId' in body.intent) || body.intent.annotationId !== id))
+			) {
+				this.#setConfirmation({
+					kind: 'unreachable',
+					operationId: body.operationId,
+					decided: body.intent.kind
+				});
+				return;
+			}
+			current.discoveryReceipt = id;
+			await this.#finishDiscovery(epoch, current, body);
+			return;
+		}
+
 		if (outcome && outcome.outcome !== 'blocked') {
 			current.pendingConfirm = undefined;
 			current.pendingDecision = undefined;
@@ -2146,6 +2440,35 @@ export class WorkCoordinator {
 			void this.#discardDeviceRecord(current, draft, current.confirmCovers);
 			const done = outcome.requiredNextPass ? copy.decisions.corrected : copy.decisions.approved;
 			await this.#advance(epoch, current, done, copy.decisions.next(done), true);
+			return;
+		}
+		if (
+			outcome?.outcome === 'committed' &&
+			current.item.variant === 'overview' &&
+			(body.intent.kind === 'revisitGuide' ||
+				body.intent.kind === 'reconcileCompanion' ||
+				body.intent.kind === 'resolveGuide')
+		) {
+			if (this.#current !== current || epoch !== this.#epoch) return;
+			if (outcome.receipt.operationId !== body.operationId) {
+				current.pendingConfirm = body;
+				current.pendingDecision = kind;
+				this.#setConfirmation({
+					kind: 'unreachable',
+					operationId: body.operationId,
+					decided: body.intent.kind
+				});
+				return;
+			}
+			await this.#discardDeviceRecord(current, draft, current.confirmCovers);
+			if (this.#current !== current || epoch !== this.#epoch) return;
+			const announce =
+				body.intent.kind === 'revisitGuide'
+					? copy.discovery.revisited
+					: body.intent.kind === 'resolveGuide'
+						? copy.discovery.resolved
+						: copy.discovery.reconciled;
+			await this.#display(epoch, current.selection, current.token, current.item, announce);
 			return;
 		}
 		if (outcome?.outcome === 'committed') {
@@ -2204,12 +2527,77 @@ export class WorkCoordinator {
 		}
 		current.pendingConfirm = undefined;
 		current.pendingDecision = undefined;
+		current.discoveryAttempt = undefined;
 		if (failure.kind === 'rejected' && failure.envelope.code === 'conflict') {
 			current.stale = true;
 			if (last) this.#setConfirmation({ kind: 'conflict', envelope: failure.envelope });
 			return;
 		}
 		this.#setConfirmation({ kind: 'failed', failure });
+	}
+
+	async #finishDiscovery(epoch: number, current: Current, body: AnnotationCommand): Promise<void> {
+		const draft = this.draft;
+		const attempt = current.discoveryAttempt;
+		if (
+			this.#current !== current ||
+			this.#epoch !== epoch ||
+			!attempt ||
+			draft?.local.kind !== 'overview' ||
+			!current.discoveryReceipt
+		)
+			return;
+		const leftover = draft.local.changes.filter((change) => change.annotationId !== attempt.saving);
+		const result = await this.#api.displayWork(this.#targetOf(current));
+		if (this.#current !== current || epoch !== this.#epoch) return;
+		if (!result.ok) {
+			if (result.failure.kind === 'rejected' && result.failure.envelope.code === 'conflict')
+				this.#leaseLost(current);
+			else this.#setConfirmation({ kind: 'refreshDiscovery' });
+			return;
+		}
+		const item = result.value;
+		if (
+			item.assignmentId !== current.item.assignmentId ||
+			item.generation !== current.item.generation ||
+			item.imageId !== current.item.imageId ||
+			item.taskId !== current.item.taskId ||
+			item.variant !== 'overview' ||
+			!item.writable ||
+			item.editor?.guide
+		) {
+			this.#leaseLost(current);
+			return;
+		}
+		const found = itemContent(item, 'annotation');
+		if (found?.server.kind !== 'overview' || !item.editor?.conversion) {
+			this.#setConfirmation({ kind: 'refreshDiscovery' });
+			return;
+		}
+		current.pendingConfirm = undefined;
+		current.pendingDecision = undefined;
+		current.discoveryAttempt = undefined;
+		current.discoveryReceipt = undefined;
+		current.item = item;
+		current.revision = item.revision;
+		current.stale = false;
+		draft.original = found.original;
+		draft.server = found.server;
+		draft.local = { kind: 'overview', changes: leftover };
+		draft.sequence += 1;
+		this.view = { kind: 'claimed', item, displayed: true, confirmation: { kind: 'idle' } };
+		this.status =
+			body.intent.kind === 'removeDiscovery'
+				? copy.discovery.removed
+				: leftover.length
+					? copy.discovery.next
+					: copy.discovery.saved;
+		if (!leftover.length && !found.server.changes.length) {
+			draft.serverSequence = draft.sequence;
+			await this.#discardDeviceRecord(current, draft, draft.sequence);
+		} else {
+			this.#persist();
+		}
 	}
 
 	#setConfirmation(confirmation: Confirmation): void {

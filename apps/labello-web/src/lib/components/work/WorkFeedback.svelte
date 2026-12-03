@@ -89,6 +89,15 @@
 				run={() => work.retryDecision(target)}
 			/>
 		</div>
+	{:else if confirmation?.kind === 'refreshDiscovery'}
+		<p role="alert">
+			{copy.discovery.refresh}
+		</p>
+		<OfferedActionButton
+			id="refreshDiscovery"
+			size="sm"
+			run={() => work.refreshDiscovery(target)}
+		/>
 	{:else if confirmation?.kind === 'unsaved'}
 		<p class="text-sm text-lb-ink" role="alert">
 			{unprotected || draft?.device === 'failed' ? copy.stayedUnprotected : copy.stayed}
