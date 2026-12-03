@@ -638,14 +638,42 @@ fn review_summary_uses_submission_author_and_rejects_mismatched_profiles() {
 }
 
 #[test]
-fn migration_review_summary_uses_confirmation_author() {
+fn migration_review_summary_uses_current_round_then_confirmation_with_matching_profile() {
     let ctx = egui::Context::default();
-    let mut app = crate::inspector_presets::build(crate::inspector_presets::InspectorPreset::MigrationReview, &ctx);
+    let mut app = crate::inspector_presets::build(
+        crate::inspector_presets::InspectorPreset::MigrationReview,
+        &ctx,
+    );
     let task = app.work.selected_task_id.clone().unwrap();
-    app.work.current_state.as_mut().unwrap().migration_confirmations.get_mut(&task).unwrap().actor_user_id = "migration-submitter".into();
-    let mut harness = Harness::builder().with_size(egui::vec2(390.0, 844.0)).build_eframe(|_| app);
+    let state = app.work.current_state.as_mut().unwrap();
+    state
+        .migration_confirmations
+        .get_mut(&task)
+        .unwrap()
+        .actor_user_id = "earlier-submitter".into();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(390.0, 844.0))
+        .build_eframe(|_| app);
     harness.run_steps(4);
-    assert!(harness.get_by_label_contains("Review details:").accesskit_node().label().unwrap().contains("Submitted by migration-submitter"));
+    let label = |h: &Harness<'_, LabelloApp>| {
+        h.get_by_label_contains("Review details:")
+            .accesskit_node()
+            .label()
+            .unwrap()
+            .to_string()
+    };
+    assert!(label(&harness).contains("Submitted by @example-submitter"));
+    harness
+        .state_mut()
+        .work
+        .current_state
+        .as_mut()
+        .unwrap()
+        .review_rounds
+        .remove(&task);
+    harness.run_steps(3);
+    assert!(label(&harness).contains("Submitted by earlier-submitter"));
+    assert!(!label(&harness).contains("@example-submitter"));
 }
 
 #[test]

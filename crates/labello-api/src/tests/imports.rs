@@ -1913,3 +1913,162 @@ async fn import_resume_at_capacity_returns_current_offsets_and_rejects_changed_b
     .await;
     assert_eq!(changed.0, StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn parser_diagnostics_expose_only_public_summaries() {
+    for (profile, descriptor, kind, contents, code, summary) in [
+        (
+            "ultralytics_yolo_pose_v1",
+            "dataset.yaml",
+            "yolo_dataset",
+            "path: .\ntrain: images/train\nnames: [person]\nkpt_shape: [1, 3]\nkpt_names:\n  0: [nose]\n",
+            "yolo_keypoint_bounds",
+            "A YOLO keypoint falls outside the image.",
+        ),
+        (
+            "ultralytics_yolo_detect_v1",
+            "dataset.yaml",
+            "yolo_dataset",
+            "names: [\nunclosed: [",
+            "yolo_yaml_invalid",
+            "The YOLO descriptor is invalid.",
+        ),
+        (
+            "coco_instances_gt_v1",
+            "instances.json",
+            "coco_instances",
+            "{",
+            "coco_json_invalid",
+            "The COCO descriptor is invalid.",
+        ),
+    ] {
+        let datasets = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(source.path().join("images/train")).unwrap();
+        std::fs::create_dir_all(source.path().join("labels/train")).unwrap();
+        std::fs::write(source.path().join(descriptor), contents).unwrap();
+        std::fs::write(source.path().join("images/train/a.png"), png_bytes(4, 4)).unwrap();
+        std::fs::write(
+            source.path().join("labels/train/a.txt"),
+            b"0 0.5 0.5 0.5 0.5 1.5 0.3 2\n",
+        )
+        .unwrap();
+        let service = labello_storage::ImportService::new(
+            datasets.path(),
+            labello_storage::ImportConfig {
+                enabled: true,
+                import_roots: vec![labello_storage::ImportRoot {
+                    root_id: "fixture".into(),
+                    path: source.path().into(),
+                    allowed_owners: vec!["admin".into()],
+                }],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let app = router(ApiState::new(datasets.path()).with_import_service(service));
+        let attestations =
+            json!({"groundTruth":true,"exhaustive":true,"coverageScope":[],"provenance":"fixture"});
+        let (status, job) = import_json_request(&app, "POST", "/imports", "admin", Some("create"), json!({
+            "profile":profile, "destinationDatasetId":"synthetic", "destinationName":"Synthetic",
+            "source":{"transport":"server_directory","importRootId":"fixture","relativePath":""},
+            "attestations":attestations
+        })).await;
+        assert_eq!(status, StatusCode::OK, "{code} create");
+        let id = job["importId"].as_str().unwrap();
+        let (status, files) = import_json_request(
+            &app,
+            "POST",
+            &format!("/imports/{id}/source/browse"),
+            "admin",
+            None,
+            json!({"mode":"descriptors","profile":profile}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{code} browse");
+        let file = files["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["relativePath"] == descriptor)
+            .unwrap();
+        let mut selection = json!({"sourceNamespace":"synthetic","descriptors":[{"descriptorFileId":file["fileId"],
+            "kind":kind,"release":"v1","split":"train"}],"selectedSplits":["train"],"selectedCategoryKeys":[]});
+        if kind == "coco_instances" {
+            let (status, images) = import_json_request(
+                &app,
+                "POST",
+                &format!("/imports/{id}/source/browse"),
+                "admin",
+                None,
+                json!({"mode":"images","relativePath":"images/train"}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            selection["descriptors"][0]["imageRootFileId"] = images["entries"][0]["fileId"].clone();
+        }
+        let (status, _) = import_json_request(
+            &app,
+            "POST",
+            &format!("/imports/{id}/seal"),
+            "admin",
+            Some("seal"),
+            json!({"source":selection,"attestations":attestations}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{code} seal");
+        let (status, dry_run) = import_json_request(
+            &app,
+            "POST",
+            &format!("/jobs/import/{id}/dry-run"),
+            "admin",
+            None,
+            json!({"source":selection,"attestations":attestations,"authority":"final"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{code} dry run");
+        let (status, page) = import_json_request(
+            &app,
+            "GET",
+            &format!("/imports/{id}/diagnostics?code={code}"),
+            "admin",
+            None,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{code} diagnostics");
+        let occurrence = &page["diagnostics"][0];
+        assert_eq!(occurrence["code"], code);
+        assert!(occurrence["source"].is_null());
+        // Keep parser-controlled text out of assertion failure output.
+        assert!(
+            occurrence["safeSummary"] == summary,
+            "{code} occurrence summary"
+        );
+        let (status, plan) = import_json_request(
+            &app,
+            "GET",
+            &format!("/imports/{id}/plan"),
+            "admin",
+            None,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{code} plan");
+        let report = plan["report"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["code"] == code)
+            .unwrap();
+        assert!(report["safeSummary"] == summary, "{code} plan summary");
+        let row = dry_run["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["id"] == code)
+            .unwrap();
+        assert!(row["consequence"] == summary, "{code} draft summary");
+    }
+}

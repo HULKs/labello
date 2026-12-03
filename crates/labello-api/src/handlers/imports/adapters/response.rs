@@ -1,3 +1,13 @@
+/// Parser failures in persisted plans can include submitted text, paths or line numbers.
+fn public_diagnostic_summary<'a>(code: &str, stored: &'a str) -> &'a str {
+    match code {
+        "yolo_yaml_invalid" => "The YOLO descriptor is invalid.",
+        "coco_json_invalid" => "The COCO descriptor is invalid.",
+        "yolo_keypoint_bounds" => "A YOLO keypoint falls outside the image.",
+        _ => stored,
+    }
+}
+
 fn client_severity(severity: storage::DiagnosticSeverity) -> client::ImportDiagnosticSeverity {
     match severity {
         storage::DiagnosticSeverity::Error => client::ImportDiagnosticSeverity::Error,
@@ -18,7 +28,7 @@ fn convert_report(plan: &storage::ImportPlan) -> client::ImportPreflightReport {
             severity: client_severity(diagnostic.severity),
             source_profile: client_profile(diagnostic.profile),
             count: diagnostic.count,
-            safe_summary: diagnostic.summary.clone(),
+            safe_summary: public_diagnostic_summary(&diagnostic.code, &diagnostic.summary).into(),
             impact: client::ImportDiagnosticImpact {
                 blocks_commit: diagnostic.blocks_commit,
                 requires_acknowledgement: diagnostic.requires_acknowledgement,
@@ -30,7 +40,7 @@ fn convert_report(plan: &storage::ImportPlan) -> client::ImportPreflightReport {
                 .iter()
                 .map(|example| client::ImportDiagnosticExample {
                     source: Some(convert_source_reference(example)),
-                    safe_summary: diagnostic.summary.clone(),
+                    safe_summary: public_diagnostic_summary(&diagnostic.code, &diagnostic.summary).into(),
                 })
                 .collect(),
         })
@@ -609,7 +619,7 @@ fn convert_diagnostic(
         code: diagnostic.code.clone(),
         severity: client_severity(diagnostic.severity),
         source_profile: client_profile(diagnostic.profile),
-        safe_summary: diagnostic.summary.clone(),
+        safe_summary: public_diagnostic_summary(&diagnostic.code, &diagnostic.summary).into(),
         impact: client::ImportDiagnosticImpact {
             blocks_commit: diagnostic.blocks_commit,
             requires_acknowledgement: diagnostic.requires_acknowledgement,

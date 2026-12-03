@@ -214,13 +214,7 @@ fn project_draft(
                     count: u32::try_from(d.count).map_err(|_| {
                         ApiError::Conflict("diagnostic count exceeds contract limit".into())
                     })?,
-                    consequence: match d.code.as_str() {
-                        // Historical parser messages for these IDs include source text or paths.
-                        "yolo_yaml_invalid" => "The YOLO descriptor is invalid.".into(),
-                        "coco_json_invalid" => "The COCO descriptor is invalid.".into(),
-                        "yolo_keypoint_bounds" => "A YOLO keypoint falls outside the image.".into(),
-                        _ => d.summary.clone(),
-                    },
+                    consequence: public_diagnostic_summary(&d.code, &d.summary).into(),
                     blocking: d.blocks_commit,
                     requires_acknowledgement: d.requires_acknowledgement,
                     acknowledged: d.requires_acknowledgement

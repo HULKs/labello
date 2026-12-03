@@ -373,25 +373,21 @@ pub(crate) async fn get_review_submitters(
     repo.load_image_record(&image_id).await?;
     let image_state = repo.load_image_state(&image_id).await?;
     let accounts = state.server_store.users()?;
-    let mut submitters: std::collections::BTreeMap<_, _> = image_state
+    let tasks: std::collections::BTreeSet<_> = image_state
         .review_rounds
-        .iter()
-        .map(|(task, round)| (task.clone(), round.submitted_by.clone()))
+        .keys()
+        .chain(image_state.migration_confirmations.keys())
         .collect();
-    for (task, confirmation) in &image_state.migration_confirmations {
-        submitters
-            .entry(task.clone())
-            .or_insert_with(|| confirmation.actor_user_id.clone());
-    }
     Ok(Json(
-        submitters
+        tasks
             .into_iter()
+            .filter_map(|task| image_state.review_submitter(task).map(|user| (task, user)))
             .map(|(task_id, user_id)| {
-                let account = accounts.iter().find(|account| account.user_id == user_id);
+                let account = accounts.iter().find(|account| &account.user_id == user_id);
                 labello_client::ReviewSubmitter {
                     image_id: image_id.clone(),
-                    task_id,
-                    user_id,
+                    task_id: task_id.clone(),
+                    user_id: user_id.clone(),
                     github_login: account.and_then(|account| account.github_login.clone()),
                     github_user_id: account.and_then(|account| account.github_user_id.clone()),
                 }
