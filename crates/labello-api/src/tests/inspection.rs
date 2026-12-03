@@ -426,4 +426,11 @@ async fn annotation_pages_preserve_visibility_groups_and_configuration_revision(
     assert_eq!(status, StatusCode::OK);
     let pose = &first["items"][0];
     assert_eq!(pose["annotationId"], "b-pose");
+    assert_eq!(pose["objectGroupId"], "linked");
+    let continuation = format!("{url}&after={}",first["nextAfter"].as_str().unwrap());
+    let (status, second) = read(&continuation).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(second["items"][0]["annotationId"], "c-winner");
+    assert_eq!(second["items"][0]["objectGroupId"], pose["objectGroupId"]);
+    assert!(second["nextAfter"].is_null());
 }

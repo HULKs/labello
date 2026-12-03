@@ -152,6 +152,8 @@ pub(super) struct InspectionAnnotation {
     annotation_id: String,
     workflow_id: String,
     class_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    object_group_id: Option<String>,
     geometry: labello_domain::AnnotationGeometry,
     #[serde(skip_serializing_if = "Option::is_none")]
     edges: Option<Vec<labello_domain::SkeletonEdge>>,
@@ -218,6 +220,7 @@ pub(super) async fn annotations(
             annotation_id: a.annotation_id.to_string(),
             workflow_id: a.task_id.to_string(),
             class_id: a.class_id.to_string(),
+            object_group_id: a.object_group_id.as_ref().map(ToString::to_string),
             geometry: a.geometry.clone(),
             edges: a.geometry.as_skeleton().and_then(|pose| {
                 let pinned = state
