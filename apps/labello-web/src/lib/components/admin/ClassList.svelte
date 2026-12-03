@@ -2,6 +2,7 @@
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import { useConfiguration } from '#lib/admin/configuration-editor.svelte.js';
 	import {
+		classRemoval,
 		newId,
 		newWorkflow,
 		nextColor,
@@ -56,8 +57,7 @@
 	}
 
 	let removing = $state.raw<LabelClass>();
-	const users = (classId: string) =>
-		config.tasks.filter((task) => task.classIds.includes(classId)).length;
+	let asking = $state(false);
 	const missing = (classId: string) =>
 		(['bounding_box', 'skeleton'] as const).filter(
 			(type) =>
@@ -136,7 +136,10 @@
 					size="icon"
 					class="sm:mt-[1.6rem]"
 					aria-label={admin.removeNamed(entry.name || entry.classId)}
-					onclick={() => (removing = entry)}
+					onclick={() => {
+						removing = entry;
+						asking = true;
+					}}
 				>
 					<Trash2Icon class="size-5" strokeWidth={1.75} aria-hidden="true" />
 				</Button>
@@ -165,9 +168,11 @@
 </section>
 
 <ConfirmDialog
-	bind:open={() => !!removing, (open) => !open && (removing = undefined)}
+	bind:open={asking}
 	title={copy.removeClass.title(removing?.name ?? '')}
-	description="{copy.removeClass.body(removing ? users(removing.classId) : 0)} {copy.unsavedOnly}"
+	description="{removing && asking
+		? copy.removeClass.body(classRemoval($state.snapshot(config), removing.classId))
+		: ''} {copy.unsavedOnly}"
 	confirmLabel={admin.remove}
 	onConfirm={() => removing && removeClass(config, removing.classId)}
 />

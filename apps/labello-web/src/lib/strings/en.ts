@@ -1643,14 +1643,31 @@ export const admin = {
 		allowHidden: 'Points can be marked Occluded',
 		allowAbsent: 'Points can be marked Not present',
 		pinned: 'These points can’t change, because recorded poses depend on them.',
+		pinUnknown: 'These points stay locked until it’s known whether recorded poses depend on them.',
+		pinsFailed: 'Couldn’t check which points can change.',
+		pinnedRemoved: (name: string) => `${name} can’t be removed`,
+		restorePoints: 'Use the saved points',
+		restoreWorkflow: 'Put it back',
 		unrecordable:
 			'Poses can’t be recorded in a workflow added here yet. Ask the server operator before people start.',
 		removeClass: {
 			title: (name: string) => `Remove ${name}?`,
-			body: (workflows: number) =>
-				workflows
-					? `This also disables ${workflows === 1 ? 'the workflow that uses' : `the ${workflows} workflows that use`} this class. Saved labels are kept.`
-					: 'No workflow uses this class.'
+			/** What the staged removal does to everything else that uses the class. */
+			body: (effect: { disabled: string[]; unlinked: string[]; models: string[] }) => {
+				const { disabled, unlinked, models } = effect;
+				if (!disabled.length && !unlinked.length && !models.length)
+					return 'No workflow or model uses this class.';
+				return [
+					disabled.length && `This disables ${joinNames(disabled)}.`,
+					unlinked.length &&
+						`${joinNames(unlinked)} ${unlinked.length === 1 ? 'no longer uses' : 'no longer use'} this class.`,
+					models.length &&
+						`${joinNames(models)} ${models.length === 1 ? 'stops' : 'stop'} suggesting it.`,
+					'Saved labels are kept.'
+				]
+					.filter(Boolean)
+					.join(' ');
+			}
 		},
 		removeWorkflow: {
 			title: (name: string) => `Remove ${name}?`,
@@ -1693,6 +1710,9 @@ export const admin = {
 		mapping: 'Model classes',
 		mapTo: (name: string) => `Class for ${name}`,
 		unmapped: 'Not used',
+		chooseClass: 'Choose a class',
+		leaveOut: (count: number) =>
+			count === 1 ? 'Don’t use the class left' : `Don’t use the ${formatCount(count)} classes left`,
 		outputClass: (index: number) => `Model class ${index}`,
 		points: 'Points in model order',
 		pointsHelp: 'Separate the names with commas. They have to match the pose workflow.',
@@ -1795,7 +1815,10 @@ const configurationErrors: Record<
 	duplicateName: () => 'Another point has this name.',
 	duplicateId: () => 'This ID is already used.',
 	invalidId: () => 'Use an ID without slashes.',
+	pinned: () => 'Recorded poses depend on this workflow’s points, so they can’t change.',
+	pinUnknown: () => 'It isn’t known yet whether recorded poses depend on these points.',
 	unknownKeypoint: () => 'This connection names a point that no longer exists.',
+	chooseClasses: () => 'This is another model. Choose a class for each of its classes.',
 	unknownModel: () => 'This model no longer exists. Choose another one.',
 	prelabelSelection: () => 'Choose one model at most.',
 	invalidModel: () => 'Choose an output and map at least one class.',

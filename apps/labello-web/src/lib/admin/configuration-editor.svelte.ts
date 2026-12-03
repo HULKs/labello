@@ -4,12 +4,14 @@ import { statusOf } from '#lib/api/errors.js';
 import type { ApiFailure, ApiResult } from '#lib/api/settle.js';
 import {
 	changesBetween,
+	pinProblems,
 	problems,
 	reapply,
 	same,
 	sectionOf,
 	valueAt,
-	type ConfigurationSection
+	type ConfigurationSection,
+	type Pins
 } from './configuration.js';
 import type { DraftRef, StagedDrafts, StoredDraft } from './recovery.js';
 
@@ -36,6 +38,10 @@ export class ConfigurationEditor {
 	recovering = $state(false);
 	/** Staged changes could not be kept on this device. */
 	unprotected = $state(false);
+	/** Unknown until the dataset's schema is read: saved points stay locked and unsaved. */
+	pins = $state.raw<Pins>(undefined);
+	/** By model: output classes of a newly chosen file that still need a decision. */
+	undecided = $state.raw<Record<string, readonly number[]>>({});
 	#rejected = $state.raw<{ errors: FieldError[]; submitted: Configuration } | null>(null);
 	/** This editor's record on the device, and the records its changes came from. */
 	#kept: DraftRef | undefined;
@@ -55,7 +61,15 @@ export class ConfigurationEditor {
 	readonly errors = $derived.by<FieldError[]>(() => {
 		const staged = this.staged;
 		if (!staged) return [];
-		const found = problems(staged);
+		const found = [
+			...problems(staged),
+			...staged.prelabelConfigs.flatMap((model, index) =>
+				this.undecided[model.configId]?.length
+					? [{ path: `prelabelConfigs[${index}].yolo`, code: 'chooseClasses', params: {} }]
+					: []
+			),
+			...(this.baseline ? pinProblems(this.baseline, staged, this.pins) : [])
+		];
 		const rejected = this.#rejected;
 		if (!rejected) return found;
 		return [
@@ -197,10 +211,22 @@ export class ConfigurationEditor {
 		this.protect();
 	}
 
+	/** Put a workflow's saved points back, or the whole workflow if it was removed. */
+	restorePoints(taskId: string): void {
+		const tasks = this.staged?.tasks;
+		const at = this.baseline?.tasks.findIndex((task) => task.taskId === taskId) ?? -1;
+		if (!tasks || at < 0) return;
+		const saved = structuredClone(this.baseline!.tasks[at]!);
+		const staged = tasks.find((task) => task.taskId === taskId);
+		if (!staged) tasks.splice(at, 0, saved);
+		else Object.assign(staged, { annotationType: saved.annotationType, skeleton: saved.skeleton });
+	}
+
 	/** Drop every staged change, including roles. */
 	discard(): void {
 		const current = this.conflict ?? this.baseline;
 		this.conflict = null;
+		this.undecided = {};
 		if (current) this.#adopt(current);
 		this.protect();
 	}

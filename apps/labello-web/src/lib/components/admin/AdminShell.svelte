@@ -80,6 +80,17 @@
 		return () => removeEventListener('storage', removed);
 	});
 
+	// Says which pose layouts the stored poses are pinned to.
+	const schema = createQuery(() => ({
+		queryKey: dataset.key('schema'),
+		queryFn: async () => unwrap(await api.datasetSchema(datasetId)),
+		enabled: !!dataset.userId
+	}));
+	const pins = $derived(schema.data?.pinnedLayouts);
+	$effect(() => {
+		editor.pins = pins;
+	});
+
 	const people = createQuery(() => ({
 		queryKey: dataset.key('people'),
 		queryFn: async () => unwrap(await api.people(datasetId)),

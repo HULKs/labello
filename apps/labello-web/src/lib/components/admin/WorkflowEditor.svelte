@@ -1,8 +1,7 @@
 <script lang="ts">
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import { useConfiguration } from '#lib/admin/configuration-editor.svelte.js';
-	import { removeWorkflow, suits, type Workflow } from '#lib/admin/configuration.js';
-	import type { DatasetSchema } from '#lib/api/dataset-schema.js';
+	import { locked, removeWorkflow, suits, type Workflow } from '#lib/admin/configuration.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/dialog/index.js';
 	import { Checkbox, Field, Input, Select, Textarea } from '#lib/components/ui/field/index.js';
@@ -12,11 +11,7 @@
 	import { errorText } from './errors.js';
 	import PointsEditor from './PointsEditor.svelte';
 
-	let {
-		task,
-		index,
-		schema
-	}: { task: Workflow; index: number; schema: DatasetSchema | undefined } = $props();
+	let { task, index }: { task: Workflow; index: number } = $props();
 
 	const copy = admin.schema;
 	const configuration = useConfiguration();
@@ -29,12 +24,10 @@
 	const problems = $derived(
 		editor.errors.filter((error) => error.path.startsWith(`${path}.`)).length
 	);
-	const saved = $derived(!!editor.baseline?.tasks.some((entry) => entry.taskId === task.taskId));
-	const pinned = $derived(!!schema?.pinnedLayouts?.includes(task.taskId));
+	const saved = $derived(editor.baseline?.tasks.find((entry) => entry.taskId === task.taskId));
+	const pinned = $derived(locked(saved, editor.pins));
 	/** Storage that pins layouts has no layout for a pose workflow added here. */
-	const unrecordable = $derived(
-		task.annotationType === 'skeleton' && !!schema?.pinnedLayouts && !pinned
-	);
+	const unrecordable = $derived(task.annotationType === 'skeleton' && !!editor.pins && !pinned);
 	const models = $derived(config.prelabelConfigs.filter((model) => suits(model, task)));
 	// New and broken workflows open by themselves.
 	// svelte-ignore state_referenced_locally
@@ -168,6 +161,16 @@
 					<p class="flex items-start gap-2 text-sm lg:col-span-2">
 						<StateGlyph state="warning" class="size-4" />{copy.unrecordable}
 					</p>
+				{/if}
+				{#if errorText(editor, `${path}.skeleton`)}
+					<div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm lg:col-span-2">
+						<p class="text-lb-danger">{errorText(editor, `${path}.skeleton`)}</p>
+						{#if pinned}
+							<Button size="sm" onclick={() => editor.restorePoints(task.taskId)}>
+								{copy.restorePoints}
+							</Button>
+						{/if}
+					</div>
 				{/if}
 				<PointsEditor layout={task.skeleton} path="{path}.skeleton" {pinned} />
 			{/if}

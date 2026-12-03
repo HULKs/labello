@@ -34,8 +34,10 @@
 		editor.errors.filter((error) => error.path.startsWith(`${path}.`)).length
 	);
 	const saved = $derived(
-		!!editor.baseline?.prelabelConfigs.some((entry) => entry.configId === model.configId)
+		editor.baseline?.prelabelConfigs.find((entry) => entry.configId === model.configId)
 	);
+	const savedFile = $derived(saved?.model.location);
+	const savedSpec = $derived(saved?.yolo);
 	// svelte-ignore state_referenced_locally
 	let open = $state(!saved);
 	let removing = $state(false);
@@ -70,10 +72,16 @@
 		const inspection = check.data;
 		if (!inspection?.inputSize || !next.profile) return;
 		const before = model.yolo;
-		if (before?.outputName === next.tensor.name && before.modelDigest === inspection.modelDigest)
+		const isThis = (spec: typeof before) =>
+			spec?.outputName === next.tensor.name && spec.modelDigest === inspection.modelDigest;
+		if (isThis(before)) return;
+		// Back to the saved model: its own mapping still fits.
+		if (savedSpec && (isThis(savedSpec) || (!savedSpec.modelDigest && file === savedFile))) {
+			model.yolo = structuredClone(savedSpec);
+			decided();
 			return;
+		}
 		const { classCount, classNames, keypointCount } = next.profile;
-		const kept = (id: number) => before && mappedClass(before, id);
 		const named = (id: number) =>
 			config.labelClasses.find(
 				(entry) => entry.name.toLowerCase() === classNames[id]?.toLowerCase()
@@ -81,21 +89,17 @@
 		const layout = config.tasks.find(
 			(task) => task.skeleton?.keypoints.length === keypointCount
 		)?.skeleton;
+		// A position in another file can be another class: only names are suggested.
+		const ids = Array.from({ length: classCount }, (_, id) => id);
 		model.yolo = {
 			inputSize: inspection.inputSize,
 			outputName: next.tensor.name,
 			modelDigest: inspection.modelDigest,
 			classCount,
-			classMappings: Array.from({ length: classCount }, (_, modelClassId) => ({
-				modelClassId,
-				// The same position in another file can be another class: its name decides.
-				classId:
-					named(modelClassId) ||
-					(before?.modelDigest === inspection.modelDigest || before?.classCount === classCount
-						? kept(modelClassId)
-						: '') ||
-					''
-			})).filter((mapping) => mapping.classId),
+			classMappings: ids.flatMap((modelClassId) => {
+				const classId = named(modelClassId);
+				return classId ? [{ modelClassId, classId }] : [];
+			}),
 			keypoints:
 				before?.keypoints?.length === keypointCount
 					? before.keypoints
@@ -104,21 +108,27 @@
 							(_, at) => layout?.keypoints[at]?.name ?? `keypoint_${at + 1}`
 						)
 		};
+		decided(before ? ids.filter((id) => !named(id)) : []);
+	}
+	const undecided = $derived(editor.undecided[model.configId] ?? []);
+	function decided(left: readonly number[] = []) {
+		editor.undecided = { ...editor.undecided, [model.configId]: left };
 	}
 	// A saved model keeps its settings until something about it is edited.
 	$effect(() => {
 		const only = output;
-		const fresh = !saved || file !== savedFile;
+		const fresh =
+			!saved || file !== savedFile || model.yolo?.modelDigest !== savedSpec?.modelDigest;
 		if (only && fresh && file === model.model.location) untrack(() => choose(only));
 	});
-	const savedFile = $derived(
-		editor.baseline?.prelabelConfigs.find((entry) => entry.configId === model.configId)?.model
-			.location
-	);
 
 	function map(modelClassId: number, classId: string) {
+		const digest = check.data?.modelDigest;
+		if (!output?.profile || !digest) return;
+		// The file behind this name was replaced since it was mapped.
+		if (model.yolo?.modelDigest && model.yolo.modelDigest !== digest) choose(output);
 		const spec = model.yolo;
-		if (!spec || !output?.profile) return;
+		if (!spec) return;
 		// Older models map classes by position; the first edit names each one.
 		const entries = Array.from({ length: output.profile.classCount }, (_, id) => ({
 			modelClassId: id,
@@ -127,7 +137,9 @@
 		spec.classIds = [];
 		spec.classCount = output.profile.classCount;
 		spec.outputName = output.tensor.name;
+		spec.modelDigest = digest;
 		spec.classMappings = entries.filter((mapping) => mapping.classId);
+		decided(undecided.filter((id) => id !== modelClassId));
 	}
 
 	function remove() {
@@ -259,9 +271,13 @@
 										class="flex-1 basis-40"
 										aria-label={copy.mapTo(label)}
 										bind:value={
-											() => mappedClass(model.yolo!, id) ?? '', (classId) => map(id, classId ?? '')
+											() => (undecided.includes(id) ? '?' : (mappedClass(model.yolo!, id) ?? '')),
+											(classId) => map(id, classId ?? '')
 										}
 									>
+										{#if undecided.includes(id)}
+											<option value="?" disabled>{copy.chooseClass}</option>
+										{/if}
 										<option value="">{copy.unmapped}</option>
 										{#each config.labelClasses as entry (entry.classId)}
 											<option value={entry.classId}>{entry.name}</option>
@@ -270,6 +286,11 @@
 								</li>
 							{/each}
 						</ul>
+						{#if undecided.length}
+							<Button size="sm" class="self-start" onclick={() => decided()}>
+								{copy.leaveOut(undecided.length)}
+							</Button>
+						{/if}
 					</fieldset>
 					{#if output.profile.keypointCount}
 						<Field label={copy.points} help={copy.pointsHelp}>

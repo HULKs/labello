@@ -56,7 +56,9 @@
 
 <fieldset class="flex min-w-0 flex-col gap-3" disabled={pinned}>
 	<legend class="mb-2 text-base font-bold">{copy.points}</legend>
-	{#if pinned}<p class="text-sm text-lb-muted">{copy.pinned}</p>{/if}
+	{#if pinned}
+		<p class="text-sm text-lb-muted">{editor.pins ? copy.pinned : copy.pinUnknown}</p>
+	{/if}
 	{#if errorText(editor, `${path}.keypoints`)}
 		<p class="text-sm text-lb-danger">{errorText(editor, `${path}.keypoints`)}</p>
 	{/if}

@@ -257,6 +257,33 @@ export function problems(config: Configuration): FieldError[] {
 	return found;
 }
 
+/** The workflows whose points can't change; `null` if none can be, `undefined` while unknown. */
+export type Pins = readonly string[] | null | undefined;
+
+/** Whether a saved pose workflow's points may not be edited, or not yet. */
+export function locked(saved: Workflow | undefined, pins: Pins): boolean {
+	if (saved?.annotationType !== 'skeleton' || pins === null) return false;
+	return !pins || pins.includes(saved.taskId);
+}
+
+/**
+ * Staged changes to points that recorded poses depend on. The controls don't
+ * offer them, but restored and reapplied changes may still carry them.
+ */
+export function pinProblems(saved: Configuration, staged: Configuration, pins: Pins): FieldError[] {
+	const code = pins ? 'pinned' : 'pinUnknown';
+	return saved.tasks.flatMap((task) => {
+		if (!locked(task, pins)) return [];
+		const index = staged.tasks.findIndex((entry) => entry.taskId === task.taskId);
+		const params: Record<string, string> = { taskId: task.taskId, name: task.name };
+		if (index < 0) return [{ path: 'tasks', code, params }];
+		const { annotationType, skeleton } = staged.tasks[index]!;
+		return same([annotationType, skeleton], [task.annotationType, task.skeleton])
+			? []
+			: [{ path: `tasks[${index}].skeleton`, code, params }];
+	});
+}
+
 export type ConfigurationSection = 'overview' | 'people' | 'schema' | 'automation' | 'images';
 
 /** The admin section that edits the field at a server path. */
@@ -358,6 +385,9 @@ export function removePoint(layout: PoseLayout, index: number): void {
 	layout.edges = layout.edges.filter((edge) => edge.from !== gone.name && edge.to !== gone.name);
 }
 
+/** How a positional mapping marks an output class that isn't used. */
+const ignored = '-';
+
 /** Removing a class unlinks it. A workflow left without a class can't stay enabled. */
 export function removeClass(config: Configuration, classId: string): void {
 	config.labelClasses = config.labelClasses.filter((entry) => entry.classId !== classId);
@@ -366,11 +396,34 @@ export function removeClass(config: Configuration, classId: string): void {
 		task.classIds = task.classIds.filter((id) => id !== classId);
 		if (!task.classIds.length) task.enabled = false;
 	}
-	for (const model of config.prelabelConfigs)
-		if (model.yolo?.classMappings)
-			model.yolo.classMappings = model.yolo.classMappings.filter(
-				(mapping) => mapping.classId !== classId
-			);
+	for (const { yolo } of config.prelabelConfigs) {
+		if (yolo?.classMappings)
+			yolo.classMappings = yolo.classMappings.filter((mapping) => mapping.classId !== classId);
+		// Older models map by position, which has to stay.
+		if (yolo?.classIds) yolo.classIds = yolo.classIds.map((id) => (id === classId ? ignored : id));
+	}
+}
+
+/** What removing a class would change besides the class, by name. */
+export function classRemoval(config: Configuration, classId: string) {
+	const after = structuredClone(config);
+	removeClass(after, classId);
+	const changed = config.tasks.flatMap((task, at) =>
+		same(task, after.tasks[at])
+			? []
+			: [{ task, disabled: task.enabled && !after.tasks[at]!.enabled }]
+	);
+	const names = (disabled: boolean) =>
+		changed
+			.filter((entry) => entry.disabled === disabled)
+			.map(({ task }) => task.name || task.taskId);
+	return {
+		disabled: names(true),
+		unlinked: names(false),
+		models: config.prelabelConfigs
+			.filter((model, at) => !same(model, after.prelabelConfigs[at]))
+			.map((model) => model.name || model.configId)
+	};
 }
 
 /** Removing a workflow clears the conversions it guides. */
@@ -385,11 +438,10 @@ export function mappedClass(
 	spec: NonNullable<SuggestionModel['yolo']>,
 	modelClassId: number
 ): string | undefined {
-	return (
+	const id =
 		spec.classMappings?.find((mapping) => mapping.modelClassId === modelClassId)?.classId ||
-		spec.classIds?.[modelClassId] ||
-		undefined
-	);
+		spec.classIds?.[modelClassId];
+	return id && id !== ignored ? id : undefined;
 }
 
 /** Whether a workflow can take its suggestions from `model` (docs/prelabels.md). */
