@@ -71,11 +71,11 @@ describe('workspace header', () => {
 			component: WorkspaceStreak,
 			inner: { userId, datasetId: 'robots', name: 'Robots', compact: true, onstatistics: open }
 		});
-		await page
-			.getByRole('button', {
-				name: /5 day streak · 3\/20 annotation items · 30\/30 review items · Flame lit/
-			})
-			.click();
+		const badge = page.getByRole('button', {
+			name: /5 day streak · 3\/20 annotation items · 30\/30 review items · Flame lit/
+		});
+		await expect.element(badge).toBeVisible();
+		badge.element().click();
 		expect(open).toHaveBeenCalledOnce();
 	});
 	it('fetches the next server UTC day and drops the previous day’s counts', async () => {
