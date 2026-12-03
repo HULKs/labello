@@ -80,6 +80,55 @@ test('Statistics counts real images, ranks and lists activity from the server re
 	).toBeVisible();
 });
 
+test('a named contributor’s chart and calendar match the scoped server history', async ({
+	page
+}) => {
+	await signIn(page);
+	const datasetId = 'stats-peers';
+	const [image] = await seedDataset(page, datasetId, 1);
+	await seedBox(page, datasetId, image!, 'peer-box');
+	await ok(page, 'POST', '/datasets/' + datasetId + '/images/' + image + '/admin/events', {
+		json: {
+			payload: {
+				kind: 'review_recorded',
+				review: {
+					reviewId: 'peer-review',
+					target: { targetType: 'annotation_version', annotation_id: 'peer-box', version: 1 },
+					reviewerUserId: 'fixture-reviewer',
+					decision: 'approved',
+					timestamp: new Date().toISOString(),
+					comment: null
+				}
+			}
+		}
+	});
+	await page.goto('/datasets/' + datasetId + '/inspect?stats=' + datasetId);
+	const dialog = page.getByRole('dialog', { name: 'Statistics' });
+	await dialog.getByRole('tab', { name: 'Leaderboard' }).click();
+	await dialog.getByLabel('Ranked by').selectOption('reviewed');
+	await dialog.getByLabel('Period').selectOption('week');
+	await expect(dialog.getByTestId('podium')).toContainText('fixture-reviewer');
+	await dialog.getByRole('tab', { name: 'Activity' }).click();
+	await dialog.getByRole('radio', { name: 'Contributor history' }).click();
+	await expect(dialog.getByLabel('History metric')).toHaveValue('reviewed');
+	const legend = dialog.getByRole('list', { name: 'Contributor values on selected day' });
+	await expect(legend.getByRole('listitem').filter({ hasText: 'fixture-reviewer' })).toContainText(
+		/fixture-reviewer\s+1/
+	);
+	await dialog.getByRole('radio', { name: 'Calendar' }).click();
+	await dialog.getByRole('radio', { name: 'Contributor', exact: true }).click();
+	await dialog
+		.getByRole('combobox', { name: 'Contributor', exact: true })
+		.selectOption('fixture-reviewer');
+	const calendar = dialog.getByRole('region', { name: 'UTC activity calendar' });
+	await expect(calendar).toContainText('1 confirmed item · 0 labeled · 1 reviewed');
+	await calendar.getByRole('button', { name: 'Previous day' }).click();
+	await expect(calendar).toContainText('0 confirmed items · 0 labeled · 0 reviewed');
+	await dialog.getByLabel('Statistics scope').selectOption('all');
+	await expect(dialog.getByRole('radio', { name: 'My activity' })).toBeChecked();
+	await dialog.getByRole('radio', { name: 'Contributor history' }).click();
+	await expect(legend.getByRole('listitem').first()).toBeVisible();
+});
 test('Import uploads a real YOLO folder, checks it live and creates the dataset with one action', async ({
 	page
 }, info) => {
