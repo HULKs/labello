@@ -13,7 +13,7 @@
 | Assistive technology | NVDA with Firefox |
 | Physical input | iPadOS Safari with Apple Pencil, including mixed finger and pen input |
 
-The identities pin the release and the docs-only planning commits above it. Qualification uses the viewport, DPR, 200% zoom, larger-text and keyboard cases in the [UI verification matrix](../../../../ui-design-guidelines.md#verification). Record OS, browser, assistive technology and device versions with the eventual run. Device availability and measured results are still pending.
+The identities pin the release and the docs-only planning commits above it. Qualification uses the viewport, DPR, 200% zoom, larger-text and keyboard cases in the [UI verification matrix](../../../../ui-design-guidelines.md#verification). The [desktop keyboard and pointer results](accessibility.md) record the tested engine versions and the remaining physical-device and assistive-technology checks.
 
 ## Updating a case
 
