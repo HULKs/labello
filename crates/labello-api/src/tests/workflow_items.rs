@@ -1226,7 +1226,8 @@ async fn conversion_discovery_receipts_keep_the_displayed_overview_open() {
     let f = migration_fixture_with_targets(0).await;
     f.repository.upgrade_v4().await.unwrap();
     f.repository.activate_v4().await.unwrap();
-    let state = ApiState::new(f._temp.path());
+    let state = f.state.clone();
+    assert_eq!(activity_counts(&f.app, "annotator").await.counts.annotation_tasks_submitted, 0);
     let repo = state.repo(&"ds".into()).unwrap();
     let input = labello_contract::jobs::ConvertTask {
         dataset_id: "ds".into(),
@@ -1243,7 +1244,7 @@ async fn conversion_discovery_receipts_keep_the_displayed_overview_open() {
     let app = production_router(state);
     let post = async |path: &str, body: Value| {
         let (status,response) = workspace_post(&app,&session,path,body).await;
-        assert_eq!(status,StatusCode::OK);
+        assert_eq!(status,StatusCode::OK,"{path}");
         response
     };
     let tab = post("/workspaces",Value::Null).await;
@@ -1255,6 +1256,10 @@ async fn conversion_discovery_receipts_keep_the_displayed_overview_open() {
     let geometry = |x: f32| json!({"kind":"pose","templateRevision":shown["editor"]["template"]["revision"],"slots":[{"state":"positioned","x":x,"y":0.5}]});
     let command = |view: &Value, id: &str, intent: Value| json!({"target":target,"expectedRevision":view["revision"],"operationId":id,"intent":intent});
     let create = command(&shown,"create",json!({"kind":"createDiscovery","geometry":geometry(0.5)}));
+    let another_tab = post("/workspaces",Value::Null).await;
+    let mut wrong_tab = create.clone();
+    wrong_tab["target"]["workspaceToken"] = another_tab["workspaceToken"].clone();
+    assert_eq!(workspace_post(&app,&session,"/work/command",wrong_tab).await.0,StatusCode::CONFLICT);
     let mut stale = create.clone();
     stale["target"]["generation"] = "0".into();
     assert_eq!(workspace_post(&app,&session,"/work/command",stale).await.0,StatusCode::CONFLICT);
