@@ -417,7 +417,56 @@ function annotationEditor(value: unknown): AnnotationEditor | null {
 		},
 		template: optionalShape(editor.template, 'editor template'),
 		review: optionalShape(editor.review, 'review workspace'),
-		guide: conversionGuide(editor.guide)
+		guide: conversionGuide(editor.guide),
+		conversion: imageConversion(editor.conversion)
+	};
+}
+
+function imageConversion(value: unknown): AnnotationEditor['conversion'] {
+	if (value == null) return null;
+	const image = record(value, 'image conversion');
+	return {
+		guides: list(image.guides, 'canonical guides', (entry) => {
+			const decoded = conversionGuide(entry);
+			if (!decoded) throw new ContractMismatch('canonical guide');
+			return decoded;
+		}),
+		discoveries: list(image.discoveries, 'conversion discoveries', (entry) => {
+			const d = record(entry, 'discovery');
+			return {
+				annotationId: text(d.annotationId, 'discovery'),
+				version: finite(d.version, 'pose version'),
+				companion: member(
+					d.companion,
+					{ derived: true, independent: true, missing: true } as const,
+					'companion'
+				),
+				boxAnnotationId: d.boxAnnotationId == null ? null : text(d.boxAnnotationId, 'companion ID'),
+				boxVersion: d.boxVersion == null ? null : finite(d.boxVersion, 'box version'),
+				derivedFromVersion:
+					d.derivedFromVersion == null ? null : finite(d.derivedFromVersion, 'derived pose version')
+			};
+		}),
+		companionReviews: list(image.companionReviews, 'companion reviews', (entry) => {
+			const receipt = record(entry, 'review receipt');
+			return {
+				annotationId: text(receipt.annotationId, 'box ID'),
+				version: finite(receipt.version, 'box version'),
+				reviewerUserId: text(receipt.reviewerUserId, 'reviewer'),
+				timestamp: text(receipt.timestamp, 'review time'),
+				decision: member(
+					receipt.decision,
+					{ approved: true, rejected: true } as const,
+					'review decision'
+				),
+				pass: member(
+					receipt.pass,
+					{ overview: true, objects: true, legacyWholeImage: true } as const,
+					'review pass'
+				)
+			};
+		}),
+		overviewConfirmed: flag(image.overviewConfirmed, 'Overview confirmation')
 	};
 }
 

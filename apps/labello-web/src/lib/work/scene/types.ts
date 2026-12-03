@@ -14,6 +14,7 @@ import type { WorkContent } from '../content.js';
 
 export interface SceneInput {
 	item: WorkspaceItem;
+	overviewGuide?: NonNullable<NonNullable<WorkspaceItem['editor']>['guide']>;
 	kind: WorkKind;
 	/** What the user sees and edits: the coordinator's `draft.local`. */
 	local: WorkContent;

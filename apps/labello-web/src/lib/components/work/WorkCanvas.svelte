@@ -29,6 +29,7 @@
 	let {
 		datasetId,
 		item,
+		overviewGuide,
 		kind,
 		local,
 		editable,
@@ -48,6 +49,7 @@
 	}: {
 		datasetId: string;
 		item: WorkspaceItem;
+		overviewGuide?: SceneInput['overviewGuide'];
 		kind: WorkKind;
 		local: WorkContent;
 		editable: boolean;
@@ -132,6 +134,7 @@
 			: undefined;
 		const next: SceneInput | undefined = original && {
 			item,
+			overviewGuide,
 			kind,
 			local,
 			original,
@@ -139,7 +142,7 @@
 			labels,
 			showSuppressed
 		};
-		const key = `${item.assignmentId}/${item.imageId}/${editable}/${showSuppressed}`;
+		const key = `${item.assignmentId}/${item.imageId}/${editable}/${showSuppressed}/${overviewGuide?.outputId ?? ''}`;
 		untrack(() => {
 			if (!next) {
 				clear();
@@ -189,7 +192,8 @@
 			loadedBaseline = baseline;
 			guideEditor.load(built.guides ?? { objects: [] });
 			const focus = built.focusId;
-			if (focus && fresh) (current as { select?(id: string): void }).select?.(focus);
+			if (focus && (fresh || overviewGuide))
+				(current as { select?(id: string): void }).select?.(focus);
 			editor = current;
 			report();
 		});

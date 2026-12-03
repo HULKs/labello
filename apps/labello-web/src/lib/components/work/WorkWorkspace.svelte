@@ -102,6 +102,7 @@
 	import StrandedChanges from './StrandedChanges.svelte';
 	import SwitchSuggestion from './SwitchSuggestion.svelte';
 	import TutorialDialog from './TutorialDialog.svelte';
+	import ImageConversion from './ImageConversion.svelte';
 	import WorkCanvas from './WorkCanvas.svelte';
 	import WorkFeedback from './WorkFeedback.svelte';
 	import WorkflowChooser from './WorkflowChooser.svelte';
@@ -323,6 +324,35 @@
 	);
 	// --- conversion: one source box at a time, then the whole image --------------------
 
+	let picked = $state<{ assignment: string; output: string; version: number }>();
+	const imageConversion = $derived(editorProjection?.conversion);
+	const canPick = $derived(
+		kind === 'review' &&
+			pass === 'overview' &&
+			correctable &&
+			!sending &&
+			!!review?.operations.some((operation) => operation.action === 'submitCorrection') &&
+			!reviewBlock(review, 'submitCorrection')
+	);
+	const overviewGuide = $derived(
+		shown && picked?.assignment === shown.assignmentId && kind === 'review' && pass === 'overview'
+			? imageConversion?.guides.find(
+					(g) =>
+						g.outputId === picked?.output &&
+						g.disposition.version === picked.version &&
+						g.disposition.status.kind === 'excluded' &&
+						!g.deleted &&
+						!g.requiresReconciliation
+				)
+			: undefined
+	);
+	function pickGuide(id: string) {
+		const g = imageConversion?.guides.find((g) => g.outputId === id);
+		if (canPick && shown && g) {
+			comparison.set('proposed');
+			picked = { assignment: shown.assignmentId, output: id, version: g.disposition.version };
+		}
+	}
 	const guide = $derived(editorProjection?.guide ?? undefined);
 	/** The annotator's item is one source box to pose or exclude. */
 	const converting = $derived(kind === 'annotation' && !!guide);
@@ -481,7 +511,12 @@
 		return comparisonScene(
 			{
 				originals: editorProjection.annotations,
-				review: localProposal(editorProjection.annotations, review, local, guide)
+				review: localProposal(
+					editorProjection.annotations,
+					review,
+					local,
+					imageConversion?.guides ?? (guide ? [guide] : [])
+				)
 			},
 			{ original, templates },
 			className
@@ -826,6 +861,12 @@
 							''}
 					/>
 				{/if}
+				{#if imageConversion && seen}<ImageConversion
+						image={imageConversion}
+						selectable={canPick}
+						selected={overviewGuide?.outputId}
+						onselect={pickGuide}
+					/>{/if}
 				{#if dispositions.length}
 					<div class="px-4">
 						<DispositionList
@@ -1090,6 +1131,7 @@
 										bind:this={canvas}
 										{datasetId}
 										item={shown}
+										{overviewGuide}
 										{kind}
 										{local}
 										{editable}
