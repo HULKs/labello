@@ -29,18 +29,11 @@ export function discoveryCommand(
 							entry.annotationId === change.annotationId && entry.version === change.expectedVersion
 					)?.geometry
 				: undefined;
+		const pin = change.kind === 'add' ? editor.template : undefined;
 		const revision =
-			change.kind === 'add'
-				? editor.template?.revision
-				: captured?.kind === 'pose'
-					? captured.templateRevision
-					: undefined;
+			pin?.revision ?? (captured?.kind === 'pose' ? captured.templateRevision : undefined);
 		const slotCount =
-			change.kind === 'add'
-				? editor.template?.keypoints.length
-				: captured?.kind === 'pose'
-					? captured.slots.length
-					: undefined;
+			pin?.keypoints.length ?? (captured?.kind === 'pose' ? captured.slots.length : undefined);
 		if (
 			geometry.kind !== 'pose' ||
 			geometry.templateRevision !== revision ||

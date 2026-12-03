@@ -458,16 +458,16 @@
 				? 'editDiscovery'
 				: 'saveDiscovery'
 	);
-	let nextPlacement: string | undefined;
+	let rapidPlacement: ReturnType<typeof rapidDiscovery>;
 	function editCanvas(content: WorkContent) {
 		const rapid = discoveryOverview && seen && shown && rapidDiscovery(shown, local, content);
 		work.edit(target, content);
 		if (rapid && canDecide) {
-			nextPlacement = rapid.next;
+			rapidPlacement = rapid;
 			try {
 				actions.activate(discoveryAction);
 			} finally {
-				nextPlacement = undefined;
+				rapidPlacement = undefined;
 			}
 		}
 	}
@@ -539,8 +539,8 @@
 				pendingDiscovery &&
 				work.decide(seen, {
 					kind: 'saveDiscovery',
-					localId: pendingDiscovery.annotationId,
-					next: nextPlacement
+					localId: rapidPlacement?.saving ?? pendingDiscovery.annotationId,
+					next: rapidPlacement?.next
 				}),
 			enabled: () => canConclude && primary === id
 		});

@@ -74,9 +74,11 @@
 		return navigator.clipboard.writeText(text);
 	}
 
-	function copied(ok: boolean) {
-		if (ok) feedback?.toast(discoveries ? copy.discovery.copied : copy.stranded.copied);
-		else feedback?.toast(copy.stranded.copyFailed, { tone: 'error' });
+	function copyResult(message: string) {
+		return (ok: boolean) => {
+			if (ok) feedback?.toast(message);
+			else feedback?.toast(copy.stranded.copyFailed, { tone: 'error' });
+		};
 	}
 </script>
 
@@ -156,7 +158,7 @@
 					work.copyStranded(
 						entries.map((entry) => entry.id),
 						writeClipboard,
-						copied
+						copyResult(discoveries ? copy.discovery.copied : copy.stranded.copied)
 					)}
 			/>
 			<OfferedActionButton id="discardMyChanges" run={askToDiscard} />

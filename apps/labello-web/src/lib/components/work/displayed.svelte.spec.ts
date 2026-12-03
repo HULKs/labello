@@ -30,7 +30,8 @@ async function mount(
 	taskId: string,
 	held: string[] = [],
 	project?: (item: WorkspaceItem) => WorkspaceItem,
-	data: WorkspaceReads = reads
+	data: WorkspaceReads = reads,
+	variant: WorkspaceItem['variant'] = 'objects'
 ) {
 	const fetch = scenarioFetch('workbench');
 	const sent: AnnotationCommand[] = [];
@@ -54,7 +55,7 @@ async function mount(
 	};
 	const drafts = new MemoryDrafts();
 	const work = new WorkCoordinator(api, { drafts: () => drafts, channel: () => undefined });
-	const selection = { datasetId: 'robots', taskId };
+	const selection = { datasetId: 'robots', taskId, variant };
 	work.follow(selection, 'annotator');
 	work.start(selection);
 	await page.viewport(1440, 900);
@@ -154,6 +155,75 @@ describe('decisions are made on what is displayed', () => {
 		await expect.element(overlay).not.toBeInTheDocument();
 	});
 
+	it('saves before focusing another pending guide and submits only the two displayed box IDs', async () => {
+		const { sent } = await mount(
+			'robot-boxes',
+			[],
+			(item) => {
+				if (!item.editor || item.imageId !== 'frame-3') return item;
+				const first = item.editor.annotations[0]!;
+				const second = {
+					...first,
+					annotationId: 'robot-4',
+					geometry: { kind: 'box' as const, x: 0.64, y: 0.6, width: 0.12, height: 0.18 }
+				};
+				const annotations = [first, second];
+				return {
+					...item,
+					editor: {
+						...item.editor,
+						annotations,
+						companionGuides: annotations.map((box, index) => ({
+							boxAnnotationId: box.annotationId,
+							boxVersion: box.version,
+							skeletonAnnotationId: `source-${index}`,
+							skeletonVersion: 2,
+							keypoints: [
+								{
+									name: 'head',
+									slot: {
+										state: 'positioned' as const,
+										x: index ? 0.68 : 0.34,
+										y: index ? 0.64 : 0.34
+									}
+								}
+							],
+							edges: []
+						}))
+					}
+				};
+			},
+			reads,
+			'overview'
+		);
+		const next = page.getByRole('button', { name: actionCopy.nextCompanionGuide.label });
+		await expect.element(next).toHaveAttribute('aria-disabled', 'true');
+		await expect.element(page.getByText('source-0', { exact: true })).toBeVisible();
+		const left = page.getByLabelText(canvasCopy.fields.x);
+		await left.fill('490');
+		await userEvent.keyboard('{Tab}');
+		await expect.element(next).toHaveAttribute('aria-disabled', 'false');
+		expect(sent.map((c) => c.intent.kind)).toContain('saveDraft');
+		expect(sent.map((c) => c.intent.kind)).not.toContain('confirm');
+		await next.click();
+		await expect
+			.element(page.getByRole('option', { name: /Robot 2/ }))
+			.toHaveAttribute('aria-selected', 'true');
+		await expect.element(next).toHaveAttribute('aria-disabled', 'true');
+		await left.fill('960');
+		await userEvent.keyboard('{Tab}');
+		await page.getByRole('button', { name: actionCopy.submitAndNext.label }).click();
+		await vi.waitFor(() =>
+			expect(sent.find((c) => c.intent.kind === 'confirm')?.intent).toMatchObject({
+				kind: 'confirm',
+				changes: [
+					{ kind: 'edit', annotationId: 'robot-3', expectedVersion: 1 },
+					{ kind: 'edit', annotationId: 'robot-4', expectedVersion: 1 }
+				]
+			})
+		);
+	});
+
 	it('names the active workflow bonus and describes the rewarded pass links', async () => {
 		const api = createLabelloApi({
 			fetch: scenarioFetch('dataAdmin'),
@@ -166,7 +236,9 @@ describe('decisions are made on what is displayed', () => {
 		const received = Date.now();
 		const serverDay = Date.parse('2026-03-02T00:00:00Z');
 		summary.sampledAt = new Date(serverDay).toISOString();
-		summary.data.datasets[0]!.stats.scoringFocus = {
+		const row = summary.data.datasets.find((entry) => entry.datasetId === 'robots');
+		if (!row) throw new Error('Missing workflow dataset');
+		row.stats.scoringFocus = {
 			taskId: 'robot-boxes',
 			boostPercent: 31,
 			ruleVersion: 2,

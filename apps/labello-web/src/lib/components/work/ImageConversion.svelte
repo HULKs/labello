@@ -18,10 +18,16 @@
 		selectable?: boolean;
 		selected?: string;
 		onselect: (id: string) => void;
-		commands?: { work: WorkCoordinator; seen: DisplayedItem; revisit: boolean; reconcile: boolean };
+		commands?: {
+			work: Pick<WorkCoordinator, 'decide'>;
+			seen: DisplayedItem;
+			revisit: boolean;
+			reconcile: boolean;
+		};
 	} = $props();
 	let selectedGroup = $state('');
-	let replacing = $state<ReturnType<typeof reconcile>>();
+	type Discovery = NonNullable<AnnotationEditor['conversion']>['discoveries'][number];
+	let replacing = $state.raw<Discovery>();
 	let dialog = $state(false);
 	let cancel = $state<HTMLElement | null>(null);
 	let opener = $state<HTMLElement | null>(null);
@@ -31,19 +37,22 @@
 	);
 	const chosenRevisit = $derived(chosenGuide && revisit(chosenGuide));
 	const companion = $derived(
-		replacing?.kind === 'reconcileCompanion'
-			? image.discoveries.find((d) => d.annotationId === replacing?.annotationId)
-			: undefined
+		image.discoveries.find((row) => row.annotationId === replacing?.annotationId)
 	);
 	const exact = $derived.by(() => {
-		if (!replacing || !companion) return;
-		const offered = reconcile(companion);
+		if (!commands?.reconcile || !replacing || !companion) return;
 		if (
-			offered &&
-			offered.expectedBoxVersion === replacing.expectedBoxVersion &&
-			offered.expectedSkeletonVersion === replacing.expectedSkeletonVersion
+			companion.version !== replacing.version ||
+			companion.boxAnnotationId !== replacing.boxAnnotationId ||
+			companion.boxVersion !== replacing.boxVersion ||
+			companion.companion !== replacing.companion
 		)
-			return offered;
+			return;
+		return reconcile(companion);
+	});
+	// An invalidated offer must be opened again, even if the same box returns later.
+	$effect(() => {
+		if (dialog && !exact) dialog = false;
 	});
 	const annotated = $derived(
 		image.guides.filter((g) => g.disposition.status.kind === 'annotated').length
@@ -132,7 +141,7 @@
 					variant="secondary"
 					onclick={(event: MouseEvent) => {
 						opener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
-						replacing = reconcile(discovery);
+						replacing = { ...discovery };
 						dialog = true;
 					}}
 				>
@@ -161,6 +170,7 @@
 					id="reconcileCompanion"
 					variant="dangerFilled"
 					label={companion.companion === 'independent' ? 'Replace box' : 'Restore box'}
+					enabled={() => !!exact && dialog}
 					run={() => {
 						work.decide(commands!.seen, exact!);
 						dialog = false;

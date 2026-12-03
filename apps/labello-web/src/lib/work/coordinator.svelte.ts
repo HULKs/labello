@@ -40,7 +40,7 @@ import {
 	type WorkContent
 } from './content.js';
 import { offersConversionAction, pendingCompanions } from './display-context.js';
-import { discoveryCommand, rememberedPlacement } from './discoveries.js';
+import { discoveryCommand, rapidDiscovery, rememberedPlacement } from './discoveries.js';
 import type { ConversionAction } from './display-context.js';
 import { guardCleared, type BarrierState, type GuardResult } from './session-guard.js';
 
@@ -1063,13 +1063,17 @@ export class WorkCoordinator {
 	): void {
 		const text = this.strandedText(ids);
 		if (text === undefined) return;
+		const session = this.#session;
 		void write(text).then(
 			() => {
+				if (session !== this.#session) return;
 				for (const id of ids) this.#settled.add(id);
 				this.stranded = this.stranded.filter((entry) => !ids.includes(entry.id));
 				done?.(true);
 			},
-			() => done?.(false)
+			() => {
+				if (session === this.#session) done?.(false);
+			}
 		);
 	}
 
@@ -1317,10 +1321,11 @@ export class WorkCoordinator {
 	}
 
 	async #leave(departure: WorkspaceDeparture): Promise<void> {
+		const session = this.#session;
 		// Leaving is idempotent; a lost answer is resent with the same body.
 		for (let attempt = 0; attempt < 3; attempt += 1) {
 			const result = await this.#api.leaveWork(departure);
-			if (result.ok || result.failure.kind !== 'unreachable') return;
+			if (result.ok || result.failure.kind !== 'unreachable' || session !== this.#session) return;
 		}
 	}
 
@@ -2047,7 +2052,8 @@ export class WorkCoordinator {
 					base: baseFingerprint(source, found?.version ?? null, draft.server),
 					revision: this.#nextRevision(),
 					updatedAt: this.#now(),
-					payload: payloadFor(cloneContent(draft.local))
+					payload: payloadFor(cloneContent(draft.local)),
+					...(current.discoveryAttempt && { discoveryAttempt: current.discoveryAttempt })
 				};
 				draft.device = 'writing';
 				try {
@@ -2324,10 +2330,16 @@ export class WorkCoordinator {
 		}
 		if (decision.kind === 'saveDiscovery') {
 			if (!draft) return true;
-			const attempt = { saving: decision.localId, next: decision.next, operationId };
+			const local = draft.local;
+			if (local.kind !== 'overview') return true;
+			const saving = local.changes.find((change) => change.annotationId === decision.localId);
+			const rapid =
+				saving && rapidDiscovery(current.item, { kind: 'overview', changes: [saving] }, local);
+			const attempt = { saving: decision.localId, next: decision.next ?? rapid?.next, operationId };
 			const persisted = await this.#rememberDiscovery(current, draft, attempt);
 			if (this.#current !== current || epoch !== this.#epoch) return true;
 			if (!persisted) {
+				current.discoveryAttempt = undefined;
 				this.#setConfirmation({ kind: 'unsaved' });
 				return true;
 			}
@@ -2344,31 +2356,15 @@ export class WorkCoordinator {
 	async #rememberDiscovery(current: Current, draft: DraftState, attempt: DiscoveryAttempt) {
 		// The user may explicitly save one object after declining device protection.
 		if (draft.protection === 'declined') return !attempt.next;
-		const slot = this.#slot(current);
-		if (!slot || draft.protection !== 'ready') return false;
+		if (draft.protection !== 'ready') return false;
+		current.discoveryAttempt = attempt;
+		// The placement may already be durable. Give the marker its own write
+		// sequence and use the same serialized writer as every other draft.
+		draft.sequence += 1;
+		const sequence = draft.sequence;
+		this.#persist();
 		await this.#deviceIdle();
-		if (this.#current !== current) return false;
-		const found = itemContent(current.item, 'annotation');
-		const revision = this.#nextRevision();
-		try {
-			await this.#store().write({
-				key: draftKey(slot.owner, slot.target),
-				schema: draftSchema,
-				owner: slot.owner,
-				target: slot.target,
-				base: baseFingerprint(editSource(current.item), found?.version ?? null, draft.server),
-				revision,
-				updatedAt: this.#now(),
-				payload: payloadFor(cloneContent(draft.local)),
-				discoveryAttempt: attempt
-			});
-		} catch {
-			draft.device = 'failed';
-			return false;
-		}
-		draft.deviceRevision = revision;
-		draft.deviceSequence = draft.sequence;
-		return true;
+		return this.#current === current && draft.deviceSequence >= sequence;
 	}
 
 	#sending(): boolean {
@@ -2394,7 +2390,10 @@ export class WorkCoordinator {
 		this.#carrying += 1;
 		const result = await this.#api.workCommand(body).finally(() => (this.#carrying -= 1));
 		const outcome = result.ok ? result.value : undefined;
-		if (current.discoveryAttempt && outcome?.outcome === 'committed') {
+		if (
+			current.discoveryAttempt?.operationId === body.operationId &&
+			outcome?.outcome === 'committed'
+		) {
 			if (this.#current !== current || epoch !== this.#epoch) return;
 			const id = outcome.discoveryId;
 			if (
@@ -2503,6 +2502,7 @@ export class WorkCoordinator {
 		}
 		if (this.#current !== current) return;
 		if (outcome) {
+			current.discoveryAttempt = undefined;
 			current.pendingConfirm = undefined;
 			current.pendingDecision = undefined;
 			this.#setConfirmation(
@@ -2571,6 +2571,20 @@ export class WorkCoordinator {
 		}
 		const found = itemContent(item, 'annotation');
 		if (found?.server.kind !== 'overview' || !item.editor?.conversion) {
+			this.#setConfirmation({ kind: 'refreshDiscovery' });
+			return;
+		}
+		// A successful HTTP read may still describe a different snapshot.
+		// Consume the staged placement only when this view reflects the receipt.
+		const recorded = item.editor.conversion.discoveries.find(
+			(entry) => entry.annotationId === current.discoveryReceipt
+		);
+		const visible =
+			body.intent.kind === 'removeDiscovery'
+				? !recorded
+				: !!recorded &&
+					(body.intent.kind !== 'editDiscovery' || recorded.version > body.intent.expectedVersion);
+		if (!visible || (attempt.next && !rememberedPlacement(item, draft.local, attempt.next))) {
 			this.#setConfirmation({ kind: 'refreshDiscovery' });
 			return;
 		}

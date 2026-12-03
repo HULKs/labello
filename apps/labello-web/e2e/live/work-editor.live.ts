@@ -90,8 +90,31 @@ test('reacquires the selected guide and creates, edits and removes individual di
 
 	await point(page, 0.31, 0.76);
 	await expect(page.getByRole('button', { name: 'Save discovery', exact: true })).toBeVisible();
-	const first = await onCommand(page, 'createDiscovery', () => point(page, 0.73, 0.77));
-	expect(first).toMatchObject({ outcome: 'committed', discoveryId: expect.any(String) });
+	// The server commits the first discovery, but its response never reaches
+	// this document. The next click must outlive the lost response and lease.
+	let recorded = false;
+	await page.route('**/api/work/command', async (route) => {
+		const body = route.request().postDataJSON() as AnnotationCommand;
+		if (body.intent.kind !== 'createDiscovery') return route.continue();
+		const response = await route.fetch();
+		recorded =
+			response.ok() &&
+			((await response.json()) as AnnotationCommandOutcome).outcome === 'committed';
+		await route.abort('failed');
+	});
+	await point(page, 0.73, 0.77);
+	await expect(page.getByRole('button', { name: /Retry.*Save discovery/i })).toBeVisible();
+	expect(recorded).toBe(true);
+	await page.unroute('**/api/work/command');
+	await page.reload();
+	await page.getByRole('button', { name: /^Start/ }).click();
+	await page.getByRole('button', { name: 'Take over' }).click();
+	await expect(progress(page)).toContainText('1 discovery');
+	const recovery = page.getByTestId('stranded-changes');
+	await expect(recovery).toContainText('The previous save may already be recorded');
+	await expect(recovery).not.toContainText('never reached the server');
+	await recovery.getByRole('radio', { name: 'Select next placement' }).check();
+	await recovery.getByRole('button', { name: 'Use next placement as a draft' }).click();
 	await expect(progress(page)).toContainText('1 discovery');
 	const second = await onCommand(page, 'createDiscovery', () =>
 		page.getByRole('button', { name: 'Save discovery', exact: true }).click()

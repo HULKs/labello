@@ -64,20 +64,21 @@ async function open(
 	shown = editor(),
 	store = new MemoryDrafts(),
 	owner = 'reviewer',
-	generation = claimed.generation
+	generation = claimed.generation,
+	source: WorkspaceItem['source'] = null
 ) {
 	const selection: WorkflowSelection = {
 		datasetId: 'ds',
 		taskId: claimed.taskId,
 		kind,
-		variant: 'overview'
+		variant: source ? 'objects' : 'overview'
 	};
 	const server = { editor: shown, revision: 1, done: false };
 	const item = (): WorkspaceItem => ({
 		...claimed,
-		source: null,
+		source,
 		generation,
-		variant: 'overview',
+		variant: source ? 'objects' : 'overview',
 		writable: true,
 		revision: `r${server.revision}`,
 		editor: server.editor
@@ -85,6 +86,7 @@ async function open(
 	const sent: AnnotationCommand[] = [];
 	const answers: ((body: AnnotationCommand) => ApiResult<AnnotationCommandOutcome> | undefined)[] =
 		[];
+	const displays: ApiResult<WorkspaceItem>[] = [];
 	const ok = (value: unknown) => Promise.resolve({ ok: true, value });
 	const answer = (body: AnnotationCommand) => {
 		sent.push(body);
@@ -98,6 +100,8 @@ async function open(
 		acquireWork: () =>
 			ok(server.done ? { outcome: 'empty' } : { outcome: 'claimed', item: item() }),
 		displayWork: () => {
+			const forced = displays.shift();
+			if (forced) return Promise.resolve(forced);
 			server.revision += 1;
 			return ok(item());
 		},
@@ -124,7 +128,7 @@ async function open(
 	};
 	const confirmation = () => (work.view.kind === 'claimed' ? work.view.confirmation.kind : 'gone');
 	const intents = () => sent.map((body) => body.intent.kind);
-	return { work, server, sent, answers, store, seen, confirmation, intents };
+	return { work, server, sent, answers, displays, store, seen, confirmation, intents };
 }
 
 describe('a decision is made on what is displayed', () => {
@@ -388,6 +392,76 @@ describe('displayed conversion discoveries', () => {
 		expect(server.editor.conversion?.overviewConfirmed).toBe(false);
 	});
 
+	it('re-reads a saved discovery after a failed redisplay without sending the write again', async () => {
+		const { work, seen, sent, answers, displays, confirmation, server } = await open(
+			'annotation',
+			overview()
+		);
+		work.edit(seen(), both);
+		displays.push(lost);
+		answers.push((body) => ({
+			ok: true,
+			value: {
+				outcome: 'committed',
+				discoveryId: 'settled',
+				receipt: { operationId: body.operationId, eventId: 'saved' }
+			}
+		}));
+		work.decide(seen(), { kind: 'saveDiscovery', localId: 'prior', next: 'next' });
+		await vi.waitFor(() => expect(confirmation()).toBe('refreshDiscovery'));
+		work.retryDecision(seen());
+		work.edit(seen(), { kind: 'overview', changes: [] });
+		work.refreshDiscovery(seen());
+		await vi.waitFor(() => expect(confirmation()).toBe('refreshDiscovery'));
+		expect(sent).toHaveLength(1);
+		server.editor.conversion!.discoveries.push({
+			annotationId: 'settled',
+			version: 1,
+			companion: 'derived'
+		});
+		work.refreshDiscovery(seen());
+		await vi.waitFor(() => expect(confirmation()).toBe('idle'));
+		expect(sent).toHaveLength(1);
+		expect(work.draft?.local).toEqual({ kind: 'overview', changes: [next] });
+	});
+
+	it('confirms deletion only for the exact pending companion on the Objects lease', async () => {
+		const projection = editor();
+		projection.review = null;
+		projection.companionGuides = [
+			{
+				boxAnnotationId: 'robot',
+				boxVersion: 1,
+				skeletonAnnotationId: 'pose',
+				skeletonVersion: 2,
+				keypoints: [{ name: 'tip', slot: { state: 'positioned', x: 0.2, y: 0.3 } }],
+				edges: []
+			}
+		];
+		const { work, seen, sent, answers, confirmation } = await open(
+			'annotation',
+			projection,
+			new MemoryDrafts(),
+			'one',
+			'1',
+			{ kind: 'annotation', annotationId: 'robot' }
+		);
+		work.confirm(seen());
+		work.decide(seen(), {
+			kind: 'deleteCompanionBox',
+			annotationId: 'different',
+			expectedVersion: 1
+		});
+		work.decide(seen(), { kind: 'deleteCompanionBox', annotationId: 'robot', expectedVersion: 2 });
+		expect(sent).toEqual([]);
+		answers.push(() => recordedConflict());
+		work.decide(seen(), { kind: 'deleteCompanionBox', annotationId: 'robot', expectedVersion: 1 });
+		await vi.waitFor(() => expect(confirmation()).toBe('conflict'));
+		expect(sent.map((c) => c.intent)).toEqual([
+			{ kind: 'confirm', changes: [{ kind: 'remove', annotationId: 'robot', expectedVersion: 1 }] }
+		]);
+	});
+
 	it('recovers the intended click on an Overview whose saved annotations exceed a short ID field', async () => {
 		const store = new MemoryDrafts();
 		const populated = overview();
@@ -449,6 +523,23 @@ describe('displayed conversion discoveries', () => {
 		expect(sent.map(({ intent }) => intent)).toEqual([
 			{ kind: 'editDiscovery', annotationId: 'existing', expectedVersion: 4, geometry: existing }
 		]);
+	});
+
+	it('keeps the queued click identified when a device write failed before the first send', async () => {
+		const { work, seen, sent, answers, confirmation, store } = await open('annotation', overview());
+		work.edit(seen(), both);
+		await work.settle();
+		store.fail('write');
+		work.decide(seen(), { kind: 'saveDiscovery', localId: 'prior', next: 'next' });
+		await vi.waitFor(() => expect(confirmation()).toBe('unsaved'));
+		expect(sent).toHaveLength(0);
+		answers.push(() => lost);
+		work.decide(seen(), { kind: 'saveDiscovery', localId: 'prior' });
+		await vi.waitFor(() => expect(confirmation()).toBe('unreachable'));
+		expect(store.get([...store.records.keys()][0]!)?.discoveryAttempt).toMatchObject({
+			saving: 'prior',
+			next: 'next'
+		});
 	});
 
 	it('keeps an account change during the durable write from sending the old discovery', async () => {
