@@ -326,6 +326,17 @@
               "minimum": 0
             },
             "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
           }
         ],
         "responses": {
@@ -354,6 +365,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProgressImagePage"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -401,6 +422,17 @@
               "minimum": 0
             },
             "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
           }
         ],
         "responses": {
@@ -417,6 +449,9 @@
             }
           },
           "200": {
+            "description": ""
+          },
+          "409": {
             "description": ""
           }
         },
@@ -473,6 +508,17 @@
               "minimum": 0
             },
             "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
           }
         ],
         "responses": {
@@ -501,6 +547,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/InspectionAnnotations"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -557,6 +613,17 @@
               "minimum": 0
             },
             "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
           }
         ],
         "responses": {
@@ -573,6 +640,9 @@
             }
           },
           "200": {
+            "description": ""
+          },
+          "409": {
             "description": ""
           }
         },
@@ -1056,6 +1126,72 @@
             "description": ""
           },
           "409": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/jobs/import/capabilities": {
+      "get": {
+        "operationId": "importSourceCapabilities",
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportSourceCapabilities"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "importSourceCapabilitiesHead",
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
             "description": ""
           }
         },
@@ -5521,72 +5657,6 @@
         ]
       }
     },
-    "/jobs/import/capabilities": {
-      "get": {
-        "operationId": "importSourceCapabilities",
-        "responses": {
-          "default": {
-            "description": "Safe public error with the request ID from the response header",
-            "headers": {
-              "x-request-id": {
-                "style": "simple",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ImportSourceCapabilities"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ]
-      },
-      "head": {
-        "operationId": "importSourceCapabilitiesHead",
-        "responses": {
-          "default": {
-            "description": "Safe public error with the request ID from the response header",
-            "headers": {
-              "x-request-id": {
-                "style": "simple",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ]
-      }
-    },
     "/jobs/import": {
       "post": {
         "operationId": "startImport",
@@ -9897,6 +9967,12 @@
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -14090,6 +14166,12 @@
               }
             ]
           },
+          "objectGroupId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "workflowId": {
             "type": "string"
           }
@@ -14116,11 +14198,17 @@
               "null"
             ]
           },
+          "revision": {
+            "type": "string"
+          },
           "sequence": {
             "$ref": "#/components/schemas/DecimalU64"
           },
           "workflowStatus": {
-            "type": "object",
+            "type": [
+              "object",
+              "null"
+            ],
             "additionalProperties": {
               "type": "string"
             }
@@ -14128,7 +14216,7 @@
         },
         "required": [
           "sequence",
-          "workflowStatus",
+          "revision",
           "items"
         ]
       },
@@ -15496,7 +15584,7 @@
                 ]
               },
               "revision": {
-                "$ref": "#/components/schemas/DecimalU64"
+                "type": "string"
               },
               "status": {
                 "type": "string",

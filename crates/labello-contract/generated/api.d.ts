@@ -100,6 +100,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/jobs/import/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["importSourceCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["importSourceCapabilitiesHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/presence": {
         parameters: {
             query?: never;
@@ -321,22 +337,6 @@ export interface paths {
         delete?: never;
         options?: never;
         head: operations["exportDiagnosticsHead"];
-        patch?: never;
-        trace?: never;
-    };
-    "/jobs/import/capabilities": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["importSourceCapabilities"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head: operations["importSourceCapabilitiesHead"];
         patch?: never;
         trace?: never;
     };
@@ -1129,6 +1129,7 @@ export interface components {
             after?: string | null;
             /** Format: uint16 */
             limit?: number | null;
+            revision?: string | null;
         };
         /** @enum {string} */
         AnnotationAction: "resolveGuide" | "confirmSuggestion" | "confirmSuggestionDeletion" | "saveDraft" | "confirm" | "skip" | "previous" | "forward" | "leave";
@@ -2143,15 +2144,17 @@ export interface components {
                     }[];
                 };
             };
+            objectGroupId?: string | null;
             workflowId: string;
         };
         InspectionAnnotations: {
             items: components["schemas"]["InspectionAnnotation"][];
             nextAfter?: string | null;
+            revision: string;
             sequence: components["schemas"]["DecimalU64"];
-            workflowStatus: {
+            workflowStatus?: {
                 [key: string]: string;
-            };
+            } | null;
         };
         InspectionMetadata: {
             bytes: components["schemas"]["DecimalU64"];
@@ -2482,7 +2485,7 @@ export interface components {
         } | {
             items: components["schemas"]["ProgressImage"][];
             nextAfter?: string | null;
-            revision: components["schemas"]["DecimalU64"];
+            revision: string;
             /** @constant */
             status: "ready";
         };
@@ -3124,6 +3127,7 @@ export interface operations {
             query?: {
                 after?: string | null;
                 limit?: number | null;
+                revision?: string | null;
             };
             header?: never;
             path: {
@@ -3139,6 +3143,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProgressImagePage"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Safe public error with the request ID from the response header */
@@ -3158,6 +3170,7 @@ export interface operations {
             query?: {
                 after?: string | null;
                 limit?: number | null;
+                revision?: string | null;
             };
             header?: never;
             path: {
@@ -3168,6 +3181,12 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3188,6 +3207,7 @@ export interface operations {
             query?: {
                 after?: string | null;
                 limit?: number | null;
+                revision?: string | null;
             };
             header?: never;
             path: {
@@ -3204,6 +3224,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InspectionAnnotations"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Safe public error with the request ID from the response header */
@@ -3223,6 +3251,7 @@ export interface operations {
             query?: {
                 after?: string | null;
                 limit?: number | null;
+                revision?: string | null;
             };
             header?: never;
             path: {
@@ -3234,6 +3263,12 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3392,6 +3427,60 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    importSourceCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportSourceCapabilities"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    importSourceCapabilitiesHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5221,60 +5310,6 @@ export interface operations {
                 dataset_id: string;
                 job_id: string;
             };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Safe public error with the request ID from the response header */
-            default: {
-                headers: {
-                    "x-request-id": string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    importSourceCapabilities: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ImportSourceCapabilities"];
-                };
-            };
-            /** @description Safe public error with the request ID from the response header */
-            default: {
-                headers: {
-                    "x-request-id": string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    importSourceCapabilitiesHead: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
             cookie?: never;
         };
         requestBody?: never;

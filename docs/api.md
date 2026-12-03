@@ -346,8 +346,10 @@ Dataset-wide `DatasetStats` semantics remain unchanged.
 Dataset members can page the same projection at
 `GET /datasets/{dataset_id}/progress/images`. It returns `building`,
 `unavailable`, or `ready` with a revision and image-ID-ordered items. Use
-`limit` (1–100, default 50) and pass `nextAfter` as `after`. Restart on
-a revision change. Each row gives the number of enabled workflows remaining,
+`limit` (1–100, default 50) and send both `nextAfter` as `after` and the ready page's opaque
+`revision` on continuation. Each published projection has a unique revision,
+including after a server restart. On 409 `staleInspectionCursor`, restart
+at page one. Each row gives the number of enabled workflows remaining,
 review-only and repair flags, and outside-coverage and unknown flags. A null
 remaining count means unknown, excluded, or no enabled workflows. Ready pages
 seek directly into the cached contributions.
@@ -572,13 +574,17 @@ canonical path and completed workflow count. The denominator is the number
 of configured workflows in the page map. Other members receive compact tiles.
 
 Members read `GET /{image_id}/annotations` under the inspect route for
-committed, active box or skeleton geometry and the current `workflowStatus`
-map. Each item identifies its annotation, workflow and class. Skeletons carry
+committed, visible box or skeleton geometry. Overlap suppression uses the
+whole image and the exact-version review priority before pagination. The
+first page includes the configured `workflowStatus` map. Each item identifies
+its annotation, workflow and class, with `objectGroupId` for linked objects. Skeletons carry
 edges from the pinned layout when available, or from the configured legacy
 layout when the keypoint names and order match. Page in ascending
-annotation ID order with `limit` (1–100, default 50) and `nextAfter` as
-`after`. Restart if the decimal-string image sequence changes between pages.
-Reviewers can use this sequence and status map to prepare a return command.
+annotation ID order with `limit` (1–100, default 50). Send `nextAfter` as
+`after` together with the opaque `revision` from the first page. It binds the
+dataset configuration, image ID and image sequence. On 409
+`staleInspectionCursor`, discard the pages and restart. Use the separate
+decimal-string `sequence` for return commands.
 
 Under the same inspect route, `GET /{image_id}/metadata` requires data-admin
 access and returns dimensions, byte size, paths and workflow status on demand.
@@ -798,7 +804,7 @@ replays its response.
 
 | Method and path | Additional contract | Input → output |
 | --- | --- | --- |
-| `GET /jobs/import/capabilities` | Same import-admin and root grants | Availability, `serverRoots` (ID and display name) and decimal-string `uploadChunkBytes` for the job client |
+| `GET /jobs/import/capabilities` | Same import-admin and root grants | Availability, `serverRoots` (ID and display name) and decimal-string `uploadChunkBytes`; responses carry `Cache-Control: private, no-store` |
 | `GET /import-capabilities` | Authorized roots are filtered per actor | No input → `ImportCapabilities` |
 | `POST /import-roots/{root_id}/browse` | Root must be configured for actor | `BrowseServerImportRootRequest` → `ImportBrowsePage` |
 | `GET /imports` | Owned jobs only | No input → `ImportJob[]` |
