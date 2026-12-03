@@ -1,4 +1,5 @@
-import type { ComponentProps } from 'svelte';
+import { activateControl } from '#lib/test/activate-control.js';
+import { tick, type ComponentProps } from 'svelte';
 import { it, expect, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { page } from 'vitest/browser';
@@ -6,6 +7,16 @@ import { createLabelloApi } from '#lib/api/client.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import DataHarness from '#lib/test/DataHarness.svelte';
 import ScopePanel from './ScopePanel.svelte';
+
+async function select(label: string, value: string) {
+	const control = page.getByLabelText(label, { exact: true });
+	await expect.element(control).toBeEnabled();
+	const element = control.element();
+	if (!(element instanceof HTMLSelectElement)) throw new Error('Expected a select');
+	element.value = value;
+	element.dispatchEvent(new Event('change', { bubbles: true }));
+	await tick();
+}
 
 it('requires fresh consent after a stale reset, discloses whole runs, and rereads the matching pause before Resume', async () => {
 	const api = createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
@@ -45,21 +56,21 @@ it('requires fresh consent after a stale reset, discloses whole runs, and reread
 		.poll(() => document.body.innerText.replace(/\s+/g, ' '))
 		.toContain('Cancel 2 whole matching runs');
 	await expect.element(reset).toHaveAttribute('aria-disabled', 'true');
-	await consent.click();
-	await page.getByLabelText('Applies to').selectOptions('model');
+	await activateControl(consent);
+	await select('Applies to', 'model');
 	await expect.element(reset).toHaveAttribute('aria-disabled', 'true');
-	await consent.click();
-	await reset.click();
+	await activateControl(consent);
+	await activateControl(reset);
 	await expect
 		.poll(() => document.body.innerText.replace(/\s+/g, ' '))
 		.toContain('Remove 2 unused prediction results');
 	await expect.element(reset).toHaveAttribute('aria-disabled', 'true');
 	expect(applied).toHaveBeenCalledTimes(1);
-	await consent.click();
-	await reset.click();
+	await activateControl(consent);
+	await activateControl(reset);
 	await expect.element(page.getByText('Paused scopes', { exact: true })).toBeVisible();
-	await page.getByLabelText('Action', { exact: true }).selectOptions('resume');
-	await page.getByRole('button', { name: 'Resume preparation', exact: true }).click();
+	await select('Action', 'resume');
+	await activateControl(page.getByRole('button', { name: 'Resume preparation', exact: true }));
 	await expect.element(page.getByText('Prediction preparation resumed.')).toBeVisible();
 	expect(applied.mock.calls.map(([, body]) => body)).toEqual([
 		{ action: 'reset', scope: { kind: 'model', configId: 'model-a' }, revision: '1' },
@@ -94,8 +105,8 @@ it('retires a pending reset on close and starts a different account without cons
 	const first = await mount('first');
 	const consent = page.getByRole('checkbox', { name: 'I confirm this reset and pause.' });
 	const reset = page.getByRole('button', { name: 'Reset and pause', exact: true });
-	await consent.click();
-	await reset.click();
+	await activateControl(consent);
+	await activateControl(reset);
 	await expect.element(page.getByLabelText('Applies to')).toBeDisabled();
 	expect(write).toHaveBeenCalledTimes(1);
 	await first.unmount();
@@ -137,15 +148,15 @@ it('keeps the identity and update time of a historical pause and resumes the exa
 	for (const text of ['retired-workflow', 'retired-model', 'Run past-run', '09:30 UTC']) {
 		await expect.poll(() => row.query()?.textContent?.replace(/\s+/g, ' ')).toContain(text);
 	}
-	await page.getByLabelText('Action', { exact: true }).selectOptions('resume');
-	await page.getByLabelText('Applies to').selectOptions('dataset');
+	await select('Action', 'resume');
+	await select('Applies to', 'dataset');
 	await expect
 		.poll(() =>
 			reads.mock.calls.some(([, body]) => body.action === 'resume' && body.scope.kind === 'dataset')
 		)
 		.toBe(true);
-	await page.getByLabelText('Applies to').selectOptions('intersection');
-	await page.getByRole('button', { name: 'Resume preparation', exact: true }).click();
+	await select('Applies to', 'intersection');
+	await activateControl(page.getByRole('button', { name: 'Resume preparation', exact: true }));
 	expect(write.mock.calls.map(([, body]) => body)).toEqual([
 		{
 			action: 'resume',

@@ -1,3 +1,4 @@
+import { activateControl } from '#lib/test/activate-control.js';
 import { it, expect, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { page } from 'vitest/browser';
@@ -36,13 +37,13 @@ it('opens at the root, retries a changed page from zero, and selects the returne
 		rootName: 'Granted source',
 		label: 'Browse staged images'
 	});
-	await button('Browse staged images').click();
-	await button('Next page').click();
+	await activateControl(button('Browse staged images'));
+	await activateControl(button('Next page'));
 	await expect.element(page.getByText('The source changed. Showing the first page.')).toBeVisible();
 	expect(button('images/').query()).toBeNull();
 	refreshed.resolve(files('', [folder]));
-	await button('images/').click();
-	await button('ball.png').click();
+	await activateControl(button('images/'));
+	await activateControl(button('ball.png'));
 	expect(onchoose).toHaveBeenCalledWith('images/ball.png', 'image-7');
 	expect(reads).toEqual([
 		['', 0],
@@ -70,11 +71,11 @@ it('aborts pending reads on close and starts a fresh page on reopening', async (
 		folders: true
 	});
 	const trigger = button('Browse folders');
-	await trigger.click();
+	await activateControl(trigger);
 	await expect.poll(() => !!pending).toBe(true);
 	document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 	await expect.poll(() => pending?.aborted).toBe(true);
-	await trigger.click();
+	await activateControl(trigger);
 	await expect.element(page.getByText('No matching entries.')).toBeVisible();
 	finish(files('', [folder]));
 	await tick();
@@ -94,12 +95,12 @@ it('uses the returned offset and starts the chosen second-page directory at zero
 		label: 'Browse folders',
 		folders: true
 	});
-	await button('Browse folders').click();
-	await button('Next page').click();
-	await button('Previous page').click();
-	await button('Next page').click();
-	await button('images/').click();
-	await button('Choose this folder').click();
+	await activateControl(button('Browse folders'));
+	await activateControl(button('Next page'));
+	await activateControl(button('Previous page'));
+	await activateControl(button('Next page'));
+	await activateControl(button('images/'));
+	await activateControl(button('Choose this folder'));
 	expect(read.mock.calls.map(([path, offset]) => [path, offset])).toEqual([
 		['', 0],
 		['', 200],
