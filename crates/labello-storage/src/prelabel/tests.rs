@@ -1,6 +1,29 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+pub(crate) async fn signed_fixture_evidence(
+    datasets_root: &Path,
+    provenance: PrelabelProvenance,
+    predicted_geometry: AnnotationGeometry,
+) -> PrelabelEvidence {
+    let service = PrelabelService::new(
+        datasets_root,
+        datasets_root,
+        PrelabelLimits::default(),
+        Arc::new(Arc::new(Runner::default())),
+    )
+    .await
+    .unwrap();
+    let control = service.lock(&provenance.dataset_id).await.unwrap();
+    let mut evidence = PrelabelEvidence {
+        provenance,
+        predicted_geometry,
+        signature: String::new(),
+    };
+    evidence.signature = predictions::sign(&control.key, &evidence).unwrap();
+    evidence
+}
+
 #[derive(Default)]
 struct Runner {
     calls: AtomicUsize,
@@ -775,8 +798,12 @@ async fn restart_preserves_successful_results_and_exposes_interrupted_work_for_r
     // This is the durable boundary before a worker starts; simulate process loss there.
     {
         let mut control = f.service.lock(&f.dataset).await.unwrap();
-        control.runs[0].summary.phase = PrelabelRunPhase::Running;
-        f.service.persist(&f.dataset, &control).await.unwrap();
+        let mut next = control.clone();
+        next.runs[0].summary.phase = PrelabelRunPhase::Running;
+        f.service
+            .commit(&f.dataset, &mut control, next)
+            .await
+            .unwrap();
     }
     let restarted = PrelabelService::new(
         f.temp.path(),

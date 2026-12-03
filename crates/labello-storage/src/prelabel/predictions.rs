@@ -355,7 +355,7 @@ pub(super) fn result_key(item: &WorkItem) -> Result<String> {
     ))
 }
 
-fn sign<T: Serialize>(key: &[u8; 32], value: &T) -> Result<String> {
+pub(super) fn sign<T: Serialize>(key: &[u8; 32], value: &T) -> Result<String> {
     Ok(blake3::keyed_hash(
         key,
         &serde_json::to_vec(value).map_err(|_| PrelabelFailure::Invalid)?,

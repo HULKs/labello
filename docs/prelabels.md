@@ -218,7 +218,10 @@ remaining hints and existing objects.
 
 Displaying an item records a durable seen event. Config/model changes and resets
 replace unseen unused predictions, including prefetched or claimed items never
-displayed. Previously displayed objects retain their original evidence across
+displayed. Before recording first display, the server compares the captured
+dataset and workflow/model generations with private control. A reset therefore
+takes effect even when the preparation sweep skips that image or the server
+restarts before the sweep. Previously displayed objects retain their original evidence across
 Skip, partial saves, history and restart. An already displayed Overview rejects
 late predictions. Completed work never reopens merely because generation finishes.
 
@@ -261,7 +264,17 @@ Private state lives below `.labello-server/prelabels/<dataset-id>/`.
 `control.json` holds the signing secret, durable generations, pause scopes, run
 progress, and result index. Result files are derived hints. Publication writes
 the complete result before durably indexing it; recovery removes orphan results.
-Reset commits invalidation before deleting files. Preserve control state in full
+The revisioned Predictions scope preview counts matching indexed result files
+(including empty results) and whole ready, running or interrupted jobs that
+contain a matching work item. Reset cancels each affected job in full even if
+it also covers another workflow. Display these counts before confirming. The
+workflow and model filters apply to existing workflow/configuration pairs.
+Resuming one pair leaves other paused pairs alone. Resuming enables new
+preparation and does not restore removed hints or restart canceled jobs.
+
+Reset commits invalidation before deleting files. Once the new control file is
+visible, later preflights, job updates and maintenance retain its generation
+even if the reset request disconnects or syncing the directory reports an error. Preserve control state in full
 backups and use the API for removal rather than hand-editing private files.
 
 The default retention is seven days, with 16 runs, 100000 captured work items,
