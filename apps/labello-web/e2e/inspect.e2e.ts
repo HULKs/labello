@@ -87,6 +87,46 @@ test.describe('inspect', () => {
 		).toBeVisible();
 	});
 
+	test('detail overlays keep a group label and the projected edges as layers are hidden', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0003');
+		const panel = detail(page);
+		await expect(panel.getByRole('heading', { name: 'frame_0003.png' })).toBeVisible();
+		const marks = panel.getByRole('group', { name: 'Committed annotations' });
+		const pose = marks.locator('[data-annotation-id="pose-1"]');
+		await expect(pose).toHaveAccessibleDescription(
+			/Skeletons · Robot pose · .+ · pose-1 · robot-1/
+		);
+		await expect(pose.locator('line')).toHaveCount(1);
+		await expect(pose.locator('ellipse')).toHaveCount(2);
+		await expect(marks.locator('text')).toHaveText('Robot · robot-1');
+		await panel.getByText('Overlays', { exact: true }).click();
+		await panel.getByRole('checkbox', { name: 'Bounding boxes', exact: true }).uncheck();
+		await expect(marks.locator('[data-annotation-id="box-1"]')).toHaveCount(0);
+		await expect(marks.locator('text')).toHaveText('Robot · robot-1');
+		await panel.getByRole('checkbox', { name: /Robot pose/ }).uncheck();
+		await expect(marks).toHaveCount(0);
+		await page.getByRole('button', { name: 'Hide images' }).click();
+		await expect(results(page)).toBeHidden();
+		await page.getByRole('button', { name: 'Show images' }).click();
+		await expect(results(page)).toBeVisible();
+		await page.setViewportSize({ width: 390, height: 844 });
+		const modal = page.getByRole('dialog', { name: 'Overlays' });
+		await expect(modal).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(panel.getByRole('button', { name: 'Overlays' })).toBeFocused();
+		const browse = page.getByRole('button', { name: 'Browse images' });
+		await browse.click();
+		const images = page.getByRole('dialog', { name: 'Images' });
+		await expect(images.getByRole('link', { name: 'frame_0001.png' })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(browse).toBeFocused();
+		await browse.click();
+		await images.getByRole('link', { name: 'frame_0001.png' }).click();
+		await expect(panel.getByRole('heading', { name: 'frame_0001.png' })).toBeFocused();
+		await expect(panel.getByLabel('Committed annotations').locator('line')).toHaveCount(1);
+	});
 	test('returns to review after the image changed, keeping the reason', async ({ page }) => {
 		await page.goto('/datasets/robots/inspect?scenario=inspectStale&image=img-0002');
 		await expect(detail(page).getByRole('heading', { name: 'Workflow status' })).toBeVisible();
@@ -196,6 +236,15 @@ for (const viewport of viewports) {
 			await expect(close).toBeVisible();
 			await expect(detail(page).getByRole('button', { name: 'Next image' })).toBeVisible();
 			expect(await page.evaluate(contentOverflow)).toBeLessThanOrEqual(0);
+			await detail(page).getByText('Overlays', { exact: true }).click();
+			const controls =
+				viewport.width >= 1024 ? detail(page) : page.getByRole('dialog', { name: 'Overlays' });
+			await expect(controls.getByRole('checkbox', { name: /Robot pose/ })).toBeVisible();
+			expect(
+				await page.evaluate(contentOverflow, viewport.width >= 1024 ? 'main' : '[role="dialog"]')
+			).toBeLessThanOrEqual(0);
+			if (viewport.width < 1024)
+				await controls.getByRole('button', { name: 'Close', exact: true }).click();
 			await close.click();
 			await page.getByRole('radio', { name: 'Table' }).click();
 			await expect(page.getByRole('link', { name: 'frame_0001.png' })).toBeVisible();

@@ -511,6 +511,15 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   the identical request even after a reload.
 - Inspect draws committed boxes and skeletons when all annotation pages for the selected image have arrived at the same revision. A stale continuation restarts the read.
 
+Image detail’s Overlays panel intersects geometry, workflow and workflow-status
+selections on the complete annotation revision. Each workflow lists its source
+count and status, including workflows with no marks. Boxes and poses sharing
+an object group have one class/group label. An unrecognized geometry kind is
+listed as unsupported. These display controls leave the image search and the
+committed annotations intact. On wide screens the image list and overlay controls
+collapse independently. On compact screens, Browse images and Overlays open modal drawers.
+Escape returns to the opener. Selecting an image focuses its detail heading.
+
 ## Statistics
 
 `?stats=<datasetId|all>` opens Statistics over any route

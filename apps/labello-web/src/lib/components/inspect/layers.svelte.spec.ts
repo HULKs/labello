@@ -1,0 +1,64 @@
+import { expect, it } from 'vitest';
+import { page } from 'vitest/browser';
+import { render } from 'vitest-browser-svelte';
+import type { ComponentProps } from 'svelte';
+import { createLabelloApi } from '#lib/api/client.js';
+import type { InspectionAnnotations } from '#lib/api/contract.js';
+import { createRendererPalette } from '#lib/design/palette.js';
+import DataHarness from '#lib/test/DataHarness.svelte';
+import InspectionLayers from './InspectionLayers.svelte';
+
+it('intersects all three visibility controls and keeps an unknown geometry identifiable', async () => {
+	const sample = {
+		revision: 'r',
+		sequence: '2',
+		workflowStatus: { boxes: 'completed', poses: 'pending' },
+		items: [
+			{
+				annotationId: 'a',
+				classId: 'ball',
+				workflowId: 'boxes',
+				geometry: { type: 'bounding_box', geometry: { x: 0, y: 0, width: 1, height: 1 } }
+			},
+			{
+				annotationId: 'b',
+				classId: 'ball',
+				workflowId: 'poses',
+				geometry: { type: 'skeleton', geometry: { keypoints: [] } }
+			},
+			{
+				annotationId: 'future-mark',
+				classId: 'ball',
+				workflowId: 'poses',
+				geometry: { type: 'future_shape', geometry: {} }
+			}
+		]
+	} as unknown as InspectionAnnotations;
+	await render(DataHarness<ComponentProps<typeof InspectionLayers>>, {
+		component: InspectionLayers,
+		api: createLabelloApi(),
+		catalog: [],
+		userId: 'member',
+		inner: {
+			sample,
+			datasetId: 'fixture',
+			imageId: 'image',
+			palette: createRendererPalette([]),
+			workflowName: (id: string) => id,
+			compact: true
+		}
+	});
+	const opener = page.getByRole('button', { name: 'Overlays' });
+	await opener.click();
+	const dialog = page.getByRole('dialog', { name: 'Overlays' });
+	await expect.element(dialog.getByText('2 of 3 annotations drawn')).toBeVisible();
+	await expect.element(dialog.getByText(/future-mark.*future_shape \(unsupported\)/)).toBeVisible();
+	await dialog.getByRole('checkbox', { name: 'Skeletons' }).click();
+	await dialog.getByRole('checkbox', { name: /^boxes / }).click();
+	await expect.element(dialog.getByText('0 of 3 annotations drawn')).toBeVisible();
+	await dialog.getByRole('checkbox', { name: 'Skeletons' }).click();
+	await dialog.getByRole('checkbox', { name: 'Pending', exact: true }).click();
+	await expect.element(dialog.getByText('0 of 3 annotations drawn')).toBeVisible();
+	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+	await expect.element(opener).toHaveFocus();
+});

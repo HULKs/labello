@@ -52,3 +52,21 @@ it('discards the first cut and its statuses when the continuation is stale', asy
 	expect(answer.items.map((a) => a.annotationId)).toEqual(['fresh']);
 	expect(answer.workflowStatus).toEqual({ w: 'fresh' });
 });
+
+it('rejects a continuation from another annotation revision and ignores a final response after closing', async () => {
+	const page = (revision: string, nextAfter: string | null): ApiResult<InspectionAnnotations> => ({
+		ok: true,
+		value: { sequence: '2', revision, nextAfter, items: [] }
+	});
+	const ctl = new AbortController();
+	const pages = [page('one', 'anchor'), page('two', null)];
+	await expect(readAnnotations(() => Promise.resolve(pages.shift()!), ctl.signal)).rejects.toThrow(
+		'revision changed'
+	);
+	await expect(
+		readAnnotations(() => {
+			ctl.abort();
+			return Promise.resolve(page('one', null));
+		}, ctl.signal)
+	).rejects.toThrow();
+});
