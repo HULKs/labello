@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { navigateInApp, openWorkflow, openWorkflowForm, signIn } from './seed';
+import { navigateInApp, openWorkflow, openWorkflowForm, signIn, ok, send } from './seed';
 import { upgradedDataset } from './upgraded';
 
 // Packages 32 and 34 against a real dataset on the v4 storage version: a
@@ -66,6 +66,8 @@ test('boxes are converted: one posed, one excluded, then the image submitted', a
 	await panel.getByLabel('Poses go to').selectOption({ label: 'A new workflow' });
 	await panel.getByLabel('New workflow ID').fill('posed-robots');
 	await expect(panel.getByTestId('conversion-summary')).toContainText('Left to pose 2');
+	await expect(panel.getByRole('complementary')).toContainText('Robot boxes (robot-boxes)');
+	await expect(panel.getByRole('complementary')).toContainText('Robot pose (robot-pose)');
 	const start = panel.getByRole('button', { name: 'Start conversion' });
 	await expect(start).toHaveAttribute('aria-disabled', 'false');
 	await start.click();
@@ -74,7 +76,18 @@ test('boxes are converted: one posed, one excluded, then the image submitted', a
 	});
 
 	await openWorkflowForm(page, upgradedDataset);
+	const secondLease = page.waitForResponse(async (response) => {
+		if (
+			!response.url().endsWith('/api/work/acquire') ||
+			!(response.request().postDataJSON() as { prefetch?: boolean }).prefetch
+		)
+			return false;
+		return ((await response.json()) as { outcome: string }).outcome === 'claimed';
+	});
 	await openWorkflow(page, 'posed-robots');
+	await secondLease;
+	const progress = page.getByRole('region', { name: 'Image conversion' });
+	await expect(progress).toContainText('0 of 2 guides resolved');
 	await expect(page.getByTestId('guide-panel')).toContainText('From Robot boxes, box version 1.');
 	await expect(canvas(page).locator('img')).toBeVisible();
 	await placeHead(page);
@@ -83,6 +96,7 @@ test('boxes are converted: one posed, one excluded, then the image submitted', a
 	await decide(page, /Save object/);
 
 	await expect(row(page, 'head')).toContainText('Unanswered');
+	await expect(progress).toContainText('1 of 2 guides resolved');
 	const exclude = page.getByRole('button', { name: 'Exclude object' });
 	await expect(exclude).toHaveAttribute('aria-disabled', 'false');
 	await exclude.click();
@@ -92,6 +106,8 @@ test('boxes are converted: one posed, one excluded, then the image submitted', a
 	await expect(page.getByTestId('work-item')).toHaveCount(0);
 
 	await openWorkflow(page, 'posed-robots', 'Overview');
+	await expect(progress).toContainText('2 of 2 guides resolved');
+	await expect(progress).toContainText('1 posed · 1 excluded');
 	await decide(page, /Submit image/);
 	await expect(page.getByTestId('work-item')).toHaveCount(0);
 
@@ -101,4 +117,62 @@ test('boxes are converted: one posed, one excluded, then the image submitted', a
 	await expect(summary).toContainText('Already posed 1');
 	await expect(summary).toContainText('Excluded 1');
 	await expect(summary).toContainText('Left to pose 0');
+	const history = panel.getByRole('list', { name: 'Conversions' }).getByRole('listitem').first();
+	await expect(history).toContainText('Copied from');
+	await expect(history.locator('time')).toBeVisible();
+	await navigateInApp(page, `/datasets/${upgradedDataset}/review`);
+	await openWorkflow(page, 'posed-robots', 'Objects');
+	// Approve each object before reviewing the complete image.
+	for (let index = 0; index < 2; index++) {
+		await decide(page, /^Approve/);
+	}
+	await openWorkflow(page, 'posed-robots', 'Overview');
+	await progress.getByRole('button', { name: 'Pose source box 2' }).click();
+	await placeHead(page);
+	await page.keyboard.press('n');
+	const command = page.waitForResponse(
+		(r) =>
+			r.url().endsWith('/api/work/command') &&
+			(r.request().postDataJSON() as { intent: { kind: string } }).intent.kind ===
+				'submitCorrection'
+	);
+	await decide(page, /Submit correction/);
+	expect(await (await command).json()).toMatchObject({ outcome: 'reviewed' });
+});
+
+test('v4 pins a newly configured pose workflow and rejects changes to its saved layout', async ({
+	page
+}) => {
+	await signIn(page);
+	const path = `/datasets/${upgradedDataset}/configuration`;
+	const config = (await ok(page, 'GET', path)) as {
+		tasks: Array<{
+			taskId: string;
+			name: string;
+			skeleton?: { keypoints: Array<{ name: string }> };
+		}>;
+	};
+	const pose = structuredClone(config.tasks.find((t) => t.taskId === 'robot-pose')!);
+	pose.taskId = 'configured-pose';
+	pose.name = 'Configured pose';
+	config.tasks.push(pose);
+	const saved = (await ok(page, 'PUT', path, { json: config })) as typeof config;
+	await openWorkflowForm(page, upgradedDataset);
+	await openWorkflow(page, 'Configured pose', 'Overview');
+	await expect(canvas(page).locator('img')).toBeVisible();
+	await blur(page);
+	await page.keyboard.press('n');
+	await placeHead(page);
+	await expect(page.getByTestId('save-status')).toHaveText('Saved to server');
+	for (const remove of [false, true]) {
+		const changed = structuredClone(saved);
+		const index = changed.tasks.findIndex((t) => t.taskId === pose.taskId);
+		if (remove) changed.tasks.splice(index, 1);
+		else changed.tasks[index]!.skeleton!.keypoints.reverse();
+		const result = await send(page, 'PUT', path, { json: changed });
+		expect(result.status).toBe(400);
+		expect(result.body).toMatchObject({
+			fieldErrors: expect.arrayContaining([expect.objectContaining({ code: 'pinnedTemplate' })])
+		});
+	}
 });
