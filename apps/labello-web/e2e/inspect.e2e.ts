@@ -18,7 +18,11 @@ test.describe('inspect', () => {
 		const heading = detail(page).getByRole('heading', { name: 'frame_0003.png' });
 		await expect(heading).toBeFocused();
 		await expect(detail(page).getByRole('heading', { name: 'Workflow status' })).toBeVisible();
-		await expect(detail(page).getByText('Robot pose').first()).toBeVisible();
+		await expect(
+			detail(page)
+				.getByRole('region', { name: 'Workflow status' })
+				.getByText('Robot pose', { exact: true })
+		).toBeVisible();
 		await expect(
 			detail(page).getByRole('list', { name: 'History' }).getByRole('listitem').first()
 		).toBeVisible();
@@ -85,6 +89,144 @@ test.describe('inspect', () => {
 		await expect(
 			detail(page).getByRole('heading', { name: 'This image isn’t in the dataset' })
 		).toBeVisible();
+	});
+
+	test('detail overlays keep a group label and the projected edges as layers are hidden', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0003');
+		const panel = detail(page);
+		await expect(panel.getByRole('heading', { name: 'frame_0003.png' })).toBeVisible();
+		const marks = panel.getByRole('group', { name: 'Committed annotations' });
+		const pose = marks.locator('[data-annotation-id="pose-1"]');
+		await expect(pose).toHaveAccessibleDescription(
+			/Skeletons · Robot pose · .+ · pose-1 · robot-1/
+		);
+		await expect(pose.locator('line')).toHaveCount(1);
+		await expect(pose.locator('ellipse')).toHaveCount(2);
+		await expect(marks.locator('text')).toHaveText('Robot · robot-1');
+		const glyph = marks.locator('[data-class-id="robot"] [data-glyph]');
+		await expect(glyph).toHaveCount(1);
+		const boxShape = await glyph.getAttribute('data-glyph');
+		expect(boxShape).toBeTruthy();
+		await panel.getByText('Overlays', { exact: true }).click();
+		await panel.getByRole('checkbox', { name: 'Bounding boxes', exact: true }).uncheck();
+		await expect(marks.locator('[data-annotation-id="box-1"]')).toHaveCount(0);
+		await expect(marks).toBeInViewport();
+		await expect(marks.locator('text')).toHaveText('Robot · robot-1');
+		await expect(glyph).toHaveCount(1);
+		await expect(glyph).toHaveAttribute('data-glyph', boxShape!);
+		await expect(glyph.locator('path')).toHaveAttribute('stroke', '#000000');
+		const symbol = await glyph.boundingBox();
+		const label = await marks.locator('text').boundingBox();
+		expect(symbol!.x + symbol!.width).toBeLessThan(label!.x);
+		await expect(pose.locator('ellipse')).toHaveCount(2);
+		await panel.getByRole('checkbox', { name: /Robot pose/ }).uncheck();
+		await expect(marks).toHaveCount(0);
+		await page.getByRole('button', { name: 'Hide images' }).click();
+		await expect(results(page)).toBeHidden();
+		await page.getByRole('button', { name: 'Show images' }).click();
+		await expect(results(page)).toBeVisible();
+		await page.setViewportSize({ width: 390, height: 844 });
+		const modal = page.getByRole('dialog', { name: 'Overlays' });
+		await expect(modal).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(panel.getByRole('button', { name: 'Overlays' })).toBeFocused();
+		const browse = page.getByRole('button', { name: 'Browse images' });
+		await browse.click();
+		const images = page.getByRole('dialog', { name: 'Images' });
+		await expect(images.getByRole('link', { name: 'frame_0001.png' })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(browse).toBeFocused();
+		await browse.click();
+		await images.getByRole('link', { name: 'frame_0001.png' }).click();
+		await expect(panel.getByRole('heading', { name: 'frame_0001.png' })).toBeFocused();
+		await expect(panel.getByLabel('Committed annotations').locator('line')).toHaveCount(1);
+	});
+	test('overlay selection stays accurate while the image loads, fails and recovers', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0002');
+		const panel = detail(page);
+		await expect(panel.getByRole('heading', { name: 'frame_0002.png' })).toBeVisible();
+		const preview = await page.evaluateHandle(() => {
+			const send = window.fetch.bind(window);
+			let held: (() => void) | undefined;
+			let refused = false;
+			window.fetch = async (input, init) => {
+				const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+				if (refused || !url.pathname.endsWith('/img-0003/encoded-preview'))
+					return send(input, init);
+				refused = true;
+				await new Promise<void>((resolve) => {
+					held = resolve;
+				});
+				return new Response(null, { status: 503 });
+			};
+			return { pending: () => !!held, fail: () => held?.() };
+		});
+		await results(page).getByRole('link', { name: 'frame_0003.png' }).click();
+		await expect.poll(() => preview.evaluate((control) => control.pending())).toBe(true);
+		await panel.getByText('Overlays', { exact: true }).click();
+		const count = panel.getByText('2 of 2 annotations selected for display', { exact: true });
+		const marks = panel.getByRole('group', { name: 'Committed annotations' });
+		await expect(count).toBeVisible();
+		await expect(marks).toHaveCount(0);
+		await preview.evaluate((control) => control.fail());
+		await expect(panel.getByText('Image preview unavailable')).toBeVisible();
+		await expect(count).toBeVisible();
+		await expect(marks).toHaveCount(0);
+		await panel.getByRole('button', { name: 'Try again', exact: true }).click();
+		await expect(marks.getByRole('img')).toHaveCount(2);
+		await expect(count).toBeVisible();
+	});
+
+	test('switching images cancels a held annotation page and never borrows the previous image’s marks', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0003');
+		const panel = detail(page);
+		const marks = panel.getByRole('group', { name: 'Committed annotations' });
+		await expect(marks.getByRole('img')).toHaveCount(2);
+		const held = await page.evaluateHandle(() => {
+			const send = window.fetch.bind(window);
+			let signal: AbortSignal | undefined;
+			let release: (() => void) | undefined;
+			window.fetch = async (input, init) => {
+				if (
+					!(input instanceof Request) ||
+					!new URL(input.url).pathname.endsWith('/img-0002/annotations')
+				)
+					return send(input, init);
+				const response = await send(input, init);
+				await new Promise<void>((resolve) => {
+					signal = input.signal;
+					release = resolve;
+				});
+				return response;
+			};
+			return {
+				pending: () => !!release,
+				canceled: () => signal?.aborted,
+				release: () => release?.()
+			};
+		});
+		await results(page).getByRole('link', { name: 'frame_0002.png' }).click();
+		await expect.poll(() => held.evaluate((held) => held.pending())).toBe(true);
+		await expect(panel).toHaveAttribute('data-image-id', 'img-0002');
+		await expect(marks).toHaveCount(0);
+		await expect(
+			panel.getByRole('status').filter({ hasText: 'Loading annotations…' })
+		).toBeVisible();
+		await results(page).getByRole('link', { name: 'frame_0004.png' }).click();
+		await expect(panel).toHaveAttribute('data-image-id', 'img-0004');
+		await expect.poll(() => held.evaluate((held) => held.canceled())).toBe(true);
+		await held.evaluate((held) => held.release());
+		await expect(marks.getByRole('img')).toHaveCount(2);
+		await expect(marks.locator('[data-annotation-id="box-1"]')).toHaveAccessibleDescription(
+			'Bounding boxes · Robot boxes · In progress · box-1 · robot-1'
+		);
+		await expect(panel.getByRole('heading', { name: 'frame_0004.png' })).toBeVisible();
 	});
 
 	test('returns to review after the image changed, keeping the reason', async ({ page }) => {
@@ -196,6 +338,17 @@ for (const viewport of viewports) {
 			await expect(close).toBeVisible();
 			await expect(detail(page).getByRole('button', { name: 'Next image' })).toBeVisible();
 			expect(await page.evaluate(contentOverflow)).toBeLessThanOrEqual(0);
+			await detail(page).getByText('Overlays', { exact: true }).click();
+			const controls =
+				viewport.width >= 1024 ? detail(page) : page.getByRole('dialog', { name: 'Overlays' });
+			await expect(controls.getByRole('checkbox', { name: /Robot pose/ })).toBeVisible();
+			await expect
+				.poll(() =>
+					page.evaluate(contentOverflow, viewport.width >= 1024 ? 'main' : '[role="dialog"]')
+				)
+				.toBeLessThanOrEqual(0);
+			if (viewport.width < 1024)
+				await controls.getByRole('button', { name: 'Close', exact: true }).click();
 			await close.click();
 			await page.getByRole('radio', { name: 'Table' }).click();
 			await expect(page.getByRole('link', { name: 'frame_0001.png' })).toBeVisible();

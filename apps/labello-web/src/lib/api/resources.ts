@@ -259,7 +259,8 @@ export interface Resources {
 		annotations(
 			dataset: string,
 			image: string,
-			query: RevisionQuery
+			query: RevisionQuery,
+			signal?: AbortSignal
 		): Promise<ApiResult<InspectionAnnotations>>;
 		list(datasetId: string, query: InspectionQuery): Promise<ApiResult<InspectionPage>>;
 		timeline(
@@ -402,11 +403,12 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 				)
 			),
 		inspect: {
-			annotations: (dataset, image, query) =>
+			annotations: (dataset, image, query, signal) =>
 				watched(
 					settle(
 						() =>
 							client.GET('/datasets/{dataset_id}/inspect/{image_id}/annotations', {
+								signal,
 								params: { ...at(dataset, image), query }
 							}),
 						shaped<InspectionAnnotations>('annotations', {
