@@ -67,6 +67,8 @@ export interface EditingTool<Draft = unknown> extends CanvasTool {
 	readonly objectCount: number;
 	/** Replace the draft from the host (a claim, a recovered draft). Clears undo. */
 	load(draft: Draft): void;
+	/** Replace the draft as one edit that Undo returns from. */
+	replace(draft: Draft): void;
 	select(id: string | undefined): void;
 	undo(): boolean;
 	redo(): boolean;

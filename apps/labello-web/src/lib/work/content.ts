@@ -17,6 +17,7 @@ import type {
 	WorkKind,
 	WorkspaceItem
 } from '#lib/api/contract.js';
+import type { Size } from '#lib/canvas/geometry.js';
 
 export type OverviewContent = { kind: 'overview'; changes: EditorChange[] };
 export type ReviewContent = { kind: 'review'; changes: ReviewChange[]; comment: string | null };
@@ -45,9 +46,89 @@ export function sameContent(a: WorkContent, b: WorkContent): boolean {
 	return canonical(a) === canonical(b);
 }
 
+/**
+ * Whether two contents draw the same: a review's comment is text beside the
+ * canvas, so typing one never reloads the editor or clears its undo history.
+ */
+export function drawsSame(a: WorkContent, b: WorkContent): boolean {
+	if (a.kind === 'review' && b.kind === 'review') {
+		return canonical(a.changes) === canonical(b.changes);
+	}
+	return sameContent(a, b);
+}
+
+/**
+ * `content` on top of a newer projection: its changes expect the versions now
+ * on screen. A change to an object that is gone is dropped.
+ */
+export function onto(content: WorkContent, item: WorkspaceItem): WorkContent {
+	const editor = item.editor;
+	if (!editor || (content.kind !== 'overview' && content.kind !== 'review')) return content;
+	const change = (entry: EditorChange): EditorChange[] => {
+		if (entry.kind === 'add') return [entry];
+		const now = editor.annotations.find(({ annotationId }) => annotationId === entry.annotationId);
+		return now ? [{ ...entry, expectedVersion: now.version }] : [];
+	};
+	if (content.kind === 'overview') return { ...content, changes: content.changes.flatMap(change) };
+	return {
+		...content,
+		changes: content.changes.flatMap((entry): ReviewChange[] => {
+			if (entry.kind === 'annotation')
+				return change(entry.change).map((next) => ({ kind: 'annotation', change: next }));
+			const now = editor.review?.dispositions.find(
+				({ objectGroupId }) => objectGroupId === entry.objectGroupId
+			);
+			return now ? [{ ...entry, expectedVersion: now.version }] : [];
+		})
+	};
+}
+
 /** A plain copy, also of reactive state (which `structuredClone` refuses). */
 export function cloneContent<T extends WorkContent>(content: T): T {
 	return JSON.parse(JSON.stringify(content)) as T;
+}
+
+/**
+ * The one identity a decision is about: what is drawn on screen, not what the
+ * coordinator happens to hold. `WorkCanvas` reports it once it has drawn an
+ * item on that item's own decoded picture. Decisions are enabled only while
+ * it matches the current work item, and the coordinator refuses any other.
+ */
+export interface Displayed {
+	datasetId: string;
+	imageId: string;
+	assignmentId: string;
+	/** `baselineOf` the projection that was drawn. */
+	baseline: string;
+	/** The decoded image's original size, which all geometry is drawn in. */
+	original: Size;
+}
+
+/**
+ * The committed content, with its versions, that a decision on `item`
+ * acknowledges. An Objects pass decides about one object, so others' work on
+ * the same image never invalidates it. The saved draft is not part of it.
+ */
+export function baselineOf(item: WorkspaceItem): string {
+	const { editor, source } = item;
+	if (!editor) return canonical([source ?? null, null]);
+	const guide = editor.guide ?? null;
+	const about = new Set<string>();
+	if (source?.kind === 'annotation') about.add(source.annotationId);
+	if (source?.kind === 'prelabel') about.add(source.suggestionId);
+	if (source?.kind === 'migration' && guide) {
+		about.add(guide.outputId);
+		const { status } = guide.disposition;
+		if (status.kind === 'annotated') about.add(status.annotationId);
+	}
+	return canonical([
+		source ?? null,
+		editor.annotations.filter((entry) => !source || about.has(entry.annotationId)),
+		editor.suggestions.filter((entry) => !source || about.has(entry.suggestionId)),
+		guide,
+		editor.review?.dispositions ?? null,
+		editor.template ?? null
+	]);
 }
 
 export interface ItemContent {
@@ -55,8 +136,12 @@ export interface ItemContent {
 	original: WorkContent;
 	/** What the server holds now: its draft, or the committed content. */
 	server: WorkContent;
-	/** The persisted version of the object, for an Objects pass annotation. */
-	version: number | null;
+	/**
+	 * The committed state the content is relative to: the object's persisted
+	 * version in an Objects pass, `baselineOf` the projection where the content
+	 * is a change list or a converted box's pose.
+	 */
+	version: number | string | null;
 }
 
 /** An empty pose of the pinned template: every slot unanswered. */
@@ -83,7 +168,7 @@ export function itemContent(item: WorkspaceItem, kind: WorkKind): ItemContent | 
 		return {
 			original: { kind: 'review', changes: [], comment: null },
 			server: { kind: 'review', changes: [...review.changes], comment: review.comment ?? null },
-			version: null
+			version: baselineOf(item)
 		};
 	}
 	const source = item.source;
@@ -94,11 +179,11 @@ export function itemContent(item: WorkspaceItem, kind: WorkKind): ItemContent | 
 			original,
 			server:
 				draft?.kind === 'overview' ? { kind: 'overview', changes: [...draft.changes] } : original,
-			version: null
+			version: baselineOf(item)
 		};
 	}
 	let original: EditorGeometry | undefined;
-	let version: number | null = null;
+	let version: number | string | null = null;
 	if (source.kind === 'annotation') {
 		const annotation = editor.annotations.find(
 			(entry) => entry.annotationId === source.annotationId
@@ -121,10 +206,10 @@ export function itemContent(item: WorkspaceItem, kind: WorkKind): ItemContent | 
 				: undefined;
 		if (saved) {
 			original = saved.geometry;
-			version = saved.version;
 		} else {
 			original = emptyPose(item);
 		}
+		version = baselineOf(item);
 	}
 	if (!original) return undefined;
 	const draft = editor.draft;
@@ -151,7 +236,7 @@ export function objectOf(source: ObjectSource | null | undefined): string | unde
  */
 export function baseFingerprint(
 	source: ObjectSource | null | undefined,
-	version: number | null,
+	version: number | string | null,
 	server: WorkContent
 ): string {
 	if (server.kind === 'box' && source) {

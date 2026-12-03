@@ -30,6 +30,7 @@ import {
 } from '#lib/dev/scenarios.js';
 import { work as copy } from '#lib/strings/en.js';
 import { MemoryDrafts } from '#lib/test/memory-drafts.js';
+import { baselineOf } from './content.js';
 import { workSessionGuard } from './session-barrier.js';
 import { sessionGuardContract } from './session-guard.contract.js';
 import {
@@ -37,7 +38,7 @@ import {
 	retryDelay,
 	saveState,
 	serverSaveDelay,
-	type ItemIdentity,
+	type DisplayedItem,
 	type LeaseChannel,
 	type Scheduler,
 	type WorkCoordinatorOptions,
@@ -123,11 +124,16 @@ function begin(work: WorkCoordinator, selection: WorkflowSelection = scenarioSel
 }
 
 /** The object on screen, as the workspace passes it to decisions. */
-function shown(work: WorkCoordinator): ItemIdentity | undefined {
+function shown(work: WorkCoordinator): DisplayedItem | undefined {
 	const view = work.view;
 	const selection = work.selection;
 	if ((view.kind !== 'claimed' && view.kind !== 'readOnly') || !selection) return undefined;
-	return { selection, imageId: view.item.imageId, assignmentId: view.item.assignmentId };
+	return {
+		selection,
+		imageId: view.item.imageId,
+		assignmentId: view.item.assignmentId,
+		baseline: baselineOf(view.item)
+	};
 }
 
 function sent(seen: Request[], path: string) {
@@ -306,7 +312,7 @@ describe('work coordinator: acquisition and confirmation', () => {
 		await vi.waitFor(() =>
 			expect(work.view.kind === 'claimed' && work.view.confirmation.kind).toBe('unreachable')
 		);
-		work.confirm(shown(work));
+		work.retryDecision(shown(work));
 		// The replay returns the original receipt; the next claim is reconciled later.
 		await settled(work, 'retryLater');
 		const texts = await Promise.all(
@@ -1001,7 +1007,7 @@ describe('work coordinator: no edit is lost or silently overwritten (review regr
 		work.edit(shown(work), thirtyFive);
 		expect(work.draft?.local).toEqual(twenty);
 		expect(store.get(key())?.revision).toBe(covered);
-		work.confirm(shown(work));
+		work.retryDecision(shown(work));
 		await settled(work, 'retryLater');
 		const confirms = (await commands(seen)).filter((body) => body.intent.kind === 'confirm');
 		expect(confirms.map((body) => body.intent)).toEqual([
@@ -1031,7 +1037,7 @@ describe('work coordinator: no edit is lost or silently overwritten (review regr
 		// A newer revision reaches this item's record meanwhile (35 %).
 		const newer = { ...stored(thirtyFive), revision: 'newer-edit:1' };
 		store.records.set(key(), newer);
-		work.confirm(shown(work));
+		work.retryDecision(shown(work));
 		await settled(work, 'retryLater');
 		await wait();
 		expect(store.get(key())).toEqual(newer);

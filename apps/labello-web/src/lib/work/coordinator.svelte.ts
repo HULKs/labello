@@ -24,13 +24,15 @@ import {
 	type RecoverableDraft
 } from '#lib/drafts/record.js';
 import { indexedDbDraftStore, type DraftSlot, type DraftStore } from '#lib/drafts/store.js';
-import { work as copy } from '#lib/strings/en.js';
+import { work as copy, type DecidedAs } from '#lib/strings/en.js';
 import {
+	baselineOf,
 	baseFingerprint,
 	cloneContent,
 	isGeometry,
 	itemContent,
 	objectOf,
+	onto,
 	sameContent,
 	type WorkContent
 } from './content.js';
@@ -80,13 +82,24 @@ export interface ItemIdentity {
 	assignmentId: string;
 }
 
+/** An object as it is drawn on screen, which is what a decision acknowledges. */
+export interface DisplayedItem extends ItemIdentity {
+	/** `baselineOf` the projection that was drawn. */
+	baseline: string;
+}
+
 export type Confirmation =
 	| { kind: 'idle' }
 	| { kind: 'sending'; operationId: string; decision?: Decision['kind'] }
-	/** A stale revision: nothing was recorded. */
-	| { kind: 'conflict'; envelope: ErrorEnvelope }
-	/** The outcome is unknown; a retry resends the same command with the same operation ID. */
-	| { kind: 'unreachable'; operationId: string; decision?: Decision['kind'] }
+	/** The item is no longer what the user decided about: nothing was recorded. */
+	| { kind: 'conflict'; envelope?: ErrorEnvelope }
+	/**
+	 * The outcome is unknown. Nothing else may be decided until `retryDecision`
+	 * has resent exactly this command, with its operation ID, and got an answer.
+	 */
+	| { kind: 'unreachable'; operationId: string; decided: DecidedAs }
+	/** Moving past the item would have lost edits the server does not have: it stays. */
+	| { kind: 'unsaved' }
 	| { kind: 'blocked'; reason: AnnotationBlockReason }
 	| { kind: 'failed'; failure: ApiFailure };
 
@@ -336,6 +349,22 @@ function newVisit(): Visit {
 }
 
 const inactive: WorkView = { kind: 'idle' };
+
+/**
+ * Whether a command may have been recorded although it failed: no answer, or
+ * one that is not the server's own (a proxy's error page, a cut-off body).
+ */
+function outcomeUnknown(failure: ApiFailure): boolean {
+	return (
+		failure.kind === 'unreachable' ||
+		(failure.kind === 'unexpected' && (failure.status < 400 || failure.status >= 500))
+	);
+}
+
+/** Whether a decision is a judgement on the object, rather than moving past it. */
+function concludes(decision: Decision): boolean {
+	return decision.kind !== 'skip' && decision.kind !== 'previous' && decision.kind !== 'forward';
+}
 
 /** The draft-save intent for `content`: an annotation draft, or a reviewer's proposal. */
 function saveIntent(content: WorkContent): AnnotationIntent {
@@ -679,6 +708,7 @@ export class WorkCoordinator {
 		const current = this.#current;
 		if (!target || !current || !this.#holds(current.item, target)) return;
 		const draft = this.draft;
+		if (current.pendingConfirm) return;
 		if (!draft || (draft.serverStatus !== 'failed' && draft.serverStatus !== 'unreachable')) return;
 		current.saveAttempts = 0;
 		this.#scheduleSave(0);
@@ -711,16 +741,18 @@ export class WorkCoordinator {
 	 * Confirm the object the user sees. Ignored unless `target` is the
 	 * displayed object of the active workflow on the current route.
 	 */
-	confirm(target: ItemIdentity | undefined): void {
+	confirm(target: DisplayedItem | undefined): void {
 		this.decide(target, { kind: 'confirm' });
 	}
 
 	/**
 	 * Decide on the item the user sees: the primary decision, Skip, Previous,
-	 * forward, or a terminal exclusion. One at a time, like a confirmation:
-	 * a lost answer is resent unchanged by Retry, whatever was asked for.
+	 * forward, or a terminal exclusion. One at a time: while an answer is
+	 * lost, only `retryDecision` may send anything.
+	 * A decision that concludes the item is sent with the versions `target`
+	 * shows, or not at all.
 	 */
-	decide(target: ItemIdentity | undefined, decision: Decision): void {
+	decide(target: DisplayedItem | undefined, decision: Decision): void {
 		const view = this.view;
 		const current = this.#current;
 		if (!target || view.kind !== 'claimed' || !view.displayed || !current) return;
@@ -729,15 +761,35 @@ export class WorkCoordinator {
 		if (draft && (draft.protection === 'reading' || draft.protection === 'readFailed')) return;
 		if (draft?.conflict) return;
 		if (draft && (draft.recovery === 'scanning' || draft.recovery === 'failed')) return;
+		if (concludes(decision) && target.baseline !== baselineOf(current.item)) return;
 		const { confirmation } = view;
 		if (confirmation.kind === 'sending' || confirmation.kind === 'conflict') return;
+		if (current.pendingConfirm) return;
 		this.#cancelSave?.();
 		this.#cancelSave = undefined;
-		// Reuse the unanswered confirmation's operation ID: Retry resends it unchanged.
-		const operationId = current.pendingConfirm?.operationId ?? this.#newOperationId();
-		const kind = current.pendingDecision ?? decision.kind;
-		this.#setConfirmation({ kind: 'sending', operationId, decision: kind });
-		void this.#enqueueInput(() => this.#confirm(this.#epoch, current, operationId, decision));
+		const operationId = this.#newOperationId();
+		this.#setConfirmation({ kind: 'sending', operationId, decision: decision.kind });
+		const local = draft && cloneContent(draft.local);
+		const { baseline } = target;
+		void this.#enqueueInput(() =>
+			this.#confirm(this.#epoch, current, operationId, decision, { baseline, local })
+		);
+	}
+
+	/** Resend the decision whose answer was lost, unchanged, to learn its outcome. */
+	retryDecision(target: ItemIdentity | undefined): void {
+		const view = this.view;
+		const current = this.#current;
+		if (!target || view.kind !== 'claimed' || !current) return;
+		if (!this.#holds(view.item, target) || view.confirmation.kind !== 'unreachable') return;
+		const body = current.pendingConfirm;
+		if (!body) return;
+		this.#setConfirmation({
+			kind: 'sending',
+			operationId: body.operationId,
+			decision: current.pendingDecision
+		});
+		void this.#enqueueInput(() => this.#send(this.#epoch, current, body));
 	}
 
 	/**
@@ -1042,7 +1094,7 @@ export class WorkCoordinator {
 			const token = visit.token;
 			if (!token) return;
 			if (current && draft && draft.sequence > draft.serverSequence && !draft.conflict) {
-				await this.#saveOnce(current, draft);
+				await this.#flush(current, draft);
 			}
 			await this.#leave({
 				datasetId: selection.datasetId,
@@ -1461,6 +1513,9 @@ export class WorkCoordinator {
 		}
 		current.revision = result.value.revision;
 		current.stale = false;
+		// The revision is never newer than what the user sees: objects that changed
+		// meanwhile are shown first, and a decision made on the old ones is refused.
+		if (baselineOf(result.value) !== baselineOf(current.item)) this.#rebase(current, result.value);
 		// A tab that lost this object may have written its own lease's record
 		// since. Awaited, so a confirmation queued behind sees the outcome.
 		await this.#recover(current);
@@ -1475,7 +1530,10 @@ export class WorkCoordinator {
 		if (!draft || !found) return;
 		draft.original = found.original;
 		draft.server = found.server;
-		if (draft.sequence <= draft.serverSequence) draft.local = cloneContent(found.server);
+		draft.local = onto(
+			cloneContent(draft.sequence <= draft.serverSequence ? found.server : draft.local),
+			item
+		);
 		const view = this.view;
 		if (view.kind === 'claimed') this.view = { ...view, item };
 	}
@@ -1563,7 +1621,7 @@ export class WorkCoordinator {
 			return;
 		}
 		const { failure } = result;
-		if (failure.kind === 'unreachable') {
+		if (outcomeUnknown(failure)) {
 			// Keep the command: the retry resends it unchanged with its operation ID.
 			current.pendingSave = pending;
 			draft.serverStatus = 'unreachable';
@@ -1583,6 +1641,19 @@ export class WorkCoordinator {
 		}
 		draft.serverStatus = 'failed';
 		draft.serverFailure = failure;
+	}
+
+	/**
+	 * Save every edit now, the unanswered one first. Resolves to whether the
+	 * server has them all.
+	 */
+	async #flush(current: Current, draft: DraftState): Promise<boolean> {
+		while (draft.sequence > draft.serverSequence) {
+			const before = draft.serverSequence;
+			await this.#saveOnce(current, draft);
+			if (draft.serverSequence === before) return false;
+		}
+		return true;
 	}
 
 	#retrySaveLater(current: Current, draft: DraftState): void {
@@ -1713,8 +1784,10 @@ export class WorkCoordinator {
 					reconcileVersion: this.#reconcileVersion(current)
 				};
 			case 'skip': {
-				// Skip saves partial work and releases the item; a reviewer's skip carries nothing.
-				if (kindOf(current.selection) === 'review' || !local || !changed) {
+				// Skip saves partial work, a return to the original included, and releases
+				// the item. A reviewer's skip carries nothing: their proposal is saved first.
+				const synced = !changed && !!draft && sameContent(draft.local, draft.server);
+				if (kindOf(current.selection) === 'review' || !local || synced) {
 					return { kind: 'skip', draft: null };
 				}
 				const save = saveIntent(cloneContent(local));
@@ -1787,47 +1860,60 @@ export class WorkCoordinator {
 		epoch: number,
 		current: Current,
 		operationId: string,
-		decision: Decision = { kind: 'confirm' }
+		decision: Decision,
+		seen: { baseline: string; local: WorkContent | undefined }
 	): Promise<void> {
 		if (this.#current !== current) return;
 		const draft = this.draft;
-		let body = current.pendingConfirm;
-		if (!body) {
-			if (
-				(decision.kind === 'previous' || decision.kind === 'forward') &&
-				draft &&
-				draft.sequence > draft.serverSequence
-			) {
-				// History moves only between saved items: send the edit first.
-				await this.#saveOnce(current, draft);
-				if (this.#current !== current) return;
-				if (draft.sequence > draft.serverSequence) {
-					this.#setConfirmation({ kind: 'failed', failure: { kind: 'unreachable' } });
-					return;
-				}
-			}
-			const revision = await this.#revision(current);
+		// Neither history nor a reviewer's skip carries a draft: every edit is saved
+		// before the lease goes (REV-18), or the item stays where it is.
+		const carries =
+			concludes(decision) ||
+			(decision.kind === 'skip' && kindOf(current.selection) === 'annotation');
+		if (!carries && draft) {
+			const saved = await this.#flush(current, draft);
 			if (this.#current !== current) return;
-			if (!revision) {
-				this.#setConfirmation({ kind: 'failed', failure: { kind: 'unreachable' } });
+			if (!saved) {
+				this.#setConfirmation({ kind: 'unsaved' });
 				return;
 			}
-			body = {
-				target: this.#targetOf(current),
-				expectedRevision: revision,
-				operationId,
-				intent: this.#confirmIntent(current, draft, decision)
-			};
-			if (draft && draft.recovery === 'failed') {
-				// The scan behind this confirmation failed: nothing was sent.
-				this.#setConfirmation({ kind: 'idle' });
-				return;
-			}
-			current.pendingConfirm = body;
-			current.pendingDecision = decision.kind;
-			current.confirmCovers = draft?.sequence ?? 0;
 		}
-		const kind = current.pendingDecision ?? decision.kind;
+		const revision = await this.#revision(current);
+		if (this.#current !== current) return;
+		if (!revision) {
+			this.#setConfirmation({ kind: 'failed', failure: { kind: 'unreachable' } });
+			return;
+		}
+		if (
+			concludes(decision) &&
+			(baselineOf(current.item) !== seen.baseline ||
+				(!!draft && !!seen.local && !sameContent(draft.local, seen.local)))
+		) {
+			this.#setConfirmation({ kind: 'conflict' });
+			return;
+		}
+		const body: AnnotationCommand = {
+			target: this.#targetOf(current),
+			expectedRevision: revision,
+			operationId,
+			intent: this.#confirmIntent(current, draft, decision)
+		};
+		if (draft && draft.recovery === 'failed') {
+			// The scan behind this confirmation failed: nothing was sent.
+			this.#setConfirmation({ kind: 'idle' });
+			return;
+		}
+		current.pendingConfirm = body;
+		current.pendingDecision = decision.kind;
+		current.confirmCovers = draft?.sequence ?? 0;
+		await this.#send(epoch, current, body);
+	}
+
+	/** Send a decision, first time or again, and act on its answer. */
+	async #send(epoch: number, current: Current, body: AnnotationCommand): Promise<void> {
+		if (this.#current !== current) return;
+		const draft = this.draft;
+		const kind = current.pendingDecision;
 		// The confirmation carries the full content; an unanswered draft save is moot.
 		current.pendingSave = undefined;
 		this.#setConfirmation({ kind: 'sending', operationId: body.operationId, decision: kind });
@@ -1905,8 +1991,15 @@ export class WorkCoordinator {
 		}
 		if (result.ok) return;
 		const { failure } = result;
-		if (failure.kind === 'unreachable') {
-			this.#setConfirmation({ kind: 'unreachable', operationId: body.operationId, decision: kind });
+		if (outcomeUnknown(failure)) {
+			this.#setConfirmation({
+				kind: 'unreachable',
+				operationId: body.operationId,
+				decided:
+					body.intent.kind === 'resolveGuide' && body.intent.disposition.kind === 'exclude'
+						? 'exclude'
+						: body.intent.kind
+			});
 			return;
 		}
 		current.pendingConfirm = undefined;

@@ -76,6 +76,11 @@ export class PolylineEditor implements EditingTool<PolylineDraft> {
 		this.draft = draft;
 		this.#undo = [];
 	}
+	replace(draft: PolylineDraft) {
+		this.#undo.push(this.draft);
+		this.draft = draft;
+		this.#init.onChange?.({ draft, cause: 'edit' });
+	}
 	select(id: string | undefined) {
 		this.selectedId = id;
 	}

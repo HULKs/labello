@@ -35,6 +35,9 @@ export interface Picture {
 
 const encode = encodeURIComponent;
 
+export const sameImage = (a: ImageRef, b: ImageRef): boolean =>
+	a.datasetId === b.datasetId && a.imageId === b.imageId;
+
 export function previewUrl(ref: ImageRef, base = '/api'): string {
 	return `${base}/datasets/${encode(ref.datasetId)}/images/${encode(ref.imageId)}/encoded-preview?profile=data_saver_v1`;
 }
@@ -99,7 +102,10 @@ export class ImageSource {
 	/** Original pixel size: the coordinate space of every object. */
 	original = $state.raw<Size | undefined>();
 	picture = $state.raw<Picture | undefined>();
+	/** The image asked for, which may still be loading. */
 	ref = $state.raw<ImageRef | undefined>();
+	/** The image `picture` and `original` belong to: the pixels on screen. */
+	shown = $state.raw<ImageRef | undefined>();
 	#controller: AbortController | undefined;
 	#detailController: AbortController | undefined;
 	#fetch: ImageFetch;
@@ -123,6 +129,11 @@ export class ImageSource {
 
 	get liveUrls(): number {
 		return this.#live.size;
+	}
+
+	/** Whether the decoded pixels on screen are `ref`'s, not the previous image's. */
+	shows(ref: ImageRef): boolean {
+		return !!this.picture && !!this.shown && sameImage(this.shown, ref);
 	}
 
 	/** Open an image. The current picture stays until the new one is ready. */
@@ -149,11 +160,14 @@ export class ImageSource {
 			if (!decodedMatches(decoded, pixels)) throw new Rejected('dimension mismatch');
 			this.#show({ url, quality: 'preview', pixels });
 			this.original = original;
+			this.shown = ref;
 			this.phase = 'ready';
 			this.detail = original.width * original.height > detailPixelLimit ? 'tooLarge' : 'available';
 		} catch {
 			if (url) this.#release(url);
 			if (controller.signal.aborted) return;
+			// Another image's picture never stands in for one that failed.
+			if (!this.shows(ref)) this.#clear();
 			this.phase = 'failed';
 		}
 	}
@@ -198,11 +212,16 @@ export class ImageSource {
 	dispose(): void {
 		this.#controller?.abort();
 		this.#detailController?.abort();
-		this.picture = undefined;
-		for (const url of [...this.#live]) this.#release(url);
+		this.#clear();
 		this.phase = 'idle';
 		this.ref = undefined;
+	}
+
+	#clear(): void {
+		this.picture = undefined;
+		this.shown = undefined;
 		this.original = undefined;
+		for (const url of [...this.#live]) this.#release(url);
 	}
 
 	#track(blob: Blob): string {

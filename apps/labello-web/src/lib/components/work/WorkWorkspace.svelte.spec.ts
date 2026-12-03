@@ -178,9 +178,9 @@ describe('work workspace', () => {
 	it('offers a retry that reuses the confirmation after a lost response', async () => {
 		await mount('duplicateReceipt');
 		await confirmButton().click();
-		const alert = page.getByRole('alert').filter({ hasText: copy.confirmUnreachable });
+		const alert = page.getByRole('alert').filter({ hasText: copy.unknownOutcome(copy.confirm) });
 		await expect.element(alert).toBeVisible();
-		await alert.getByRole('button', { name: copy.retry }).click();
+		await alert.getByRole('button', { name: copy.retryNamed(copy.confirm) }).click();
 		await expect.element(page.getByRole('heading', { name: copy.empty.title })).toBeVisible();
 	});
 
@@ -190,7 +190,7 @@ describe('work workspace', () => {
 		await left.fill('320');
 		await confirmButton().click();
 		await expect
-			.element(page.getByRole('alert').filter({ hasText: copy.confirmUnreachable }))
+			.element(page.getByRole('alert').filter({ hasText: copy.unknownOutcome(copy.confirm) }))
 			.toBeVisible();
 		await expect.element(left).toBeDisabled();
 		await expect.element(left).toHaveValue('320');

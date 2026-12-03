@@ -18,6 +18,7 @@ const commands = [
 	'reload',
 	'confirm',
 	'decide',
+	'retryDecision',
 	'takeOver',
 	'retrySave',
 	'retryProtection',

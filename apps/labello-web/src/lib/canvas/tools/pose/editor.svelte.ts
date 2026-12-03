@@ -214,6 +214,18 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 		this.#onChange?.({ draft: this.draft, cause: 'edit', edit });
 	}
 
+	replace(draft: PoseDraft): void {
+		if (this.readOnly) return;
+		this.cancel();
+		this.#history.record(this.draft);
+		this.#revision += 1;
+		this.draft = draft;
+		const selected = findPose(draft, this.selectedId);
+		if (selected) this.activeSlot = firstOpenSlot(selected.slots);
+		else this.select(undefined);
+		this.#onChange?.({ draft, cause: 'edit' });
+	}
+
 	undo(): boolean {
 		return this.#restore('undo');
 	}

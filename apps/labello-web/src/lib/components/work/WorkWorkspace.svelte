@@ -57,9 +57,17 @@
 		work as copy,
 		workspace
 	} from '#lib/strings/en.js';
-	import { itemContent, sameContent, type WorkContent } from '#lib/work/content.js';
+	import {
+		baselineOf,
+		drawsSame,
+		itemContent,
+		sameContent,
+		type Displayed,
+		type WorkContent
+	} from '#lib/work/content.js';
 	import {
 		sameSelection,
+		type DisplayedItem,
 		type ItemIdentity,
 		type WorkCoordinator,
 		type WorkflowSelection
@@ -221,6 +229,8 @@
 	const source = new ImageSource({ fetch: imageFetch });
 	const controller = new ViewportController();
 	let editor = $state.raw<EditingTool | undefined>();
+	let displayed = $state.raw<Displayed | undefined>();
+	let canvas = $state<{ reset(original: WorkContent): void }>();
 	const poseEditor = $derived(editor instanceof PoseEditor ? editor : undefined);
 	let showSuppressed = $state(false);
 	let newClass = $state<string | undefined>();
@@ -234,7 +244,7 @@
 	$effect(() => () => source.dispose());
 	$effect(() => {
 		const size = source.original;
-		controller.setImage(size, size ? source.ref?.imageId : undefined);
+		controller.setImage(size, size ? source.shown?.imageId : undefined);
 	});
 	// New objects default to the workflow's first class.
 	$effect(() => {
@@ -251,12 +261,42 @@
 			draft?.recovery === 'scanning' ||
 			draft?.recovery === 'failed'
 	);
-	const canDecide = $derived(
-		!!claimed?.displayed &&
+	/**
+	 * The object on screen, when it is the current work item in its current
+	 * version on its own decoded image. Every decision is made on this.
+	 */
+	const seen = $derived<DisplayedItem | undefined>(
+		target &&
+			shown &&
+			displayed &&
+			displayed.datasetId === datasetId &&
+			displayed.imageId === shown.imageId &&
+			displayed.assignmentId === shown.assignmentId &&
+			displayed.baseline === baselineOf(shown) &&
+			source.shows({ datasetId, imageId: shown.imageId })
+			? { ...target, baseline: displayed.baseline }
+			: undefined
+	);
+	/** Nothing of this item will appear, so the only way on is past it. */
+	const undrawable = $derived(
+		visible && (!module || !adapter || !local || source.phase === 'failed')
+	);
+	/** The item Skip and Previous move past: seen, or impossible to see. */
+	const passable = $derived<DisplayedItem | undefined>(
+		seen ?? (undrawable && target && shown ? { ...target, baseline: baselineOf(shown) } : undefined)
+	);
+	const canPass = $derived(
+		!!passable &&
+			!!claimed?.displayed &&
 			!protecting &&
 			confirmation?.kind !== 'sending' &&
+			// A lost answer leaves one command: Retry of that decision.
+			confirmation?.kind !== 'unreachable' &&
 			confirmation?.kind !== 'conflict'
 	);
+	const canDecide = $derived(canPass && !!seen);
+	/** A reviewer's typed corrections, like drawn ones, are to what is on screen. */
+	const correctable = $derived(editable && !!seen);
 	const sending = $derived(confirmation?.kind === 'sending');
 
 	const objectCount = $derived.by(() => {
@@ -349,41 +389,39 @@
 	];
 	const canConclude = $derived(
 		canDecide &&
-			// A reviewer never decides about an image or object that is not on screen (REV-07).
-			(kind !== 'review' || (!!source.picture && !!editor)) &&
 			!reviewBlocked &&
 			!unfinished &&
 			!(kind === 'review' && reviewChanged && commentTooLong)
 	);
 	for (const id of primaries) {
 		offerAction(id, {
-			run: () => work.confirm(target),
+			run: () => work.confirm(seen),
 			enabled: () => canConclude && primary === id
 		});
 	}
 	// Y and N decide directly through the same guards as the primary decision.
 	offerAction('acceptReviewObject', {
-		run: () => work.confirm(target),
+		run: () => work.confirm(seen),
 		enabled: () => canConclude && primary === 'approve'
 	});
 	offerAction('rejectReviewObject', {
-		run: () => work.confirm(target),
+		run: () => work.confirm(seen),
 		// On poses N marks a point Not present; a refused mark must never submit instead.
 		enabled: () => canConclude && primary === 'submitCorrection' && !poseEditor
 	});
 	offerAction('acceptSuggestion', {
-		run: () => work.confirm(target),
+		run: () => work.confirm(seen),
 		enabled: () => canConclude && isPrediction
 	});
 	offerAction('discardSuggestion', {
-		run: () => work.decide(target, { kind: 'deleteSuggestion' }),
+		run: () => work.decide(seen, { kind: 'deleteSuggestion' }),
 		enabled: () => canDecide && isPrediction
 	});
 	offerAction('excludeObject', {
 		run: () => askToExclude(kind === 'review' ? dispositions[0] : guide?.disposition),
 		// In Overview a reviewer picks the box from the list in the Inspector.
 		enabled: () =>
-			kind === 'review' ? editable && dispositions.length === 1 : canDecide && converting
+			kind === 'review' ? correctable && dispositions.length === 1 : canDecide && converting
 	});
 	const choosing = $derived(excluding && !!exclusionChoice);
 	// svelte-ignore state_referenced_locally
@@ -396,12 +434,12 @@
 							proposeDisposition(excluded, { kind: 'exclude', ...exclusionChoice });
 						excluding = false;
 					},
-					enabled: () => choosing && editable,
+					enabled: () => choosing && correctable,
 					disabledReason: () => exclusionProblem
 				}
 			: {
 					run: () => {
-						work.decide(target, { kind: 'exclude', ...exclusionChoice! });
+						work.decide(seen, { kind: 'exclude', ...exclusionChoice! });
 						excluding = false;
 					},
 					enabled: () => choosing && canDecide,
@@ -409,16 +447,16 @@
 				}
 	);
 	offerAction('previous', {
-		run: () => work.decide(target, { kind: 'previous' }),
-		enabled: () => canDecide && !!editorProjection?.history.previous
+		run: () => work.decide(passable, { kind: 'previous' }),
+		enabled: () => canPass && !!editorProjection?.history.previous
 	});
 	offerAction('skip', {
-		run: () => work.decide(target, { kind: 'skip' }),
-		enabled: () => canDecide
+		run: () => work.decide(passable, { kind: 'skip' }),
+		enabled: () => canPass
 	});
 	offerAction('reset', {
-		run: () => draft && work.edit(target, draft.original),
-		enabled: () => editable && !!draft && !sameContent(draft.local, draft.original)
+		run: () => draft && canvas?.reset(draft.original),
+		enabled: () => editable && !!seen && !!draft && !drawsSame(draft.local, draft.original)
 	});
 
 	// --- editing and view actions ------------------------------------------------
@@ -704,13 +742,15 @@
 				? workspace.review.blocked[reviewBlocked]
 				: claimed && kind === 'review' && reviewChanged && commentTooLong
 					? workspace.review.comment.tooLong(commentLimit)
-					: claimed || !selection
-						? undefined
-						: readOnly
-							? workspace.unavailable.readOnly
-							: started
-								? workspace.unavailable.waiting
-								: workspace.unavailable.notStarted
+					: claimed?.displayed && !seen && !undrawable
+						? workspace.unavailable.opening
+						: claimed || !selection
+							? undefined
+							: readOnly
+								? workspace.unavailable.readOnly
+								: started
+									? workspace.unavailable.waiting
+									: workspace.unavailable.notStarted
 	);
 	const progress = $derived(completionCounts(data.progress.data));
 	const moved = $derived(!!draft && isPrediction && !sameContent(draft.local, draft.original));
@@ -784,7 +824,7 @@
 						<DispositionList
 							{dispositions}
 							{proposals}
-							{editable}
+							editable={correctable}
 							onexclude={askToExclude}
 							onkeep={(entry: OriginalDisposition) => proposeDisposition(entry, undefined)}
 						/>
@@ -796,7 +836,7 @@
 						scene={reviewScene}
 						comment={reviewComment}
 						correcting={reviewChanged}
-						{editable}
+						editable={correctable}
 						oncomment={setComment}
 						onshow={showChange}
 					/>
@@ -1038,6 +1078,8 @@
 						{#if visible && module && adapter && local}
 							<div class="relative flex min-h-0 flex-1 flex-col" inert={comparing}>
 								<WorkCanvas
+									bind:this={canvas}
+									{datasetId}
 									item={shown}
 									{kind}
 									{local}
@@ -1052,6 +1094,7 @@
 									{showSuppressed}
 									{className}
 									bind:editor
+									bind:displayed
 									onedit={(content: WorkContent) => work.edit(target, content)}
 								>
 									{#snippet status({ phase })}

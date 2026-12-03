@@ -32,7 +32,7 @@
 	$effect(() => () => source.dispose());
 	$effect(() => {
 		const size = source.original;
-		controller.setImage(size, size ? source.ref?.imageId : undefined);
+		controller.setImage(size, size ? source.shown?.imageId : undefined);
 	});
 
 	offerViewportActions(controller, { source: () => source });

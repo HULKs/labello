@@ -34,6 +34,10 @@ export interface BoxObject {
 	version?: number;
 	/** For a suppressed box: the object that replaced it, for its tag. */
 	suppressedBy?: string;
+	/** A guide's earlier geometry, drawn dotted beside the current one. */
+	superseded?: boolean;
+	/** Text at the box, for guides that must be told apart. */
+	tag?: string;
 }
 
 export interface BoxDraft {

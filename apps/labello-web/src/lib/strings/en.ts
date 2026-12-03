@@ -1,5 +1,6 @@
 import type {
 	AnnotationBlockReason,
+	AnnotationIntent,
 	ClaimBlockReason,
 	DatasetRole,
 	EffectiveDecision,
@@ -18,6 +19,9 @@ import type { WorkContent } from '#lib/work/content.js';
 function unknownSource(source: never): never {
 	throw new Error(`Unknown object source ${JSON.stringify(source)}`);
 }
+
+/** The decision a command carries: a conversion's exclusion and pose share one intent. */
+export type DecidedAs = AnnotationIntent['kind'] | 'exclude';
 
 export interface Notice {
 	title: string;
@@ -717,8 +721,26 @@ export const work = {
 	} satisfies Record<ClaimBlockReason, Notice>,
 	conflict:
 		'This object changed after you opened it. Reload it to see the current version, then confirm again.',
-	confirmUnreachable:
-		'Couldn’t reach the server. Your confirmation isn’t recorded yet. Retry sends the same confirmation.',
+	/** A decision by the name on its button, for the retry of exactly that one. */
+	decided: {
+		confirm: actionCopy.confirmAndNext.label,
+		confirmSuggestion: actionCopy.confirmAndNext.label,
+		confirmSuggestionDeletion: actionCopy.discardSuggestion.label,
+		resolveGuide: actionCopy.saveObject.label,
+		exclude: actionCopy.excludeObject.label,
+		approveUnchanged: actionCopy.approve.label,
+		submitCorrection: actionCopy.submitCorrection.label,
+		skip: actionCopy.skip.label,
+		previous: actionCopy.previous.label,
+		forward: 'Next image'
+	} as Record<DecidedAs, string>,
+	unknownOutcome: (decision: string) =>
+		`The answer to “${decision}” didn’t arrive, so it may already be recorded. Retry it to find out. It is never recorded twice.`,
+	retryNamed: (decision: string) => `Retry “${decision}”`,
+	stayed:
+		'Your changes couldn’t be saved to the server, so this item stays open. They are saved on this device. Try again when the server answers.',
+	stayedUnprotected:
+		'Your changes couldn’t be saved to the server, so this item stays open. They are only in this tab. Try again when the server answers.',
 	unexpected:
 		'Labello received a response it doesn’t understand. Reload the page to get the current version.',
 	rejected: {
@@ -1235,7 +1257,8 @@ export const workspace = {
 	unavailable: {
 		notStarted: 'Start to get an image',
 		readOnly: 'Take over to decide in this tab',
-		waiting: 'Nothing to decide yet'
+		waiting: 'Nothing to decide yet',
+		opening: 'Opening the image'
 	},
 	switchSuggestion: {
 		region: 'Workflow suggestion',
@@ -1331,9 +1354,11 @@ export const guide = {
 	heading: 'Source box',
 	from: (workflow: string, version: number) => `From ${workflow}, box version ${version}.`,
 	changed: (version: number) =>
-		`The box changed after the conversion started (now version ${version}). The canvas shows the box as it was. Saving or excluding accepts the new version.`,
+		`The box changed after the conversion started (now version ${version}). The canvas shows it as it is now and, dotted, as it was. Saving or excluding accepts it as it is now.`,
 	moved: (version: number) =>
-		`The box has been edited since (now version ${version}). The canvas shows the box as it was.`,
+		`The box has been edited since (now version ${version}). The canvas shows it as it is now and, dotted, as it was.`,
+	currentTag: (version: number) => `Box now (version ${version})`,
+	frozenTag: (version: number) => `Box before (version ${version})`,
 	deleted: 'The box was deleted after the conversion started. This object can only be excluded.',
 	saved: 'A pose is saved for this box. Saving again replaces it.',
 	excluded: (reason: string) => `Excluded: ${reason}.`,

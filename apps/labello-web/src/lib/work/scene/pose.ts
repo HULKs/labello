@@ -1,6 +1,6 @@
 /** The pose editor's scene adapter: projection and draft content to `PoseDraft` and back. */
 import { fromWireBox } from '#lib/canvas/geometry.js';
-import type { BoxDraft } from '#lib/canvas/tools/box/model.js';
+import type { BoxDraft, BoxObject } from '#lib/canvas/tools/box/model.js';
 import {
 	poseChangesFrom,
 	poseFromWire,
@@ -15,8 +15,8 @@ import {
 } from '#lib/canvas/tools/pose/template.js';
 import type { EditorGeometry, ReviewChange } from '#lib/api/contract.js';
 import { hasPoint } from '#lib/canvas/tools/pose/model.js';
-import { unfinishedPose as copy } from '#lib/strings/en.js';
-import { emptyPose, type WorkContent } from '../content.js';
+import { guide as guideCopy, unfinishedPose as copy } from '#lib/strings/en.js';
+import { emptyPose, sameContent, type WorkContent } from '../content.js';
 import {
 	annotationChanges,
 	dispositionChanges,
@@ -34,23 +34,39 @@ function templates(input: SceneInput): PoseTemplate[] {
 	return template ? [template] : [];
 }
 
-/** The conversion's source box, drawn under the pose being made. */
+/**
+ * The conversion's source box, drawn under the pose being made. Saving accepts
+ * the box's current version, so that is the one drawn; if it changed since the
+ * conversion started, the box as it was is drawn too, dotted and named.
+ */
 function guides(input: SceneInput): BoxDraft | undefined {
 	const guide = input.item.editor?.guide;
-	if (!guide || guide.frozenGeometry.kind !== 'box') return undefined;
-	const rect = fromWireBox(guide.frozenGeometry, input.original);
-	return rect
-		? {
-				objects: [
+	if (!guide) return undefined;
+	const { annotation, frozenGeometry, frozenVersion, deleted } = guide;
+	const box = (id: string, geometry: EditorGeometry, extra: Partial<BoxObject>): BoxObject[] => {
+		const rect = geometry.kind === 'box' ? fromWireBox(geometry, input.original) : undefined;
+		return rect
+			? [
 					{
-						id: `guide:${guide.annotation.annotationId}`,
-						classId: guide.annotation.classId,
+						id: `${id}:${annotation.annotationId}`,
+						classId: annotation.classId,
 						rect,
-						role: 'guide'
+						role: 'guide',
+						...extra
 					}
 				]
-			}
-		: undefined;
+			: [];
+	};
+	const changed = !sameContent(annotation.geometry, frozenGeometry);
+	const frozen = () =>
+		box('frozen', frozenGeometry, { superseded: true, tag: guideCopy.frozenTag(frozenVersion) });
+	if (deleted) return { objects: frozen() };
+	const now = box(
+		'guide',
+		annotation.geometry,
+		changed ? { tag: guideCopy.currentTag(annotation.version) } : {}
+	);
+	return { objects: changed ? [...frozen(), ...now] : now };
 }
 
 function objectsPass(input: SceneInput): Scene<PoseDraft> {

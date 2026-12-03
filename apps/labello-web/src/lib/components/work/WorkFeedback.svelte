@@ -81,14 +81,18 @@
 		</div>
 	{:else if confirmation?.kind === 'unreachable'}
 		<div class="flex flex-wrap items-center gap-3" role="alert">
-			<p class="text-sm text-lb-ink">{copy.confirmUnreachable}</p>
+			<p class="text-sm text-lb-ink">{copy.unknownOutcome(copy.decided[confirmation.decided])}</p>
 			<OfferedActionButton
 				id="retryConfirmation"
 				size="sm"
-				label={copy.retry}
-				run={() => work.confirm(target)}
+				label={copy.retryNamed(copy.decided[confirmation.decided])}
+				run={() => work.retryDecision(target)}
 			/>
 		</div>
+	{:else if confirmation?.kind === 'unsaved'}
+		<p class="text-sm text-lb-ink" role="alert">
+			{unprotected || draft?.device === 'failed' ? copy.stayedUnprotected : copy.stayed}
+		</p>
 	{:else if confirmation?.kind === 'blocked'}
 		<p class="text-sm text-lb-ink" role="alert">{copy.commandBlocked[confirmation.reason]}</p>
 	{:else if confirmation?.kind === 'failed'}

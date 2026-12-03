@@ -292,7 +292,7 @@ function seeds(): Seed[] {
 						),
 						deleted: false,
 						disposition: { objectGroupId: group, version: 1, status: { kind: 'pending' } },
-						frozenGeometry: box(0.2 + index * 0.35, 0.25, 0.12, 0.34),
+						frozenGeometry: box(0.2 + index * 0.31, 0.25, 0.12, 0.34),
 						frozenVersion: 1,
 						outputId: `converted-${index + 1}`,
 						// The second box was edited after the conversion started.
