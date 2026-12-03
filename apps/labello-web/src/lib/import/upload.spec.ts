@@ -186,7 +186,7 @@ describe('FolderUpload', () => {
 		}
 	});
 
-	it('finishes an empty file with an empty chunk, or says the server can’t', async () => {
+	it('finishes an empty file with an empty chunk', async () => {
 		const entries = [
 			{ clientFileId: 'a', relativePath: 'a.txt', file: file('x/a.txt', 4) },
 			{ clientFileId: 'b', relativePath: 'b.txt', file: file('x/b.txt', 0) }
@@ -195,24 +195,7 @@ describe('FolderUpload', () => {
 		const upload = new FolderUpload('job', entries, fake.routes, inlineHasher);
 		await upload.start();
 		expect(upload.phase).toBe('done');
-		expect(fake.sizes).toEqual([0, 4]);
-
-		// Today's server: an empty chunk is refused and the file stays incomplete.
-		const refusing: UploadRoutes = {
-			...server().routes,
-			chunk: () =>
-				Promise.resolve({
-					ok: false,
-					failure: {
-						kind: 'rejected',
-						status: 413,
-						envelope: { code: 'payloadTooLarge', message: '', requestId: 'r', fieldErrors: [] }
-					}
-				})
-		};
-		const refused = new FolderUpload('job', entries, refusing, inlineHasher);
-		await refused.start();
-		expect(refused.problem).toBe('emptyFile');
+		expect(fake.sizes).toEqual([4, 0]);
 	});
 
 	it('retries a lost answer with the same idempotency key', async () => {

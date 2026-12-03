@@ -438,8 +438,8 @@ export class ImportWorld {
 					const offset = Number(request.headers.get('upload-offset'));
 					const bytes = (await request.arrayBuffer()).byteLength;
 					if (options.chunkDelayMs) await delay(options.chunkDelayMs);
-					// The server refuses a chunk without bytes, so an empty file never completes.
-					if (!bytes) {
+					// Only an empty file takes a chunk without bytes.
+					if (!bytes && file.byteSize) {
 						return envelope(413, {
 							code: 'payloadTooLarge',
 							message: 'Empty chunk',

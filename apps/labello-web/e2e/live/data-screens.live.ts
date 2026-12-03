@@ -84,7 +84,7 @@ test('Import uploads a real YOLO folder, checks it live and creates the dataset 
 	await page.goto('/datasets/new');
 	await page
 		.getByTestId('folder-input')
-		.setInputFiles(yoloFolder(info.outputPath('folders'), 'live_pitch', 4));
+		.setInputFiles(yoloFolder(info.outputPath('folders'), 'live_pitch', 4, 1));
 	await expect(page).toHaveURL(/\/imports\//);
 	const view = page.getByTestId('import-panel');
 	await expect(view.getByText('All files uploaded.')).toBeVisible({ timeout: 30_000 });

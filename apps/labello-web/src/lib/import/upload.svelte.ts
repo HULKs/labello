@@ -34,8 +34,6 @@ export type UploadProblem =
 	| 'rejected'
 	| 'unreachable'
 	| 'noProgress'
-	/** The server has no way to finish a file without bytes. */
-	| 'emptyFile'
 	/** The folder isn't the one this import registered: it needs a new import. */
 	| 'changed'
 	/** Nobody here knows what this import registered, so no folder can be matched. */
@@ -240,9 +238,7 @@ export class FolderUpload {
 	}
 
 	async #upload(live: () => boolean): Promise<boolean> {
-		// Empty files first: one the server can't finish should not cost a whole upload.
-		const order = [...this.#entries].sort((a, b) => Number(!!a.file.size) - Number(!!b.file.size));
-		for (const entry of order) {
+		for (const entry of this.#entries) {
 			// An empty file takes one empty chunk, which finishes it.
 			while (!entry.complete) {
 				if (!live()) return false;
@@ -260,14 +256,11 @@ export class FolderUpload {
 					answer = await this.routes.chunk(this.jobId, entry.fileId!, chunk);
 				}
 				if (!live()) return false;
-				if (!answer.ok) {
-					if (answer.failure.kind === 'unreachable') return this.#fail('unreachable');
-					return this.#fail(entry.file.size ? 'rejected' : 'emptyFile');
-				}
+				if (!answer.ok)
+					return this.#fail(answer.failure.kind === 'unreachable' ? 'unreachable' : 'rejected');
 				entry.complete = answer.value.complete;
 				const accepted = entry.complete ? entry.file.size : decimal(answer.value.acceptedOffset);
-				if (!entry.complete && accepted <= offset)
-					return this.#fail(entry.file.size ? 'noProgress' : 'emptyFile');
+				if (!entry.complete && accepted <= offset) return this.#fail('noProgress');
 				this.uploadedBytes += accepted - offset;
 				entry.accepted = accepted;
 			}

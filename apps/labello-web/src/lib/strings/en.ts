@@ -1576,8 +1576,6 @@ export const importPanel = {
 			unreachable: 'The upload lost its connection.',
 			noProgress:
 				'The server accepted no bytes for a chunk, so the upload stopped instead of repeating it.',
-			emptyFile:
-				'The server can’t take empty files yet, such as label files of images without objects. Remove the empty files, then choose the folder again.',
 			changed:
 				'This folder isn’t the one this import uploaded. Choose that folder, or start over with this one.',
 			unknownSource:

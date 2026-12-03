@@ -319,9 +319,7 @@
 									label={newDataset.folder.chooseAgain}
 									onfolder={(chosen: Folder) =>
 										// The server keeps what it registered: other files need another import.
-										problem === 'emptyFile' || problem === 'rejected'
-											? void startOver(chosen)
-											: session.choose(chosen)}
+										problem === 'rejected' ? void startOver(chosen) : session.choose(chosen)}
 								/>
 							{/if}
 						</div>
