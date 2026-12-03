@@ -596,7 +596,7 @@ registered to the job. A representative image selects its folder for that
 descriptor. The pickers page through one directory at a time and return to the
 first page when the directory, profile or source changes.
 
-Detection fills name, ID, format and splits. Every change runs a dry run with
+Opening an import loads the saved settings before the form accepts edits. If that read fails, Try again repeats it. A missing draft opens a new form only after the server confirms the owned import is queued. Detection suggests a name, ID, format and splits. A suggestion that arrives while the ID field has focus waits until blur. Typing an ID keeps the entered value. Every change runs a dry run with
 the draft's current revision about 400 ms after the last edit; a 409 rereads
 the draft and checks again without asking. Findings show the server's count
 and consequence, a policy choice and an acknowledgement where required. The
@@ -800,3 +800,5 @@ dataset. The check reloads the pause state and compares saved annotations before
 and after both actions. On a second dataset, a synthetic constant-output ONNX
 detector generates an indexed result. The test prepares a run, removes the last
 workflow/model binding, and resets the remaining result and run from Automation.
+
+The parity journeys exercise a stopped-server v3 upgrade, completion of an outstanding review, import recovery after restart, competing configuration saves and a failed acquisition after confirmation. The build-change journey delivers a synthetic release identity while a real confirmation response is in flight. To compare the fixture against the old release reader, set `LABELLO_E2E_BASELINE_CAPTURE` to the executable built with the [old-release capture procedure](../../docs/deployment.md#capture-replay-with-the-deployed-release). The default uses the current build to read both generations. The rehearsal verifier compares the baseline and upgraded dataset on separate disposable copies before the fixture admits the writer.

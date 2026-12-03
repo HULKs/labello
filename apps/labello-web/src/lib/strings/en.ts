@@ -2382,6 +2382,11 @@ export const importPanel = {
 	stagedSource: 'Staged source',
 	browseImages: (name: string) => `Browse images for ${name}`,
 	selectedImage: (name: string, image: string) => `Selected image for ${name} · ${image}`,
+	loadingDraft: 'Loading import settings…',
+	restoreFailed: {
+		title: 'Couldn’t load the import settings',
+		body: 'Try again to recover the settings saved for this import.'
+	},
 	title: 'Import dataset',
 	folderSummary: (images: number, labels: number, descriptors: number) =>
 		`${formatCount(images)} ${images === 1 ? 'image' : 'images'}, ${formatCount(labels)} label ${labels === 1 ? 'file' : 'files'}, ${formatCount(descriptors)} ${descriptors === 1 ? 'descriptor' : 'descriptors'}`,

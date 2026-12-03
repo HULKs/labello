@@ -88,6 +88,19 @@ describe('shortcut dispatch', () => {
 		expect(runs).toBe(2);
 	});
 
+	it('can reopen Settings while the dismissed dialog animates out', () => {
+		const registry = new ActionRegistry({ apple: false });
+		let opened = false;
+		registry.register('openSettings', {
+			run: () => {
+				opened = true;
+			}
+		});
+		mount('<div role="dialog" aria-modal="true" data-state="closed"></div>');
+		press(registry, document.body, ',', { code: 'Comma', ctrlKey: true });
+		expect(opened).toBe(true);
+	});
+
 	it('lets ordinary actions repeat', () => {
 		const registry = new ActionRegistry({ apple: false });
 		let runs = 0;

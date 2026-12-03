@@ -27,6 +27,7 @@ export default async function startLabelloServer(): Promise<() => Promise<void>>
 		);
 	}
 	const root = await mkdtemp(join(tmpdir(), 'labello-web-e2e-'));
+	process.env.LABELLO_E2E_FIXTURE_DATASETS = join(root, 'datasets');
 	yoloFolder(join(root, 'imports'), 'training');
 	cocoFolder(join(root, 'imports'));
 	const models = join(root, 'models');
