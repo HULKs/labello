@@ -62,6 +62,19 @@ impl TemplateRevision {
         })
     }
 
+    pub fn task_with_layout<'a>(
+        task: &'a TaskDefinition,
+        revision: Option<&Self>,
+    ) -> std::borrow::Cow<'a, TaskDefinition> {
+        let mut effective = std::borrow::Cow::Borrowed(task);
+        if let Some(r) = revision
+            && task.skeleton.as_ref() != Some(&r.layout)
+        {
+            effective.to_mut().skeleton = Some(r.layout.clone());
+        }
+        effective
+    }
+
     /// A historical assignment fingerprint binds the entire candidate definition.
     /// Legacy names are the identities only within this proven baseline.
     pub fn legacy(task: &TaskDefinition, context: &WorkflowAssignmentContext) -> Option<Self> {
@@ -312,49 +325,112 @@ impl PoseDraft {
         Some(draft)
     }
 }
-impl EventLogEntry {
-    /// Attach the four-state draft evidence to a staged annotation command.
-    /// The command codec omits unanswered points and emits explicit absent points.
-    pub fn bind_pose_command_drafts(&mut self, history: &PoseHistory) -> DomainResult<()> {
-        let EventPayload::Workflow { event } = &self.payload else {
-            return Ok(());
-        };
-        let (id, geometries) = match event.as_ref() {
-            WorkflowEvent::DraftSaved {
+type DraftInput<'a> = (Option<(&'a AnnotationId, u32)>, &'a SkeletonGeometry);
+
+impl ReviewCorrectionChange {
+    pub fn pose_target<'a>(
+        &'a self,
+        state: &'a ImageState,
+        task: &TaskId,
+    ) -> Option<(&'a AnnotationId, u32)> {
+        match self {
+            Self::Edit {
+                annotation_id,
+                expected_version,
+                ..
+            } => Some((annotation_id, *expected_version)),
+            Self::MigrationObject {
+                object_group_id, ..
+            } => state
+                .migration_target(task, object_group_id)
+                .ok()
+                .and_then(|t| state.current_annotation(&t.reserved_skeleton_annotation_id))
+                .map(|a| (&a.annotation_id, a.version)),
+            _ => None,
+        }
+    }
+}
+
+impl WorkflowEvent {
+    /// Resolve each geometry against its actual target before the accompanying event is applied.
+    fn pose_draft_inputs<'a>(
+        &'a self,
+        state: &'a ImageState,
+    ) -> Option<(&'a AssignmentId, Vec<DraftInput<'a>>)> {
+        match self {
+            Self::DraftSaved {
                 assignment_id,
+                task_id,
                 geometry,
                 ..
-            } => (assignment_id, vec![geometry]),
-            WorkflowEvent::EditsSaved {
+            } => {
+                let item = &state.workflow_assignments.get(assignment_id)?.item;
+                let target = state.active_annotations().find(|a| {
+                    a.task_id == *task_id && state.workflow_object_matches_annotation(item, a)
+                });
+                Some((
+                    assignment_id,
+                    geometry
+                        .as_skeleton()
+                        .map(|g| (target.map(|a| (&a.annotation_id, a.version)), g))
+                        .into_iter()
+                        .collect(),
+                ))
+            }
+            Self::EditsSaved {
                 assignment_id,
+                task_id,
                 edits,
                 ..
-            } => (
+            } => Some((
                 assignment_id,
                 edits
                     .changes
                     .iter()
-                    .filter_map(|c| match c {
-                        ReviewCorrectionChange::Add { geometry, .. }
-                        | ReviewCorrectionChange::Edit { geometry, .. } => Some(geometry),
-                        _ => None,
+                    .filter_map(|change| {
+                        let skeleton = match change {
+                            ReviewCorrectionChange::Edit { geometry, .. }
+                            | ReviewCorrectionChange::Add { geometry, .. } => {
+                                geometry.as_skeleton()?
+                            }
+                            ReviewCorrectionChange::MigrationObject {
+                                replacement: MigrationReviewCorrection::Skeleton { skeleton },
+                                ..
+                            } => skeleton,
+                            _ => return None,
+                        };
+                        Some((change.pose_target(state, task_id), skeleton))
                     })
                     .collect(),
-            ),
-            _ => return Ok(()),
+            )),
+            _ => None,
+        }
+    }
+}
+
+impl EventLogEntry {
+    pub fn bind_pose_command_drafts(&mut self, state: &ImageState) -> DomainResult<()> {
+        let EventPayload::Workflow { event } = &self.payload else {
+            return Ok(());
         };
-        let mut drafts = Vec::new();
-        for g in geometries
-            .into_iter()
-            .filter_map(AnnotationGeometry::as_skeleton)
-        {
-            let revision = history
+        let Some((id, inputs)) = event.pose_draft_inputs(state) else {
+            return Ok(());
+        };
+        if !inputs.is_empty() {
+            let history = state
+                .pose_history
+                .as_ref()
+                .ok_or_else(|| invalid("pose draft needs a pinned assignment"))?;
+            let default = history
                 .assignments
                 .get(id)
                 .ok_or_else(|| invalid("pose draft needs a pinned assignment"))?;
-            drafts.push(PoseDraft::from_pinned(revision, g)?);
-        }
-        if !drafts.is_empty() {
+            let drafts = inputs
+                .into_iter()
+                .map(|(target, geometry)| {
+                    PoseDraft::from_pinned(history.target_revision(default, target)?, geometry)
+                })
+                .collect::<DomainResult<_>>()?;
             self.pose = Some(PoseFacts::Drafts { drafts });
         }
         Ok(())
@@ -374,9 +450,7 @@ mod writer_tests {
             let mut event: EventLogEntry = serde_json::from_str(line).unwrap();
             if matches!(event.pose, Some(PoseFacts::Drafts { .. })) {
                 let expected = event.pose.take();
-                event
-                    .bind_pose_command_drafts(state.pose_history.as_ref().unwrap())
-                    .unwrap();
+                event.bind_pose_command_drafts(&state).unwrap();
                 assert_eq!(event.pose, expected);
             }
             let bytes = serde_json::to_vec(&event).unwrap();

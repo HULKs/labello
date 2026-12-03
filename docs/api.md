@@ -379,6 +379,33 @@ images, repair takes precedence over preparation, followed by labeling only,
 review only, or mixed labeling and review. These counts precede export split
 and class selection and are independent of leases and assignment eligibility.
 
+### Versioned pose templates
+
+`GET /datasets/{dataset_id}/configuration/templates/{task_id}` returns
+`expectedRevision`, `currentPin` and the ordered template `history` for
+a pinned pose workflow. Both this read and the matching PUT require the
+dataset's data-administrator role. PUT also requires CSRF and the displayed
+configuration revision and pin.
+
+Use `change.kind = "revision"` to append a layout. Supply `layout`, `previous`
+(one keep destination or explicit drop per old slot), `added` (every new slot
+without a predecessor), and `presentation` indexed by current slot ID. The
+server derives the new pin. For labels, descriptions or colors alone, use
+`change.kind = "presentation"` with the complete current presentation map.
+PUT returns the updated resource. A stale revision or pin returns 409. An
+incomplete mapping or incompatible layout returns 400. A workflow without
+pinned history returns 404. Disabled workflows retain their selected models.
+A structural revision still has to match each selected model's ordered keypoints.
+Changing the template leaves execution disabled.
+
+For displayed work, `editor.template` supplies the lease default for additions.
+A pose's `geometry.templateRevision` identifies its own ordered slots. When an
+item uses other revisions from the same workflow template, the server includes
+them in the optional `editor.historicalTemplates` array. Read an existing pose
+and write its edit using that exact revision. Reclaiming a saved draft retains
+its lease default and the captured revisions of its edits. An unavailable
+historical layout requires explicit resolution before editing.
+
 ## Review configuration and task statistics
 
 Current task `review` configuration contains `workflow`, either `none` or

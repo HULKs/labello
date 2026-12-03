@@ -804,6 +804,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/datasets/{dataset_id}/configuration/templates/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getPoseTemplate"];
+        put: operations["savePoseTemplate"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["getPoseTemplateHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/datasets/{dataset_id}/schema-preview": {
         parameters: {
             query?: never;
@@ -1408,6 +1424,7 @@ export interface components {
             conversion?: components["schemas"]["ImageConversion"] | null;
             draft?: components["schemas"]["AnnotationDraft"] | null;
             guide?: components["schemas"]["ConversionGuide"] | null;
+            historicalTemplates?: components["schemas"]["EditorTemplate"][];
             history: components["schemas"]["HistoryCursor"];
             kindId: string;
             /** Format: uint16 */
@@ -3066,6 +3083,113 @@ export interface components {
         };
         /** @enum {string} */
         Period: "today" | "week" | "month" | "quarter" | "year" | "overall";
+        PoseTemplateRead: {
+            /** @description The digest covers order, IDs, required flags, edges and permitted states. */
+            currentPin: {
+                revision: string;
+                templateId: string;
+            };
+            expectedRevision: string;
+            history: {
+                mappings: {
+                    added: string[];
+                    /** @description The digest covers order, IDs, required flags, edges and permitted states. */
+                    from: {
+                        revision: string;
+                        templateId: string;
+                    };
+                    previous: {
+                        [key: string]: {
+                            /** @enum {string} */
+                            kind: "keep";
+                            slot: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "drop";
+                        };
+                    };
+                    /** @description The digest covers order, IDs, required flags, edges and permitted states. */
+                    to: {
+                        revision: string;
+                        templateId: string;
+                    };
+                }[];
+                presentation: {
+                    [key: string]: {
+                        description?: string | null;
+                        color?: string | null;
+                        label: string;
+                    };
+                };
+                revisions: {
+                    layout: {
+                        allowAbsent: boolean;
+                        allowHidden: boolean;
+                        edges: {
+                            from: string;
+                            to: string;
+                        }[];
+                        keypoints: {
+                            name: string;
+                            required: boolean;
+                        }[];
+                    };
+                    templateId: string;
+                }[];
+            };
+        };
+        PoseTemplateUpdate: {
+            change: {
+                added: string[];
+                /** @enum {string} */
+                kind: "revision";
+                layout: {
+                    allowAbsent: boolean;
+                    allowHidden: boolean;
+                    edges: {
+                        from: string;
+                        to: string;
+                    }[];
+                    keypoints: {
+                        name: string;
+                        required: boolean;
+                    }[];
+                };
+                presentation: {
+                    [key: string]: {
+                        description?: string | null;
+                        color?: string | null;
+                        label: string;
+                    };
+                };
+                previous: {
+                    [key: string]: {
+                        /** @enum {string} */
+                        kind: "keep";
+                        slot: string;
+                    } | {
+                        /** @enum {string} */
+                        kind: "drop";
+                    };
+                };
+            } | {
+                /** @enum {string} */
+                kind: "presentation";
+                presentation: {
+                    [key: string]: {
+                        description?: string | null;
+                        color?: string | null;
+                        label: string;
+                    };
+                };
+            };
+            /** @description The digest covers order, IDs, required flags, edges and permitted states. */
+            expectedPin: {
+                revision: string;
+                templateId: string;
+            };
+            expectedRevision: string;
+        };
         PredictionBlocker: ("disabled" | "modelUnavailable" | "modelIncompatible" | "resultBytesLimit" | "generationFailed" | "paused" | "jobActive" | "noEligibleImages" | "capacityReached") | {
             imagesUnavailable: {
                 /** Format: uint32 */
@@ -3556,6 +3680,10 @@ export interface components {
         TakeoverResult: {
             assignmentId: string;
             generation: components["schemas"]["DecimalU64"];
+        };
+        TemplatePath: {
+            dataset_id: string;
+            task_id: string;
         };
         TimelinePage: {
             items: components["schemas"]["TimelineRow"][];
@@ -7705,6 +7833,113 @@ export interface operations {
             header?: never;
             path: {
                 dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getPoseTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoseTemplateRead"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    savePoseTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                dataset_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoseTemplateUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoseTemplateRead"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getPoseTemplateHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                task_id: string;
             };
             cookie?: never;
         };
