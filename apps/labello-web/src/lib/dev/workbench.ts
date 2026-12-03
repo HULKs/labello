@@ -203,7 +203,12 @@ function seeds(): Seed[] {
 				source: { kind: 'prelabel', suggestionId: 'prediction-1' },
 				editor: editor({
 					suggestions: [
-						{ suggestionId: 'prediction-1', classId: 'robot', geometry: box(0.4, 0.3, 0.14, 0.32) }
+						{
+							suggestionId: 'prediction-1',
+							confidence: 0.9,
+							classId: 'robot',
+							geometry: box(0.4, 0.3, 0.14, 0.32)
+						}
 					],
 					preview: { datasetId: workbenchDataset, imageId: 'frame-2' }
 				})

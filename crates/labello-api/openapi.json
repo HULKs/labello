@@ -11134,6 +11134,11 @@
       "AnnotationAction": {
         "type": "string",
         "enum": [
+          "createDiscovery",
+          "editDiscovery",
+          "removeDiscovery",
+          "revisitGuide",
+          "reconcileCompanion",
           "resolveGuide",
           "confirmSuggestion",
           "confirmSuggestionDeletion",
@@ -11249,6 +11254,12 @@
           {
             "type": "object",
             "properties": {
+              "discoveryId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "outcome": {
                 "type": "string",
                 "const": "committed"
@@ -11348,6 +11359,12 @@
               "type": "string"
             }
           },
+          "companionGuides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompanionGuide"
+            }
+          },
           "conversion": {
             "anyOf": [
               {
@@ -11441,6 +11458,127 @@
       },
       "AnnotationIntent": {
         "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "geometry": {
+                "$ref": "#/components/schemas/EditorGeometry"
+              },
+              "kind": {
+                "type": "string",
+                "const": "createDiscovery"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "geometry"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "annotationId": {
+                "type": "string"
+              },
+              "expectedVersion": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "geometry": {
+                "$ref": "#/components/schemas/EditorGeometry"
+              },
+              "kind": {
+                "type": "string",
+                "const": "editDiscovery"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "annotationId",
+              "expectedVersion",
+              "geometry"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "annotationId": {
+                "type": "string"
+              },
+              "expectedVersion": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "const": "removeDiscovery"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "annotationId",
+              "expectedVersion"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "expectedDispositionVersion": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "const": "revisitGuide"
+              },
+              "objectGroupId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "objectGroupId",
+              "expectedDispositionVersion"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "annotationId": {
+                "type": "string"
+              },
+              "expectedBoxVersion": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "expectedSkeletonVersion": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "const": "reconcileCompanion"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "annotationId",
+              "expectedSkeletonVersion"
+            ]
+          },
           {
             "type": "object",
             "properties": {
@@ -12051,6 +12189,52 @@
         "enum": [
           "canonical",
           "bbox_compatibility"
+        ]
+      },
+      "CompanionGuide": {
+        "type": "object",
+        "properties": {
+          "boxAnnotationId": {
+            "type": "string"
+          },
+          "boxVersion": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2
+            }
+          },
+          "keypoints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GuideKeypoint"
+            }
+          },
+          "skeletonAnnotationId": {
+            "type": "string"
+          },
+          "skeletonVersion": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "boxAnnotationId",
+          "boxVersion",
+          "skeletonAnnotationId",
+          "skeletonVersion",
+          "keypoints",
+          "edges"
         ]
       },
       "CompanionStatus": {
@@ -14546,6 +14730,10 @@
           "classId": {
             "type": "string"
           },
+          "confidence": {
+            "type": "number",
+            "format": "float"
+          },
           "geometry": {
             "$ref": "#/components/schemas/EditorGeometry"
           },
@@ -14554,6 +14742,7 @@
           }
         },
         "required": [
+          "confidence",
           "suggestionId",
           "classId",
           "geometry"
@@ -15173,6 +15362,21 @@
         "enum": [
           "reject",
           "clip"
+        ]
+      },
+      "GuideKeypoint": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/EditorSlot"
+          }
+        },
+        "required": [
+          "name",
+          "slot"
         ]
       },
       "HistoryCursor": {
