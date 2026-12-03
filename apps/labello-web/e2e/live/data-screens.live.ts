@@ -18,7 +18,7 @@ test('Inspect lists real images, opens one with its history and flags a linked i
 	const detail = page.getByTestId('inspect-detail');
 	await expect(detail.getByRole('heading', { level: 2 }).first()).toBeFocused();
 	await expect(detail.getByRole('heading', { name: 'Workflow status' })).toBeVisible();
-	await expect(detail.getByLabel('Committed annotations').locator('rect')).toBeVisible();
+	await expect(detail.getByLabel('Committed annotations').locator('[data-glyph]')).toBeVisible();
 	await expect(detail.getByText('Ball boxes').first()).toBeVisible();
 	await expect(detail.getByRole('list', { name: 'History' }).getByRole('listitem')).not.toHaveCount(
 		0
@@ -244,4 +244,61 @@ test('indexed images link to Inspect before any workflow is enabled', async ({ p
 	await expect(link).toHaveAttribute('href', `/datasets/${datasetId}/inspect?image=${imageId}`);
 	await link.click();
 	await expect(page.getByTestId('inspect-detail')).toHaveAttribute('data-image-id', imageId!);
+});
+
+test('Inspect distinguishes same-color legacy box classes by glyph and accessible name', async ({
+	page
+}) => {
+	await signIn(page);
+	const datasetId = 'inspect-glyphs';
+	const [imageId] = await seedDataset(page, datasetId, 1);
+	const meta = (await ok(page, 'GET', `/datasets/${datasetId}/admin`)) as {
+		labelClasses: Array<{ classId: string; name: string; color: string }>;
+		tasks: Array<{ taskId: string; name: string; classIds: string[] }>;
+	};
+	const ball = meta.labelClasses[0]!,
+		task = meta.tasks[0]!;
+	await ok(page, 'PUT', `/datasets/${datasetId}/admin`, {
+		json: {
+			...meta,
+			labelClasses: [ball, { ...ball, classId: 'marker', name: 'Field marker', color: '#7CCBFF' }],
+			tasks: [task, { ...task, taskId: 'marker-boxes', classIds: ['marker'], name: 'Marker boxes' }]
+		}
+	});
+	await seedBox(page, datasetId, imageId!, 'ball-box');
+	await seedBox(page, datasetId, imageId!, 'marker-box', {
+		workflow: 'marker-boxes',
+		classId: 'marker',
+		x: 0.02
+	});
+	// New configurations validate color distance. Replay a legacy palette on the schema read.
+	await page.route(`**/api/datasets/${datasetId}`, async (route) => {
+		const response = await route.fetch();
+		const schema = (await response.json()) as { labelClasses: Array<{ color: string }> };
+		await route.fulfill({
+			response,
+			json: {
+				...schema,
+				labelClasses: schema.labelClasses.map((entry) => ({ ...entry, color: ball.color }))
+			}
+		});
+	});
+	await page.goto(`/datasets/${datasetId}/inspect?image=${imageId}`);
+	const overlay = page.getByRole('group', { name: 'Committed annotations' });
+	for (const [id, name, shape] of [
+		['ball', 'Ball', 'circle'],
+		['marker', 'Field marker', 'square']
+	] as const) {
+		await expect(overlay.getByRole('img', { name, exact: true })).toBeVisible();
+		const glyph = overlay.locator(`[data-class-id="${id}"] [data-glyph]`);
+		await expect(glyph).toHaveAttribute('data-glyph', shape);
+		const size = await glyph.evaluate((el: SVGSVGElement) => {
+			const matrix = el.getScreenCTM()!;
+			return [el.viewBox.baseVal.width * matrix.a, el.viewBox.baseVal.height * matrix.d];
+		});
+		expect(size[0]).toBeCloseTo(10, 1);
+		expect(size[1]).toBeCloseTo(10, 1);
+		await expect(glyph.locator('path')).toHaveAttribute('stroke', '#000000');
+		await expect(glyph.locator('path')).toHaveAttribute('fill', ball.color.toLowerCase());
+	}
 });

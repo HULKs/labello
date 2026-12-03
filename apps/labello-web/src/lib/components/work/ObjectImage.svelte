@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ClassGlyph } from '#lib/components/ui/class-chip/index.js';
 	import { defaultClassColors, type RendererPalette } from '#lib/design/palette.js';
 	import type { ToolFrame } from '#lib/canvas/types.js';
 	import type { InspectionAnnotations } from '#lib/api/contract.js';
@@ -72,22 +73,43 @@
 	>
 		{#snippet overlay(frame: ToolFrame)}
 			{#if source.phase === 'ready' && marks.length}
+				{@const width = frame.image.width * frame.transform.scale}
+				{@const height = frame.image.height * frame.transform.scale}
 				<svg
+					role="group"
 					aria-label="Committed annotations"
 					class="absolute overflow-visible"
-					viewBox="0 0 1 1"
-					preserveAspectRatio="none"
 					style:left="{frame.transform.offsetX}px"
 					style:top="{frame.transform.offsetY}px"
-					style:width="{frame.image.width * frame.transform.scale}px"
-					style:height="{frame.image.height * frame.transform.scale}px"
+					style:width="{width}px"
+					style:height="{height}px"
 				>
 					{#each marks as mark (mark.annotationId)}
-						{@const color = palette?.byId.get(mark.classId)?.color ?? defaultClassColors[0]}
-						<g stroke={color} fill="none" style="filter:drop-shadow(0 1px 1px black)">
-							<title>{mark.workflowId} · {mark.classId}</title>
+						{@const entry = palette?.byId.get(mark.classId)}
+						{@const color = entry?.color ?? defaultClassColors[0]}
+						<g
+							role="img"
+							transform="scale({width} {height})"
+							aria-label={entry?.name ?? mark.classId}
+							stroke={color}
+							fill="none"
+							style:filter={mark.geometry.type === 'skeleton'
+								? 'drop-shadow(0 1px 1px black)'
+								: undefined}
+						>
+							<title>{entry?.name ?? mark.classId} · {mark.workflowId}</title>
 							{#if mark.geometry.type === 'bounding_box'}
 								{@const box = mark.geometry.geometry}
+								<rect
+									x={box.x}
+									y={box.y}
+									width={box.width}
+									height={box.height}
+									stroke="black"
+									stroke-width="4"
+									vector-effect="non-scaling-stroke"
+									aria-hidden="true"
+								/>
 								<rect
 									x={box.x}
 									y={box.y}
@@ -114,8 +136,8 @@
 									{#if p.point}<ellipse
 											cx={p.point.x}
 											cy={p.point.y}
-											rx={3 / (frame.image.width * frame.transform.scale)}
-											ry={3 / (frame.image.height * frame.transform.scale)}
+											rx={3 / width}
+											ry={3 / height}
 											fill={p.state === 'visible' ? color : 'none'}
 											vector-effect="non-scaling-stroke"
 											stroke-width="2"
@@ -123,6 +145,24 @@
 								{/each}
 							{/if}
 						</g>
+					{/each}
+					<!-- Draw class marks last so an overlapping outline cannot hide a glyph. -->
+					{#each marks as mark (mark.annotationId)}
+						{#if mark.geometry.type === 'bounding_box'}
+							{@const box = mark.geometry.geometry}
+							{@const entry = palette?.byId.get(mark.classId)}
+							<g
+								aria-hidden="true"
+								data-class-id={mark.classId}
+								transform="translate({box.x * width - 5} {box.y * height - 5})"
+							>
+								<ClassGlyph
+									shape={entry?.glyph ?? 'circle'}
+									color={entry?.color ?? defaultClassColors[0]}
+									size={10}
+								/>
+							</g>
+						{/if}
 					{/each}
 				</svg>{/if}
 		{/snippet}

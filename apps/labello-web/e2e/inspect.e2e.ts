@@ -76,7 +76,9 @@ test.describe('inspect', () => {
 	test('shows a linked image outside the results, and absent images safely', async ({ page }) => {
 		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&status=pending&image=img-0001');
 		await expect(detail(page).getByRole('heading', { name: 'frame_0001.png' })).toBeVisible();
-		await expect(detail(page).getByLabel('Committed annotations').locator('rect')).toBeVisible();
+		await expect(
+			detail(page).getByLabel('Committed annotations').locator('[data-glyph]')
+		).toBeVisible();
 		await expect(page.getByTestId('outside-results')).toContainText('Not in the current results');
 
 		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-9999');
