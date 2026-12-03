@@ -258,6 +258,10 @@ export const actionCopy = {
 		label: 'Previous image',
 		description: 'Open the previous image in this list.'
 	},
+	openServerFolder: {
+		label: 'Open folder',
+		description: 'Open import settings for a server folder.'
+	},
 	createDataset: {
 		label: 'Create dataset',
 		description: 'Create the new dataset from the chosen source.'
@@ -1819,6 +1823,7 @@ const configurationErrors: Record<
 	duplicateId: () => 'This ID is already used.',
 	invalidId: () => 'Use an ID without slashes.',
 	pinned: () => 'Recorded poses depend on this workflow’s points, so they can’t change.',
+	pinnedTemplate: () => 'Recorded poses depend on this workflow. Keep its saved point layout.',
 	pinUnknown: () => 'It isn’t known yet whether recorded poses depend on these points.',
 	unknownKeypoint: () => 'This connection names a point that no longer exists.',
 	chooseClasses: () => 'This is another model. Choose a class for each of its classes.',
@@ -1995,7 +2000,6 @@ export const inspect = {
 		workflows: 'Workflows'
 	},
 	tableCaption: 'Images in this dataset',
-	adminColumnsLoading: 'Loading…',
 	tileName: (fileName: string, selected: boolean) =>
 		selected ? `${fileName}, selected` : fileName,
 	detail: {
@@ -2025,8 +2029,8 @@ export const inspect = {
 			title: 'This image couldn’t be loaded',
 			body: 'The server didn’t answer. Try again.'
 		} satisfies Notice,
-		overlaysUnavailable:
-			'Overlays aren’t available in this client yet. The image shows without annotations.'
+		overlaysLoading: 'Loading annotations…',
+		overlaysFailed: 'Annotations could not be loaded.'
 	},
 	history: {
 		title: 'History',
@@ -2177,8 +2181,12 @@ export const stats = {
 			waitingForPreparation: 'Waiting for preparation',
 			needsRepair: 'Repair'
 		} as Record<string, string>,
-		gridDeferred:
-			'A square per image needs a per-image completeness read the server doesn’t offer yet.',
+		imageGrid: 'Image completeness',
+		gridFailed: 'Image progress is unavailable.',
+		gridLoading: 'Loading image progress…',
+		firstImages: 'First images',
+		nextImages: 'Next images',
+		remaining: (n: number) => formatCount(n) + ' remaining',
 		datasetsCaption: 'Workflow assignment completion by dataset',
 		datasetColumn: 'Dataset',
 		completeColumn: 'Complete',
@@ -2293,8 +2301,7 @@ export const newDataset = {
 	back: 'Datasets',
 	startFrom: 'Start from',
 	sources: { empty: 'Empty', copy: 'Copy schema from…', folder: 'Import from folder' },
-	emptyUnavailable:
-		'This client can’t create an empty dataset yet: the server contract has no route for it.',
+
 	name: 'Name',
 	id: 'ID',
 	idHelp: 'Used in links and on disk. It can’t change later.',
@@ -2333,8 +2340,12 @@ export const newDataset = {
 		location: 'Folder',
 		local: 'On this computer',
 		server: 'On the server',
-		serverUnavailable:
-			'Server folders aren’t offered yet: the contract has no read of the import roots you may use.',
+		root: 'Import root',
+		path: 'Folder within root',
+		pathHelp: 'Leave blank to import the root folder.',
+		pathError: 'Enter a relative folder path.',
+		rootsFailed: 'Server folders could not be loaded.',
+		noRoots: 'No server folders are available for this account.',
 		choose: 'Choose folder',
 		chooseAgain: 'Choose another folder',
 		chooseHelp: 'A YOLO or COCO dataset folder with its images and label files.',
@@ -2386,6 +2397,11 @@ export const importPanel = {
 	/** A descriptor the browser can't name: another browser uploaded it. */
 	descriptorNumber: (number: number, splits: readonly string[]) =>
 		`Descriptor ${formatCount(number)} (${splits.join(', ')})`,
+	imageFile: (descriptor: string) => `Image file for ${descriptor}`,
+	serverImagePathHelp:
+		'For a server folder, enter a path from the configured import root. If you selected coco, for example, enter coco/images/ball.png. You can also use a registered image file ID.',
+	serverImagePathError:
+		'The server could not use this source selection. Check the descriptor and the image path, including the folder you selected within the import root.',
 	imageFolder: (descriptor: string) => `Image folder for ${descriptor}`,
 	detectFailed: 'The uploaded files couldn’t be inspected.',
 	detectAgain: 'Try again',

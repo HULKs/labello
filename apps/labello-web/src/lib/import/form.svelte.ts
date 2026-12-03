@@ -505,6 +505,7 @@ export class ImportForm {
 					this.idTaken = false;
 					continue;
 				}
+				if (key !== this.key) continue;
 				if (staleDraft(answer.failure)) {
 					// Another check moved the revision on: read it and check again.
 					last = answer.failure;

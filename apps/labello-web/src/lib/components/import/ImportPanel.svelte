@@ -438,7 +438,29 @@
 										</fieldset>
 									{/if}
 								{/if}
-								{#if !yolo && form.imageFolders.length > 1}
+								{#if !yolo && !form.imageFolders.length && form.sourceReady}
+									{#each form.descriptors.filter( (entry) => form.chosenDescriptors.includes(entry.fileId) ) as entry, index (entry.fileId)}
+										<Field
+											label={copy.imageFile(nameOf(entry.fileId, index, entry.splits))}
+											help={copy.serverImagePathHelp}
+											error={form.refusals.some(
+												(field) => field.path === 'source' && field.code === 'invalidSelection'
+											)
+												? copy.serverImagePathError
+												: undefined}
+										>
+											{#snippet control(attrs)}<Input
+													{...attrs}
+													value={form.imageRoots[entry.fileId] ?? ''}
+													oninput={(event: Event) =>
+														form.chooseImageRoot(
+															entry.fileId,
+															(event.currentTarget as HTMLInputElement).value
+														)}
+												/>{/snippet}
+										</Field>
+									{/each}
+								{:else if !yolo && form.imageFolders.length > 1}
 									{#each form.descriptors as entry, index (entry.fileId)}
 										{#if form.chosenDescriptors.includes(entry.fileId)}
 											<Field

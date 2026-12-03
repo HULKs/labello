@@ -662,6 +662,14 @@ test.describe('keyboard and narrow screens', () => {
 		await expect(page.getByRole('main', { name: 'Work area' })).toBeFocused();
 	});
 
+	test('at 644 CSS pixels the app bar fits and keeps destinations accessible', async ({ page }) => {
+		await page.setViewportSize({ width: 644, height: 410 });
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
+		await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible();
+		expect(
+			await page.getByTestId('app-bar').evaluate((el) => el.scrollWidth - el.clientWidth)
+		).toBeLessThanOrEqual(0);
+	});
 	test('on a phone the navigation drawer holds destinations and account', async ({ page }) => {
 		await page.setViewportSize({ width: 390, height: 844 });
 		await page.goto('/datasets/ds/annotate?scenario=claimed');

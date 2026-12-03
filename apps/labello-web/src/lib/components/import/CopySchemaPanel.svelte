@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -20,6 +21,9 @@
 	 * pinned to the previewed revision. A source that changed before creation
 	 * is previewed again silently and only a different schema asks again.
 	 */
+	let { empty = false, busy = $bindable(false) }: { empty?: boolean; busy?: boolean } = $props();
+	let closed = false;
+	onDestroy(() => (closed = true));
 	const api = useApi();
 	const shell = useShell();
 	const feedback = useFeedback();
@@ -33,7 +37,7 @@
 	let name = $state('');
 	let datasetId = $state('');
 	let idEdited = $state(false);
-	let busy = $state(false);
+
 	let failure = $state<ApiFailure | null>(null);
 	let idTaken = $state(false);
 	let changed = $state(false);
@@ -65,7 +69,7 @@
 
 	async function create() {
 		touched = true;
-		if (busy || !preview.data || nameError || idError) return;
+		if (busy || (!empty && !preview.data) || nameError || idError) return;
 		busy = true;
 		failure = null;
 		changed = false;
@@ -79,17 +83,29 @@
 				sourceDatasetId: source
 			};
 			for (let attempt = 0; attempt < 2; attempt += 1) {
-				const answer = await api.schemas.copySchema({
-					...request,
-					sourceRevision: pinned.sourceRevision
-				});
+				if (closed || account.userId !== request.adminUserId) return;
+				const answer = empty
+					? await api.schemas.create({
+							name: request.name,
+							datasetId: request.datasetId,
+							adminUserId: request.adminUserId
+						})
+					: await api.schemas.copySchema({
+							...request,
+							sourceRevision: pinned!.sourceRevision
+						});
+				if (closed || account.userId !== request.adminUserId) return;
 				if (answer.ok) {
 					shell.refreshCatalog();
 					feedback.toast(copy.copy.created(request.name));
-					await goto(resolve('/datasets/[datasetId]', { datasetId: answer.value }));
+					await goto(
+						resolve('/datasets/[datasetId]', {
+							datasetId: typeof answer.value === 'string' ? answer.value : answer.value.datasetId
+						})
+					);
 					return;
 				}
-				if (staleRevision(answer.failure)) {
+				if (!empty && staleRevision(answer.failure)) {
 					const reread = await api.schemas.schemaPreview(request.sourceDatasetId);
 					if (!reread.ok) {
 						failure = reread.failure;
@@ -106,7 +122,8 @@
 				}
 				if (
 					answer.failure.kind === 'rejected' &&
-					answer.failure.envelope.fieldErrors.some((field) => field.path === 'datasetId')
+					(answer.failure.envelope.fieldErrors.some((field) => field.path === 'datasetId') ||
+						(empty && answer.failure.status === 409))
 				) {
 					idTaken = true;
 					return;
@@ -123,38 +140,39 @@
 
 	offerAction('createDataset', {
 		run: () => void create(),
-		enabled: () => !!preview.data && !busy && !nameError && !idError,
+		enabled: () => (empty || !!preview.data) && !busy && !nameError && !idError,
 		disabledReason: () =>
-			!source
+			!empty && !source
 				? copy.copy.chooseSource
-				: !preview.data
+				: !empty && !preview.data
 					? undefined
 					: (nameError ?? idError ?? undefined)
 	});
 </script>
 
 <div class="flex flex-col gap-6" data-testid="copy-schema">
-	{#if !sources.length}
+	{#if !empty && !sources.length}
 		<p class="text-sm text-lb-muted">{copy.copy.noSources}</p>
 	{:else}
-		<Field label={copy.copy.source} class="max-w-[28rem]">
-			{#snippet control(attrs)}
-				<Select
-					{...attrs}
-					value={source}
-					onchange={(event: Event) => {
-						source = (event.currentTarget as HTMLSelectElement).value;
-						changed = false;
-					}}
-				>
-					<option value="" disabled>{copy.copy.chooseSource}</option>
-					{#each sources as entry (entry.datasetId)}
-						<option value={entry.datasetId}>{entry.name}</option>
-					{/each}
-				</Select>
-			{/snippet}
-		</Field>
-		{#if preview.data}
+		{#if !empty}<Field label={copy.copy.source} class="max-w-[28rem]">
+				{#snippet control(attrs)}
+					<Select
+						{...attrs}
+						disabled={busy}
+						value={source}
+						onchange={(event: Event) => {
+							source = (event.currentTarget as HTMLSelectElement).value;
+							changed = false;
+						}}
+					>
+						<option value="" disabled>{copy.copy.chooseSource}</option>
+						{#each sources as entry (entry.datasetId)}
+							<option value={entry.datasetId}>{entry.name}</option>
+						{/each}
+					</Select>
+				{/snippet}
+			</Field>
+		{/if}{#if preview.data}
 			<section aria-labelledby="copy-preview" class="flex flex-col gap-2">
 				<h2 id="copy-preview" class="text-lg font-bold">{copy.copy.preview}</h2>
 				<p class="text-sm">
@@ -190,6 +208,7 @@
 				{#snippet control(attrs)}
 					<Input
 						{...attrs}
+						disabled={busy}
 						value={name}
 						oninput={(event: Event) => {
 							name = (event.currentTarget as HTMLInputElement).value;
@@ -204,6 +223,7 @@
 					<Input
 						{...attrs}
 						class="font-mono"
+						disabled={busy}
 						value={datasetId}
 						oninput={(event: Event) => {
 							datasetId = (event.currentTarget as HTMLInputElement).value;

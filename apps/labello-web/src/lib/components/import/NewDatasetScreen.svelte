@@ -1,4 +1,9 @@
 <script lang="ts">
+	import { createQuery } from '@tanstack/svelte-query';
+	import { unwrap, newOperationId } from '#lib/api/errors.js';
+	import ActionButton from '#lib/components/actions/ActionButton.svelte';
+	import { offerAction } from '#lib/actions/registry.svelte.js';
+	import { Field, Input, Select } from '#lib/components/ui/field/index.js';
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -26,9 +31,59 @@
 	type Source = 'empty' | 'copy' | 'folder';
 	let source = $state<Source>('folder');
 	let location = $state<'local' | 'server'>('local');
+	const caps = createQuery(() => ({
+		queryKey: ['import-capabilities', info?.account.userId],
+		queryFn: async () => unwrap(await api.imports.capabilities()),
+		enabled: !!info?.canCreateDatasets,
+		staleTime: 0
+	}));
+	const roots = $derived(caps.data?.available ? caps.data.serverRoots : []);
+	let selectedRoot = $state('');
+	let path = $state('');
+	const root = $derived(roots.find((r) => r.rootId === selectedRoot) ?? roots[0]);
+	const invalidPath = $derived(
+		!!path &&
+			(path.includes('\\') ||
+				path.split('/').some((part) => !part || part === '.' || part === '..'))
+	);
+	async function openServerFolder() {
+		if (!root || !info || starting || invalidPath) return;
+		const owner = info.account.userId;
+		starting = true;
+		problem = null;
+		const folderName = path.split('/').at(-1) || root.rootId;
+		const key = newOperationId();
+		const body = {
+			folderName,
+			datasetId: 'upload-' + key,
+			source: {
+				transport: 'server_directory' as const,
+				importRootId: root.rootId,
+				relativePath: path
+			}
+		};
+		let result = await api.imports.start(body, key);
+		if (
+			!result.ok &&
+			result.failure.kind === 'unreachable' &&
+			!leaving.signal.aborted &&
+			owner === info?.account.userId
+		)
+			result = await api.imports.start(body, key);
+		starting = false;
+		if (leaving.signal.aborted || owner !== info?.account.userId) return;
+		if (result.ok)
+			await goto(resolve('/imports/[jobId]', { jobId: result.value.id }), { replace: true });
+		else problem = copy.folder.startFailed;
+	}
 	let starting = $state(false);
 	let problem = $state<string | null>(null);
 
+	offerAction('openServerFolder', {
+		run: () => void openServerFolder(),
+		enabled: () =>
+			source === 'folder' && location === 'server' && !!root && !invalidPath && !starting
+	});
 	let chosen = $state.raw<Folder | null>(null);
 	const leaving = new AbortController();
 	onDestroy(() => leaving.abort());
@@ -77,45 +132,79 @@
 		<Segmented
 			label={copy.startFrom}
 			options={[
-				{ value: 'empty', label: copy.sources.empty, disabled: true },
-				{ value: 'copy', label: copy.sources.copy },
-				{ value: 'folder', label: copy.sources.folder }
+				{ value: 'empty', label: copy.sources.empty, disabled: starting },
+				{ value: 'copy', label: copy.sources.copy, disabled: starting },
+				{ value: 'folder', label: copy.sources.folder, disabled: starting }
 			]}
 			bind:value={source}
 		/>
-		<p class="-mt-5 max-w-[60ch] text-sm text-lb-muted">{copy.emptyUnavailable}</p>
 
-		{#if source === 'copy'}
-			<CopySchemaPanel />
-		{:else if source === 'folder'}
+		{#if source !== 'folder'}
+			{#key source}<CopySchemaPanel bind:busy={starting} empty={source === 'empty'} />{/key}
+		{:else}
 			<div class="flex flex-col gap-6" data-testid="folder-source">
 				<div class="flex flex-col gap-2">
 					<Segmented
 						label={copy.folder.location}
 						options={[
-							{ value: 'local', label: copy.folder.local },
-							{ value: 'server', label: copy.folder.server, disabled: true }
+							{ value: 'local', label: copy.folder.local, disabled: starting },
+							{ value: 'server', label: copy.folder.server, disabled: starting || !roots.length }
 						]}
 						bind:value={location}
 					/>
-					<p class="max-w-[60ch] text-sm text-lb-muted">{copy.folder.serverUnavailable}</p>
+					{#if !roots.length && !caps.isPending}<p class="text-sm text-lb-muted">
+							{caps.isError ? copy.folder.rootsFailed : copy.folder.noRoots}
+						</p>{/if}
 				</div>
 				<div class="flex flex-col gap-2">
-					<p class="max-w-[60ch]">{copy.folder.chooseHelp}</p>
-					<div>
-						<FolderPicker
-							variant="primary"
-							disabled={starting}
-							onfolder={(folder: Folder) => void start(folder)}
-							onempty={() => (problem = copy.folder.empty)}
-						/>
-					</div>
-					{#if starting}
+					{#if location === 'server'}
+						<Field label={copy.folder.root}>
+							{#snippet control(attrs)}<Select
+									{...attrs}
+									value={root?.rootId ?? ''}
+									disabled={starting}
+									onchange={(event: Event) =>
+										(selectedRoot = (event.currentTarget as HTMLSelectElement).value)}
+								>
+									{#each roots as r (r.rootId)}<option value={r.rootId}>
+											{r.displayName}
+										</option>{/each}
+								</Select>{/snippet}
+						</Field>
+						<Field
+							label={copy.folder.path}
+							help={copy.folder.pathHelp}
+							error={invalidPath ? copy.folder.pathError : undefined}
+						>
+							{#snippet control(attrs)}<Input
+									{...attrs}
+									disabled={starting}
+									bind:value={path}
+								/>{/snippet}
+						</Field>
+						<div>
+							<ActionButton
+								id="openServerFolder"
+								variant="primary"
+								busy={starting}
+								showShortcut={false}
+							/>
+						</div>
+					{:else}<p class="max-w-[60ch]">{copy.folder.chooseHelp}</p>
+						<div>
+							<FolderPicker
+								variant="primary"
+								disabled={starting}
+								onfolder={(folder: Folder) => void start(folder)}
+								onempty={() => (problem = copy.folder.empty)}
+							/>
+						</div>
+					{/if}{#if starting}
 						<p class="text-sm text-lb-muted" role="status">{copy.folder.starting}</p>
 					{/if}
 					{#if problem}
 						<p class="text-sm text-lb-danger" role="alert">{problem}</p>
-						{#if chosen}
+						{#if chosen && location === 'local'}
 							{@const folder = chosen}
 							<div>
 								<Button onclick={() => void start(folder)}>

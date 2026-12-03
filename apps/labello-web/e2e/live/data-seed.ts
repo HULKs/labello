@@ -55,7 +55,8 @@ export async function seedBox(
 	page: Page,
 	datasetId: string,
 	imageId: string,
-	annotationId: string
+	annotationId: string,
+	{ workflow = taskId, classId = 'ball', x = 0.25 } = {}
 ) {
 	const now = new Date().toISOString();
 	await ok(page, 'POST', `/datasets/${datasetId}/images/${imageId}/admin/events`, {
@@ -65,13 +66,13 @@ export async function seedBox(
 				annotation: {
 					annotationId,
 					version: 1,
-					taskId,
-					classId: 'ball',
+					taskId: workflow,
+					classId,
 					type: 'bounding_box',
 					source: { source: 'human' },
 					geometry: {
 						type: 'bounding_box',
-						geometry: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 }
+						geometry: { x, y: 0.25, width: 0.5, height: 0.5 }
 					},
 					authorUserId: 'admin',
 					createdAt: now,

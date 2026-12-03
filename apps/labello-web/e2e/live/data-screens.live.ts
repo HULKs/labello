@@ -18,6 +18,7 @@ test('Inspect lists real images, opens one with its history and flags a linked i
 	const detail = page.getByTestId('inspect-detail');
 	await expect(detail.getByRole('heading', { level: 2 }).first()).toBeFocused();
 	await expect(detail.getByRole('heading', { name: 'Workflow status' })).toBeVisible();
+	await expect(detail.getByLabel('Committed annotations').locator('[data-glyph]')).toBeVisible();
 	await expect(detail.getByText('Ball boxes').first()).toBeVisible();
 	await expect(detail.getByRole('list', { name: 'History' }).getByRole('listitem')).not.toHaveCount(
 		0
@@ -52,6 +53,7 @@ test('Statistics counts real images, ranks and lists activity from the server re
 		'0 of 3 images fully labeled',
 		{ timeout: 15_000 }
 	);
+	await expect(dialog.getByRole('link', { name: /1 remaining/ })).toHaveCount(3);
 	await expect(dialog.getByText('3 images have one workflow left.')).toBeVisible();
 	await expect(dialog.getByTestId('progress-pairs')).toContainText(
 		'0 of 3 eligible image–workflow pairs complete'
@@ -174,4 +176,129 @@ test('Predictions explain a server without a prediction service; Activity lists 
 			.getByRole('dialog', { name: 'Activity' })
 			.getByRole('link', { name: `Snapshot in Live ${datasetId}` })
 	).toHaveAttribute('href', `/datasets/${datasetId}/admin/snapshots`);
+});
+
+test('Create an empty dataset and import from a granted server folder', async ({ page }) => {
+	await signIn(page);
+	await page.goto('/datasets/new');
+	await page.getByRole('radio', { name: 'Empty' }).click();
+	await page.getByRole('textbox', { name: 'Name' }).fill('Empty season');
+	await page.getByRole('button', { name: 'Create dataset' }).click();
+	await expect(page).toHaveURL(/datasets\/empty-season/);
+	await page.goto('/datasets/new');
+	await page.getByRole('radio', { name: 'On the server' }).click();
+	await page.getByLabel('Folder within root').fill('training');
+	await page.getByRole('button', { name: 'Open folder' }).click();
+	const view = page.getByTestId('import-panel');
+	await expect(view.getByRole('textbox', { name: 'Name' })).toHaveValue('training');
+	await view
+		.getByRole('textbox', { name: 'Where the labels come from' })
+		.fill('Synthetic server folder');
+	await view.getByRole('checkbox', { name: /These labels are ground truth/ }).check();
+	await view.getByRole('button', { name: 'Import dataset' }).click();
+	await expect(page).toHaveURL(/datasets\/training/, { timeout: 60000 });
+});
+
+test('COCO server import explains a rejected image path and publishes after recovery', async ({
+	page
+}) => {
+	await signIn(page);
+	await page.goto('/datasets/new');
+	await page.getByRole('radio', { name: 'On the server' }).click();
+	await page.getByLabel('Folder within root').fill('coco');
+	await page.getByRole('button', { name: 'Open folder' }).click();
+	const view = page.getByTestId('import-panel');
+	const image = view.getByRole('textbox', { name: /Image file for/ });
+	await expect(image).toBeVisible();
+	await page.reload();
+	await expect(image).toHaveAccessibleDescription(/configured import root.*coco\/images\/ball.png/);
+	await view
+		.getByRole('textbox', { name: 'Where the labels come from' })
+		.fill('Synthetic COCO fixtures');
+	await view.getByRole('checkbox', { name: /These labels are ground truth/ }).check();
+	await image.fill('images/ball.png');
+	await expect(image).toHaveAttribute('aria-invalid', 'true');
+	await expect(image).toHaveAccessibleDescription(/server could not use this source selection/);
+	await image.fill('coco/images/ball.png');
+	await expect(view.getByTestId('check-state')).toHaveText('Checked against the uploaded files.');
+	await page.reload();
+	await expect(image).toHaveValue('coco/images/ball.png');
+	await view.getByRole('button', { name: 'Import dataset' }).click();
+	await expect(page).toHaveURL(/datasets\/coco/);
+});
+
+test('indexed images link to Inspect before any workflow is enabled', async ({ page }) => {
+	await signIn(page);
+	const datasetId = 'progress-no-workflow';
+	const [imageId] = await seedDataset(page, datasetId, 1);
+	const meta = (await ok(page, 'GET', `/datasets/${datasetId}/admin`)) as {
+		tasks: Array<{ enabled: boolean }>;
+	};
+	await ok(page, 'PUT', `/datasets/${datasetId}/admin`, {
+		json: { ...meta, tasks: meta.tasks.map((task) => ({ ...task, enabled: false })) }
+	});
+	await page.goto(`/datasets/${datasetId}/inspect?stats=${datasetId}`);
+	const link = page
+		.getByRole('dialog', { name: 'Statistics' })
+		.getByRole('link', { name: /No enabled workflows/ });
+	await expect(link).toHaveAttribute('href', `/datasets/${datasetId}/inspect?image=${imageId}`);
+	await link.click();
+	await expect(page.getByTestId('inspect-detail')).toHaveAttribute('data-image-id', imageId!);
+});
+
+test('Inspect distinguishes same-color legacy box classes by glyph and accessible name', async ({
+	page
+}) => {
+	await signIn(page);
+	const datasetId = 'inspect-glyphs';
+	const [imageId] = await seedDataset(page, datasetId, 1);
+	const meta = (await ok(page, 'GET', `/datasets/${datasetId}/admin`)) as {
+		labelClasses: Array<{ classId: string; name: string; color: string }>;
+		tasks: Array<{ taskId: string; name: string; classIds: string[] }>;
+	};
+	const ball = meta.labelClasses[0]!,
+		task = meta.tasks[0]!;
+	await ok(page, 'PUT', `/datasets/${datasetId}/admin`, {
+		json: {
+			...meta,
+			labelClasses: [ball, { ...ball, classId: 'marker', name: 'Field marker', color: '#7CCBFF' }],
+			tasks: [task, { ...task, taskId: 'marker-boxes', classIds: ['marker'], name: 'Marker boxes' }]
+		}
+	});
+	await seedBox(page, datasetId, imageId!, 'ball-box');
+	await seedBox(page, datasetId, imageId!, 'marker-box', {
+		workflow: 'marker-boxes',
+		classId: 'marker',
+		x: 0.02
+	});
+	// New configurations validate color distance. Replay a legacy palette on the schema read.
+	await page.route(`**/api/datasets/${datasetId}`, async (route) => {
+		const response = await route.fetch();
+		const schema = (await response.json()) as { labelClasses: Array<{ color: string }> };
+		await route.fulfill({
+			response,
+			json: {
+				...schema,
+				labelClasses: schema.labelClasses.map((entry) => ({ ...entry, color: ball.color }))
+			}
+		});
+	});
+	await page.goto(`/datasets/${datasetId}/inspect?image=${imageId}`);
+	const overlay = page.getByRole('group', { name: 'Committed annotations' });
+	for (const [id, name, shape] of [
+		['ball', 'Ball', 'circle'],
+		['marker', 'Field marker', 'square']
+	] as const) {
+		await expect(overlay.getByRole('img', { name, exact: true })).toBeVisible();
+		const glyph = overlay.locator(`[data-class-id="${id}"] [data-glyph]`);
+		await expect(glyph).toHaveAttribute('data-glyph', shape);
+		const size = await glyph.evaluate((el: SVGSVGElement) => {
+			const matrix = el.getScreenCTM()!;
+			return [el.viewBox.baseVal.width * matrix.a, el.viewBox.baseVal.height * matrix.d];
+		});
+		expect(size[0]).toBeCloseTo(10, 1);
+		expect(size[1]).toBeCloseTo(10, 1);
+		await expect(glyph.locator('path')).toHaveAttribute('stroke', '#000000');
+		await expect(glyph.locator('path')).toHaveAttribute('fill', ball.color.toLowerCase());
+	}
 });

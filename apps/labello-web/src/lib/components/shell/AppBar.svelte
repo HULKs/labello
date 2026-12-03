@@ -47,7 +47,7 @@
 </script>
 
 <header
-	class="flex h-13 shrink-0 items-center gap-1 border-b border-lb-rule bg-lb-surface pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))] sm:gap-2 sm:pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(1rem,env(safe-area-inset-left))]"
+	class="flex h-13 shrink-0 items-center gap-1 border-b border-lb-rule bg-lb-surface pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))] lg:gap-2 lg:pr-[max(1rem,env(safe-area-inset-right))] lg:pl-[max(1rem,env(safe-area-inset-left))]"
 	data-testid="app-bar"
 >
 	{#if signedIn}
@@ -55,7 +55,7 @@
 		<Button
 			variant="quiet"
 			size="icon"
-			class="sm:hidden"
+			class="lg:hidden"
 			aria-label={copy.openMenu}
 			aria-expanded={drawerOpen}
 			bind:ref={menuButton}
@@ -70,17 +70,17 @@
 		data-sveltekit-preload-data="false"
 	>
 		<BrandMark />
-		<span class={cn(datasetId && 'max-sm:sr-only')}>{copy.product}</span>
+		<span class={cn(datasetId && 'max-lg:sr-only')}>{copy.product}</span>
 	</a>
 	{#if datasetId}
 		<span
-			class="inline-flex h-9 max-w-40 min-w-8 shrink items-center truncate rounded-full border border-lb-edge bg-lb-sunken px-3.5 text-sm font-semibold text-lb-ink sm:max-w-64"
+			class="inline-flex h-9 max-w-40 min-w-8 shrink items-center truncate rounded-full border border-lb-edge bg-lb-sunken px-3.5 text-sm font-semibold text-lb-ink lg:max-w-64"
 			title={dataset?.name ?? datasetId}
 		>
 			<span class="truncate">{dataset?.name ?? datasetId}</span>
 		</span>
 		{#if nav.length}
-			<nav aria-label={copy.datasetNav} class="ml-2 hidden h-13 items-stretch sm:flex">
+			<nav aria-label={copy.datasetNav} class="ml-2 hidden h-13 items-stretch lg:flex">
 				<!-- eslint-disable svelte/no-navigation-without-resolve -- destinationPath() resolves these routes -->
 				{#each nav as destination (destination)}
 					<a
@@ -110,7 +110,7 @@
 						{...props}
 						variant="quiet"
 						size="icon"
-						class="max-sm:hidden"
+						class="max-lg:hidden"
 						aria-label={copy.statistics}
 						onclick={openStatistics}
 					>
@@ -118,14 +118,14 @@
 					</Button>
 				{/snippet}
 			</Tooltip>
-			<ActionButton id="searchActions" variant="quiet" iconOnly class="max-sm:hidden">
+			<ActionButton id="searchActions" variant="quiet" iconOnly class="max-lg:hidden">
 				{#snippet icon()}<SearchIcon
 						class="size-5"
 						strokeWidth={1.75}
 						aria-hidden="true"
 					/>{/snippet}
 			</ActionButton>
-			<span class="max-sm:hidden"><AccountMenu account={signedIn.account} /></span>
+			<span class="max-lg:hidden"><AccountMenu account={signedIn.account} /></span>
 		{:else if page.route.id !== '/login' && !shell.identity.uncertain}
 			<!-- While another tab's change is unconfirmed the bar names no state at all. -->
 			<Button variant="secondary" size="sm" href={resolve('/login')}>{copy.signIn}</Button>
