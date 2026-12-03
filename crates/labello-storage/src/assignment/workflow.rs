@@ -173,10 +173,47 @@ impl DatasetRepository {
     }
 }
 
+fn pending_revisit(state: &ImageState, task: &TaskId, pending: &[WorkflowObject]) -> bool {
+    let Some(markers) = state.migration_dependencies.get(task) else {
+        return false;
+    };
+    state.conversions.contains_key(task)
+        && pending.iter().all(|object| match object {
+            WorkflowObject::Migration { object_group_id } => markers.contains_key(object_group_id),
+            _ => false,
+        })
+}
+
+fn held_item<'a>(
+    state: &'a ImageState,
+    selection: &WorkflowSelection,
+    item: &WorkflowItem,
+    user: &UserId,
+    fingerprint: &str,
+    displayed_only: bool,
+    now: labello_domain::Timestamp,
+) -> Option<&'a Assignment> {
+    state.assignments.iter().find(|held| {
+        held.task_id == selection.task_id
+            && held.assigned_to == *user
+            && held.kind == selection.kind
+            && held.status == AssignmentStatus::Active
+            && !assignment_is_expired(held, now)
+            && (!displayed_only || state.workflow_seen.contains_key(&held.assignment_id))
+            && state
+                .workflow_assignments
+                .get(&held.assignment_id)
+                .is_some_and(|context| {
+                    context.item == *item && matches_definition(context, fingerprint)
+                })
+    })
+}
+
 fn candidates(
     state: &ImageState,
     task: &TaskDefinition,
     selection: &WorkflowSelection,
+    resume_for: Option<&UserId>,
 ) -> StorageResult<Vec<WorkflowAssignmentContext>> {
     if !task.enabled
         || !state.included_in_completion_denominator(&task.task_id)
@@ -196,14 +233,33 @@ fn candidates(
                     .into_iter()
                     .map(|object| WorkflowItem::Object { object })
                     .collect(),
-                WorkflowVariant::Overview
-                    if pending.is_empty()
-                        && state.workflow_preparations[&task.task_id].status
-                            != labello_domain::WorkflowPreparationStatus::Pending =>
-                {
+                WorkflowVariant::Overview => {
+                    if state.workflow_preparations[&task.task_id].status
+                        == labello_domain::WorkflowPreparationStatus::Pending
+                    {
+                        return Ok(vec![]);
+                    }
+                    if !pending.is_empty() {
+                        let Some(user) = resume_for else {
+                            return Ok(vec![]);
+                        };
+                        if !pending_revisit(state, &task.task_id, &pending)
+                            || held_item(
+                                state,
+                                selection,
+                                &WorkflowItem::Overview,
+                                user,
+                                &labello_domain::workflow_task_fingerprint(task),
+                                true,
+                                labello_domain::now(),
+                            )
+                            .is_none()
+                        {
+                            return Ok(vec![]);
+                        }
+                    }
                     vec![WorkflowItem::Overview]
                 }
-                WorkflowVariant::Overview => vec![],
             };
             items
                 .into_iter()
@@ -1040,7 +1096,10 @@ impl DatasetRepository {
                     outcome = ItemClaim::LegacyPassRequiresMigration;
                     continue;
                 }
-                let candidates_here = candidates(projected, task, selection)?;
+                // Only the held-lease pass may resume a displayed Overview with
+                // a pending guide revisit. The later fresh-claim pass must wait.
+                let resume_for = (resume_only && workspace.is_some()).then_some(user);
+                let candidates_here = candidates(projected, task, selection, resume_for)?;
                 if outside_overview_limit {
                     if !candidates_here.is_empty() {
                         outcome = ItemClaim::OverviewLimit;
@@ -1130,7 +1189,7 @@ impl DatasetRepository {
                     continue;
                 }
                 let now = labello_domain::now();
-                let mut available = candidates(&state, task, selection)?;
+                let mut available = candidates(&state, task, selection, resume_for)?;
                 if let Some((image, item)) = &retry
                     && image == image_id
                 {
@@ -1144,21 +1203,19 @@ impl DatasetRepository {
                     {
                         continue;
                     }
-                    let (item, binding, newly_bound) = if let Some(existing) =
-                        state.assignments.iter().find(|a| {
-                            a.task_id == task.task_id
-                                && a.kind == selection.kind
-                                && a.assigned_to == *user
-                                && a.status == AssignmentStatus::Active
-                                && !assignment_is_expired(a, now)
-                                && state
-                                    .workflow_assignments
-                                    .get(&a.assignment_id)
-                                    .is_some_and(|c| {
-                                        c.item == context.item
-                                            && matches_definition(c, &fingerprint)
-                                    })
-                        }) {
+                    let displayed_only = selection.kind == AssignmentKind::Annotation
+                        && context.item == WorkflowItem::Overview
+                        && !state.workflow_pending_objects(&task.task_id).is_empty();
+                    let existing = held_item(
+                        &state,
+                        selection,
+                        &context.item,
+                        user,
+                        &fingerprint,
+                        displayed_only,
+                        now,
+                    );
+                    let (item, binding, newly_bound) = if let Some(existing) = existing {
                         let mut item = claimed_item(&state, existing.clone());
                         let binding = if let Some(workspace) = workspace {
                             let binding = self.binding(image_id, &existing.assignment_id).await?;
@@ -1307,7 +1364,7 @@ impl DatasetRepository {
                         kind: AssignmentKind::Review,
                         variant,
                     };
-                    for context in candidates(&state, task, &selection)? {
+                    for context in candidates(&state, task, &selection, None)? {
                         if context.review_target.as_ref().is_some_and(|target| {
                             state.workflow_independent_reviewer(&context.item, target, user)
                         }) && (claimable(&state, &selection, &context, labello_domain::now())
@@ -1495,8 +1552,11 @@ impl DatasetRepository {
             let valid = match &captured.item {
                 WorkflowItem::Object { object } => preparation.objects.contains(object),
                 WorkflowItem::Overview => {
+                    let pending = state.workflow_pending_objects(context.task_id);
+                    let revisiting = state.workflow_seen.contains_key(context.assignment_id)
+                        && pending_revisit(&state, context.task_id, &pending);
                     preparation.status != labello_domain::WorkflowPreparationStatus::Pending
-                        && state.workflow_pending_objects(context.task_id).is_empty()
+                        && (pending.is_empty() || revisiting)
                 }
             };
             if !valid
@@ -1864,10 +1924,10 @@ pub(crate) fn verify_cutover_queue(
             kind,
             variant: WorkflowVariant::Objects,
         };
-        let mut available = candidates(state, task, &selection)?;
+        let mut available = candidates(state, task, &selection, None)?;
         if available.is_empty() {
             selection.variant = WorkflowVariant::Overview;
-            available = candidates(state, task, &selection)?;
+            available = candidates(state, task, &selection, None)?;
         }
         if available.is_empty()
             || !available
