@@ -156,6 +156,7 @@
 {#if work && commands?.reconcile && companion && exact}
 	<Dialog
 		bind:open={dialog}
+		class="wrap-anywhere"
 		title={companion.companion === 'independent'
 			? 'Replace the companion box?'
 			: 'Restore the companion box?'}

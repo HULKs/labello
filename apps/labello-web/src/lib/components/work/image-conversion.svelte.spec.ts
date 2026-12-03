@@ -72,6 +72,7 @@ it('requires a fresh confirmation for a changed independent companion', async ()
 			inner: { ...props, image: { ...props.image, discoveries: [discovery] } }
 		};
 	}
+	await page.viewport(320, 568);
 	const screen = await render(WithActions, displayed('first-box', 4));
 	const replace = page.getByRole('button', { name: 'Replace companion box…' });
 	const dialog = page.getByRole('dialog', { name: 'Replace the companion box?' });
@@ -83,9 +84,11 @@ it('requires a fresh confirmation for a changed independent companion', async ()
 	await screen.rerender(displayed('first-box', 4));
 	await expect.element(dialog).not.toBeInTheDocument();
 	expect(decide).not.toHaveBeenCalled();
-	await screen.rerender(displayed('second-box', 5));
+	const fullId = 'ann_migration_companion_' + 'a'.repeat(64);
+	await screen.rerender(displayed(fullId, 5));
 	await replace.click();
-	await expect.element(dialog).toHaveAccessibleDescription(/second-box version 5/);
+	await expect.element(dialog).toHaveAccessibleDescription(new RegExp(fullId + ' version 5'));
+	expect(dialog.element().scrollWidth).toBeLessThanOrEqual(dialog.element().clientWidth);
 	await dialog.getByRole('button', { name: 'Replace box' }).click();
 	expect(decide).toHaveBeenCalledExactlyOnceWith(seen, {
 		kind: 'reconcileCompanion',
