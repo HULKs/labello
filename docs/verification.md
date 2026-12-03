@@ -532,12 +532,13 @@ uses the production Axum router with authenticated sessions, authorization, CSRF
 real storage transactions, and disposable synthetic metadata. It does not contact
 production or use real user data. It creates 6,928 images with eight annotations
 and eight versions per annotation, then warms statistics and presence. Nine
-concurrent clients each perform five claim/submit/statistics/presence/availability
-cycles. This is an accelerated contention workload, not a simulation of human
-labeling speed. Image delivery, browser rendering, TLS and proxy latency are
-outside this measurement; route handlers and response bodies are exercised.
-This benchmark uses the image-assignment endpoint, not Objects/Overview item
-display. Storage workflow regressions separately bound image-state and event-log
+concurrent clients each open a workspace and perform five cycles. Each cycle
+acquires and displays an Objects item, confirms it, then reads queue choices,
+the statistics summary and presence. The claim timing includes reuse if the preceding confirm
+already reserved the next item. This is an accelerated contention workload.
+Timing covers the router through JSON decoding and excludes HTTP transport,
+image delivery, browser rendering, TLS and proxy latency. Storage workflow
+regressions separately bound image-state and event-log
 reads during warm item claims, display and submission in both annotation and review,
 including claims after a prefix of finished images, and
 check retained and unseen reservation release on departure.
@@ -547,20 +548,37 @@ cargo test --locked --release -p labello-api nine_client_polling_performance -- 
 ```
 
 `LABELLO_BENCH_IMAGES` and `LABELLO_BENCH_ROUNDS` override the default image and
-cycle counts. Use at least nine images per round. Output contains only aggregate
+cycle counts. Provide at least nine images per round plus nine for next-item
+reservations. Output contains only aggregate
 fixture size, workload counts, process CPU seconds, logical read bytes, process
 peak RSS, wall time, and route mean/p95 microseconds. Peak RSS includes fixture
 creation and warming. Logical reads include filesystem-cache hits and do not
 measure physical disk throughput. The test requires Linux `/proc` and `getconf`.
 
-For a before/after comparison, copy the same test module and its `mod` declaration
-into an isolated checkout of the comparison commit. Build both release test
-binaries, then run each on the same otherwise idle machine with identical
-parameters. Record the base and changed SHAs, hardware, filesystem, Rust version,
-and full aggregate output. Repeat when scheduling variance obscures claim or
-submit latency. Keep fixtures out of commits; temporary data is removed when the
-test finishes. A smoke run with 100 images and two rounds checks the procedure,
-not the production-scale performance claim.
+For WP42 capacity qualification set `LABELLO_BENCH_CAPACITY=1`. The same
+driver defaults to 100,000 indexed synthetic images, ten enabled workflows
+and one round of nine Overview claims. The coordinator opens every workspace
+before starting claim workers. A failed open terminates setup with its HTTP
+status. The catalog starts with pending work and no image binaries or
+annotation histories. Use separate processes to
+repeat a cold repository run. Filesystem pages may stay warm. The driver
+returns the first 100 filtered tiles, walks every cursor, samples pages in the
+second half and probes the last cursor during claims until a write invalidates
+it. After the workers finish, it reads page one again, republishes the index
+and times the synchronous rebuild through delivery of the first page. The
+rebuilt page must preserve the stable total and ordered first-page image IDs.
+Repeat with `LABELLO_BENCH_CAPACITY=cold` for cold and warm first-page reads racing the
+nine claims in a fresh process. The driver prints aggregate timings and process
+counters to stdout. Provision scratch space through `TMPDIR`. To diagnose
+role-queue contention, add `LABELLO_BENCH_QUEUE_TIMING=1` and run with
+`LABELLO_BENCH_CLIENTS=1`, then `9`. This enables only the storage queue
+timing target and repeats each queue-choice read immediately to probe reuse.
+
+Run the candidate and baseline polling drivers with identical counts and
+build profiles. Record their revisions and route differences. For the browser
+measurements, run the Chromium canvas performance suite and the Inspect
+capacity component test. The [WP42 measurement record](archive/plans/frontend-rewrite/capacity.md)
+gives commands, equipment and the outstanding target-hardware gate.
 
 ## Whole-image progress benchmark
 

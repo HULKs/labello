@@ -3,6 +3,8 @@ use labello_domain::{
     WorkflowAvailability, WorkflowPreparationStatus, WorkflowUnavailableReason as Reason,
 };
 
+const QUEUE_TIMING: &str = "labello_storage::role_queue_timing";
+
 impl DatasetRepository {
     pub async fn workflow_availability(
         &self,
@@ -36,12 +38,21 @@ impl DatasetRepository {
             .to_string(),
         );
         let cache = &self.assignment_availability_cache;
-        if let Some(cached) = cache.workflow_lookup(&key, cache.generation()).await {
+        let lookup_generation = cache.generation();
+        if let Some(cached) = cache.workflow_lookup(&key, lookup_generation).await {
+            tracing::debug!(target: QUEUE_TIMING, outcome = "hit", lookup_generation);
             return Ok(cached);
         }
+        let wait_start = tracing::enabled!(target: QUEUE_TIMING, tracing::Level::DEBUG)
+            .then(std::time::Instant::now);
         let _refresh = cache.workflow_refresh().await;
+        let acquired = wait_start.map(|_| std::time::Instant::now());
+        let wait_us = acquired
+            .zip(wait_start)
+            .map(|(end, start)| (end - start).as_micros() as u64);
         let generation = cache.generation();
         if let Some(cached) = cache.workflow_lookup(&key, generation).await {
+            tracing::debug!(target: QUEUE_TIMING, outcome = "hit_after_wait", lookup_generation, generation, wait_us);
             return Ok(cached);
         }
         // Availability is advisory. Cache entries are invalidated under the image
@@ -65,6 +76,7 @@ impl DatasetRepository {
                 workers.spawn(async move { repo.workflow_polling_state(&image, visibility).await });
             }
         }
+        let scanned = acquired.map(|_| std::time::Instant::now());
         let exception = kind == AssignmentKind::Review
             && !self
                 .has_independent_workflow_review(&metadata, user)
@@ -92,6 +104,12 @@ impl DatasetRepository {
         cache
             .workflow_store(key, generation, expires_at, queues.clone())
             .await;
+        if let (Some(acquired), Some(scanned)) = (acquired, scanned) {
+            tracing::debug!(target: QUEUE_TIMING, outcome = "scan", lookup_generation, generation,
+                end_generation = cache.generation(), wait_us,
+                load_states_us = (scanned - acquired).as_micros() as u64,
+                rank_and_store_us = scanned.elapsed().as_micros() as u64);
+        }
         Ok(queues)
     }
 
