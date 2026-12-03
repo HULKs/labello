@@ -21,6 +21,7 @@ pub(super) struct Capture {
     images: BTreeMap<String, String>,
     workflows: BTreeMap<String, String>,
     versions: BTreeMap<String, String>,
+    focus_digest: String,
     contributors: BTreeMap<String, String>,
 }
 
@@ -33,7 +34,7 @@ fn digest(value: &impl Serialize) -> Result<String> {
 #[derive(Deserialize)]
 struct History {
     version: u32,
-    windows: Vec<FocusWindow>,
+    windows: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -120,7 +121,7 @@ pub(super) async fn capture(root: &Path) -> Result<Capture> {
         }
     }
     let mut out = Capture {
-        version: 1,
+        version: 2,
         dataset: digest(&config.dataset_id)?,
         ..Default::default()
     };
@@ -176,7 +177,7 @@ pub(super) async fn capture(root: &Path) -> Result<Capture> {
             }
         }
     }
-    let focus = match fs::File::open(root.join(".labello/scoring/focus-v1.json")) {
+    let mut focus = match fs::File::open(root.join(".labello/scoring/focus-v1.json")) {
         Ok(file) => {
             let history: History = serde_json::from_reader(file)?;
             if history.version != labello_domain::stats::scoring::SCORING_VERSION {
@@ -187,6 +188,25 @@ pub(super) async fn capture(root: &Path) -> Result<Capture> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(e.into()),
     };
+    match fs::read(root.join(".labello/scoring/windows.jsonl")) {
+        Ok(bytes) => {
+            // A newline commits a window. Leave any interrupted tail untouched.
+            let mut records = bytes.split(|byte| *byte == b'\n');
+            records.next_back();
+            for record in records {
+                focus.push(serde_json::from_slice(record)?);
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    out.focus_digest = digest(&focus)?;
+    // Hash the stored fields above. Different release readers can supply
+    // different serialization defaults for the same legacy window.
+    let focus: Vec<FocusWindow> = focus
+        .into_iter()
+        .map(serde_json::from_value)
+        .collect::<std::result::Result<_, _>>()?;
     let mut scores = BTreeMap::new();
     scoring.finish(&mut scores, &focus);
     for (user, stats) in scores {
@@ -197,8 +217,11 @@ pub(super) async fn capture(root: &Path) -> Result<Capture> {
 }
 
 pub(super) fn compare(before: Capture, after: Capture) -> Result<()> {
-    if before.version != 1 || after.version != 1 || before.dataset != after.dataset {
+    if before.version != 2 || after.version != 2 || before.dataset != after.dataset {
         return Err("incompatible captures".into());
+    }
+    if before.focus_digest != after.focus_digest {
+        return Err("scoring focus history mismatch".into());
     }
     let mut total = 0;
     for (label, a, b) in [
@@ -229,7 +252,7 @@ mod tests {
     #[test]
     fn equal_counts_cannot_hide_a_changed_version_or_replaced_contributor() {
         let make = || Capture {
-            version: 1,
+            version: 2,
             dataset: "dataset".into(),
             versions: [("version".into(), "original".into())].into(),
             contributors: [("first".into(), "credit".into())].into(),

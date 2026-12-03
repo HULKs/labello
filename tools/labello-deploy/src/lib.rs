@@ -6,7 +6,7 @@ use std::{
     net::{SocketAddr, TcpStream},
     os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink},
     path::{Component, Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     thread,
     time::Duration,
 };
@@ -21,6 +21,7 @@ pub use browser::compress_browser_assets;
 
 const JOURNAL_SCHEMA: u32 = 2;
 const MANIFEST_SCHEMA: u32 = 1;
+const CUTOVER_MANIFEST_SCHEMA: u32 = 2;
 const RELEASE_METADATA_SCHEMA: u32 = 1;
 const MAX_ARCHIVE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 100_000;
@@ -293,6 +294,8 @@ struct ReadinessResponse {
 pub struct DeploymentManager<P> {
     root: PathBuf,
     platform: P,
+    #[cfg(test)]
+    interrupt_at: Option<(Phase, bool)>,
 }
 
 pub fn create_release_manifest(
@@ -300,7 +303,19 @@ pub fn create_release_manifest(
     release_tag: &str,
     source_commit: &str,
 ) -> Result<()> {
-    let root = root.as_ref();
+    write_release_manifest(root.as_ref(), release_tag, source_commit, MANIFEST_SCHEMA)
+}
+
+pub fn create_cutover_manifest(root: &Path, tag: &str, commit: &str) -> Result<()> {
+    write_release_manifest(root, tag, commit, CUTOVER_MANIFEST_SCHEMA)
+}
+
+fn write_release_manifest(
+    root: &Path,
+    release_tag: &str,
+    source_commit: &str,
+    schema_version: u32,
+) -> Result<()> {
     validate_release_tag(release_tag)?;
     validate_source_commit(source_commit)?;
     ensure!(
@@ -308,7 +323,7 @@ pub fn create_release_manifest(
         "release manifest already exists"
     );
     let manifest = ReleaseManifest {
-        schema_version: MANIFEST_SCHEMA,
+        schema_version,
         release_tag: release_tag.to_string(),
         source_commit: source_commit.to_string(),
         max_dataset_schema: 4,
@@ -432,7 +447,12 @@ pub fn verify_release_assets(
 
 impl<P: Platform> DeploymentManager<P> {
     pub fn new(root: PathBuf, platform: P) -> Self {
-        Self { root, platform }
+        Self {
+            root,
+            platform,
+            #[cfg(test)]
+            interrupt_at: None,
+        }
     }
 
     pub fn receive(
@@ -535,6 +555,7 @@ impl<P: Platform> DeploymentManager<P> {
             let mut journal = self.load_journal(&id)?;
             validate_journal(&journal, &id)?;
             if journal.phase.terminal() {
+                failed |= journal.phase == Phase::ManualRecovery;
                 continue;
             }
 
@@ -609,7 +630,7 @@ impl<P: Platform> DeploymentManager<P> {
         journal.phase = Phase::BackupVerified;
         self.save_journal(journal)?;
 
-        self.publish_candidate(journal)?;
+        let manifest = self.publish_candidate(journal)?;
         journal.phase = Phase::CandidatePublished;
         self.save_journal(journal)?;
 
@@ -618,16 +639,25 @@ impl<P: Platform> DeploymentManager<P> {
         self.save_journal(journal)?;
         self.switch_release(&journal.release_tag)?;
         let expected = dataset_inventory(&self.root.join("data"))?;
+        let candidate = self.root.join("releases").join(&journal.release_tag);
+        if manifest.schema_version == CUTOVER_MANIFEST_SCHEMA && !expected.is_empty() {
+            self.upgrade_datasets(journal, &candidate, &expected)?;
+        }
         self.platform.restart_server()?;
         self.platform.wait_until_ready(
             &journal.release_tag,
             &journal.source_commit,
             blake3::hash(&serde_json::to_vec(&expected.keys().collect::<Vec<_>>())?),
         )?;
+        let actual = dataset_inventory(&self.root.join("data"))?;
+        if manifest.schema_version == CUTOVER_MANIFEST_SCHEMA {
+            ensure!(
+                actual.values().all(|version| *version == 4),
+                "cutover requires v4 datasets"
+            );
+        }
         ensure!(
-            dataset_inventory(&self.root.join("data"))?
-                .keys()
-                .eq(expected.keys()),
+            actual.keys().eq(expected.keys()),
             "dataset inventory changed during startup"
         );
         journal.phase = Phase::CandidateReady;
@@ -642,6 +672,83 @@ impl<P: Platform> DeploymentManager<P> {
         journal.phase = Phase::Complete;
         journal.failure = None;
         self.save_journal(journal)?;
+        Ok(())
+    }
+
+    fn upgrade_datasets(
+        &self,
+        journal: &Journal,
+        candidate: &Path,
+        datasets: &BTreeMap<String, u32>,
+    ) -> Result<()> {
+        let previous = journal
+            .previous_release
+            .as_ref()
+            .context("missing source release")?;
+        let source: ReleaseManifest = serde_json::from_reader(File::open(
+            self.root
+                .join("releases")
+                .join(previous)
+                .join(MANIFEST_NAME),
+        )?)?;
+        validate_source_commit(&source.source_commit)?;
+        ensure!(&source.release_tag == previous, "source identity mismatch");
+        let reader = self
+            .root
+            .join("bin/replay")
+            .join(source.source_commit)
+            .join("labello-replay-capture");
+        let operator = candidate.join("server/labello-upgrade");
+        let reports = self.request_path(&journal.request_id).join("replay");
+        fs::create_dir(&reports)?;
+        for (index, id) in datasets.keys().enumerate() {
+            let dataset = self.root.join("data").join(id);
+            let capture = reports.join(index.to_string());
+            let file = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&capture)?;
+            run_operator(Command::new(&reader).arg("normalize").arg(&dataset))?;
+            run_private_command(Command::new(&reader).arg(&dataset).stdout(file))?;
+            run_operator(Command::new(&operator).arg("upgrade").arg(&dataset))?;
+
+            let plan = self
+                .root
+                .join("configurations")
+                .join(&journal.release_tag)
+                .join("mappings")
+                .join(format!("{id}.json"));
+            if plan.try_exists()? {
+                let mappings: Vec<RehearsedMapping> = serde_json::from_reader(File::open(plan)?)?;
+                for (n, mapping) in mappings.iter().enumerate() {
+                    let mut command = Command::new(&operator);
+                    command
+                        .arg("map")
+                        .arg(&dataset)
+                        .arg(&mapping.task)
+                        .arg(&mapping.image)
+                        .arg(&mapping.revision);
+                    if let Some(slots) = &mapping.slots {
+                        let path = reports.join(format!("{index}-{n}.json"));
+                        let file = OpenOptions::new()
+                            .create_new(true)
+                            .write(true)
+                            .mode(0o600)
+                            .open(&path)?;
+                        serde_json::to_writer(file, slots)?;
+                        command.arg(path);
+                    }
+                    run_operator(&mut command)?;
+                }
+            }
+            run_operator(
+                Command::new(&operator)
+                    .arg("activate")
+                    .arg(&dataset)
+                    .arg(&capture),
+            )?;
+        }
         Ok(())
     }
 
@@ -733,7 +840,12 @@ impl<P: Platform> DeploymentManager<P> {
     }
 
     fn save_journal(&self, journal: &Journal) -> Result<()> {
-        write_json(&self.journal_path(&journal.request_id), journal)
+        #[cfg(test)]
+        assert_ne!(self.interrupt_at, Some((journal.phase, false)));
+        write_json(&self.journal_path(&journal.request_id), journal)?;
+        #[cfg(test)]
+        assert_ne!(self.interrupt_at, Some((journal.phase, true)));
+        Ok(())
     }
 
     fn current_release(&self) -> Result<Option<String>> {
@@ -751,10 +863,15 @@ impl<P: Platform> DeploymentManager<P> {
         Ok(Some(name.to_string()))
     }
 
-    fn publish_candidate(&self, journal: &Journal) -> Result<()> {
+    fn publish_candidate(&self, journal: &Journal) -> Result<ReleaseManifest> {
         let source = self.request_path(&journal.request_id).join("candidate");
         let destination = self.root.join("releases").join(&journal.release_tag);
         let requested = validate_candidate(&source)?;
+        ensure!(
+            requested.release_tag == journal.release_tag
+                && requested.source_commit == journal.source_commit,
+            "received identity changed"
+        );
         if destination.exists() {
             let existing = validate_candidate(&destination)?;
             ensure!(
@@ -765,7 +882,8 @@ impl<P: Platform> DeploymentManager<P> {
             fs::rename(&source, &destination)?;
             sync_directory(destination.parent().expect("release has a parent"))?;
         }
-        self.publish_configuration(journal)
+        self.publish_configuration(journal)?;
+        Ok(requested)
     }
 
     fn publish_configuration(&self, journal: &Journal) -> Result<()> {
@@ -857,6 +975,31 @@ impl<P: Platform> DeploymentManager<P> {
         );
         sync_tree(&data)
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RehearsedMapping {
+    task: String,
+    image: String,
+    revision: String,
+    slots: Option<BTreeMap<String, Option<String>>>,
+}
+
+fn run_operator(command: &mut Command) -> Result<()> {
+    run_private_command(command.stdout(Stdio::null()))
+}
+
+fn run_private_command(command: &mut Command) -> Result<()> {
+    ensure!(
+        command
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?
+            .success(),
+        "dataset upgrade or replay failed"
+    );
+    Ok(())
 }
 
 fn validate_journal(journal: &Journal, request_id: &str) -> Result<()> {
@@ -988,7 +1131,10 @@ fn dataset_inventory(root: &Path) -> Result<BTreeMap<String, u32>> {
 fn validate_candidate(root: &Path) -> Result<ReleaseManifest> {
     let manifest: ReleaseManifest = serde_json::from_slice(&fs::read(root.join(MANIFEST_NAME))?)?;
     ensure!(
-        manifest.schema_version == MANIFEST_SCHEMA,
+        matches!(
+            manifest.schema_version,
+            MANIFEST_SCHEMA | CUTOVER_MANIFEST_SCHEMA
+        ),
         "unsupported release manifest schema"
     );
     validate_release_tag(&manifest.release_tag)?;
@@ -1020,6 +1166,19 @@ fn validate_candidate(root: &Path) -> Result<ReleaseManifest> {
         ensure!(
             expected.contains_key(required),
             "release manifest is missing a required file"
+        );
+    }
+
+    if manifest.schema_version == CUTOVER_MANIFEST_SCHEMA {
+        ensure!(expected.keys().any(|p| p.starts_with("browser/_app/immutable/entry/start.") && p.ends_with(".js")), "missing Svelte entry");
+        ensure!(
+            expected.contains_key("server/labello-upgrade")
+                && fs::metadata(root.join("server/labello-upgrade"))?
+                    .permissions()
+                    .mode()
+                    & 0o111
+                    != 0,
+            "missing cutover operator"
         );
     }
 

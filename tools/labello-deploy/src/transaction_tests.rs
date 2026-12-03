@@ -840,3 +840,58 @@ fn old_release_cannot_be_selected_for_an_upgraded_root() {
     .unwrap();
     assert!(setup.manager().switch_release("v0.1.0").is_err());
 }
+
+#[test]
+fn recover_on_each_side_of_both_durable_barriers() {
+    for barrier in [Phase::CandidateDataAccessStarted, Phase::AdmissionStarted] {
+        for after in [false, true] {
+            let setup = Setup::new(true);
+            let private = setup.root.join("data/.labello-server/imports");
+            fs::create_dir_all(&private).unwrap();
+            fs::write(private.join("control"), b"private fixture").unwrap();
+            let original = backup_inventory(&setup.root.join("data")).unwrap();
+            setup.receive("barrier");
+            let mut worker = setup.manager();
+            worker.interrupt_at = Some((barrier, after));
+            assert!(std::panic::catch_unwind(|| worker.run("barrier")).is_err());
+            let recovery = setup.manager();
+            let status = recovery.status("barrier").unwrap();
+            if status.candidate_data_access_started {
+                fs::write(private.join("control"), b"candidate").unwrap();
+            }
+            if barrier == Phase::AdmissionStarted && after {
+                assert!(recovery.boot_recover().is_err());
+                assert!(recovery.boot_recover().is_err());
+                assert_eq!(
+                    recovery.status("barrier").unwrap().phase,
+                    Phase::ManualRecovery
+                );
+                assert_eq!(fs::read(private.join("control")).unwrap(), b"candidate");
+            } else {
+                recovery.boot_recover().unwrap();
+                assert_eq!(recovery.status("barrier").unwrap().phase, Phase::RolledBack);
+                assert_eq!(
+                    backup_inventory(&setup.root.join("data")).unwrap(),
+                    original
+                );
+                assert_eq!(
+                    fs::read(
+                        setup
+                            .root
+                            .join("configurations/current/labello.server.toml")
+                    )
+                    .unwrap(),
+                    b"old configuration"
+                );
+                assert_eq!(
+                    fs::read_link(setup.root.join("releases/current")).unwrap(),
+                    Path::new("v0.1.0")
+                );
+            }
+            assert_eq!(
+                fs::read_link(setup.root.join("caddy/current")).unwrap(),
+                Path::new("maintenance")
+            );
+        }
+    }
+}
