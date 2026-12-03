@@ -266,10 +266,46 @@ pub struct QueueBoundary {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueChoices {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_review: Option<ReviewHistoryTarget>,
     pub workflows: Vec<WorkflowOpportunity>,
     pub suggested_task_id: Option<String>,
     pub exhausted: bool,
     pub continue_with_other_workflows: bool,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewHistoryTarget {
+    pub image_id: String,
+    pub assignment_id: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviousReview {
+    pub selection: WorkspaceSelection,
+    pub previous_review: ReviewHistoryTarget,
+    pub operation_id: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "outcome", rename_all = "camelCase")]
+pub enum PreviousReviewOutcome {
+    Navigated {
+        receipt: ConfirmationReceipt,
+        target: WorkspaceTarget,
+    },
+    Blocked {
+        reason: PreviousReviewBlock,
+    },
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviousReviewBlock {
+    HistoryBoundary,
+    IndependentReviewerRequired,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]

@@ -1170,6 +1170,158 @@ impl DatasetRepository {
         Ok(ItemClaim::Claimed(Box::new(next)))
     }
 
+    /// Reopen the most recent review visit without requiring a current working
+    /// lease. The journal binds retries to the original destination and tab.
+    pub async fn previous_review(
+        &self,
+        user: &UserId,
+        selection: &WorkflowSelection,
+        workspace: &Workspace,
+        image: &ImageId,
+        root: &AssignmentId,
+        operation: &str,
+    ) -> StorageResult<CommandResult> {
+        if selection.kind != AssignmentKind::Review {
+            return Err(invalid("expected a review selection"));
+        }
+        self.ensure_artifact_migration().await?;
+        let _config = self.review_config_lock.read().await;
+        let _admission = self.assignment_claim_lock.lock().await;
+        let metadata = self.load_dataset().await?;
+        require_role(
+            &metadata.role_assignments,
+            &metadata.dataset_id,
+            user,
+            DatasetRole::Reviewer,
+        )?;
+        self.require_open_selection(selection, workspace).await?;
+        ensure_assignment_target_exists(&metadata, image, &selection.task_id)?;
+        let task = metadata.task(&selection.task_id).expect("validated task");
+        if !Self::task_supports_assignment(task, &selection.kind)? {
+            return Err(StorageError::AssignmentConflict(
+                "review workflow disabled".into(),
+            ));
+        }
+        let identity = serde_json::to_vec(&(
+            &metadata.dataset_id,
+            user,
+            &workspace.0,
+            selection,
+            operation,
+        ))
+        .expect("serializable review navigation identity");
+        let prefix = format!("previous_{}", blake3::hash(&identity).to_hex());
+        let target = serde_json::to_vec(&(image, root)).expect("serializable history target");
+        let event_id =
+            labello_domain::EventId::new(format!("{prefix}_{}", blake3::hash(&target).to_hex()));
+        let path = self.root().join(".labello/command-intents").join(prefix);
+        let mut saved = match crate::fsjson::read_json::<NavigationIntent>(&path).await {
+            Ok(saved)
+                if saved.event_id == event_id
+                    && saved.image_id == *image
+                    && saved.root == *root =>
+            {
+                saved
+            }
+            Ok(_) => {
+                return Err(StorageError::AssignmentConflict(
+                    "operation already used with other inputs".into(),
+                ));
+            }
+            Err(StorageError::NotFound(_)) => NavigationIntent {
+                generation: 0,
+                event_id,
+                image_id: image.clone(),
+                root: root.clone(),
+                source_image: image.clone(),
+                source_assignment: root.clone(),
+            },
+            Err(e) => return Err(e),
+        };
+        if saved.generation > 0
+            && let Some(result) = self.navigation_receipt(&saved, workspace, user).await?
+        {
+            return Ok(result);
+        }
+        self.prepare_review_history().await?;
+        let history = self.review_history_cache.workflow_history(
+            user,
+            selection,
+            metadata.workflow_queue.history_depth,
+        )?;
+        let Some(latest) = history.first() else {
+            return Ok(CommandResult::HistoryBoundary);
+        };
+        if latest.image_id != *image || latest.assignment_id != *root {
+            return Err(StorageError::AssignmentConflict(
+                "latest review visit changed".into(),
+            ));
+        }
+        // A tab can already be displaying an earlier visit on another image.
+        // Only images with a recorded visit can have a displayed review cursor.
+        let now = labello_domain::now();
+        for seen_image in self
+            .review_history_cache
+            .workflow_history_images(user, selection)?
+        {
+            if !metadata.images.contains_key(&seen_image) {
+                continue;
+            }
+            let state = self
+                .workflow_polling_state(&seen_image, metadata.bounding_box_visibility)
+                .await?;
+            for held in &state.assignments {
+                if held.assigned_to == *user
+                    && held.task_id == selection.task_id
+                    && held.kind == AssignmentKind::Review
+                    && held.status == AssignmentStatus::Active
+                    && !assignment_is_expired(held, now)
+                    && state.workflow_seen.contains_key(&held.assignment_id)
+                    && state
+                        .workflow_assignments
+                        .get(&held.assignment_id)
+                        .is_some_and(|visit| visit.item.variant() == selection.variant)
+                    && self
+                        .binding(&seen_image, &held.assignment_id)
+                        .await?
+                        .is_some_and(|binding| binding.owner == workspace.0)
+                {
+                    return Err(StorageError::AssignmentConflict(
+                        "review workspace already displays a visit".into(),
+                    ));
+                }
+            }
+        }
+        let independent = self
+            .has_independent_workflow_review(&metadata, user)
+            .await?;
+        let requested = AssignmentContext {
+            assignment_id: root,
+            image_id: image,
+            task_id: &selection.task_id,
+            kind: AssignmentKind::Review,
+        };
+        if matches!(
+            self.reopen_history_locked(
+                user,
+                requested,
+                task,
+                &metadata,
+                independent,
+                Some((workspace, &mut saved, &path))
+            )
+            .await?,
+            history::Reopened::IndependentReviewerRequired
+        ) {
+            return Ok(CommandResult::Blocked(
+                AnnotationBlockReason::IndependentReviewerRequired,
+            ));
+        }
+        self.navigation_receipt(&saved, workspace, user)
+            .await?
+            .ok_or_else(|| invalid("missing navigation receipt"))
+    }
+
     async fn navigation_receipt(
         &self,
         saved: &NavigationIntent,

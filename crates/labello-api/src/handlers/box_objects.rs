@@ -144,15 +144,23 @@ pub(super) async fn confirm(
     }))
 }
 
-pub(super) fn validate_confirmation(operation_id: &str, expected_revision: &str) -> ApiResult<()> {
+pub(super) fn validate_operation(operation_id: &str) -> ApiResult<()> {
     if operation_id.is_empty()
         || operation_id.len() > 128
         || !operation_id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-        || expected_revision.len() != 64
-        || !expected_revision.bytes().all(|b| b.is_ascii_hexdigit())
     {
+        return Err(ApiError::BadRequest(
+            "invalid command identity or revision".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_confirmation(operation_id: &str, expected_revision: &str) -> ApiResult<()> {
+    validate_operation(operation_id)?;
+    if expected_revision.len() != 64 || !expected_revision.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(ApiError::BadRequest(
             "invalid command identity or revision".into(),
         ));

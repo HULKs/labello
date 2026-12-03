@@ -919,6 +919,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/work/review-previous": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["previousReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/work/acquire": {
         parameters: {
             query?: never;
@@ -3105,6 +3121,23 @@ export interface components {
             datasetId: string;
             imageId: string;
         };
+        PreviousReview: {
+            operationId: string;
+            previousReview: components["schemas"]["ReviewHistoryTarget"];
+            selection: components["schemas"]["WorkspaceSelection"];
+        };
+        /** @enum {string} */
+        PreviousReviewBlock: "historyBoundary" | "independentReviewerRequired";
+        PreviousReviewOutcome: {
+            /** @constant */
+            outcome: "navigated";
+            receipt: components["schemas"]["ConfirmationReceipt"];
+            target: components["schemas"]["WorkspaceTarget"];
+        } | {
+            /** @constant */
+            outcome: "blocked";
+            reason: components["schemas"]["PreviousReviewBlock"];
+        };
         ProgressImage: {
             imageId: string;
             needsRepair: boolean;
@@ -3173,6 +3206,7 @@ export interface components {
         QueueChoices: {
             continueWithOtherWorkflows: boolean;
             exhausted: boolean;
+            previousReview?: components["schemas"]["ReviewHistoryTarget"] | null;
             suggestedTaskId?: string | null;
             workflows: components["schemas"]["WorkflowOpportunity"][];
         };
@@ -3243,6 +3277,10 @@ export interface components {
             kind: "disposition";
             objectGroupId: string;
             replacement: components["schemas"]["DispositionProposal"];
+        };
+        ReviewHistoryTarget: {
+            assignmentId: string;
+            imageId: string;
         };
         ReviewOperation: {
             action: components["schemas"]["ReviewAction"];
@@ -7986,6 +8024,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QueueChoices"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    previousReview: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviousReview"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviousReviewOutcome"];
                 };
             };
             409: {

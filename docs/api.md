@@ -1123,6 +1123,17 @@ Use the workspace routes for generation-aware commands and read-only claims.
 
 ### Annotation workspace commands
 
+When a review pass is unavailable, `POST /work/queue-choices` can return
+`previousReview: {imageId, assignmentId}` for the worker's most recent
+displayed visit in that dataset, workflow and pass. A reviewer at the empty
+queue can post `{selection, previousReview, operationId}` to
+`/work/review-previous` under the same session and workspace. A `navigated`
+result includes a receipt and workspace target for `/work/display`. A
+`blocked` result supplies `historyBoundary` or `independentReviewerRequired`.
+A changed target, closed workspace, occupied lease, or active source cursor
+returns 409. An identical committed request returns its recorded navigation
+receipt. Reopening retains the completed review in history.
+
 `POST /work/command` requires the assignment role (annotator or reviewer), CSRF, a workspace
 target with lease generation, an operation ID, an expected revision and a typed
 intent. The annotation intents include `revisitGuide`, `resolveGuide`,
