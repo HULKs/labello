@@ -232,10 +232,8 @@ export class ImportSession {
 	}
 }
 
+// A queued browser upload carries reselectFolder. The server has already copied a
+// queued server-directory source, including a folder with zero matching files.
 const needsNoFolder = (job: JobResource) =>
 	job.recoverableAction === 'editImport' ||
-	(job.kind === 'import' &&
-		job.phase === 'queued' &&
-		!job.recoverableAction &&
-		'import' in job.payload &&
-		job.payload.import.acceptedFiles > 0);
+	(job.kind === 'import' && job.phase === 'queued' && !job.recoverableAction);

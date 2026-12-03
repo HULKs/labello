@@ -344,7 +344,8 @@ export class ImportWorld {
 							}
 						},
 						progress: { processed: 0, total: null },
-						recoverableAction: null
+						recoverableAction:
+							body.source?.transport === 'server_directory' ? null : 'reselectFolder'
 					};
 					this.#jobs.set(id, {
 						resource,
