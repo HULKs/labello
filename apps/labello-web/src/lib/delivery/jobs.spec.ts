@@ -14,12 +14,17 @@ describe('jobsQuery', () => {
 		let stored = Array.from({ length: 230 }, (_, index) =>
 			job(999 - index, index === 210 ? 'scanning' : 'finished')
 		);
+		// A legacy import's random ID sorts before older jobs, but its creation time is newer.
+		stored[50] = { ...stored[50]!, id: 'aaa-import', createdAtMs: 950 };
+		stored[215] = { ...stored[215]!, id: 'zzz-import', createdAtMs: 785 };
 		let requests: string[] = [];
 		const options = jobsQuery(
 			{
 				list: ({ limit, before }) => {
 					requests.push(`list ${before ?? 'first'}`);
-					const value = stored.filter((entry) => !before || entry.id < before).slice(0, limit);
+					const value = stored
+						.slice(before ? stored.findIndex((entry) => entry.id === before) + 1 : 0)
+						.slice(0, limit);
 					return Promise.resolve({ ok: true, value });
 				},
 				get: (id) => {
