@@ -20,9 +20,9 @@ Select one engine with `--project=chromium`, `--project=firefox` or `--project=w
 | --- | --- |
 | Sign-in and reflow | Keyboard focus on the named sign-in button, text and focus-ring contrast against their resolved backgrounds, 44 px minimum target size, horizontal overflow at compact and desktop widths, and enlarged root text. The narrow desktop layout models the CSS viewport at 200% zoom. |
 | Administration and Statistics | A failed configuration read exposes Try again. Keyboard activation recovers the saved dataset name. Opening Statistics moves focus into the dialog. Tab stays inside, and Escape returns focus to the button that opened it. |
-| Annotation and review | Select a box from the accessible list, move it by ten original pixels, commit the Objects and Overview passes, then approve through Review. Verify selected state, displayed coordinates and server receipts. |
+| Annotation and review | Move the Objects box by ten original pixels and confirm it. In Overview, focus its initially unselected option, press Space, check the selection and coordinates, then submit and approve through Review. |
 | Migration | Assign point answers on each frozen guide and submit the resolved image in Overview. Verify the per-point states, the resolved guide count and the command receipts. |
-| Capture loss | Release an active pointer capture through the DOM during a real drag. The browser emits the loss event. The box returns to its original position, and a new drag saves once. Chromium uses a CDP pen. Firefox and WebKit use browser-generated mouse input. |
+| Capture loss | Release an active pointer capture through the DOM during a real drag. The browser emits the loss event. The Left field increases during motion, returns to its original value after capture loss and a new drag saves once. Chromium uses a CDP pen. Firefox and WebKit use browser-generated mouse input. |
 | Mixed contact | With Chromium CDP, overlap a two-finger pinch and a primary pen edit in both contact orders. Check zoom and the real draft receipt. |
 
 ## Initial run and independent review
@@ -38,6 +38,14 @@ The release frontend, Axum and upgrade tools came from integration `ace613974a81
 Independent review of `dcdac554a56504194ee16821688469f2c564708c` ran the same Noble engines. Chromium passed seven cases, Firefox passed four of five, and WebKit passed five. On Firefox the conversion shortcut left the optional point unanswered. It happened in two of five additional first attempts. Three separate controls exposed gaps in the original assertions. Suppressing Space on the already-selected box, swallowing pointer motion before capture loss, or keeping focus on Close still allowed the corresponding tests to pass.
 
 The four skipped cases are the two Chromium CDP mixed-contact probes in each other engine. In Firefox, removing the focused Try again button left focus on the document body. A diagnostic tab sequence reached the Statistics button with Shift+Tab from the recovered form. The driver now chooses Tab or Shift+Tab from the actual focus on each press.
+
+## Review follow-up on integrated WP41
+
+The tests use integration `08e96fe4f1266ac3ad3214a9930c88c126962343`, which includes the accepted partial WP41 journeys. Three Chromium control runs suppressed one input each. With Space suppressed, the Overview box stayed unselected. Suppressing pointer movement kept Left at 400 during the drag. Suppressing Tab kept Close focused instead of moving to Statistics scope. Each control failed at the corresponding assertion.
+
+Both retained Firefox failure screenshots showed the first guide with the left hand unanswered. Five new first attempts using the original sequence completed both guides. All ten N keydowns reached the focused canvas with an active left slot and an available answer. In a separate controlled run, the browser completed its first IndexedDB draft read but the harness held the application's completion callback. The first guide and active slot were visible, the canvas had focus, and N left the point unanswered while editing was gated. Releasing the read exposed the optional answer. On the same guide, N then changed the state to absent. The failed historical runs did not record editability at keydown, so their cause remains unconfirmed.
+
+The updated journey checks the rendered guide changes between leases, the left slot is active and unanswered, its Not present answer is enabled and the canvas has focus before pressing N. Statistics checks movement from Close to Statistics scope and back, then crosses both ways between Close and the final Ball boxes workflow link. In the first combined run, all three engines failed the boundary assertion because the workflow link follows the image link. The corrected run passed seven Chromium cases, five WebKit cases and four of five Firefox cases. The Firefox failure expected its first Tab to focus the scope selector. A focused Firefox run observed the dialog's scrollable body as an intermediate tab stop in both directions in all three contexts. The next Tab reached Statistics scope, and the final link and Close wrapped in both directions. The assertion follows that extra step only when the scrollable ancestor actually has focus.
 
 ## Remaining qualification
 

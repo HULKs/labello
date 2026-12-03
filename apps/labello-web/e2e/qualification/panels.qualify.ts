@@ -115,11 +115,27 @@ test('keyboard recovers an administration read and closes Statistics back to its
 	const dialog = page.getByRole('dialog', { name: /Statistics/ });
 	const close = dialog.getByRole('button', { name: 'Close', exact: true });
 	const workflowLink = dialog.getByRole('link', { name: 'Ball boxes', exact: true });
-	await expect(workflowLink).toHaveCount(1);
+	const scope = dialog.getByRole('combobox', { name: 'Statistics scope' });
+	async function crossScrollArea(key: 'Tab' | 'Shift+Tab') {
+		await page.keyboard.press(key);
+		// Firefox includes the dialog's scrollable body in the native tab order.
+		const onScrollArea = await scope.evaluate((select) => {
+			const focused = document.activeElement;
+			return (
+				focused instanceof HTMLDivElement &&
+				select.closest('[role="dialog"]')?.contains(focused) &&
+				focused.contains(select) &&
+				getComputedStyle(focused).overflowY === 'auto' &&
+				focused.scrollHeight > focused.clientHeight
+			);
+		});
+		if (onScrollArea) await page.keyboard.press(key);
+	}
+	await expect(workflowLink).toBeVisible();
 	await expect(close).toBeFocused();
-	await page.keyboard.press('Tab');
-	await expect(dialog.getByRole('combobox', { name: 'Statistics scope' })).toBeFocused();
-	await page.keyboard.press('Shift+Tab');
+	await crossScrollArea('Tab');
+	await expect(scope).toBeFocused();
+	await crossScrollArea('Shift+Tab');
 	await expect(close).toBeFocused();
 	await page.keyboard.press('Shift+Tab');
 	await expect(workflowLink).toBeFocused();
