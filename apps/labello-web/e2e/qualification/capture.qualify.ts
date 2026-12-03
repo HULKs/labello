@@ -62,6 +62,7 @@ test('losing pointer capture cancels the box drag and the next contact saves nor
 	await contact('mousePressed');
 	await contact('mouseMoved', 25);
 	await expect(canvas).toHaveAttribute('data-probe-captured', /^\d+$/);
+	await expect.poll(async () => Number(await left.inputValue())).toBeGreaterThan(400);
 	const captured = (await canvas.getAttribute('data-probe-captured'))!;
 	await canvas.evaluate((element, id) => element.releasePointerCapture(Number(id)), captured);
 	await contact('mouseMoved', 40);

@@ -39,16 +39,19 @@ test('keyboard annotation and approval use the object list, edit pixels and comm
 	await seedOneObject(page, dataset);
 	await page.goto(`/datasets/${dataset}/annotate`);
 	await activate(page, page.getByRole('link', { name: 'Ball boxes, Objects' }));
-	const option = page.getByRole('option', { name: /Ball 1/ });
-	await tabTo(page, option);
-	await page.keyboard.press('Space');
-	await expect(option).toHaveAttribute('aria-selected', 'true');
+	await expect(page.getByLabel('Left', { exact: true })).toBeEditable();
 	await tabTo(page, canvas(page));
 	await page.keyboard.press('Shift+ArrowRight');
 	await expect(page.getByLabel('Left', { exact: true })).toHaveValue('410');
 	expect(await decide(page, /Confirm & next/, 'confirm')).toBe('confirmed');
 	await expect(page.getByRole('heading', { name: 'No objects need confirming' })).toBeVisible();
 	await activate(page, page.getByRole('link', { name: 'Ball boxes, Overview' }));
+	const option = page.getByRole('option', { name: /Ball 1/ });
+	await tabTo(page, option);
+	await expect(option).toHaveAttribute('aria-selected', 'false');
+	await page.keyboard.press('Space');
+	await expect(option).toHaveAttribute('aria-selected', 'true');
+	await expect(page.getByLabel('Left', { exact: true })).toHaveValue('410');
 	expect(await decide(page, /Submit & next/, 'confirm')).toBe('confirmed');
 	await expect(page.getByRole('heading', { name: 'This workflow is done for now' })).toBeVisible();
 	await activate(
@@ -83,13 +86,23 @@ test('keyboard conversion answers frozen guides and submits the completed image'
 	await page.goto(`/datasets/${upgradedDataset}/annotate`);
 	await activate(page, page.getByRole('link', { name: `${workflow}, Objects` }));
 	const progress = page.getByRole('region', { name: 'Image conversion' });
+	const guide = canvas(page).locator('[data-role="guide"][data-object-id]');
+	let previousGuide: string | null = null;
 	for (const completed of [0, 1]) {
 		await expect(progress).toContainText(`${completed} of 2 guides resolved`);
 		await expect(canvas(page).locator('img')).toBeVisible();
+		await expect(guide).toHaveCount(1);
+		if (previousGuide) await expect(guide).not.toHaveAttribute('data-object-id', previousGuide);
+		previousGuide = await guide.getAttribute('data-object-id');
+		await expect(canvas(page)).toHaveAttribute('aria-busy', 'false');
 		const points = page.getByTestId('point-list');
 		const left = points.getByRole('listitem').filter({ hasText: 'left hand' });
-		await activate(page, left.getByRole('button').first());
+		await activate(page, left.getByRole('button', { name: /left hand/i }));
+		await expect(left).toHaveAttribute('data-slot-state', 'unanswered');
+		await expect(left).toHaveAttribute('aria-current', 'true');
+		await expect(left.getByRole('radio', { name: 'Not present' })).toBeEnabled();
 		await tabTo(page, canvas(page));
+		await expect(canvas(page)).toBeFocused();
 		await page.keyboard.press('n');
 		await expect(left).toHaveAttribute('data-slot-state', 'absent');
 		const head = points.getByRole('listitem').filter({ hasText: 'head' });

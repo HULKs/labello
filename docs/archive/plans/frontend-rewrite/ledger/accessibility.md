@@ -25,7 +25,7 @@ Select one engine with `--project=chromium`, `--project=firefox` or `--project=w
 | Capture loss | Release an active pointer capture through the DOM during a real drag. The browser emits the loss event. The box returns to its original position, and a new drag saves once. Chromium uses a CDP pen. Firefox and WebKit use browser-generated mouse input. |
 | Mixed contact | With Chromium CDP, overlap a two-finger pinch and a primary pen edit in both contact orders. Check zoom and the real draft receipt. |
 
-## Provisional run
+## Initial run and independent review
 
 The release frontend, Axum and upgrade tools came from integration `ace613974a816f8eaf7b8fe57cd1042af1aad2c5`. On a Fedora Linux 42 x86-64 host, rootless Podman ran the locked Playwright 1.65.1 browsers in `mcr.microsoft.com/playwright:v1.65.1-noble`, image digest `sha256:766137e2d9caad4744187e53cdc89320ba6f2eb57cff097374020944b44dd0a9`. One worker ran all three projects with zero retries.
 
@@ -34,6 +34,8 @@ The release frontend, Axum and upgrade tools came from integration `ace613974a81
 | Chromium 159.0.8154.6 | 7 | Keyboard, CDP pen, two-finger pinch with the pen down in both contact orders |
 | Firefox 159.0 | 5 | Keyboard and browser-generated mouse input |
 | WebKit 27.2 | 5 | Keyboard and browser-generated mouse input |
+
+Independent review of `dcdac554a56504194ee16821688469f2c564708c` ran the same Noble engines. Chromium passed seven cases, Firefox passed four of five, and WebKit passed five. On Firefox the conversion shortcut left the optional point unanswered. It happened in two of five additional first attempts. Three separate controls exposed gaps in the original assertions. Suppressing Space on the already-selected box, swallowing pointer motion before capture loss, or keeping focus on Close still allowed the corresponding tests to pass.
 
 The four skipped cases are the two Chromium CDP mixed-contact probes in each other engine. In Firefox, removing the focused Try again button left focus on the document body. A diagnostic tab sequence reached the Statistics button with Shift+Tab from the recovered form. The driver now chooses Tab or Shift+Tab from the actual focus on each press.
 
