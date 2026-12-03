@@ -46,8 +46,7 @@
 				datasetId,
 				api.conversions,
 				() => schema.data,
-				() => capabilities.data,
-				() => jobs.data && conversions.filter((job) => job.creator === dataset.userId)
+				() => capabilities.data
 			)
 	);
 
@@ -75,8 +74,12 @@
 
 	offerAction('startConversion', {
 		run: () => void start(),
-		enabled: () => !form.blockedBy && form.submission.state !== 'submitting',
+		enabled: () => !form.blockedBy && !form.asking && form.submission.state !== 'submitting',
 		disabledReason: () => (form.blockedBy ? copy.blocked[form.blockedBy] : undefined)
+	});
+	offerAction('repeatConversion', {
+		run: () => void ask(),
+		enabled: () => !!form.unanswered && !form.asking && form.submission.state !== 'submitting'
 	});
 	offerAction('cancelConversion', {
 		run: () => void cancel(),
@@ -88,21 +91,28 @@
 		void queries.invalidateQueries({ queryKey: queryKeys.jobs(dataset.userId) });
 	}
 
+	function began(job: JobResource) {
+		feedback.toast(copy.started);
+		remember(job);
+		void form.refresh(true);
+	}
+
 	async function start() {
 		const { key } = form;
 		const job = await form.submit();
 		if (closed) return;
-		if (!job) {
-			// The list says whether a start without an answer took effect.
-			void queries.invalidateQueries({ queryKey: queryKeys.jobs(dataset.userId) });
-			// Edited meanwhile: the answer isn't about what is on screen.
-			if (form.submission.state === 'idle')
-				feedback.toast(form.unanswered(key) ? copy.unknown : copy.failed, { tone: 'error' });
-			return;
-		}
-		feedback.toast(copy.started);
-		remember(job);
-		void form.refresh(true);
+		if (job) began(job);
+		// Edited meanwhile: the answer isn't about what is on screen.
+		else if (form.submission.state === 'idle' && !form.lost(key))
+			feedback.toast(copy.failed, { tone: 'error' });
+	}
+
+	async function ask() {
+		const asked = JSON.stringify(form.unanswered);
+		const job = await form.ask();
+		if (closed) return;
+		if (job) began(job);
+		else if (!form.lost(asked)) feedback.toast(copy.failed, { tone: 'error' });
 	}
 
 	async function cancel() {
@@ -112,10 +122,6 @@
 		if (answer.ok) remember(answer.value);
 		else feedback.toast(copy.cancelFailed, { tone: 'error' });
 	}
-
-	$effect(() => {
-		if (conversions.length) untrack(() => form.reconcile() && feedback.toast(copy.listed));
-	});
 
 	// A finished or canceled run changes what the next one would do.
 	let settled = '';
@@ -133,6 +139,8 @@
 		const id = form.sources.find((task) => task.taskId === form.source)?.classIds[0];
 		return (id && className(schema.data, id)) || id || '';
 	});
+	const taskName = (id: string) =>
+		schema.data?.tasks.find((task) => task.taskId === id)?.name ?? id;
 	const count = (value: number | undefined) => (value === undefined ? '—' : formatCount(value));
 </script>
 
@@ -252,10 +260,17 @@
 				{/if}
 				{#if form.submission.state === 'changed'}
 					<Notice state="warning" level={3} {...copy.changed} />
-				{:else if form.unanswered() && form.submission.state !== 'submitting'}
-					<p class="text-sm text-lb-danger" role="alert">{copy.unknown}</p>
-				{:else if form.submission.state === 'failed'}
+				{:else if form.submission.state === 'failed' && !form.lost()}
 					<p class="text-sm text-lb-danger" role="alert">{copy.failed}</p>
+				{/if}
+				{#if form.unanswered}
+					{@const { sourceTask, destinationTask } = form.unanswered}
+					<div class="flex flex-col items-start gap-2 text-sm" data-testid="conversion-unanswered">
+						<p class="text-lb-danger" role="alert">
+							{copy.unknown(taskName(sourceTask), taskName(destinationTask))}
+						</p>
+						<ActionButton id="repeatConversion" busy={form.asking} showShortcut={false} />
+					</div>
 				{/if}
 				<ActionButton
 					id="startConversion"

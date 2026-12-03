@@ -105,6 +105,7 @@
 	const preferences = providePreferences(
 		new PreferencesEditor(
 			(body) => api.preferences.save(body),
+			() => api.preferences.read(),
 			(value) => queryClient.setQueryData(queryKeys.preferences(value.userId), value)
 		)
 	);

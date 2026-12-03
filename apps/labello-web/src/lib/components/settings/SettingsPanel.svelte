@@ -202,14 +202,16 @@
 			class="sticky -bottom-6 -mx-5 mt-6 -mb-6 flex flex-wrap items-center gap-3 border-t border-lb-edge bg-lb-surface px-5 py-2 sm:-mx-6 sm:px-6"
 		>
 			<p class="min-w-0 flex-1 basis-40 text-sm" role="status">
-				{#if preferences.failed}<span class="text-lb-danger">{copy.failed}</span>
+				{#if preferences.failed && !preferences.saving}<span class="text-lb-danger">
+						{copy.failed}
+					</span>
 				{:else if preferences.conflicts.length}<span class="text-lb-danger">{copy.blocked}</span>
 				{:else}{copy.unsaved}{/if}
 			</p>
 			<Button
 				variant="quiet"
 				aria-disabled={preferences.saving}
-				onclick={() => !preferences.saving && preferences.discard()}
+				onclick={() => !preferences.saving && void preferences.discard()}
 			>
 				{copy.discard}
 			</Button>

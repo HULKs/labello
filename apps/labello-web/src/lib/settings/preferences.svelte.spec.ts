@@ -27,12 +27,16 @@ const loaded = (userId = 'kim'): Preferences => ({
 function held() {
 	const sent: Preferences[] = [];
 	let answer: (result: ApiResult<Preferences>) => void = () => {};
-	const editor = new PreferencesEditor((body) => {
-		sent.push(body);
-		return new Promise((resolve) => (answer = resolve));
-	});
+	const reads: ApiResult<Preferences>[] = [];
+	const editor = new PreferencesEditor(
+		(body) => {
+			sent.push(body);
+			return new Promise((resolve) => (answer = resolve));
+		},
+		() => Promise.resolve(reads.shift()!)
+	);
 	editor.receive(loaded());
-	return { editor, sent, answer: (result: ApiResult<Preferences>) => answer(result) };
+	return { editor, sent, reads, answer: (result: ApiResult<Preferences>) => answer(result) };
 }
 
 describe('preferences', () => {
@@ -74,6 +78,26 @@ describe('preferences', () => {
 		expect(await saving).toBe(false);
 		expect(editor.saved?.userId).toBe('lee');
 		expect(editor.overrides.skip_assignment).toBe('X');
+	});
+
+	it('does not call an unconfirmed save undone until the server was read', async () => {
+		const { editor, sent, reads, answer } = held();
+		const lost: ApiResult<never> = { ok: false, failure: { kind: 'unreachable' } };
+		editor.bind('skip_assignment', parseChord('K'));
+		const saving = editor.save();
+		answer(lost);
+		await saving;
+		// Putting the old key back by hand leaves something to save.
+		editor.bind('skip_assignment', parseChord('X'));
+		expect(editor.dirty).toBe(true);
+		reads.push(lost);
+		await editor.discard();
+		expect([editor.failed, editor.dirty]).toEqual([true, true]);
+		// The save had worked after all.
+		reads.push({ ok: true, value: sent[0]! });
+		await editor.discard();
+		expect([editor.failed, editor.dirty]).toEqual([false, false]);
+		expect(editor.overrides.skip_assignment).toBe('K');
 	});
 
 	it('blocks conflicts until a swap is complete', () => {

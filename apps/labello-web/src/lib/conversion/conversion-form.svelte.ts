@@ -7,7 +7,7 @@ import type {
 	StartConversion
 } from '#lib/api/contract.js';
 import type { DatasetSchema, SchemaTask } from '#lib/api/dataset-schema.js';
-import { newOperationId, outcomeUnknown, statusOf } from '#lib/api/errors.js';
+import { newOperationId, outcomeUnknown, refusedAgain } from '#lib/api/errors.js';
 import { Submission } from '#lib/submission/submission.svelte.js';
 
 export interface ConversionRoutes {
@@ -28,26 +28,6 @@ export function validId(id: string): boolean {
 		// eslint-disable-next-line no-control-regex
 		!/[\u0000-\u001f\u007f/\\]/.test(id)
 	);
-}
-
-type Outcomes = Record<string, JobResource['outcome']>;
-interface Unanswered {
-	id: string;
-	before: Outcomes | undefined;
-}
-
-const outcomes = (runs: readonly JobResource[] | undefined): Outcomes | undefined =>
-	runs && Object.fromEntries(runs.map((job) => [job.id, job.outcome ?? null]));
-
-/** New since `before`, or a finished one that was taken up again. */
-const began = (job: JobResource, before: Outcomes) =>
-	!(job.id in before) || (!!before[job.id] && (job.outcome ?? null) !== before[job.id]);
-
-/** Whether a failure proves that nothing started. */
-function refused(failure: ApiFailure, again: boolean): boolean {
-	if (outcomeUnknown(failure)) return false;
-	const status = statusOf(failure) ?? 0;
-	return !again || (status < 500 && ![401, 403, 429].includes(status));
 }
 
 const outcomeOf = (preview: ConversionPreview) => JSON.stringify({ ...preview, revision: '' });
@@ -72,35 +52,26 @@ export class ConversionForm {
 	readonly submission: Submission<ConvertTask, ConversionPreview>;
 
 	/**
-	 * Starts whose answer never arrived, by the task they were for: the operation
-	 * a retry repeats, and the dataset's conversions as they were before it.
+	 * Starts whose answer never arrived, oldest first, exactly as they were sent.
+	 * Only the server's answer to the same operation says how one ended.
 	 */
-	#unanswered = $state.raw<Record<string, Unanswered>>({});
-	#runs: () => readonly JobResource[] | undefined;
+	#unanswered = $state.raw<readonly StartConversion[]>([]);
+	asking = $state(false);
 	#stopped = false;
 
 	constructor(
 		readonly datasetId: string,
 		private readonly routes: ConversionRoutes,
 		private readonly schema: () => DatasetSchema | undefined,
-		private readonly manifest: () => CapabilityManifest | undefined,
-		/** This account's conversions of the dataset, once listed. */
-		runs: () => readonly JobResource[] | undefined = () => undefined
+		private readonly manifest: () => CapabilityManifest | undefined
 	) {
-		this.#runs = runs;
 		this.submission = new Submission(
 			{
 				check: (task) => routes.dryRun(task),
-				submit: async (task, revision) => {
-					const key = JSON.stringify(task);
-					const lost = this.#unanswered[key];
-					const start = lost ?? { id: newOperationId(), before: outcomes(this.#runs()) };
-					const answer = await routes.start({ task, revision, operationId: start.id });
-					// A refusal for who is asking says nothing about a start sent earlier.
-					if (answer.ok || refused(answer.failure, !!lost)) this.#settle(key);
-					else this.#unanswered = { ...this.#unanswered, [key]: start };
-					return answer;
-				},
+				submit: (task, revision) =>
+					this.#send(
+						this.lost(JSON.stringify(task)) ?? { task, revision, operationId: newOperationId() }
+					),
 				outcome: outcomeOf,
 				ready: (preview) => !preview.blockers.length
 			},
@@ -108,28 +79,38 @@ export class ConversionForm {
 		);
 	}
 
-	/** Whether this selection was started without learning if that worked. */
-	unanswered(key = this.key): boolean {
-		return !!key && key in this.#unanswered;
+	/** The oldest start nobody knows the outcome of, whatever is selected now. */
+	get unanswered(): ConvertTask | undefined {
+		return this.#unanswered[0]?.task;
 	}
 
-	#settle(key: string): void {
-		this.#unanswered = Object.fromEntries(
-			Object.entries(this.#unanswered).filter(([entry]) => entry !== key)
-		);
+	/** The unanswered start of the selection `key`. */
+	lost(key = this.key): StartConversion | undefined {
+		return this.#unanswered.find((body) => JSON.stringify(body.task) === key);
 	}
 
-	/** A conversion that began since an unanswered start answers it. */
-	reconcile(): boolean {
-		const runs = this.#runs();
-		const answered = Object.entries(this.#unanswered).filter(([, { before }]) =>
-			runs?.some((job) => before && began(job, before))
-		);
-		for (const [key] of answered) {
-			this.#settle(key);
-			this.submission.forget(key);
-		}
-		return answered.length > 0;
+	async #send(body: StartConversion): Promise<ApiResult<JobResource>> {
+		const again = this.#unanswered.includes(body);
+		const answer = await this.routes.start(body);
+		const settled =
+			answer.ok || (again ? refusedAgain(answer.failure) : !outcomeUnknown(answer.failure));
+		if (settled) this.#unanswered = this.#unanswered.filter((entry) => entry !== body);
+		else if (!again) this.#unanswered = [...this.#unanswered, body];
+		return answer;
+	}
+
+	/**
+	 * Send the oldest unanswered start again, as the same operation: the server
+	 * answers with its conversion, or starts it now if it never arrived.
+	 */
+	async ask(): Promise<JobResource | null> {
+		const body = this.#unanswered[0];
+		if (!body || this.asking || this.submission.state === 'submitting') return null;
+		this.asking = true;
+		const answer = await this.#send(body);
+		this.asking = false;
+		if (!this.#unanswered.includes(body)) this.submission.forget(JSON.stringify(body.task));
+		return answer.ok ? answer.value : null;
 	}
 
 	/** The panel closed: requests on their way land, nothing follows them. */
@@ -300,7 +281,7 @@ export class ConversionForm {
 
 	/** The single Start conversion action. Returns the admitted job, or null. */
 	async submit(): Promise<JobResource | null> {
-		if (this.blockedBy) return null;
+		if (this.blockedBy || this.asking) return null;
 		const { key, task, preview } = this;
 		return this.submission.run(task!, preview!, (changed) => {
 			// After an edit the new choice is counted by itself.

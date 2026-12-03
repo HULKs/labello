@@ -49,4 +49,37 @@ describe('image upload', () => {
 		await sending;
 		expect([uploads, scans]).toEqual([1, 0]);
 	});
+
+	it('repeats an unanswered scan until it is answered, and scans anew after an upload', async () => {
+		const lost: ApiResult<never> = { ok: false, failure: { kind: 'unreachable' } };
+		const refusal: ApiResult<never> = {
+			ok: false,
+			failure: { kind: 'rejected', status: 401, envelope: { code: 'unauthorized' } as never }
+		};
+		const done: ApiResult<unknown> = { ok: true, value: {} };
+		const answers = [lost, refusal, done, lost, done];
+		const operations: string[] = [];
+		const upload = new ImageUpload(
+			'ds',
+			{
+				upload: () => Promise.resolve({ ok: true, value: undefined }),
+				scan: (_, operation) => {
+					operations.push(operation);
+					return Promise.resolve(answers.shift()!);
+				}
+			},
+			() => {}
+		);
+		await upload.scan();
+		expect(upload.problem).toBe('scanUnknown');
+		await upload.scan();
+		expect(upload.problem).toBe('scanUnknown');
+		await upload.scan();
+		expect(upload.problem).toBeNull();
+		await upload.scan();
+		await upload.upload(many(1));
+		const [a, b, c, d, e] = operations;
+		expect([b, c]).toEqual([a, a]);
+		expect(new Set([a, d, e]).size).toBe(3);
+	});
 });

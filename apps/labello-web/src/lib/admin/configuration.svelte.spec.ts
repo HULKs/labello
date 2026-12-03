@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Configuration, FieldError } from '#lib/api/contract.js';
 import type { ApiResult } from '#lib/api/settle.js';
 import {
@@ -218,6 +218,22 @@ describe('configuration editor', () => {
 		expect(await editor.save()).toBe(true);
 		expect(editor.dirty).toBe(false);
 		expect(editor.baseline?.expectedRevision).toBe('r1+');
+	});
+
+	it('keeps an unanswered save open through a refusal, and reads what is saved on discard', async () => {
+		const { server, open } = setup();
+		const editor = open();
+		editor.receive(base());
+		editor.staged!.switchDwell = 4;
+		server.next.push({ ok: false, failure: { kind: 'unreachable' } }, refused(403, []));
+		await editor.save();
+		await editor.save();
+		expect(editor.unsure).toBe(true);
+		// The first save had worked after all.
+		server.current = edited((config) => (config.switchDwell = 4), 'r2');
+		editor.discard();
+		await vi.waitFor(() => expect(editor.unsure).toBe(false));
+		expect(editor.staged).toMatchObject({ expectedRevision: 'r2', switchDwell: 4 });
 	});
 
 	it('waits for reapply or discard when someone else saved first', async () => {

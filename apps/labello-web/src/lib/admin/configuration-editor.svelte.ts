@@ -1,6 +1,6 @@
 import { getContext, setContext } from 'svelte';
 import type { Configuration, FieldError } from '#lib/api/contract.js';
-import { statusOf } from '#lib/api/errors.js';
+import { outcomeUnknown, statusOf } from '#lib/api/errors.js';
 import type { ApiFailure, ApiResult } from '#lib/api/settle.js';
 import {
 	changesBetween,
@@ -38,6 +38,8 @@ export class ConfigurationEditor {
 	recovering = $state(false);
 	/** Staged changes could not be kept on this device. */
 	unprotected = $state(false);
+	/** A save got no answer, and what is saved now hasn't been read since. */
+	unsure = $state(false);
 	/** Unknown until the dataset's schema is read: saved points stay locked and unsaved. */
 	pins = $state.raw<Pins>(undefined);
 	/** By model: output classes of a newly chosen file that still need a decision. */
@@ -122,6 +124,7 @@ export class ConfigurationEditor {
 		this.staged = structuredClone(current);
 		this.#rejected = null;
 		this.failure = null;
+		this.unsure = false;
 	}
 
 	/** The admin area closed. A save on its way still lands, and the draft it saved is forgotten. */
@@ -141,7 +144,14 @@ export class ConfigurationEditor {
 		} else {
 			this.unprotected = false;
 			this.#forget();
+			if (this.unsure) void this.#reread();
 		}
+	}
+
+	/** Nothing is staged any more, but an unanswered save may have changed what is saved. */
+	async #reread(): Promise<void> {
+		const current = await this.routes.read(this.datasetId);
+		if (current.ok && !this.#closed) this.receive(current.value);
 	}
 
 	/** Another tab removed `key`: what is still unsaved here is kept again. */
@@ -190,10 +200,13 @@ export class ConfigurationEditor {
 		const status = statusOf(failure);
 		if (status === 409) {
 			const current = await this.routes.read(this.datasetId);
-			if (current.ok) this.conflict = current.value;
-			else this.failure = current.failure;
+			if (current.ok) {
+				this.conflict = current.value;
+				this.unsure = false;
+			} else this.failure = current.failure;
 			return;
 		}
+		this.unsure ||= outcomeUnknown(failure);
 		if (failure.kind === 'rejected' && status === 400 && failure.envelope.fieldErrors.length) {
 			this.#rejected = { errors: failure.envelope.fieldErrors, submitted };
 			return;
@@ -225,9 +238,11 @@ export class ConfigurationEditor {
 	/** Drop every staged change, including roles. */
 	discard(): void {
 		const current = this.conflict ?? this.baseline;
+		const { unsure } = this;
 		this.conflict = null;
 		this.undecided = {};
 		if (current) this.#adopt(current);
+		this.unsure = unsure;
 		this.protect();
 	}
 

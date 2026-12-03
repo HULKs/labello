@@ -182,6 +182,8 @@ export function administrationHandlers(
 	let revision = 1;
 	let moved = 0;
 	let job: JobResource | undefined;
+	/** By operation: a repeated start is answered with the conversion it began. */
+	const jobs = new Map<string, JobResource>();
 
 	function preview(task: ConvertTask): ConversionPreview {
 		const fresh = !!task.copyWorkflow;
@@ -225,6 +227,8 @@ export function administrationHandlers(
 			const lose = controls.loseNext;
 			controls.loseNext = undefined;
 			if (lose === 'unsent') return HttpResponse.error();
+			const known = jobs.get(body.operationId);
+			if (known) return HttpResponse.json(known.id === job?.id ? job : known);
 			if (controls.staleNext) {
 				if (controls.staleNext === 'different') moved += 4;
 				controls.staleNext = undefined;
@@ -247,6 +251,7 @@ export function administrationHandlers(
 				payload: { conversion: { ...counts, blockers: [] } },
 				progress: { processed: 0, total: 96 }
 			};
+			jobs.set(body.operationId, job);
 			return lose ? HttpResponse.error() : HttpResponse.json(job);
 		}),
 		http.post(api('/jobs/:id/cancel'), ({ params }) => {

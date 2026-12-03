@@ -1,5 +1,5 @@
 import { getContext, setContext } from 'svelte';
-import { newOperationId, outcomeUnknown } from '#lib/api/errors.js';
+import { newOperationId, outcomeUnknown, refusedAgain, statusOf } from '#lib/api/errors.js';
 import type { ApiResult } from '#lib/api/settle.js';
 import { imageFiles, uploadBatches, uploadRoot } from './upload.js';
 
@@ -19,6 +19,8 @@ export class ImageUpload {
 	problem = $state.raw<'empty' | 'scan' | 'scanUnknown' | { done: number; total: number } | null>(
 		null
 	);
+	/** The scan whose answer never arrived: trying again repeats it. */
+	#unanswered: string | undefined;
 	#stopped = false;
 
 	constructor(
@@ -35,15 +37,24 @@ export class ImageUpload {
 	async scan(): Promise<void> {
 		if (this.busy || this.#stopped) return;
 		this.problem = null;
-		await this.#scan();
+		await this.#scan(this.#unanswered);
 	}
 
-	async #scan(): Promise<void> {
+	async #scan(repeated?: string): Promise<void> {
 		this.starting = true;
-		const job = await this.routes.scan(this.datasetId, newOperationId());
+		const operation = repeated ?? newOperationId();
+		const job = await this.routes.scan(this.datasetId, operation);
 		this.starting = false;
 		if (this.#stopped) return;
-		if (!job.ok) this.problem ??= outcomeUnknown(job.failure) ? 'scanUnknown' : 'scan';
+		this.#unanswered = undefined;
+		if (!job.ok) {
+			const { failure } = job;
+			const unknown = repeated ? !refusedAgain(failure) : outcomeUnknown(failure);
+			// A scan that did start may refuse its own repetition: the folders changed since.
+			const taken = !!repeated && statusOf(failure) === 409;
+			if (unknown) this.#unanswered = operation;
+			this.problem ??= unknown || taken ? 'scanUnknown' : 'scan';
+		}
 		this.changed();
 	}
 

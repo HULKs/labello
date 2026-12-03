@@ -86,27 +86,35 @@ test.describe('conversion panel', () => {
 		await expect(panel.getByRole('list', { name: 'Conversions' })).toHaveCount(0);
 	});
 
-	test('a start without an answer is not called a failure, and the list settles it', async ({
-		page
-	}) => {
+	test('a start without an answer stays open until the server answers for it', async ({ page }) => {
 		await page.goto(automation);
 		const panel = page.getByTestId('conversion-panel');
 		await panel.getByLabel('Poses go to').selectOption({ label: 'A new workflow' });
 		const start = panel.getByRole('button', { name: 'Start conversion' });
-		const lose = (loseNext: 'unsent' | 'sent') =>
-			page.evaluate((next) => {
-				window.labelloScenario!.administration.loseNext = next;
-			}, loseNext);
+		const id = panel.getByLabel('New workflow ID');
+		const first = await id.inputValue();
 		await expect(start).toHaveAttribute('aria-disabled', 'false');
-		await lose('unsent');
+		await page.evaluate(() => {
+			window.labelloScenario!.administration.loseNext = 'sent';
+		});
 		await start.click();
-		await expect(panel.getByRole('alert')).toContainText('the conversion may have started');
+		const alert = panel.getByRole('alert');
+		await expect(alert).toContainText(`to ${first} may have started`);
 		await expect(panel.getByText('Nothing changed')).toHaveCount(0);
 
-		await lose('sent');
+		// Starting another conversion says nothing about that one.
+		await id.fill('other-poses');
+		await expect(start).toHaveAttribute('aria-disabled', 'false');
 		await start.click();
-		await expect(panel.getByRole('list', { name: 'Conversions' })).toBeVisible();
-		await expect(panel.getByRole('alert')).toHaveCount(0);
+		await expect(page.getByText('Conversion started.', { exact: true }).first()).toBeVisible();
+		await expect(alert).toContainText(`to ${first} may have started`);
+
+		await panel.getByRole('button', { name: 'Send again' }).click();
+		await expect(alert).toHaveCount(0);
+		const started = await page.evaluate(() =>
+			window.labelloScenario!.administration.started.map((body) => body.task.destinationTask)
+		);
+		expect(started).toEqual([first, 'other-poses']);
 	});
 });
 

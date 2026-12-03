@@ -400,6 +400,7 @@ const specs = {
 	reset: { context: 'workImage', group: 'editing', overflow: 26, destructive: true },
 	// Conversion panel (package 34).
 	startConversion: { context: 'data', group: 'data', overflow: 'pinned' },
+	repeatConversion: { context: 'data', group: 'data', overflow: 2 },
 	cancelConversion: { context: 'data', group: 'data', overflow: 3 },
 	// Administration and settings (package 40).
 	saveConfiguration: { context: 'data', group: 'data', overflow: 'pinned' },

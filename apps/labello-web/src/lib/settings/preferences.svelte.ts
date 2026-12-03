@@ -65,9 +65,13 @@ export class PreferencesEditor {
 	saved = $state.raw<Preferences | null>(null);
 	staged = $state<Preferences | null>(null);
 	saving = $state(false);
+	/** The last save isn't confirmed: what `saved` holds may be out of date. */
 	failed = $state(false);
 
-	readonly dirty = $derived(!!this.saved && !same(this.saved, $state.snapshot(this.staged)));
+	/** Not known to be saved. After a failed save that takes an answer, not only equal values. */
+	readonly dirty = $derived(
+		!!this.saved && (this.failed || !same(this.saved, $state.snapshot(this.staged)))
+	);
 	/** What the workspace follows: only what is saved. */
 	readonly overrides = $derived(overridesOf(this.saved));
 	readonly panModifier = $derived(panModifiers[this.saved?.panDragModifier ?? 'control']);
@@ -77,6 +81,7 @@ export class PreferencesEditor {
 
 	constructor(
 		private readonly save_: (body: Preferences) => Promise<ApiResult<Preferences>>,
+		private readonly read: () => Promise<ApiResult<Preferences>>,
 		private readonly stored: (value: Preferences) => void = () => undefined
 	) {}
 
@@ -103,16 +108,31 @@ export class PreferencesEditor {
 		if (this.staged) this.staged.panDragModifier = 'control';
 	}
 
-	discard(): void {
+	/** Back to what is saved, which is read again if a save was never confirmed. */
+	async discard(): Promise<void> {
 		this.staged = structuredClone(this.saved);
+		const userId = this.saved?.userId;
+		if (!this.failed || this.saving) return;
+		this.saving = true;
+		const answer = await this.read();
+		if (this.saved?.userId !== userId) return;
+		this.saving = false;
+		if (answer.ok) this.#confirmed(answer.value, $state.snapshot(this.staged));
+	}
+
+	/** The server holds `value`. Edits made since `from` stay staged. */
+	#confirmed(value: Preferences, from: Preferences | null): void {
+		const untouched = same(from, $state.snapshot(this.staged));
 		this.failed = false;
+		this.saved = value;
+		if (untouched) this.staged = structuredClone(value);
+		this.stored(value);
 	}
 
 	async save(): Promise<boolean> {
 		if (!this.staged || this.saving || !this.dirty || this.conflicts.length) return false;
 		const submitted = $state.snapshot(this.staged);
 		this.saving = true;
-		this.failed = false;
 		const answer = await this.save_(submitted);
 		// Signed out or switched accounts meanwhile: this answer is not theirs.
 		if (this.saved?.userId !== submitted.userId) return false;
@@ -121,10 +141,7 @@ export class PreferencesEditor {
 			this.failed = true;
 			return false;
 		}
-		const untouched = same(submitted, $state.snapshot(this.staged));
-		this.saved = answer.value;
-		if (untouched) this.staged = structuredClone(answer.value);
-		this.stored(answer.value);
+		this.#confirmed(answer.value, submitted);
 		return true;
 	}
 }

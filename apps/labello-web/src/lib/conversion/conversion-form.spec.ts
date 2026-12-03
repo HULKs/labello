@@ -139,7 +139,7 @@ describe('conversion form', () => {
 	const job = (id: string, outcome: JobResource['outcome'] = null) =>
 		({ id, outcome }) as JobResource;
 	const lost: ApiResult<never> = { ok: false, failure: { kind: 'unreachable' } };
-	function withRuns(runs: () => JobResource[], starts: ApiResult<JobResource>[]) {
+	function counted(starts: ApiResult<JobResource>[]) {
 		const sent: StartConversion[] = [];
 		let count = 0;
 		const created = new ConversionForm(
@@ -153,8 +153,7 @@ describe('conversion form', () => {
 				}
 			},
 			() => schema,
-			() => manifest,
-			runs
+			() => manifest
 		);
 		created.autofill();
 		return { form: created, sent };
@@ -165,41 +164,50 @@ describe('conversion form', () => {
 			ok: false,
 			failure: { kind: 'rejected', status: 401, envelope: { code: 'unauthorized' } as never }
 		};
-		const { form: filled, sent } = withRuns(
-			() => [],
-			[lost, refusal, { ok: true, value: job('new') }]
-		);
+		const { form: filled, sent } = counted([lost, refusal, { ok: true, value: job('new') }]);
 		await filled.refresh();
 		await filled.submit();
-		expect(filled.unanswered()).toBe(true);
+		expect(filled.unanswered?.destinationTask).toBe('robot-pose');
 		// Neither a refused sign-in nor a new count makes it another operation.
 		await filled.refresh(true);
 		await filled.submit();
-		expect(filled.unanswered()).toBe(true);
+		expect(filled.unanswered?.destinationTask).toBe('robot-pose');
 		await filled.refresh(true);
 		expect((await filled.submit())?.id).toBe('new');
-		expect(filled.unanswered()).toBe(false);
-		expect(new Set(sent.map((body) => body.operationId)).size).toBe(1);
+		expect(filled.unanswered).toBeUndefined();
+		expect(sent).toEqual([sent[0], sent[0], sent[0]]);
 	});
 
-	it('learns from the job list that an unanswered start took effect', async () => {
-		let runs = [job('old', 'cancelled'), job('other')];
-		const { form: filled, sent } = withRuns(
-			() => runs,
-			[lost, lost, { ok: true, value: job('x') }]
-		);
+	it('settles an unanswered start only by its own operation, not by starting another', async () => {
+		const { form: filled, sent } = counted([
+			lost,
+			{ ok: true, value: job('b') },
+			{ ok: true, value: job('a') }
+		]);
 		await filled.refresh();
 		await filled.submit();
-		expect(filled.reconcile()).toBe(false);
-		runs = [job('old', 'cancelled'), job('other', 'completed')];
-		expect(filled.reconcile()).toBe(false);
-		// Starting a canceled conversion again continues its job.
-		runs = [job('old'), job('other', 'completed')];
-		expect(filled.reconcile()).toBe(true);
-		expect(filled.unanswered()).toBe(false);
-		expect(filled.submission.state).toBe('idle');
-		await filled.submit();
+		const first = filled.task;
+		filled.destination = newWorkflow;
+		await filled.refresh();
+		expect((await filled.submit())?.id).toBe('b');
 		expect(sent[1]!.operationId).not.toBe(sent[0]!.operationId);
+		expect(filled.unanswered).toEqual(first);
+		expect((await filled.ask())?.id).toBe('a');
+		expect(sent[2]).toEqual(sent[0]);
+		expect(filled.unanswered).toBeUndefined();
+		// What became of it is no longer told as a failure beside that selection.
+		filled.destination = 'robot-pose';
+		expect(filled.submission.state).toBe('idle');
+	});
+
+	it('starts anew once the server says the unanswered start never arrived', async () => {
+		const { form: filled, sent } = counted([lost, stale, { ok: true, value: job('new') }]);
+		await filled.refresh();
+		await filled.submit();
+		expect((await filled.submit())?.id).toBe('new');
+		expect(sent[1]).toEqual(sent[0]);
+		expect(sent[2]!.operationId).not.toBe(sent[0]!.operationId);
+		expect(filled.unanswered).toBeUndefined();
 	});
 
 	it('resumes a conversion that created its workflow under its original request', async () => {

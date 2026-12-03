@@ -70,6 +70,10 @@ export const actionCopy = {
 		label: 'Start conversion',
 		description: 'Make the boxes of the chosen workflow available for posing.'
 	},
+	repeatConversion: {
+		label: 'Send again',
+		description: 'Find out whether a conversion whose start got no answer is running.'
+	},
 	cancelConversion: {
 		label: 'Cancel conversion',
 		description: 'Stop the running conversion. Finished poses are kept.'
@@ -1437,9 +1441,8 @@ export const conversion = {
 		body: 'The count above is new. Check it, then start again.'
 	},
 	failed: 'The conversion didn’t start. Nothing changed. Try again.',
-	unknown:
-		'The server’s answer didn’t arrive, so the conversion may have started. If it isn’t listed below, start it again. It never starts twice.',
-	listed: 'The conversion started. It’s listed below.',
+	unknown: (source: string, destination: string) =>
+		`The server’s answer didn’t arrive, so the conversion from ${source} to ${destination} may have started. Send it again to find out. It never starts twice.`,
 	started: 'Conversion started.',
 	runs: 'Conversions',
 	noRuns: 'No conversion has run on this dataset.',
