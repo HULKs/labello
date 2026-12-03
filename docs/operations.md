@@ -392,6 +392,14 @@ API errors include the request ID in their displayed message.
 The WASM development build writes startup and API diagnostics to the browser
 console at `DEBUG` and above. Release builds report only warnings and errors.
 
+For a role-queue latency investigation enable
+`labello_storage::role_queue_timing=debug` in the log filter. Hits report
+a bounded outcome and cache generation. Misses that scan report generations
+at lookup, lock acquisition and completion, plus microseconds waiting for the
+refresh lock, collecting image states, and ranking/storing the result. These
+elapsed intervals include scheduler delays. The default INFO filter skips
+the timing clock reads and events.
+
 ## Event levels
 
 Lifecycle and HTTP completion use INFO; workflow operations and expected signed-out
