@@ -215,6 +215,18 @@ export const actionCopy = {
 		label: 'Cancel import',
 		description: 'Stop this import and discard its uploaded files.'
 	},
+	exportDataset: {
+		label: 'Export',
+		description: 'Build a download of the finished images with these options.'
+	},
+	cancelExport: {
+		label: 'Cancel export',
+		description: 'Stop the running export of this dataset.'
+	},
+	createSnapshot: {
+		label: 'Create snapshot',
+		description: 'Copy this dataset’s labels, configuration and history as they are now.'
+	},
 	returnToReview: {
 		label: 'Return to review',
 		description: 'Reopen completed workflows on this image for a new review, with a reason.'
@@ -479,7 +491,8 @@ export const catalog = {
 		body: 'Check your connection, then try again.'
 	} satisfies Notice,
 	stale: 'Couldn’t refresh the list. It may be out of date.',
-	retry: 'Try again'
+	retry: 'Try again',
+	loading: 'Loading…'
 };
 
 export const access = {
@@ -1660,4 +1673,122 @@ export const importPanel = {
 		body: 'It may have finished, expired or belong to someone else.'
 	} satisfies Notice,
 	openDataset: 'Open dataset'
+};
+
+export const delivery = {
+	exportTitle: 'Exports',
+	exportIntro:
+		'Downloads finished images with their labels in a training format. Unfinished and excluded images are left out and counted.',
+	format: 'Format',
+	profiles: {
+		ultralytics_yolo_detect_v1: 'YOLO detection',
+		ultralytics_yolo_pose_v1: 'YOLO pose'
+	} as Record<string, string>,
+	classes: 'Classes',
+	classesFor: (workflow: string) => `Classes from ${workflow}`,
+	noClassesForProfile: 'No workflow of this dataset has classes for this format.',
+	classesLoading: 'Loading classes…',
+	classesUnavailable: 'The dataset’s classes couldn’t be loaded. Try again.',
+	splits: 'Splits',
+	fallbackSplit: 'Images without a split go to',
+	splitNames: { train: 'Train', val: 'Validation', test: 'Test' } as Record<string, string>,
+	problems: {
+		noClasses: 'Choose at least one class.',
+		noSplits: 'Choose at least one split.'
+	} as Record<string, string>,
+	preview: 'What will be exported',
+	previewRows: {
+		includedImages: 'Images',
+		emptyImages: 'Of these, without objects',
+		objects: 'Objects',
+		omittedImages: 'Left out',
+		blockingImages: 'Blocking',
+		sourceBytes: 'Source size'
+	},
+	omissions: 'Why images are left out',
+	omissionReasons: {
+		unselected_split: 'In a split you didn’t choose',
+		unfinished: 'Not finished',
+		excluded_coverage: 'Excluded from a workflow',
+		incomplete_coverage: 'Not covered by every chosen workflow',
+		unverified_annotations: 'Labels not verified',
+		changed_review_policy: 'Review policy changed since labeling',
+		unresolved_migration: 'Conversion not resolved'
+	} as Record<string, string>,
+	blockers: 'What stops the export',
+	blockerRow: (reason: string, target: string) => `${reason}: ${target}`,
+	splitConflict: (memberships: readonly string[]) => `in ${memberships.join(' and ')}`,
+	quota: (projected: string, limit: string) => `${projected} would exceed the ${limit} limit`,
+	moreBlockers: (count: number) => `and ${formatCount(count)} more`,
+	previewing: 'Updating the preview…',
+	previewed: 'Matches the options above.',
+	previewFailed: 'The preview couldn’t be loaded. Change an option to try again.',
+	blocked: {
+		noClasses: 'Choose at least one class to export.',
+		noSplits: 'Choose at least one split to export.',
+		previewing: 'Waiting for the preview.',
+		failed: 'The preview couldn’t be loaded.',
+		blockers: 'Resolve what stops the export first.',
+		empty: 'No finished image matches these options.'
+	} as Record<string, string>,
+	changed: {
+		title: 'The export changed',
+		body: 'The dataset changed while you were choosing. Check the new preview, then export again.'
+	} satisfies Notice,
+	submitFailed: 'The export couldn’t start. Try again.',
+	started: 'Export started. It appears below when it’s ready.',
+	jobs: 'Recent exports',
+	noJobs: 'No exports yet.',
+	jobsFailed: 'Recent exports couldn’t be loaded.',
+	jobColumns: {
+		state: 'State',
+		contents: 'Contents',
+		available: 'Available until',
+		actions: 'Actions'
+	},
+	jobState: {
+		queued: 'Queued',
+		scanning: 'Building',
+		cancelPending: 'Cancelling',
+		publishing: 'Publishing',
+		completed: 'Ready',
+		cancelled: 'Cancelled',
+		failed: 'Failed',
+		interrupted: 'Interrupted',
+		inputsChanged: 'Dataset changed',
+		expired: 'Expired'
+	} as Record<string, string>,
+	jobProgress: (processed: number, total: number | null | undefined) =>
+		total
+			? `${formatCount(processed)} of ${formatCount(total)} images`
+			: `${formatCount(processed)} images`,
+	jobContents: (images: number, objects: number, omitted: number) =>
+		`${formatCount(images)} ${images === 1 ? 'image' : 'images'}, ${formatCount(objects)} ${objects === 1 ? 'object' : 'objects'}, ${formatCount(omitted)} left out`,
+	download: 'Download',
+	downloadExport: (contents: string) => `Download export: ${contents}`,
+	details: 'Details',
+	detailsFor: (job: string) => `Details for export ${job}`,
+	detailsEmpty: 'Nothing was left out or blocked.',
+	detailsMore: 'Show more',
+	detailsFailed: 'The details couldn’t be loaded.',
+	detailOmitted: (reason: string) => `Left out: ${reason}`,
+	detailBlocked: (reason: string) => `Blocked: ${reason}`,
+	snapshotTitle: 'Snapshots',
+	snapshotIntro:
+		'A snapshot keeps this dataset’s labels, configuration and history as they are now. Labello can’t restore one by itself; download it to keep it elsewhere.',
+	included: 'Included',
+	omitted: 'Not included',
+	snapshots: 'Snapshots',
+	noSnapshots: 'No snapshots yet.',
+	catalogFailed: 'Snapshots couldn’t be loaded.',
+	snapshotColumns: { created: 'Created', files: 'Files', size: 'Size', downloads: 'Downloads' },
+	archive: 'Archive',
+	archiveFor: (when: string) => `Archive of the snapshot from ${when}`,
+	manifest: 'Manifest',
+	manifestFor: (when: string) => `Manifest of the snapshot from ${when}`,
+	creating: 'Creating the snapshot…',
+	created: 'Snapshot created.',
+	createFailed: 'The snapshot couldn’t be created. Try again.',
+	retry: 'Try again',
+	loading: 'Loading…'
 };

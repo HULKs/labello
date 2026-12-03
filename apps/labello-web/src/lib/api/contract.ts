@@ -96,7 +96,13 @@ export type WorkspaceHeader =
 	operations['workspaceStatisticsHeader']['responses'][200]['content']['application/json'];
 
 export type ExportPreview = Schemas['ExportPreview'];
+export type ExportSelection = Schemas['ExportSelection'];
+export type ExportOptions = ExportSelection['options'];
+export type ExportSplit = ExportOptions['fallbackSplit'];
+export type SubmitExport = Schemas['SubmitExport'];
+export type ExportDiagnostics = Schemas['ExportDiagnostics'];
 export type SnapshotRow = Schemas['SnapshotRow'];
+export type SnapshotCatalog = Schemas['SnapshotCatalog'];
 export { default as recordedDeliveryActivity } from '../../../../../crates/labello-contract/fixtures/export-snapshot-activity.json';
 
 export type PredictionDryRun = Schemas['PredictionDryRun'];

@@ -100,3 +100,49 @@ test('Import uploads a real YOLO folder, checks it live and creates the dataset 
 	await expect(page).toHaveURL(/\/datasets\/live-import/, { timeout: 60_000 });
 	expect(await ok(page, 'GET', '/datasets/live-import/inspect')).toBeTruthy();
 });
+
+test('Export previews and downloads a finished imported dataset; a snapshot joins the catalog', async ({
+	page
+}, info) => {
+	await signIn(page);
+	// Final ground truth makes every imported image finished, so it can be exported.
+	await page.goto('/datasets/new');
+	await page
+		.getByTestId('folder-input')
+		.setInputFiles(yoloFolder(info.outputPath('folders'), 'live_final', 4));
+	const view = page.getByTestId('import-panel');
+	await expect(view.getByText('All files uploaded.')).toBeVisible({ timeout: 30_000 });
+	await view.getByRole('textbox', { name: 'ID' }).fill('live-export');
+	await view.getByRole('radio', { name: 'Final ground truth' }).click();
+	await view.getByRole('checkbox', { name: /These labels are ground truth/ }).check();
+	await view.getByRole('checkbox', { name: /Every object of these classes/ }).check();
+	await expect(view.getByTestId('check-state')).toHaveText('Checked against the uploaded files.', {
+		timeout: 30_000
+	});
+	await page.getByRole('button', { name: 'Import dataset' }).click();
+	await expect(page).toHaveURL(/\/datasets\/live-export/, { timeout: 60_000 });
+
+	await page.goto('/datasets/live-export/admin/exports');
+	await expect(page.getByTestId('export-preview-state')).toHaveText('Matches the options above.', {
+		timeout: 15_000
+	});
+	await expect(page.getByTestId('export-summary')).toContainText(/Images\s*4/);
+	await page.getByRole('button', { name: 'Export', exact: true }).click();
+	const row = page.getByRole('list', { name: 'Recent exports' }).getByRole('listitem').first();
+	await expect(row).toContainText('Ready', { timeout: 30_000 });
+	const href = await row.getByRole('link', { name: /Download export/ }).getAttribute('href');
+	expect(href).toMatch(/^\/api\/datasets\/live-export\/exports\/[^/]+\/download$/);
+	const download = await page.request.get(href!);
+	expect(download.status()).toBe(200);
+	expect(download.headers()['content-type']).toContain('zip');
+
+	await page.goto('/datasets/live-export/admin/snapshots');
+	const table = page.getByRole('table', { name: 'Snapshots' });
+	await expect(page.getByText('No snapshots yet.')).toBeVisible();
+	await page.getByRole('button', { name: 'Create snapshot' }).click();
+	await expect(table.getByRole('row')).toHaveCount(2, { timeout: 30_000 });
+	const archive = await table
+		.getByRole('link', { name: /Archive of the snapshot/ })
+		.getAttribute('href');
+	expect((await page.request.get(archive!)).status()).toBe(200);
+});

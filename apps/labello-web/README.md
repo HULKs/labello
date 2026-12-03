@@ -466,6 +466,26 @@ during the upload or a check it waits for them, then commits the checked
 draft. A stale commit re-checks silently and asks again only when the
 accepted outcome changed. Cancel waits for the server's acknowledgement.
 
+## Exports and snapshots
+
+Admin › Exports and Admin › Snapshots (`src/lib/components/delivery/`) render
+inside the existing admin section route; the admin section navigation itself
+is not built yet.
+
+- **Exports** is one panel: format, classes of the matching workflows (all
+  selected), splits and the fallback split. Every change runs
+  `POST /datasets/:id/exports/dry-run` about 400 ms after the last edit, and
+  the preview shows included, empty, left-out and blocking images, objects,
+  source size, omission reasons and blockers. **Export** submits the shown
+  revision. A 409 `staleRevision` previews again silently and exports when
+  the outcome is unchanged; otherwise the new preview is shown with a notice.
+  Recent exports poll while one runs and offer Download until they expire,
+  Cancel export for the running one, and paged details of left-out images.
+- **Snapshots** lists what a snapshot includes and omits, the dataset's
+  snapshots with archive and manifest downloads, and **Create snapshot** with
+  one idempotency key per intended snapshot. The job's progress shows until
+  the new snapshot joins the list.
+
 ## Content Security Policy
 
 `build/index.html` boots the app with an inline `<script>` that SvelteKit
@@ -532,6 +552,9 @@ production builds, which `npm run check:bundle` enforces.
 | `importConflicts`  | As `dataAdmin`; another tab moves each import check, import commit and schema copy on once, with the same outcome        |
 | `importChanged`    | As `dataAdmin`; the import's outcome changes between its check and Import                                                |
 | `importStalled`    | As `dataAdmin`; the server accepts no bytes of an upload                                                                 |
+| `exportStale`      | As `dataAdmin`; the dataset moves on once before Export, with the same outcome                                           |
+| `exportChanged`    | As `dataAdmin`; an image is reopened between the preview and Export                                                      |
+| `exportQuota`      | As `dataAdmin`; the export would exceed the server's archive size limit                                                  |
 
 Tests hold a tab's `GET /me`, `POST /logout`, local sign-in or box
 confirmation by setting `labello.dev.hold.me`, `.logout`, `.login` or
@@ -559,8 +582,9 @@ Every scenario also serves the same synthetic dataset content for the feature
 screens (`src/lib/dev/data-world.ts`): `ds` with 240 images, `archive` with
 1,204 and `robots` with 96, three workflows, status, history and
 configuration, with statistics derived from them (`src/lib/dev/stats-world.ts`)
-and an import and schema-copy server (`src/lib/dev/import-world.ts`) whose
-jobs survive a reload within the tab.
+an import and schema-copy server (`src/lib/dev/import-world.ts`) whose
+jobs survive a reload within the tab, and exports and snapshots
+(`src/lib/dev/delivery-world.ts`) whose jobs advance on every read.
 
 ## Live mode
 

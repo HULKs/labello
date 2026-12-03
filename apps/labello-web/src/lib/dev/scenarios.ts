@@ -16,6 +16,7 @@ import type {
 import { syntheticFetch } from './canvas/synthetic.js';
 import { DataWorld, type WorldOptions } from './data-world.js';
 import { recorded, recordedWork } from './fixtures.js';
+import { DeliveryWorld } from './delivery-world.js';
 import { ImportWorld } from './import-world.js';
 import { statsHandlers } from './stats-world.js';
 
@@ -51,7 +52,10 @@ export const scenarioNames = [
 	'statsUnsupported',
 	'importConflicts',
 	'importChanged',
-	'importStalled'
+	'importStalled',
+	'exportStale',
+	'exportChanged',
+	'exportQuota'
 ] as const;
 
 export type ScenarioName = (typeof scenarioNames)[number];
@@ -81,7 +85,10 @@ export const scenarioDescriptions: Record<ScenarioName, string> = {
 	importConflicts:
 		'Server admin; another tab moves each import and schema copy on once, with the same outcome',
 	importChanged: 'Server admin; the import changes between its check and Import',
-	importStalled: 'Server admin; the server accepts no bytes of an upload'
+	importStalled: 'Server admin; the server accepts no bytes of an upload',
+	exportStale: 'Data admin; the dataset moves on once before Export, with the same outcome',
+	exportChanged: 'Data admin; an image is reopened between the preview and Export',
+	exportQuota: 'Data admin; the export would exceed the server’s archive size limit'
 };
 
 export function isScenarioName(value: unknown): value is ScenarioName {
@@ -642,6 +649,15 @@ function dataHandlers(name: ScenarioName): HttpHandler[] {
 			})
 		)
 		.concat(
+			new DeliveryWorld({
+				datasets: worldDatasets,
+				creator: administrator.userId,
+				staleOnce: name === 'exportStale',
+				changedOnce: name === 'exportChanged',
+				overQuota: name === 'exportQuota'
+			}).handlers()
+		)
+		.concat(
 			new ImportWorld({
 				datasets: worldDatasets,
 				creator: administrator.userId,
@@ -725,6 +741,9 @@ function baseHandlers(name: ScenarioName, controls: ScenarioControls): HttpHandl
 		case 'importConflicts':
 		case 'importChanged':
 		case 'importStalled':
+		case 'exportStale':
+		case 'exportChanged':
+		case 'exportQuota':
 			return [...session({ accounts: [administrator] }), ...server()];
 	}
 }

@@ -378,6 +378,9 @@ const specs = {
 	createDataset: { context: 'data', group: 'data', overflow: 'pinned' },
 	importDataset: { context: 'data', group: 'data', overflow: 'pinned' },
 	cancelImport: { context: 'data', group: 'data', overflow: 1 },
+	exportDataset: { context: 'data', group: 'data', overflow: 'pinned' },
+	cancelExport: { context: 'data', group: 'data', overflow: 2 },
+	createSnapshot: { context: 'data', group: 'data', overflow: 'pinned' },
 	searchActions: {
 		shortcuts: ['Primary+K'],
 		context: 'global',

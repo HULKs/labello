@@ -2,6 +2,11 @@ import type { Client } from 'openapi-fetch';
 import type {
 	ChartQuery,
 	ChunkProgress,
+	ExportDiagnostics,
+	ExportOptions,
+	ExportPreview,
+	SnapshotCatalog,
+	SubmitExport,
 	ImportDetection,
 	ImportDraft,
 	ImportEdit,
@@ -120,6 +125,27 @@ const decodePreview = shaped<SchemaPreview>('schema preview', {
 	tasks: 'array',
 	sourceRevision: 'string'
 });
+const decodeExportPreview = shaped<ExportPreview>('export preview', {
+	revision: 'string',
+	includedImages: 'number',
+	omittedImages: 'number',
+	blockingImages: 'number',
+	objects: 'number',
+	blockers: 'array',
+	classes: 'array',
+	omissionCounts: 'object',
+	sourceBytes: 'string'
+});
+const decodeExportDiagnostics = shaped<ExportDiagnostics>('export diagnostics', {
+	rows: 'array',
+	nextOffset: 'number?'
+});
+const decodeSnapshotCatalog = shaped<SnapshotCatalog>('snapshot catalog', {
+	label: 'string',
+	included: 'array',
+	omitted: 'array',
+	snapshots: 'array'
+});
 const decodeCopied = (value: unknown): string => {
 	if (typeof value !== 'string') throw new TypeError('schema copy: expected the new dataset ID');
 	return value;
@@ -189,6 +215,22 @@ export interface Resources {
 		dryRun(jobId: string, edit: ImportEdit): Promise<ApiResult<ImportDraft>>;
 		draft(jobId: string): Promise<ApiResult<ImportDraft>>;
 		commit(jobId: string, body: PublishImport): Promise<ApiResult<PublishedImport>>;
+	};
+	exports: {
+		/** Counts, omissions and blockers for these options, with the revision to export. */
+		preview(datasetId: string, options: ExportOptions): Promise<ApiResult<ExportPreview>>;
+		/** 409 `staleRevision` when the selection or dataset changed since the preview. */
+		submit(body: SubmitExport): Promise<ApiResult<JobResource>>;
+		diagnostics(
+			datasetId: string,
+			jobId: string,
+			page: { offset: number; limit: number }
+		): Promise<ApiResult<ExportDiagnostics>>;
+	};
+	snapshots: {
+		catalog(datasetId: string): Promise<ApiResult<SnapshotCatalog>>;
+		/** Retries with the same key return the same job. */
+		create(datasetId: string, key: string): Promise<ApiResult<JobResource>>;
 	};
 	schemas: {
 		/** Classes and workflows of a dataset, pinned to its revision, for copying. */
@@ -368,6 +410,49 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 					settle(
 						() => client.POST('/jobs/import/{id}/commit', { params: { path: { id } }, body }),
 						decodePublished
+					)
+				)
+		},
+		exports: {
+			preview: (dataset_id, options) =>
+				watched(
+					settle(
+						() =>
+							client.POST('/datasets/{dataset_id}/exports/dry-run', {
+								params: { path: { dataset_id } },
+								body: { options }
+							}),
+						decodeExportPreview
+					)
+				),
+			submit: (body) => watched(settle(() => client.POST('/jobs/export', { body }), decodeJob)),
+			diagnostics: (dataset_id, job_id, page) =>
+				watched(
+					settle(
+						() =>
+							client.GET('/datasets/{dataset_id}/exports/{job_id}/diagnostics', {
+								params: { path: { dataset_id, job_id }, query: page }
+							}),
+						decodeExportDiagnostics
+					)
+				)
+		},
+		snapshots: {
+			catalog: (dataset_id) =>
+				watched(
+					settle(
+						() =>
+							client.GET('/datasets/{dataset_id}/snapshots/catalog', {
+								params: { path: { dataset_id } }
+							}),
+						decodeSnapshotCatalog
+					)
+				),
+			create: (datasetId, idempotencyKey) =>
+				watched(
+					settle(
+						() => client.POST('/jobs/snapshot', { body: { datasetId, idempotencyKey } }),
+						decodeJob
 					)
 				)
 		},
