@@ -326,6 +326,11 @@
 
 	let picked = $state<{ assignment: string; output: string; version: number }>();
 	const imageConversion = $derived(editorProjection?.conversion);
+	const guideNumbers = $derived(
+		new Map(
+			imageConversion?.guides.map((guide, index) => [guide.disposition.objectGroupId, index + 1])
+		)
+	);
 	const canPick = $derived(
 		kind === 'review' &&
 			pass === 'overview' &&
@@ -366,7 +371,13 @@
 				: undefined
 	);
 	const proposals = $derived(proposedDispositions(local));
-	const dispositions = $derived(review?.dispositions ?? []);
+	const dispositions = $derived(
+		(review?.dispositions ?? []).toSorted(
+			(a, b) =>
+				(guideNumbers.get(a.objectGroupId) ?? Infinity) -
+				(guideNumbers.get(b.objectGroupId) ?? Infinity)
+		)
+	);
 	let excluding = $state(false);
 	let exclusionChoice = $state.raw<
 		{ reason: ExclusionCategory; note: string | null } | undefined
@@ -511,6 +522,7 @@
 		return comparisonScene(
 			{
 				originals: editorProjection.annotations,
+				guideNumbers,
 				review: localProposal(
 					editorProjection.annotations,
 					review,
@@ -871,6 +883,7 @@
 					<div class="px-4">
 						<DispositionList
 							{dispositions}
+							{guideNumbers}
 							{proposals}
 							editable={correctable}
 							onexclude={askToExclude}

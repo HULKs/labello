@@ -129,6 +129,11 @@ test('boxes are converted: one posed, one excluded, then the image submitted', a
 	await openWorkflow(page, 'posed-robots', 'Overview');
 	await progress.getByRole('button', { name: 'Pose source box 2' }).click();
 	await placeHead(page);
+	const corrected = page
+		.getByTestId('disposition-list')
+		.getByRole('listitem')
+		.filter({ hasText: 'Skeleton proposed' });
+	await expect(corrected).toContainText('Source box 2');
 	await page.keyboard.press('n');
 	const command = page.waitForResponse(
 		(r) =>
