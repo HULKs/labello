@@ -33,8 +33,7 @@ export const contentOverflow = (root: string | void) => {
 		) {
 			const style = getComputedStyle(parent);
 			if (style.overflowX !== 'visible' && style.overflowX !== 'clip') {
-				clipped = parent.getBoundingClientRect().right <= width + 0.5;
-				break;
+				clipped ||= parent.getBoundingClientRect().right <= width + 0.5;
 			}
 		}
 		if (!clipped) widest = Math.max(widest, box.right - width);

@@ -6,8 +6,9 @@ import type {
 	RegisterImportFilesResult
 } from '#lib/api/contract.js';
 import { decimal } from '#lib/api/shape.js';
-import type { FolderEntry } from './folder.js';
+import { isDescriptor, isImage, type FolderEntry } from './folder.js';
 import type { HashBlob } from './hashing.js';
+import type { SourceFile } from './record.js';
 
 /** The import routes the upload uses, as in `LabelloApi['imports']`. */
 export interface UploadRoutes {
@@ -28,7 +29,22 @@ export interface UploadRoutes {
 }
 
 export type UploadPhase = 'idle' | 'hashing' | 'registering' | 'uploading' | 'done' | 'failed';
-export type UploadProblem = 'unreadable' | 'rejected' | 'unreachable' | 'noProgress';
+export type UploadProblem =
+	| 'unreadable'
+	| 'rejected'
+	| 'unreachable'
+	| 'noProgress'
+	/** The server has no way to finish a file without bytes. */
+	| 'emptyFile'
+	/** The folder isn't the one this import registered: it needs a new import. */
+	| 'changed';
+
+/** What is known about the files registered so far: their fingerprint, null for none yet. */
+export interface UploadMemory {
+	manifest: string | null | undefined;
+	/** Called with the fingerprint before the first file is registered. */
+	remember: (manifest: string) => void;
+}
 
 /** Registration batches and chunk bounds of the browser transport (docs/import.md). */
 export const registerBatch = 256;
@@ -39,6 +55,7 @@ interface Tracked extends FolderEntry {
 	blake3?: string;
 	fileId?: string;
 	accepted: number;
+	complete: boolean;
 }
 
 /**
@@ -46,7 +63,8 @@ interface Tracked extends FolderEntry {
  * background, register in batches, then send bounded chunks, each with its
  * own digest and idempotency key. A chunk that the server answers without
  * moving the offset fails visibly instead of looping (decision D04). After a
- * reload the same folder resumes from the server's recorded offsets.
+ * reload the same folder resumes from the server's recorded offsets. Any other
+ * folder stops before registering: the server can't forget files that are gone.
  */
 export class FolderUpload {
 	phase = $state<UploadPhase>('idle');
@@ -63,15 +81,30 @@ export class FolderUpload {
 		entries: readonly FolderEntry[],
 		private readonly routes: UploadRoutes,
 		private readonly hash: HashBlob,
-		private readonly newKey: () => string = () => crypto.randomUUID()
+		private readonly newKey: () => string = () => crypto.randomUUID(),
+		private readonly memory: UploadMemory = { manifest: null, remember: () => {} }
 	) {
-		this.#entries = entries.map((entry) => ({ ...entry, accepted: 0 }));
+		this.#entries = entries.map((entry) => ({ ...entry, accepted: 0, complete: false }));
 		this.totalBytes = entries.reduce((sum, entry) => sum + entry.file.size, 0);
 		this.files = entries.length;
 	}
 
 	get done(): boolean {
 		return this.phase === 'done';
+	}
+
+	/** Descriptors and one image per folder, which the import's settings refer to. */
+	get sources(): SourceFile[] {
+		const folders: Record<string, true> = {};
+		return this.#entries.flatMap((entry): SourceFile[] => {
+			if (!entry.fileId) return [];
+			const source = { fileId: entry.fileId, path: entry.relativePath };
+			if (isDescriptor(entry.relativePath)) return [{ ...source, image: false }];
+			const folder = entry.relativePath.split('/').slice(0, -1).join('/');
+			if (!isImage(entry.relativePath) || folders[folder]) return [];
+			folders[folder] = true;
+			return [{ ...source, image: true }];
+		});
 	}
 
 	/** Stop after the request in flight; `start` again resumes. */
@@ -81,7 +114,7 @@ export class FolderUpload {
 	}
 
 	/** Hash, register (or resume) and upload. Safe to call again after a failure. */
-	async start(resume = false): Promise<void> {
+	async start(): Promise<void> {
 		const run = ++this.#run;
 		const live = () => run === this.#run;
 		this.problem = null;
@@ -90,7 +123,16 @@ export class FolderUpload {
 			await this.#hashAll(live);
 			if (!live()) return;
 			this.phase = 'registering';
-			if (!(await this.#register(resume, live))) return;
+			const manifest = await this.#manifest();
+			if (!live()) return;
+			const known = this.memory.manifest;
+			if (known !== null && known !== manifest) {
+				this.#fail('changed');
+				return;
+			}
+			this.memory.manifest = manifest;
+			this.memory.remember(manifest);
+			if (!(await this.#register(known !== null, live))) return;
 			this.phase = 'uploading';
 			if (!(await this.#upload(live))) return;
 			if (live()) this.phase = 'done';
@@ -121,6 +163,14 @@ export class FolderUpload {
 		}
 	}
 
+	/** One digest over every path, size and content digest. */
+	#manifest(): Promise<string> {
+		const lines = this.#entries.map((entry) =>
+			JSON.stringify([entry.relativePath, entry.file.size, entry.blake3])
+		);
+		return this.hash(new Blob([lines.sort().join('\n')]));
+	}
+
 	#registration(entry: Tracked): ImportFileRegistration {
 		return {
 			clientFileId: entry.clientFileId,
@@ -132,6 +182,7 @@ export class FolderUpload {
 
 	#record(entry: Tracked, file: RegisteredImportFile) {
 		entry.fileId = file.fileId;
+		entry.complete = !!file.complete;
 		entry.accepted = file.complete ? entry.file.size : (file.acceptedBytes ?? 0);
 	}
 
@@ -178,37 +229,32 @@ export class FolderUpload {
 	}
 
 	async #upload(live: () => boolean): Promise<boolean> {
-		for (const entry of this.#entries) {
-			while (entry.accepted < entry.file.size) {
+		// Empty files first: one the server can't finish should not cost a whole upload.
+		const order = [...this.#entries].sort((a, b) => Number(!!a.file.size) - Number(!!b.file.size));
+		for (const entry of order) {
+			// An empty file takes one empty chunk, which finishes it.
+			while (!entry.complete) {
 				if (!live()) return false;
 				const offset = entry.accepted;
 				const body = entry.file.slice(offset, Math.min(entry.file.size, offset + chunkBytes));
 				const digest = await this.hash(body);
-				const key = this.newKey();
-				let answer = await this.routes.chunk(this.jobId, entry.fileId!, {
-					body,
-					offset,
-					digest,
-					key
-				});
+				const chunk = { body, offset, digest, key: this.newKey() };
+				let answer = await this.routes.chunk(this.jobId, entry.fileId!, chunk);
 				for (
 					let retry = 1;
 					!answer.ok && answer.failure.kind === 'unreachable' && retry < attempts;
 					retry += 1
 				) {
-					answer = await this.routes.chunk(this.jobId, entry.fileId!, {
-						body,
-						offset,
-						digest,
-						key
-					});
+					answer = await this.routes.chunk(this.jobId, entry.fileId!, chunk);
 				}
-				if (!answer.ok)
-					return this.#fail(answer.failure.kind === 'unreachable' ? 'unreachable' : 'rejected');
-				const accepted = answer.value.complete
-					? entry.file.size
-					: decimal(answer.value.acceptedOffset);
-				if (accepted <= offset) return this.#fail('noProgress');
+				if (!answer.ok) {
+					if (answer.failure.kind === 'unreachable') return this.#fail('unreachable');
+					return this.#fail(entry.file.size ? 'rejected' : 'emptyFile');
+				}
+				entry.complete = answer.value.complete;
+				const accepted = entry.complete ? entry.file.size : decimal(answer.value.acceptedOffset);
+				if (!entry.complete && accepted <= offset)
+					return this.#fail(entry.file.size ? 'noProgress' : 'emptyFile');
 				this.uploadedBytes += accepted - offset;
 				entry.accepted = accepted;
 			}

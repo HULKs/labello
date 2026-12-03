@@ -212,6 +212,81 @@ test.describe('import from a folder', () => {
 		await expect(view.getByRole('textbox', { name: 'Name' })).toHaveValue('Pitch frames');
 	});
 
+	test('a folder that changed since the upload starts over with the same name', async ({
+		page
+	}, info) => {
+		const folder = yoloFolder(info.outputPath('folders'));
+		await startImport(page, 'dataAdmin', folder);
+		await panel(page).getByRole('textbox', { name: 'Name' }).fill('Field frames');
+		await page.reload();
+		await panel(page)
+			.getByTestId('folder-input')
+			.setInputFiles(yoloFolder(info.outputPath('other'), 'pitch_frames', 2));
+		await expect(page).toHaveURL(/\/imports\/import-2$/);
+		await expect(panel(page).getByText('All files uploaded.')).toBeVisible();
+		await expect(panel(page).getByText('2 images, 2 label files, 1 descriptor')).toBeVisible();
+	});
+
+	test('a folder named like a dataset keeps the folder and asks for another name', async ({
+		page
+	}, info) => {
+		await page.goto('/datasets/new?scenario=dataAdmin');
+		await page
+			.getByTestId('folder-input')
+			.setInputFiles(yoloFolder(info.outputPath('folders'), 'robots'));
+		await expect(page.getByText(/named like “robots” already exists/)).toBeVisible();
+		await page.getByRole('textbox', { name: 'Name' }).fill('Robots 2027');
+		await expect(page.getByRole('textbox', { name: 'ID' })).toHaveValue('robots-2027');
+		await page.getByRole('button', { name: 'Continue' }).click();
+		await expect(panel(page).getByText('All files uploaded.')).toBeVisible();
+		await expect(panel(page).getByRole('textbox', { name: 'ID' })).toHaveValue('robots-2027');
+	});
+
+	test('consent does not carry over to another consequence', async ({ page }, info) => {
+		await startImport(page, 'dataAdmin', yoloFolder(info.outputPath('folders')));
+		const view = panel(page);
+		await view.getByRole('checkbox', { name: /These labels are ground truth/ }).check();
+		await resolveFinding(page);
+		await expect(importButton(page)).not.toHaveAttribute('aria-disabled', 'true');
+		await view
+			.getByRole('combobox', { name: 'What to do: Yolo missing labels' })
+			.selectOption('missing_is_background');
+		const consent = view.getByRole('checkbox', { name: 'I understand what happens to these.' });
+		await expect(consent).not.toBeChecked();
+		await expect(importButton(page)).toHaveAccessibleDescription(
+			'Resolve the findings above to import.'
+		);
+		await consent.check();
+		await expect(importButton(page)).not.toHaveAttribute('aria-disabled', 'true');
+	});
+
+	test('a refused class name is shown on its row, and class choices survive a reload', async ({
+		page
+	}, info) => {
+		await startImport(page, 'dataAdmin', yoloFolder(info.outputPath('folders')));
+		const view = panel(page);
+		await view.getByRole('checkbox', { name: /These labels are ground truth/ }).check();
+		const name = view.getByRole('textbox', { name: 'Class name for 0' });
+		await name.fill('');
+		await name.blur();
+		await expect(name).toHaveAccessibleDescription('Enter a class name.');
+		await expect(view.getByTestId('check-state')).toHaveText('The server refused a setting.');
+		await name.fill('Player');
+		await name.blur();
+		await view.getByText('Labels and workflows for Player').click();
+		await view.getByRole('combobox', { name: 'Keypoints' }).selectOption('guide');
+		const points = view.getByRole('textbox', { name: 'Keypoint names' });
+		await points.fill('head, foot');
+		await points.blur();
+		await view.getByRole('checkbox', { name: /Every object of these classes/ }).check();
+		await view.getByRole('combobox', { name: 'Imported labels' }).selectOption('final');
+		await expect(view.getByTestId('check-state')).toHaveText('Checked against the uploaded files.');
+		await page.reload();
+		await view.getByText('Labels and workflows for Player').click();
+		await expect(points).toHaveValue('head, foot');
+		await expect(view.getByRole('combobox', { name: 'Imported labels' })).toHaveValue('final');
+	});
+
 	test('an unknown import says so', async ({ page }) => {
 		await page.goto('/imports/nope?scenario=dataAdmin');
 		await expect(

@@ -18,6 +18,7 @@ function server(options: { stallAt?: number; known?: Record<string, number> } = 
 	const files = new Map<string, { registration: ImportFileRegistration; accepted: number }>();
 	const keys: string[] = [];
 	const batches: number[] = [];
+	const sizes: number[] = [];
 	const routes: UploadRoutes = {
 		register: (_job, registrations, key) => {
 			keys.push(key);
@@ -59,6 +60,7 @@ function server(options: { stallAt?: number; known?: Record<string, number> } = 
 			),
 		chunk: async (_job, fileId, chunk) => {
 			const entry = files.get(fileId.replace('id-', ''))!;
+			sizes.push(chunk.body.size);
 			expect(chunk.offset).toBe(entry.accepted);
 			expect(chunk.body.size).toBeLessThanOrEqual(chunkBytes);
 			expect(chunk.digest).toBe(blake3Hex(new Uint8Array(await chunk.body.arrayBuffer())));
@@ -73,7 +75,7 @@ function server(options: { stallAt?: number; known?: Record<string, number> } = 
 			});
 		}
 	};
-	return { routes, files, keys, batches };
+	return { routes, files, keys, batches, sizes };
 }
 
 describe('readFolder', () => {
@@ -149,12 +151,66 @@ describe('FolderUpload', () => {
 			{ clientFileId: 'b', relativePath: 'b.bin', file: file('x/b.bin', 10) }
 		];
 		const fake = server({ known: { 'a.bin': 10 } });
-		const upload = new FolderUpload('job', entries, fake.routes, inlineHasher);
-		await upload.start(true);
+		const manifests: string[] = [];
+		const start = async (
+			chosen: typeof entries,
+			manifest: string | null | undefined,
+			routes = fake.routes
+		) => {
+			const upload = new FolderUpload('job', chosen, routes, inlineHasher, undefined, {
+				manifest,
+				remember: (value) => manifests.push(value)
+			});
+			await upload.start();
+			return upload;
+		};
+		await start(entries, null, server().routes);
+		const upload = await start(entries, manifests[0]);
 		expect(upload.phase).toBe('done');
 		// Only the unknown file was registered again.
 		expect(fake.batches).toEqual([1]);
 		expect(upload.uploadedBytes).toBe(20);
+
+		// A file removed, changed or of unknown history never joins the registered ones.
+		const changed = [entries[0]!, { ...entries[1]!, file: file('x/other.bin', 10) }];
+		for (const [chosen, manifest] of [
+			[entries.slice(0, 1), manifests[0]],
+			[changed, manifests[0]],
+			[entries, undefined]
+		] as const) {
+			const fresh = server();
+			expect((await start([...chosen], manifest, fresh.routes)).problem).toBe('changed');
+			expect(fresh.batches).toEqual([]);
+		}
+	});
+
+	it('finishes an empty file with an empty chunk, or says the server can’t', async () => {
+		const entries = [
+			{ clientFileId: 'a', relativePath: 'a.txt', file: file('x/a.txt', 4) },
+			{ clientFileId: 'b', relativePath: 'b.txt', file: file('x/b.txt', 0) }
+		];
+		const fake = server();
+		const upload = new FolderUpload('job', entries, fake.routes, inlineHasher);
+		await upload.start();
+		expect(upload.phase).toBe('done');
+		expect(fake.sizes).toEqual([0, 4]);
+
+		// Today's server: an empty chunk is refused and the file stays incomplete.
+		const refusing: UploadRoutes = {
+			...server().routes,
+			chunk: () =>
+				Promise.resolve({
+					ok: false,
+					failure: {
+						kind: 'rejected',
+						status: 413,
+						envelope: { code: 'payloadTooLarge', message: '', requestId: 'r', fieldErrors: [] }
+					}
+				})
+		};
+		const refused = new FolderUpload('job', entries, refusing, inlineHasher);
+		await refused.start();
+		expect(refused.problem).toBe('emptyFile');
 	});
 
 	it('retries a lost answer with the same idempotency key', async () => {

@@ -1521,6 +1521,7 @@ export const newDataset = {
 		finalNeedsExhaustive:
 			'Final ground truth needs every object labeled. Confirm it, or choose review.',
 		noSplit: 'Choose at least one split.',
+		noImageFolder: 'Choose the folder that holds the images.',
 		provenanceMissing: 'Say where these labels come from.'
 	} as Record<string, string>,
 	copy: {
@@ -1550,6 +1551,12 @@ export const newDataset = {
 		chooseHelp: 'A YOLO or COCO dataset folder with its images and label files.',
 		empty: 'That folder has no files this client can upload.',
 		starting: 'Starting the import…',
+		taken: (folder: string) =>
+			`A dataset or import named like “${folder}” already exists. Choose another name or ID; the folder stays chosen.`,
+		alreadyOpen: (folder: string) =>
+			`An import named like “${folder}” is already open. Choose another name or ID for this folder, or`,
+		openImport: 'open that import',
+		continue: 'Continue',
 		startFailed: 'The import couldn’t start. Check your connection and try again.',
 		notAllowed: 'Only server administrators can import datasets.'
 	}
@@ -1572,16 +1579,27 @@ export const importPanel = {
 			rejected: 'The server refused a file. Choose the folder again, or start a new import.',
 			unreachable: 'The upload lost its connection.',
 			noProgress:
-				'The server accepted no bytes for a chunk, so the upload stopped instead of repeating it.'
+				'The server accepted no bytes for a chunk, so the upload stopped instead of repeating it.',
+			emptyFile:
+				'The server can’t take empty files yet, such as label files of images without objects. Remove the empty files, then choose the folder again.'
 		} as Record<string, string>,
 		retry: 'Resume upload',
 		reselect: {
 			title: 'Choose the folder again',
 			body: 'This browser doesn’t keep access to the folder after a reload. Choose the same folder: files already uploaded are matched and skipped.'
-		} satisfies Notice
+		} satisfies Notice,
+		changed: 'This folder isn’t the one uploaded before, so it is uploaded from the start.'
 	},
 	dataset: 'Dataset',
 	format: 'Format',
+	descriptor: 'Dataset descriptor',
+	descriptors: 'Annotation files',
+	/** A descriptor the browser can't name: another browser uploaded it. */
+	descriptorNumber: (number: number, splits: readonly string[]) =>
+		`Descriptor ${formatCount(number)} (${splits.join(', ')})`,
+	imageFolder: (descriptor: string) => `Image folder for ${descriptor}`,
+	detectFailed: 'The uploaded files couldn’t be inspected.',
+	detectAgain: 'Try again',
 	profiles: {
 		ultralytics_yolo_detect_v1: 'YOLO detection',
 		ultralytics_yolo_pose_v1: 'YOLO pose',
@@ -1621,6 +1639,36 @@ export const importPanel = {
 	includeClass: (name: string) => `Import ${name}`,
 	className: (source: string) => `Class name for ${source}`,
 	classColor: (name: string) => `Colour for ${name}`,
+	classOptions: (name: string) => `Labels and workflows for ${name}`,
+	classAuthority: 'Imported labels',
+	likeImport: 'Same as the import',
+	boxes: 'Boxes',
+	boxSources: {
+		direct: 'From the folder',
+		keypoints: 'Drawn around the keypoints',
+		omit: 'Leave out'
+	} as Record<string, string>,
+	keypoints: 'Keypoints',
+	keypointSources: {
+		direct: 'From the folder',
+		guide: 'Annotated later, inside each box',
+		template: 'Placed in each box',
+		omit: 'Leave out'
+	} as Record<string, string>,
+	boxesWorkflow: 'Box workflow',
+	keypointsWorkflow: 'Keypoint workflow',
+	keypointNames: 'Keypoint names',
+	keypointNamesHelp: 'In order, separated by commas.',
+	pointAt: (name: string, axis: 'x' | 'y') =>
+		`${name}: ${axis === 'x' ? 'from the left' : 'from the top'}, 0 to 1`,
+	refused: {
+		className: 'Enter a class name.',
+		classId: 'This class ID can’t be used.',
+		color: 'Choose another colour: this one is too close to another class or too dark.'
+	} as Record<string, string>,
+	refusedOther: 'The server refused this value.',
+	refusedMappings:
+		'These class settings don’t fit together. Check the keypoint names and workflows.',
 	classesPending: 'Classes appear after the first check.',
 	findings: 'Findings',
 	noFindings: 'Nothing needs a decision.',
@@ -1639,7 +1687,8 @@ export const importPanel = {
 	checking: 'Checking…',
 	checked: 'Checked against the uploaded files.',
 	unchecked: 'Not checked yet.',
-	checkFailed: 'The import couldn’t be checked. Change a field to try again.',
+	checkFailed: 'The import couldn’t be checked. Change a field, or choose Import to try again.',
+	checkRefused: 'The server refused a setting.',
 	blocked: {
 		settings: 'Fix the highlighted fields to import.',
 		upload: 'Import waits for the upload.',

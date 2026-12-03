@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { ApiResult } from '#lib/api/client.js';
-import { recordedImportDraft, type ImportDraft, type ImportEdit } from '#lib/api/contract.js';
+import {
+	recordedImportDraft,
+	type DraftDiagnostic,
+	type ImportDraft,
+	type ImportEdit
+} from '#lib/api/contract.js';
 import { ImportForm, type DraftRoutes } from './form.svelte.js';
 
 const recorded = recordedImportDraft as unknown as {
@@ -23,7 +28,14 @@ const conflict = {
 };
 
 /** A server stand-in: one revision per check, a hash per outcome. */
-function server(options: { taken?: string; hashes?: string[]; staleCommits?: number } = {}) {
+function server(
+	options: {
+		taken?: string;
+		hashes?: string[];
+		staleCommits?: number;
+		diagnostics?: (edit: ImportEdit) => DraftDiagnostic[];
+	} = {}
+) {
 	let revision = 0;
 	let staleCommits = options.staleCommits ?? 0;
 	const edits: ImportEdit[] = [];
@@ -51,7 +63,10 @@ function server(options: { taken?: string; hashes?: string[]; staleCommits?: num
 			revision += 1;
 			latest = {
 				...recorded.draft,
-				diagnostics: [],
+				diagnostics: options.diagnostics?.(edit) ?? [],
+				profile: edit.profile ?? 'unknown',
+				source: edit.source,
+				mappings: edit.mappings ?? recorded.draft.mappings,
 				revision: `rev-${revision}`,
 				acceptedHash: options.hashes?.[revision - 1] ?? 'hash-a',
 				datasetId: edit.datasetId ?? '',
@@ -181,5 +196,142 @@ describe('ImportForm', () => {
 		await form.submit();
 		expect(form.commitState).toBe('changed');
 		expect(fake.commits).toHaveLength(1);
+	});
+
+	it('binds consent to the choice and count it was given for', async () => {
+		let count = 7;
+		const fake = server({
+			diagnostics: (edit) => [
+				{
+					...recorded.draft.diagnostics[0]!,
+					count,
+					blocking: false,
+					acknowledged: !!edit.mappings?.acknowledgements?.length
+				}
+			]
+		});
+		const form = new ImportForm('job', fake.routes, 'f');
+		ready(form);
+		form.choose('yoloMissingLabels', 'incomplete');
+		await form.check();
+		const finding = () => form.draft!.diagnostics[0]!;
+		form.acknowledge(finding(), true);
+		await form.check();
+		expect(form.blockedBy).toBeNull();
+
+		form.choose('yoloMissingLabels', 'missing_is_background');
+		expect(form.accepted(finding())).toBe(false);
+		await form.check();
+		expect(form.blockedBy).toBe('findings');
+		expect(fake.edits.at(-1)?.mappings?.acknowledgements).toEqual([]);
+
+		// The same choice with another count is another consequence.
+		form.acknowledge(finding(), true);
+		await form.check();
+		expect(form.blockedBy).toBeNull();
+		count = 9;
+		form.setName('Other');
+		await form.check();
+		expect(form.accepted(finding())).toBe(false);
+		expect(form.blockedBy).toBe('findings');
+		await form.submit();
+		expect(fake.commits).toHaveLength(0);
+
+		// A reload restores only consent that still matches.
+		const reloaded = new ImportForm('job', fake.routes, 'f');
+		reloaded.adopt({
+			...form.draft!,
+			diagnostics: [{ ...finding(), count: 11, acknowledged: true }]
+		});
+		expect(reloaded.accepted(reloaded.draft!.diagnostics[0]!)).toBe(false);
+	});
+
+	it('clears what was said about the labels when other labels are chosen', () => {
+		const form = new ImportForm('job', server().routes, 'f');
+		form.detect({
+			...recorded.detection,
+			descriptors: [
+				...recorded.detection.descriptors,
+				{ fileId: 'file_2', profile: 'ultralytics_yolo_detect_v1', splits: ['train'] }
+			]
+		});
+		form.groundTruth = true;
+		form.exhaustive = true;
+		expect(form.edit()?.source.descriptors.map((entry) => entry.descriptorFileId)).toEqual([
+			'file_1'
+		]);
+		form.chooseDescriptor('file_2', true);
+		expect(form.edit()?.source.descriptors.map((entry) => entry.descriptorFileId)).toEqual([
+			'file_2'
+		]);
+		expect([form.groundTruth, form.exhaustive]).toEqual([false, false]);
+	});
+
+	it('names the image folder of each COCO descriptor', () => {
+		const form = new ImportForm('job', server().routes, 'f');
+		form.files = [
+			{ fileId: 'd1', path: 'annotations/instances_train2017.json', image: false },
+			{ fileId: 'd2', path: 'annotations/instances_val2017.json', image: false },
+			{ fileId: 'i1', path: 'train2017/1.jpg', image: true },
+			{ fileId: 'i2', path: 'other/1.jpg', image: true }
+		];
+		form.detect({
+			...recorded.detection,
+			descriptors: [
+				{ fileId: 'd1', profile: 'coco_instances_gt_v1', splits: ['train2017'] },
+				{ fileId: 'd2', profile: 'coco_instances_gt_v1', splits: ['val2017'] }
+			]
+		});
+		expect(form.edit()?.source.descriptors[0]?.imageRootFileId).toBe('i1');
+		expect(form.problems).toContain('noImageFolder');
+		form.chooseImageRoot('d2', 'i2');
+		expect(form.problems).not.toContain('noImageFolder');
+	});
+
+	it('shows a refused class on its row, and stops checking until something changes', async () => {
+		const fake = server();
+		const form = new ImportForm('job', fake.routes, 'f');
+		ready(form);
+		await form.check();
+		const refusing: DraftRoutes['dryRun'] = () =>
+			Promise.resolve({
+				ok: false,
+				failure: {
+					kind: 'rejected',
+					status: 400,
+					envelope: {
+						code: 'validation',
+						message: 'invalid',
+						requestId: 'r',
+						fieldErrors: [
+							{ path: 'mappings.categoryMappings[0].className', code: 'invalidValue', params: {} }
+						]
+					}
+				}
+			});
+		const accepting = { ...fake.routes };
+		fake.routes.dryRun = refusing;
+		form.editClass('0', { className: '' });
+		expect(form.pending).toBe(true);
+		await form.check();
+		expect(form.pending).toBe(false);
+		expect(form.blockedBy).toBe('settings');
+		expect(form.classRefusal('0')).toEqual({ field: 'className', code: 'invalidValue' });
+		Object.assign(fake.routes, accepting);
+		form.editClass('0', { className: 'Player' });
+		expect(form.classRefusal('0')).toBeUndefined();
+		expect(await form.check()).toBe(true);
+	});
+
+	it('takes a waiting Import back when the settings are edited', async () => {
+		const fake = server();
+		const form = new ImportForm('job', fake.routes, 'f');
+		form.detect(recorded.detection);
+		form.groundTruth = true;
+		await form.submit();
+		form.withdraw();
+		form.sourceReady = true;
+		await form.settle();
+		expect(fake.commits).toHaveLength(0);
 	});
 });

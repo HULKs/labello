@@ -12,11 +12,13 @@
 	} from '#lib/api/contract.js';
 	import { failureOf, newOperationId, statusOf, unwrap } from '#lib/api/errors.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
-	import { chosenFolder, rememberFolder } from '#lib/import/chosen.js';
+	import { chosenFolder, forgetFolder, rememberFolder, restartWith } from '#lib/import/chosen.js';
 	import type { Folder } from '#lib/import/folder.js';
 	import { ImportForm, importProfiles, type FormProblem } from '#lib/import/form.svelte.js';
 	import { workerHasher } from '#lib/import/hashing.js';
 	import { FolderUpload } from '#lib/import/upload.svelte.js';
+	import { choiceOf, sourcesFor, type ClassEdit } from '#lib/import/mapping.js';
+	import { dropImportRecord, importRecord, saveImportRecord } from '#lib/import/record.js';
 	import { queryKeys } from '#lib/query.js';
 	import {
 		formatBytes,
@@ -30,6 +32,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
 	import Notice from '#lib/components/data/Notice.svelte';
+	import ClassOptions from './ClassOptions.svelte';
 	import FolderPicker from './FolderPicker.svelte';
 
 	/**
@@ -64,31 +67,84 @@
 	});
 
 	// --- the form and the upload ----------------------------------------------------------
-	const form = untrack(() => new ImportForm(jobId, api.imports, chosenFolder(jobId)?.name ?? ''));
-	let folder = $state<Folder | undefined>(untrack(() => chosenFolder(jobId)));
+	const owner = untrack(() => userId);
+	let folder = $state<Folder | undefined>(
+		chosenFolder(
+			owner,
+			untrack(() => jobId)
+		)
+	);
+	const form = untrack(() => new ImportForm(jobId, api.imports, folder?.name ?? ''));
 	let upload = $state<FolderUpload | null>(null);
+	let hasher: ReturnType<typeof workerHasher> | null = null;
 	let restored = $state(false);
 	let detectFailed = $state(false);
 
-	function begin(chosen: Folder, resume: boolean) {
+	function endUpload() {
 		upload?.stop();
+		hasher?.close();
+		hasher = null;
+	}
+
+	/** Uploads this folder for this import. A folder other than the registered one starts a new import. */
+	function begin(chosen: Folder) {
+		endUpload();
 		folder = chosen;
-		rememberFolder(jobId, chosen);
+		rememberFolder(owner, jobId, chosen);
 		if (!form.provenance) form.provenance = `Browser folder “${chosen.name}”`;
-		const next = new FolderUpload(
+		form.sourceReady = false;
+		form.detection = null;
+		hasher = workerHasher();
+		const next: FolderUpload = new FolderUpload(
 			jobId,
 			chosen.entries,
 			api.imports,
-			workerHasher(),
-			newOperationId
+			hasher.hash,
+			newOperationId,
+			{
+				manifest: importRecord(owner, jobId)?.manifest,
+				remember: (manifest) => saveImportRecord(owner, jobId, { manifest, files: [] })
+			}
 		);
 		upload = next;
-		void next.start(resume).then(() => {
-			if (next === upload && next.done) void sourceReady();
+		void run(next);
+	}
+
+	/** Every upload ends here, first or resumed. */
+	async function run(next: FolderUpload) {
+		await next.start();
+		if (next !== upload) return;
+		if (next.problem === 'changed') await restart();
+		if (!next.done) return;
+		hasher?.close();
+		hasher = null;
+		saveImportRecord(owner, jobId, {
+			manifest: importRecord(owner, jobId)?.manifest ?? null,
+			files: next.sources
 		});
+		await sourceReady();
+	}
+
+	/** The server can't replace registered files: a new import takes the name, ID and folder over. */
+	async function restart() {
+		const answer = await api.jobs.cancel(jobId);
+		if (!answer.ok) {
+			cancelFailed = true;
+			return;
+		}
+		restartWith({
+			userId: owner,
+			folder: folder!,
+			name: form.name.trim() || undefined,
+			datasetId: form.datasetId.trim() || undefined
+		});
+		release();
+		feedback.toast(copy.upload.changed);
+		await goto(resolve('/datasets/new'), { replace: true });
 	}
 
 	async function sourceReady() {
+		form.files = importRecord(owner, jobId)?.files ?? [];
 		form.sourceReady = true;
 		if (!form.detection) {
 			const detection = await api.imports.detection(jobId);
@@ -98,25 +154,34 @@
 		await form.settle();
 	}
 
-	// A saved draft means the source was sealed by an earlier check: no folder needed.
+	/** The import ended: nothing of it needs to stay in this browser. */
+	function release() {
+		endUpload();
+		forgetFolder(owner, jobId);
+		dropImportRecord(owner, jobId);
+	}
+
+	const needsNoFolder = (answer: Awaited<ReturnType<typeof api.jobs.get>>) =>
+		answer.ok && answer.value.recoverableAction === 'editImport';
+	// A sealed source needs no folder: a check sealed it, even when its draft was lost.
 	void (async () => {
 		const saved = await api.imports.draft(jobId);
-		if (saved.ok) {
-			form.adopt(saved.value);
-			upload?.stop();
-			upload = null;
-			await sourceReady();
-		} else if (folder && !upload) {
-			begin(folder, false);
-		}
+		const sealed = saved.ok || (await api.jobs.get(jobId).then(needsNoFolder));
+		if (saved.ok) form.adopt(saved.value);
+		if (sealed) await sourceReady();
+		else if (folder && !upload) begin(folder);
 		restored = true;
 	})();
-	onDestroy(() => upload?.stop());
+	onDestroy(endUpload);
+	$effect(() => {
+		if (outcome) untrack(release);
+	});
 
 	// Every change is checked shortly after the user stops typing.
 	$effect(() => {
 		const key = form.key;
-		if (!form.checkable || form.checkedKey === key) return;
+		if (!form.pending || form.checking || form.commitState === 'committing') return;
+		void key;
 		const timer = setTimeout(() => {
 			void form.check().then(() => form.settle());
 		}, 400);
@@ -127,6 +192,7 @@
 		const published = form.published;
 		if (!published) return;
 		untrack(() => {
+			release();
 			shell.refreshCatalog();
 			void queries.invalidateQueries({ queryKey: queryKeys.jobs(userId) });
 			feedback.toast(copy.published(form.name.trim()));
@@ -180,9 +246,15 @@
 		)
 	);
 	const yolo = $derived(form.profile.startsWith('ultralytics_yolo'));
-	const mappings = $derived(
-		form.draft && form.draft.profile === form.profile ? form.draft.mappings.categoryMappings : []
+	const draft = $derived(form.draft?.profile === form.profile ? form.draft : null);
+	const mappings = $derived(draft?.mappings.categoryMappings ?? []);
+	const mappingsRefused = $derived(
+		form.refusals.some((entry) => entry.path === 'mappings' || entry.path === 'classAuthority')
 	);
+	/** The file's path, when this browser uploaded it. */
+	const nameOf = (fileId: string, index: number, splits: readonly string[]) =>
+		form.files.find((entry) => entry.fileId === fileId)?.path ??
+		copy.descriptorNumber(index + 1, splits);
 	const diagnostics = $derived(form.draft?.diagnostics ?? []);
 	const summary = $derived(form.current ? form.draft?.summary : undefined);
 	const progressText = $derived.by(() => {
@@ -206,10 +278,12 @@
 				: 0.5 + upload.uploadedBytes / upload.totalBytes / 2
 	);
 	const checkText = $derived(
-		form.checking || (form.checkable && form.checkedKey !== form.key)
+		form.pending
 			? copy.checking
-			: form.checkFailure
-				? copy.checkFailed
+			: form.failedKey === form.key
+				? form.refusals.length
+					? copy.checkRefused
+					: copy.checkFailed
 				: form.current
 					? copy.checked
 					: copy.unchecked
@@ -266,7 +340,12 @@
 		</Notice>
 	{:else}
 		<div class="grid gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
-			<div class="flex min-w-0 flex-col gap-10">
+			<div
+				class="flex min-w-0 flex-col gap-10"
+				inert={form.commitState === 'committing'}
+				oninput={() => form.withdraw()}
+				onchange={() => form.withdraw()}
+			>
 				<!-- The folder and its upload -->
 				<section aria-labelledby="import-folder" class="flex flex-col gap-3">
 					<h2 id="import-folder" class="text-xl font-bold">{newDataset.folder.location}</h2>
@@ -302,27 +381,24 @@
 							<p class="text-sm" role="status">{progressText ?? ''}</p>
 						</div>
 					{/if}
-					{#if upload?.phase === 'failed' && upload.problem}
+					{#if upload?.phase === 'failed' && upload.problem && upload.problem !== 'changed'}
 						<p class="text-sm text-lb-danger" role="alert">
 							{copy.upload.problems[upload.problem]}
 						</p>
 						<div class="flex flex-wrap gap-2">
 							{#if upload.problem === 'unreachable'}
-								<Button onclick={() => void upload?.start(true)}>{copy.upload.retry}</Button>
+								<Button onclick={() => upload && void run(upload)}>{copy.upload.retry}</Button>
 							{/if}
 							<FolderPicker
 								label={newDataset.folder.chooseAgain}
-								onfolder={(chosen: Folder) => begin(chosen, true)}
+								onfolder={(chosen: Folder) => begin(chosen)}
 							/>
 						</div>
 					{/if}
 					{#if restored && !upload && !form.sourceReady}
 						<Notice state="warning" level={3} {...copy.upload.reselect}>
 							{#snippet actions()}
-								<FolderPicker
-									variant="primary"
-									onfolder={(chosen: Folder) => begin(chosen, true)}
-								/>
+								<FolderPicker variant="primary" onfolder={(chosen: Folder) => begin(chosen)} />
 							{/snippet}
 						</Notice>
 					{/if}
@@ -389,6 +465,77 @@
 										)}
 									</p>
 								{/if}
+								{#if form.descriptors.length > 1}
+									{#if yolo}
+										<Field label={copy.descriptor} class="w-64">
+											{#snippet control(attrs)}
+												<Select
+													{...attrs}
+													value={form.chosenDescriptors[0]}
+													onchange={(event: Event) =>
+														form.chooseDescriptor(
+															(event.currentTarget as HTMLSelectElement).value,
+															true
+														)}
+												>
+													{#each form.descriptors as entry, index (entry.fileId)}
+														<option value={entry.fileId}>
+															{nameOf(entry.fileId, index, entry.splits)}
+														</option>
+													{/each}
+												</Select>
+											{/snippet}
+										</Field>
+									{:else}
+										<fieldset class="flex min-w-0 flex-col gap-2">
+											<legend class="mb-2 text-sm font-semibold">{copy.descriptors}</legend>
+											{#each form.descriptors as entry, index (entry.fileId)}
+												<label class="flex min-h-11 items-center gap-2">
+													<input
+														type="checkbox"
+														class="size-5 shrink-0 accent-[var(--lb-signal)]"
+														checked={form.chosenDescriptors.includes(entry.fileId)}
+														onchange={(event) =>
+															form.chooseDescriptor(entry.fileId, event.currentTarget.checked)}
+													/>
+													<span class="min-w-0 font-mono break-all">
+														{nameOf(entry.fileId, index, entry.splits)}
+													</span>
+												</label>
+											{/each}
+										</fieldset>
+									{/if}
+								{/if}
+								{#if !yolo && form.imageFolders.length > 1}
+									{#each form.descriptors as entry, index (entry.fileId)}
+										{#if form.chosenDescriptors.includes(entry.fileId)}
+											<Field
+												label={copy.imageFolder(nameOf(entry.fileId, index, entry.splits))}
+												error={form.imageRoots[entry.fileId]
+													? undefined
+													: newDataset.problems.noImageFolder}
+												class="w-64"
+											>
+												{#snippet control(attrs)}
+													<Select
+														{...attrs}
+														value={form.imageRoots[entry.fileId] ?? ''}
+														onchange={(event: Event) =>
+															form.chooseImageRoot(
+																entry.fileId,
+																(event.currentTarget as HTMLSelectElement).value
+															)}
+													>
+														<option value="" disabled>—</option>
+														{#each form.imageFolders as images (images.fileId)}
+															<option value={images.fileId}>{images.path || '/'}</option>
+														{/each}
+													</Select>
+												{/snippet}
+											</Field>
+										{/if}
+									{/each}
+								{/if}
 								{#if yolo && form.splits.length}
 									<fieldset class="flex flex-col gap-2">
 										<legend class="mb-2 text-sm font-semibold">{copy.splits}</legend>
@@ -399,12 +546,8 @@
 														type="checkbox"
 														class="size-5 accent-[var(--lb-signal)]"
 														checked={form.selectedSplits.includes(split)}
-														onchange={(event) => {
-															const on = event.currentTarget.checked;
-															form.selectedSplits = on
-																? [...form.selectedSplits, split]
-																: form.selectedSplits.filter((entry) => entry !== split);
-														}}
+														onchange={(event) =>
+															form.chooseSplit(split, event.currentTarget.checked)}
 													/>
 													<span class="font-mono">{split}</span>
 												</label>
@@ -421,13 +564,14 @@
 								{#snippet actions()}
 									<FolderPicker
 										label={newDataset.folder.chooseAgain}
-										onfolder={(chosen: Folder) => begin(chosen, true)}
+										onfolder={(chosen: Folder) => begin(chosen)}
 									/>
 								{/snippet}
 							</Notice>
 						{/if}
 					{:else if form.sourceReady && detectFailed}
-						<p class="text-sm text-lb-danger" role="alert">{copy.checkFailed}</p>
+						<p class="text-sm text-lb-danger" role="alert">{copy.detectFailed}</p>
+						<div><Button onclick={() => void sourceReady()}>{copy.detectAgain}</Button></div>
 					{:else if form.sourceReady}
 						<p class="text-sm text-lb-muted" role="status">{copy.detecting}</p>
 					{/if}
@@ -444,7 +588,10 @@
 							{ value: 'final', label: copy.authority.final }
 						]}
 						value={form.authority}
-						onValueChange={(value: ImportAuthority) => (form.authority = value)}
+						onValueChange={(value: ImportAuthority) => {
+							form.withdraw();
+							form.authority = value;
+						}}
 					/>
 					<p class="-mt-2 max-w-[60ch] text-sm text-lb-muted">
 						{form.authority === 'final' ? copy.authority.finalHelp : copy.authority.needsReviewHelp}
@@ -494,7 +641,10 @@
 				<section aria-labelledby="import-classes" class="flex flex-col gap-3">
 					<h2 id="import-classes" class="text-xl font-bold">{copy.classes}</h2>
 					<p class="max-w-[60ch] text-sm text-lb-muted">{copy.classesHelp}</p>
-					{#if mappings.length}
+					{#if mappingsRefused}
+						<p class="text-sm text-lb-danger" role="alert">{copy.refusedMappings}</p>
+					{/if}
+					{#if draft && mappings.length}
 						<div class="overflow-x-auto">
 							<table class="w-full min-w-[28rem] text-sm">
 								<caption class="sr-only">{copy.classesCaption}</caption>
@@ -508,17 +658,19 @@
 								</thead>
 								<tbody>
 									{#each mappings as row (row.sourceCategoryKey)}
-										{@const edit = form.categoryEdits[row.sourceCategoryKey] ?? {}}
-										{@const name = edit.className ?? row.className}
-										<tr class="border-b border-lb-rule">
+										{@const key = row.sourceCategoryKey}
+										{@const choice = choiceOf(draft, key, form.classes[key])}
+										{@const name = choice.className}
+										{@const refusal = form.classRefusal(key)}
+										<tr class:border-b={!choice.selected} class="border-lb-rule">
 											<td class="py-1 pr-3">
 												<input
 													type="checkbox"
 													class="size-5 accent-[var(--lb-signal)]"
 													aria-label={copy.includeClass(row.sourceCategoryKey)}
-													checked={edit.selected ?? row.selected}
+													checked={choice.selected}
 													onchange={(event) =>
-														form.editCategory(row.sourceCategoryKey, {
+														form.editClass(key, {
 															selected: event.currentTarget.checked
 														})}
 												/>
@@ -527,27 +679,45 @@
 											<td class="py-1 pr-3">
 												<input
 													class="h-9 w-full min-w-32 rounded-control border border-lb-rule bg-lb-surface px-2"
-													aria-label={copy.className(row.sourceCategoryKey)}
+													aria-label={copy.className(key)}
+													aria-invalid={refusal ? 'true' : undefined}
+													aria-describedby={refusal ? `refusal-${key}` : undefined}
 													value={name}
 													onchange={(event) =>
-														form.editCategory(row.sourceCategoryKey, {
+														form.editClass(key, {
 															className: event.currentTarget.value
 														})}
 												/>
+												{#if refusal}
+													<p id="refusal-{key}" class="pt-1 text-lb-danger">
+														{copy.refused[refusal.field] ?? copy.refusedOther}
+													</p>
+												{/if}
 											</td>
 											<td class="py-1">
 												<input
 													type="color"
 													class="h-9 w-12 rounded-control border border-lb-rule bg-lb-surface"
 													aria-label={copy.classColor(name)}
-													value={edit.color ?? row.color}
+													value={choice.color}
 													onchange={(event) =>
-														form.editCategory(row.sourceCategoryKey, {
+														form.editClass(key, {
 															color: event.currentTarget.value
 														})}
 												/>
 											</td>
 										</tr>
+										{#if choice.selected}
+											<tr class="border-b border-lb-rule">
+												<td colspan="4" class="pb-2">
+													<ClassOptions
+														{choice}
+														offered={sourcesFor(draft, key)}
+														onedit={(edit: ClassEdit) => form.editClass(key, edit)}
+													/>
+												</td>
+											</tr>
+										{/if}
 									{/each}
 								</tbody>
 							</table>
@@ -599,9 +769,8 @@
 											<input
 												type="checkbox"
 												class="mt-0.5 size-5 shrink-0 accent-[var(--lb-signal)]"
-												checked={!!form.acknowledged[finding.id]}
-												onchange={(event) =>
-													form.acknowledge(finding.id, event.currentTarget.checked)}
+												checked={form.accepted(finding)}
+												onchange={(event) => form.acknowledge(finding, event.currentTarget.checked)}
 											/>
 											<span>{copy.acknowledge}</span>
 										</label>

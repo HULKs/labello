@@ -12,8 +12,8 @@ export type HashReply =
 /** BLAKE3 of a file or chunk, as lowercase hex. `onBytes` reports bytes read so far. */
 export type HashBlob = (blob: Blob, onBytes?: (bytes: number) => void) => Promise<string>;
 
-/** Hashes in a dedicated worker; requests run one at a time in order. */
-export function workerHasher(): HashBlob {
+/** Hashes in a dedicated worker, one request at a time in order, until it is closed. */
+export function workerHasher(): { hash: HashBlob; close: () => void } {
 	const worker = new Worker(new URL('./hash.worker.ts', import.meta.url), { type: 'module' });
 	const pending = new Map<
 		number,
@@ -35,12 +35,19 @@ export function workerHasher(): HashBlob {
 			else entry.reject(new Error('The file could not be read.'));
 		}
 	});
-	return (blob, onBytes) =>
-		new Promise((resolve, reject) => {
-			next += 1;
-			pending.set(next, { resolve, reject, onBytes });
-			worker.postMessage({ id: next, blob } satisfies HashRequest);
-		});
+	return {
+		hash: (blob, onBytes) =>
+			new Promise((resolve, reject) => {
+				next += 1;
+				pending.set(next, { resolve, reject, onBytes });
+				worker.postMessage({ id: next, blob } satisfies HashRequest);
+			}),
+		close: () => {
+			worker.terminate();
+			for (const entry of pending.values()) entry.reject(new Error('Hashing was stopped.'));
+			pending.clear();
+		}
+	};
 }
 
 /** The same hashing on the calling thread, for tests and browsers without module workers. */

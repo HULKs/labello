@@ -65,31 +65,40 @@
 
 	async function create() {
 		touched = true;
-		if (!preview.data || nameError || idError) return;
+		if (busy || !preview.data || nameError || idError) return;
 		busy = true;
 		failure = null;
 		changed = false;
 		try {
 			let pinned = preview.data;
+			// Edits made while this runs belong to the next attempt.
+			const request = {
+				datasetId: datasetId.trim(),
+				name: name.trim(),
+				adminUserId: account.userId,
+				sourceDatasetId: source
+			};
 			for (let attempt = 0; attempt < 2; attempt += 1) {
 				const answer = await api.schemas.copySchema({
-					datasetId: datasetId.trim(),
-					name: name.trim(),
-					adminUserId: account.userId,
-					sourceDatasetId: source,
+					...request,
 					sourceRevision: pinned.sourceRevision
 				});
 				if (answer.ok) {
 					shell.refreshCatalog();
-					feedback.toast(copy.copy.created(name.trim()));
+					feedback.toast(copy.copy.created(request.name));
 					await goto(resolve('/datasets/[datasetId]', { datasetId: answer.value }));
 					return;
 				}
 				if (staleRevision(answer.failure)) {
-					const latest = (await preview.refetch()).data;
-					if (!latest) break;
+					const reread = await api.schemas.schemaPreview(request.sourceDatasetId);
+					if (!reread.ok) {
+						failure = reread.failure;
+						return;
+					}
+					const latest = reread.value;
 					if (schemaOf(latest) !== schemaOf(pinned)) {
 						changed = true;
+						void preview.refetch();
 						return;
 					}
 					pinned = latest;

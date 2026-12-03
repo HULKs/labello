@@ -30,6 +30,7 @@ export type ConfirmBoxObject = Schemas['ConfirmBoxObject'];
 export type ConfirmationReceipt = Schemas['ConfirmationReceipt'];
 export type ErrorCode = Schemas['ErrorCode'];
 export type ErrorEnvelope = Schemas['ErrorEnvelope'];
+export type FieldError = Schemas['FieldError'];
 export type AuthOptions = Schemas['AuthOptions'];
 export type BuildIdentity = Schemas['BuildIdentity'];
 export type SessionInfo = Schemas['SessionInfo'];

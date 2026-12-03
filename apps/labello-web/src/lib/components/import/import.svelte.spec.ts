@@ -4,7 +4,8 @@ import { render } from 'vitest-browser-svelte';
 import { createLabelloApi } from '#lib/api/client.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import { scenarioCsrfToken } from '#lib/dev/scenarios.js';
-import { rememberFolder } from '#lib/import/chosen.js';
+import { chosenFolder, rememberFolder } from '#lib/import/chosen.js';
+import { importRecord, saveImportRecord } from '#lib/import/record.js';
 import type { Folder } from '#lib/import/folder.js';
 import DataHarness from '#lib/test/DataHarness.svelte';
 import CopySchemaPanel from './CopySchemaPanel.svelte';
@@ -72,6 +73,18 @@ describe('copy schema', () => {
 	});
 });
 
+/** Starts an import of `folder()` as the New dataset page does. */
+async function start(api: ReturnType<typeof setup>, folderName = 'field_test') {
+	const started = await api.imports.start(
+		{ folderName, source: { transport: 'browser_folder' } },
+		'key-1'
+	);
+	if (!started.ok) throw new Error('the scenario refused to start an import');
+	saveImportRecord('scenario-admin', started.value.id, { manifest: null, files: [] });
+	rememberFolder('scenario-admin', started.value.id, folder());
+	return started.value.id;
+}
+
 describe('import panel', () => {
 	it('says when the import does not exist', async () => {
 		await mount(setup(), ImportPanel, { jobId: 'missing-job' });
@@ -82,13 +95,7 @@ describe('import panel', () => {
 
 	it('uploads the chosen folder and fills the form from what it found', async () => {
 		const api = setup();
-		const started = await api.imports.start(
-			{ folderName: 'field_test', source: { transport: 'browser_folder' } },
-			'key-1'
-		);
-		if (!started.ok) throw new Error('the scenario refused to start an import');
-		rememberFolder(started.value.id, folder());
-		await mount(api, ImportPanel, { jobId: started.value.id });
+		await mount(api, ImportPanel, { jobId: await start(api) });
 		await expect.element(page.getByText('All files uploaded.')).toBeVisible();
 		await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Field test');
 		await expect.element(page.getByRole('textbox', { name: 'ID' })).toHaveValue('field-test');
@@ -102,5 +109,33 @@ describe('import panel', () => {
 		await expect
 			.element(page.getByRole('textbox', { name: 'Class name for 1' }))
 			.toHaveValue('Ball');
+	});
+
+	it('inspects the files after a resumed upload, and forgets them when the import ends', async () => {
+		const api = setup();
+		const imports = { ...api.imports };
+		let lost = 3;
+		api.imports.chunk = (...args) =>
+			lost-- > 0
+				? Promise.resolve({ ok: false, failure: { kind: 'unreachable' } })
+				: imports.chunk(...args);
+		const jobId = await start(api, 'resumed_test');
+		await mount(api, ImportPanel, { jobId });
+		await page.getByRole('button', { name: 'Resume upload' }).click();
+		await expect.element(page.getByText('All files uploaded.')).toBeVisible();
+		await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Resumed test');
+		await page.getByRole('checkbox', { name: /These labels are ground truth/ }).click();
+		await expect
+			.element(page.getByTestId('check-state'))
+			.toHaveTextContent('Checked against the uploaded files.');
+		expect(importRecord('scenario-admin', jobId)?.files.map((file) => file.path)).toEqual([
+			'data.yaml',
+			'images/train/a.png'
+		]);
+
+		await page.getByRole('button', { name: 'Cancel import' }).click();
+		await expect.element(page.getByRole('heading', { name: 'Import cancelled' })).toBeVisible();
+		expect(chosenFolder('scenario-admin', jobId)).toBeUndefined();
+		expect(importRecord('scenario-admin', jobId)).toBeUndefined();
 	});
 });

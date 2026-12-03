@@ -19,6 +19,9 @@ export interface Folder {
 const imageExtensions = /\.(jpe?g|png|bmp|gif|tiff?|webp)$/i;
 const descriptorExtensions = /\.(ya?ml|json)$/i;
 
+export const isImage = (path: string) => imageExtensions.test(path);
+export const isDescriptor = (path: string) => descriptorExtensions.test(path);
+
 /**
  * Reads a folder picked with `webkitdirectory`. Every path is relative to the
  * chosen folder; the folder's own name is the first segment and is removed.
@@ -43,9 +46,9 @@ export function readFolder(files: Iterable<{ webkitRelativePath: string } & Blob
 		const relativePath = relative.join('/');
 		entries.push({ clientFileId: `f${entries.length + 1}`, relativePath, file });
 		bytes += file.size;
-		if (imageExtensions.test(relativePath)) images += 1;
+		if (isImage(relativePath)) images += 1;
 		else if (relativePath.endsWith('.txt')) labelFiles += 1;
-		else if (descriptorExtensions.test(relativePath)) descriptors += 1;
+		else if (isDescriptor(relativePath)) descriptors += 1;
 	}
 	if (!entries.length) return null;
 	entries.sort((a, b) => a.relativePath.localeCompare(b.relativePath));

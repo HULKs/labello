@@ -10,6 +10,7 @@ import type {
 	SchemaPreview
 } from '#lib/api/contract.js';
 import { recordedImportDraft } from '#lib/api/contract.js';
+import { slugify } from '#lib/import/folder.js';
 import { worldWorkflows, type WorldDataset } from './data-world.js';
 
 /**
@@ -58,11 +59,15 @@ interface Upload {
 	relativePath: string;
 	byteSize: number;
 	accepted: number;
+	complete: boolean;
+	blake3?: string | null;
 }
 
 interface Job {
 	resource: JobResource;
 	folderName: string;
+	name: string;
+	datasetId: string;
 	files: Upload[];
 	draft: ImportDraft | null;
 	revision: number;
@@ -73,6 +78,20 @@ const sourceClasses = [
 	{ key: '0', name: 'robot', color: '#2f6fde', objects: 18 },
 	{ key: '1', name: 'ball', color: '#e0662f', objects: 9 }
 ];
+
+function taskFor(row: ImportDraft['mappings']['categoryMappings'][number]) {
+	const task = (recordedImportDraft.draft as ImportDraft).mappings.taskMappings[0]!;
+	return {
+		...task,
+		sourceCategoryKey: row.sourceCategoryKey,
+		task: {
+			...task.task,
+			taskId: `bounding_box:${row.classId}`,
+			name: `${row.className} boxes`,
+			classIds: [row.classId]
+		}
+	};
+}
 
 function hashOf(text: string): string {
 	let hash = 0x811c9dc5;
@@ -143,8 +162,7 @@ export class ImportWorld {
 	#detect(job: Job): ImportDetection {
 		const paths = job.files.map((file) => file.relativePath);
 		const descriptors: ImportDetection['descriptors'] = [];
-		const yaml = job.files.find((file) => /(^|\/)data\.ya?ml$/i.test(file.relativePath));
-		if (yaml) {
+		for (const yaml of job.files.filter((file) => /\.ya?ml$/i.test(file.relativePath))) {
 			const splits = ['train', 'val', 'test'].filter((split) =>
 				paths.some((path) => path.startsWith(`images/${split}/`))
 			);
@@ -159,7 +177,7 @@ export class ImportWorld {
 			const split = /val/.test(file.relativePath) ? 'val' : 'train';
 			descriptors.push({ fileId: file.fileId, profile: 'coco_instances_gt_v1', splits: [split] });
 		}
-		const name = titleOf(job.folderName);
+		const name = job.name === job.folderName ? titleOf(job.folderName) : job.name;
 		return {
 			descriptors,
 			suggestedName: name,
@@ -222,7 +240,7 @@ export class ImportWorld {
 			acceptedHash: null,
 			attestations: edit.attestations,
 			authority: edit.authority,
-			classAuthority: {},
+			classAuthority: edit.classAuthority ?? {},
 			datasetId: edit.datasetId ?? '',
 			name: edit.name ?? '',
 			profile: edit.profile ?? 'unknown',
@@ -234,9 +252,18 @@ export class ImportWorld {
 				acknowledgements: edit.mappings?.acknowledgements ?? [],
 				categoryMappings: mappings,
 				compatibility,
-				geometryMappings: [],
-				taskMappings: []
+				geometryMappings:
+					edit.mappings?.geometryMappings ??
+					mappings.map((row) => ({
+						...base.mappings.geometryMappings[0]!,
+						sourceCategoryKey: row.sourceCategoryKey
+					})),
+				skeletonMappings: edit.mappings?.skeletonMappings ?? [],
+				taskMappings: edit.mappings?.taskMappings ?? mappings.map(taskFor)
 			},
+			transformations: Object.fromEntries(
+				sourceClasses.map((entry) => [entry.key, base.transformations['0']!])
+			),
 			summary: {
 				images,
 				objects,
@@ -267,7 +294,19 @@ export class ImportWorld {
 			http.post(
 				api('/jobs/import'),
 				this.#persist(async ({ request }) => {
-					const body = (await request.json()) as { folderName: string };
+					const body = (await request.json()) as {
+						folderName: string;
+						name?: string;
+						datasetId?: string;
+					};
+					const name = body.name ?? body.folderName;
+					const datasetId = body.datasetId ?? slugify(body.folderName);
+					const reserved = [...this.#jobs.values()].find(
+						(job) => job.datasetId === datasetId && !job.resource.outcome
+					);
+					// As the server does: the same destination answers with the import already open.
+					if (reserved?.name === name) return HttpResponse.json(reserved.resource);
+					if (reserved || this.#taken(datasetId)) return conflict();
 					this.#next += 1;
 					const id = `import-${this.#next}`;
 					const resource: JobResource = {
@@ -286,6 +325,8 @@ export class ImportWorld {
 					this.#jobs.set(id, {
 						resource,
 						folderName: body.folderName,
+						name,
+						datasetId,
 						files: [],
 						draft: null,
 						revision: 0,
@@ -316,7 +357,13 @@ export class ImportWorld {
 				this.#persist(({ params }) => {
 					const job = this.#job(params.id);
 					if (!job) return notFound();
-					job.resource = { ...job.resource, phase: 'cancelPending', cancelable: false };
+					// Before publication an import is cancelled at once.
+					job.resource = {
+						...job.resource,
+						phase: 'finished',
+						outcome: 'cancelled',
+						cancelable: false
+					};
 					return HttpResponse.json(job.resource, { status: 202 });
 				})
 			),
@@ -327,14 +374,16 @@ export class ImportWorld {
 					if (!job) return notFound();
 					const { files } = (await request.json()) as { files: ImportFileRegistration[] };
 					const registered = files.map((file) => {
-						const known = job.files.find((entry) => entry.clientFileId === file.clientFileId);
+						const known = job.files.find((entry) => entry.relativePath === file.relativePath);
 						if (known) return known;
 						const upload: Upload = {
 							clientFileId: file.clientFileId,
 							fileId: `file-${job.files.length + 1}`,
 							relativePath: file.relativePath,
 							byteSize: file.byteSize,
-							accepted: 0
+							accepted: 0,
+							complete: false,
+							blake3: file.blake3
 						};
 						job.files.push(upload);
 						return upload;
@@ -345,7 +394,7 @@ export class ImportWorld {
 							fileId: file.fileId,
 							byteSize: file.byteSize,
 							acceptedBytes: file.accepted,
-							complete: file.accepted === file.byteSize
+							complete: file.complete
 						})),
 						registeredFiles: job.files.length,
 						registeredBytes: job.files.reduce((sum, file) => sum + file.byteSize, 0)
@@ -361,8 +410,7 @@ export class ImportWorld {
 					return HttpResponse.json(
 						files.map((file) => {
 							const known = job.files.find(
-								(entry) =>
-									entry.relativePath === file.relativePath && entry.byteSize === file.byteSize
+								(entry) => entry.relativePath === file.relativePath && entry.blake3 === file.blake3
 							);
 							return known
 								? {
@@ -370,7 +418,7 @@ export class ImportWorld {
 										fileId: known.fileId,
 										byteSize: known.byteSize,
 										acceptedBytes: known.accepted,
-										complete: known.accepted === known.byteSize
+										complete: known.complete
 									}
 								: null;
 						})
@@ -386,11 +434,30 @@ export class ImportWorld {
 					const offset = Number(request.headers.get('upload-offset'));
 					const bytes = (await request.arrayBuffer()).byteLength;
 					if (options.chunkDelayMs) await delay(options.chunkDelayMs);
+					// The server refuses a chunk without bytes, so an empty file never completes.
+					if (!bytes) {
+						return envelope(413, {
+							code: 'payloadTooLarge',
+							message: 'Empty chunk',
+							fieldErrors: []
+						});
+					}
 					if (!options.stallUpload && offset === file.accepted) file.accepted += bytes;
+					file.complete = file.accepted === file.byteSize;
+					job.resource = {
+						...job.resource,
+						payload: {
+							import: {
+								acceptedBytes: String(job.files.reduce((sum, entry) => sum + entry.accepted, 0)),
+								acceptedFiles: job.files.filter((entry) => entry.complete).length,
+								detailUrl: ''
+							}
+						}
+					};
 					return HttpResponse.json({
 						fileId: file.fileId,
 						acceptedOffset: String(file.accepted),
-						complete: file.accepted === file.byteSize
+						complete: file.complete
 					});
 				})
 			),
@@ -429,7 +496,25 @@ export class ImportWorld {
 							fieldErrors: [{ path: 'datasetId', code: 'destination_exists', params: {} }]
 						});
 					}
+					const unnamed = (edit.mappings?.categoryMappings ?? []).findIndex(
+						(row) => !row.className.trim()
+					);
+					if (unnamed >= 0) {
+						return envelope(400, {
+							code: 'validation',
+							message: 'Invalid mapping',
+							fieldErrors: [
+								{
+									path: `mappings.categoryMappings[${unnamed}].className`,
+									code: 'invalidValue',
+									params: {}
+								}
+							]
+						});
+					}
 					job.draft = this.#draft(job, edit);
+					job.name = job.draft.name;
+					job.datasetId = job.draft.datasetId;
 					return HttpResponse.json(job.draft);
 				})
 			),
