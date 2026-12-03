@@ -288,11 +288,28 @@ export class DataWorld {
 					items: [
 						{
 							annotationId: 'box-1',
+							objectGroupId: 'robot-1',
 							classId: 'robot',
 							workflowId: worldWorkflows[0].taskId,
 							geometry: {
 								type: 'bounding_box',
 								geometry: { x: 0.2, y: 0.25, width: 0.38, height: 0.42 }
+							}
+						},
+						{
+							annotationId: 'pose-1',
+							classId: 'robot',
+							objectGroupId: 'robot-1',
+							workflowId: worldWorkflows[2].taskId,
+							edges: [{ from: 'head', to: 'foot' }],
+							geometry: {
+								type: 'skeleton',
+								geometry: {
+									keypoints: [
+										{ name: 'head', state: 'visible', point: { x: 0.38, y: 0.3 } },
+										{ name: 'foot', state: 'hidden', point: { x: 0.45, y: 0.6 } }
+									]
+								}
 							}
 						}
 					]

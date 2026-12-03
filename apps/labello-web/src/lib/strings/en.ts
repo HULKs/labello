@@ -1933,6 +1933,18 @@ export function humanize(identifier: string): string {
 export const inspect = {
 	title: 'Inspect',
 	results: 'Images',
+	browseImages: 'Browse images',
+	showImages: 'Show images',
+	hideImages: 'Hide images',
+	overlays: {
+		title: 'Overlays',
+		geometry: 'Geometry',
+		boxes: 'Bounding boxes',
+		skeletons: 'Skeletons',
+		unsupported: (kind: string) => `${kind} (unsupported)`,
+		count: (selected: number, total: number) =>
+			`${formatCount(selected)} of ${formatCount(total)} ${total === 1 ? 'annotation' : 'annotations'} selected for display`
+	},
 	search: 'Search images',
 	searchPlaceholder: 'Image ID, hash or path',
 	workflow: 'Workflow',
