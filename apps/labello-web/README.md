@@ -589,7 +589,7 @@ the same folder and resumes from the server's offsets, or adopts the saved
 draft when a check already sealed the source. A folder that doesn't match, or
 that nothing here can match, sends nothing; the user may start over with it.
 
-Detection fills name, ID, format and splits. Every change runs a dry run with
+Opening an import loads the saved settings before the form accepts edits. If that read fails, Try again repeats it. A missing draft opens a new form only after the server confirms the owned import is queued. Detection suggests a name, ID, format and splits. A suggestion that arrives while the ID field has focus waits until blur. Typing an ID keeps the entered value. Every change runs a dry run with
 the draft's current revision about 400 ms after the last edit; a 409 rereads
 the draft and checks again without asking. Findings show the server's count
 and consequence, a policy choice and an acknowledgement where required. The
@@ -776,3 +776,5 @@ empty.
 the other lease's record, a lost network and a reload, a late acknowledgement, pending
 navigation, the unload barrier, and a failed initial draft read. Each journey
 seeds its own dataset, so they can repeat against one server.
+
+The parity journeys exercise a stopped-server v3 upgrade, completion of an outstanding review, import recovery after restart, competing configuration saves and a failed acquisition after confirmation. The build-change journey delivers a synthetic release identity while a real confirmation response is in flight. To compare the fixture against the old release reader, set `LABELLO_E2E_BASELINE_CAPTURE` to the executable built with the [old-release capture procedure](../../docs/deployment.md#capture-replay-with-the-deployed-release). The default uses the current build to read both generations. The rehearsal verifier compares the baseline and upgraded dataset on separate disposable copies before the fixture admits the writer.

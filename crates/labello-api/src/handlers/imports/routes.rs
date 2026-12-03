@@ -13,7 +13,7 @@ pub(super) struct BrowseRootPath {
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(super) struct BrowseSourcePath {
+pub(super) struct ImportJobPath {
     #[schemars(with = "String")]
     import_id: ImportId,
 }
@@ -395,7 +395,7 @@ pub(super) async fn inspect_yolo_descriptor(
 
 pub(super) async fn browse_import_source(
     State(state): State<ApiState>,
-    AxumPath(BrowseSourcePath { import_id }): AxumPath<BrowseSourcePath>,
+    AxumPath(ImportJobPath { import_id }): AxumPath<ImportJobPath>,
     headers: HeaderMap,
     Json(request): Json<client::BrowseImportSourceRequest>,
 ) -> ApiResult<Json<client::ImportBrowsePage>> {
@@ -604,7 +604,7 @@ pub(super) async fn update_import_plan(
 
 pub(super) async fn import_diagnostics(
     State(state): State<ApiState>,
-    AxumPath(import_id): AxumPath<ImportId>,
+    AxumPath(ImportJobPath { import_id }): AxumPath<ImportJobPath>,
     Query(query): Query<client::ImportDiagnosticsQuery>,
     headers: HeaderMap,
 ) -> ApiResult<Json<client::ImportDiagnosticsPage>> {
@@ -630,7 +630,7 @@ pub(super) async fn import_diagnostics(
         .plan(&import_id, &actor.user_id)
         .await
         .map_err(map_storage)?;
-    Ok(Json(diagnostic_page(&plan, &query, offset)))
+    super::contract::exact_json(diagnostic_page(&plan, &query, offset))
 }
 
 fn diagnostic_page(
@@ -638,43 +638,33 @@ fn diagnostic_page(
     query: &client::ImportDiagnosticsQuery,
     offset: u64,
 ) -> client::ImportDiagnosticsPage {
-    let diagnostics = plan
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| {
-            query
-                .code
-                .as_ref()
-                .is_none_or(|code| &diagnostic.code == code)
-                && query
-                    .severity
-                    .is_none_or(|severity| client_severity(diagnostic.severity) == severity)
-        })
-        .collect::<Vec<_>>();
-    let total = diagnostics
-        .iter()
-        .map(|diagnostic| diagnostic.count)
-        .sum::<u64>();
-    let end = offset.saturating_add(u64::from(query.limit)).min(total);
+    let mut total = 0u64;
+    let mut global_offset = 0u64;
     let mut page = Vec::with_capacity(query.limit as usize);
-    let mut position = 0_u64;
-    for diagnostic in diagnostics {
-        let next = position.saturating_add(diagnostic.count);
-        if offset < next && end > position {
-            let start_in_diagnostic = offset.saturating_sub(position);
-            let end_in_diagnostic = end.saturating_sub(position).min(diagnostic.count);
-            for occurrence in start_in_diagnostic..end_in_diagnostic {
-                page.push(convert_diagnostic(
-                    diagnostic,
-                    position + occurrence,
-                    occurrence,
-                ));
-            }
+    let end = offset.saturating_add(u64::from(query.limit));
+    for diagnostic in &plan.diagnostics {
+        let start = global_offset;
+        global_offset = global_offset.saturating_add(diagnostic.count);
+        if query
+            .code
+            .as_ref()
+            .is_some_and(|code| &diagnostic.code != code)
+            || query
+                .severity
+                .is_some_and(|severity| client_severity(diagnostic.severity) != severity)
+        {
+            continue;
         }
-        position = next;
-        if position >= end {
-            break;
+        let first = offset.saturating_sub(total);
+        let last = end.saturating_sub(total).min(diagnostic.count);
+        for occurrence in first..last {
+            page.push(convert_diagnostic(
+                diagnostic,
+                start.saturating_add(occurrence),
+                occurrence,
+            ));
         }
+        total = total.saturating_add(diagnostic.count);
     }
     client::ImportDiagnosticsPage {
         diagnostics: page,

@@ -379,6 +379,33 @@ images, repair takes precedence over preparation, followed by labeling only,
 review only, or mixed labeling and review. These counts precede export split
 and class selection and are independent of leases and assignment eligibility.
 
+### Versioned pose templates
+
+`GET /datasets/{dataset_id}/configuration/templates/{task_id}` returns
+`expectedRevision`, `currentPin` and the ordered template `history` for
+a pinned pose workflow. Both this read and the matching PUT require the
+dataset's data-administrator role. PUT also requires CSRF and the displayed
+configuration revision and pin.
+
+Use `change.kind = "revision"` to append a layout. Supply `layout`, `previous`
+(one keep destination or explicit drop per old slot), `added` (every new slot
+without a predecessor), and `presentation` indexed by current slot ID. The
+server derives the new pin. For labels, descriptions or colors alone, use
+`change.kind = "presentation"` with the complete current presentation map.
+PUT returns the updated resource. A stale revision or pin returns 409. An
+incomplete mapping or incompatible layout returns 400. A workflow without
+pinned history returns 404. Disabled workflows retain their selected models.
+A structural revision still has to match each selected model's ordered keypoints.
+Changing the template leaves execution disabled.
+
+For displayed work, `editor.template` supplies the lease default for additions.
+A pose's `geometry.templateRevision` identifies its own ordered slots. When an
+item uses other revisions from the same workflow template, the server includes
+them in the optional `editor.historicalTemplates` array. Read an existing pose
+and write its edit using that exact revision. Reclaiming a saved draft retains
+its lease default and the captured revisions of its edits. An unavailable
+historical layout requires explicit resolution before editing.
+
 ## Review configuration and task statistics
 
 Current task `review` configuration contains `workflow`, either `none` or
@@ -392,6 +419,12 @@ cannot be introduced through current mutation endpoints.
 existing provenance and migration statistics. Each eligible image/task occupies
 one state count. The task table and summary use this same contract. Audit review
 records and contributor activity remain available through their existing APIs.
+
+The image-scoped `imageReviewSubmitters` operation returns one entry per
+submitted workflow. Match the editor's task ID to its current review round.
+For a migrated image with a full-image confirmation and no current review
+round, the entry identifies the worker who confirmed the image. An account
+without a public GitHub identity still has a stable Labello user ID.
 
 ### Saved workflow reasons
 
@@ -440,7 +473,7 @@ inside the existing optional submission reason and retain its 2000-byte limit.
 | `POST /datasets/{dataset_id}/assignments/complete` | Assigned annotator | `AssignmentActionRequest` → `Assignment` |
 | `POST /datasets/{dataset_id}/assignments/reopen` | Owner of exact prior annotation or eligible review assignment | `AssignmentActionRequest` → `Assignment` |
 | `GET /datasets/{dataset_id}/images/{image_id}` | Any role | No input → `ImageState`. For staged mixed histories the response includes the replayed v4 pose history. |
-| `GET /datasets/{dataset_id}/images/{image_id}/review-submitters` | Any role | No input → `ReviewSubmitter[]`: image/task/user IDs and optional public GitHub login/account ID for current review-round or migration-confirmation authors; no private account fields or history mutation |
+| `GET /datasets/{dataset_id}/images/{image_id}/review-submitters` | Any role | No input → `ReviewSubmitter[]`: image/task/user IDs and optional public GitHub login/account ID for current review-round authors (migration confirmation author if no round exists); no private account fields or history mutation |
 | `GET /datasets/{dataset_id}/images/{image_id}/reasons` | Any role | No input → `WorkflowReasonEntry[]`; see [saved reasons](#saved-workflow-reasons) |
 | `POST /datasets/{dataset_id}/images/{image_id}/return-to-review` | Reviewer or data admin | `ReturnToReviewRequest` → `ImageState`; exact sequence, atomic selected workflows |
 | `GET /datasets/{dataset_id}/images/{image_id}/record` | Any role | No input → `ImageRecord` |
@@ -786,6 +819,12 @@ ordinary guide-task review flow and are never approved by migration review.
 
 The common activity list at `GET /jobs` includes the bootstrap administrator's own imports. Their IDs also resolve at `GET /jobs/{id}`. The import payload includes the durable UI URL, confirmed file count and accepted byte count. The session SSE stream sends `importProgress` with the job ID, phase, confirmed files and accepted bytes to its authorized owner. Reconnect by reading the job again.
 
+A succeeded import job's `dataset` links to its published destination while
+the caller retains a dataset role and the published import identity still
+matches. The owner can reopen the job after losing dataset access. Its
+`dataset` field is then null, as it is before success or after failure or
+cancellation.
+
 | Method and route | Contract |
 | --- | --- |
 | `POST /jobs/import` | Reserve a new destination and start a browser or server-folder job. The folder name supplies default destination fields. Requires an idempotency key. |
@@ -794,7 +833,7 @@ The common activity list at `GET /jobs` includes the bootstrap administrator's o
 | `POST /jobs/import/{id}/files/resume` | Match up to 256 rehashed files by relative path, byte size and full BLAKE3 digest. Results follow request order. A new path returns null and a conflicting identity returns 409. |
 | `GET /jobs/import/{id}/detection` | Inspect complete staged descriptors within the parser byte limit. Return opaque descriptor IDs, suggested profiles, splits and destination fields. |
 | `POST /jobs/import/{id}/dry-run` | Submit the source selection, attestations, authority, optional mappings, and optional destination fields `datasetId` and `name`. A destination collision returns a field error on `datasetId`. The first edit omits the revision. Later edits must supply the current revision. Returns the versioned draft with output counts, transformations, per-diagnostic `requiresAcknowledgement` and `acknowledged` flags, and the accepted hash when committable. |
-| `GET /jobs/import/{id}/draft` | Recover the current draft after a reload or a conflicting edit. |
+| `GET /jobs/import/{id}/draft` | Recover the current draft after a reload or a conflicting edit. An owned import awaiting its first check returns 404 while registering, uploading or sealed. Missing or inaccessible jobs also return 404. A stale plan or an incompatible job phase returns 409. |
 | `POST /jobs/import/{id}/commit` | Supply the accepted hash and exact draft revision. A stale pair returns 409. An exact retry after publication returns the existing destination. |
 | `POST /jobs/{id}/cancel` | Acknowledge cancellation after storage confirms it. Publication is protected. |
 
@@ -1206,6 +1245,11 @@ scores, daily tiers and focus are unavailable. Activity counts remain readable.
   requested UTC dates. Each entry carries the actual winner, rule version and
   label boost. If the server cannot interpret a stored focus rule version,
   the request returns HTTP 500 with code `unsupportedFocusRule` and no field errors.
+  `data.series.earliestActivityDay` is the earliest UTC date in the selected
+  contributor history across the caller's accessible datasets. An explicit
+  `datasetId` limits it to that dataset, and `userId` limits it to that
+  contributor. It is independent of the requested dates and omitted when
+  the selection has no recorded day.
   The series includes totals and the displayed opening score
   before the range, daily and cumulative components, compressed
   score, activity intensity and dataset throughput. Missing dates have zero

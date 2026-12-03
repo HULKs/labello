@@ -214,13 +214,7 @@ fn project_draft(
                     count: u32::try_from(d.count).map_err(|_| {
                         ApiError::Conflict("diagnostic count exceeds contract limit".into())
                     })?,
-                    consequence: match d.code.as_str() {
-                        // Historical parser messages for these IDs include source text or paths.
-                        "yolo_yaml_invalid" => "The YOLO descriptor is invalid.".into(),
-                        "coco_json_invalid" => "The COCO descriptor is invalid.".into(),
-                        "yolo_keypoint_bounds" => "A YOLO keypoint falls outside the image.".into(),
-                        _ => d.summary.clone(),
-                    },
+                    consequence: public_diagnostic_summary(&d.code, &d.summary).into(),
                     blocking: d.blocks_commit,
                     requires_acknowledgement: d.requires_acknowledgement,
                     acknowledged: d.requires_acknowledgement
@@ -249,17 +243,34 @@ pub(super) async fn draft(
     ensure_import_admin(&state, &actor.user_id)?;
     let _guard = state.lock_import_commands().await;
     let job = require_owned_job(&state, &path.id, &actor.user_id).await?;
-    let plan = require_service(&state)?
-        .plan(&path.id, &actor.user_id)
-        .await
-        .map_err(map_storage)?;
-    let control = reconcile_job_control(
-        &state,
-        job.clone(),
-        load_job_control(&state, &path.id).await?,
-    )
-    .await?;
-    Ok(Json(project_draft(&job, &plan, &control)?))
+    if matches!(
+        job.phase,
+        storage::ImportJobPhase::Registering
+            | storage::ImportJobPhase::Uploading
+            | storage::ImportJobPhase::Sealed
+    ) && job.plan_hash.is_none() && job.preflight_generation.is_none() {
+        return Err(ApiError::NotFound("import draft".into()));
+    }
+    // Once the job expects a draft, a missing artifact is a recovery failure.
+    let recover = async {
+        let plan = require_service(&state)?
+            .plan(&path.id, &actor.user_id)
+            .await
+            .map_err(map_storage)?;
+        let control = reconcile_job_control(
+            &state,
+            job.clone(),
+            load_job_control(&state, &path.id).await?,
+        )
+        .await?;
+        Ok(Json(project_draft(&job, &plan, &control)?))
+    };
+    recover.await.map_err(|error| match error {
+        ApiError::NotFound(_) | ApiError::Storage(storage::StorageError::NotFound(_)) => {
+            ApiError::Internal("missing import draft data".into())
+        }
+        other => other,
+    })
 }
 
 pub(super) async fn dry_run(
@@ -652,11 +663,8 @@ pub(super) async fn start_job(
         },
     };
     let Json(created) = create_import(State(state.clone()), headers, Json(request)).await?;
-    Ok(Json(
-        require_owned_job(&state, &created.import_id, &owner)
-            .await?
-            .resource(),
-    ))
+    let job = require_owned_job(&state, &created.import_id, &owner).await?;
+    Ok(Json(super::jobs::with_accessible_destination(&state, &owner, job.resource()).await?))
 }
 
 #[derive(Serialize, JsonSchema)]

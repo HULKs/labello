@@ -286,11 +286,7 @@ impl LabelloApp {
         let assignment = self.work.assignment.as_ref()?;
         let state = self.work.current_state.as_ref()?;
         let task = self.selected_task()?;
-        let user = if task.manual_box_guide_migration.is_some() {
-            &state.migration_confirmations.get(&task.task_id)?.actor_user_id
-        } else {
-            &state.review_rounds.get(&task.task_id)?.submitted_by
-        };
+        let user = state.review_submitter(&task.task_id)?;
         let profile = self.work.review_submitters.iter().find(|entry|
             entry.image_id == assignment.image_id && entry.task_id == task.task_id && entry.user_id == *user);
         let name = profile.and_then(|entry| entry.github_login.as_deref())

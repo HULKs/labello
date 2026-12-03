@@ -31,6 +31,36 @@ async fn visible(state: &ApiState, user: &UserId, job: &JobResource) -> ApiResul
     }
 }
 
+/// Import ownership allows reading the job after the worker loses dataset access.
+pub(super) async fn with_accessible_destination(
+    state: &ApiState,
+    user: &UserId,
+    mut job: JobResource,
+) -> ApiResult<JobResource> {
+    if job.kind != JobKind::Import {
+        return Ok(job);
+    }
+    let Some(destination) = job.dataset.take() else {
+        return Ok(job);
+    };
+    let dataset = DatasetId::from(destination.as_str());
+    let config = match state.repo(&dataset)?.load_committed_config().await {
+        Ok(config) => config,
+        Err(labello_storage::StorageError::NotFound(_)) => return Ok(job),
+        Err(error) => return Err(error.into()),
+    };
+    if config.dataset_id == dataset
+        && crate::auth::dataset_member(&config, user)
+        && let Some(service) = state.import_service()
+        && service
+            .has_published_destination(&job.id.as_str().into(), user, &dataset)
+            .await?
+    {
+        job.dataset = Some(destination);
+    }
+    Ok(job)
+}
+
 async fn authorized(
     state: &ApiState,
     headers: &HeaderMap,
@@ -52,7 +82,8 @@ pub(super) async fn get(
     headers: HeaderMap,
     Path(path): Path<JobPath>,
 ) -> ApiResult<Json<JobResource>> {
-    Ok(Json(authorized(&state, &headers, &path).await?.1))
+    let (_, job, user) = authorized(&state, &headers, &path).await?;
+    Ok(Json(with_accessible_destination(&state, &user, job).await?))
 }
 pub(super) async fn diagnostics(
     State(state): State<ApiState>,
@@ -118,7 +149,7 @@ pub(super) async fn list(
         if query.kind.is_none_or(|kind| kind == resource.kind)
             && visible(&state, &actor.user_id, &resource).await?
         {
-            page.push(resource);
+            page.push(with_accessible_destination(&state, &actor.user_id, resource).await?);
             if page.len() == limit as usize {
                 break;
             }

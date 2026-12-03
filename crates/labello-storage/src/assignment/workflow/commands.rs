@@ -23,11 +23,26 @@ fn invalid(message: &str) -> StorageError {
 struct Editor<'a> {
     task: &'a TaskDefinition,
     context: &'a WorkflowAssignmentContext,
-    pinned: Option<&'a TemplateRevision>,
+    assignment: &'a AssignmentId,
+    state: &'a ImageState,
 }
 
 impl Editor<'_> {
     fn geometry(&self, geometry: &EditorGeometry) -> StorageResult<AnnotationGeometry> {
+        self.target_geometry(geometry, None)
+    }
+
+    fn target_geometry(
+        &self,
+        geometry: &EditorGeometry,
+        target: Option<(&AnnotationId, u32)>,
+    ) -> StorageResult<AnnotationGeometry> {
+        let revision = self
+            .state
+            .pose_revision_for_target(self.assignment, target)
+            .map_err(|_| {
+                StorageError::AssignmentConflict("captured pose revision unavailable".into())
+            })?;
         let result = match geometry {
             EditorGeometry::Box {
                 x,
@@ -44,8 +59,7 @@ impl Editor<'_> {
                 template_revision,
                 slots,
             } => {
-                let revision = self
-                    .pinned
+                let revision = revision
                     .cloned()
                     .or_else(|| TemplateRevision::legacy(self.task, self.context))
                     .ok_or_else(|| invalid("pose template unavailable"))?;
@@ -71,7 +85,10 @@ impl Editor<'_> {
                 AnnotationGeometry::Skeleton(PoseDraft { pin, slots }.geometry(&revision)?)
             }
         };
-        labello_domain::validate_workflow_partial_geometry(self.task, &result)?;
+        labello_domain::validate_workflow_partial_geometry(
+            &TemplateRevision::task_with_layout(self.task, revision),
+            &result,
+        )?;
         Ok(result)
     }
 
@@ -114,7 +131,13 @@ impl Editor<'_> {
                     } => Change::Edit {
                         annotation_id: annotation_id.as_str().into(),
                         expected_version: *expected_version,
-                        geometry: self.geometry(geometry)?,
+                        geometry: self.target_geometry(
+                            geometry,
+                            Some((
+                                &AnnotationId::from(annotation_id.as_str()),
+                                *expected_version,
+                            )),
+                        )?,
                     },
                     EditorChange::Remove {
                         annotation_id,
@@ -249,7 +272,16 @@ impl Editor<'_> {
                     expected_sequence: state
                         .workflow_object_draft(&task_id, item)
                         .map_or(0, |d| d.sequence),
-                    geometry: self.geometry(geometry)?,
+                    geometry: self.target_geometry(
+                        geometry,
+                        state
+                            .active_annotations()
+                            .find(|a| {
+                                a.task_id == task_id
+                                    && state.workflow_object_matches_annotation(item, a)
+                            })
+                            .map(|a| (&a.annotation_id, a.version)),
+                    )?,
                     task_id,
                     assignment_id,
                 })
@@ -676,10 +708,8 @@ impl DatasetRepository {
         let editor = Editor {
             task,
             context,
-            pinned: state
-                .pose_history
-                .as_ref()
-                .and_then(|h| h.assignments.get(target.assignment_id)),
+            assignment: target.assignment_id,
+            state: &state,
         };
         if review {
             if matches!(intent, AnnotationIntent::Skip { draft: None }) {
@@ -762,10 +792,12 @@ impl DatasetRepository {
                     expected_version,
                     geometry,
                 } => {
-                    let AnnotationGeometry::Skeleton(pose) = editor.geometry(geometry)? else {
+                    let id = annotation_id.as_str().into();
+                    let AnnotationGeometry::Skeleton(pose) =
+                        editor.target_geometry(geometry, Some((&id, *expected_version)))?
+                    else {
                         return Err(invalid("expected a pose"));
                     };
-                    let id = annotation_id.as_str().into();
                     self.edit_discovery_unlocked(
                         user,
                         target,
@@ -921,7 +953,15 @@ impl DatasetRepository {
                 };
                 match disposition {
                     labello_contract::review_work::DispositionProposal::Skeleton { geometry } => {
-                        let AnnotationGeometry::Skeleton(pose) = editor.geometry(geometry)? else {
+                        let guide =
+                            state.migration_target(target.task_id, &expected.object_group_id)?;
+                        let current =
+                            state.current_annotation(&guide.reserved_skeleton_annotation_id);
+                        let AnnotationGeometry::Skeleton(pose) = editor.target_geometry(
+                            geometry,
+                            current.map(|a| (&a.annotation_id, a.version)),
+                        )?
+                        else {
                             return Err(invalid("Expected a skeleton"));
                         };
                         self.save_guide_unlocked(
@@ -1000,6 +1040,7 @@ impl DatasetRepository {
                 };
                 let payloads = validate_annotation_batch(
                     &state,
+                    target.assignment_id,
                     task,
                     metadata.images[target.image_id].dimensions(),
                     &actor,

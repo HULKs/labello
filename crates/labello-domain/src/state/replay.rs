@@ -7,7 +7,7 @@ impl ImageState {
             next.schema_version = crate::POSE_SCHEMA_VERSION;
             next.pose_history
                 .get_or_insert_with(Default::default)
-                .apply(event, &self.assignments)?;
+                .apply(event, self)?;
             if let Some(policy) = event.bounding_box_visibility {
                 policy.validate()?;
                 next.bounding_box_visibility = Some(policy);

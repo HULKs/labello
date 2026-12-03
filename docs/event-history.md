@@ -324,12 +324,15 @@ A v4 event can carry a top-level `pose` field. On a pose workflow assignment
 opening it captures the structural revision. The first draft on a fingerprint-proven legacy assignment records the pin on its lease renewal before recording the draft in the same transaction. On an annotation creation,
 correction or compact import it associates each pose annotation ID with its
 revision in that event. Authored versions and corrections must cite an active authoring
-assignment named by the command whose lease expires after the event timestamp and use its pinned
-revision. Imports and human geometry repairs by a data administrator omit the
+assignment named by the command whose lease expires after the event timestamp. New objects use that assignment's pinned revision. An edit or correction uses
+the recorded revision of its target annotation version in the same template lineage.
+Replay also accepts earlier events that used the authoring lease's exact revision. Imports and human geometry repairs by a data administrator omit the
 assignment. A repair preserves the object's last recorded template revision,
 or uses the task's current revision when the object has no pin. Replay keeps the association by
 annotation ID and version. Each final skeleton must have the pinned slot order and obey its
-visibility and optionality rules.
+visibility and optionality rules. Appending a structural template revision is a
+configuration change. Fresh assignments capture the new pin. A history visit or a replacement for a pending pose draft retains the source lease pin. Replaying earlier
+assignments and authored versions uses their recorded pins.
 
 On `DraftSaved` or `EditsSaved`, the field holds one pinned draft per skeleton
 in payload order. Each draft records a slot array in the pinned order.
@@ -337,7 +340,9 @@ in payload order. Each draft records a slot array in the pinned order.
 deliberate answer and `unanswered` leaves the slot open. Replay checks the
 redundant geometry against these values by slot name before applying the event.
 Draft points may appear in any order. Duplicate and unknown names are invalid. A draft
-saved in Overview can contain several objects. The existing task, item, kind
+saved in Overview can contain several objects under different revisions. Each
+versioned edit keeps its target's pin, and each addition keeps the draft owner's
+lease pin. The existing task, item, kind
 and draft sequence resolve the latest edits after release and reacquisition.
 Replay rejects a claim with a missing or mismatched pin when that claim would
 resume a pinned draft.

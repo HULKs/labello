@@ -148,6 +148,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/datasets/{dataset_id}/images/{image_id}/review-submitters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["imageReviewSubmitters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["imageReviewSubmittersHead"];
+        patch?: never;
+        trace?: never;
+    };
+    "/imports/{import_id}/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["importDiagnosticExamples"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["importDiagnosticExamplesHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/presence": {
         parameters: {
             query?: never;
@@ -772,6 +804,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/datasets/{dataset_id}/configuration/templates/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getPoseTemplate"];
+        put: operations["savePoseTemplate"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["getPoseTemplateHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/datasets/{dataset_id}/schema-preview": {
         parameters: {
             query?: never;
@@ -1392,6 +1440,7 @@ export interface components {
             conversion?: components["schemas"]["ImageConversion"] | null;
             draft?: components["schemas"]["AnnotationDraft"] | null;
             guide?: components["schemas"]["ConversionGuide"] | null;
+            historicalTemplates?: components["schemas"]["EditorTemplate"][];
             history: components["schemas"]["HistoryCursor"];
             kindId: string;
             /** Format: uint16 */
@@ -1544,9 +1593,6 @@ export interface components {
             offset?: number;
             /** @default  */
             relativePath?: string;
-        };
-        BrowseSourcePath: {
-            import_id: string;
         };
         BuildIdentity: {
             releaseTag: string | null;
@@ -2484,6 +2530,76 @@ export interface components {
             suggestedDatasetId: string;
             suggestedName: string;
         };
+        ImportDiagnostic: {
+            code: string;
+            diagnosticId: string;
+            /**
+             * @default {
+             *       "blocksCommit": false,
+             *       "changesCoverage": false,
+             *       "discardsMetadata": false,
+             *       "requiresAcknowledgement": false
+             *     }
+             */
+            impact?: components["schemas"]["ImportDiagnosticImpact"];
+            /** @default  */
+            safeSummary?: string;
+            severity: components["schemas"]["ImportDiagnosticSeverity"];
+            /** @default null */
+            source?: components["schemas"]["ImportDiagnosticSourceReference"] | null;
+            sourceProfile: components["schemas"]["ImportProfile"];
+        };
+        ImportDiagnosticImpact: {
+            /** @default false */
+            blocksCommit?: boolean;
+            /** @default false */
+            changesCoverage?: boolean;
+            /** @default false */
+            discardsMetadata?: boolean;
+            /** @default false */
+            requiresAcknowledgement?: boolean;
+        };
+        /** @enum {string} */
+        ImportDiagnosticSeverity: "error" | "warning_requires_ack" | "warning" | "info" | "unknown";
+        ImportDiagnosticSourceReference: {
+            /** @default null */
+            annotationId?: string | null;
+            /** @default null */
+            categoryId?: string | null;
+            /**
+             * Format: uint64
+             * @default null
+             */
+            line?: number | null;
+            /** @default null */
+            relativePath?: string | null;
+            /** @default null */
+            sourceImageId?: string | null;
+        };
+        ImportDiagnosticsPage: {
+            /** @default [] */
+            diagnostics?: components["schemas"]["ImportDiagnostic"][];
+            /** @default null */
+            nextCursor?: string | null;
+            /**
+             * Format: uint64
+             * @default 0
+             */
+            total?: number;
+        };
+        ImportDiagnosticsQuery: {
+            /** @default null */
+            code?: string | null;
+            /** @default null */
+            cursor?: string | null;
+            /**
+             * Format: uint32
+             * @default 100
+             */
+            limit?: number;
+            /** @default null */
+            severity?: components["schemas"]["ImportDiagnosticSeverity"] | null;
+        };
         ImportDraft: {
             acceptedHash?: string | null;
             attestations: components["schemas"]["ImportAttestations"];
@@ -2540,6 +2656,9 @@ export interface components {
         };
         /** @enum {string} */
         ImportGeometryPolicy: "direct" | "keypoint_envelope_v1" | "manual_box_guide_v1" | "box_relative_template_v1" | "omit";
+        ImportJobPath: {
+            import_id: string;
+        };
         ImportMappingParameter: {
             name: string;
             /** Format: double */
@@ -2980,6 +3099,113 @@ export interface components {
         };
         /** @enum {string} */
         Period: "today" | "week" | "month" | "quarter" | "year" | "overall";
+        PoseTemplateRead: {
+            /** @description The digest covers order, IDs, required flags, edges and permitted states. */
+            currentPin: {
+                revision: string;
+                templateId: string;
+            };
+            expectedRevision: string;
+            history: {
+                mappings: {
+                    added: string[];
+                    /** @description The digest covers order, IDs, required flags, edges and permitted states. */
+                    from: {
+                        revision: string;
+                        templateId: string;
+                    };
+                    previous: {
+                        [key: string]: {
+                            /** @enum {string} */
+                            kind: "keep";
+                            slot: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "drop";
+                        };
+                    };
+                    /** @description The digest covers order, IDs, required flags, edges and permitted states. */
+                    to: {
+                        revision: string;
+                        templateId: string;
+                    };
+                }[];
+                presentation: {
+                    [key: string]: {
+                        description?: string | null;
+                        color?: string | null;
+                        label: string;
+                    };
+                };
+                revisions: {
+                    layout: {
+                        allowAbsent: boolean;
+                        allowHidden: boolean;
+                        edges: {
+                            from: string;
+                            to: string;
+                        }[];
+                        keypoints: {
+                            name: string;
+                            required: boolean;
+                        }[];
+                    };
+                    templateId: string;
+                }[];
+            };
+        };
+        PoseTemplateUpdate: {
+            change: {
+                added: string[];
+                /** @enum {string} */
+                kind: "revision";
+                layout: {
+                    allowAbsent: boolean;
+                    allowHidden: boolean;
+                    edges: {
+                        from: string;
+                        to: string;
+                    }[];
+                    keypoints: {
+                        name: string;
+                        required: boolean;
+                    }[];
+                };
+                presentation: {
+                    [key: string]: {
+                        description?: string | null;
+                        color?: string | null;
+                        label: string;
+                    };
+                };
+                previous: {
+                    [key: string]: {
+                        /** @enum {string} */
+                        kind: "keep";
+                        slot: string;
+                    } | {
+                        /** @enum {string} */
+                        kind: "drop";
+                    };
+                };
+            } | {
+                /** @enum {string} */
+                kind: "presentation";
+                presentation: {
+                    [key: string]: {
+                        description?: string | null;
+                        color?: string | null;
+                        label: string;
+                    };
+                };
+            };
+            /** @description The digest covers order, IDs, required flags, edges and permitted states. */
+            expectedPin: {
+                revision: string;
+                templateId: string;
+            };
+            expectedRevision: string;
+        };
         PredictionBlocker: ("disabled" | "modelUnavailable" | "modelIncompatible" | "resultBytesLimit" | "generationFailed" | "paused" | "jobActive" | "noEligibleImages" | "capacityReached") | {
             imagesUnavailable: {
                 /** Format: uint32 */
@@ -3301,6 +3527,14 @@ export interface components {
             /** @constant */
             status: "unsupported";
         };
+        /** @description Public presentation for a submission author, scoped to one image and workflow. */
+        ReviewSubmitter: {
+            githubLogin?: string | null;
+            githubUserId?: string | null;
+            imageId: string;
+            taskId: string;
+            userId: string;
+        };
         ReviewWorkspace: {
             changes: components["schemas"]["ReviewChange"][];
             comment?: string | null;
@@ -3484,6 +3718,10 @@ export interface components {
         TakeoverResult: {
             assignmentId: string;
             generation: components["schemas"]["DecimalU64"];
+        };
+        TemplatePath: {
+            dataset_id: string;
+            task_id: string;
         };
         TimelinePage: {
             items: components["schemas"]["TimelineRow"][];
@@ -4317,6 +4555,134 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
+            };
+        };
+    };
+    imageReviewSubmitters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewSubmitter"][];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    imageReviewSubmittersHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    importDiagnosticExamples: {
+        parameters: {
+            query?: {
+                code?: string | null;
+                cursor?: string | null;
+                limit?: number;
+                severity?: components["schemas"]["ImportDiagnosticSeverity"] | null;
+            };
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportDiagnosticsPage"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    importDiagnosticExamplesHead: {
+        parameters: {
+            query?: {
+                code?: string | null;
+                cursor?: string | null;
+                limit?: number;
+                severity?: components["schemas"]["ImportDiagnosticSeverity"] | null;
+            };
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -5356,6 +5722,8 @@ export interface operations {
                                     /** Format: int64 */
                                     displayedScore?: number | null;
                                 }[];
+                                /** Format: date */
+                                earliestActivityDay?: string | null;
                                 opening: {
                                     /** Format: uint */
                                     accepted: number;
@@ -6474,6 +6842,22 @@ export interface operations {
                     "application/json": components["schemas"]["ImportDraft"];
                 };
             };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Safe public error with the request ID from the response header */
             default: {
                 headers: {
@@ -6498,6 +6882,18 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7475,6 +7871,113 @@ export interface operations {
             header?: never;
             path: {
                 dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getPoseTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoseTemplateRead"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    savePoseTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required with a session cookie */
+                "x-csrf-token"?: string;
+            };
+            path: {
+                dataset_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoseTemplateUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoseTemplateRead"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getPoseTemplateHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                task_id: string;
             };
             cookie?: never;
         };

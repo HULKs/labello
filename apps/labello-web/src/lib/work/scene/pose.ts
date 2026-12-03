@@ -10,7 +10,7 @@ import {
 import type { PoseDraft, PoseObject, PoseRole } from '#lib/canvas/tools/pose/model.js';
 import {
 	templateCatalog,
-	templateFromWire,
+	projectionTemplates,
 	type PoseTemplate
 } from '#lib/canvas/tools/pose/template.js';
 import type { EditorGeometry, ReviewChange } from '#lib/api/contract.js';
@@ -29,9 +29,7 @@ import {
 } from './types.js';
 
 function templates(input: SceneInput): PoseTemplate[] {
-	const wire = input.item.editor?.template;
-	const template = wire ? templateFromWire(wire, input.labels) : undefined;
-	return template ? [template] : [];
+	return projectionTemplates(input.item.editor, input.labels);
 }
 
 /**

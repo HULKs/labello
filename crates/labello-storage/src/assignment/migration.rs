@@ -327,7 +327,18 @@ impl DatasetRepository {
             deleted: false,
         };
         annotation
-            .validate_for_task(task, image_dimensions)
+            .validate_for_task(
+                state
+                    .pose_task_for_target(
+                        task,
+                        context.assignment_id,
+                        state
+                            .current_annotation(&annotation.annotation_id)
+                            .map(|a| (&a.annotation_id, a.version)),
+                    )?
+                    .as_ref(),
+                image_dimensions,
+            )
             .map_err(|error| StorageError::InvalidAssignment(error.to_string()))?;
         let AnnotationGeometry::Skeleton(skeleton) = &annotation.geometry else {
             unreachable!("migration annotation geometry is a skeleton");
@@ -523,7 +534,18 @@ impl DatasetRepository {
             deleted: false,
         };
         annotation
-            .validate_for_task(task, image_dimensions)
+            .validate_for_task(
+                state
+                    .pose_task_for_target(
+                        task,
+                        context.assignment_id,
+                        state
+                            .current_annotation(&annotation.annotation_id)
+                            .map(|a| (&a.annotation_id, a.version)),
+                    )?
+                    .as_ref(),
+                image_dimensions,
+            )
             .map_err(|error| StorageError::InvalidAssignment(error.to_string()))?;
         let AnnotationGeometry::Skeleton(skeleton) = &annotation.geometry else {
             unreachable!("migration annotation geometry is a skeleton");
@@ -690,7 +712,18 @@ impl DatasetRepository {
             deleted: false,
         };
         annotation
-            .validate_for_task(task, image_dimensions)
+            .validate_for_task(
+                state
+                    .pose_task_for_target(
+                        task,
+                        context.assignment_id,
+                        state
+                            .current_annotation(&annotation.annotation_id)
+                            .map(|a| (&a.annotation_id, a.version)),
+                    )?
+                    .as_ref(),
+                image_dimensions,
+            )
             .map_err(|error| StorageError::InvalidAssignment(error.to_string()))?;
         let AnnotationGeometry::Skeleton(skeleton) = &annotation.geometry else {
             unreachable!("migration annotation geometry is a skeleton");

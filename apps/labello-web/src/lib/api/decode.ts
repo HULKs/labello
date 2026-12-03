@@ -14,6 +14,7 @@ import type {
 	EditorBlock,
 	EditorChange,
 	EditorGeometry,
+	EditorTemplate,
 	TakeoverResult,
 	WorkPass,
 	WorkspaceItem,
@@ -346,6 +347,23 @@ function optionalShape<T>(value: unknown, what: string): T | null {
 	return record(value, what) as T;
 }
 
+function decodeTemplate(value: unknown): EditorTemplate {
+	const t = record(value, 'pose template');
+	const names = (values: unknown) =>
+		list(values, 'template slots', (v) => text(v, 'template slot'));
+	return {
+		revision: text(t.revision, 'template revision'),
+		keypoints: names(t.keypoints),
+		required: names(t.required),
+		allowHidden: flag(t.allowHidden, 'template policy'),
+		allowAbsent: flag(t.allowAbsent, 'template policy'),
+		edges: list(t.edges, 'template edges', (e) => {
+			if (!Array.isArray(e) || e.length !== 2) throw new ContractMismatch('template edge');
+			return [text(e[0], 'edge slot'), text(e[1], 'edge slot')];
+		})
+	};
+}
+
 function decodeSlot(value: unknown): Extract<EditorGeometry, { kind: 'pose' }>['slots'][number] {
 	const slot = record(value, 'pose slot');
 	switch (slot.state) {
@@ -415,7 +433,7 @@ function annotationEditor(value: unknown): AnnotationEditor | null {
 	const editor = record(value, 'annotation editor');
 	const history = record(editor.history, 'history cursor');
 	const preview = record(editor.preview, 'preview reference');
-	return {
+	const decoded: AnnotationEditor = {
 		kindId: text(editor.kindId, 'annotation editor'),
 		kindRevision: finite(editor.kindRevision, 'annotation editor'),
 		annotations: list(editor.annotations, 'annotation editor', editorAnnotation),
@@ -468,11 +486,48 @@ function annotationEditor(value: unknown): AnnotationEditor | null {
 			datasetId: text(preview.datasetId, 'preview reference'),
 			imageId: text(preview.imageId, 'preview reference')
 		},
-		template: optionalShape(editor.template, 'editor template'),
+		template: editor.template == null ? null : decodeTemplate(editor.template),
+		...(editor.historicalTemplates === undefined
+			? {}
+			: {
+					historicalTemplates: list(
+						editor.historicalTemplates,
+						'historical pose templates',
+						decodeTemplate
+					)
+				}),
 		review: optionalShape(editor.review, 'review workspace'),
 		guide: conversionGuide(editor.guide),
 		conversion: imageConversion(editor.conversion)
 	};
+	validatePoseReferences(decoded);
+	return decoded;
+}
+
+function validatePoseReferences(editor: AnnotationEditor): void {
+	const layouts = new Map<string, number>();
+	for (const t of [editor.template, ...(editor.historicalTemplates ?? [])]) {
+		if (!t) continue;
+		if (layouts.has(t.revision)) throw new ContractMismatch('duplicate pose template revision');
+		layouts.set(t.revision, t.keypoints.length);
+	}
+	function check(g: EditorGeometry) {
+		if (g.kind === 'pose' && layouts.get(g.templateRevision) !== g.slots.length)
+			throw new ContractMismatch('captured pose template');
+	}
+	function change(c: EditorChange) {
+		if (c.kind !== 'remove') check(c.geometry);
+	}
+	for (const a of editor.annotations) check(a.geometry);
+	for (const s of editor.suggestions) check(s.geometry);
+	for (const s of editor.suppressed) check(s.annotation.geometry);
+	if (editor.draft?.kind === 'object') check(editor.draft.geometry);
+	if (editor.draft?.kind === 'overview') editor.draft.changes.forEach(change);
+	for (const c of editor.review?.changes ?? []) {
+		if (c.kind === 'annotation') change(c.change);
+		else if (c.replacement.kind === 'skeleton') check(c.replacement.geometry);
+	}
+	for (const a of editor.review?.proposal ?? []) check(a.geometry);
 }
 
 function imageConversion(value: unknown): AnnotationEditor['conversion'] {
