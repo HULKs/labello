@@ -3,10 +3,10 @@
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
 	import { useApi, useShell } from '#lib/app-context.js';
-	import type { JobResource, PredictionBlocker, PredictionWorkflow } from '#lib/api/contract.js';
+	import type { PredictionBlocker, PredictionWorkflow } from '#lib/api/contract.js';
 	import { unwrap } from '#lib/api/errors.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
-	import { datasetJobs, everyJob, jobState, running } from '#lib/delivery/jobs.js';
+	import { datasetJobs, jobsQuery, jobState, rememberJob, running } from '#lib/delivery/jobs.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
 	import {
 		blockerCount,
@@ -58,14 +58,7 @@
 		return () => clearTimeout(timer);
 	});
 
-	const jobsKey = $derived([...queryKeys.jobs(dataset.userId), 'list', 'prelabel']);
-	const jobs = createQuery(() => ({
-		queryKey: jobsKey,
-		queryFn: () => everyJob(api.jobs, 'prelabel'),
-		enabled: !!dataset.userId,
-		refetchInterval: (query) =>
-			datasetJobs(query.state.data, datasetId, 'prelabel').some(running) ? 2000 : false
-	}));
+	const jobs = createQuery(() => jobsQuery(api.jobs, dataset.userId));
 	const runs = $derived(datasetJobs(jobs.data, datasetId, 'prelabel').slice(0, 5));
 
 	const blocked = $derived(available ? form.blockedBy : 'unavailable');
@@ -77,12 +70,13 @@
 
 	async function generate() {
 		const job = await form.submit();
-		if (!job) return;
+		if (!job) {
+			// Edited meanwhile: the answer isn't about what is on screen.
+			if (form.submission.state === 'idle') feedback.toast(copy.notStarted, { tone: 'error' });
+			return;
+		}
 		feedback.toast(copy.started);
-		queries.setQueryData<JobResource[]>(jobsKey, (list) => [
-			job,
-			...(list ?? []).filter((entry) => entry.id !== job.id)
-		]);
+		rememberJob(queries, dataset.userId, job);
 		void queries.invalidateQueries({ queryKey: queryKeys.jobs(dataset.userId) });
 		void form.refresh(true);
 	}

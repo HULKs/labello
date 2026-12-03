@@ -15,7 +15,7 @@
 		type ClassSelection,
 		type ExportProfile
 	} from '#lib/delivery/export-form.svelte.js';
-	import { datasetJobs, everyJob, jobState, running } from '#lib/delivery/jobs.js';
+	import { datasetJobs, jobsQuery, jobState, rememberJob, running } from '#lib/delivery/jobs.js';
 	import { exportDownloadHref } from '#lib/delivery/links.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
 	import { queryKeys } from '#lib/query.js';
@@ -105,14 +105,7 @@
 	});
 
 	// --- recent exports -----------------------------------------------------------------
-	const jobsKey = $derived([...queryKeys.jobs(dataset.userId), 'list', 'export']);
-	const jobs = createQuery(() => ({
-		queryKey: jobsKey,
-		queryFn: () => everyJob(api.jobs, 'export'),
-		enabled: !!dataset.userId,
-		refetchInterval: (query) =>
-			datasetJobs(query.state.data, datasetId, 'export').some(running) ? 2000 : false
-	}));
+	const jobs = createQuery(() => jobsQuery(api.jobs, dataset.userId));
 	const recent = $derived(datasetJobs(jobs.data, datasetId, 'export'));
 	const cancellable = $derived(recent.filter((job) => running(job) && job.cancelable));
 	let cancelling = $state<string[]>([]);
@@ -133,12 +126,13 @@
 
 	async function submit() {
 		const job = await form.submit();
-		if (!job) return;
+		if (!job) {
+			// Edited meanwhile: the answer isn't about what is on screen.
+			if (form.submission.state === 'idle') feedback.toast(copy.notStarted, { tone: 'error' });
+			return;
+		}
 		feedback.toast(copy.started);
-		queries.setQueryData<JobResource[]>(jobsKey, (list) => [
-			job,
-			...(list ?? []).filter((entry) => entry.id !== job.id)
-		]);
+		rememberJob(queries, dataset.userId, job);
 		void queries.invalidateQueries({ queryKey: queryKeys.jobs(dataset.userId) });
 	}
 
@@ -160,9 +154,8 @@
 		Object.entries(shown?.omissionCounts ?? {}).filter(([, count]) => count > 0)
 	);
 	const blockers = $derived(
-		(shown?.blockers ?? []).filter(
-			(entry) => !form.conflicts.some((conflict) => conflict.imageId === entry.imageId)
-		)
+		// The split choices above handle exactly this reason.
+		(shown?.blockers ?? []).filter((entry) => !entry.imageId || entry.reason !== 'split_conflict')
 	);
 	const refusal = $derived(
 		(form.previewFailure?.kind === 'rejected' ? form.previewFailure.envelope.fieldErrors : [])

@@ -4,8 +4,7 @@
 	import { createQuery } from '@tanstack/svelte-query';
 	import { useApi, useShell } from '#lib/app-context.js';
 	import type { JobResource } from '#lib/api/contract.js';
-	import { everyJob, jobState, running } from '#lib/delivery/jobs.js';
-	import { queryKeys } from '#lib/query.js';
+	import { jobsQuery, jobState, running } from '#lib/delivery/jobs.js';
 	import { activity as copy, delivery } from '#lib/strings/en.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { buttonVariants } from '#lib/components/ui/button/variants.js';
@@ -28,9 +27,9 @@
 	);
 
 	const jobs = createQuery(() => ({
-		queryKey: [...queryKeys.jobs(userId), 'list', 'all'],
-		queryFn: () => everyJob(api.jobs),
+		...jobsQuery(api.jobs, userId),
 		enabled: relevant,
+		// The one poller: panels read what this keeps current.
 		refetchInterval: (query) => (query.state.data?.some(running) ? 3000 : false)
 	}));
 	const working = $derived((jobs.data ?? []).filter(running));

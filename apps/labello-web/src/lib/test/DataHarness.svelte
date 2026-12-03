@@ -6,6 +6,7 @@
 	import type { DatasetSummary } from '#lib/api/contract.js';
 	import { createQueryClient } from '#lib/query.js';
 	import { ActionRegistry, provideActions } from '#lib/actions/registry.svelte.js';
+	import ActivityIndicator from '#lib/components/shell/ActivityIndicator.svelte';
 	import { Feedback, provideFeedback } from '#lib/feedback/feedback.svelte.js';
 
 	/**
@@ -19,13 +20,16 @@
 		inner,
 		api,
 		userId,
-		catalog
+		catalog,
+		header = false
 	}: {
 		component: Component<Props>;
 		inner: Props;
 		api: LabelloApi;
 		userId: string;
 		catalog: DatasetSummary[];
+		/** Also mount the header's Activity, which keeps the shared job list current. */
+		header?: boolean;
 	} = $props();
 
 	const client = createQueryClient();
@@ -41,5 +45,6 @@
 </script>
 
 <QueryClientProvider {client}>
+	{#if header}<ActivityIndicator />{/if}
 	<Inner {...inner} />
 </QueryClientProvider>

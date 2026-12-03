@@ -42,6 +42,7 @@ function mount<Props extends Record<string, unknown>>(
 		inner,
 		api,
 		userId: 'scenario-admin',
+		header: true,
 		catalog
 	});
 }
@@ -117,6 +118,52 @@ describe('exports', () => {
 		const { options } = submit.mock.calls[0]![0];
 		expect(options.splitChoices).toEqual({ 'image-7': 'val' });
 		expect(options.classOrder?.map((entry) => entry.classId)).toEqual(['ball', 'robot']);
+	});
+});
+
+describe('export blockers and late answers', () => {
+	it('shows another blocker of an image whose split was chosen', async () => {
+		const api = apiFor();
+		const exports = { ...api.exports };
+		api.exports.preview = async (dataset, options) => {
+			const answer = await exports.preview(dataset, options);
+			if (!answer.ok) return answer;
+			const chosen = !!options.splitChoices?.['image-7'];
+			const blocker = {
+				reason: chosen ? 'unavailable_original' : 'split_conflict',
+				imageId: 'image-7',
+				target: chosen ? 'inspectImage' : 'splits',
+				memberships: chosen ? [] : ['train', 'val']
+			};
+			return { ok: true, value: { ...answer.value, blockingImages: 1, blockers: [blocker] } };
+		};
+		await mount(ExportPanel, { datasetId: 'robots' }, 'dataAdmin', api);
+		await page.getByRole('combobox', { name: 'Split for image-7' }).selectOptions('val');
+		await expect
+			.element(page.getByTestId('export-blockers'))
+			.toHaveTextContent('What stops the export unavailable_original: image-7');
+	});
+
+	it('tells a late failure apart from the selection on screen', async () => {
+		const api = apiFor();
+		let fail = () => {};
+		api.exports.submit = () =>
+			new Promise((resolve) => {
+				fail = () => resolve({ ok: false, failure: { kind: 'unreachable' } });
+			});
+		await mount(ExportPanel, { datasetId: 'robots' }, 'dataAdmin', api);
+		const button = page.getByRole('button', { name: 'Export', exact: true });
+		await expect.element(button).not.toHaveAttribute('aria-disabled', 'true');
+		await button.click();
+		await page.getByRole('checkbox', { name: 'Test', exact: true }).click();
+		fail();
+		await expect.element(button).not.toHaveAttribute('aria-busy');
+		await expect
+			.element(page.getByText('The export couldn’t start. Try again.'))
+			.not.toBeInTheDocument();
+		// Back at the selection it was about.
+		await page.getByRole('checkbox', { name: 'Test', exact: true }).click();
+		await expect.element(page.getByText('The export couldn’t start. Try again.')).toBeVisible();
 	});
 });
 

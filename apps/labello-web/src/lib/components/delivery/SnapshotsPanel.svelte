@@ -5,7 +5,7 @@
 	import type { JobResource } from '#lib/api/contract.js';
 	import { newOperationId, unwrap } from '#lib/api/errors.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
-	import { datasetJobs, everyJob, jobState, running } from '#lib/delivery/jobs.js';
+	import { datasetJobs, jobsQuery, jobState, rememberJob, running } from '#lib/delivery/jobs.js';
 	import { snapshotArchiveHref, snapshotManifestHref } from '#lib/delivery/links.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
 	import { queryKeys } from '#lib/query.js';
@@ -40,14 +40,7 @@
 		enabled: !!dataset.userId
 	}));
 
-	const jobsKey = $derived([...queryKeys.jobs(dataset.userId), 'list', 'snapshot']);
-	const jobs = createQuery(() => ({
-		queryKey: jobsKey,
-		queryFn: () => everyJob(api.jobs, 'snapshot'),
-		enabled: !!dataset.userId,
-		refetchInterval: (query) =>
-			datasetJobs(query.state.data, datasetId, 'snapshot').some(running) ? 1500 : false
-	}));
+	const jobs = createQuery(() => jobsQuery(api.jobs, dataset.userId));
 	const snapshotJobs = $derived(datasetJobs(jobs.data, datasetId, 'snapshot'));
 	const pending = $derived(snapshotJobs.filter(running));
 
@@ -90,10 +83,7 @@
 		key = newOperationId();
 		// The retry of a lost answer may name a job that is over already.
 		if (!running(answer.value)) ended(answer.value);
-		queries.setQueryData<JobResource[]>(jobsKey, (list) => [
-			answer.value,
-			...(list ?? []).filter((entry) => entry.id !== answer.value.id)
-		]);
+		rememberJob(queries, dataset.userId, answer.value);
 		void queries.invalidateQueries({ queryKey: queryKeys.jobs(dataset.userId) });
 	}
 
