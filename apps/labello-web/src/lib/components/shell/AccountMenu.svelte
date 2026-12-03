@@ -6,7 +6,7 @@
 	import { shell as copy } from '#lib/strings/en.js';
 	import { buttonVariants } from '#lib/components/ui/button/variants.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
-	import Initials from './Initials.svelte';
+	import PresenceAvatar from './PresenceAvatar.svelte';
 
 	let { account }: { account: SessionAccount } = $props();
 	const shell = useShell();
@@ -19,7 +19,7 @@
 		class={buttonVariants({ variant: 'quiet', class: 'gap-2 px-1.5 lg:px-2.5' })}
 		aria-label={copy.account(account.displayName)}
 	>
-		<Initials name={account.displayName} />
+		<PresenceAvatar userId={account.userId} id={account.githubUserId} name={account.displayName} />
 		<span class="hidden max-w-40 truncate text-sm font-semibold lg:inline">
 			{account.displayName}
 		</span>

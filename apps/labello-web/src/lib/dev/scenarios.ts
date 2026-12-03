@@ -354,6 +354,41 @@ function sessionHandlers(options: SessionOptions, events = new ScenarioEvents())
 		return index === null ? undefined : accounts[index % accounts.length];
 	};
 	return [
+		http.get(api('/presence'), () => {
+			const account = current();
+			if (!account) return envelope(401, unauthenticated);
+			return HttpResponse.json({
+				users: [
+					{
+						userId: account.userId,
+						datasets: account.datasets.map(({ datasetId, name }) => ({ datasetId, name }))
+					}
+				]
+			});
+		}),
+		http.get(api('/datasets/:datasetId/stats/me'), ({ params }) => {
+			const account = current();
+			if (!account) return envelope(401, unauthenticated);
+			if (!account.datasets.some((d) => d.datasetId === params.datasetId))
+				return new HttpResponse(null, { status: 403 });
+			const now = new Date(),
+				serverDay = now.toISOString().slice(0, 10);
+			const start = serverDay + 'T00:00:00Z';
+			return HttpResponse.json({
+				datasetId: params.datasetId,
+				userId: account.userId,
+				serverDay,
+				sampledAt: now.toISOString(),
+				window: { start, end: new Date(Date.parse(start) + 86400000).toISOString() },
+				counts: { annotationTasksSubmitted: 1, finalTaskReviews: 2 },
+				streakDays: 3,
+				confirmedAnnotationItems: 21,
+				confirmedReviewItems: 4,
+				annotationGoal: 20,
+				reviewGoal: 30,
+				scoringStatus: 'supported'
+			});
+		}),
 		http.get(api('/keybindings'), () => {
 			const account = current();
 			if (!account) return envelope(401, unauthenticated);

@@ -308,6 +308,13 @@ and shows the new count otherwise. A conversion that created its workflow is
 continued by choosing that workflow again. The preview and run history show the
 recorded source, destination and copied workflow identities when available.
 Activity follows server creation order across pages and shows recorded creation times.
+The signed-in shell lists active lease holders from `GET /presence`. In a
+workspace it shows holders in that dataset. The dataset list shows holders
+within the account’s grants. Avatar requests omit credentials and referrers,
+and fall back to initials. The workspace streak opens Statistics and reports
+both confirmed-item goals, the sampled server UTC day and the last update from
+`GET /datasets/{id}/stats/me`. It moves into the navigation drawer on compact
+screens. A dataset event, reconnect or UTC rollover refreshes the sample.
 
 An annotator then gets one source box at a time in the Objects pass, drawn as
 it was when the conversion started. Four decisions stay distinct: **Save

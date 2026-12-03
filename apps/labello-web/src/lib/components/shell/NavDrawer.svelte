@@ -1,4 +1,6 @@
 <script lang="ts">
+	import WorkspaceStreak from './WorkspaceStreak.svelte';
+	import type { DatasetSummary } from '#lib/api/contract.js';
 	import { resolve } from '$app/paths';
 	import { useShell } from '#lib/app-context.js';
 	import type { Destination } from '#lib/navigation/access.js';
@@ -13,6 +15,8 @@
 	 */
 	let {
 		open = $bindable(false),
+		dataset,
+		userId,
 		nav,
 		current,
 		href,
@@ -20,6 +24,8 @@
 		onstatistics
 	}: {
 		open?: boolean;
+		dataset?: DatasetSummary;
+		userId: string;
 		nav: Destination[];
 		current: Destination | 'home' | undefined;
 		href: (destination: Destination) => string;
@@ -68,6 +74,16 @@
 		>
 			{copy.statistics}
 		</button>
+		{#if dataset}{#key JSON.stringify([userId, dataset.datasetId])}<WorkspaceStreak
+					{userId}
+					datasetId={dataset.datasetId}
+					name={dataset.name}
+					compact
+					onstatistics={() => {
+						close();
+						onstatistics();
+					}}
+				/>{/key}{/if}
 		<button
 			type="button"
 			class={row}
