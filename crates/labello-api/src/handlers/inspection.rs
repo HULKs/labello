@@ -185,6 +185,7 @@ pub(super) async fn progress_images(
     ensure_any_dataset_role(&metadata, &actor)?;
     Ok(Json(repo.progress_images(
         query.after.map(ImageId::from),
+        query.revision.as_deref(),
         query.limit.unwrap_or(50),
     )?))
 }

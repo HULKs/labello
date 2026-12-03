@@ -44,6 +44,7 @@ struct Pending {
 
 #[derive(Debug, Default)]
 pub(crate) struct Cache {
+    page_generation: uuid::Uuid,
     revision: u64,
     building: bool,
     retry_after: Option<Instant>,
@@ -296,9 +297,13 @@ impl DatasetRepository {
     pub fn progress_images(
         &self,
         after: Option<ImageId>,
+        revision: Option<&str>,
         limit: u16,
     ) -> StorageResult<ProgressImagePage> {
         use std::ops::Bound::{Excluded, Unbounded};
+        if after.is_some() != revision.is_some() {
+            return Err(StorageError::StaleInspectionCursor);
+        }
         if !(1..=100).contains(&limit) {
             return Err(StorageError::InvalidAssignment(
                 "invalid progress page limit".into(),
@@ -312,6 +317,10 @@ impl DatasetRepository {
             && let Some(model) = &cache.model
             && model.counts.revision.0 == cache.revision
         {
+            let generation = cache.page_generation.to_string();
+            if revision.is_some_and(|expected| expected != generation) {
+                return Err(StorageError::StaleInspectionCursor);
+            }
             let mut rows = model
                 .rows
                 .range((after.map_or(Unbounded, Excluded), Unbounded));
@@ -340,7 +349,7 @@ impl DatasetRepository {
                 .and_then(|_| items.last())
                 .map(|i| i.image_id.clone());
             return Ok(ProgressImagePage::Ready {
-                revision: model.counts.revision,
+                revision: generation,
                 items,
                 next_after,
             });
@@ -398,6 +407,7 @@ impl DatasetRepository {
             if let Some(model) = &mut model {
                 model.counts.revision = DecimalU64(revision);
                 model.counts.sampled_at = now().to_rfc3339();
+                cache.page_generation = uuid::Uuid::now_v7();
                 cache.sample = Some(model.counts.clone());
             }
             cache.retry_after = result

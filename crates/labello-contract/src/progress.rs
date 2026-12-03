@@ -55,7 +55,7 @@ pub enum ProgressImagePage {
     Unavailable,
     #[serde(rename_all = "camelCase")]
     Ready {
-        revision: DecimalU64,
+        revision: String,
         items: Vec<ProgressImage>,
         next_after: Option<String>,
     },

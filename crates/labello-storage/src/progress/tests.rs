@@ -288,18 +288,18 @@ async fn delta_during_build_and_warm_candidate() {
         revision,
         items,
         next_after,
-    } = repo.progress_images(None, 1).unwrap()
+    } = repo.progress_images(None, None, 1).unwrap()
     else {
         panic!("warm page expected")
     };
-    assert_eq!(revision, sample.revision);
+
     assert_eq!(next_after.as_deref(), Some(items[0].image_id.as_str()));
     let ProgressImagePage::Ready {
         items: rest,
         next_after,
         ..
     } = repo
-        .progress_images(next_after.map(ImageId::from), 2)
+        .progress_images(next_after.map(ImageId::from), Some(&revision), 2)
         .unwrap()
     else {
         panic!("warm continuation expected")
@@ -556,4 +556,39 @@ async fn imported_empty_excluded_and_unreadable_histories() {
     let repaired = ready(&repo).await;
     assert_eq!(repaired.unknown_images, 0);
     assert_eq!(repaired.last_blockers["t0"].needs_labeling, 1);
+}
+
+#[tokio::test]
+async fn progress_continuation_expires_when_repository_reopens() {
+    let root = tempfile::tempdir().unwrap();
+    let writer = DatasetRepository::new(root.path());
+    writer.initialize(config(1)).await.unwrap();
+    let mut initial = index(3);
+    initial.images_by_hash.remove("0");
+    initial.image_count = 2;
+    writer.save_images_index(&initial).await.unwrap();
+    let first_reader = DatasetRepository::new(root.path());
+    let before = ready(&first_reader).await;
+    let ProgressImagePage::Ready {
+        revision,
+        next_after,
+        ..
+    } = first_reader.progress_images(None, None, 1).unwrap()
+    else {
+        panic!("ready page expected")
+    };
+    assert_eq!(next_after.as_deref(), Some("1"));
+    drop(first_reader);
+    writer.save_images_index(&index(3)).await.unwrap();
+    let reopened = DatasetRepository::new(root.path());
+    assert_eq!(ready(&reopened).await.revision, before.revision);
+    assert!(matches!(
+        reopened.progress_images(next_after.map(ImageId::from), Some(&revision), 1),
+        Err(StorageError::StaleInspectionCursor)
+    ));
+    let ProgressImagePage::Ready { items, .. } = reopened.progress_images(None, None, 1).unwrap()
+    else {
+        panic!("ready page expected")
+    };
+    assert_eq!(items[0].image_id, "0");
 }

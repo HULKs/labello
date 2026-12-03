@@ -40,6 +40,7 @@ fn documented_routes(
             get_with(inspection::progress_images, |op| {
                 op.security_requirement("session")
                     .id("datasetProgressImages")
+                    .response::<409, Json<labello_contract::ErrorEnvelope>>()
             }),
         )
         .api_route(
