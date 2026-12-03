@@ -339,6 +339,9 @@ interface Pending {
 	geometry: WorkContent;
 }
 
+/** What releasing an item reserved ahead takes. */
+type Reserved = Pick<WorkspaceItem, 'assignmentId' | 'generation' | 'imageId' | 'taskId'>;
+
 /**
  * One visit to a workflow, from activation to departure: the document's
  * workspace handle for it, the leases it took over, and its command lane.
@@ -348,14 +351,15 @@ interface Pending {
 interface Visit {
 	token?: string;
 	/** Items reserved ahead and not yet displayed. Leaving releases them. */
-	reserved: { assignmentId: string; imageId: string }[];
-	refilling: boolean;
+	reserved: Reserved[];
+	/** The running refill. `again`: the queue was emptied since it last asked. */
+	refilling?: { again: boolean };
 	transferred: Map<string, string>;
 	tail: Promise<void>;
 }
 
 function newVisit(): Visit {
-	return { reserved: [], refilling: false, transferred: new Map(), tail: Promise.resolve() };
+	return { reserved: [], transferred: new Map(), tail: Promise.resolve() };
 }
 
 const inactive: WorkView = { kind: 'idle' };
@@ -469,6 +473,10 @@ export class WorkCoordinator {
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- promise bookkeeping, never rendered
 	#lanes = new Set<Promise<void>>();
 	#current: Current | undefined;
+	/** The page is closing or in the back/forward cache: nothing is reserved ahead. */
+	#away = false;
+	/** The releases sent when the page was last hidden. */
+	#releases: Promise<unknown> = Promise.resolve();
 	#cancelSave: (() => void) | undefined;
 
 	/** Saves and confirmations awaiting their answer. */
@@ -1356,6 +1364,12 @@ export class WorkCoordinator {
 				assignmentId: claimed.assignmentId
 			}
 		};
+		// Being opened, it is no longer an item ahead that closing the page gives up.
+		const visit = this.#visit;
+		this.#list(
+			visit,
+			visit.reserved.filter((entry) => entry.assignmentId !== claimed.assignmentId)
+		);
 		const result = await this.#resume(epoch, this.#api.displayWork(target));
 		if (result === obsolete) return;
 		if (!result.ok) {
@@ -1411,13 +1425,11 @@ export class WorkCoordinator {
 	 * fresh reservation ends it until the next item opens.
 	 */
 	async #refill(visit: Visit, selection: WorkflowSelection, shown: WorkspaceItem): Promise<void> {
-		visit.reserved = visit.reserved.filter((entry) => entry.assignmentId !== shown.assignmentId);
-		this.upcoming = visit.reserved.map((entry) => entry.imageId);
-		if (visit.refilling || !visit.token || shown.editor?.history.forward) return;
+		if (this.#away || visit.refilling || !visit.token || shown.editor?.history.forward) return;
 		// The server can't save a pose while its author holds another object of the
 		// same image and workflow (`pose/writer.rs`), and the next one may be there.
 		if (shown.variant === 'objects' && shown.editor?.template) return;
-		visit.refilling = true;
+		const refilling = (visit.refilling = { again: false });
 		try {
 			while (this.#visit === visit && visit.reserved.length < reservedLimit) {
 				const held = visit.reserved.map((entry) => entry.assignmentId);
@@ -1433,17 +1445,76 @@ export class WorkCoordinator {
 					prefetch: true,
 					excludedAssignmentIds: onScreen ? [onScreen, ...held] : held
 				});
-				if (this.#visit !== visit || !result.ok || result.value.outcome !== 'claimed') return;
-				const { assignmentId, imageId, writable } = result.value.item;
+				if (this.#visit !== visit) return;
+				if (!result.ok || result.value.outcome !== 'claimed') {
+					if (!refilling.again || this.#away) return;
+					refilling.again = false;
+					continue;
+				}
+				const { item } = result.value;
 				// The item may have opened, or been listed, while this was answered.
-				const known = [this.#current?.item.assignmentId, ...held].includes(assignmentId);
-				if (!writable || known) return;
-				visit.reserved.push({ assignmentId, imageId });
-				this.upcoming = visit.reserved.map((entry) => entry.imageId);
+				const known = [this.#current?.item.assignmentId, ...held].includes(item.assignmentId);
+				if (!item.writable || known) return;
+				if (this.#away) {
+					this.#releaseAhead(visit.token, selection, [item]);
+					return;
+				}
+				this.#list(visit, [...visit.reserved, item]);
 			}
 		} finally {
-			visit.refilling = false;
+			visit.refilling = undefined;
 		}
+	}
+
+	#list(visit: Visit, reserved: Reserved[]): void {
+		visit.reserved = reserved;
+		if (visit === this.#visit) this.upcoming = reserved.map((entry) => entry.imageId);
+	}
+
+	/** Release items nobody has seen, with requests that outlive the page. */
+	#releaseAhead(token: string, selection: WorkflowSelection, items: Reserved[]): void {
+		this.#releases = Promise.all([
+			this.#releases,
+			...items.map(({ assignmentId, generation, imageId, taskId }) =>
+				this.#api.releaseWork(
+					{
+						workspaceToken: token,
+						generation,
+						kind: kindOf(selection),
+						item: { datasetId: selection.datasetId, taskId, imageId, assignmentId }
+					},
+					{ keepalive: true }
+				)
+			)
+		]);
+	}
+
+	/**
+	 * The page is closing, or going into the back/forward cache: give up the
+	 * items reserved ahead, so others can have them at once. The item on screen
+	 * keeps its lease, because a reload opens it again (`leaveWork` would
+	 * release that one too).
+	 */
+	pageHidden(): void {
+		this.#away = true;
+		const visit = this.#visit;
+		const selection = this.#active;
+		const { reserved, token } = visit;
+		this.#list(visit, []);
+		if (selection && token) this.#releaseAhead(token, selection, reserved);
+	}
+
+	/** The page came back from the back/forward cache: fill the emptied queue again. */
+	async pageRestored(): Promise<void> {
+		this.#away = false;
+		const visit = this.#visit;
+		await this.#releases;
+		const selection = this.#active;
+		const current = this.#current;
+		if (this.#visit !== visit || !selection || !current) return;
+		// A request the cache interrupted may have been refused for the old queue.
+		if (visit.refilling) visit.refilling.again = true;
+		else await this.#refill(visit, selection, current.item);
 	}
 
 	/**

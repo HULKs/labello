@@ -6,8 +6,12 @@ import {
 	seedOneObject,
 	send,
 	signIn,
+	taskId,
 	uniqueDataset
 } from './seed';
+
+type Item = { assignmentId: string; source: unknown; writable: boolean };
+type Outcome = { outcome: string; item: Item };
 
 // The Inspector sits beside the canvas from 1288 px wide.
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -144,3 +148,66 @@ for (const leave of ['Back', 'a different workflow'] as const) {
 		expect(acquires).toBe(2);
 	});
 }
+
+test('closing the page gives up the items reserved ahead, and a reload opens the same one', async ({
+	page
+}) => {
+	await signIn(page);
+	const datasetId = uniqueDataset('e2e-close');
+	await seedOneObject(page, datasetId, undefined, ['ann_e2e', 'ann_next']);
+	await openWorkflowForm(page, datasetId);
+	const displayed = page.waitForResponse('**/api/work/display');
+	const reservation = () =>
+		page.waitForResponse(async (response) => {
+			if (!response.url().endsWith('/api/work/acquire')) return false;
+			const { prefetch } = response.request().postDataJSON() as { prefetch?: boolean };
+			return !!prefetch && ((await response.json()) as Outcome).outcome === 'claimed';
+		});
+	const reserved = reservation();
+	await openWorkflow(page);
+	const shown = (await (await displayed).json()) as Item;
+	const ahead = ((await (await reserved).json()) as Outcome).item;
+	expect(ahead.assignmentId).not.toBe(shown.assignmentId);
+	const confirm = page.getByRole('button', { name: 'Confirm & next' });
+	await expect(confirm).toHaveAttribute('aria-disabled', 'false');
+
+	// Into the back/forward cache and back: released, then reserved anew.
+	const released = page.waitForResponse('**/api/work/release');
+	const refilled = reservation();
+	await page.evaluate(() => {
+		for (const type of ['pagehide', 'pageshow'])
+			window.dispatchEvent(new PageTransitionEvent(type, { persisted: true }));
+	});
+	expect((await released).status()).toBe(200);
+	expect(((await (await refilled).json()) as Outcome).item.source).toEqual(ahead.source);
+
+	// Another workspace can't have the item ahead while this page is open.
+	const acquire = async () => {
+		const opened = await send(page, 'POST', '/workspaces');
+		const { workspaceToken } = opened.body as { workspaceToken: string };
+		const sent = await send(page, 'POST', '/work/acquire', {
+			json: {
+				selection: { datasetId, taskId, kind: 'annotation', variant: 'objects', workspaceToken },
+				prefetch: true,
+				excludedAssignmentIds: [shown.assignmentId]
+			}
+		});
+		return sent.body as Outcome;
+	};
+	expect((await acquire()).item?.writable ?? false).toBe(false);
+
+	// Unloading the document releases it, with a request the server accepts.
+	await page.goto('/');
+	await expect
+		.poll(async () => {
+			const outcome = await acquire();
+			return outcome.outcome === 'claimed' && outcome.item.writable && outcome.item.source;
+		})
+		.toEqual(ahead.source);
+
+	// The item that was on screen kept its lease.
+	await openWorkflowForm(page, datasetId);
+	const again = page.waitForResponse('**/api/work/acquire');
+	await openWorkflow(page);
+	expect(((await (await again).json()) as Outcome).item.assignmentId).toBe(shown.assignmentId);
+});

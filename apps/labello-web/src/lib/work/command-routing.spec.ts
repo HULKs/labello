@@ -56,10 +56,18 @@ const reads = [
 ] as const;
 /**
  * Members called by the editor and the shell's lifecycle rather than by an
- * activation: a local edit (autosave follows), and the navigation, unload and
- * sign-out barriers. They are not workflow decisions.
+ * activation: a local edit (autosave follows), the navigation, unload and
+ * sign-out barriers, and the page going away or coming back, which only moves
+ * items nobody has seen. They are not workflow decisions.
  */
-const direct = ['edit', 'settle', 'saveBarrier', 'prepareSessionChange'] as const;
+const direct = [
+	'edit',
+	'settle',
+	'saveBarrier',
+	'prepareSessionChange',
+	'pageHidden',
+	'pageRestored'
+] as const;
 
 const src = fileURLToPath(new URL('../../', import.meta.url));
 const call = new RegExp(`\\b(\\w+)\\.(${commands.join('|')})\\s*\\(`, 'g');

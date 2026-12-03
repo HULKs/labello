@@ -100,7 +100,8 @@ export async function ok(page: Page, method: string, path: string, body?: Body):
 export async function seedOneObject(
 	page: Page,
 	datasetId: string,
-	size = { width: 1600, height: 1200 }
+	size = { width: 1600, height: 1200 },
+	annotationIds = ['ann_e2e']
 ) {
 	await ok(page, 'POST', '/datasets', {
 		json: { datasetId, name: 'Playwright', adminUserId: 'admin' }
@@ -142,31 +143,37 @@ export async function seedOneObject(
 	const imageId = images.items[0]?.image.imageId;
 	expect(imageId).toBeTruthy();
 	const now = new Date().toISOString();
-	await ok(page, 'POST', `/datasets/${datasetId}/images/${imageId}/admin/events`, {
-		json: {
-			payload: {
-				kind: 'annotation_version_created',
-				annotation: {
-					annotationId: 'ann_e2e',
-					version: 1,
-					taskId,
-					classId: 'ball',
-					type: 'bounding_box',
-					source: { source: 'human' },
-					geometry: {
+	for (const [index, annotationId] of annotationIds.entries())
+		await ok(page, 'POST', `/datasets/${datasetId}/images/${imageId}/admin/events`, {
+			json: {
+				payload: {
+					kind: 'annotation_version_created',
+					annotation: {
+						annotationId,
+						version: 1,
+						taskId,
+						classId: 'ball',
 						type: 'bounding_box',
-						geometry: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 }
+						source: { source: 'human' },
+						geometry: {
+							type: 'bounding_box',
+							geometry: {
+								x: index ? 0.02 : 0.25,
+								y: index ? 0.02 : 0.25,
+								width: index ? 0.1 : 0.5,
+								height: index ? 0.1 : 0.5
+							}
+						},
+						authorUserId: 'admin',
+						createdAt: now,
+						updatedAt: now,
+						deleted: false
 					},
-					authorUserId: 'admin',
-					createdAt: now,
-					updatedAt: now,
-					deleted: false
-				},
-				previous_version: null,
-				reason: null
+					previous_version: null,
+					reason: null
+				}
 			}
-		}
-	});
+		});
 }
 
 /** Sign in with the loopback development login and seed one object in `datasetId`. */

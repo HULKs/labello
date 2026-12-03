@@ -16,6 +16,8 @@ async function open(options: { size?: number; forward?: boolean; pose?: boolean 
 	const log: string[] = [];
 	const prefetches: AcquireWorkspaceItem[] = [];
 	const boundaries: QueueBoundary[] = [];
+	/** Holds the answers to prefetches; `lose` fails the next one. */
+	const gate = { open: Promise.resolve(), lose: false };
 	let at = 0;
 	const item = (index: number): WorkspaceItem => ({
 		...claimed,
@@ -40,9 +42,14 @@ async function open(options: { size?: number; forward?: boolean; pose?: boolean 
 	const ok = (value: unknown) => Promise.resolve({ ok: true, value });
 	const api = {
 		openWorkspace: () => ok({ workspaceToken: 'tab' }),
-		acquireWork: (body: AcquireWorkspaceItem) => {
+		acquireWork: async (body: AcquireWorkspaceItem) => {
 			if (!body.prefetch) return ok({ outcome: 'claimed', item: item(at) });
 			prefetches.push(body);
+			await gate.open;
+			if (gate.lose) {
+				gate.lose = false;
+				return { ok: false, failure: { kind: 'unreachable' } };
+			}
 			const excluded = body.excludedAssignmentIds ?? [];
 			for (let next = at; next <= at + (options.size ?? 2); next += 1)
 				if (!excluded.includes(`assignment-${next}`))
@@ -52,6 +59,13 @@ async function open(options: { size?: number; forward?: boolean; pose?: boolean 
 		displayWork: (target: { item: { assignmentId: string } }) => {
 			log.push(`display ${target.item.assignmentId}`);
 			return ok(item(at));
+		},
+		releaseWork: (
+			target: { generation: string; item: { assignmentId: string } },
+			options: { keepalive?: boolean }
+		) => {
+			log.push(`release ${target.item.assignmentId}${options.keepalive ? ' keepalive' : ''}`);
+			return ok(null);
 		},
 		leaveWork: () => {
 			log.push('leave');
@@ -86,7 +100,7 @@ async function open(options: { size?: number; forward?: boolean; pose?: boolean 
 	work.follow(selection, 'annotator');
 	work.start(selection);
 	await ready(0);
-	return { work, log, prefetches, boundaries, ready, seen };
+	return { work, log, gate, prefetches, boundaries, ready, seen };
 }
 
 describe('items reserved ahead', () => {
@@ -123,6 +137,56 @@ describe('items reserved ahead', () => {
 		const { work, prefetches } = await open({ forward: true });
 		expect(prefetches).toEqual([]);
 		expect(work.upcoming).toEqual([]);
+	});
+});
+
+describe('items reserved ahead when the page goes away', () => {
+	it('releases them alone, and fills the queue again when the page comes back', async () => {
+		const { work, log, prefetches } = await open();
+		await vi.waitFor(() => expect(prefetches).toHaveLength(3));
+		work.pageHidden();
+		expect(log.slice(-2)).toEqual([
+			'release assignment-1 keepalive',
+			'release assignment-2 keepalive'
+		]);
+		expect(log).not.toContain('leave');
+		expect(work.upcoming).toEqual([]);
+		expect(work.view).toMatchObject({ displayed: true, item: { imageId: 'image-0' } });
+		await work.pageRestored();
+		expect(work.upcoming).toEqual(['image-1', 'image-2']);
+		expect(prefetches[3]?.excludedAssignmentIds).toEqual(['assignment-0']);
+	});
+
+	it('releases one that is answered after the page went', async () => {
+		const { work, log, gate, prefetches } = await open();
+		await vi.waitFor(() => expect(prefetches).toHaveLength(3));
+		work.pageHidden();
+		let answer = () => {};
+		gate.open = new Promise((done) => (answer = done));
+		const restored = work.pageRestored();
+		await vi.waitFor(() => expect(prefetches).toHaveLength(4));
+		log.length = 0;
+		work.pageHidden();
+		answer();
+		await restored;
+		expect(log).toEqual(['release assignment-1 keepalive']);
+		expect(work.upcoming).toEqual([]);
+	});
+
+	it('asks again when the page came back while a refusal was on its way', async () => {
+		const { work, gate, prefetches } = await open();
+		await vi.waitFor(() => expect(prefetches).toHaveLength(3));
+		let answer = () => {};
+		gate.open = new Promise((done) => (answer = done));
+		work.pageHidden();
+		const first = work.pageRestored();
+		await vi.waitFor(() => expect(prefetches).toHaveLength(4));
+		work.pageHidden();
+		await work.pageRestored();
+		gate.lose = true;
+		answer();
+		await first;
+		expect(work.upcoming).toEqual(['image-1', 'image-2']);
 	});
 });
 

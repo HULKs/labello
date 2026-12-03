@@ -15,7 +15,8 @@
 	 * unresolved: an edit the server lacks, an open conflict choice (even one
 	 * dismissed with Escape), or an entry not yet copied or discarded
 	 * (`leavingLosesInput`). Closing or reloading the tab warns only for input
-	 * not yet saved on this device.
+	 * not yet saved on this device. Once the page goes, the items reserved ahead
+	 * are released; `pageshow` fills the queue again if it comes back.
 	 */
 	let { work, selection }: { work: WorkCoordinator; selection: WorkflowSelection | undefined } =
 		$props();
@@ -67,6 +68,13 @@
 
 	afterNavigate(() => (bypass = false));
 </script>
+
+<svelte:window
+	onpagehide={() => work.pageHidden()}
+	onpageshow={(event: PageTransitionEvent) => {
+		if (event.persisted) void work.pageRestored();
+	}}
+/>
 
 {#if waiting}
 	<p class="text-sm text-lb-muted" role="status" data-testid="leaving-status">

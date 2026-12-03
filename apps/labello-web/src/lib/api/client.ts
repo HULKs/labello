@@ -72,7 +72,8 @@ export interface LabelloApi extends Administration, Resources {
 	acquireWork(body: AcquireWorkspaceItem): Promise<ApiResult<WorkspaceOutcome>>;
 	displayWork(target: WorkspaceTarget): Promise<ApiResult<WorkspaceItem>>;
 	takeOverWork(target: WorkspaceTarget): Promise<ApiResult<TakeoverResult>>;
-	releaseWork(target: WorkspaceTarget): Promise<ApiResult<null>>;
+	/** Give one item up. `keepalive` lets the request outlive the page. */
+	releaseWork(target: WorkspaceTarget, options?: { keepalive?: boolean }): Promise<ApiResult<null>>;
 	leaveWork(body: WorkspaceDeparture): Promise<ApiResult<null>>;
 	workCommand(body: AnnotationCommand): Promise<ApiResult<AnnotationCommandOutcome>>;
 	/** Ranked workflows and an optional switch at an item boundary (A1). Never claims. */
@@ -159,8 +160,8 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 			watched(settle(() => client.POST('/work/display', { body }), decodeWorkspaceItem)),
 		takeOverWork: (body) =>
 			watched(settle(() => client.POST('/work/takeover', { body }), decodeTakeover)),
-		releaseWork: (body) =>
-			watched(settle(() => client.POST('/work/release', { body }), decodeNothing)),
+		releaseWork: (body, { keepalive = false } = {}) =>
+			watched(settle(() => client.POST('/work/release', { body, keepalive }), decodeNothing)),
 		leaveWork: (body) => watched(settle(() => client.POST('/work/leave', { body }), decodeNothing)),
 		workCommand: (body) =>
 			watched(settle(() => client.POST('/work/command', { body }), decodeCommandOutcome)),
