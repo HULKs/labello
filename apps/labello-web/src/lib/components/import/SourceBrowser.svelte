@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { sourceBrowser as copy } from '#lib/strings/en.js';
 	import type { BrowsePage } from '#lib/api/contract.js';
 	import type { ApiResult } from '#lib/api/client.js';
 	import { statusOf } from '#lib/api/errors.js';
@@ -44,7 +45,11 @@
 		open = false;
 	}
 	$effect(() => {
-		if (!open || disabled) return;
+		if (disabled) {
+			open = false;
+			return;
+		}
+		if (!open) return;
 		const captured = key,
 			dir = path,
 			start = offset;
@@ -89,17 +94,17 @@
 		<p class="font-mono text-sm break-all">{rootName}{path ? ' / ' + path : ''}</p>
 		<div class="flex flex-wrap gap-2">
 			{#if path}<Button size="sm" onclick={() => enter(path.split('/').slice(0, -1).join('/'))}>
-					Parent folder
+					{copy.parent}
 				</Button>{/if}
-			<Button size="sm" onclick={() => enter(path)}>Refresh files</Button>
+			<Button size="sm" onclick={() => enter(path)}>{copy.refresh}</Button>
 		</div>
-		{#if restarted}<p role="status">The source changed. Showing the first page.</p>{/if}
-		{#if !current}<p role="status">Loading folder…</p>
+		{#if restarted}<p role="status">{copy.restarted}</p>{/if}
+		{#if !current}<p role="status">{copy.loading}</p>
 		{:else if !current.page}<p role="alert">
-				Couldn’t open this folder. Refresh or choose another folder.
+				{copy.failed}
 			</p>
 		{:else}
-			<ul aria-label="Folder entries" class="overflow-auto">
+			<ul aria-label={copy.entries} class="overflow-auto">
 				{#each current.page.entries as entry (entry.relativePath)}
 					<li>
 						<Button
@@ -115,20 +120,20 @@
 							{entry.name}{entry.kind === 'directory' ? '/' : ''}
 						</Button>
 					</li>
-				{:else}<li>No matching entries.</li>{/each}
+				{:else}<li>{copy.empty}</li>{/each}
 			</ul>
 			<div class="flex flex-wrap gap-2">
 				{#if offsets.length > 1}<Button size="sm" onclick={() => (offsets = offsets.slice(0, -1))}>
-						Previous page
+						{copy.previous}
 					</Button>{/if}
 				{#if current.page.nextOffset !== null}{@const next = current.page.nextOffset}<Button
 						size="sm"
 						onclick={() => (offsets = [...offsets, next])}
 					>
-						Next page
+						{copy.next}
 					</Button>{/if}
 				{#if folders}<Button variant="primary" size="sm" onclick={() => use(path, null)}>
-						Choose this folder
+						{copy.choose}
 					</Button>{/if}
 			</div>
 		{/if}

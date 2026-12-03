@@ -31,6 +31,13 @@ it.each([
 	).toEqual({ ok: false, failure: { kind: 'unexpected', status: 200 } });
 });
 
+it('refuses reset consequences attached to a resume', async () => {
+	const api = respondingWith(scope);
+	expect(
+		await api.predictions.scope('ds', { action: 'resume', scope: { kind: 'dataset' } }, signal)
+	).toEqual({ ok: false, failure: { kind: 'unexpected', status: 200 } });
+});
+
 const file = {
 	name: 'labels.json',
 	relativePath: 'source/labels.json',

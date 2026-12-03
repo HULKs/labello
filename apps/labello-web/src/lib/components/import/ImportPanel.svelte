@@ -338,8 +338,9 @@
 					{/if}
 					{#if job.data && userId}{#key JSON.stringify( [userId, jobId, form.profile, form.sourceReady] )}
 							<SourceBrowser
-								label="Browse staged descriptors"
-								rootName="Staged source"
+								label={copy.browseDescriptors}
+								rootName={copy.stagedSource}
+								disabled={cancelling || form.commitState === 'committing'}
 								read={(relativePath: string, offset: number, signal: AbortSignal) =>
 									api.imports.browseSource(
 										jobId,
@@ -354,7 +355,10 @@
 								accept={(entry: BrowsePage['entries'][number]) =>
 									form.descriptors.some((d) => d.fileId === entry.fileId)}
 								onchoose={(_: string, id: string | null) => {
-									if (id && !form.chosenDescriptors.includes(id)) form.chooseDescriptor(id, true);
+									if (id && !form.chosenDescriptors.includes(id)) {
+										form.withdraw();
+										form.chooseDescriptor(id, true);
+									}
 								}}
 							/>
 						{/key}{/if}
@@ -467,23 +471,28 @@
 									{#each form.descriptors.filter( (d) => form.chosenDescriptors.includes(d.fileId) ) as entry, index (entry.fileId)}
 										{#key JSON.stringify([userId, jobId, form.profile])}
 											<SourceBrowser
-												label={'Browse images for ' + nameOf(entry.fileId, index, entry.splits)}
-												rootName="Staged source"
+												label={copy.browseImages(nameOf(entry.fileId, index, entry.splits))}
+												rootName={copy.stagedSource}
+												disabled={cancelling || form.commitState === 'committing'}
 												read={(relativePath: string, offset: number, signal: AbortSignal) =>
 													api.imports.browseSource(
 														jobId,
 														{ mode: 'images', relativePath, offset },
 														signal
 													)}
-												onchoose={(relativePath: string) =>
-													form.chooseImageRoot(entry.fileId, relativePath)}
+												onchoose={(relativePath: string) => {
+													form.withdraw();
+													form.chooseImageRoot(entry.fileId, relativePath);
+												}}
 											/>
 										{/key}
 										{#if form.imageFolders.length === 1 && form.imageRoots[entry.fileId]}
 											<p class="text-sm break-all">
-												Selected image for {nameOf(entry.fileId, index, entry.splits)} · {form.files.find(
-													(f) => f.fileId === form.imageRoots[entry.fileId]
-												)?.path ?? form.imageRoots[entry.fileId]}
+												{copy.selectedImage(
+													nameOf(entry.fileId, index, entry.splits),
+													form.files.find((f) => f.fileId === form.imageRoots[entry.fileId])
+														?.path ?? form.imageRoots[entry.fileId]!
+												)}
 											</p>
 										{/if}
 									{/each}{/if}

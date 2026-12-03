@@ -196,12 +196,13 @@ const browseEntry = shaped<BrowsePage['entries'][number]>('source entry', {
 	fileId: 'string?'
 });
 const unsigned32 = (value: number) => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
-function decodeScope(value: unknown, selection: ScopeRequest['scope']): ScopePreview {
+function decodeScope(value: unknown, { action, scope: selection }: ScopeRequest): ScopePreview {
 	const preview = scopeResponse(value);
 	if (
 		!preview.revision ||
 		!unsigned32(preview.retainedResults) ||
-		!unsigned32(preview.affectedRuns)
+		!unsigned32(preview.affectedRuns) ||
+		(action === 'resume' && (preview.retainedResults !== 0 || preview.affectedRuns !== 0))
 	)
 		throw new ContractMismatch('prediction scope counts');
 	const pairs = new Set<string>();
@@ -685,7 +686,7 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 								body,
 								signal
 							}),
-						(value) => decodeScope(value, body.scope)
+						(value) => decodeScope(value, body)
 					)
 				),
 			changeScope: (dataset_id, body) =>

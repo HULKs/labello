@@ -40,8 +40,13 @@
 	}));
 	const roots = $derived(caps.data?.available ? caps.data.serverRoots : []);
 	let selectedRoot = $state('');
-	let path = $state('');
 	const root = $derived(roots.find((r) => r.rootId === selectedRoot) ?? roots[0]);
+	const grant = $derived(JSON.stringify([info?.account.userId, root?.rootId]));
+	let folderChoice = $state<{ grant: string; path: string } | null>(null);
+	const path = $derived(folderChoice?.grant === grant ? folderChoice.path : '');
+	function setPath(value: string) {
+		folderChoice = { grant, path: value };
+	}
 	const invalidPath = $derived(
 		!!path &&
 			(path.includes('\\') ||
@@ -166,7 +171,7 @@
 									disabled={starting}
 									onchange={(event: Event) => {
 										selectedRoot = (event.currentTarget as HTMLSelectElement).value;
-										path = '';
+										folderChoice = null;
 									}}
 								>
 									{#each roots as r (r.rootId)}<option value={r.rootId}>
@@ -182,18 +187,20 @@
 							{#snippet control(attrs)}<Input
 									{...attrs}
 									disabled={starting}
-									bind:value={path}
+									value={path}
+									oninput={(event: Event) =>
+										setPath((event.currentTarget as HTMLInputElement).value)}
 								/>{/snippet}
 						</Field>
-						{#if root && info}{#key JSON.stringify([info.account.userId, root.rootId])}
+						{#if root && info}{#key grant}
 								<SourceBrowser
-									label="Browse server folders"
+									label={copy.browseFolders}
 									rootName={root.displayName}
 									folders
 									disabled={starting}
 									read={(relativePath: string, offset: number, signal: AbortSignal) =>
 										api.imports.browseRoot(root.rootId, { relativePath, offset }, signal)}
-									onchoose={(value: string) => (path = value)}
+									onchoose={setPath}
 								/>
 							{/key}{/if}
 						<div>

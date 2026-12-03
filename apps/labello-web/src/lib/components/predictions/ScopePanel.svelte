@@ -5,7 +5,7 @@
 	import { unwrap, statusOf } from '#lib/api/errors.js';
 	import type { ScopeRequest, PredictionWorkflow } from '#lib/api/contract.js';
 	import { queryKeys } from '#lib/query.js';
-	import { formatUtc } from '#lib/strings/en.js';
+	import { formatUtc, predictionScope as copy } from '#lib/strings/en.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
@@ -89,15 +89,20 @@
 		consent = null;
 		notice = '';
 	}
-	const canApply = $derived(
-		!busy && !!shown && !!applicable && !!token && (action !== 'reset' || consent === token)
-	);
+	const blocked = $derived.by(() => {
+		if (busy) return copy.applying;
+		if (!shown || !token) return copy.waitForScope;
+		if (!applicable) return action === 'resume' ? copy.nonePaused : copy.alreadyPaused;
+		if (action === 'reset' && consent !== token) return copy.confirmFirst;
+		return undefined;
+	});
 	offerAction('applyPredictionScope', {
 		run: () => void apply(),
-		enabled: () => canApply
+		enabled: () => !blocked,
+		disabledReason: () => blocked
 	});
 	async function apply() {
-		if (closed || !canApply || !shown || !body) return;
+		if (closed || blocked || !shown || !body) return;
 		const captured = { ...body, revision: shown.revision };
 		busy = true;
 		consent = null;
@@ -107,11 +112,11 @@
 			if (closed) return;
 			notice = result.ok
 				? captured.action === 'reset'
-					? 'Predictions reset and paused.'
-					: 'Prediction preparation resumed.'
+					? copy.didReset
+					: copy.didResume
 				: statusOf(result.failure) === 409
-					? 'The scope changed. Review the current counts.'
-					: 'The server could not confirm the change. Check the refreshed scope.';
+					? copy.stale
+					: copy.failed;
 			onchanged();
 			await Promise.all([
 				queries.invalidateQueries({ queryKey: prefix }),
@@ -127,15 +132,15 @@
 </script>
 
 <section aria-labelledby="prediction-scope-heading" class="mt-10 flex max-w-[48rem] flex-col gap-3">
-	<h3 id="prediction-scope-heading" class="text-xl font-bold">Prediction preparation</h3>
-	{#if all.isError}<p role="alert">Couldn’t load prediction scopes.</p>
+	<h3 id="prediction-scope-heading" class="text-xl font-bold">{copy.title}</h3>
+	{#if all.isError}<p role="alert">{copy.loadFailed}</p>
 		<Button class="self-start" onclick={() => void all.refetch()}>
-			Retry scopes
-		</Button>{:else if !all.data}<p role="status">Loading prediction scopes…</p>
-	{:else if !pairs.length}<p>No workflow and model pairs are available.</p>{:else}
+			{copy.retry}
+		</Button>{:else if !all.data}<p role="status">{copy.loading}</p>
+	{:else if !pairs.length}<p>{copy.empty}</p>{:else}
 		{@const paused = pairs.filter((p) => p.paused)}
 		{#if paused.length}
-			<h4 class="font-semibold">Paused scopes</h4>
+			<h4 class="font-semibold">{copy.paused}</h4>
 			<ul>
 				{#each paused as p (JSON.stringify([p.workflowId, p.configId]))}<li
 						class="border-b border-lb-rule py-2"
@@ -147,7 +152,7 @@
 			</ul>
 		{/if}
 		<div class="grid gap-3 sm:grid-cols-2">
-			<Field label="Action">
+			<Field label={copy.action}>
 				{#snippet control(attrs)}<Select
 						{...attrs}
 						value={action}
@@ -157,12 +162,12 @@
 							action = (e.currentTarget as HTMLSelectElement).value as typeof action;
 						}}
 					>
-						<option value="reset">Reset and pause</option><option value="resume">
-							Resume preparation
+						<option value="reset">{copy.reset}</option><option value="resume">
+							{copy.resume}
 						</option>
 					</Select>{/snippet}
 			</Field>
-			<Field label="Applies to">
+			<Field label={copy.target}>
 				{#snippet control(attrs)}<Select
 						{...attrs}
 						value={kind}
@@ -172,14 +177,14 @@
 							kind = (e.currentTarget as HTMLSelectElement).value as typeof kind;
 						}}
 					>
-						<option value="dataset">Entire dataset</option><option value="workflow">
-							Workflow
-						</option><option value="model">Model</option><option value="intersection">
-							Workflow and model
+						<option value="dataset">{copy.dataset}</option><option value="workflow">
+							{copy.workflow}
+						</option><option value="model">{copy.model}</option><option value="intersection">
+							{copy.intersection}
 						</option>
 					</Select>{/snippet}
 			</Field>
-			{#if kind === 'workflow' || kind === 'intersection'}<Field label="Scope workflow">
+			{#if kind === 'workflow' || kind === 'intersection'}<Field label={copy.scopeWorkflow}>
 					{#snippet control(attrs)}<Select
 							{...attrs}
 							value={wid}
@@ -192,7 +197,7 @@
 							{#each workflowIds as id (id)}<option value={id}>{name(id)} ({id})</option>{/each}
 						</Select>{/snippet}
 				</Field>{/if}
-			{#if kind === 'model' || kind === 'intersection'}<Field label="Scope model">
+			{#if kind === 'model' || kind === 'intersection'}<Field label={copy.scopeModel}>
 					{#snippet control(attrs)}<Select
 							{...attrs}
 							value={cid}
@@ -206,18 +211,12 @@
 						</Select>{/snippet}
 				</Field>{/if}
 		</div>
-		{#if preview.isError}<p role="alert">Couldn’t check this scope.</p>
+		{#if preview.isError}<p role="alert">{copy.previewFailed}</p>
 			<Button class="self-start" onclick={() => void preview.refetch()}>
-				Retry scope check
-			</Button>{:else if !shown}<p role="status">Checking scope…</p>{:else if action === 'reset'}
+				{copy.retryCheck}
+			</Button>{:else if !shown}<p role="status">{copy.checking}</p>{:else if action === 'reset'}
 			<p>
-				Remove {shown.retainedResults} unused prediction {shown.retainedResults === 1
-					? 'result'
-					: 'results'}. Cancel {shown.affectedRuns} whole matching {shown.affectedRuns === 1
-					? 'run'
-					: 'runs'}, including work in other scopes within those runs. Pause preparation for {shown
-					.scopes.length} workflow/model {shown.scopes.length === 1 ? 'pair' : 'pairs'}. Displayed
-				predictions, saved annotations and their provenance stay available.
+				{copy.resetConsequences(shown.retainedResults, shown.affectedRuns, shown.scopes.length)}
 			</p>
 			{#if applicable}<label class="flex min-h-11 items-center gap-2">
 					<input
@@ -225,15 +224,12 @@
 						disabled={busy}
 						checked={!!token && consent === token}
 						onchange={(e) => (consent = e.currentTarget.checked ? token : null)}
-					/>I confirm this reset and pause.
+					/>{copy.confirm}
 				</label>{/if}
-		{:else}<p>
-				Resume preparation for {shown.scopes.filter((p) => p.paused).length} paused workflow/model pairs.
-				Removed hints are not recovered.
-			</p>{/if}
+		{:else}<p>{copy.resumeConsequences(shown.scopes.filter((p) => p.paused).length)}</p>{/if}
 		<ActionButton
 			id="applyPredictionScope"
-			label={action === 'reset' ? 'Reset and pause' : 'Resume preparation'}
+			label={action === 'reset' ? copy.reset : copy.resume}
 			variant={action === 'reset' ? 'danger' : 'secondary'}
 			{busy}
 			class="self-start"
