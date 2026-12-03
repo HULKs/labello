@@ -80,10 +80,27 @@ class CutoverRouting(unittest.TestCase):
                                 client.request("GET", path, headers={"Accept": "text/html"})
                                 response = client.getresponse()
                                 self.assertEqual(response.status, code)
+                                if path.startswith("/_app/immutable/"):
+                                    cache = response.getheader("Cache-Control", "")
+                                    if code == 200:
+                                        self.assertIn("immutable", cache)
+                                    else:
+                                        self.assertNotIn("immutable", cache)
+                                        self.assertNotIn("max-age=31536000", cache)
                                 if body is not None:
                                     self.assertEqual(response.read(), body)
                             finally:
                                 client.close()
+                    for headers, status in [({"Range": "bytes=900-"}, 416),
+                                            ({"If-Match": '"different"'}, 412)]:
+                        client = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                        try:
+                            client.request("GET", "/_app/immutable/entry/start.abcdef.js", headers=headers)
+                            response = client.getresponse()
+                            self.assertEqual(response.status, status)
+                            self.assertNotIn("immutable", response.getheader("Cache-Control", ""))
+                        finally:
+                            client.close()
                     client = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
                     try:
                         client.request("GET", "/api/events", headers={"Accept-Encoding": "gzip"})

@@ -234,8 +234,9 @@ user-service installation procedure are in
 ## Transaction contract
 
 `receive` validates a bounded request ID and a bounded POSIX tar stream, writes
-the candidate below a new request directory, verifies the complete candidate
-inventory, flushes the initial journal, and starts
+the candidate below a private `incoming/<request>` directory, verifies the complete candidate
+inventory and flushes the initial journal. Under the deployment lock it renames
+the complete directory into `requests/` and syncs both parents. It then starts
 `labello-deploy@<request>.service`. It never replaces an existing request.
 
 The worker takes an exclusive host lock and advances one flushed journal:
@@ -263,6 +264,17 @@ data.
 
 ### Failure and recovery
 
+Workers and boot recovery read the complete set of published request journals
+under the host lock before changing the gateway, server, generations or data.
+One unfinished transaction owns recovery. A newly received request waits for
+that transaction to finish or roll back. At the start of maintenance the owner
+records a digest of all other request IDs that have crossed admission. An
+unchanged digest permits recovery even when earlier releases were admitted.
+Another admission, multiple unfinished owners, or any manual-recovery record
+requires operator recovery and preserves the data root. A legacy journal
+without this digest can recover automatically only when no other request has
+crossed admission. Request names and timestamps do not establish ordering.
+
 After the maintenance transition begins and before candidate data access, a
 failure keeps the data untouched, selects the previous release and
 configuration when one exists, and remains in maintenance mode. A failed first
@@ -277,7 +289,10 @@ configuration, and restarts it. A first installation restores the original
 data but has no previous executable to start.
 
 At `admission_started` and later, automatic data restoration is forbidden. A
-failure enters `manual_recovery`. Preserve the journal, backup, failed release,
+failure enters `manual_recovery`. The worker durably selects maintenance and
+attempts a gateway reload. Every later recovery enforces the maintenance link
+and requests a reload of an already running gateway. Caddy starting at boot
+reads the maintenance link. New workers remain fenced. Preserve the journal, backup, failed release,
 configuration generation, and logs. Keep Caddy in maintenance, determine
 whether writes reached admitted traffic, and follow the full-root restore rules
 in [Operations](operations.md#backup-and-restore). Do not edit the journal or

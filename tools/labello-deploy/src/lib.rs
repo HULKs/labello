@@ -130,6 +130,8 @@ struct Journal {
     release_tag: String,
     source_commit: String,
     previous_release: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prior_admissions_digest: Option<String>,
     previous_release_captured: bool,
     phase: Phase,
     candidate_data_access_started: bool,
@@ -168,6 +170,9 @@ impl From<Journal> for DeploymentStatus {
 
 pub trait Platform {
     fn reload_caddy(&self) -> Result<()>;
+    fn reload_caddy_on_recovery(&self) -> Result<()> {
+        self.reload_caddy()
+    }
     fn restart_server(&self) -> Result<()>;
     fn stop_server(&self) -> Result<()>;
     fn wait_until_ready(
@@ -241,6 +246,21 @@ impl RealPlatform {
 impl Platform for RealPlatform {
     fn reload_caddy(&self) -> Result<()> {
         self.user_service("reload-or-restart", "labello-caddy.service")
+    }
+
+    fn reload_caddy_on_recovery(&self) -> Result<()> {
+        // Caddy starts after boot recovery. Queue a reload if it already runs,
+        // without waiting for a service ordered after this oneshot.
+        let status = Command::new(&self.systemctl)
+            .args([
+                "--user",
+                "--no-block",
+                "try-reload-or-restart",
+                "labello-caddy.service",
+            ])
+            .status()?;
+        ensure!(status.success(), "maintenance gateway request failed");
+        Ok(())
     }
 
     fn restart_server(&self) -> Result<()> {
@@ -464,13 +484,13 @@ impl<P: Platform> DeploymentManager<P> {
         validate_request_id(request_id)?;
         self.initialize_layout()?;
         let request = self.request_path(request_id);
-        fs::create_dir(&request).context("deployment request already exists")?;
-        sync_directory(request.parent().expect("request directory has a parent"))?;
-        let candidate = request.join("candidate");
-        fs::create_dir(&candidate)?;
-
-        let mut durable = false;
-        let result = (|| {
+        ensure!(!request.try_exists()?, "deployment request already exists");
+        let incoming = self.root.join("incoming").join(request_id);
+        fs::create_dir(&incoming).context("deployment receipt already staged")?;
+        let candidate = incoming.join("candidate");
+        let mut published = false;
+        let result: Result<DeploymentStatus> = (|| {
+            fs::create_dir(&candidate)?;
             unpack_candidate(reader, &candidate)?;
             let manifest = validate_candidate(&candidate)?;
             sync_tree(&candidate)?;
@@ -480,6 +500,7 @@ impl<P: Platform> DeploymentManager<P> {
                 release_tag: manifest.release_tag,
                 source_commit: manifest.source_commit,
                 previous_release: None,
+                prior_admissions_digest: None,
                 previous_release_captured: false,
                 phase: Phase::Received,
                 candidate_data_access_started: false,
@@ -487,18 +508,24 @@ impl<P: Platform> DeploymentManager<P> {
                 backup_created: false,
                 failure: None,
             };
-            self.save_journal(&journal)?;
-            durable = true;
-            if options.start_worker {
-                self.platform.start_worker(request_id)?;
-            }
+            write_json(&incoming.join("journal.json"), &journal)?;
+            let _lock = self.lock()?;
+            ensure!(!request.try_exists()?, "deployment request already exists");
+            fs::rename(&incoming, &request)?;
+            published = true;
+            sync_directory(request.parent().expect("request has a parent"))?;
+            sync_directory(incoming.parent().expect("incoming has a parent"))?;
             Ok(DeploymentStatus::from(journal))
         })();
 
-        if result.is_err() && !durable {
-            let _ = remove_tree(&request);
+        if result.is_err() && !published {
+            let _ = remove_tree(&incoming);
         }
-        result
+        let status = result?;
+        if options.start_worker {
+            self.platform.start_worker(request_id)?;
+        }
+        Ok(status)
     }
 
     pub fn status(&self, request_id: &str) -> Result<DeploymentStatus> {
@@ -510,24 +537,32 @@ impl<P: Platform> DeploymentManager<P> {
         validate_request_id(request_id)?;
         self.initialize_layout()?;
         let _lock = self.lock()?;
-        let mut journal = self.load_journal(request_id)?;
-        validate_journal(&journal, request_id)?;
+        let mut journals = self.journals()?;
+        if let Some(owner) = self.transaction_owner(&journals, false)? {
+            ensure!(owner == request_id, "another deployment requires recovery");
+        }
+        let mut journal = journals
+            .remove(request_id)
+            .context("deployment journal missing")?;
         if journal.phase.terminal() {
             return Ok(journal.into());
         }
-        if journal.admission_started {
-            self.mark_manual_recovery(&mut journal, FailureCategory::Recovery)?;
+        if journal.phase != Phase::Received {
+            if let Err(error) = self.handle_failure(&mut journal, FailureCategory::Recovery) {
+                self.require_maintenance(&journal, FailureCategory::Recovery, false)?;
+                return Err(error);
+            }
             return Ok(journal.into());
         }
-        if journal.candidate_data_access_started {
-            self.rollback(&mut journal, FailureCategory::Recovery)?;
-            return Ok(journal.into());
-        }
-
+        journal.previous_release = self.current_release()?;
+        journal.previous_release_captured = true;
+        journal.prior_admissions_digest = admissions_digest(&journals, request_id);
+        journal.phase = Phase::Maintenance;
+        self.save_journal(&journal)?;
         if let Err(error) = self.execute(&mut journal) {
             let category = category_for_phase(journal.phase);
             if let Err(recovery_error) = self.handle_failure(&mut journal, category) {
-                self.mark_manual_recovery(&mut journal, FailureCategory::Recovery)?;
+                self.require_maintenance(&journal, FailureCategory::Recovery, false)?;
                 return Err(error.context(recovery_error));
             }
             return Err(error);
@@ -538,24 +573,10 @@ impl<P: Platform> DeploymentManager<P> {
     pub fn boot_recover(&self) -> Result<()> {
         self.initialize_layout()?;
         let _lock = self.lock()?;
-        let requests = self.root.join("requests");
-        let mut ids = Vec::new();
-        for entry in fs::read_dir(requests)? {
-            let entry = entry?;
-            if entry.file_type()?.is_dir()
-                && let Some(id) = entry.file_name().to_str()
-                && validate_request_id(id).is_ok()
-            {
-                ids.push(id.to_string());
-            }
-        }
-        ids.sort();
-        let mut failed = false;
-        for id in ids {
-            let mut journal = self.load_journal(&id)?;
-            validate_journal(&journal, &id)?;
+        let journals = self.journals()?;
+        self.transaction_owner(&journals, true)?;
+        for mut journal in journals.into_values() {
             if journal.phase.terminal() {
-                failed |= journal.phase == Phase::ManualRecovery;
                 continue;
             }
 
@@ -565,7 +586,7 @@ impl<P: Platform> DeploymentManager<P> {
                 self.save_journal(&journal)?;
             }
 
-            // `execute` persists `Maintenance` before its first service or
+            // The worker persists `Maintenance` before its first service or
             // symlink mutation. A durable `Received` request therefore has
             // nothing to undo and must not disturb the live deployment.
             if journal.phase == Phase::Received {
@@ -580,47 +601,91 @@ impl<P: Platform> DeploymentManager<P> {
             }
 
             self.switch_caddy("maintenance")?;
-            if journal.admission_started {
-                self.mark_manual_recovery(&mut journal, FailureCategory::Recovery)?;
-                failed = true;
-            } else if journal.candidate_data_access_started {
-                if !journal.backup_created || self.restore_data(&journal.request_id).is_err() {
-                    self.mark_manual_recovery(&mut journal, FailureCategory::Recovery)?;
-                    failed = true;
-                    continue;
-                }
-                if let Some(previous) = &journal.previous_release {
-                    self.switch_release(previous)?;
-                    journal.phase = Phase::RolledBack;
-                } else {
-                    journal.phase = Phase::FirstInstallFailed;
-                }
-                journal.failure = Some(FailureCategory::Recovery);
-                self.save_journal(&journal)?;
-            } else {
-                if let Some(previous) = &journal.previous_release {
-                    self.switch_release(previous)?;
-                    journal.phase = Phase::RolledBack;
-                } else {
-                    journal.phase = Phase::FirstInstallFailed;
-                }
-                journal.failure = Some(FailureCategory::Recovery);
-                self.save_journal(&journal)?;
+            if journal.candidate_data_access_started
+                && (!journal.backup_created || self.restore_data(&journal.request_id).is_err())
+            {
+                self.require_maintenance(&journal, FailureCategory::Recovery, true)?;
+                bail!("backup recovery failed");
             }
+            if let Some(previous) = &journal.previous_release {
+                self.switch_release(previous)?;
+                journal.phase = Phase::RolledBack;
+            } else {
+                journal.phase = Phase::FirstInstallFailed;
+            }
+            journal.failure = Some(FailureCategory::Recovery);
+            self.save_journal(&journal)?;
         }
-        ensure!(!failed, "one or more deployments require manual recovery");
         Ok(())
     }
 
-    fn execute(&self, journal: &mut Journal) -> Result<()> {
-        if !journal.previous_release_captured {
-            journal.previous_release = self.current_release()?;
-            journal.previous_release_captured = true;
-            self.save_journal(journal)?;
+    fn journals(&self) -> Result<BTreeMap<String, Journal>> {
+        let mut journals = BTreeMap::new();
+        for entry in fs::read_dir(self.root.join("requests"))? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let id = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("invalid request directory"))?;
+            validate_request_id(&id)?;
+            let journal = self.load_journal(&id)?;
+            validate_journal(&journal, &id)?;
+            journals.insert(id, journal);
         }
+        Ok(journals)
+    }
 
-        journal.phase = Phase::Maintenance;
-        self.save_journal(journal)?;
+    /// The caller holds the deployment lock through the decision and all mutations.
+    fn transaction_owner<'a>(
+        &self,
+        journals: &'a BTreeMap<String, Journal>,
+        boot: bool,
+    ) -> Result<Option<&'a str>> {
+        let mut owners = journals.values().filter(|j| {
+            j.phase == Phase::ManualRecovery || (j.phase != Phase::Received && !j.phase.terminal())
+        });
+        let Some(owner) = owners.next() else {
+            return Ok(None);
+        };
+        if owner.phase == Phase::ManualRecovery
+            || owner.admission_started
+            || owners.next().is_some()
+            || owner.prior_admissions_digest != admissions_digest(journals, &owner.request_id)
+        {
+            self.require_maintenance(owner, FailureCategory::Recovery, boot)?;
+            bail!("deployment requires manual recovery");
+        }
+        Ok(Some(&owner.request_id))
+    }
+
+    fn require_maintenance(
+        &self,
+        owner: &Journal,
+        category: FailureCategory,
+        boot: bool,
+    ) -> Result<()> {
+        let record = if owner.phase != Phase::ManualRecovery {
+            let mut journal = owner.clone();
+            journal.phase = Phase::ManualRecovery;
+            journal.failure = Some(category);
+            self.save_journal(&journal)
+        } else {
+            Ok(())
+        };
+        // Even a failed journal write must not leave the live gateway selected.
+        self.switch_caddy("maintenance")?;
+        if boot {
+            self.platform.reload_caddy_on_recovery()?;
+        } else {
+            self.platform.reload_caddy()?;
+        }
+        record
+    }
+
+    fn execute(&self, journal: &mut Journal) -> Result<()> {
         self.switch_caddy("maintenance")?;
         self.platform.reload_caddy()?;
         self.platform.stop_server()?;
@@ -754,7 +819,7 @@ impl<P: Platform> DeploymentManager<P> {
 
     fn handle_failure(&self, journal: &mut Journal, category: FailureCategory) -> Result<()> {
         if journal.admission_started {
-            return self.mark_manual_recovery(journal, FailureCategory::Admission);
+            return self.require_maintenance(journal, FailureCategory::Admission, false);
         }
         if journal.candidate_data_access_started {
             return self.rollback(journal, category);
@@ -791,12 +856,6 @@ impl<P: Platform> DeploymentManager<P> {
         self.save_journal(journal)
     }
 
-    fn mark_manual_recovery(&self, journal: &mut Journal, category: FailureCategory) -> Result<()> {
-        journal.phase = Phase::ManualRecovery;
-        journal.failure = Some(category);
-        self.save_journal(journal)
-    }
-
     fn initialize_layout(&self) -> Result<()> {
         fs::create_dir_all(&self.root)?;
         for directory in [
@@ -806,6 +865,7 @@ impl<P: Platform> DeploymentManager<P> {
             "configurations",
             "releases",
             "requests",
+            "incoming",
             "state",
             "data",
         ] {
@@ -1000,6 +1060,21 @@ fn run_private_command(command: &mut Command) -> Result<()> {
         "dataset upgrade or replay failed"
     );
     Ok(())
+}
+
+// Request IDs are unique, bounded ASCII segments. Any admission by a different
+// request changes the witness, even if both requests selected the same release.
+fn admissions_digest(journals: &BTreeMap<String, Journal>, own_id: &str) -> Option<String> {
+    let mut hash = blake3::Hasher::new();
+    let mut admitted = false;
+    for (id, journal) in journals {
+        if id != own_id && journal.admission_started {
+            hash.update(id.as_bytes());
+            hash.update(&[0]);
+            admitted = true;
+        }
+    }
+    admitted.then(|| hash.finalize().to_hex().to_string())
 }
 
 fn validate_journal(journal: &Journal, request_id: &str) -> Result<()> {
