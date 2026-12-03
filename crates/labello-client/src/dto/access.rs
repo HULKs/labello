@@ -99,7 +99,7 @@ impl UpdateDatasetConfigRequest {
 }
 
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrelabelModelCheckRequest {
     pub location: String,
@@ -118,10 +118,12 @@ pub struct OAuthCallbackRequest {
     pub state: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DatasetUser {
+    #[schemars(schema_with = "crate::wire_schema::<UserAccount>")]
     pub account: UserAccount,
+    #[schemars(schema_with = "crate::wire_schema::<Vec<DatasetRole>>")]
     pub roles: Vec<DatasetRole>,
 }
 

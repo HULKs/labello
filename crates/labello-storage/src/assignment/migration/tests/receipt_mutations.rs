@@ -198,6 +198,35 @@ pub(super) async fn check(
     let prefix = rebuild_state(assignment.image_id.clone(), effects).unwrap();
     // A cached intermediate prefix must retain enough information to check the receipt.
     let prefix: ImageState = serde_json::from_slice(&serde_json::to_vec(&prefix).unwrap()).unwrap();
+    // A valid receipt cannot absorb an unrelated annotation mutation from another task.
+    let mut foreign = receipt.clone();
+    let mut extra = before
+        .active_annotations()
+        .find(|a| a.task_id != assignment.task_id)
+        .unwrap()
+        .clone();
+    extra.annotation_id = "outside-review".into();
+    extra.version = 1;
+    extra.object_group_id = None;
+    extra.author_user_id = user.clone();
+    extra.revision_source = RevisionSource::ReviewerCorrection {
+        correction_id: submission.correction_id.clone(),
+    };
+    extra.updated_at = receipt.timestamp;
+    extra.created_at = receipt.timestamp;
+    let index = effects.last().unwrap().event_id.batch_position().unwrap().1 + 1;
+    foreign.event_id = receipt.event_id.batch_member(index);
+    foreign.payload = EventPayload::AnnotationVersionCreated {
+        annotation: extra,
+        previous_version: None,
+        reason: None,
+    };
+    foreign.event_type = foreign.payload.event_type();
+    let mut changed = prefix.clone();
+    changed.apply_event(&foreign).unwrap();
+    let mut final_receipt = receipt.clone();
+    final_receipt.event_sequence += 1;
+    assert!(changed.apply_event(&final_receipt).is_err());
     let mut stale = submission.clone();
     stale.target_fingerprint = "0".repeat(64);
     let candidates = variants(&submission.changes, &before, &assignment.task_id)

@@ -1,3 +1,4 @@
+use super::{BindingRead, DatasetPath, inspection};
 use axum::{
     Json,
     body::Bytes,
@@ -397,9 +398,11 @@ pub(crate) async fn get_review_submitters(
 
 pub(crate) async fn get_image_reasons(
     State(state): State<ApiState>,
-    Path((dataset_id, image_id)): Path<(DatasetId, ImageId)>,
+    Path(path): Path<inspection::ImagePath>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Vec<labello_client::WorkflowReasonEntry>>> {
+    let dataset_id = DatasetId::from(path.dataset_id);
+    let image_id = ImageId::from(path.image_id);
     image_id.validate_path_segment()?;
     let actor = actor_from_headers(&state, &headers)?;
     let repo = state.repo(&dataset_id)?;
@@ -415,7 +418,7 @@ pub(crate) async fn get_image_reasons(
         .into_iter()
         .map(|account| (account.user_id.clone(), account))
         .collect();
-    Ok(Json(
+    super::contract::exact_json(
         labello_domain::workflow_reasons(&image_state, &events)
             .into_iter()
             .map(|reason| {
@@ -428,7 +431,7 @@ pub(crate) async fn get_image_reasons(
                 labello_client::WorkflowReasonEntry { reason, author }
             })
             .collect(),
-    ))
+    )
 }
 
 pub(crate) async fn get_image_record(
@@ -1688,29 +1691,31 @@ pub(crate) async fn stats(
 
 pub(crate) async fn get_keybindings(
     State(state): State<ApiState>,
-    Path(dataset_id): Path<DatasetId>,
+    Path(DatasetPath { dataset_id }): Path<DatasetPath>,
     headers: HeaderMap,
-) -> ApiResult<Json<KeybindingSet>> {
+) -> ApiResult<Json<BindingRead>> {
+    let dataset_id = DatasetId::from(dataset_id);
     let actor = actor_from_headers(&state, &headers)?;
     actor.user_id.validate_path_segment()?;
     let repo = state.repo(&dataset_id)?;
     let metadata = repo.load_dataset_config().await?;
     ensure_any_dataset_role(&metadata, &actor)?;
-    Ok(Json(
+    Ok(Json(BindingRead(
         state
             .preferences
             .load(&actor.user_id)
             .await?
             .unwrap_or_else(|| KeybindingSet::defaults_for(actor.user_id)),
-    ))
+    )))
 }
 
 pub(crate) async fn put_keybindings(
     State(state): State<ApiState>,
-    Path(dataset_id): Path<DatasetId>,
+    Path(DatasetPath { dataset_id }): Path<DatasetPath>,
     headers: HeaderMap,
-    Json(mut bindings): Json<KeybindingSet>,
-) -> ApiResult<Json<KeybindingSet>> {
+    Json(BindingRead(mut bindings)): Json<BindingRead>,
+) -> ApiResult<Json<BindingRead>> {
+    let dataset_id = DatasetId::from(dataset_id);
     let actor = actor_from_headers(&state, &headers)?;
     if actor.user_id != bindings.user_id {
         return Err(ApiError::Unauthorized(
@@ -1736,5 +1741,5 @@ pub(crate) async fn put_keybindings(
         .validate()
         .map_err(labello_storage::StorageError::from)?;
     state.preferences.save(&bindings).await?;
-    Ok(Json(bindings))
+    Ok(Json(BindingRead(bindings)))
 }

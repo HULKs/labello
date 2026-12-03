@@ -311,10 +311,12 @@ pub struct DatasetStatistics {
     pub stats: labello_domain::DatasetStats,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LegacyKeybindings {
+    #[schemars(schema_with = "crate::wire_schema::<DatasetId>")]
     pub dataset_id: DatasetId,
     pub name: String,
+    #[schemars(schema_with = "crate::wire_schema::<labello_domain::KeybindingSet>")]
     pub bindings: labello_domain::KeybindingSet,
 }

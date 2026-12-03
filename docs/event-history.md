@@ -106,7 +106,7 @@ change must name its migration object group. New item-queue correction batches
 record the current task definition in `correctionTask` on their first event.
 Replay uses that definition and the image state before the first change (including
 a guide companion change) to check the receipt's target fingerprint. Older
-item-queue batches omit the definition and retain their historical replay rules.
+item-queue batches omit the definition. Replay checks their effect set and input versions but cannot recompute the pre-change fingerprint. Correction effects on another task must belong to a linked companion derived from a discovery changed by the same submission.
 Whole-image review uses the fingerprint recorded when the assignment opened.
 Replay applies the rejection to the captured round before creating the fresh round.
 Derived `reviewCorrectionSubmissions` supports exact retries; missing historical
@@ -324,7 +324,7 @@ A v4 event can carry a top-level `pose` field. On a pose workflow assignment
 opening it captures the structural revision. The first draft on a fingerprint-proven legacy assignment records the pin on its lease renewal before recording the draft in the same transaction. On an annotation creation,
 correction or compact import it associates each pose annotation ID with its
 revision in that event. Authored versions and corrections must cite an active authoring
-assignment whose lease expires after the event timestamp and use its pinned
+assignment named by the command whose lease expires after the event timestamp and use its pinned
 revision. Imports and human geometry repairs by a data administrator omit the
 assignment. A repair preserves the object's last recorded template revision,
 or uses the task's current revision when the object has no pin. Replay keeps the association by

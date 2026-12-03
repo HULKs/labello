@@ -129,6 +129,7 @@ impl ExportJob {
             .as_ref()
             .map_or(0, |s| count(s.included_images));
         JobResource {
+            created_at_ms: Some(self.created_at.timestamp_millis()),
             id: self.job_id.clone(),
             dataset: Some(self.dataset_id.to_string()),
             creator: self

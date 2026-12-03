@@ -75,6 +75,17 @@ pub(super) struct JobQuery {
     kind: Option<JobKind>,
     limit: Option<u32>,
 }
+fn order_by_creation(jobs: &mut [JobResource]) {
+    jobs.sort_by_cached_key(|job| {
+        // Older snapshot and conversion controls carry their creation time in UUIDv7.
+        let created = job.created_at_ms.or_else(|| {
+            let time = Uuid::parse_str(&job.id).ok()?.get_timestamp()?.to_unix();
+            Some(time.0 as i64 * 1000 + i64::from(time.1 / 1_000_000))
+        });
+        std::cmp::Reverse((created, job.id.clone()))
+    });
+}
+
 pub(super) async fn list(
     State(state): State<ApiState>,
     headers: HeaderMap,
@@ -89,12 +100,21 @@ pub(super) async fn list(
     for adapter in adapters::REGISTERED {
         jobs.extend(adapter.list(&state, &actor.user_id).await?);
     }
-    jobs.sort_unstable_by(|a, b| b.id.cmp(&a.id));
+    order_by_creation(&mut jobs);
+    let mut start = 0;
+    if let Some(cursor) = &query.before {
+        let invalid = || ApiError::BadRequest("invalid job cursor".into());
+        let index = jobs
+            .iter()
+            .position(|job| job.id == *cursor)
+            .ok_or_else(invalid)?;
+        if !visible(&state, &actor.user_id, &jobs[index]).await? {
+            return Err(invalid());
+        }
+        start = index + 1;
+    }
     let mut page = Vec::new();
-    for resource in jobs
-        .into_iter()
-        .filter(|job| query.before.as_ref().is_none_or(|cursor| job.id < *cursor))
-    {
+    for resource in jobs.into_iter().skip(start) {
         if query.kind.is_none_or(|kind| kind == resource.kind)
             && visible(&state, &actor.user_id, &resource).await?
         {
@@ -186,6 +206,33 @@ pub(super) async fn start_conversion(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_import_precedes_a_full_page_of_older_jobs() {
+        let mut jobs = (0..=100)
+            .map(|i| JobResource {
+                id: format!("imp_{:03}", 100 - i),
+                created_at_ms: Some(i),
+                kind: JobKind::Import,
+                creator: "owner".into(),
+                dataset: None,
+                phase: JobPhase::Finished,
+                progress: Default::default(),
+                cancelable: false,
+                outcome: Some(JobOutcome::Completed),
+                recoverable_action: None,
+                diagnostics_link: String::new(),
+                payload: JobPayload::Import(ImportProgress {
+                    accepted_files: 0,
+                    accepted_bytes: labello_contract::DecimalU64(0),
+                    detail_url: String::new(),
+                }),
+            })
+            .collect::<Vec<_>>();
+        order_by_creation(&mut jobs);
+        assert_eq!(jobs[0].id, "imp_000");
+        assert_eq!(jobs[100].id, "imp_100");
+    }
 
     #[tokio::test]
     async fn import_visibility_requires_creator_even_for_another_bootstrap_admin() {

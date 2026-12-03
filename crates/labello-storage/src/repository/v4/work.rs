@@ -147,13 +147,17 @@ impl DatasetRepository {
         let path = self.v4_directory().join(JOURNAL);
         if journal.work.is_none() {
             let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
-            if journal.phase != Phase::Active && self.v4_report().await? != journal.report {
+            if journal.phase != Phase::Active
+                && self.replay_report(CacheMode::RefreshOlder).await? != journal.report
+            {
                 return Err(invalid("source history changed before work migration"));
             }
             let mut work = self.plan_work(&config).await?;
             if journal.phase == Phase::Active {
                 let index: ImagesIndex = read_json(&self.images_index_path()).await?;
-                let (report, _) = self.scan_upgrade(&config, &index, true).await?;
+                let (report, _) = self
+                    .scan_upgrade(&config, &index, CacheMode::Rebuild)
+                    .await?;
                 if report.ambiguous_images != journal.report.ambiguous_images {
                     return Err(invalid(
                         "active source has different ambiguous pose mappings",

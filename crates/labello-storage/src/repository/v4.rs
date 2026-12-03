@@ -58,7 +58,21 @@ struct OperatorMapping {
     slots: BTreeMap<String, Option<String>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CacheMode {
+    Verify,
+    RefreshOlder,
+    Rebuild,
+}
+
 impl Journal {
+    fn sealed_report(&self) -> &ReplayReport {
+        self.work
+            .as_ref()
+            .and_then(|w| w.active_source.as_ref())
+            .map_or(&self.report, |generation| &generation.report)
+    }
+
     fn validate_mapping(
         &self,
         config: &DatasetConfig,
@@ -345,7 +359,7 @@ impl DatasetRepository {
         &self,
         config: &DatasetConfig,
         index: &ImagesIndex,
-        rebuild: bool,
+        caches: CacheMode,
     ) -> StorageResult<(ReplayReport, BTreeMap<TaskId, TemplateHistory>)> {
         let mut ids: BTreeSet<_> = index
             .images_by_hash
@@ -427,10 +441,12 @@ impl DatasetRepository {
                         }
                     };
                 observe_pose_geometry(&event.payload, config, &state, &mut observe);
-                // The pinned report predates in-flight receipt validation evidence.
+                // Journals seal the generation-3 state encoding without in-flight receipt evidence.
+                let current_generation = std::mem::replace(&mut state.review_projection_version, 3);
                 let pending = state.correction_batch.take();
                 let bytes = serde_json::to_vec(&state).with_json_path(&path)?;
                 state.correction_batch = pending;
+                state.review_projection_version = current_generation;
                 digest.update(blake3::hash(&bytes).as_bytes());
                 events += 1;
             }
@@ -485,7 +501,7 @@ impl DatasetRepository {
                     return Err(invalid("expected work missing from migration journal"));
                 }
             }
-            if rebuild {
+            if caches == CacheMode::Rebuild {
                 write_json_atomic(&self.state_path(id), &state).await?;
                 #[cfg(test)]
                 kill_boundary("published-cache");
@@ -494,9 +510,21 @@ impl DatasetRepository {
                 && !journal
                     .as_ref()
                     .is_some_and(|j| j.phase == Phase::Active && j.work.is_none())
-                && read_json::<ImageState>(&self.state_path(id)).await? != state
             {
-                return Err(invalid("v4 image cache differs from authoritative replay"));
+                let path = self.state_path(id);
+                let mut cached = read_json::<ImageState>(&path).await?;
+                if cached.review_projection_version < state.review_projection_version {
+                    if caches == CacheMode::RefreshOlder {
+                        write_json_atomic(&path, &state).await?;
+                        cached = read_json(&path).await?;
+                    } else if caches == CacheMode::Verify {
+                        // A read-only inventory compares the replayed contents without rewriting the cache.
+                        cached.review_projection_version = state.review_projection_version;
+                    }
+                }
+                if cached != state {
+                    return Err(invalid("v4 image cache differs from authoritative replay"));
+                }
             }
         }
         for task in config
@@ -543,6 +571,10 @@ impl DatasetRepository {
 
     /// Read-only inventory. Never opens the automatic legacy migration path.
     pub async fn v4_report(&self) -> StorageResult<ReplayReport> {
+        self.replay_report(CacheMode::Verify).await
+    }
+
+    async fn replay_report(&self, caches: CacheMode) -> StorageResult<ReplayReport> {
         let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
         labello_domain::validate_event_schema_version(config.schema_version)?;
         let path = self.images_index_path();
@@ -552,7 +584,7 @@ impl DatasetRepository {
             ImagesIndex::default()
         };
         labello_domain::validate_event_schema_version(index.schema_version)?;
-        Ok(self.scan_upgrade(&config, &index, false).await?.0)
+        Ok(self.scan_upgrade(&config, &index, caches).await?.0)
     }
 
     /// Offline only. The supervising operator holds exclusive access to the root.
@@ -568,7 +600,9 @@ impl DatasetRepository {
             if config.schema_version != 3 {
                 return Err(invalid("expected a v3 source dataset"));
             }
-            let (report, templates) = self.scan_upgrade(&config, &index, false).await?;
+            let (report, templates) = self
+                .scan_upgrade(&config, &index, CacheMode::Verify)
+                .await?;
             config.pose_templates = templates;
             config.schema_version = 4;
             config.migration_history.push(MigrationRecord {
@@ -624,6 +658,11 @@ impl DatasetRepository {
         if journal.phase >= Phase::Verified {
             self.upgrade_colours(&mut journal).await?;
             self.migrate_work(&mut journal).await?;
+            if journal.phase == Phase::Verified
+                && self.replay_report(CacheMode::RefreshOlder).await? != *journal.sealed_report()
+            {
+                return Err(invalid("v4 replay verification failed"));
+            }
             return Ok(journal.report);
         }
         let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
@@ -676,7 +715,15 @@ impl DatasetRepository {
         let config = read_toml(&self.dataset_path()).await?;
         let index = read_json(&self.images_index_path()).await?;
         let (report, _) = self
-            .scan_upgrade(&config, &index, journal.phase < Phase::States)
+            .scan_upgrade(
+                &config,
+                &index,
+                if journal.phase < Phase::States {
+                    CacheMode::Rebuild
+                } else {
+                    CacheMode::RefreshOlder
+                },
+            )
             .await?;
         if report != journal.report {
             return Err(invalid("v4 replay verification failed"));
@@ -856,15 +903,17 @@ impl DatasetRepository {
             self.admit_v4().await?;
             return Ok(());
         }
-        self.validate_activation(&journal).await?;
+        self.validate_activation(&journal, CacheMode::RefreshOlder)
+            .await?;
         journal.phase = Phase::Active;
         record_phase(&self.v4_directory().join(JOURNAL), &journal).await
     }
 
-    async fn validate_activation(&self, journal: &Journal) -> StorageResult<()> {
+    async fn validate_activation(&self, journal: &Journal, caches: CacheMode) -> StorageResult<()> {
         let active = journal.work.as_ref().and_then(|w| w.active_source.as_ref());
-        let report = active.map_or(&journal.report, |generation| &generation.report);
-        if journal.phase < Phase::Verified || &self.v4_report().await? != report {
+        if journal.phase < Phase::Verified
+            || &self.replay_report(caches).await? != journal.sealed_report()
+        {
             return Err(invalid("verified v4 generation required"));
         }
         for (path, hash) in [
@@ -1003,7 +1052,9 @@ impl DatasetRepository {
             .v4_journal()
             .await?
             .ok_or_else(|| invalid("missing v4 generation"))?;
-        upgraded.validate_activation(&journal).await?;
+        upgraded
+            .validate_activation(&journal, CacheMode::Verify)
+            .await?;
         let work = journal
             .work
             .as_ref()

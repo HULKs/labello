@@ -1,3 +1,4 @@
+use super::DatasetPath;
 use axum::{
     Json,
     extract::{Multipart, Path, Query, State},
@@ -98,7 +99,7 @@ fn legacy_job(job: labello_storage::ingest_jobs::IngestControl) -> IngestJob {
     }
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct UploadQuery {
     root: String,
@@ -112,11 +113,12 @@ fn default_upload_ingest() -> bool {
 
 pub(super) async fn upload_images(
     State(state): State<ApiState>,
-    Path(dataset_id): Path<DatasetId>,
+    Path(DatasetPath { dataset_id }): Path<DatasetPath>,
     Query(query): Query<UploadQuery>,
     headers: HeaderMap,
-    mut multipart: Multipart,
+    aide::NoApi(mut multipart): aide::NoApi<Multipart>,
 ) -> ApiResult<Json<labello_client::IngestReport>> {
+    let dataset_id = DatasetId::from(dataset_id);
     let actor = actor_from_headers(&state, &headers)?;
     let repo = state.repo(&dataset_id)?;
     let metadata = repo.load_dataset_config().await?;

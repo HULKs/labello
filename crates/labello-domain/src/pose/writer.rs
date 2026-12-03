@@ -7,6 +7,15 @@ impl EventLogEntry {
         state: &ImageState,
         metadata: &DatasetMetadata,
     ) -> DomainResult<()> {
+        self.prepare_v4_for_assignment(state, metadata, None)
+    }
+
+    pub fn prepare_v4_for_assignment(
+        &mut self,
+        state: &ImageState,
+        metadata: &DatasetMetadata,
+        authoring_assignment: Option<&AssignmentId>,
+    ) -> DomainResult<()> {
         if metadata.schema_version != POSE_SCHEMA_VERSION {
             return Err(invalid("v4 dataset required"));
         }
@@ -100,6 +109,7 @@ impl EventLogEntry {
                     && a.kind == kind
                     && a.assigned_to == self.actor_user_id
                     && a.has_live_lease_at(self.timestamp)
+                    && authoring_assignment.is_none_or(|id| id == &a.assignment_id)
                     && correction.is_none_or(|id| id == &a.assignment_id)
             });
             let owner = candidates

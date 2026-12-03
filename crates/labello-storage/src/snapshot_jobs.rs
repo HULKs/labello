@@ -122,6 +122,7 @@ impl SnapshotJobs {
             id,
             dataset: dataset.clone(),
             resource: JobResource {
+                created_at_ms: Some(labello_domain::now().timestamp_millis()),
                 id: id.to_string(),
                 kind: JobKind::Snapshot,
                 dataset: Some(dataset.to_string()),

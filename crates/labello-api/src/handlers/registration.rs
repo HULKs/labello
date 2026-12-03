@@ -441,6 +441,71 @@ fn documented_routes(
             get_with(exports::download, contract::download)
                 .head_with(exports::download, contract::download_head),
         )
+        .api_route(
+            "/datasets/{dataset_id}",
+            get_with(get_dataset, |op| {
+                op.security_requirement("session").id("getDataset")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/users",
+            get_with(list_dataset_users, |op| {
+                op.security_requirement("session").id("listDatasetUsers")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/images/{image_id}/reasons",
+            get_with(workflow::get_image_reasons, |op| {
+                op.security_requirement("session").id("imageReasons")
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/prelabel-model-check",
+            post_with(prelabels::inspect_model, |op| {
+                contract::csrf_header(op)
+                    .security_requirement("session")
+                    .id("inspectModel")
+            })
+            .layer(DefaultBodyLimit::max(4096)),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/uploads",
+            post_with(ingest::upload_images, |op| {
+                contract::upload_images(op).id("uploadDatasetImages")
+            }),
+        )
+        .api_route(
+            "/keybindings",
+            get_with(global::keybindings, |op| {
+                op.security_requirement("session")
+                    .id("getKeybindings")
+                    .response::<200, Json<BindingRead>>()
+            })
+            .put_with(global::save_keybindings, |op| {
+                contract::csrf_header(op)
+                    .security_requirement("session")
+                    .id("saveKeybindings")
+            }),
+        )
+        .api_route(
+            "/keybindings/legacy",
+            get_with(global::legacy_keybindings, |op| {
+                op.security_requirement("session")
+                    .id("legacyKeybindings")
+                    .response::<200, Json<Vec<labello_client::LegacyKeybindings>>>()
+            }),
+        )
+        .api_route(
+            "/datasets/{dataset_id}/keybindings",
+            get_with(workflow::get_keybindings, |op| {
+                op.security_requirement("session").id("datasetKeybindings")
+            })
+            .put_with(workflow::put_keybindings, |op| {
+                contract::csrf_header(op)
+                    .security_requirement("session")
+                    .id("saveDatasetKeybindings")
+            }),
+        )
         .finish_api_with(api, contract::shared_contract)
 }
 
@@ -516,14 +581,11 @@ fn mounted_routes(
         "/deployment/readiness" => get(deployment::readiness);
         "/auth/github/login" => get(oauth_routes::github_login);
 
-        "/datasets/{dataset_id}" => get(get_dataset);
-        "/datasets/{dataset_id}/users" => get(list_dataset_users);
         "/datasets/{dataset_id}/roles" => put(set_dataset_roles);
         "/datasets/{dataset_id}/admin" => get(get_admin_dataset).put(update_dataset_config);
         "/datasets/{dataset_id}/ingest" => post(ingest::ingest_dataset);
         "/datasets/{dataset_id}/ingest-jobs" => post(ingest::start_ingest_job);
         "/datasets/{dataset_id}/ingest-jobs/{job_id}" => get(ingest::get_ingest_job);
-        "/datasets/{dataset_id}/uploads" => post(ingest::upload_images);
         "/datasets/{dataset_id}/snapshots" => get(list_snapshots).post(create_snapshot);
         "/datasets/{dataset_id}/tasks" => get(list_tasks).post(add_task);
         "/datasets/{dataset_id}/prelabels" => get(list_prelabel_configs).post(add_prelabel_config);
@@ -543,7 +605,6 @@ fn mounted_routes(
         "/datasets/{dataset_id}/assignments/complete" => post(workflow::complete_assignment);
         "/datasets/{dataset_id}/assignments/reopen" => post(workflow::reopen_assignment);
         "/datasets/{dataset_id}/images/{image_id}" => get(workflow::get_image_state);
-        "/datasets/{dataset_id}/images/{image_id}/reasons" => get(workflow::get_image_reasons);
         "/datasets/{dataset_id}/images/{image_id}/review-submitters" => get(workflow::get_review_submitters);
         "/datasets/{dataset_id}/images/{image_id}/record" => get(workflow::get_image_record);
         "/datasets/{dataset_id}/images/{image_id}/file" => get(workflow::get_image_file);
@@ -575,11 +636,6 @@ fn mounted_routes(
         "/datasets/{dataset_id}/offline-sync" => post(workflow::offline_sync);
         "/datasets/{dataset_id}/stats" => get(workflow::stats);
         "/stats" => get(global::statistics);
-        "/keybindings" => get(global::keybindings).put(global::save_keybindings);
-        "/keybindings/legacy" => get(global::legacy_keybindings);
-        "/datasets/{dataset_id}/keybindings" => get(workflow::get_keybindings).put(workflow::put_keybindings);
-        "/datasets/{dataset_id}/prelabel-model-check" => post(prelabels::inspect_model),
-            DefaultBodyLimit::max(4096);
         "/datasets/{dataset_id}/prelabel-management" => get(prelabels::admin_state).post(prelabels::admin_command);
     };
     let router = documented_routes(&mut Default::default(), chunk_limit)

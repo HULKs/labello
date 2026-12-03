@@ -332,6 +332,7 @@ impl DatasetRepository {
         image_id: &ImageId,
         state: &mut ImageState,
         events: &[EventLogEntry],
+        authoring_assignment: Option<&labello_domain::AssignmentId>,
     ) -> StorageResult<usize> {
         let mut next_state = state.clone();
         let v4_config = if self.artifact_version() == 4 {
@@ -347,7 +348,7 @@ impl DatasetRepository {
             event.image_id = image_id.clone();
             event.bounding_box_visibility = next_state.bounding_box_visibility;
             if let Some(config) = &v4_config {
-                event.prepare_v4(&next_state, config)?;
+                event.prepare_v4_for_assignment(&next_state, config, authoring_assignment)?;
             }
             next_state.apply_event(&event)?;
             resequenced.push(event);

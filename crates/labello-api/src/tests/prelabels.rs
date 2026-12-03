@@ -1024,6 +1024,22 @@ async fn prediction_selection_is_revision_pinned_and_admitted_once() {
     );
     let estimate = response_json(submit(&dry_run, selection.clone(), &session.csrf).await).await;
     assert_eq!(estimate["workflows"][0]["reusable"], 1);
+    let record = f
+        .repo
+        .load_dataset()
+        .await
+        .unwrap()
+        .images
+        .into_values()
+        .next()
+        .unwrap();
+    let file = std::fs::File::open(f.repo.root().join(record.canonical_path)).unwrap();
+    let original_time = file.metadata().unwrap().modified().unwrap();
+    file.set_modified(original_time + std::time::Duration::from_secs(2))
+        .unwrap();
+    let changed = response_json(submit(&dry_run, selection.clone(), &session.csrf).await).await;
+    assert_ne!(changed["revision"], estimate["revision"]);
+    file.set_modified(original_time).unwrap();
     let input = json!({"selection":selection,"revision":estimate["revision"]});
     let route = format!("{base}/generate");
     assert_eq!(

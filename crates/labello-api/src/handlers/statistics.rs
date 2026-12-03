@@ -306,7 +306,7 @@ pub(super) async fn chart(
 
 // Apply the bundled client's exact integer range to the schema and the actual response.
 const JS_MAX: i64 = 9_007_199_254_740_991;
-fn safe(value: &serde_json::Value) -> bool {
+pub(super) fn safe(value: &serde_json::Value) -> bool {
     match value {
         serde_json::Value::Object(m) => m.values().all(safe),
         serde_json::Value::Array(a) => a.iter().all(safe),

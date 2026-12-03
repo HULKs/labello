@@ -280,7 +280,7 @@ async fn validates_entire_resequenced_batch_before_append() {
     ];
 
     let error = repo
-        .append_resequenced_events(&image_id, &mut state, &events)
+        .append_resequenced_events(&image_id, &mut state, &events, None)
         .await
         .unwrap_err();
 

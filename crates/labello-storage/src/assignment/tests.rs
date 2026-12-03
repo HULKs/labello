@@ -2746,7 +2746,7 @@ async fn review_revision_rejects_later_work_even_with_equal_event_timestamps() {
             },
         },
     );
-    repo.append_resequenced_events(&image_id, &mut state, &[event])
+    repo.append_resequenced_events(&image_id, &mut state, &[event], None)
         .await
         .unwrap();
     let before = state.clone();

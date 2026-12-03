@@ -310,3 +310,32 @@ fn d17_prediction_routes_describe_server_generation_and_omit_browser_evidence_in
         assert!(spec["components"]["schemas"].get(schema).is_none());
     }
 }
+
+#[test]
+fn editor_and_administration_operations_document_success_payloads() {
+    let spec: Value = serde_json::from_str(include_str!("../openapi.json")).unwrap();
+    for (path, method) in [
+        ("/datasets/{dataset_id}", "get"),
+        ("/datasets/{dataset_id}/images/{image_id}/reasons", "get"),
+        ("/datasets/{dataset_id}/users", "get"),
+        ("/datasets/{dataset_id}/prelabel-model-check", "post"),
+        ("/datasets/{dataset_id}/uploads", "post"),
+        ("/keybindings", "get"),
+        ("/keybindings", "put"),
+        ("/keybindings/legacy", "get"),
+        ("/datasets/{dataset_id}/keybindings", "get"),
+        ("/datasets/{dataset_id}/keybindings", "put"),
+    ] {
+        let operation = &spec["paths"][path][method];
+        assert!(
+            operation["responses"]["200"]["content"]["application/json"]["schema"].is_object(),
+            "{method} {path}"
+        );
+    }
+    let multipart = &spec["paths"]["/datasets/{dataset_id}/uploads"]["post"]["requestBody"]["content"]
+        ["multipart/form-data"]["schema"];
+    assert_eq!(
+        multipart["properties"]["files"]["items"]["format"],
+        "binary"
+    );
+}

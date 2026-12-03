@@ -563,3 +563,5 @@ The API checks each added or edited color against every other proposed color.
 When the grid has no compliant suggestion it reports `classColor.paletteCapacity`
 and omits `nearest`. Run the [offline upgrade](deployment.md#rehearse-and-admit-a-v4-dataset)
 to resume an interrupted publication. Rollback restores the verified full-root backup.
+
+On admitted v4 datasets, adding a new skeleton workflow through configuration creates its initial template revision in the same save. Saving an existing configuration with an unpinned pose workflow also establishes an initial revision for future assignments. Historical events retain their original evidence. Editing or removing a pinned layout via this form returns a `pinnedTemplate` field error. A structural change requires an appended revision and slot mapping as described in [persistence](persistence.md). Disable a workflow to retain its history.
