@@ -798,8 +798,12 @@ async fn restart_preserves_successful_results_and_exposes_interrupted_work_for_r
     // This is the durable boundary before a worker starts; simulate process loss there.
     {
         let mut control = f.service.lock(&f.dataset).await.unwrap();
-        control.runs[0].summary.phase = PrelabelRunPhase::Running;
-        f.service.persist(&f.dataset, &control).await.unwrap();
+        let mut next = control.clone();
+        next.runs[0].summary.phase = PrelabelRunPhase::Running;
+        f.service
+            .commit(&f.dataset, &mut control, next)
+            .await
+            .unwrap();
     }
     let restarted = PrelabelService::new(
         f.temp.path(),

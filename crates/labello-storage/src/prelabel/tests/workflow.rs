@@ -614,14 +614,18 @@ async fn managed_restart_reuses_retained_pending_results_across_publication_boun
                         .unwrap();
                 }
             }
-            let run = &mut control.runs[0];
+            let mut next = control.clone();
+            let run = &mut next.runs[0];
             run.summary.phase = PrelabelRunPhase::Running;
             for item in &mut run.items {
                 item.outcome = PrelabelItemOutcome::Pending;
             }
             runs::update_counts(run);
             let id = run.summary.run_id.clone();
-            f.service.persist(&f.dataset, &control).await.unwrap();
+            f.service
+                .commit(&f.dataset, &mut control, next)
+                .await
+                .unwrap();
             id
         };
         f.service = PrelabelService::new(
@@ -1216,6 +1220,125 @@ async fn first_display_after_reset_and_resume_checks_generation_across_restart()
             &f.dataset,
             &repo,
             &seen.image_id,
+            &BTreeMap::from([(AnnotationId::from("accepted"), suggestion.evidence.unwrap())]),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn cancelled_reset_after_control_publication_should_keep_fence() {
+    use labello_contract::predictions::*;
+    use std::{future::Future, task::Poll, time::Duration};
+    let f = prepared_queue(false).await;
+    let user = UserId::from("worker");
+    let admin = UserId::from("admin");
+    let selection = WorkflowSelection {
+        task_id: "boxes".into(),
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Objects,
+    };
+    let displayed = f
+        .repo
+        .claim_workflow_item(&user, &selection, &[])
+        .await
+        .unwrap()
+        .unwrap();
+    let state = f
+        .repo
+        .display_workflow_item(&user, context(&displayed))
+        .await
+        .unwrap();
+    let suggestion = state.workflow_preparations[&selection.task_id].prelabels[0].clone();
+    let excluded = WorkflowItemRef {
+        image_id: displayed.image_id.clone(),
+        item: state.workflow_assignments[&displayed.assignment_id]
+            .item
+            .clone(),
+    };
+    let prefetched = f
+        .repo
+        .claim_workflow_item_with_prefetch(&user, &selection, &[excluded], true)
+        .await
+        .unwrap()
+        .unwrap();
+    let request = PredictionScopeRequest {
+        action: ScopeAction::Reset,
+        scope: ScopeSelection::Workflow {
+            workflow_id: "boxes".into(),
+        },
+    };
+    let plan = f
+        .service
+        .prediction_scope_preview(&f.dataset, &f.repo, &admin, &request)
+        .await
+        .unwrap();
+    let change = ChangePredictionScope {
+        request,
+        revision: plan.revision,
+    };
+    let path = f
+        .service
+        .directory(&f.dataset)
+        .unwrap()
+        .join("control.json");
+    let published_generation = || {
+        let control: Control = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        PrelabelService::generation(&control, &selection.task_id, &suggestion.config_id)
+    };
+    let original = published_generation();
+    assert!(!original.paused);
+    // Poll the real request only until its atomic replacement is visible, then
+    // disconnect before the request can drive maintenance or return success.
+    let mut op = Box::pin(
+        f.service
+            .change_prediction_scope(&f.dataset, &f.repo, &admin, &change),
+    );
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let poll = std::future::poll_fn(|cx| Poll::Ready(op.as_mut().poll(cx))).await;
+            assert!(poll.is_pending());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            if published_generation().paused {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    drop(op);
+    let reset = published_generation();
+    assert!(reset.scope_generation > original.scope_generation);
+    assert!(matches!(
+        f.repo
+            .display_workflow_item(&user, context(&prefetched))
+            .await,
+        Err(crate::StorageError::AssignmentConflict(_))
+    ));
+    f.service
+        .command(
+            &f.dataset,
+            f.repo.clone(),
+            PrelabelAdminCommand::Preflight {
+                mappings: Default::default(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(published_generation(), reset);
+    assert!(matches!(
+        f.repo.display_workflow_item(&user, context(&prefetched)).await,
+        Err(crate::StorageError::AssignmentConflict(reason)) if reason == "prediction was reset before display"
+    ));
+    f.repo
+        .save_workflow_draft(&user, context(&displayed), suggestion.geometry.clone(), 0)
+        .await
+        .unwrap();
+    f.service
+        .authorize_acceptance(
+            &f.dataset,
+            &f.repo,
+            &displayed.image_id,
             &BTreeMap::from([(AnnotationId::from("accepted"), suggestion.evidence.unwrap())]),
         )
         .await

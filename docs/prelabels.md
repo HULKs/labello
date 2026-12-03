@@ -272,7 +272,9 @@ workflow and model filters apply to existing workflow/configuration pairs.
 Resuming one pair leaves other paused pairs alone. Resuming enables new
 preparation and does not restore removed hints or restart canceled jobs.
 
-Reset commits invalidation before deleting files. Preserve control state in full
+Reset commits invalidation before deleting files. Once the new control file is
+visible, later preflights, job updates and maintenance retain its generation
+even if the reset request disconnects or syncing the directory reports an error. Preserve control state in full
 backups and use the API for removal rather than hand-editing private files.
 
 The default retention is seven days, with 16 runs, 100000 captured work items,
