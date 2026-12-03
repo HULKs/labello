@@ -18,7 +18,11 @@ test.describe('inspect', () => {
 		const heading = detail(page).getByRole('heading', { name: 'frame_0003.png' });
 		await expect(heading).toBeFocused();
 		await expect(detail(page).getByRole('heading', { name: 'Workflow status' })).toBeVisible();
-		await expect(detail(page).getByText('Robot pose').first()).toBeVisible();
+		await expect(
+			detail(page)
+				.getByRole('region', { name: 'Workflow status' })
+				.getByText('Robot pose', { exact: true })
+		).toBeVisible();
 		await expect(
 			detail(page).getByRole('list', { name: 'History' }).getByRole('listitem').first()
 		).toBeVisible();
@@ -127,6 +131,54 @@ test.describe('inspect', () => {
 		await expect(panel.getByRole('heading', { name: 'frame_0001.png' })).toBeFocused();
 		await expect(panel.getByLabel('Committed annotations').locator('line')).toHaveCount(1);
 	});
+	test('switching images cancels a held annotation page and never borrows the previous image’s marks', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0003');
+		const panel = detail(page);
+		const marks = panel.getByRole('group', { name: 'Committed annotations' });
+		await expect(marks.getByRole('img')).toHaveCount(2);
+		const held = await page.evaluateHandle(() => {
+			const send = window.fetch.bind(window);
+			let signal: AbortSignal | undefined;
+			let release: (() => void) | undefined;
+			window.fetch = async (input, init) => {
+				if (
+					!(input instanceof Request) ||
+					!new URL(input.url).pathname.endsWith('/img-0002/annotations')
+				)
+					return send(input, init);
+				const response = await send(input, init);
+				await new Promise<void>((resolve) => {
+					signal = input.signal;
+					release = resolve;
+				});
+				return response;
+			};
+			return {
+				pending: () => !!release,
+				canceled: () => signal?.aborted,
+				release: () => release?.()
+			};
+		});
+		await results(page).getByRole('link', { name: 'frame_0002.png' }).click();
+		await expect.poll(() => held.evaluate((held) => held.pending())).toBe(true);
+		await expect(panel).toHaveAttribute('data-image-id', 'img-0002');
+		await expect(marks).toHaveCount(0);
+		await expect(
+			panel.getByRole('status').filter({ hasText: 'Loading annotations…' })
+		).toBeVisible();
+		await results(page).getByRole('link', { name: 'frame_0004.png' }).click();
+		await expect(panel).toHaveAttribute('data-image-id', 'img-0004');
+		await expect.poll(() => held.evaluate((held) => held.canceled())).toBe(true);
+		await held.evaluate((held) => held.release());
+		await expect(marks.getByRole('img')).toHaveCount(2);
+		await expect(marks.locator('[data-annotation-id="box-1"]')).toHaveAccessibleDescription(
+			'Bounding boxes · Robot boxes · In progress · box-1 · robot-1'
+		);
+		await expect(panel.getByRole('heading', { name: 'frame_0004.png' })).toBeVisible();
+	});
+
 	test('returns to review after the image changed, keeping the reason', async ({ page }) => {
 		await page.goto('/datasets/robots/inspect?scenario=inspectStale&image=img-0002');
 		await expect(detail(page).getByRole('heading', { name: 'Workflow status' })).toBeVisible();
@@ -240,9 +292,11 @@ for (const viewport of viewports) {
 			const controls =
 				viewport.width >= 1024 ? detail(page) : page.getByRole('dialog', { name: 'Overlays' });
 			await expect(controls.getByRole('checkbox', { name: /Robot pose/ })).toBeVisible();
-			expect(
-				await page.evaluate(contentOverflow, viewport.width >= 1024 ? 'main' : '[role="dialog"]')
-			).toBeLessThanOrEqual(0);
+			await expect
+				.poll(() =>
+					page.evaluate(contentOverflow, viewport.width >= 1024 ? 'main' : '[role="dialog"]')
+				)
+				.toBeLessThanOrEqual(0);
 			if (viewport.width < 1024)
 				await controls.getByRole('button', { name: 'Close', exact: true }).click();
 			await close.click();

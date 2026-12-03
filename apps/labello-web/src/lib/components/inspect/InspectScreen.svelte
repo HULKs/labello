@@ -50,6 +50,7 @@
 		restore: (value) => (scrollTop = value)
 	});
 
+	const listId = $props.id();
 	const shell = useShell();
 	const api = useApi();
 	const feedback = useFeedback();
@@ -361,6 +362,7 @@
 		{/if}
 		{#if split || !selected || !imagesOpen}
 			<div
+				id={listId}
 				class={cn(
 					'flex min-h-0 min-w-0 flex-1 flex-col',
 					split && selected && 'border-r border-lb-rule',
@@ -387,6 +389,7 @@
 						size="sm"
 						class="self-start"
 						aria-expanded={!listCollapsed}
+						aria-controls={listId}
 						onclick={() => (listCollapsed = !listCollapsed)}
 					>
 						{listCollapsed ? copy.showImages : copy.hideImages}
@@ -396,6 +399,8 @@
 						variant="quiet"
 						class="self-start"
 						bind:ref={imageTrigger}
+						aria-haspopup="dialog"
+						aria-expanded={imagesOpen}
 						onclick={() => {
 							choosing = false;
 							setImagesOpen(true);

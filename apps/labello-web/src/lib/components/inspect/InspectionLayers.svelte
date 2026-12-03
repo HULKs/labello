@@ -130,7 +130,13 @@
 		</p>{/each}
 {/snippet}
 {#if sample}
-	{#if compact}<Button variant="secondary" bind:ref={trigger} onclick={() => (expanded = true)}>
+	{#if compact}<Button
+			variant="secondary"
+			bind:ref={trigger}
+			aria-haspopup="dialog"
+			aria-expanded={expanded}
+			onclick={() => (expanded = true)}
+		>
 			{copy.title}
 		</Button>
 		<Drawer bind:open={expanded} side="right" title={copy.title} returnFocus={() => trigger}>
