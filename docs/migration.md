@@ -170,8 +170,11 @@ continues from its saved selections after a fresh preview. A changed source or d
 
 At annotation Overview, selecting a resolved guide for inspection leaves its
 disposition intact. An explicit revisit records the group on the displayed
-Overview lease. The same workspace can reload the selected guide, save or
-exclude it against the current versions, and resume the full-image check.
+Overview lease. Reloading the queue in its owning workspace returns the same
+active lease and generation, including the selected guide. Another tab for the
+same worker can see the lease read-only. A pending guide prevents a fresh
+Overview claim. Saving or excluding the selected guide against the current
+versions resumes the full-image check.
 A companion reconciliation is a separate decision. It replaces the selected
 discovery's box using the exact pose and box versions shown to the worker.
 Independent box review and the old version's history remain available.

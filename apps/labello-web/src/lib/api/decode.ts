@@ -320,6 +320,20 @@ function finite(value: unknown, what: string): number {
 	return value;
 }
 
+function unit(value: unknown, what: string): number {
+	const number = finite(value, what);
+	if (number < 0 || number > 1) throw new ContractMismatch(what);
+	return number;
+}
+
+function version(value: unknown, what: string): number {
+	const number = finite(value, what);
+	if (!Number.isInteger(number) || number < 1 || number > 0xffff_ffff) {
+		throw new ContractMismatch(what);
+	}
+	return number;
+}
+
 /** A JavaScript-safe unsigned 64-bit integer carried as a decimal string. */
 function decimal(value: unknown, what: string): string {
 	const digits = text(value, what);
@@ -340,7 +354,7 @@ function decodeSlot(value: unknown): Extract<EditorGeometry, { kind: 'pose' }>['
 			return { state: slot.state };
 		case 'positioned':
 		case 'occluded':
-			return { state: slot.state, x: finite(slot.x, 'pose slot'), y: finite(slot.y, 'pose slot') };
+			return { state: slot.state, x: unit(slot.x, 'pose slot'), y: unit(slot.y, 'pose slot') };
 		default:
 			throw new ContractMismatch('pose slot');
 	}
@@ -412,9 +426,9 @@ function annotationEditor(value: unknown): AnnotationEditor | null {
 						const guide = record(entry, 'companion guide');
 						return {
 							boxAnnotationId: text(guide.boxAnnotationId, 'companion box'),
-							boxVersion: finite(guide.boxVersion, 'companion box version'),
+							boxVersion: version(guide.boxVersion, 'companion box version'),
 							skeletonAnnotationId: text(guide.skeletonAnnotationId, 'source pose'),
-							skeletonVersion: finite(guide.skeletonVersion, 'source pose version'),
+							skeletonVersion: version(guide.skeletonVersion, 'source pose version'),
 							keypoints: list(guide.keypoints, 'source keypoints', (entry) => {
 								const point = record(entry, 'source keypoint');
 								return { name: text(point.name, 'source keypoint'), slot: decodeSlot(point.slot) };
@@ -430,7 +444,7 @@ function annotationEditor(value: unknown): AnnotationEditor | null {
 			const suggestion = record(entry, 'editor suggestion');
 			return {
 				suggestionId: text(suggestion.suggestionId, 'editor suggestion'),
-				confidence: finite(suggestion.confidence, 'editor suggestion'),
+				confidence: unit(suggestion.confidence, 'editor suggestion'),
 				classId: text(suggestion.classId, 'editor suggestion'),
 				geometry: decodeGeometry(suggestion.geometry)
 			};

@@ -789,6 +789,19 @@ async fn conversion_transfers_only_outstanding_pass_items_to_current_leases() {
             CommandResult::Committed(_)
         ));
     }
+    let ItemClaim::Claimed(resumed) = repo
+        .acquire_workspace_item(&f.annotator, &overview_selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("reload must resume the displayed conversion Overview");
+    };
+    assert_eq!(
+        resumed.assignment.assignment_id,
+        overview.assignment.assignment_id
+    );
+    assert_eq!(resumed.generation, lease.generation);
+    assert!(resumed.writable);
     let selected = repo
         .display_workspace_item(&f.annotator, context(&overview.assignment), &lease)
         .await
@@ -1121,7 +1134,7 @@ async fn conversion_projects_reviewed_companion_separately_from_canonical_guides
             &f.annotator,
             context(&assignment),
             None,
-            skeleton(0.7),
+            skeleton(1.0 + f32::EPSILON),
             "discovered",
         )
         .await
@@ -1318,8 +1331,18 @@ async fn conversion_projects_reviewed_companion_separately_from_canonical_guides
     assert_eq!(guide.skeleton_annotation_id, pose.as_str());
     assert_eq!(guide.skeleton_version, link.skeleton_version);
     assert_eq!(guide.keypoints[0].name, "nose");
+    let stored_point = state.annotations[&pose]
+        .last()
+        .unwrap()
+        .geometry
+        .as_skeleton()
+        .unwrap()
+        .keypoints[0]
+        .point
+        .unwrap();
+    assert_eq!(stored_point.x, 1.0 + f32::EPSILON);
     assert!(
-        matches!(guide.keypoints[0].slot, labello_contract::annotation_work::EditorSlot::Positioned{x,..} if (x-0.7).abs()<f32::EPSILON)
+        matches!(guide.keypoints[0].slot, labello_contract::annotation_work::EditorSlot::Positioned{x,..} if x == 1.0)
     );
     let mut again = versions.last().unwrap().clone();
     again.version += 1;

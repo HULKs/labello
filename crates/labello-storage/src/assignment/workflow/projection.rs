@@ -3,6 +3,22 @@ use labello_contract::annotation_work::*;
 use labello_contract::review_work::*;
 use labello_domain::{KeypointState, ReviewCorrectionChange as Change, TemplateRevision};
 
+// Stored poses allow floating-point tolerance at the image boundary. The
+// editor's normalized coordinates use the closed unit interval.
+fn positioned(point: labello_domain::NormalizedPoint) -> EditorSlot {
+    EditorSlot::Positioned {
+        x: point.x.clamp(0.0, 1.0),
+        y: point.y.clamp(0.0, 1.0),
+    }
+}
+
+fn occluded(point: labello_domain::NormalizedPoint) -> EditorSlot {
+    EditorSlot::Occluded {
+        x: point.x.clamp(0.0, 1.0),
+        y: point.y.clamp(0.0, 1.0),
+    }
+}
+
 pub(super) fn history_index(
     history: &[labello_domain::WorkflowHistoryEntry],
     state: &ImageState,
@@ -153,12 +169,8 @@ impl DatasetRepository {
                                 .find(|p| &p.name == name)
                                 .map(|k| (&k.state, k.point))
                             {
-                                Some((KeypointState::Visible, Some(p))) => {
-                                    EditorSlot::Positioned { x: p.x, y: p.y }
-                                }
-                                Some((KeypointState::Hidden, Some(p))) => {
-                                    EditorSlot::Occluded { x: p.x, y: p.y }
-                                }
+                                Some((KeypointState::Visible, Some(p))) => positioned(p),
+                                Some((KeypointState::Hidden, Some(p))) => occluded(p),
                                 Some((KeypointState::Absent, _)) if !partial => EditorSlot::Absent,
                                 _ => EditorSlot::Unanswered,
                             }
@@ -423,12 +435,8 @@ impl DatasetRepository {
                             .slots
                             .iter()
                             .map(|s| match s {
-                                labello_domain::PoseSlot::Positioned(p) => {
-                                    EditorSlot::Positioned { x: p.x, y: p.y }
-                                }
-                                labello_domain::PoseSlot::Occluded(p) => {
-                                    EditorSlot::Occluded { x: p.x, y: p.y }
-                                }
+                                labello_domain::PoseSlot::Positioned(p) => positioned(*p),
+                                labello_domain::PoseSlot::Occluded(p) => occluded(*p),
                                 labello_domain::PoseSlot::Absent => EditorSlot::Absent,
                                 labello_domain::PoseSlot::Unanswered => EditorSlot::Unanswered,
                             })
@@ -731,8 +739,8 @@ fn companion_guide(
             Some(GuideKeypoint {
                 name: k.name.clone(),
                 slot: match (&k.state, k.point) {
-                    (KeypointState::Visible, Some(p)) => EditorSlot::Positioned { x: p.x, y: p.y },
-                    (KeypointState::Hidden, Some(p)) => EditorSlot::Occluded { x: p.x, y: p.y },
+                    (KeypointState::Visible, Some(p)) => positioned(p),
+                    (KeypointState::Hidden, Some(p)) => occluded(p),
                     (KeypointState::Absent, None) => EditorSlot::Absent,
                     _ => return None,
                 },

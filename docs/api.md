@@ -1059,8 +1059,10 @@ For ordinary box work, optional `editor.companionGuides` pairs a visible
 derived box ID and version with the keypoints of its exact source pose version.
 Edges come from that version's pinned layout when available. A human edit or
 review retires the overlay for that version. Select and save using the displayed
-box identity. Each `editor.suggestions` entry includes its retained
-`confidence` on the unit interval.
+box identity. Editor pose coordinates use the closed unit interval. The projection
+clips floating-point roundoff at an image edge while retaining the stored pose.
+Each `editor.suggestions` entry includes its retained `confidence` on the unit
+interval.
 
 `POST /jobs/conversion` takes the preview’s `revision`, the same selection in `task`, and a UUID in
 `operationId`. The returned conversion job supports the usual activity,

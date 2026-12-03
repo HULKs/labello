@@ -244,7 +244,7 @@ impl DatasetRepository {
                     {
                         pending_objects |= !state.workflow_pending_reviews(task)?.is_empty();
                     }
-                    for context in candidates(state, task, &selection)? {
+                    for context in candidates(state, task, &selection, user)? {
                         if context.review_target.as_ref().is_some_and(|target| {
                             !state.workflow_independent_reviewer(
                                 &context.item,
