@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { RankingMetric, StatisticsPeriod } from '#lib/api/contract.js';
 	import { Tabs } from 'bits-ui';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -20,6 +21,16 @@
 
 	const shell = useShell();
 	const datasetId = $derived(scope === allDatasets ? null : scope);
+	let metric = $state<RankingMetric>('score');
+	const grants = $derived(shell.catalog?.map((d) => d.datasetId).sort());
+	const access = $derived(
+		shell.catalogState === 'success' && !!grants && (!datasetId || grants.includes(datasetId))
+	);
+	const grantKey = $derived(datasetId ?? JSON.stringify(grants));
+	let period = $state<StatisticsPeriod>('overall');
+	const owner = $derived(
+		shell.session?.kind === 'signedIn' ? shell.session.info.account.userId : ''
+	);
 	let tab = $state<'progress' | 'leaderboard' | 'activity'>('progress');
 
 	function scopeHref(next: string): string {
@@ -69,10 +80,28 @@
 			{/key}
 		</Tabs.Content>
 		<Tabs.Content value="leaderboard">
-			{#key datasetId}<LeaderboardTab {datasetId} />{/key}
+			{#if tab === 'leaderboard' && access}
+				{#key JSON.stringify([owner, datasetId, grantKey])}<LeaderboardTab
+						{datasetId}
+						{grantKey}
+						bind:metric
+						bind:period
+					/>{/key}
+			{:else if tab === 'leaderboard'}<p role="status">
+					{shell.catalogState === 'pending' ? copy.loading : 'Statistics unavailable.'}
+				</p>{/if}
 		</Tabs.Content>
 		<Tabs.Content value="activity">
-			{#key datasetId}<ActivityTab {datasetId} />{/key}
+			{#if tab === 'activity' && access}
+				{#key JSON.stringify([owner, datasetId, grantKey])}<ActivityTab
+						{datasetId}
+						{grantKey}
+						bind:metric
+						bind:period
+					/>{/key}
+			{:else if tab === 'activity'}<p role="status">
+					{shell.catalogState === 'pending' ? copy.loading : 'Statistics unavailable.'}
+				</p>{/if}
 		</Tabs.Content>
 	</Tabs.Root>
 </div>

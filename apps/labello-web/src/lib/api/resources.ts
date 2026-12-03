@@ -203,9 +203,9 @@ export interface Resources {
 		/** Whole-image completeness of one dataset, sampled by a background scan. */
 		progress(datasetId: string): Promise<ApiResult<DatasetProgress>>;
 		/** Eligible pair completion; without a dataset, across every accessible one. */
-		summary(datasetId: string | null): Promise<ApiResult<StatisticsSummary>>;
-		rankings(query: RankingQuery): Promise<ApiResult<StatisticsRanking>>;
-		chart(query: ChartQuery): Promise<ApiResult<StatisticsChart>>;
+		summary(datasetId: string | null, signal?: AbortSignal): Promise<ApiResult<StatisticsSummary>>;
+		rankings(query: RankingQuery, signal?: AbortSignal): Promise<ApiResult<StatisticsRanking>>;
+		chart(query: ChartQuery, signal?: AbortSignal): Promise<ApiResult<StatisticsChart>>;
 	};
 	jobs: {
 		get(jobId: string): Promise<ApiResult<JobResource>>;
@@ -406,22 +406,28 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 						decodeProgress
 					)
 				),
-			summary: (datasetId) =>
+			summary: (datasetId, signal) =>
 				watched(
 					settle(
 						() =>
 							client.GET('/statistics/summary', {
+								signal,
 								params: { query: datasetId ? { datasetId } : {} }
 							}),
 						decodeSummary
 					)
 				),
-			rankings: (query) =>
+			rankings: (query, signal) =>
 				watched(
-					settle(() => client.GET('/statistics/rankings', { params: { query } }), decodeRanking)
+					settle(
+						() => client.GET('/statistics/rankings', { signal, params: { query } }),
+						decodeRanking
+					)
 				),
-			chart: (query) =>
-				watched(settle(() => client.GET('/statistics/chart', { params: { query } }), decodeChart))
+			chart: (query, signal) =>
+				watched(
+					settle(() => client.GET('/statistics/chart', { signal, params: { query } }), decodeChart)
+				)
 		},
 		jobs: {
 			get: (id) =>

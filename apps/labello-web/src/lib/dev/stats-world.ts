@@ -277,7 +277,7 @@ function ranking(query: URLSearchParams, unsupported: boolean): StatisticsRankin
 		serverDay,
 		sampledAt,
 		policyVersion: 1,
-		scope: query.get('datasetId') ?? 'all',
+		scope: query.get('datasetId') ?? 'across accessible datasets',
 		scoringStatus: unsupported ? 'unsupportedScoringVersion' : 'supported',
 		unit: metric === 'score' ? 'score hundredths' : 'confirmed items',
 		data: unavailable
@@ -295,14 +295,18 @@ function addDays(day: string, days: number): string {
 function chart(query: URLSearchParams, unsupported: boolean): StatisticsChart {
 	const start = query.get('start') ?? serverDay;
 	const end = query.get('end') ?? serverDay;
-	const solo = !!query.get('userId');
+	const subject = query.get('userId');
+	const salt = [...(subject ?? '')].reduce((n, c) => n + c.charCodeAt(0), 0);
 	const days: NonNullable<StatisticsChart['data']['series']>['days'] = [];
 	const cumulative = { labeled: 0, reviewed: 0, accepted: 0, rejected: 0 };
 	let points = 90_000;
-	for (let day = start, n = 0; day <= end && n < 400; day = addDays(day, 1), n += 1) {
-		const seed = [...day].reduce((sum, char) => sum + char.charCodeAt(0) * 7, 0);
+	let opening = { ...cumulative, day: start, score: null };
+	let openingDisplayedScore = unsupported ? null : 300;
+	let totalActivity = 0;
+	for (let day = '2025-01-01'; day <= end; day = addDays(day, 1)) {
+		const seed = [...day].reduce((sum, char) => sum + char.charCodeAt(0) * 7, salt);
 		const quiet = seed % 6 === 0;
-		const scale = solo ? 1 : 5;
+		const scale = subject ? 1 : 5;
 		const daily = {
 			day,
 			labeled: quiet ? 0 : ((seed % 23) + 4) * scale,
@@ -316,6 +320,13 @@ function chart(query: URLSearchParams, unsupported: boolean): StatisticsChart {
 		cumulative.accepted += daily.accepted;
 		cumulative.rejected += daily.rejected;
 		points += daily.labeled * 100;
+		if (day < start) {
+			opening = { ...cumulative, day: start, score: null };
+			openingDisplayedScore = unsupported ? null : Math.floor(Math.sqrt(points));
+			continue;
+		}
+		totalActivity += daily.labeled + daily.reviewed;
+		if (quiet) continue;
 		days.push({
 			activityLevel: Math.min(4, Math.floor((daily.labeled + daily.reviewed) / 10)),
 			daily,
@@ -327,7 +338,7 @@ function chart(query: URLSearchParams, unsupported: boolean): StatisticsChart {
 		serverDay,
 		sampledAt,
 		policyVersion: 1,
-		scope: query.get('datasetId') ?? 'all',
+		scope: query.get('datasetId') ?? 'across accessible datasets',
 		scoringStatus: unsupported ? 'unsupportedScoringVersion' : 'supported',
 		unit: 'confirmed items, score hundredths, active human-revision annotations and recorded reviews',
 		data: {
@@ -335,9 +346,9 @@ function chart(query: URLSearchParams, unsupported: boolean): StatisticsChart {
 			scoringVersion: 1,
 			series: {
 				days,
-				opening: { day: start, labeled: 0, reviewed: 0, accepted: 0, rejected: 0, score: null },
-				openingDisplayedScore: unsupported ? null : 300,
-				totalActivity: cumulative.labeled + cumulative.reviewed
+				opening,
+				openingDisplayedScore,
+				totalActivity
 			},
 			throughput: query.get('datasetId')
 				? days.map((entry) => ({
@@ -388,7 +399,7 @@ export function statsHandlers(options: StatsOptions): HttpHandler[] {
 				serverDay,
 				sampledAt,
 				policyVersion: 1,
-				scope: id ?? 'all',
+				scope: id ?? 'across accessible datasets',
 				scoringStatus: options.unsupportedScoring ? 'unsupportedScoringVersion' : 'supported',
 				unit: 'eligible image-workflow pairs',
 				data: {

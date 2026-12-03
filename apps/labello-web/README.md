@@ -528,9 +528,17 @@ the overlay's URL state.
 - **Leaderboard** shows the server's podium with “and N tied”, exact points on
   demand, and paged rows with exact rank, value and unit. An unreadable
   scoring version hides scores only.
-- **Activity** charts daily confirmed items with a daily table holding every
-  value, and dataset throughput when scoped to one dataset. Days are UTC and
-  the server day decides the range.
+- Leaderboard and Activity share the selected UTC period, initially All time.
+  The calendar shows confirmed labeling and review activity for the signed-in
+  user, everyone in scope or a named contributor. Each cell has the day's
+  counts in the date selector and daily table. All time pages by calendar
+  year. When the server omits the earliest date, browsing starts in the
+  current year and earlier years remain available.
+- Contributor history starts with three people ranked for the chosen metric
+  and period. Search by name or select the whole ranking. Each line uses the
+  server's cumulative totals and opening balance. Choose a day to read the
+  values, including the sample size for acceptance. Dataset throughput counts
+  remain separate from per-person history.
 - The **touchline** on Inspect shares the progress read and opens Progress.
 - Reads sit under the dataset's (or the account's dataset list) query key, so
   `datasetChanged` and `resync` revalidate them, and they refresh after UTC
