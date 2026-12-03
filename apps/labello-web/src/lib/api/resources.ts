@@ -3,6 +3,9 @@ import type {
 	ChartQuery,
 	ChunkProgress,
 	ExportDiagnostics,
+	GeneratePredictions,
+	PredictionDryRun,
+	PredictionWorkflow,
 	ExportOptions,
 	ExportPreview,
 	SnapshotCatalog,
@@ -146,6 +149,18 @@ const decodeSnapshotCatalog = shaped<SnapshotCatalog>('snapshot catalog', {
 	omitted: 'array',
 	snapshots: 'array'
 });
+const decodePredictionWorkflow = shaped<PredictionWorkflow>('prediction workflow', {
+	workflowId: 'string',
+	name: 'string',
+	kind: 'string',
+	configId: 'string',
+	preparation: 'object'
+});
+const decodePredictionWorkflows = listOf('prediction workflows', decodePredictionWorkflow);
+const decodePredictionDryRun = shaped<PredictionDryRun>('prediction dry run', {
+	revision: 'string',
+	workflows: 'array'
+});
 const decodeCopied = (value: unknown): string => {
 	if (typeof value !== 'string') throw new TypeError('schema copy: expected the new dataset ID');
 	return value;
@@ -226,6 +241,14 @@ export interface Resources {
 			jobId: string,
 			page: { offset: number; limit: number }
 		): Promise<ApiResult<ExportDiagnostics>>;
+	};
+	predictions: {
+		/** Data admins: workflows bound to a prediction model, with preparation and latest run. */
+		list(datasetId: string): Promise<ApiResult<PredictionWorkflow[]>>;
+		/** Per-workflow counts, reusable predictions and blockers, with the revision to generate. */
+		dryRun(datasetId: string, workflowIds: string[]): Promise<ApiResult<PredictionDryRun>>;
+		/** 409 `staleRevision` when the selection changed since the dry run. */
+		generate(datasetId: string, body: GeneratePredictions): Promise<ApiResult<JobResource>>;
 	};
 	snapshots: {
 		catalog(datasetId: string): Promise<ApiResult<SnapshotCatalog>>;
@@ -434,6 +457,40 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 								params: { path: { dataset_id, job_id }, query: page }
 							}),
 						decodeExportDiagnostics
+					)
+				)
+		},
+		predictions: {
+			list: (dataset_id) =>
+				watched(
+					settle(
+						() =>
+							client.GET('/datasets/{dataset_id}/predictions', {
+								params: { path: { dataset_id } }
+							}),
+						decodePredictionWorkflows
+					)
+				),
+			dryRun: (dataset_id, workflowIds) =>
+				watched(
+					settle(
+						() =>
+							client.POST('/datasets/{dataset_id}/predictions/dry-run', {
+								params: { path: { dataset_id } },
+								body: { workflowIds }
+							}),
+						decodePredictionDryRun
+					)
+				),
+			generate: (dataset_id, body) =>
+				watched(
+					settle(
+						() =>
+							client.POST('/datasets/{dataset_id}/predictions/generate', {
+								params: { path: { dataset_id } },
+								body
+							}),
+						decodeJob
 					)
 				)
 		},

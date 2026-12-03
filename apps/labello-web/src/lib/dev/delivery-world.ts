@@ -1,12 +1,15 @@
 import { delay, http, HttpResponse, type HttpHandler } from 'msw';
 import type {
 	ExportDiagnostics,
+	PredictionDryRun,
+	PredictionWorkflow,
 	ExportOptions,
 	ExportPreview,
 	JobResource,
 	SnapshotCatalog,
 	SubmitExport
 } from '#lib/api/contract.js';
+import { running } from '#lib/delivery/jobs.js';
 import { imageId, statusOf, worldWorkflows, type WorldDataset } from './data-world.js';
 
 /**
@@ -27,6 +30,8 @@ export interface DeliveryOptions {
 	changedOnce?: boolean;
 	/** The archive would exceed the server's size limit. */
 	overQuota?: boolean;
+	/** The first generation meets a moved revision; the new estimate is the same. */
+	predictionStaleOnce?: boolean;
 }
 
 type Omitted = Extract<ExportDiagnostics['rows'][number], { omitted: unknown }>['omitted'];
@@ -70,6 +75,8 @@ export class DeliveryWorld {
 	#reopened = 0;
 	#next = 0;
 	#snapshots = new Map<string, SnapshotCatalog['snapshots']>();
+	#predictionVersion = 0;
+	#predictionStale = 0;
 
 	constructor(private readonly options: DeliveryOptions) {
 		const robots = options.datasets.find((dataset) => dataset.datasetId === 'robots');
@@ -207,6 +214,11 @@ export class DeliveryWorld {
 			next = { ...job, phase: 'scanning', progress: { processed, total } };
 			if (processed >= total && job.progress.processed >= total) {
 				next = { ...next, phase: 'finished', outcome: 'completed', cancelable: false };
+				if (job.kind === 'prelabel') {
+					next.payload = {
+						prelabel: { generated: total - 2, empty: 2, skipped: 0, failed: 0 }
+					};
+				}
 				if (job.kind === 'snapshot' && job.dataset) {
 					const rows = this.#snapshots.get(job.dataset) ?? [];
 					const createdAt = new Date().toISOString();
@@ -221,6 +233,54 @@ export class DeliveryWorld {
 		return next;
 	}
 
+	#predictionWorkflows(dataset: WorldDataset): PredictionWorkflow[] {
+		return worldWorkflows.map((workflow) => ({
+			workflowId: workflow.taskId,
+			name: workflow.name,
+			kind: workflow.type,
+			configId: workflow.type === 'skeleton' ? 'pose-small' : 'boxes-small',
+			runId: workflow.type === 'skeleton' ? null : `run-${dataset.datasetId}-1`,
+			updatedAt: workflow.type === 'skeleton' ? null : '2026-11-30T10:00:00Z',
+			preparation:
+				workflow.type === 'skeleton'
+					? { status: 'paused', scope: { workflowId: workflow.taskId, configId: 'pose-small' } }
+					: { status: 'prepared' }
+		}));
+	}
+
+	#estimate(dataset: WorldDataset, workflowIds: string[]): PredictionDryRun {
+		const busy = this.#jobs.some(
+			(job) => job.kind === 'prelabel' && job.dataset === dataset.datasetId && running(job)
+		);
+		const workflows = worldWorkflows
+			.map((workflow, position) => ({ workflow, position }))
+			.filter((entry) => workflowIds.includes(entry.workflow.taskId))
+			.map(({ workflow, position }) => {
+				let total = 0;
+				for (let index = 0; index < dataset.images; index += 1) {
+					if (statusOf(index, position) === 'pending') total += 1;
+				}
+				const paused = workflow.type === 'skeleton';
+				return {
+					workflowId: workflow.taskId,
+					total,
+					reusable: Math.floor(total / 4),
+					blockers: [
+						...(paused ? (['paused'] as const) : []),
+						...(busy ? (['jobActive'] as const) : [])
+					],
+					pausedScope: paused ? { workflowId: workflow.taskId, configId: 'pose-small' } : null,
+					runId: null
+				};
+			});
+		return {
+			revision: revisionOf(
+				JSON.stringify([dataset.datasetId, workflowIds, this.#predictionVersion])
+			),
+			workflows
+		};
+	}
+
 	handlers(): HttpHandler[] {
 		return [
 			http.post(api('/datasets/:datasetId/exports/dry-run'), async ({ params, request }) => {
@@ -229,6 +289,56 @@ export class DeliveryWorld {
 				const { options } = (await request.json()) as { options: ExportOptions };
 				await delay(150);
 				return HttpResponse.json(this.#build(dataset, options).preview);
+			}),
+			http.get(api('/datasets/:datasetId/predictions'), ({ params }) => {
+				const dataset = this.#dataset(params.datasetId);
+				return dataset
+					? HttpResponse.json(this.#predictionWorkflows(dataset))
+					: envelope(404, 'notFound', []);
+			}),
+			http.post(api('/datasets/:datasetId/predictions/dry-run'), async ({ params, request }) => {
+				const dataset = this.#dataset(params.datasetId);
+				if (!dataset) return envelope(404, 'notFound', []);
+				const { workflowIds } = (await request.json()) as { workflowIds: string[] };
+				await delay(120);
+				return HttpResponse.json(this.#estimate(dataset, workflowIds));
+			}),
+			http.post(api('/datasets/:datasetId/predictions/generate'), async ({ params, request }) => {
+				const dataset = this.#dataset(params.datasetId);
+				if (!dataset) return envelope(404, 'notFound', []);
+				const body = (await request.json()) as {
+					revision: string;
+					selection: { workflowIds: string[] };
+				};
+				await delay(120);
+				if (this.options.predictionStaleOnce && this.#predictionStale === 0) {
+					this.#predictionStale += 1;
+					this.#predictionVersion += 1;
+				}
+				const estimate = this.#estimate(dataset, body.selection.workflowIds);
+				if (estimate.revision !== body.revision) {
+					return envelope(409, 'conflict', [{ path: 'revision', code: 'staleRevision' }]);
+				}
+				this.#next += 1;
+				const total = estimate.workflows.reduce(
+					(sum, entry) => sum + entry.total - entry.reusable,
+					0
+				);
+				const job: JobResource = {
+					id: `prelabel-${this.#next}`,
+					kind: 'prelabel',
+					creator: this.options.creator,
+					dataset: dataset.datasetId,
+					cancelable: true,
+					phase: 'queued',
+					outcome: null,
+					recoverableAction: null,
+					diagnosticsLink: '',
+					progress: { processed: 0, total },
+					payload: { prelabel: { generated: 0, empty: 0, skipped: 0, failed: 0 } }
+				};
+				this.#jobs.unshift(job);
+				return HttpResponse.json(job);
 			}),
 			http.post(api('/jobs/export'), async ({ request }) => {
 				const body = (await request.json()) as SubmitExport;

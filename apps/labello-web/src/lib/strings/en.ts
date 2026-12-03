@@ -223,6 +223,10 @@ export const actionCopy = {
 		label: 'Cancel export',
 		description: 'Stop the running export of this dataset.'
 	},
+	generatePredictions: {
+		label: 'Generate predictions',
+		description: 'Run the prediction model on the chosen workflows’ images.'
+	},
 	createSnapshot: {
 		label: 'Create snapshot',
 		description: 'Copy this dataset’s labels, configuration and history as they are now.'
@@ -1791,4 +1795,85 @@ export const delivery = {
 	createFailed: 'The snapshot couldn’t be created. Try again.',
 	retry: 'Try again',
 	loading: 'Loading…'
+};
+
+export const predictions = {
+	title: 'Predictions',
+	intro:
+		'Generate model predictions ahead of labeling, so annotators start from a suggestion. Predictions that are still valid are reused.',
+	unavailable: {
+		title: 'No prediction service',
+		body: 'This server has no prediction service configured, so predictions can’t be generated.'
+	} satisfies Notice,
+	workflows: 'Workflows with a model',
+	noWorkflows: 'No workflow of this dataset is bound to a prediction model.',
+	loadFailed: 'The workflows couldn’t be loaded.',
+	loading: 'Loading…',
+	model: (config: string) => `Model ${config}`,
+	preparation: {
+		prepared: 'Prepared',
+		pending: 'Preparing',
+		failed: 'Preparation failed',
+		paused: 'Paused'
+	} as Record<string, string>,
+	lastRun: (when: string) => `Last run ${when}`,
+	estimate: 'What will be generated',
+	estimateRows: { total: 'Images', reusable: 'Already predicted', fresh: 'To generate' },
+	estimateFor: (name: string, total: number, reusable: number) =>
+		`${name}: ${formatCount(total)} ${total === 1 ? 'image' : 'images'}, ${formatCount(reusable)} reused`,
+	blockers: {
+		disabled: 'The workflow is disabled',
+		modelUnavailable: 'The model isn’t available',
+		modelIncompatible: 'The model doesn’t fit this workflow',
+		resultBytesLimit: 'The results would be too large',
+		generationFailed: 'The last generation failed',
+		paused: 'Predictions are paused for this workflow',
+		jobActive: 'A generation is already running',
+		noEligibleImages: 'No image needs predictions',
+		capacityReached: 'The server is at capacity; try later',
+		imagesUnavailable: 'images can’t be read',
+		resultLimit: 'predictions would exceed the result limit'
+	} as Record<string, string>,
+	blockerWithCount: (count: number, reason: string) => `${formatCount(count)} ${reason}`,
+	estimating: 'Updating the estimate…',
+	estimated: 'Matches the selection.',
+	estimateFailed: 'The estimate couldn’t be loaded. Change the selection to try again.',
+	blocked: {
+		noSelection: 'Choose at least one workflow.',
+		estimating: 'Waiting for the estimate.',
+		failed: 'The estimate couldn’t be loaded.',
+		blockers: 'Resolve what stops generation first.',
+		nothing: 'Every chosen image already has predictions.',
+		unavailable: 'This server has no prediction service.'
+	} as Record<string, string>,
+	changed: {
+		title: 'The estimate changed',
+		body: 'The dataset changed while you were choosing. Check the new estimate, then generate again.'
+	} satisfies Notice,
+	submitFailed: 'Generation couldn’t start. Try again.',
+	started: 'Generating predictions.',
+	runs: 'Recent runs',
+	noRuns: 'No predictions generated yet.',
+	runCounts: (generated: number, empty: number, skipped: number, failed: number) =>
+		`${formatCount(generated)} generated, ${formatCount(empty)} empty, ${formatCount(skipped)} skipped, ${formatCount(failed)} failed`
+};
+
+export const activity = {
+	label: 'Activity',
+	running: (count: number) => `Activity: ${formatCount(count)} running`,
+	idle: 'Activity: nothing running',
+	title: 'Activity',
+	empty: 'Nothing has run recently.',
+	failed: 'Activity couldn’t be loaded.',
+	kinds: {
+		import: 'Import',
+		export: 'Export',
+		ingest: 'Ingest',
+		prelabel: 'Predictions',
+		snapshot: 'Snapshot',
+		conversion: 'Conversion'
+	} as Record<string, string>,
+	open: (kind: string, where: string) => `${kind} in ${where}`,
+	progress: (processed: number, total: number | null | undefined) =>
+		total ? `${formatCount(processed)} of ${formatCount(total)}` : formatCount(processed)
 };

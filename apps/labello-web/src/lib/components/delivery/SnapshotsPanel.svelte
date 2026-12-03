@@ -89,7 +89,7 @@
 			answer.value,
 			...(list ?? []).filter((entry) => entry.id !== answer.value.id)
 		]);
-		void queries.invalidateQueries({ queryKey: jobsKey });
+		void queries.invalidateQueries({ queryKey: queryKeys.jobs(dataset.userId) });
 	}
 
 	const rows = $derived(catalog.data?.snapshots ?? []);

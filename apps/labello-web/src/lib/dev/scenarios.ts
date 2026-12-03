@@ -55,7 +55,8 @@ export const scenarioNames = [
 	'importStalled',
 	'exportStale',
 	'exportChanged',
-	'exportQuota'
+	'exportQuota',
+	'predictionsStale'
 ] as const;
 
 export type ScenarioName = (typeof scenarioNames)[number];
@@ -88,7 +89,8 @@ export const scenarioDescriptions: Record<ScenarioName, string> = {
 	importStalled: 'Server admin; the server accepts no bytes of an upload',
 	exportStale: 'Data admin; the dataset moves on once before Export, with the same outcome',
 	exportChanged: 'Data admin; an image is reopened between the preview and Export',
-	exportQuota: 'Data admin; the export would exceed the server’s archive size limit'
+	exportQuota: 'Data admin; the export would exceed the server’s archive size limit',
+	predictionsStale: 'Data admin; the dataset moves on once before Generate, with the same estimate'
 };
 
 export function isScenarioName(value: unknown): value is ScenarioName {
@@ -134,6 +136,8 @@ interface ScenarioAccount {
 	userId: string;
 	displayName: string;
 	canCreateDatasets: boolean;
+	/** The server has a prediction service. */
+	prelabelAvailable?: boolean;
 	datasets: DatasetSummary[];
 }
 
@@ -158,6 +162,7 @@ const administrator: ScenarioAccount = {
 	userId: 'scenario-admin',
 	displayName: 'Scenario admin',
 	canCreateDatasets: true,
+	prelabelAvailable: true,
 	datasets: [
 		{
 			datasetId: 'robots',
@@ -179,7 +184,7 @@ function sessionInfo(account: ScenarioAccount): SessionInfo {
 			updatedAt: '2026-01-01T00:00:00Z'
 		},
 		canCreateDatasets: account.canCreateDatasets,
-		prelabelAvailable: false,
+		prelabelAvailable: account.prelabelAvailable ?? false,
 		csrfToken: scenarioCsrfToken
 	};
 }
@@ -654,7 +659,8 @@ function dataHandlers(name: ScenarioName): HttpHandler[] {
 				creator: administrator.userId,
 				staleOnce: name === 'exportStale',
 				changedOnce: name === 'exportChanged',
-				overQuota: name === 'exportQuota'
+				overQuota: name === 'exportQuota',
+				predictionStaleOnce: name === 'predictionsStale'
 			}).handlers()
 		)
 		.concat(
@@ -744,6 +750,7 @@ function baseHandlers(name: ScenarioName, controls: ScenarioControls): HttpHandl
 		case 'exportStale':
 		case 'exportChanged':
 		case 'exportQuota':
+		case 'predictionsStale':
 			return [...session({ accounts: [administrator] }), ...server()];
 	}
 }

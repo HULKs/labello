@@ -146,3 +146,32 @@ test('Export previews and downloads a finished imported dataset; a snapshot join
 		.getAttribute('href');
 	expect((await page.request.get(archive!)).status()).toBe(200);
 });
+
+test('Predictions explain a server without a prediction service; Activity lists real jobs', async ({
+	page
+}) => {
+	await signIn(page);
+	const datasetId = 'predictions-live';
+	await seedDataset(page, datasetId, 2);
+	await page.goto(`/datasets/${datasetId}/admin/automation`);
+	await expect(page.getByRole('heading', { name: 'No prediction service' })).toBeVisible();
+	await expect(
+		page.getByText('No workflow of this dataset is bound to a prediction model.')
+	).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Generate predictions' })).toHaveAttribute(
+		'aria-disabled',
+		'true'
+	);
+
+	await page.goto(`/datasets/${datasetId}/admin/snapshots`);
+	await page.getByRole('button', { name: 'Create snapshot' }).click();
+	await expect(page.getByRole('table', { name: 'Snapshots' }).getByRole('row')).toHaveCount(2, {
+		timeout: 30_000
+	});
+	await page.getByRole('button', { name: /^Activity/ }).click();
+	await expect(
+		page
+			.getByRole('dialog', { name: 'Activity' })
+			.getByRole('link', { name: `Snapshot in Live ${datasetId}` })
+	).toHaveAttribute('href', `/datasets/${datasetId}/admin/snapshots`);
+});

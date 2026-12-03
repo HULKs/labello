@@ -486,6 +486,26 @@ is not built yet.
   one idempotency key per intended snapshot. The job's progress shows until
   the new snapshot joins the list.
 
+## Predictions and Activity
+
+Admin › Automation shows **Predictions** (`src/lib/components/predictions/`):
+the workflows bound to a model with their preparation and latest run, all
+prepared ones selected. Every selection change runs
+`POST /datasets/:id/predictions/dry-run`; counts and blockers (paused, job
+active, unavailable images and more) show inline per workflow. **Generate
+predictions** submits the estimate's revision; a 409 `staleRevision`
+estimates again silently and generates when the estimate is unchanged.
+Without a prediction service (`prelabelAvailable` false) the panel says so
+and Generate stays unavailable. Recent runs show progress and counts. Model
+configuration stays in the current app.
+
+The app bar's **Activity** indicator (`ActivityIndicator.svelte`) appears for
+accounts that can start jobs (dataset creators and data admins). It reads
+`GET /jobs`, shows how many run, and opens a list linking each job to its
+screen. Stream job events revalidate it, starting a job invalidates every job
+read of the account, and it polls only while something runs. It is hidden
+below the `sm` breakpoint, like Statistics.
+
 ## Content Security Policy
 
 `build/index.html` boots the app with an inline `<script>` that SvelteKit
@@ -555,6 +575,7 @@ production builds, which `npm run check:bundle` enforces.
 | `exportStale`      | As `dataAdmin`; the dataset moves on once before Export, with the same outcome                                           |
 | `exportChanged`    | As `dataAdmin`; an image is reopened between the preview and Export                                                      |
 | `exportQuota`      | As `dataAdmin`; the export would exceed the server's archive size limit                                                  |
+| `predictionsStale` | As `dataAdmin`; the dataset moves on once before Generate, with the same estimate                                        |
 
 Tests hold a tab's `GET /me`, `POST /logout`, local sign-in or box
 confirmation by setting `labello.dev.hold.me`, `.logout`, `.login` or
@@ -584,7 +605,8 @@ screens (`src/lib/dev/data-world.ts`): `ds` with 240 images, `archive` with
 configuration, with statistics derived from them (`src/lib/dev/stats-world.ts`)
 an import and schema-copy server (`src/lib/dev/import-world.ts`) whose
 jobs survive a reload within the tab, and exports and snapshots
-(`src/lib/dev/delivery-world.ts`) whose jobs advance on every read.
+(`src/lib/dev/delivery-world.ts`), including prediction runs, whose jobs
+advance on every read. The scenario administrator has a prediction service.
 
 ## Live mode
 

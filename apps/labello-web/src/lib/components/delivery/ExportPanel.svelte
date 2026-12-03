@@ -119,7 +119,7 @@
 			job,
 			...(list ?? []).filter((entry) => entry.id !== job.id)
 		]);
-		void queries.invalidateQueries({ queryKey: jobsKey });
+		void queries.invalidateQueries({ queryKey: queryKeys.jobs(dataset.userId) });
 	}
 
 	async function cancel() {
@@ -129,7 +129,7 @@
 			feedback.toast(copy.submitFailed, { tone: 'error' });
 			return;
 		}
-		void queries.invalidateQueries({ queryKey: jobsKey });
+		void queries.invalidateQueries({ queryKey: queryKeys.jobs(dataset.userId) });
 	}
 
 	const omissions = $derived(

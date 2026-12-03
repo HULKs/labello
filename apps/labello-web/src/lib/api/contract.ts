@@ -106,6 +106,10 @@ export type SnapshotCatalog = Schemas['SnapshotCatalog'];
 export { default as recordedDeliveryActivity } from '../../../../../crates/labello-contract/fixtures/export-snapshot-activity.json';
 
 export type PredictionDryRun = Schemas['PredictionDryRun'];
+export type PredictionEstimate = Schemas['PredictionEstimate'];
+export type PredictionBlocker = Schemas['PredictionBlocker'];
+export type PredictionWorkflow = Schemas['PredictionWorkflow'];
+export type GeneratePredictions = Schemas['GeneratePredictions'];
 export { default as predictionSelectionFixture } from '../../../../../crates/labello-contract/fixtures/prediction-selection.json';
 
 export type QueueChoices = Schemas['QueueChoices'];
