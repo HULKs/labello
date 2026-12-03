@@ -683,7 +683,10 @@ A structural edit appends a revision and a mapping between adjacent revision
 pins. The mapping names a destination or an explicit drop for every old slot
 and lists every added slot. A retired slot ID cannot recur in later revisions. Two old slots cannot claim the same destination.
 Presentation edits keep the pin. A candidate history must retain every
-previously published revision and mapping as a prefix.
+previously published revision and mapping as a prefix. A data administrator
+can append the layout, adjacent mapping and current presentation through the
+task's template configuration resource. The config writer validates and
+publishes the new layout and history together under its write lock.
 
 A legacy workflow assignment fingerprint can establish the baseline if a
 candidate task definition reproduces the recorded fingerprint. The reader

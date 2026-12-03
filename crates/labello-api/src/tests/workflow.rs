@@ -3115,4 +3115,147 @@ async fn v4_admin_pose_configuration_pins_new_work_and_preserves_history() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
         assert_eq!(error["fieldErrors"][0]["code"], "pinnedTemplate");
     }
+    let path = "/datasets/ds/configuration/templates/new-pose";
+    upload_test_image(&app, "prior.png", &png_bytes(7, 9)).await;
+    let metadata = f.repository.load_dataset().await.unwrap();
+    let old_image = metadata
+        .images
+        .keys()
+        .find(|image| *image != &f.image_id)
+        .unwrap()
+        .clone();
+    let task = metadata.task(&"new-pose".into()).unwrap();
+    let old_pose = AnnotationVersion::native(
+        "prior-pose".into(),
+        task.task_id.clone(),
+        task.class_ids[0].clone(),
+        AnnotationType::Skeleton,
+        serde_json::from_value(json!({"type":"skeleton","geometry":{"keypoints":[
+            {"name":"nose","state":"visible","point":{"x":0.2,"y":0.4}}
+        ]}}))
+        .unwrap(),
+        "admin".into(),
+        now(),
+    );
+    append_test_event(
+        &app,
+        &old_image,
+        json!({"kind":"annotation_version_created","annotation":old_pose}),
+    )
+    .await;
+    let old_events = f.repository.load_events(&old_image).await.unwrap();
+    let (status, before) = import_json_request(&app, "GET", path, "admin", None, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let history = f.repository.load_events(&f.image_id).await.unwrap();
+    let mut layout = before["history"]["revisions"][0]["layout"].clone();
+    layout["keypoints"] = json!([{"name":"ear","required":false},{"name":"nose","required":false}]);
+    let change = json!({"expectedRevision":before["expectedRevision"],"expectedPin":before["currentPin"],
+        "change":{"kind":"revision","layout":layout,"previous":{"nose":{"kind":"keep","slot":"nose"}},"added":["ear"],"presentation":{}}});
+    let state = ApiState::new(f._temp.path());
+    let session = state.create_session(UserId::from("admin")).unwrap();
+    let without_csrf = production_router(state)
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(path)
+                .header(
+                    header::COOKIE,
+                    format!("labello_session={}", session.cookie),
+                )
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(change.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(without_csrf.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response_json(without_csrf).await["code"], "csrfFailure");
+    let mut wrong_pin = change.clone();
+    wrong_pin["expectedPin"]["revision"] = "0".repeat(64).into();
+    let (status, error) = import_json_request(&app, "PUT", path, "admin", None, wrong_pin).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error["fieldErrors"][0]["path"], "expectedPin");
+    for (method, body) in [("GET", Value::Null), ("PUT", change.clone())] {
+        let (status, error) =
+            import_json_request(&app, method, path, "annotator", None, body).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(error["code"], "forbidden");
+    }
+    let mut wrong = change.clone();
+    wrong["change"]["added"] = json!([]);
+    assert_eq!(
+        import_json_request(&app, "PUT", path, "admin", None, wrong)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let apply = || import_json_request(&app, "PUT", path, "admin", None, change.clone());
+    let (first, second) = tokio::join!(apply(), apply());
+    let (winner, stale) = if first.0 == StatusCode::OK { (first, second) } else { (second, first) };
+    assert_eq!(winner.0, StatusCode::OK);
+    assert_eq!(stale.0, StatusCode::CONFLICT);
+    let saved = winner.1;
+    assert_eq!(
+        saved["history"]["revisions"][0],
+        before["history"]["revisions"][0]
+    );
+    assert_eq!(
+        saved["history"]["mappings"][0]["from"],
+        before["currentPin"]
+    );
+    assert_eq!(saved["history"]["mappings"][0]["to"], saved["currentPin"]);
+    assert_eq!(
+        import_json_request(&app, "PUT", path, "admin", None, change)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let display = json!({"expectedRevision":saved["expectedRevision"],"expectedPin":saved["currentPin"],
+        "change":{"kind":"presentation","presentation":{"ear":{"label":"Ear","color":"#11AA44","description":"Optional"}}}});
+    let (status, updated) = import_json_request(&app, "PUT", path, "admin", None, display).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["currentPin"], saved["currentPin"]);
+    assert_eq!(
+        updated["history"]["revisions"],
+        saved["history"]["revisions"]
+    );
+    assert!(f.repository.load_events(&f.image_id).await.unwrap() == history);
+    upload_test_image(&app, "fresh.png", &png_bytes(11, 7)).await;
+    let (status, fresh) = import_json_request(
+        &app,
+        "POST",
+        "/datasets/ds/work-items/claim",
+        "annotator",
+        None,
+        json!({"selection":{"taskId":"new-pose","kind":"annotation","variant":"overview"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{fresh}");
+    assert!(fresh["assignmentId"].is_string());
+    assert_ne!(fresh["assignmentId"], assignment["assignmentId"]);
+    let old_state = f.repository.rebuild_image_state(&old_image).await.unwrap();
+    let pin = &old_state.pose_history.as_ref().unwrap().annotations[&old_pose.annotation_id][&1];
+    assert_eq!(
+        serde_json::to_value(pin.pin().unwrap()).unwrap(),
+        before["currentPin"]
+    );
+    assert_eq!(pin.layout.keypoints.len(), 1);
+    assert_eq!(pin.layout.keypoints[0].name, "nose");
+    assert_eq!(
+        old_state
+            .current_annotation(&old_pose.annotation_id)
+            .unwrap()
+            .geometry,
+        old_pose.geometry
+    );
+    let events = f.repository.load_events(&old_image).await.unwrap();
+    assert!(events.starts_with(&old_events));
+    assert_eq!(replay_every_prefix(&old_image, &events), old_state);
+    for (item, expected) in [(assignment, before), (fresh, updated)] {
+        let image = ImageId::from(item["imageId"].as_str().unwrap());
+        let id = labello_domain::AssignmentId::from(item["assignmentId"].as_str().unwrap());
+        let state = f.repository.rebuild_image_state(&image).await.unwrap();
+        let pin = state.pose_history.unwrap().assignments[&id].pin().unwrap();
+        assert_eq!(serde_json::to_value(pin).unwrap(), expected["currentPin"]);
+    }
 }

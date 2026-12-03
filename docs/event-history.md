@@ -329,7 +329,9 @@ revision. Imports and human geometry repairs by a data administrator omit the
 assignment. A repair preserves the object's last recorded template revision,
 or uses the task's current revision when the object has no pin. Replay keeps the association by
 annotation ID and version. Each final skeleton must have the pinned slot order and obey its
-visibility and optionality rules.
+visibility and optionality rules. Appending a structural template revision is a
+configuration change. Later assignments capture the new pin. Replaying earlier
+assignments and authored versions uses their recorded pins.
 
 On `DraftSaved` or `EditsSaved`, the field holds one pinned draft per skeleton
 in payload order. Each draft records a slot array in the pinned order.

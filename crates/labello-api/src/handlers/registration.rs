@@ -343,6 +343,18 @@ fn documented_routes(
             }),
         )
         .api_route(
+            "/datasets/{dataset_id}/configuration/templates/{task_id}",
+            get_with(admin_template::get, |op| {
+                op.id("getPoseTemplate").security_requirement("session")
+            })
+            .put_with(admin_template::save, |op| {
+                contract::csrf_header(op)
+                    .id("savePoseTemplate")
+                    .security_requirement("session")
+                    .response::<409, Json<labello_contract::ErrorEnvelope>>()
+            }),
+        )
+        .api_route(
             "/datasets/{dataset_id}/schema-preview",
             get_with(admin_config::preview, |op| {
                 op.id("previewSchema").security_requirement("session")
