@@ -22,6 +22,7 @@ until the operator signs them off for one exact tag and commit.
 | Production data | Upgrade a stopped copy of **every** production dataset and compare it with the deployed release's replay | Generated fixtures only |
 | Production guest | TLS, GitHub sign-in, deep links, missing files, API errors and live events through the real Caddy | Not run |
 | Backup and restore | A verified full-root backup, a timed complete restore, and the previous release running on the restored data. Include interruptions before and after admission | Transaction tests only |
+| Release image | Build and publish the image from the candidate, [verify its exact digest](#release-compiler-and-image-verification) and set `LABELLO_RELEASE_BUILD_IMAGE` | Not built |
 | Approval | A named operator and go/no-go owner approve the exact tag and commit | Not given |
 
 Record results privately with the candidate commit, versions, counts and outcomes.
