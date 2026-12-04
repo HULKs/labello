@@ -251,8 +251,8 @@ transport boundary, or supports an editable draft.
 | Storage parsing and planning | YOLO/COCO parsing, normalized IR, diagnostics, mappings, and deterministic IDs | `crates/labello-storage/src/import/formats/`, `crates/labello-storage/src/import/ir.rs`, `crates/labello-storage/src/import/planning.rs` |
 | Storage publication | Dataset build, verification, no-replace publication, recovery, and durable jobs | `crates/labello-storage/src/import/builder/`, `crates/labello-storage/src/import/publication.rs`, `crates/labello-storage/src/import/recovery.rs` |
 | API | Authentication, bootstrap-admin authorization, idempotency, safe errors, control records, and DTO adaptation | `crates/labello-api/src/handlers/imports/` |
-| Client | Stable wire enums, requests, responses, and the closed `LabelloApi` capability | `crates/labello-client/src/import.rs` |
-| UI | Editable drafts, local guidance, request ownership, recovery, polling, upload, and stage rendering | `crates/labello-ui/src/import_flow/`, `crates/labello-ui/src/live/` |
+| Wire types | Stable enums, requests and responses | `crates/labello-wire/src/import.rs` |
+| Web client | Folder upload, import session, editable draft and findings | `apps/labello-web/src/lib/import/`, `apps/labello-web/src/lib/components/import/` |
 
 `ImportService` is the storage facade. The API does not read job files or
 construct persisted events directly. The UI does not infer durable lifecycle

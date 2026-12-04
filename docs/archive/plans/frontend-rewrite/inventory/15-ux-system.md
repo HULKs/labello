@@ -4,7 +4,7 @@
 
 Labello has three dataset work destinations: Annotate, Review and Inspect. Dataset administration is a separate role-gated utility. Setup owns sign-in, dataset selection and creation. [Navigation dispatch](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/crates/labello-ui/src/setup.rs#L761)
 
-Statistics is an overlay with an independent dataset scope. A reviewer can check rankings and resume on the same object with the same unsent edits and zoom. [Statistics contract](../../../../ui-design-guidelines.md#screen-patterns)
+Statistics is an overlay with an independent dataset scope. A reviewer can check rankings and resume on the same object with the same unsent edits and zoom. [Statistics contract](https://github.com/HULKs/labello/blob/0ce87b731dbcf162cd9f4c981a9ce5fd025f9b4b/docs/ui-design-guidelines.md#screen-patterns)
 
 The work shell gives the canvas the remaining space after the context bar, workflow selector, inspector and bottom decisions. The sides become blocking drawers before the canvas becomes unusable. [Layout contract](../../../../ui-design-guidelines.md#layout)
 

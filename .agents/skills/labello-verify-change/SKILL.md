@@ -49,7 +49,6 @@ affected loading, stale, disabled and error states across the viewport and
 zoom matrix in the [web README](../../../apps/labello-web/README.md).
 Check visual evidence against the exact revision and the PR capture rules.
 Use Vitest component and logic tests to isolate failures seen in a flow.
-Apply legacy egui checks from the verification profiles when legacy crates change.
 
 ## Return the verdict
 

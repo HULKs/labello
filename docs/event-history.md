@@ -186,8 +186,8 @@ history and the replayed current state.
 The server-owned version-3 `work_returned_to_review` event stores the complete
 request and captured workflow definitions. The event envelope identifies the
 image, actor, role and server timestamp; the request retains the reason and
-explicit workflow selection. This is the audit source for later reason
-notifications. The inspector does not implement those notifications.
+explicit workflow selection. Review displays the reason. Labello sends no
+notification.
 
 One image transaction validates the complete selection and appends one event.
 Replay checks the exact prior sequence, completed states, approval configuration,

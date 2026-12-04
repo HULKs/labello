@@ -20,7 +20,7 @@ Turn a prompt-supplied concern into a clear, evidence-backed GitHub issue. Prese
 
 1. Check `git status` and preserve unrelated worktree changes.
 2. Trace the relevant code, tests, callers, state transitions, and normative current documentation. Use code and tests as the current-behavior authority.
-3. Reproduce or verify the behavior proportionally to the issue. Use deterministic UI tests, the native inspector, or the browser for visual and interaction issues when practical.
+3. Reproduce or verify the behavior proportionally to the issue. Use the web client's scenarios or the browser for visual and interaction issues when practical.
 4. Distinguish confirmed behavior from inference. Separate adjacent product-policy questions instead of silently broadening scope.
 5. Keep the issue at the narrowest complete owner and search GitHub again with the refined terminology.
 

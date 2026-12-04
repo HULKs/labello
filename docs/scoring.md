@@ -85,12 +85,8 @@ its selection durably. The first activation starts at that request/submission
 timestamp, never before scoring was enabled. Subsequent selections expire at the
 next `:00`, `:20`, or `:40` boundary. Selection persists across restart and stays
 fixed during the interval even when backlog or configuration changes. Unused
-intervals require no background worker. The annotation workflow selector
-highlights the boosted workflow with an amber glow and rim, with a brief
-shimmer on activation or interaction. Tooltips and accessible descriptions
-identify the boosted workflow without displaying its percentage or remaining
-time. Failed statistics refresh hides the highlight, and an expired focus is
-never shown as active.
+intervals require no background worker. The workspace names the boosted workflow's
+bonus and its UTC expiry while the interval is active.
 
 The bonus encourages balanced completion across tasks. It does not change
 assignment order or guarantee that nearly complete images are selected first.
@@ -116,19 +112,10 @@ event migration is required.
 
 ## Leaderboard
 
-Score is the primary leaderboard metric: its full-width podium leads Statistics,
-stays expanded on mobile, and precedes rankings and daily activity. Other metric
-highlights sit in a secondary disclosure, with their chart cards stacked on
-mobile and explicit empty states for categories without ranked activity.
-Score comes first in the sorting and
-history metric choices and remains the default. Compact rankings use a sort picker
-and direction button, with score-first summaries wrapping under contributor names.
-The mobile podium stays visible with less vertical space. Its displayed value is
+Score is the default leaderboard metric. Its displayed value is
 `floor(10 * sqrt(points))`; sorting and ties use exact underlying points so display
 rounding cannot reorder contributors. Negative selected-period totals use the same
 compression with a negative sign. Period totals include rewards and deductions
 on their event dates; history graphs retain the existing cumulative-through-day
-semantics. The podium keeps three slots and reports how many additional contributors tie with its last slot. Exact score hundredths are available on the podium. The UI shows one score, without a pending balance, plus today's label
-count, next daily tier, and multiplier. The existing activity and acceptance
-metrics remain available. Older servers without scoring support are explicitly
-identified rather than displayed as zero scores.
+semantics. The podium keeps three slots and reports how many additional contributors tie with its last slot. Exact score hundredths are available on the podium.
+An unreadable scoring version hides scores and leaves other metrics available.

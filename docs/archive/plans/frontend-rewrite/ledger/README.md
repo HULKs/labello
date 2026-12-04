@@ -23,7 +23,7 @@ A **keep** case exercises the baseline observation under its recorded role. **Ch
 
 Each successor case has a roadmap package number and stable case ID. The case names the expected behavior at its owning package. For example, 44/API-003 runs the readiness probe against a healthy and a damaged disposable root. Keep the role, fixture setup and assertion together when porting a case. Replace the case reference with its executable test location when the owning package lands.
 
-Fixture names such as `prelabel-boxes`, `import-ready` and `review-correction` identify starting states from the [inspector preset catalog](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/apps/egui-mcp-inspector/README.md). Set up the condition named in the baseline or expectation before performing the action. Axum fixture names refer to the test families listed in the [route inventory](../inventory/14-api-contract.md). Those families supply disposable repositories and authenticated operations for backend cases. Setup for export lives in the export handler's tests.
+Fixture names such as `prelabel-boxes`, `import-ready` and `review-correction` identify starting states from the retired client's inspector. The [crosswalk](presets.md) lists them. Set up the condition named in the baseline or expectation before performing the action. Axum fixture names refer to the test families listed in the [route inventory](../inventory/14-api-contract.md). Those families supply disposable repositories and authenticated operations for backend cases. Setup for export lives in the export handler's tests.
 
 ## Compatibility evidence
 
@@ -50,7 +50,7 @@ Integration `e0d6f109faf5f488648c7b0be04dcdfc37d4bf5b` includes the accepted Ins
 
 ### Accepted consumer evidence
 
-At integration `70e29fe222edc2a12c187b29ca39684037daead8`, 24 of the 34 previously pending rows have evidence for their successor operation. The final column of [the ledger](parity.tsv) names the tracked owners and tests for each row. This reconciliation uses the accepted package checks.
+At integration `5f5521ae4e2483070e1c1bacbce320d6084ce34e`, 25 of the 34 previously pending rows have evidence for their successor operation. The final column of [the ledger](parity.tsv) names the tracked owners and tests for each row. This reconciliation uses the accepted package checks.
 
 | Rows | Observed outcome and accepted evidence |
 | --- | --- |
@@ -62,12 +62,13 @@ At integration `70e29fe222edc2a12c187b29ca39684037daead8`, 24 of the 34 previous
 | REV-04, CST-16, API-046 | Review renders the current workflow submitter and completes a correction. The mounted test distinguishes missing attribution from a failed lookup and retires late results. The annotation scenario fails the separate reasons read and checks that confirmation stays available. [#292](https://github.com/HULKs/labello/pull/292), [#299](https://github.com/HULKs/labello/pull/299) |
 | REV-19 | Previous reopens the latest eligible visit from the exhausted pass, redisplays the effective approval and recovers a lost reply using the same operation. Router and history tests cover independence, restart, grant loss and forward navigation. [#296](https://github.com/HULKs/labello/pull/296), [#299](https://github.com/HULKs/labello/pull/299) |
 | IMP-22, API-097 | The live imports reload, publish and read back ordered point states and envelope geometry. Paged examples show twelve duplicate occurrences across two pages, then restart at page one after a policy change. The router scopes examples to the owned job. [#292](https://github.com/HULKs/labello/pull/292), [#298](https://github.com/HULKs/labello/pull/298) |
+| ADM-16 | Admin edits a pinned template and requires a confirmed mapping for a structural change. Existing poses reopen with their recorded slot order. [#295](https://github.com/HULKs/labello/pull/295), [#300](https://github.com/HULKs/labello/pull/300) |
 
-### Remaining WP41 rows before cutover
+### Remaining rows before release
 
 | Rows | Remaining action |
 | --- | --- |
-| ADM-16, SKL-06/35 | The mapped revision API and historical-pin editing journey are accepted. The Admin consumer in #300 is still under review at this base. Qualify its mapping controls and read-only handling for an ambiguous historical layout before closing these rows. [#295](https://github.com/HULKs/labello/pull/295), [#300](https://github.com/HULKs/labello/pull/300) |
+| SKL-06/35 | Show that a pose with an **ambiguous** historical layout opens read-only. The accepted tests cover unambiguous pinned layouts. [#295](https://github.com/HULKs/labello/pull/295), [#300](https://github.com/HULKs/labello/pull/300) |
 | MIG-12 | GuidePanel renders the frozen source version and an exclusion note for a displayed guide. Verify that selecting an already excluded guide **before** Revisit shows that guide’s saved note, revision and disposition and allows returning without a write. The accepted live revisit starts with two posed guides. [#297](https://github.com/HULKs/labello/pull/297) |
 | IMP-18 | Blocking severity, bounded examples, refreshed findings and renewed consent are covered. Verify that a finding identifies its affected mapping row by stable ID and that editing that row refreshes its impact count. The demonstrated example starts in the job-wide findings list. [#298](https://github.com/HULKs/labello/pull/298) |
 | IMP-20 | Edited class/workflow identities and collision checks are covered. The parser chooses the shared default colour by index and storage tests enforce the task limit. Verify the initial colours of multiple import rows in class order and the edited colour validation in that same mapping flow. [#298](https://github.com/HULKs/labello/pull/298) |
@@ -75,7 +76,7 @@ At integration `70e29fe222edc2a12c187b29ca39684037daead8`, 24 of the 34 previous
 | STA-17 | Compare the workspace streak and across-accessible-datasets rankings streak for the same actor against the server UTC date and goals. The live header checks its own totals. The contributor comparison exercises chart values. [#287](https://github.com/HULKs/labello/pull/287), [#288](https://github.com/HULKs/labello/pull/288) |
 | STA-21/22 | Contributor selection, shared periods, cumulative history, daily counts and the earliest activity year have integrated evidence. Complete keyboard traversal of chart values and spoken equivalents in Firefox with NVDA on Windows. [#288](https://github.com/HULKs/labello/pull/288), [#299](https://github.com/HULKs/labello/pull/299) |
 
-WP42 still requires measurements against the ceilings on target hardware. WP43 retains the remaining integrated panel checks and physical Windows/NVDA, iPad/Pencil, zoom, mouse and trackpad runs. WP44 requires the stopped production copy, real guest, OAuth, TLS and release rehearsal gates. The 36 WP45 removal candidates still need absence checks on the cutover build. These gates remain open for the WP45/46 handoff.
+WP42 still requires measurements against the ceilings on target hardware. WP43 retains the remaining integrated panel checks and physical Windows/NVDA, iPad/Pencil, zoom, mouse and trackpad runs. WP44 requires the stopped production copy, real guest, OAuth, TLS and release rehearsal gates. The 36 WP45 removal candidates still need absence checks on the cutover build. The current list is in the [release gates](../../../../deployment.md#release-gates).
 
 ### Generated cutover copy
 

@@ -60,10 +60,9 @@ Retarget dependent PRs when prerequisites merge, preserving only the intended
 issue diff and rerunning checks for changed heads or bases. Do not rewrite a
 published branch without authorization for that rewrite.
 
-Allocate separate runtime data, server ports, browser profiles, MCP server
-processes, and evidence directories for concurrent drivers. Follow the
-[inspector guide](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/apps/egui-mcp-inspector/README.md#parallel-agents)
-for headless execution and connection isolation. Use the assigned checkout's
+Allocate separate runtime data, server ports, browser profiles and evidence
+directories for concurrent drivers. The web test commands pick free ports
+([live mode](../apps/labello-web/README.md#live-mode)). Use the assigned checkout's
 build, and limit concurrent builds to the machine's available CPU and memory.
 
 ## Verify each pr and the combined group

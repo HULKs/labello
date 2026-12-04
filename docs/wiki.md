@@ -11,7 +11,7 @@ them with the code they describe; direct wiki edits are replaced on publication.
 | `README.md` | Project overview, quick start, navigation, principal limitations | Overview |
 | `docs/README.md` | Complete current-documentation index | Home |
 | Current `docs/*.md` | User guides and technical references | Named wiki pages |
-| `CONTRIBUTING.md`, inspector and guest READMEs | Contributor, inspection, and provisioning instructions | Named wiki pages |
+| `CONTRIBUTING.md`, web client and guest READMEs | Contributor, client, and provisioning instructions | Named wiki pages |
 | `docs/archive/` | All plans, feature drafts, target specification, historical records | Never |
 | `AGENTS.md`, `.agents/skills/` | Repository agent instructions | Never |
 | `docs/wiki.json` | Explicit source/page list and sidebar groups | Drives publication |

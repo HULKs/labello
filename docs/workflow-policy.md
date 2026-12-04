@@ -50,7 +50,7 @@ role enforcement, assignment completion, and the event batch written after a
 review.
 
 Keep planners specific to their policy. A planner is extracted
-only when it is independent of Axum, filesystem access, client DTOs, egui, and
+only when it is independent of Axum, filesystem access, transport DTOs, and
 authorization context.
 
 ## Repository transaction boundary

@@ -1,23 +1,16 @@
 # Labello web client
 
-The Svelte 5 and TypeScript client of the frontend rewrite. It is under
-construction and not deployed: the egui client in `apps/labello-wasm` remains
-the product until cutover. Today it implements the session shell, routes and
-identity, and the bounding-box Objects pass slice on the tab-scoped work
-routes: acquire, display, take over, edit the box with keyboard fields, save
-drafts on this device and on the server, and confirm, with every acquisition
-outcome. The claimed object's image shows in the shared canvas viewport, view
-only.
+The Svelte 5 and TypeScript client for Labello. It is a release candidate and is not
+deployed yet; see the [release gates](../../docs/deployment.md#release-gates). This page
+is for developers. The [documentation index](../../docs/README.md) lists the user guides.
 
 ## Stack
 
 - **SvelteKit in single-page mode** with `@sveltejs/adapter-static`
   (`fallback: 'index.html'`, `ssr = false`). The output is a static bundle with
-  hashed immutable assets under `_app/immutable/`. At cutover, Caddy serves it
-  on the same origin as `/api` and falls back to `index.html` for history
-  routes (F4). That Caddy fallback and the immutable-asset cache headers are
-  cutover work (packages 28 and 44); the current deployment does not serve this
-  bundle. There is no Node server in production. SvelteKit was chosen over a plain
+  hashed immutable assets under `_app/immutable/`. [Caddy](../../docs/deployment.md#caddy) serves it on the same
+  origin as `/api` and returns `index.html` for application routes. There is no
+  Node server in production. SvelteKit was chosen over a plain
   Vite router for typed route parameters, `beforeNavigate` for the shared
   draft and lease decision path, and shallow routing for the query-state
   Statistics and Settings overlays (area 15).
@@ -56,8 +49,7 @@ screens. A dataset event, reconnect or UTC rollover refreshes the sample.
   `/imports/:jobId`, `/datasets/:id` (opens the first screen the roles reach),
   `/datasets/:id/annotate`, `/review`, `/inspect` and
   `/datasets/:id/admin/{overview,people,schema,automation,images,snapshots,exports}`.
-  Screens whose content belongs to later packages render a placeholder behind
-  their real gate. `src/lib/navigation/access.ts` decides each gate from the
+  `src/lib/navigation/access.ts` decides each gate from the
   session and `GET /datasets`: Annotate needs annotator, Review reviewer,
   Inspect any role, Admin data admin, creation routes a server administrator.
   The client only hides and redirects; every read is authorized by the server,
@@ -73,13 +65,13 @@ screens. A dataset event, reconnect or UTC rollover refreshes the sample.
   (`?stats=<datasetId|all>`, `?settings`) through SvelteKit shallow routing.
   The route underneath never remounts: Back, Escape and Close all close the
   overlay, return focus to the control that opened it and restore the page's
-  scroll position. Their content arrives with packages 36 and 40.
+  scroll position.
 - **Account boundary** (`identity/identity.svelte.ts`). Every read that only
   one account may see is cached under `['account', userId]`. When the tab's
   account changes (sign-out, expiry, another tab signing in as someone else),
   the previous account's queries are cancelled and removed, the work
   coordinator stops, and the `DraftOwnership` seam is told. Drafts are never
-  deleted for an account change; package 29 implements the seam. Tabs
+  deleted for an account change. Tabs
   announce their own sign-in and sign-out on a BroadcastChannel that carries
   no identity. A sibling at once hides every account-scoped screen, the
   account menu and the dataset pill, suspends its work and the event stream,
@@ -191,7 +183,7 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   edit generation. It records how far the server got and never replaces newer
   local edits.
 - **Device drafts.** `src/lib/drafts/` is a new IndexedDB schema
-  (`labello-drafts`, F5); egui records are never read (A6). A record's key
+  (`labello-drafts`, F5); drafts from the previous client are never read (A6). A record's key
   is the server origin, user, dataset, task, kind, pass, image, object, and
   the lease: assignment and generation (schema 2). A tab writes only under
   its own lease and reads back only that key. A record the server has not
@@ -249,7 +241,7 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   leaves its work while the session exists, and `saveBarrier()` before a
   managed build reload. The shell registers `workSessionGuard(work)`
   (`src/lib/work/session-barrier.ts`) with `barrier.guard`; it implements
-  package 28's `SessionGuard`
+  the `SessionGuard`
   (`src/lib/work/session-guard.ts`): `state()` (`clear`, `saving` or
   `unsaved`), and `saveBarrier()` and `prepareSessionChange()` resolving to
   `{ ok: true }` or `{ ok: false, reason: 'unsaved' | 'failed' }`, never by
@@ -264,7 +256,7 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
 ## Annotation workspace
 
 `/datasets/{id}/annotate` and `/datasets/{id}/review` mount one workspace,
-`src/lib/components/work/WorkWorkspace.svelte` (packages 32 and 33):
+`src/lib/components/work/WorkWorkspace.svelte`:
 
 - **Layout.** The Workflow panel (workflows grouped by class, with Objects
   and Overview links, image counts, "last workflow on" and "needs review
@@ -429,8 +421,8 @@ scale + offset`); the image, the overlay and hit testing all use it, so
   `BoxGeometryFields` edits x, y, width and height in original pixels.
 - **Image loading.** `image-source.svelte.ts` fetches the Data Saver preview
   (`encoded-preview?profile=data_saver_v1`) and, on the explicit Load original
-  detail action (`L`), the original (`detail`). Both are legacy routes outside
-  the generated contract; the cutover must keep them. Sizes are bounded (16 MiB
+  detail action (`L`), the original (`detail`). Both routes are
+  outside the generated contract. Sizes are bounded (16 MiB
   preview, 64 MiB and 32 megapixels original), decoded dimensions are checked
   against the server's headers, the previous picture stays until the next one
   has decoded, and every object URL is revoked.
@@ -445,7 +437,7 @@ scale + offset`); the image, the overlay and hit testing all use it, so
   `e2e/canvas-perf.e2e.ts` measures dense scenes there: hit-test time, input
   to next frame, dropped frames and heap over repeated claims
   (`LABELLO_CANVAS_PERF_COUNTS`, `LABELLO_CANVAS_PERF_CLAIMS`,
-  `LABELLO_CANVAS_PERF_OUT`). Package 42 qualifies the numbers.
+  `LABELLO_CANVAS_PERF_OUT`).
 
 ## Design system and action catalog
 
@@ -454,7 +446,7 @@ The Touchline tokens in `src/app.css` follow
 properties first, then the shadcn-svelte slots that point at them, then both
 exposed to Tailwind through `@theme inline`. Atkinson Hyperlegible Next and
 Mono are self-hosted from `@fontsource-variable` packages, so the bundle loads
-no third-party font and a future CSP needs no font origin.
+no third-party font.
 
 - `src/lib/components/ui/` holds the shared components on Bits UI: buttons,
   segmented controls, the dropdown menu, dialogs and drawers, tooltips,
@@ -640,8 +632,7 @@ Each finding can show ten occurrences per page. Changing the severity filter sta
 ## Exports and snapshots
 
 Admin › Exports and Admin › Snapshots (`src/lib/components/delivery/`) render
-inside the existing admin section route; the admin section navigation itself
-is not built yet.
+inside the admin section route.
 
 - **Exports** is one panel: format, classes of the matching workflows (all
   selected), splits and the fallback split. Every change runs
@@ -672,8 +663,7 @@ active, unavailable images and more) show inline per workflow, and a failed or
 paused preparation says why even when the workflow isn't chosen. **Generate
 predictions** uses the same `Submission` as Export.
 Without a prediction service (`prelabelAvailable` false) the panel says so
-and Generate stays unavailable. Recent runs show progress and counts. Model
-configuration stays in the current app.
+and Generate stays unavailable. Recent runs show progress and counts.
 
 **Prediction preparation** lets a data administrator reset or resume a whole
 dataset, one workflow, a model or a workflow/model pair. The panel reads the
@@ -697,10 +687,9 @@ too. Stream job events revalidate it, and it polls only while something runs.
 `build/index.html` boots the app with an inline `<script>` that SvelteKit
 generates, and its content changes with each build. A policy with
 `script-src 'self'` blocks it and the page stays blank. Before Caddy sends a
-CSP for this bundle, the cutover must allow that script, for example with
+CSP, allow that script, for example with
 SvelteKit's `kit.csp` in `hash` mode or a header that carries the build's
-script hash. `'unsafe-inline'` is not an acceptable fix. No CSP is sent for the
-bundle today.
+script hash. `'unsafe-inline'` is not an acceptable fix. No CSP is sent today.
 
 ## Commands
 
@@ -721,7 +710,7 @@ npm run test:e2e:live  # Playwright against a disposable real server
 ```
 
 The dev server uses port 8081 so it matches the default `browserOrigins` in
-`labello.server.example.toml`; stop Trunk first. Start the API from the
+`labello.server.example.toml`. Start the API from the
 repository root with `cargo run --locked -p labello-server`. Set
 `LABELLO_API_ORIGIN` to proxy elsewhere.
 
@@ -797,7 +786,12 @@ advance on every read. The scenario administrator has a prediction service.
 
 ## Live mode
 
-`npm run test:e2e:live` expects `target/debug/labello-server`. Build it with
+`npm run test:e2e:live` seeds its datasets with a server built from the last commit
+before the old runtime was removed, then upgrades them for the candidate.
+`scripts/frozen-reader.sh` builds that server and its replay reader on first use. The
+clone must contain the commit named in the script.
+
+The tests expect `target/debug/labello-server`. Build it with
 `cargo build --locked -p labello-server` and
 `cargo build --locked -p labello-storage --bins` from the repository root, or set
 `LABELLO_SERVER_BIN`. The setup writes a configuration with a temporary
@@ -833,4 +827,4 @@ and after both actions. On a second dataset, a synthetic constant-output ONNX
 detector generates an indexed result. The test prepares a run, removes the last
 workflow/model binding, and resets the remaining result and run from Automation.
 
-The parity journeys exercise a stopped-server v3 upgrade, completion of an outstanding review, import recovery after restart, competing configuration saves and a failed acquisition after confirmation. The build-change journey delivers a synthetic release identity while a real confirmation response is in flight. To compare the fixture against the old release reader, set `LABELLO_E2E_BASELINE_CAPTURE` to the executable built with the [old-release capture procedure](../../docs/deployment.md#capture-replay-with-the-deployed-release). The default uses the current build to read both generations. The rehearsal verifier compares the baseline and upgraded dataset on separate disposable copies before the fixture admits the writer.
+The parity journeys exercise a stopped-server v3 upgrade, completion of an outstanding review, import recovery after restart, competing configuration saves and a failed acquisition after confirmation. The build-change journey delivers a synthetic release identity while a real confirmation response is in flight. The frozen reader captures the baseline. Production comparisons use the [deployed release's reader](../../docs/deployment.md#capture-replay-with-the-deployed-release) instead. The rehearsal verifier compares the baseline and upgraded dataset on separate disposable copies before the fixture admits the writer.

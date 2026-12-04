@@ -2,8 +2,8 @@
 
 ## Project
 
-Labello is a Rust image-annotation system with an Axum API, a shared egui UI,
-a WebAssembly browser client, and filesystem-backed persistence. The root
+Labello is an image-annotation system with a Rust/Axum API, a Svelte web client
+and filesystem-backed persistence. The root
 workspace uses Cargo resolver 3 and Rust edition 2024.
 
 The current product supports bounding-box and skeleton/keypoint annotation,
@@ -11,7 +11,11 @@ approval review and reviewer correction, task/class/tutorial/role/keybinding
 administration, filesystem ingestion, statistics, snapshots, explicit
 YOLO/COCO ground-truth import, original-image detection/pose export, and guided
 box-to-skeleton migration. It remains under active development; do not infer
-support from an enum, route, DTO, UI preset, or target requirement alone.
+support from an enum, route, DTO, or target requirement alone.
+
+This tree is the rewrite candidate and is not deployed. Its
+[release gates](docs/deployment.md#release-gates) are open; describe it as a
+candidate until they are signed off.
 
 ## Sources Of Truth
 
@@ -59,33 +63,24 @@ records document history. Preserve archived material as historical records.
 - `crates/labello-storage`: filesystem repositories, ingestion, assignment and
   review transactions, completion projections, statistics, snapshots, offline
   synchronization, keybindings, schema migration, import, and export.
-- `crates/labello-client`: closed `LabelloApi` capability facade, transport
-  DTOs, HTTP implementations, and deterministic demo implementations.
+- `crates/labello-contract`: wire DTOs and the generated TypeScript contract for
+  the web client.
+- `crates/labello-wire`: retained transport DTOs and schemas.
 - `crates/labello-api`: Axum router, sessions, OAuth, CSRF/CORS, authorization,
   request limits, workflow/admin/import handlers, and safe error mapping.
-- `crates/labello-ui`: shared egui application, explicit feature state, live
-  command/reducer ownership, canvas, browser draft persistence, annotation,
-  review, migration, import, administration, statistics, and UI tests.
+- `crates/labello-inference`: ONNX preprocessing, decoding and native execution.
 - `apps/labello-server`: configuration, logging, import-service composition,
   shutdown wiring, and the Tokio/Axum executable.
-- `apps/labello-wasm`: thin browser bootstrap, raw browser-folder import
-  adapter, Trunk target, and deployment assets.
-- `apps/labello-web`: Svelte 5 and TypeScript web client under construction for
-  the frontend rewrite. It owns its npm lockfile and consumes the generated
-  contract through `src/lib/api/contract.ts`. It is not yet deployed.
-- `apps/egui-mcp-inspector`: standalone native inspection application with its
-  own workspace, lockfile, target directory, deterministic presets, and
-  opt-in live-server mode.
+- `apps/labello-web`: the Svelte 5 and TypeScript web client. It owns its npm
+  lockfile and consumes the generated contract through `src/lib/api/contract.ts`.
 - `tools/labello-deploy`: release verification and deployment transactions.
 - `deployment/`: release images, guest setup, Caddy, and systemd assets.
 - `assets/`: tracked icon and font assets used by the product.
 - `docs/`: current guides and references; `docs/archive/` holds non-current
   material outside wiki publication.
 
-Keep dependencies flowing from domain types toward storage/client, then API/UI,
-then executable apps. Do not move HTTP, filesystem, browser, or egui concerns
-into `labello-domain`. Keep `labello-wasm` thin and inspector-only behavior out
-of production crates and the root workspace graph.
+Keep dependencies flowing from domain types toward storage, then the API, then the
+server. Keep HTTP, filesystem and browser concerns out of `labello-domain`.
 
 ## Ownership Boundaries
 
@@ -98,15 +93,13 @@ of production crates and the root workspace graph.
 - Storage import modules own limits, durable jobs/control records, source
   registration and sealing, parsing, planning, building, verification,
   no-replace publication, and startup recovery.
-- Client capability traits retain the closed `LabelloApi` facade. Transport
-  DTOs must not become storage policy.
+- Transport DTOs must not become storage policy.
 - API handlers own authentication, authorization, CSRF/CORS, untrusted-input
   conversion, orchestration, response mapping, and public error safety.
-- UI state is split into runtime, auth, datasets, admin, import, and work
-  owners. Request IDs and auth/workspace/import epochs centrally reject stale
-  responses.
-- Browser IndexedDB/local-storage drafts and availability caches are
-  recoverable conveniences, never authoritative workflow state.
+- In the web client, one work coordinator per tab owns leases and commands.
+  Editors change drafts. Account-scoped reads are dropped on a session change.
+- Browser drafts and caches are recoverable conveniences, never authoritative
+  workflow state.
 
 Read `docs/architecture.md`,
 `docs/workflow-policy.md`, `docs/import.md`,
@@ -118,19 +111,15 @@ these boundaries.
 Do not accidentally turn target or scaffolded behavior into a current-support
 claim:
 
-- Browser offline bundle/sync APIs exist, but the browser has no offline
-  annotation or conflict-resolution workflow.
+- The web client has no offline annotation or conflict-resolution workflow.
 - Independent multi-annotator labeling and agreement are not operational.
 - Approval review requires one reviewer and directly completes the task.
 - Prelabels support the static Ultralytics YOLO ONNX contract in
   `docs/prelabels.md`. Keep browser-reported predictions distinct from server
-  execution evidence. Batch generation covers bounding boxes only.
-- Tutorial example-image paths can be configured but are not rendered.
+  execution evidence.
 - Review supports buttons and configurable shortcuts, not swipe decisions.
-- Stylus input follows the generic pointer path but has no formally verified
-  browser/device support contract.
-- Imbalance enforcement compares enabled tasks; it does not independently
-  aggregate class-level balance across tasks.
+- Stylus input has emulated coverage only. No physical device or screen reader
+  has a verified support claim.
 - Dataset configuration and keybindings are TOML. Do not rename them to the
   target design's JSON filenames without a complete compatibility migration.
 - New datasets use v3. V2 goes through the resumable v3 migration. V4
@@ -174,8 +163,8 @@ otherwise report the follow-up needed.
   publication. It never partially merges into an existing dataset.
 - Imported annotations and migration changes must remain reconstructable from
   events with their provenance and coverage semantics intact.
-- API contract changes normally require coordinated updates to
-  `labello-client`, `labello-api`, UI/demo callers, and focused tests.
+- API contract changes normally require coordinated updates to the contract,
+  `labello-api`, the web client and focused tests.
 
 ## Working Approach
 
@@ -219,7 +208,7 @@ otherwise report the follow-up needed.
 - Keep `localhost` and `127.0.0.1` consistent through cookie-based OAuth flows.
 - Local administrator login is loopback-only development behavior and must
   never be recommended for an internet-facing deployment.
-- Live inspector sessions can claim assignments and mutate datasets. Use
+- Live tests and manual sessions claim assignments and mutate datasets. Use
   disposable development data.
 
 Builds and tests may generate their normal outputs and use disposable local
@@ -227,17 +216,14 @@ runtime data. Keep these paths out of commits and avoid hand-editing them unless
 the task explicitly requires it. Preserve existing user data and configuration:
 
 - `target/`
-- `apps/egui-mcp-inspector/target/`
-- `apps/labello-wasm/dist/`
 - `apps/labello-web/node_modules/`, `build/`, `.svelte-kit/`, `test-results/`
   and `playwright-report/`
 - `datasets/` and all managed `.labello-server/` or `.labello/` contents
 - `datasets/.labello-server/auth.json`
 - `labello.server.toml`
 
-Modify `Cargo.lock` only when the root dependency graph changes. The inspector's
-`apps/egui-mcp-inspector/Cargo.lock` belongs to its separate workspace and should
-change only with that graph.
+Modify `Cargo.lock` and `apps/labello-web/package-lock.json` only when their
+dependency graphs change.
 
 ## Commands
 
@@ -247,23 +233,18 @@ Run the canonical changed-path verification from the repository root:
 ./scripts/verify.sh changed origin/main
 ```
 
-This fails closed on unclassified paths, selects the documentation profile for
-documentation-only changes, and otherwise runs the required locked baseline.
-Browser-affecting changes also run the locked release Trunk build. Use
-`./scripts/verify.sh all` to run the baseline and release browser build,
+This fails closed on unclassified paths and selects the documentation, Rust and web
+client checks for the change. Use `./scripts/verify.sh all` to run everything,
 `./scripts/verify.sh docs` for a proven documentation-only change, and
-`./scripts/verify.sh classify origin/main` to inspect selected risk profiles. The exact commands,
-prerequisites, risk-specific manual checks, and CI equivalence are normative in
-`docs/verification.md`.
+`./scripts/verify.sh classify origin/main` to inspect selected risk profiles.
+`docs/verification.md` owns the exact commands, prerequisites and manual checks.
 
 Prefer focused checks while developing:
 
 ```sh
 cargo test --locked -p labello-domain
 cargo test --locked -p labello-storage
-cargo test --locked -p labello-client
 cargo test --locked -p labello-api
-cargo test --locked -p labello-ui
 ```
 
 Run the server from the repository root:
@@ -273,31 +254,16 @@ cargo run --locked -p labello-server
 ```
 
 The server creates local configuration when needed, exposes `GET /health`, and
-does not serve the WASM distribution.
+does not serve the web client.
 
-Run browser commands from `apps/labello-wasm`:
-
-```sh
-trunk serve --locked --address 127.0.0.1 --port 8081
-trunk build --release --locked
-```
-
-The rewrite's web client has its own commands, documented in
-[`apps/labello-web/README.md`](apps/labello-web/README.md) and run by the
-[web client profile](docs/verification.md#web-client). Install it only with
-`npm ci`; its `package-lock.json` changes only with its dependency graph.
-
-For a compiler-only WASM check from the root:
+Install the web client with `npm ci` and run it from `apps/labello-web`:
 
 ```sh
-cargo check --locked -p labello-wasm --target wasm32-unknown-unknown
+npm run dev
 ```
 
-Check the standalone inspector through its manifest:
-
-```sh
-cargo check --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml
-```
+Its [README](apps/labello-web/README.md) documents the remaining commands, scenarios
+and live tests.
 
 ## Verification
 
@@ -309,10 +275,9 @@ cargo check --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml
 - Run focused checks while developing and complete required checks on the final
   change. After they pass, repeat or broaden checks only for changed code,
   failures, or unresolved concerns. Read-only analysis does not require builds.
-- UI changes use `egui_kittest` for deterministic behavior, layout, and AccessKit
-  semantics. Read `docs/ui-design-guidelines.md` for the applicable viewport,
-  DPR, zoom, keyboard, and accessibility matrix, then use the inspection
-  guidance below. Chromium is required for actual WASM/browser claims.
+- Web changes follow `docs/ui-design-guidelines.md` for the viewport, zoom, keyboard
+  and accessibility matrix. Check the production route in Chromium. Emulation proves
+  neither physical devices nor spoken output.
 - Documentation-only changes require content review, local-link/anchor checks,
   `git diff --check`, and focused diff inspection. They do not require the Rust
   baseline unless they exercise generated contracts or examples.
@@ -337,28 +302,6 @@ agent who audits the original requirements, final diff, and evidence. The
 implementer cannot provide that decision. Merging, closing issues, and marking
 work accepted require both the CI and independent-review gates plus user
 authorization for those actions.
-
-## GUI Inspection
-
-For UI development or workflow interaction verification, read
-[`apps/egui-mcp-inspector/README.md`](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/apps/egui-mcp-inspector/README.md) before
-launching inspection. It owns headless setup, MCP connection, the inspection
-loop, evidence, cleanup, and parallel-agent isolation. A missing physical
-display is not a reason to skip native inspection; use the documented Xvfb
-recipe. Each concurrent driver needs its own app, loopback port, MCP server
-process, and artifact directory. Use the assigned worktree's build.
-
-Use each validation surface only for what it proves:
-
-- `egui_kittest` validates deterministic shared-UI behavior, geometry, and
-  AccessKit labels.
-- The native MCP inspector validates shared egui rendering and accessibility
-  trees across deterministic presets.
-- Chromium validates actual WASM/browser behavior.
-
-Use presets for deterministic shared states and live mode with an isolated,
-disposable server for supported workflow interactions. The inspector guide
-lists browser-only omissions and the required Chromium checks.
 
 ## Commits
 

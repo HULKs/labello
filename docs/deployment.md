@@ -6,6 +6,59 @@ and production deployment use different runners. The deployment runner does
 not build code, accept SSH submissions, install packages, or run the deploy job
 inside a container.
 
+## Release gates
+
+**The rewrite candidate is not approved for release.** Every gate below is open. Code
+review and green CI close none of them. Production keeps running the previous client
+until the operator signs them off for one exact tag and commit.
+
+| Gate | Required evidence | Known so far |
+| --- | --- | --- |
+| Capacity | Signed latency and memory limits, then cold and warm runs on the production hardware ([method](archive/plans/frontend-rewrite/capacity.md)) | No limits are signed. On a shared development host, 100,000 images, ten workflows and nine users gave a claim p95 of 8.0 to 9.2 s and a queue-choices p95 above 19 s |
+| Screen reader | Critical workflows and Statistics charts in Firefox with NVDA on Windows | Not run |
+| Physical input | iPad Safari with Apple Pencil, a mouse, a trackpad and actual 200% browser zoom ([procedure](stylus-input.md#physical-ipad-procedure)) | Emulated input only |
+| Remaining panels | Keyboard and recovery checks for import, export, predictions and command search | Partly covered ([record](archive/plans/frontend-rewrite/ledger/accessibility.md#remaining-qualification)) |
+| Remaining parity checks | Close or explicitly accept the [open rows](archive/plans/frontend-rewrite/ledger/README.md#remaining-rows-before-release) | 9 rows open |
+| Production data | Upgrade a stopped copy of **every** production dataset and compare it with the deployed release's replay | Generated fixtures only |
+| Production guest | TLS, GitHub sign-in, deep links, missing files, API errors and live events through the real Caddy | Not run |
+| Backup and restore | A verified full-root backup, a timed complete restore, and the previous release running on the restored data. Include interruptions before and after admission | Transaction tests only |
+| Approval | A named operator and go/no-go owner approve the exact tag and commit | Not given |
+
+Record results privately with the candidate commit, versions, counts and outcomes.
+Follow the [redaction rules](operations.md#redaction). A failed, missing or ambiguous
+result is a no-go.
+
+## Cutover checklist
+
+**Approving the deployment also admits users.** Publishing a stable release requests a
+production deployment. Once the `production` environment is approved, the transaction
+backs up, upgrades, checks readiness and goes live without another pause. The archived
+roadmap describes a later operator decision, which the deployment manager does not have.
+Finish every check below before publishing.
+
+1. Name the operator, the go/no-go owner and the person who may accept data loss after
+   admission. Confirm that the `production` environment requires approval.
+2. Tell users to submit or discard their work in the old client. Its browser drafts are
+   not migrated.
+3. [Stage and rehearse](#stage-and-rehearse-a-release) the exact commit on copies of all
+   production data. Time the upgrade and a complete restore.
+4. Prepare the guest. Install the candidate `labello-deploy`, the live Caddyfile, the
+   [replay reader](#capture-replay-with-the-deployed-release) built from the deployed
+   commit, and any approved pose mappings. Verify the reader's path and digest. Check
+   free space for a full backup.
+5. Choose a time with no running import, export or conversion.
+6. Record go or no-go against each gate. On go, publish the release and approve its
+   deployment. On no-go, do neither.
+7. After completion, check sign-in, a deep link, an image, progress, Activity and live
+   events through the public address. Check the release identity in About.
+8. Keep the backup, journal and previous release. After acceptance, remove the candidate
+   notices from README, AGENTS and this section.
+
+Before admission, a failed transaction restores the full backup and the previous release.
+After admission it stays in maintenance for
+[manual recovery](#failure-and-recovery). Never point the previous release at upgraded
+data. A Labello snapshot cannot restore an installation.
+
 ## Trust and ownership
 
 The release workflow verifies the exact `main` commit, builds the server and
@@ -18,7 +71,7 @@ The release container runs as UID/GID `1000:1000`, matching the shared build
 runner account. Before checkout, it checks that identity and write access to
 `HOME`, `RUNNER_TEMP`, `GITHUB_WORKSPACE`, `CARGO_HOME`, and `RUSTUP_HOME`.
 GitHub Actions mounts its temporary home at `/github/home`; Git configuration
-and Trunk caches there must remain writable and removable by the runner.
+and npm caches there must remain writable and removable by the runner.
 The job sets `CARGO_HOME=/github/home/.cargo` and creates it as the runner user,
 avoiding root-owned registry entries baked into the image's default Cargo home.
 The image's Cargo/Rustup executables remain available through `PATH`, and
@@ -33,8 +86,8 @@ left by earlier releases. Repair only the approved temporary paths, preserving
 persistent Cargo and target caches. Recheck for active jobs before repair and
 verify that the runner account can remove the temporary files afterward. The
 workflow does not repair existing ownership or change host permissions.
-Inspect existing Labello checkouts too: root-owned `.git`, `target/`, or browser
-`dist/` directories require a separately scoped repair before the unprivileged
+Inspect existing Labello checkouts too: root-owned `.git`, `target/`, or
+`apps/labello-web/` build directories require a separately scoped repair before the unprivileged
 job can reuse that checkout.
 
 The deployment workflow runs on the production guest as the `hulk` account.
@@ -97,8 +150,8 @@ GitHub's standard organization runner group, not private infrastructure data.
 ## Release compiler and image verification
 
 Build `deployment/release/Containerfile` from the repository root. It pins the
-Rust 1.98.0 Bookworm image by digest and includes rustfmt, Clippy, the
-`wasm32-unknown-unknown` target and Trunk 0.21.14. Keep its compiler tag aligned
+Rust 1.98.0 Bookworm image by digest and includes rustfmt and Clippy. The release workflow
+installs the Node version from `apps/labello-web/.nvmrc`. Keep the compiler tag aligned
 with `rust-toolchain.toml` when updating the baseline. The retained
 `deployment/guest/github-runner-base/Containerfile` is historical upstream
 reproduction input and is not a Labello build entry point.
@@ -107,7 +160,7 @@ Before changing `LABELLO_RELEASE_BUILD_IMAGE`, build and publish the replacement
 image using the authorized registry workflow, then test the exact published
 digest in an isolated checkout. Run `rustc --version`,
 `./scripts/verify.sh all`, and the locked release server/deployment-tool build
-inside that image. Verify `trunk --version` reports 0.21.14. Record the tested
+inside that image. Record the tested
 source commit, image digest, compiler and tool versions, commands, and results
 in the private rollout record. Keep registry locations and runner details out
 of public evidence. An unavailable or older image is an unmet rollout check.
@@ -153,32 +206,10 @@ manager rejects missing, additional, duplicate, non-regular, non-UTF-8, unsafe,
 or hash-mismatched files and confirms that the browser inventory names the
 same release.
 
-Trunk release builds select the `wasm-release` Cargo profile with size
-optimization, whole-program LTO and one codegen unit, then run Binaryen 123's
-WASM size optimizer. The profile uses speed optimization for egui layout,
-image decoding, pixel conversion, font shaping and rasterization. The browser
-loads the two Inter font files from the release's static assets in parallel with
-WASM. When replacing those fonts, update the matching integrity hashes in
-`apps/labello-wasm/index.html`.
-Development browser builds and native release profiles
-retain their usual settings.
-The browser's Cargo configuration enables 128-bit WebAssembly SIMD for both
-development and release builds. Native targets retain their usual target
-features. Browser engines must support WebAssembly SIMD to load the client.
-
-Before creating browser and deployment inventories, the release job runs
-`labello-deploy compress-browser <browser-root>` to generate deterministic
-Brotli and gzip sidecars for WASM and JavaScript, including nested snippets.
-Both original assets and sidecars enter the inventories and attestations.
-Runtime configuration is excluded from compression.
-
-The live Caddy configuration prefers these sidecars, with dynamic zstd/gzip
-compression as a fallback. Its explicit response matcher includes
-`application/wasm` on older Caddy versions too. Hashed WASM and JavaScript
-receive a one-year immutable cache lifetime; the entry page, release metadata
-and JavaScript snippets require revalidation, and runtime configuration stays
-`no-store`. Existing guests need the updated live Caddyfile installed and
-reloaded as well as the new browser release to enable this delivery behavior.
+The release builds the web client and server with the same tag and commit. Before
+creating the inventories, `labello-deploy compress-browser <browser-root>` adds
+deterministic Brotli and gzip files beside the compressible assets. Both enter the
+inventories and attestations.
 
 The release workflow generates GitHub build-provenance attestations for every
 asset. Deployment requires the `HULKs/labello` repository, the release workflow
@@ -195,6 +226,7 @@ The stable root is mount-friendly:
 ```text
 /var/lib/labello/
   bin/labello-deploy
+  bin/replay/<commit>/labello-replay-capture
   data/                         complete datasetsRoot; may become a mount
   config/                       operator-edited source configuration
   configurations/
@@ -202,7 +234,7 @@ The stable root is mount-friendly:
     current -> <release>
   releases/
     <release>/
-      server/labello-server
+      server/{labello-server,labello-upgrade}
       browser/
     current -> <release>
   backups/<request>/
@@ -251,7 +283,8 @@ The worker takes an exclusive host lock and advances one flushed journal:
    tree.
 5. Publish the no-replace release and configuration generations.
 6. Flush `candidate_data_access_started` before switching generations or
-   starting the candidate server.
+   starting the candidate server. Upgrade each dataset and compare its replay with
+   the previous release's reader.
 7. Restart the server and poll the loopback deployment-readiness route for the
    exact tag and source commit.
 8. Flush `admission_started` before switching Caddy to the live configuration.
@@ -326,21 +359,19 @@ space, write capacity, a representative dataset read, import filesystem
 features, OAuth reachability, or browser networking. The transaction separately
 verifies the browser inventory and the operator must monitor capacity.
 
-## Caddy and browser runtime configuration
+## Caddy
 
 The tracked user service runs Caddy as `hulk`. The one-time guest sysctl allows
-unprivileged processes to bind ports 80 and 443. Caddy terminates TLS, serves
-the current browser generation, and strips `/api/` before proxying to the
-loopback API. It serves the untracked `labello.client.json` from the current
-configuration generation with `Cache-Control: no-store`. A missing static file
-returns 404; there is no SPA fallback.
+unprivileged processes to bind ports 80 and 443. Caddy terminates TLS, removes `/api`
+before forwarding to the loopback API, and serves the web client. Application routes
+return the HTML entry page, and a missing file returns 404. Files under
+`/_app/immutable/` are cached for a year, and everything else is revalidated.
 
 The maintenance configuration returns 503 for every network request. The
 transaction manager calls only the loopback API while maintenance is active.
 
-The live configuration excludes `/api/events` from response compression. Caddy
-flushes the upstream `text/event-stream` as events arrive. A signed-in probe
-should receive the initial resync immediately and a heartbeat after 15 seconds.
+Caddy flushes `/api/events` as events arrive. A signed-in probe should receive the
+initial resync immediately and a heartbeat after 15 seconds.
 
 ## Outbound access
 
@@ -373,50 +404,15 @@ restriction.
 
 ## Product build identity
 
-Release publication compiles `LABELLO_RELEASE_TAG` and `LABELLO_SOURCE_COMMIT`
-into both the server API and the executing browser WASM. The versioned-payload
-step rebuilds the locked release browser with these values before inventory,
-checksums, packaging and attestation. `release.json` remains release metadata for
-artifact verification; the running UI does not fetch it as its own identity.
-An already-open browser from release A therefore keeps reporting A after release
-B is deployed, while a server refresh can report B.
+Release publication compiles `LABELLO_RELEASE_TAG` and `LABELLO_SOURCE_COMMIT` into the
+server and the web client. The public read-only `/build-information` route reports the
+server's identity, and About shows both. Missing values mean a development build.
 
-The public read-only `/build-information` route exposes the bounded compiled
-identity independently of `/deployment/readiness`. Readiness and admission
-semantics are unchanged. Missing build metadata is explicit development or
-incomplete identity, never a release inferred from the shared Cargo version.
-Setup > About shows both identities and offers plain-text copying. A quiet
-lower-right warning appears only when both complete release identities differ.
-Server refreshes happen at startup, About opening, retry and visible-tab focus;
-failure clears the previously displayed server identity and mismatch.
+When the identities differ, an open tab saves its work and reloads once. If it still
+differs, or cannot confirm the work is saved, it asks the user. Deployment checks include
+an open tab from the previous release during an update.
 
-A confirmed mismatch automatically prepares fresh browser assets and reloads
-once pending operations and recoverable draft writes finish. The browser fetches
-a cache-busted entry document and its JS/WASM preload inventory with HTTP cache
-reload semantics, then navigates to that document. This relies on the complete
-Trunk distribution's content-hashed JS/WASM URLs, including generated module
-imports. It does not erase cookies, local storage, IndexedDB, or unrelated caches.
-Labello installs no service worker; an externally controlling worker blocks this
-recovery because it could intercept the cache-bypass requests.
-
-A session-storage marker permits one automatic attempt per current target server
-identity and endpoint in a tab. A persistent mismatch, unavailable tab storage,
-or failed asset preparation leaves an explanation and `Retry app update` in
-About. Manual retry checks the server identity again before attempting recovery.
-Incomplete identities and failed identity checks never trigger a reload.
-Staged operations without browser recovery, including migration input, revision
-decisions, import configuration, and return-to-review reasons, must be finished
-or discarded first. Browser-storage failure leaves work in the current tab.
-Deployment checks must include an open release A updating to B with warm browser
-caches and a deliberately persistent mismatch that stops after one attempt.
-
-## Inference deployment
-
-Model execution runs on the server. The browser distribution contains no ONNX
-Runtime Web assets and does not download models. Trunk builds no longer fetch
-an ONNX Runtime Web archive. Publish the complete browser distribution
-atomically with the server and configure server model execution as described
-in [prelabels](prelabels.md).
+Model execution runs on the server. Configure it as described in [prelabels](prelabels.md).
 
 ### Rehearse and admit a v4 dataset
 
@@ -524,7 +520,7 @@ fails or a category has any mismatches, keep the service stopped, retain both
 captures and investigate on fresh copies of the verified backup. Complete the
 export manifest comparison in the maintenance procedure as well.
 
-### Stage and rehearse the Svelte candidate (WP44)
+### Stage and rehearse a release
 
 The release engineer runs the following in a clean checkout of the candidate
 commit, using the repository Rust toolchain and the Node version in
@@ -535,21 +531,19 @@ mkdir -p target/scratch
 deployment/release/stage-cutover v1.2.3 target/scratch/candidate
 ```
 
-This stages an unsigned local candidate. Vite and Cargo receive the same release
+This stages an unsigned local candidate with the same script as the release workflow. Vite and Cargo receive the same release
 tag and checkout SHA. The stage includes the server, offline upgrade operator,
 Svelte entry point, immutable chunks, browser inventory and a schema-2 release
-manifest. Older deployment managers reject this schema. The stable publication
-workflow continues packaging the current release client.
+manifest. Older deployment managers reject this schema.
 
 Use an isolated guest with a disposable deployment root for qualification.
 Install the candidate manager at `bin/labello-deploy`. Build the baseline
 capture driver against the previous release commit as described above and
 install it at `bin/replay/<previous-source-commit>/labello-replay-capture`.
 Verify the source and binary digest in the private rehearsal record. The
-previous release manifest identifies the reader. Install
-`deployment/caddy/cutover/Caddyfile` as the rehearsal guest's live Caddyfile.
-It serves HTML navigation under the application routes, caches immutable
-chunks, and proxies the entire API namespace with immediate flushing.
+previous release manifest identifies the reader. **Every later release needs this too**
+when the installation has datasets: without the reader for the release being replaced,
+the transaction fails and rolls back. Install the live Caddyfile.
 
 For datasets with ambiguous pose history, the data owner must approve the
 mapping on a stopped copy first. Put those choices in

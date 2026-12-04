@@ -19,10 +19,9 @@ Use the mockup for composition and the actual route and capability manifest for 
 
 Touchline fixes the visual identity. Apply aesthetic exploration from the generic
 `frontend-design` skill only within Touchline. Introduce a new palette, font or
-theme only when the brief requests it. The shipped egui client follows
-[UI design guidelines](../../../docs/ui-design-guidelines.md) and
-[UI ownership](../../../docs/ui-ownership.md). Leave the frozen egui crates and
-WASM shell alone except for compatibility required by a migration.
+theme only when the brief requests it.
+[UI design guidelines](../../../docs/ui-design-guidelines.md) are the acceptance
+criteria and [UI implementation](../../../docs/ui-ownership.md) maps the owners.
 
 ## Compose the interaction
 
