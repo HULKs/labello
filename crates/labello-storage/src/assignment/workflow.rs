@@ -588,7 +588,11 @@ impl DatasetRepository {
         mut payloads: Vec<EventPayload>,
         save: ItemSave<'_>,
     ) -> StorageResult<ImageState> {
-        let complete = matches!(save, ItemSave::Confirm(_));
+        let (complete, confirmation_id) = match save {
+            ItemSave::Confirm(id) => (true, id),
+            #[cfg(test)]
+            ItemSave::Draft => (false, None),
+        };
         let context = &state.workflow_assignments[assignment_id];
         let stored = state
             .assignments
@@ -744,11 +748,6 @@ impl DatasetRepository {
             renew_assignment(&mut assignment, now);
             payloads.push(EventPayload::AssignmentUpdated { assignment });
         }
-        let confirmation_id = match save {
-            ItemSave::Confirm(id) => id,
-            #[cfg(test)]
-            ItemSave::Draft => None,
-        };
         self.commit_payloads_unlocked(&state.image_id, actor, payloads, None, confirmation_id)
             .await
             .map(|(_, state)| state)

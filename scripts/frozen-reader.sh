@@ -18,7 +18,7 @@ if [[ ! -x "$cache/bin/labello-server" || ! -x "$cache/bin/labello-replay-captur
     (
         cd "$cache/source"
         # Use the historical native toolchain without installing its browser target.
-        cargo +1.98.0 build --locked --target-dir "$cache/target" -p labello-server -p labello-storage \
+        CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo +1.98.0 build --locked --target-dir "$cache/target" -p labello-server -p labello-storage \
             --bin labello-server --bin labello-replay-capture
     ) >&2
     for name in labello-replay-capture labello-server; do
