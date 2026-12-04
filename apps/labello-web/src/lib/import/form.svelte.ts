@@ -14,7 +14,7 @@ import type {
 	PublishImport
 } from '#lib/api/contract.js';
 import { datasetIdProblem, slugify } from './folder.js';
-import { buildMappings, editsOf, repeatedPoint, type ClassEdit } from './mapping.js';
+import { buildMappings, mappingIssues, editsOf, repeatedPoint, type ClassEdit } from './mapping.js';
 import type { SourceFile } from './record.js';
 
 /** The draft routes the form uses, as in `LabelloApi['imports']`. */
@@ -33,6 +33,7 @@ export type FormProblem =
 	| 'notGroundTruth'
 	| 'finalNeedsExhaustive'
 	| 'noSplit'
+	| 'mappingInvalid'
 	| 'repeatedKeypoint'
 	| 'noImageFolder'
 	| 'provenanceMissing';
@@ -102,6 +103,8 @@ export class ImportForm {
 	/** Files of the upload the settings can name; empty when another browser uploaded them. */
 	files = $state<SourceFile[]>([]);
 	/** Consent by finding, bound to the exact consequence it was given for. */
+	#checkedSettings = $state<string | null>(null);
+	#consentContext = $state<string | null>(null);
 	#consents = $state<Record<string, string>>({});
 
 	draft = $state<ImportDraft | null>(null);
@@ -167,6 +170,7 @@ export class ImportForm {
 		this.classes = editsOf(draft);
 		this.compatibility = { ...(draft.mappings.compatibility ?? {}) };
 		// Consent comes back only for the count and choice it was given for.
+		this.#checkedSettings = this.settingsKey;
 		this.#consents = {};
 		for (const given of draft.mappings.acknowledgements ?? []) {
 			const finding = draft.diagnostics.find((entry) => entry.id === given.diagnosticCode);
@@ -182,6 +186,7 @@ export class ImportForm {
 	}
 
 	setName(name: string): void {
+		if (name.trim() !== this.name.trim()) this.#consents = {};
 		this.name = name;
 		if (!this.#idEdited) this.datasetId = slugify(name);
 	}
@@ -193,6 +198,7 @@ export class ImportForm {
 	}
 
 	setDatasetId(id: string): void {
+		if (id.trim() !== this.datasetId.trim()) this.#consents = {};
 		this.datasetId = id;
 		this.#idEdited = true;
 		this.idTaken = false;
@@ -233,6 +239,7 @@ export class ImportForm {
 	}
 
 	editClass(key: string, edit: ClassEdit): void {
+		this.#consents = {};
 		this.classes = { ...this.classes, [key]: { ...this.classes[key], ...edit } };
 		if (edit.selected) this.exhaustive = false;
 	}
@@ -255,11 +262,34 @@ export class ImportForm {
 
 	/** Whether the user accepted this finding as it is shown now. */
 	accepted(finding: DraftDiagnostic): boolean {
-		return this.#consents[finding.id] === this.#consequence(finding);
+		return (
+			this.#consentContext === this.#context &&
+			this.#consents[finding.id] === this.#consequence(finding)
+		);
 	}
 
+	get canAcknowledge() {
+		return this.#checkedSettings === this.settingsKey;
+	}
+
+	// Acknowledging a warning creates a new revision. Bind consent to the checked
+	// output definitions and inputs so that receipt alone does not invalidate it.
+	#context = $derived.by(() => {
+		const m = this.draft && buildMappings(this.draft, this.classes);
+		return JSON.stringify([
+			this.settingsKey,
+			m?.categoryMappings,
+			m?.taskMappings,
+			m?.skeletonMappings,
+			m?.geometryMappings
+		]);
+	});
+
 	acknowledge(finding: DraftDiagnostic, value: boolean): void {
-		const { [finding.id]: _previous, ...others } = this.#consents;
+		if (value && !this.canAcknowledge) return;
+		const { [finding.id]: _previous, ...others } =
+			this.#consentContext === this.#context ? this.#consents : {};
+		this.#consentContext = this.#context;
 		this.#consents = value ? { ...others, [finding.id]: this.#consequence(finding) } : others;
 	}
 
@@ -338,6 +368,12 @@ export class ImportForm {
 	}
 
 	/** Problems the user can fix before the server is asked, in field order. */
+	get mappingIssues() {
+		return this.draft && this.#sameSource(this.draft)
+			? mappingIssues(this.draft, this.classes)
+			: {};
+	}
+
 	get problems(): FormProblem[] {
 		const problems: FormProblem[] = [];
 		if (!this.name.trim()) problems.push('nameMissing');
@@ -354,6 +390,7 @@ export class ImportForm {
 			this.#chosen.some((entry) => !this.imageRoots[entry.fileId])
 		)
 			problems.push('noImageFolder');
+		if (Object.keys(this.mappingIssues).length) problems.push('mappingInvalid');
 		if (this.#repeatedKeypoint) problems.push('repeatedKeypoint');
 		if (this.#anyFinal && !this.exhaustive) problems.push('finalNeedsExhaustive');
 		if (!this.provenance.trim()) problems.push('provenanceMissing');
@@ -361,7 +398,7 @@ export class ImportForm {
 	}
 
 	/** Everything the user chose, so a change starts a new check. */
-	get key(): string {
+	get settingsKey(): string {
 		return JSON.stringify([
 			this.name.trim(),
 			this.datasetId.trim(),
@@ -374,9 +411,12 @@ export class ImportForm {
 			this.classes,
 			this.compatibility,
 			this.chosenDescriptors,
-			this.imageRoots,
-			this.#accepted.map((entry) => entry.id)
+			this.imageRoots
 		]);
+	}
+
+	get key(): string {
+		return JSON.stringify([this.settingsKey, this.#accepted.map((entry) => entry.id)]);
 	}
 
 	/** Whether the check can run: the source is uploaded and the settings make sense. */
@@ -494,12 +534,14 @@ export class ImportForm {
 	 */
 	async check(): Promise<boolean> {
 		if (this.lifetime?.aborted || this.checking) return false;
+		if (this.#consentContext !== this.#context) this.#consents = {};
 		this.checking = true;
 		this.failedKey = null;
 		let last: ApiFailure | null = null;
 		let tried = '';
 		try {
 			for (let round = 0; round < 4 && this.checkable && this.checkedKey !== this.key; round += 1) {
+				const settings = this.settingsKey;
 				const key = (tried = this.key);
 				const edit = this.edit();
 				if (!edit) break;
@@ -509,6 +551,7 @@ export class ImportForm {
 					this.draft = answer.value;
 					// Without mappings the server proposes its own: the user's choices go on top next.
 					const applied = edit.mappings || !Object.keys(this.classes).length;
+					this.#checkedSettings = applied ? settings : null;
 					this.checkedKey = applied ? key : null;
 					this.checkFailure = null;
 					this.idTaken = false;
