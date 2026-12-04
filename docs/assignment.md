@@ -142,7 +142,7 @@ The default is no cap.
 Claims revalidate eligibility under the image lock. Event publication invalidates
 cached opportunities. Cached results expire at the earliest live lease deadline.
 
-## Return completed work from the inspector
+## Return completed work from Inspect
 
 Any dataset member may inspect indexed images without claiming an assignment.
 Reviewers and dataset administrators may explicitly select completed workflows
