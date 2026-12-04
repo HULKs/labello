@@ -5,6 +5,9 @@ server-owned commands, and exact retries. Read [persistence](persistence.md) for
 the shared transaction and recovery rules and [assignment](assignment.md) for
 current workflow behavior.
 
+Offline bundles and mutations below are historical formats. Labello still reads their
+schemas during migration, but has no offline synchronization.
+
 ## Discovered migration companions
 
 Schema version 3 represents a discovered skeleton/box relationship with

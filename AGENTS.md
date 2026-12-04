@@ -58,11 +58,11 @@ records document history. Preserve archived material as historical records.
 ## Repository Map
 
 - `crates/labello-domain`: shared identifiers, geometry, tasks, annotations,
-  events, versioned wire types, replay, review, migration, offline, prelabel,
+  events, versioned wire types, replay, review, migration, prelabel,
   keybinding, and statistics policy.
 - `crates/labello-storage`: filesystem repositories, ingestion, assignment and
-  review transactions, completion projections, statistics, snapshots, offline
-  synchronization, keybindings, schema migration, import, and export.
+  review transactions, completion projections, statistics, snapshots,
+  keybindings, schema migration, import, and export.
 - `crates/labello-contract`: wire DTOs and the generated TypeScript contract for
   the web client.
 - `crates/labello-wire`: retained transport DTOs and schemas.

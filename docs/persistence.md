@@ -105,7 +105,7 @@ and builds a fresh index before publishing the new dataset.
 | `annotations/<image-id>/state.json` | Derived, rebuildable cache | Rebuilt automatically when absent, stale by event sequence, on a supported older schema, or with an older review projection generation |
 | `labello.schema.json` | Generated schema bundle | Regenerated during dataset initialization, supported artifact migration, configuration saves, and before the first event publication by each repository instance; do not treat it as annotation authority |
 | `.labello-server/users/<user-id>/keybindings.toml` | Authoritative personal shortcuts, pan-drag modifier, and queue-exhaustion preference shared across datasets | Include in full-root backups; omitted from dataset snapshots |
-| `<dataset-id>/users/<user-id>/keybindings.toml` | Preserved legacy dataset-specific shortcuts | Retain for explicit migration and rollback; never overwrite from global settings |
+| `<dataset-id>/users/<user-id>/keybindings.toml` | Preserved legacy dataset-specific shortcuts | Retain for rollback. The current server does not read them as settings |
 | `.labello/imports/<import-id>/manifest.json` | Authoritative committed import provenance | Must match the dataset and directory import ID |
 | `.labello/imports/<import-id>/source-objects.jsonl` | Authoritative committed source-object audit record | Preserve with its manifest and event history |
 | `.labello/migrations/...` | Durable migration journal and staged generation | Recovery state until migration completion; do not remove during an interrupted migration |
@@ -127,14 +127,8 @@ existing atomic replacement primitive. One server process per root is required.
 An interrupted replacement leaves either the previous complete value or the new
 complete value; temporary artifacts are not authoritative.
 
-Before a global save, the client uses defaults and opens Settings when saved
-shortcuts are available from accessible datasets. The user explicitly selects a
-saved set or saves the current settings for all datasets. Conflicting copies
-never depend on traversal order. Existing dataset files remain untouched by
-this selection, apart from their normal supported schema migration. Copies in
-inaccessible datasets are preserved but not offered. The first global save ends
-legacy discovery; later dataset changes cannot override it. An older server
-continues using its dataset-local copies and does not see global edits.
+An account without global settings starts with the defaults. Shortcuts an older release
+saved per dataset are not carried over.
 
 The optional global preference `continueWithOtherWorkflows` defaults to false.
 The server omits false on save. Workflow selection, most recent display, and
@@ -424,18 +418,7 @@ restart. Unrecognized files are preserved and fail cache initialization.
 Cancelling a caller before work starts publishes nothing; after start its bounded
 worker retains permits and completes or cleans up atomic publication.
 
-### Browser image previews
-
-Working-image loads always use Data Saver v1. The application no longer reads or
-writes the old `:data-saver` localStorage preference under an endpoint/account
-`StorageIdentity` prefix. Existing values are harmless and ignored; neither a
-saved `false` nor an invalid value can select a larger preview. Workspace and
-draft persistence formats are unchanged. Signing out or changing endpoint clears
-image references and rejects/cancels obsolete transfers. Derived previews do not
-authorize offline work or restore a server assignment.
-The shared UI keeps at most eight decoded working previews within a 32 MiB
-memory budget. Auth/workspace invalidation clears this cache. Pixel reuse never
-replaces fresh state reads or assignment display validation.
+The web client loads the Data Saver v1 preview first and the original only on request.
 
 ## Completion and preload projection
 

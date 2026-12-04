@@ -102,7 +102,7 @@ at activation; past focus selections are never inferred from today's backlog.
 Per-image event logs remain untouched. Score totals are derived, cached with
 statistics, and rebuildable. Existing selections in `.labello/scoring/focus-v1.json` remain
 byte-for-byte intact. New selections append to `.labello/scoring/windows.jsonl`
-under the same writer lock. Submission and offline-sync transactions wait for
+under the same writer lock. Submission transactions wait for
 the record and directory to sync before committing events that use the selection.
 On restart, a complete newline-terminated record supplies the recorded winner.
 Recovery discards an incomplete final write. Malformed complete records and

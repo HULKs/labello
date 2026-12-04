@@ -11,15 +11,15 @@ Internal dependencies are intentionally acyclic:
 | --- | --- |
 | `labello-domain` | None |
 | `labello-contract` | None. Wire types for the web client |
-| `labello-storage` | `labello-domain` |
+| `labello-storage` | `labello-domain` and `labello-contract` |
 | `labello-inference` | `labello-domain` |
 | `labello-wire` | `labello-domain`. DTO and schema types only |
-| `labello-api` | The domain, storage, client and contract crates |
+| `labello-api` | The domain, storage, wire and contract crates |
 | `labello-server` | The API, domain, storage and inference crates |
 | `apps/labello-web` | The generated contract, over HTTP |
 
 Domain code cannot depend on HTTP, filesystems, browser APIs, or UI types.
-Storage cannot depend on client or API transport types. The executable apps
+Storage uses the contract's command types and cannot depend on `labello-wire` or the API. The executable apps
 compose existing crates rather than own workflow policy.
 
 ## Domain
@@ -58,7 +58,7 @@ load and authorize
 
 `review_history` owns the shared process-local previous-review projection,
 bounded initialization, sequence-aware observations, and reviewer/task commit
-guards. Assignment transactions and offline synchronization publish observations
+guards. Assignment transactions publish observations
 at the durable event boundary. Image-index membership changes invalidate the projection;
 explicit repair invalidates the projection. The assignment reopening transaction
 uses this projection only for the cross-image latest-review check and validates

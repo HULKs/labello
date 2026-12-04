@@ -38,8 +38,8 @@ Finish every check below before publishing.
 
 1. Name the operator, the go/no-go owner and the person who may accept data loss after
    admission. Confirm that the `production` environment requires approval.
-2. Tell users to submit or discard their work in the old client. Its browser drafts are
-   not migrated.
+2. Tell users to submit or discard their work in the old client. Its browser
+   drafts and shortcuts saved per dataset are not carried over.
 3. [Stage and rehearse](#stage-and-rehearse-a-release) the exact commit on copies of all
    production data. Time the upgrade and a complete restore.
 4. Prepare the guest. Install the candidate `labello-deploy`, the live Caddyfile, the
