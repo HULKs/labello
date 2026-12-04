@@ -59,6 +59,21 @@ test('keeps edited class and workflow identities and ordered template states thr
 		.locator('details')
 		.filter({ has: page.getByText('Examples for yolo_duplicate_row', { exact: true }) })
 		.screenshot({ path: info.outputPath('occurrences.png') });
+	const severity = panel.getByLabel('Example severity');
+	const filtered = page.waitForRequest((r) => {
+		const url = new URL(r.url());
+		return (
+			url.pathname.endsWith('/diagnostics') &&
+			url.searchParams.get('severity') === 'info' &&
+			url.searchParams.get('code') === 'yolo_duplicate_row' &&
+			!url.searchParams.has('cursor')
+		);
+	});
+	await severity.selectOption('info');
+	await filtered;
+	await expect(panel.getByText('Page 1 · 0 occurrences')).toBeVisible();
+	await severity.selectOption('error');
+	await expect(panel.getByText('Page 1 · 12 occurrences')).toBeVisible();
 	await panel
 		.getByRole('combobox', { name: /What to do.*duplicate rows/i })
 		.selectOption('deduplicate');
@@ -67,6 +82,19 @@ test('keeps edited class and workflow identities and ordered template states thr
 	await panel.getByText('Examples for yolo_duplicate_row_deduplicated', { exact: true }).click();
 	await expect(panel.getByText(/Page 1 · 12 occurrences/)).toBeVisible();
 	const consent = panel.getByLabel('I understand what happens to these.');
+	for (const input of await consent.all()) await input.check();
+	await expect(checked).toHaveText('Checked against the uploaded files.');
+	await page.setViewportSize({ width: 390, height: 844 });
+	const position = options.getByLabel('nose: from the left, 0 to 1');
+	await position.fill('0.875');
+	await position.blur();
+	await expect(checked).toHaveText('Checked against the uploaded files.');
+	for (const input of await consent.all()) await expect(input).not.toBeChecked();
+	await expect(panel.getByRole('button', { name: 'Import dataset' })).toHaveAttribute(
+		'aria-disabled',
+		'true'
+	);
+	await panel.getByTestId('findings').screenshot({ path: info.outputPath('changed-mapping.png') });
 	for (const input of await consent.all()) await input.check();
 	await panel.getByRole('button', { name: 'Import dataset' }).click();
 	await expect(page).toHaveURL(/datasets\/mapped-robots/);
@@ -96,7 +124,7 @@ test('keeps edited class and workflow identities and ordered template states thr
 		['tail', 'hidden'],
 		['foot', 'absent']
 	]);
-	expect(pose.geometry.keypoints[0]?.point?.x).toBeCloseTo(0.4375);
+	expect(pose.geometry.keypoints[0]?.point?.x).toBeCloseTo(0.59375);
 });
 
 test('reloads and publishes the selected envelope dimensions and hidden point policy', async ({

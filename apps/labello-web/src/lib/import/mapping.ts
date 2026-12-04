@@ -91,13 +91,13 @@ export function choiceOf(draft: ImportDraft, key: string, edit: ClassEdit = {}):
 		taskOf(draft, key, 'skeleton')?.task.skeleton;
 	const saved = layout?.keypoints ?? [];
 	const defaults = draft.transformations[key]?.find((entry) => entry.policy === 'keypointEnvelope');
-	const setting = (name: string) =>
-		box?.parameters?.find((entry) => entry.name === name && 'value' in entry);
-	const numberSetting = (name: string, fallback: number) => {
-		const entry = setting(name);
+	const setting = (...names: string[]) =>
+		box?.parameters?.find((entry) => names.includes(entry.name) && 'value' in entry);
+	const numberSetting = (fallback: number, ...names: string[]) => {
+		const entry = setting(...names);
 		return entry && 'value' in entry && typeof entry.value === 'number' ? entry.value : fallback;
 	};
-	const hidden = setting('includeHidden');
+	const hidden = setting('includeHidden', 'include_hidden', 'hidden');
 	const classId = edit.classId ?? category?.classId ?? key;
 	const placed = skeleton?.parameters ?? [];
 	// A class that was left out has no rows: it takes the folder's own labels.
@@ -109,8 +109,19 @@ export function choiceOf(draft: ImportDraft, key: string, edit: ClassEdit = {}):
 		classId,
 		boxesId: taskOf(draft, key, 'bounding_box')?.task.taskId ?? `bounding_box:${classId}`,
 		keypointsId: taskOf(draft, key, 'skeleton')?.task.taskId ?? `skeleton:${classId}`,
-		paddingRatio: numberSetting('paddingRatio', defaults?.paddingRatio ?? 0),
-		minimumPixels: numberSetting('minimumPixels', defaults?.minimumPixels ?? 1),
+		paddingRatio: numberSetting(
+			defaults?.paddingRatio ?? 0,
+			'paddingRatio',
+			'padding_ratio',
+			'padding'
+		),
+		minimumPixels: numberSetting(
+			defaults?.minimumPixels ?? 1,
+			'minimumPixels',
+			'minimum_pixels',
+			'minPixels',
+			'min_pixels'
+		),
 		includeHidden:
 			hidden && 'value' in hidden && typeof hidden.value === 'boolean'
 				? hidden.value

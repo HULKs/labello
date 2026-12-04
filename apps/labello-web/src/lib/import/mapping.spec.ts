@@ -90,6 +90,32 @@ describe('import mappings', () => {
 		expect(mappingIssues(saved, { '0': { paddingRatio: NaN } })['0']).toContain('padding');
 	});
 
+	it.each([
+		['padding_ratio', 'min_pixels', 'hidden'],
+		['padding', 'minimum_pixels', 'include_hidden'],
+		['paddingRatio', 'minPixels', 'includeHidden']
+	])('retains envelope values stored under %s, %s and %s', (padding, minimum, hidden) => {
+		const mappings = buildMappings(draft, { '0': { boxes: 'keypoints' } })!;
+		mappings.geometryMappings[0]!.parameters = [
+			{ name: padding, value: 0.1 },
+			{ name: minimum, value: 8 },
+			{ name: hidden, value: true }
+		];
+		const saved = { ...draft, mappings: { ...draft.mappings, ...mappings } };
+		expect(editsOf(saved)['0']).toMatchObject({
+			paddingRatio: 0.1,
+			minimumPixels: 8,
+			includeHidden: true
+		});
+		expect(
+			buildMappings(saved, { '0': { className: 'Changed' } })?.geometryMappings[0]?.parameters
+		).toEqual([
+			{ name: 'paddingRatio', value: 0.1 },
+			{ name: 'minimumPixels', value: 8 },
+			{ name: 'includeHidden', value: true }
+		]);
+	});
+
 	it('preserves saved skeleton policy, required slots and edges when editing template coordinates', () => {
 		const points = [
 			{ name: 'head', x: 0.2, y: 0.3, state: 'visible' as const },

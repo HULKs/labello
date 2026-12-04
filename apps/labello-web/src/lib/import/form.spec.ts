@@ -345,6 +345,29 @@ describe('ImportForm', () => {
 		expect(reloaded.accepted(reloaded.draft!.diagnostics[0]!)).toBe(false);
 	});
 
+	it('revokes an acknowledgement when a placement changes during its dry run', async () => {
+		const fake = server({
+			diagnostics: () => [{ ...recorded.draft.diagnostics[0]!, blocking: false }]
+		});
+		const form = new ImportForm('job', fake.routes, 'f');
+		ready(form);
+		const pose = (x: number) =>
+			form.editClass('0', { keypoints: 'template', points: [{ name: 'nose', x, y: 0.5 }] });
+		pose(0.25);
+		await form.check();
+		const finding = form.draft!.diagnostics[0]!;
+		form.acknowledge(finding, true);
+		const pending = form.check();
+		pose(0.875);
+		expect(form.accepted(finding)).toBe(false);
+		form.acknowledge(finding, true);
+		await pending;
+		expect(form.accepted(finding)).toBe(false);
+		expect(fake.edits.at(-1)?.mappings?.acknowledgements).toEqual([]);
+		form.acknowledge(form.draft!.diagnostics[0]!, true);
+		await form.check();
+		expect(form.accepted(finding)).toBe(true);
+	});
 	it('clears what was said about the labels when other labels are chosen', () => {
 		const form = new ImportForm('job', server().routes, 'f');
 		form.detect({

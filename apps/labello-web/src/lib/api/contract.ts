@@ -202,6 +202,7 @@ export type RegisterImportFilesResult = Schemas['RegisterImportFilesResult'];
 export type ChunkProgress = Schemas['ChunkProgress'];
 export type ImportDetection = Schemas['ImportDetection'];
 export type ImportEdit = Schemas['ImportEdit'];
+export type ImportSeverity = Schemas['ImportDiagnosticSeverity'];
 export type ImportDiagnosticsPage = Schemas['ImportDiagnosticsPage'];
 export type ImportDraft = Schemas['ImportDraft'];
 export type DraftDiagnostic = Schemas['DraftDiagnostic'];

@@ -73,3 +73,21 @@ it('rejects import occurrences belonging to another finding or repeated in one p
 		});
 	}
 });
+
+it('rejects a page with occurrences outside the selected severity', async () => {
+	const api = respondingWith({
+		diagnostics: [
+			{
+				code: 'duplicate',
+				diagnosticId: 'duplicate:1',
+				severity: 'warning',
+				safeSummary: 'Duplicate row'
+			}
+		],
+		total: 1
+	});
+	expect(await api.imports.diagnostics('job', 'duplicate', undefined, signal, 'error')).toEqual({
+		ok: false,
+		failure: { kind: 'unexpected', status: 200 }
+	});
+});

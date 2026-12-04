@@ -818,6 +818,7 @@
 											<input
 												type="checkbox"
 												class="mt-0.5 size-5 shrink-0 accent-[var(--lb-signal)]"
+												disabled={!form.canAcknowledge}
 												checked={form.accepted(finding)}
 												onchange={(event) => form.acknowledge(finding, event.currentTarget.checked)}
 											/>

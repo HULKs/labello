@@ -25,6 +25,7 @@ import type {
 	SnapshotManifest,
 	SubmitExport,
 	ImportDiagnosticsPage,
+	ImportSeverity,
 	ImportDetection,
 	ImportDraft,
 	ImportEdit,
@@ -223,7 +224,12 @@ function decodeScope(value: unknown, { action, scope: selection }: ScopeRequest)
 	return preview;
 }
 const exampleLimit = 10;
-function decodeImportExamples(raw: unknown, code: string, cursor?: string): ImportDiagnosticsPage {
+function decodeImportExamples(
+	raw: unknown,
+	code: string,
+	cursor?: string,
+	severity?: ImportSeverity
+): ImportDiagnosticsPage {
 	const page = shaped<ImportDiagnosticsPage>('import examples', {
 		diagnostics: 'array?',
 		total: 'number?',
@@ -247,7 +253,12 @@ function decodeImportExamples(raw: unknown, code: string, cursor?: string): Impo
 			source: 'object?',
 			impact: 'object?'
 		})(entry);
-		if (entry.code !== code || !entry.diagnosticId || ids.has(entry.diagnosticId))
+		if (
+			(severity && entry.severity !== severity) ||
+			entry.code !== code ||
+			!entry.diagnosticId ||
+			ids.has(entry.diagnosticId)
+		)
 			throw new ContractMismatch('import occurrence identity');
 		if (entry.source)
 			shaped('import occurrence source', { relativePath: 'string?', line: 'number?' })(
@@ -343,7 +354,8 @@ export interface Resources {
 			jobId: string,
 			code: string,
 			cursor: string | undefined,
-			signal: AbortSignal
+			signal: AbortSignal,
+			severity?: ImportSeverity
 		): Promise<ApiResult<ImportDiagnosticsPage>>;
 		browseRoot(
 			rootId: string,
@@ -584,15 +596,18 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 				)
 		},
 		imports: {
-			diagnostics: (import_id, code, cursor, signal) =>
+			diagnostics: (import_id, code, cursor, signal, severity) =>
 				watched(
 					settle(
 						() =>
 							client.GET('/imports/{import_id}/diagnostics', {
-								params: { path: { import_id }, query: { code, cursor, limit: exampleLimit } },
+								params: {
+									path: { import_id },
+									query: { code, cursor, severity, limit: exampleLimit }
+								},
 								signal
 							}),
-						(raw) => decodeImportExamples(raw, code, cursor)
+						(raw) => decodeImportExamples(raw, code, cursor, severity)
 					)
 				),
 			browseRoot: (root_id, body, signal) =>

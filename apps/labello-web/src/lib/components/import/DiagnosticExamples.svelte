@@ -2,6 +2,8 @@
 	import { createQuery } from '@tanstack/svelte-query';
 	import { useApi } from '#lib/app-context.js';
 	import { unwrap } from '#lib/api/errors.js';
+	import type { ImportSeverity } from '#lib/api/contract.js';
+	import { Field, Select } from '#lib/components/ui/field/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	let {
 		userId,
@@ -10,16 +12,19 @@
 		code
 	}: { userId: string; jobId: string; revision: string; code: string } = $props();
 	const api = useApi();
+	let severity = $state<ImportSeverity | undefined>();
 	let expanded = $state(false);
 	let cursors = $state<(string | undefined)[]>([undefined]);
 	const page = createQuery(() => ({
-		queryKey: ['import-examples', userId, jobId, revision, code, cursors.at(-1)],
+		queryKey: ['import-examples', userId, jobId, revision, code, severity, cursors.at(-1)],
 		enabled: expanded,
 		gcTime: 0,
 		staleTime: 0,
 		retry: false,
 		queryFn: async ({ signal }) => {
-			const examples = unwrap(await api.imports.diagnostics(jobId, code, cursors.at(-1), signal));
+			const examples = unwrap(
+				await api.imports.diagnostics(jobId, code, cursors.at(-1), signal, severity)
+			);
 			if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
 			// The occurrence endpoint has no revision in its response. Verify the plan
 			// still belongs to this editor before attaching examples to its counts.
@@ -38,6 +43,26 @@
 >
 	<summary class="w-fit cursor-pointer py-2">Examples for {code}</summary>
 	{#if expanded}
+		<Field label="Example severity" class="max-w-72">
+			{#snippet control(attrs)}
+				<Select
+					{...attrs}
+					value={severity ?? ''}
+					onchange={(e: Event) => {
+						severity = ((e.currentTarget as HTMLSelectElement).value || undefined) as
+							ImportSeverity | undefined;
+						cursors = [undefined];
+					}}
+				>
+					<option value="">All severities</option>
+					<option value="error">Error</option>
+					<option value="warning_requires_ack">Warning requiring acknowledgement</option>
+					<option value="warning">Warning</option>
+					<option value="info">Information</option>
+					<option value="unknown">Unknown</option>
+				</Select>
+			{/snippet}
+		</Field>
 		{#if page.isPending || page.isFetching}<p role="status">Loading examples…</p>
 		{:else if page.isError}<p role="status">
 				Examples unavailable. If the import changed, reload it.
