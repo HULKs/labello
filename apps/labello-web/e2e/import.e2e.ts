@@ -113,6 +113,10 @@ test.describe('import from a folder', () => {
 		await expect(view.getByTestId('summary')).toContainText(/Images\s*10/);
 		await view.getByRole('checkbox', { name: 'Import 1' }).uncheck();
 		await expect(view.getByTestId('summary')).toContainText(/Objects\s*18/);
+		const consent = view.getByRole('checkbox', { name: 'I understand what happens to these.' });
+		await expect(consent).not.toBeChecked();
+		await expect(importButton(page)).toHaveAttribute('aria-disabled', 'true');
+		await consent.check();
 		await expect(importButton(page)).not.toHaveAttribute('aria-disabled', 'true');
 		await importButton(page).click();
 		await expect(page).toHaveURL(/\/datasets\/pitch-frames/);

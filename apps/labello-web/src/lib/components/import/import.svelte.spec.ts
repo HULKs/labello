@@ -8,6 +8,12 @@ import { importRecord } from '#lib/import/record.js';
 import { ImportSession } from '#lib/import/session.svelte.js';
 import type { Folder } from '#lib/import/folder.js';
 import DataHarness from '#lib/test/DataHarness.svelte';
+import {
+	recordedImportDraft,
+	type ImportDraft,
+	type ImportDiagnosticsPage
+} from '#lib/api/contract.js';
+import DiagnosticExamples from './DiagnosticExamples.svelte';
 import ClassOptions from './ClassOptions.svelte';
 import CopySchemaPanel from './CopySchemaPanel.svelte';
 import ImportRoute from './ImportRoute.svelte';
@@ -55,6 +61,46 @@ function folder(): Folder {
 		bytes: entries.reduce((sum, entry) => sum + entry.file.size, 0)
 	};
 }
+
+describe('import diagnostic examples', () => {
+	it('refuses examples fetched across a plan replacement and cancels pending reads on unmount', async () => {
+		const api = setup();
+		const example: ImportDiagnosticsPage = {
+			diagnostics: [
+				{
+					code: 'duplicate',
+					diagnosticId: 'duplicate:1',
+					severity: 'warning',
+					safeSummary: 'Previous occurrence',
+					sourceProfile: 'ultralytics_yolo_detect_v1'
+				}
+			],
+			total: 1
+		};
+		const read = vi
+			.spyOn(api.imports, 'diagnostics')
+			.mockResolvedValue({ ok: true, value: example });
+		vi.spyOn(api.imports, 'draft').mockResolvedValue({
+			ok: true,
+			value: { ...(recordedImportDraft.draft as ImportDraft), revision: 'changed' }
+		});
+		const view = await mount(api, DiagnosticExamples, {
+			jobId: 'a',
+			userId: 'owner',
+			revision: 'original',
+			code: 'duplicate'
+		});
+		await page.getByText('Examples for duplicate').click();
+		await expect.element(page.getByText(/Examples unavailable/)).toBeVisible();
+		expect(page.getByText('Previous occurrence').elements()).toHaveLength(0);
+		read.mockImplementation(() => new Promise(() => {}));
+		await page.getByRole('button', { name: 'Retry examples' }).click();
+		await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+		const signal = read.mock.calls[1]![3];
+		await view.unmount();
+		expect(signal.aborted).toBe(true);
+	});
+});
 
 describe('copy schema', () => {
 	it('explains Create until a source is chosen, then previews it and derives the ID', async () => {
@@ -225,6 +271,12 @@ describe('class options', () => {
 		const points = ['foot', 'foot'].map((name) => ({ name, x: 0.5, y: 0.5 }));
 		await render(ClassOptions, {
 			choice: {
+				classId: 'robot',
+				boxesId: 'boxes',
+				keypointsId: 'points',
+				paddingRatio: 0,
+				minimumPixels: 1,
+				includeHidden: false,
 				className: 'Robot',
 				color: '#808080',
 				selected: true,
