@@ -28,8 +28,8 @@ Paths are relative to `apps/labello-web/src/lib`. The
 
 ## Boundaries to keep
 
-- Only the work coordinator sends lease and item commands. Every command names its
-  lease generation and operation ID. A lost reply is retried unchanged.
+- Only the work coordinator sends lease and item commands. Leased-item mutations
+  name the lease generation and operation ID. A lost reply is retried unchanged.
 - Editors change a draft model. They neither save nor send commands. A new
   annotation kind adds an editor module to the registry.
 - Reads that depend on the account use account-scoped query keys. A session change

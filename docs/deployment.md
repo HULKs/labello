@@ -55,8 +55,8 @@ Finish every check below before publishing.
 8. Keep the backup, journal and previous release. After acceptance, remove the candidate
    notices from README, AGENTS and this section.
 
-Before admission, a failed transaction restores the full backup and the previous release.
-After admission it stays in maintenance for
+After candidate data access and before admission, a failed transaction restores the
+verified full backup and the previous release. After admission it stays in maintenance for
 [manual recovery](#failure-and-recovery). Never point the previous release at upgraded
 data. A Labello snapshot cannot restore an installation.
 

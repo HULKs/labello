@@ -300,7 +300,7 @@ fully enforced; record that repository-setting check in rollout evidence.
 Export changes require storage capture, source mutation, cancellation,
 publication failure, retention/restart, and archive integrity checks. API
 checks exercise unauthenticated, non-admin, CSRF, revoked-role, safe-error,
-HEAD, and streamed GET paths. UI checks additionally exercise real browser
+rejection of the retired HEAD operation, and streamed GET paths. UI checks additionally exercise real browser
 preflight, start, download, reload/history, cancellation and retry, including
 the documented viewport and keyboard matrix.
 

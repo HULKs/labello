@@ -46,7 +46,8 @@ Heights below 480 px are short.
 - Put a validation message or failure next to the field or panel it concerns, with
   the next available action.
 - Say **Saved on this device** and **Saved to server** only after each has happened.
-- Ask before discarding input. A failed save keeps the input editable.
+- Ask before discarding input. A failed save preserves the input. If the write's
+  outcome is unknown, edits can stay locked until its receipt is recovered.
 - Hide account-scoped content while the session is being checked.
 
 ## Interaction and accessibility

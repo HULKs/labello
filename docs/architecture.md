@@ -124,7 +124,7 @@ The following facades are intentional:
 
 - `DatasetRepository`: required across storage workflows and by the API;
 - `ImportService`: required by import routes and startup recovery;
-- crate-root domain, client and storage exports: established public paths covered by
+- crate-root domain, wire and storage exports: established public paths covered by
   contract tests.
 
 Remove a facade only when repository-wide caller search, downstream API review,
