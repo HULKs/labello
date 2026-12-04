@@ -6,7 +6,7 @@ import { ConfigurationEditor } from '#lib/admin/configuration-editor.svelte.js';
 import type { SuggestionModel } from '#lib/admin/configuration.js';
 import { stagedDrafts } from '#lib/admin/recovery.js';
 import { createLabelloApi, type LabelloApi } from '#lib/api/client.js';
-import type { Configuration } from '#lib/api/contract.js';
+import type { Configuration, PoseTemplateRead } from '#lib/api/contract.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import { scenarioCsrfToken } from '#lib/dev/scenarios.js';
 import AdminHarness from '#lib/test/AdminHarness.svelte';
@@ -104,6 +104,61 @@ describe('pinned points', () => {
 	});
 });
 
+it('retires a template save on account change and retires reads on loss of the admin role or exit', async () => {
+	const { api, editor } = await open();
+	editor.pins = ['robot-pose'];
+	const pose = editor.baseline!.tasks.find((t) => t.taskId === 'robot-pose')!;
+	const resource: PoseTemplateRead = {
+		expectedRevision: 'one',
+		currentPin: { templateId: 'pose', revision: 'pin' },
+		history: {
+			revisions: [{ templateId: 'pose', layout: pose.skeleton! }],
+			presentation: {},
+			mappings: []
+		}
+	};
+	const reads: AbortSignal[] = [];
+	let deliver!: () => void;
+	let hold = false;
+	api.templates.read = (_d, _t, signal) => {
+		reads.push(signal);
+		return hold ? new Promise(() => {}) : Promise.resolve({ ok: true, value: resource });
+	};
+	let sending: AbortSignal | undefined;
+	api.templates.save = (_d, _t, _b, signal) => {
+		sending = signal;
+		return new Promise((done) => {
+			deliver = () => done({ ok: true, value: resource });
+		});
+	};
+	const catalog = [
+		{ datasetId: 'robots', name: 'Robots', roles: ['data_admin' as const], totalImages: 1 }
+	];
+	const mounted = await render(DataHarness<ComponentProps<typeof AdminHarness>>, {
+		component: AdminHarness,
+		inner: { component: SchemaPanel, inner: { datasetId: 'robots' }, editor },
+		api,
+		userId: 'one',
+		catalog
+	});
+	await page.getByText(pose.name, { exact: true }).click();
+	await page.getByText('Point presentation', { exact: true }).click();
+	await page.getByLabelText('Display label', { exact: true }).first().fill('One');
+	await page.getByRole('button', { name: 'Save template' }).click();
+	hold = true;
+	await mounted.rerender({ userId: 'two' });
+	await expect.element(page.getByText('Loading template…')).toBeVisible();
+	expect(sending?.aborted).toBe(true);
+	deliver();
+	await expect.element(page.getByText('Template saved.')).not.toBeInTheDocument();
+	await mounted.rerender({ catalog: [] });
+	await expect.element(page.getByRole('region', { name: 'Pose template' })).not.toBeInTheDocument();
+	expect(reads.at(-1)?.aborted).toBe(true);
+	await mounted.rerender({ catalog });
+	await expect.element(page.getByText('Loading template…')).toBeVisible();
+	await mounted.unmount();
+	expect(reads.at(-1)?.aborted).toBe(true);
+});
 describe('another model file', () => {
 	const model = (change: Partial<NonNullable<SuggestionModel['yolo']>>) =>
 		({
@@ -126,6 +181,48 @@ describe('another model file', () => {
 			}
 		}) as unknown as SuggestionModel;
 
+	it('keeps the selected model constraint on a disabled pinned workflow', async () => {
+		const { api, editor } = await open((config) => {
+			const pose = config.tasks.find((t) => t.taskId === 'robot-pose')!;
+			pose.enabled = false;
+			pose.prelabelConfigIds = ['finder'];
+			config.prelabelConfigs = [
+				model({
+					keypoints: pose.skeleton!.keypoints.map((k) => k.name),
+					classMappings: [{ modelClassId: 0, classId: pose.classIds[0]! }]
+				})
+			];
+		});
+		const pose = editor.baseline!.tasks.find((t) => t.taskId === 'robot-pose')!;
+		editor.pins = [pose.taskId];
+		api.templates.read = () =>
+			Promise.resolve({
+				ok: true,
+				value: {
+					expectedRevision: 'one',
+					currentPin: { templateId: 'pose', revision: 'pin' },
+					history: {
+						revisions: [{ templateId: 'pose', layout: pose.skeleton! }],
+						presentation: {},
+						mappings: []
+					}
+				}
+			});
+		await render(DataHarness<ComponentProps<typeof AdminHarness>>, {
+			component: AdminHarness,
+			inner: { component: SchemaPanel, inner: { datasetId: 'robots' }, editor },
+			api,
+			userId: 'admin',
+			catalog: [{ datasetId: 'robots', name: 'Robots', roles: ['data_admin'], totalImages: 1 }]
+		});
+		await page.getByText(pose.name, { exact: true }).click();
+		await page.getByLabelText('Point 1', { exact: true }).fill('renamed');
+		await page.getByRole('checkbox', { name: 'Use this mapping for the new revision' }).click();
+		await expect
+			.element(page.getByText(/ordered point IDs must match the bound model/))
+			.toBeVisible();
+		await expect.element(page.getByRole('button', { name: 'Save template' })).toBeDisabled();
+	});
 	it('keeps no class by position: names are suggested and the rest has to be chosen', async () => {
 		const { api, editor } = await open((config) => config.prelabelConfigs.push(model({})));
 		const staged = editor.staged!.prelabelConfigs[0]!;

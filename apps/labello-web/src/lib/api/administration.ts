@@ -10,6 +10,8 @@ import type {
 	ConvertTask,
 	JobResource,
 	LabelloPaths,
+	PoseTemplateRead,
+	PoseTemplateUpdate,
 	StartConversion
 } from './contract.js';
 import { listOf, shaped } from './shape.js';
@@ -114,7 +116,22 @@ interface UntypedClient {
 	PUT(path: string, init?: object): Promise<Exchange>;
 }
 
+const templateRoute = '/datasets/{dataset_id}/configuration/templates/{task_id}';
+const decodeTemplate = shaped<PoseTemplateRead>('pose template', {
+	expectedRevision: 'string',
+	currentPin: 'object',
+	history: 'object'
+});
 export interface Administration {
+	templates: {
+		read(dataset: string, task: string, signal: AbortSignal): Promise<ApiResult<PoseTemplateRead>>;
+		save(
+			dataset: string,
+			task: string,
+			body: PoseTemplateUpdate,
+			signal: AbortSignal
+		): Promise<ApiResult<PoseTemplateRead>>;
+	};
 	configuration: {
 		read(datasetId: string): Promise<ApiResult<Configuration>>;
 		/** One atomic write. 409 when `expectedRevision` is no longer current. */
@@ -146,6 +163,27 @@ export function createAdministration(client: Client<LabelloPaths>, watched: Watc
 	const dataset = (id: string) => `/datasets/${encodeURIComponent(id)}`;
 	const at = (datasetId: string) => ({ params: { path: { dataset_id: datasetId } } });
 	return {
+		templates: {
+			read: (dataset_id, task_id, signal) =>
+				watched(
+					settle(
+						() => client.GET(templateRoute, { params: { path: { dataset_id, task_id } }, signal }),
+						decodeTemplate
+					)
+				),
+			save: (dataset_id, task_id, body, signal) =>
+				watched(
+					settle(
+						() =>
+							client.PUT(templateRoute, {
+								params: { path: { dataset_id, task_id } },
+								body,
+								signal
+							}),
+						decodeTemplate
+					)
+				)
+		},
 		configuration: {
 			read: (id) =>
 				watched(

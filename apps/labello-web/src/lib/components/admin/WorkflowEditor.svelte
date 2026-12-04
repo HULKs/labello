@@ -9,6 +9,9 @@
 	import { StateGlyph } from '#lib/components/ui/state/index.js';
 	import { admin } from '#lib/strings/en.js';
 	import { errorText } from './errors.js';
+	import { useShell } from '#lib/app-context.js';
+	import { DatasetView } from '#lib/data/dataset.svelte.js';
+	import TemplateEditor from './TemplateEditor.svelte';
 	import PointsEditor from './PointsEditor.svelte';
 
 	let { task, index }: { task: Workflow; index: number } = $props();
@@ -16,6 +19,7 @@
 	const copy = admin.schema;
 	const configuration = useConfiguration();
 	const editor = $derived(configuration());
+	const dataset = new DatasetView(useShell(), () => editor.datasetId);
 	const config = $derived(editor.staged!);
 	const path = $derived(`tasks[${index}]`);
 	const className = $derived(
@@ -172,7 +176,13 @@
 						{/if}
 					</div>
 				{/if}
-				<PointsEditor layout={task.skeleton} path="{path}.skeleton" {pinned} />
+				{#if open && editor.pins?.includes(task.taskId) && dataset.isAdmin}
+					{#key JSON.stringify([dataset.userId, dataset.id, task.taskId])}<TemplateEditor
+							datasetId={dataset.id}
+							taskId={task.taskId}
+							path="{path}.skeleton"
+						/>{/key}
+				{:else}<PointsEditor layout={task.skeleton} path="{path}.skeleton" {pinned} />{/if}
 			{/if}
 			<!-- The server keeps every pose workflow whose points are pinned. -->
 			{#if !pinned}
