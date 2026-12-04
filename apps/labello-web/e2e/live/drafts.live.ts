@@ -1,6 +1,6 @@
 import { takeoverDataset } from './upgraded';
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { ok, signIn, signInAndSeed, taskId, uniqueDataset } from './seed';
+import { signIn, signInAndSeed, taskId, uniqueDataset } from './seed';
 
 // Package 29 journeys against a disposable real server: tab leases and
 // takeover, device drafts in real IndexedDB across tabs and reloads, a lost
