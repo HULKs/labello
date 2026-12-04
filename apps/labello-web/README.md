@@ -374,9 +374,7 @@ device, keyed by account and dataset, and are restored only after the server has
 authorized the person again. A section that doesn't edit the configuration
 (exports, snapshots) renders inside the shell and ignores the editor.
 
-Class and workflow IDs are generated and fixed. On storage version 4 the points
-of existing pose workflows are locked, because the configuration route can't
-change a pinned layout.
+Class and workflow IDs are generated and fixed. In Admin → Schema, open a pinned pose workflow to edit its template. Changing labels, descriptions or colors keeps the current pin. Changing point IDs, order, required flags, permitted states or connections creates a revision. The panel lists each old point’s destination and each addition. Confirm that mapping before saving. Existing poses and drafts keep their recorded layout. After saving other configuration changes, the panel rereads the template. If its pin and contents are unchanged, staged template edits are preserved and structural changes require fresh confirmation. A changed template or an unverified read requires explicit reload.
 
 Image uploads (`lib/admin/image-upload.svelte.ts`) belong to the admin area: they
 continue while another section is open and stop when the area closes.

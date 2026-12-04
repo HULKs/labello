@@ -97,15 +97,82 @@ test('historical pose edits and new poses keep their slots through revision, dra
 			}
 		});
 	}
-	await revise(
-		current,
-		{
-			nose: { kind: 'keep', slot: 'snout' },
-			tail: { kind: 'keep', slot: 'tail' },
-			foot: { kind: 'drop' }
-		},
-		['ear']
-	);
+	await page.goto(path + '/admin/schema');
+	const workflow = page.locator('details[data-workflow="' + taskId + '"]');
+	await workflow.locator('summary').click();
+	const panel = workflow.getByRole('region', { name: 'Pose template' });
+	await panel.getByText('Point presentation', { exact: true }).click();
+	const prior = (await ok(page, 'GET', templatePath)) as {
+		expectedRevision: string;
+		currentPin: unknown;
+	};
+	await panel.getByLabel('Display label').first().fill('Stale name');
+	await ok(page, 'PUT', templatePath, {
+		json: {
+			expectedRevision: prior.expectedRevision,
+			expectedPin: prior.currentPin,
+			change: { kind: 'presentation', presentation: { nose: { label: 'External name' } } }
+		}
+	});
+	await expect(panel.getByRole('button', { name: 'Reload current template' })).toBeVisible();
+	await expect(panel.getByLabel('Display label').first()).toHaveValue('Stale name');
+	await expect(panel.getByRole('button', { name: 'Save template' })).toBeDisabled();
+	await panel.getByRole('button', { name: 'Reload current template' }).click();
+	await expect(panel.getByLabel('Display label').first()).toHaveValue('External name');
+	await panel.getByLabel('Display label').first().fill('Nose tip');
+	await workflow.getByLabel('Workflow name', { exact: true }).fill('Renamed poses');
+	await page.getByTestId('save-bar').getByRole('button', { name: 'Save changes' }).click();
+	await expect(panel.getByText(/Configuration updated/)).toBeVisible();
+	await expect(panel.getByLabel('Display label').first()).toHaveValue('Nose tip');
+	const before = (await ok(page, 'GET', templatePath)) as { currentPin: unknown };
+	await panel.getByRole('button', { name: 'Save template' }).click();
+	await expect(panel.getByRole('status')).toHaveText('Template saved.');
+	expect(await ok(page, 'GET', templatePath)).toMatchObject({
+		currentPin: before.currentPin,
+		history: { presentation: { nose: { label: 'Nose tip' } } }
+	});
+	await panel.getByText('Point presentation', { exact: true }).click();
+	await panel.getByLabel('Point 1', { exact: true }).fill('snout');
+	await expect(panel.getByText('Template saved.', { exact: true })).toHaveCount(0);
+	await panel.getByRole('button', { name: 'Move snout down' }).click();
+	await panel.getByRole('button', { name: 'Remove foot' }).click();
+	await panel.getByRole('button', { name: 'Add a point' }).click();
+	await panel.getByLabel('Point 3', { exact: true }).fill('ear');
+	await panel.getByRole('button', { name: 'Move ear up' }).focus();
+	await page.keyboard.press('Enter');
+	const consent = panel.getByRole('checkbox', { name: 'Use this mapping for the new revision' });
+	await expect(panel.getByRole('button', { name: 'Save template' })).toBeDisabled();
+	await consent.check();
+	await panel.getByLabel('Point 3', { exact: true }).fill('muzzle');
+	await expect(consent).not.toBeChecked();
+	await panel.getByLabel('Point 3', { exact: true }).fill('snout');
+	await expect(consent).not.toBeChecked();
+	await consent.check();
+	await workflow.getByLabel('Workflow name', { exact: true }).fill('Historical poses');
+	await page.getByTestId('save-bar').getByRole('button', { name: 'Save changes' }).click();
+	await expect(panel.getByText(/Configuration updated/)).toBeVisible();
+	await expect(consent).not.toBeChecked();
+	await expect(panel.getByLabel('Point 3', { exact: true })).toHaveValue('snout');
+	await expect(panel.getByRole('button', { name: 'Save template' })).toBeDisabled();
+	await consent.check();
+	await workflow.screenshot({ path: test.info().outputPath('after.png') });
+	for (const size of [
+		{ width: 768, height: 1024 },
+		{ width: 320, height: 568 },
+		{ width: 320, height: 320 }
+	]) {
+		await page.setViewportSize(size);
+		await expect(consent).toBeVisible();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+			size.width
+		);
+	}
+	await panel.screenshot({ path: test.info().outputPath('compact.png') });
+	await panel.getByRole('button', { name: 'Save template' }).click();
+	await expect(panel.getByRole('button', { name: 'Save template' })).toBeDisabled();
+	await expect(consent).toHaveCount(0);
+	await expect(panel.getByText('Revision 2.', { exact: false })).toBeVisible();
+	await page.setViewportSize({ width: 1440, height: 900 });
 	await openWorkflowForm(page, upgradedDataset);
 	await openWorkflow(page, 'Historical poses');
 	await expect(slots(page).first()).toContainText('nose');

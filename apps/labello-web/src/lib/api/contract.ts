@@ -15,6 +15,8 @@ import recordedSessionJson from '../../../../../crates/labello-contract/fixtures
 import recordedWorkspaceJson from '../../../../../crates/labello-contract/fixtures/workspace-responses.json';
 import recordedCommandJson from '../../../../../crates/labello-contract/fixtures/annotation-command-outcomes.json';
 
+export type PoseTemplateRead = components['schemas']['PoseTemplateRead'];
+export type PoseTemplateUpdate = components['schemas']['PoseTemplateUpdate'];
 export type LabelloPaths = paths;
 export type LabelloOperations = operations;
 type Schemas = components['schemas'];
