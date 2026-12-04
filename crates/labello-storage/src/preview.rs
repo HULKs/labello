@@ -119,7 +119,7 @@ pub struct EncodedPreview {
 }
 
 #[derive(Clone, Debug)]
-pub struct RgbaPreview {
+struct RgbaPreview {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
@@ -276,27 +276,6 @@ impl PreviewCache {
             // Validate decoder headers and configured allocation/pixel bounds before transfer.
             drop(codec::decoder(&source, &record, &inner.config)?);
             Ok(source)
-        })
-        .await
-        .map_err(|_| PreviewError::Decode)?
-    }
-
-    /// The legacy fallback shares the same source, pixel, allocation and worker limits.
-    pub async fn rgba(
-        &self,
-        repo: &DatasetRepository,
-        record: &ImageRecord,
-        max_edge: u32,
-    ) -> Result<RgbaPreview, PreviewError> {
-        let admission = self.admit(false)?;
-        let permit = self.worker().await?;
-        let inner = self.inner.clone();
-        let root = repo.root().to_path_buf();
-        let record = record.clone();
-        tokio::task::spawn_blocking(move || {
-            let (_permit, _admission) = (permit, admission);
-            let source = codec::source_bytes(&root, &record, &inner.config)?;
-            codec::resize(&source, &record, max_edge.clamp(256, 4096), &inner.config)
         })
         .await
         .map_err(|_| PreviewError::Decode)?

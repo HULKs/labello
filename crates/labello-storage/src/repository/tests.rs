@@ -712,7 +712,12 @@ async fn prepare_v2_artifact_migration_fixture(root: &Path) -> (ImageId, Vec<u8>
     .await
     .unwrap();
     let user_id = UserId::from("user_1");
-    repo.save_keybindings(&KeybindingSet::defaults_for(user_id.clone()))
+    let binding_path = repo
+        .root()
+        .join(paths::USERS_DIR)
+        .join(user_id.as_str())
+        .join(paths::KEYBINDINGS_FILE);
+    crate::fstoml::write_toml_atomic(&binding_path, &KeybindingSet::defaults_for(user_id.clone()))
         .await
         .unwrap();
 
@@ -856,11 +861,16 @@ async fn artifact_migration_recovers_after_every_phase_and_preserves_mixed_event
             2
         );
         assert_eq!(
-            restarted
-                .load_keybindings(&user_id)
-                .await
-                .unwrap()
-                .schema_version,
+            crate::fstoml::read_current_toml::<KeybindingSet>(
+                &restarted
+                    .root()
+                    .join(paths::USERS_DIR)
+                    .join(user_id.as_str())
+                    .join(paths::KEYBINDINGS_FILE)
+            )
+            .await
+            .unwrap()
+            .schema_version,
             SCHEMA_VERSION
         );
         let state = restarted.load_image_state(&image_id).await.unwrap();

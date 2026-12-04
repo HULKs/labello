@@ -5,6 +5,7 @@ const ASSIGNMENT_AVAILABILITY_CACHE_TTL: Duration = Duration::from_secs(30);
 pub(crate) type AssignmentAvailabilityCacheKey = (UserId, String);
 
 #[derive(Clone, Debug)]
+#[cfg(test)]
 struct CachedAssignmentAvailability {
     generation: u64,
     cached_at: Instant,
@@ -14,7 +15,9 @@ struct CachedAssignmentAvailability {
 #[derive(Debug, Default)]
 pub(crate) struct AssignmentAvailabilityCache {
     generation: AtomicU64,
+    #[cfg(test)]
     values: AsyncMutex<BTreeMap<AssignmentAvailabilityCacheKey, CachedAssignmentAvailability>>,
+    #[cfg(test)]
     refresh: AsyncMutex<()>,
     workflow_values:
         AsyncMutex<BTreeMap<AssignmentAvailabilityCacheKey, CachedWorkflowAvailability>>,
@@ -106,6 +109,7 @@ impl AssignmentAvailabilityCache {
         self.generation.load(Ordering::Acquire)
     }
 
+    #[cfg(test)]
     pub(crate) async fn lookup_batch(
         &self,
         keys: &[AssignmentAvailabilityCacheKey],
@@ -157,10 +161,12 @@ impl AssignmentAvailabilityCache {
         Some(batch)
     }
 
+    #[cfg(test)]
     pub(crate) async fn lock_refresh(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.refresh.lock().await
     }
 
+    #[cfg(test)]
     pub(crate) async fn store_batch_if_current(
         &self,
         scan_generation: u64,

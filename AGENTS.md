@@ -341,7 +341,7 @@ authorization for those actions.
 ## GUI Inspection
 
 For UI development or workflow interaction verification, read
-[`apps/egui-mcp-inspector/README.md`](apps/egui-mcp-inspector/README.md) before
+[`apps/egui-mcp-inspector/README.md`](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/apps/egui-mcp-inspector/README.md) before
 launching inspection. It owns headless setup, MCP connection, the inspection
 loop, evidence, cleanup, and parallel-agent isolation. A missing physical
 display is not a reason to skip native inspection; use the documented Xvfb

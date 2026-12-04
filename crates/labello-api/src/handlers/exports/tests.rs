@@ -161,12 +161,12 @@ async fn request(
         .unwrap()
 }
 
-async fn job(response: Response) -> labello_client::ExportJob {
+async fn job(response: Response) -> labello_wire::ExportJob {
     assert_eq!(response.status(), StatusCode::OK);
     serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap()
 }
 
-async fn settle(app: &Router, headers: &HeaderMap, path: &str) -> labello_client::ExportJob {
+async fn settle(app: &Router, headers: &HeaderMap, path: &str) -> labello_wire::ExportJob {
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
             let value = job(request(app, "GET", path, headers, None).await).await;
@@ -196,11 +196,11 @@ async fn download_after_lowering_archive_limit_reports_stored_artifact_failure()
     let path = format!("{path}/{}", created.job_id);
     assert_eq!(
         settle(&app, &admin, &path).await.phase,
-        labello_client::ExportPhase::Ready
+        labello_wire::ExportPhase::Ready
     );
     job(request(&app, "POST", &format!("{path}/start"), &admin, None).await).await;
     let completed = settle(&app, &admin, &path).await;
-    assert_eq!(completed.phase, labello_client::ExportPhase::Succeeded);
+    assert_eq!(completed.phase, labello_wire::ExportPhase::Succeeded);
 
     drop(app);
     drop(state);
@@ -275,14 +275,13 @@ async fn export_api_requires_current_admin_and_csrf_and_streams_verified_attachm
     let path = format!("{path}/{}", created.job_id);
     assert_eq!(
         settle(&app, &admin, &path).await.phase,
-        labello_client::ExportPhase::Ready
+        labello_wire::ExportPhase::Ready
     );
     for (method, suffix) in [
         ("GET", ""),
         ("POST", "/start"),
         ("POST", "/cancel"),
         ("GET", "/download"),
-        ("HEAD", "/download"),
     ] {
         assert_eq!(
             request(&app, method, &format!("{path}{suffix}"), &member, None)
@@ -293,20 +292,21 @@ async fn export_api_requires_current_admin_and_csrf_and_streams_verified_attachm
     }
     job(request(&app, "POST", &format!("{path}/start"), &admin, None).await).await;
     let completed = settle(&app, &admin, &path).await;
-    assert_eq!(completed.phase, labello_client::ExportPhase::Succeeded);
+    assert_eq!(completed.phase, labello_wire::ExportPhase::Succeeded);
     let spec = serde_json::to_value(crate::handlers::openapi_document()).unwrap();
     let operations = &spec["paths"]["/datasets/{dataset_id}/exports/{job_id}/download"];
     let response = request(&app, "HEAD", &format!("{path}/download"), &admin, None).await;
-    let head = &operations["head"]["responses"][response.status().as_str()];
-    assert!(head.get("content").is_none());
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert!(operations.get("head").is_none());
+    let response = request(&app, "GET", &format!("{path}/download"), &admin, None).await;
     let etag = response.headers()[header::ETAG].clone();
-    for name in head["headers"].as_object().unwrap().keys() {
+    for name in operations["get"]["responses"]["200"]["headers"]
+        .as_object()
+        .unwrap()
+        .keys()
+    {
         assert!(response.headers().contains_key(name));
     }
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()[header::CONTENT_TYPE], "application/zip");
-    assert!(to_bytes(response.into_body(), 1).await.unwrap().is_empty());
-    let response = request(&app, "GET", &format!("{path}/download"), &admin, None).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.headers()[header::CACHE_CONTROL],
@@ -327,7 +327,8 @@ async fn export_api_requires_current_admin_and_csrf_and_streams_verified_attachm
     let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     let mut conditional = admin.clone();
     conditional.insert(header::IF_NONE_MATCH, etag.clone());
-    for method in ["GET", "HEAD"] {
+    {
+        let method = "GET";
         let response = request(
             &app,
             method,
@@ -356,7 +357,6 @@ async fn export_api_requires_current_admin_and_csrf_and_streams_verified_attachm
         ("POST", "/start"),
         ("POST", "/cancel"),
         ("GET", "/download"),
-        ("HEAD", "/download"),
     ] {
         assert_eq!(
             request(&app, method, &format!("{path}{suffix}"), &admin, None)
@@ -416,7 +416,7 @@ async fn export_api_validation_is_bounded_and_failures_do_not_include_source_con
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let capabilities: labello_client::ExportCapabilities =
+    let capabilities: labello_wire::ExportCapabilities =
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
     assert!(!capabilities.available);
 }
@@ -789,7 +789,7 @@ async fn export_attachment_streams_a_large_original_in_bounded_chunks() {
         .unwrap();
     let path = format!("/datasets/export/exports/{}", job.job_id);
     let completed = settle(&app, &admin, &path).await;
-    assert_eq!(completed.phase, labello_client::ExportPhase::Succeeded);
+    assert_eq!(completed.phase, labello_wire::ExportPhase::Succeeded);
     let download = request(&app, "GET", &format!("{path}/download"), &admin, None).await;
     assert_eq!(download.status(), StatusCode::OK);
     let mut stream = download.into_body().into_data_stream();

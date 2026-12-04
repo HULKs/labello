@@ -212,17 +212,13 @@ async fn ordered_inspection_roles_filters_and_pinned_timeline() {
 
 #[tokio::test]
 async fn inspection_timeline_preserves_mixed_historical_review_revision() {
-    let fixture = api_review_revision_fixture(Some("approved")).await;
-    let response =
-        post_assignment_action(&fixture.app, "reviewer_2", "reopen", &fixture.original).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let mut assignment: labello_domain::Assignment =
-        serde_json::from_value(response_json(response).await).unwrap();
+    let fixture = historical_review(HistoricalCase::RevisionOpen).await;
     let state = fixture
         .repository
         .load_image_state(&fixture.image_id)
         .await
         .unwrap();
+    let mut assignment = state.assignments.last().unwrap().clone();
     let context = &state.review_assignment_contexts[&assignment.assignment_id];
     let mut replacement = api_review_revision_replacement(&fixture.task_id, "approved");
     replacement["reviews"][0]["comment"] = json!("Object verified");

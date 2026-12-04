@@ -4,11 +4,11 @@ Labello converts four versioned ground-truth profiles into new native datasets. 
 
 Both transports converge on a private sealed source. A browser uploads registered files by offset. A server-directory job copies a permitted directory. [Storage source service](../../../../../crates/labello-storage/src/import/source_service.rs)
 
-The browser reads bytes for hashing. The server inspects YAML, parses labels, decodes images, calculates coverage and builds the plan. [Browser hashing](../../../../../crates/labello-ui/src/import_flow/browser_upload.rs), [format pipeline](../../../../../crates/labello-storage/src/import/formats/pipeline.rs)
+The browser reads bytes for hashing. The server inspects YAML, parses labels, decodes images, calculates coverage and builds the plan. [Browser hashing](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/crates/labello-ui/src/import_flow/browser_upload.rs), [format pipeline](../../../../../crates/labello-storage/src/import/formats/pipeline.rs)
 
-The substantial frontend port is the editable mapping contract, including transformations, task definitions, warnings, acknowledgement and tracking which edits the server accepted. [Request mapping](../../../../../crates/labello-ui/src/import_flow/request_mapping.rs)
+The substantial frontend port is the editable mapping contract, including transformations, task definitions, warnings, acknowledgement and tracking which edits the server accepted. [Request mapping](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/crates/labello-ui/src/import_flow/request_mapping.rs)
 
-Publication depends on event replay, a matching plan hash and an atomic no-replace rename. The user can recover work by import ID. [Publication](../../../../../crates/labello-storage/src/import/publication.rs), [wizard shell](../../../../../crates/labello-ui/src/import_flow/views/shell.rs)
+Publication depends on event replay, a matching plan hash and an atomic no-replace rename. The user can recover work by import ID. [Publication](../../../../../crates/labello-storage/src/import/publication.rs), [wizard shell](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/crates/labello-ui/src/import_flow/views/shell.rs)
 
 This inventory traces production code and existing assertions. No build, test or browser session was run.
 

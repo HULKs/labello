@@ -5,6 +5,7 @@ use labello_domain::{
 mod workflow;
 
 impl DatasetRepository {
+    #[cfg(test)]
     pub async fn submit_review_corrections(
         &self,
         user_id: &UserId,

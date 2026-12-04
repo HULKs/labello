@@ -1,0 +1,1271 @@
+use std::fmt;
+
+use labello_domain::{
+    ClassId, DatasetId, ImportId, KeypointState, SkeletonSpec, TaskDefinition, TaskId, Timestamp,
+    UserId,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportProfile {
+    UltralyticsYoloDetectV1,
+    UltralyticsYoloPoseV1,
+    CocoInstancesGtV1,
+    CocoKeypointsGtV1,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportTransport {
+    BrowserFolder,
+    ServerDirectory,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportCapabilities {
+    pub available: bool,
+    #[serde(default)]
+    pub unavailable_reason: Option<String>,
+    #[serde(default)]
+    pub profiles: Vec<ImportProfileCapability>,
+    #[serde(default)]
+    pub transports: Vec<ImportTransportCapability>,
+    #[serde(default)]
+    pub server_roots: Vec<ServerImportRoot>,
+    #[serde(default)]
+    pub limits: ImportLimits,
+    #[serde(default)]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub parser_version: String,
+    #[serde(default)]
+    pub tool_version: String,
+    #[serde(default)]
+    pub manual_box_guide_migration: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportProfileCapability {
+    pub profile: ImportProfile,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub profile_version: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportTransportCapability {
+    pub transport: ImportTransport,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub resumable: bool,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerImportRoot {
+    pub root_id: String,
+    pub display_name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportLimits {
+    pub max_browser_files: u64,
+    pub max_browser_bytes: u64,
+    pub max_server_files: u64,
+    pub max_source_bytes: u64,
+    pub max_selected_images: u64,
+    pub max_single_file_bytes: u64,
+    pub upload_chunk_bytes: u64,
+    pub max_selected_categories: u32,
+    pub max_generated_tasks: u32,
+    pub max_annotations: u64,
+    pub max_annotations_per_image: u32,
+    pub max_keypoints_per_skeleton: u32,
+    pub max_diagnostic_page_size: u32,
+}
+
+impl Default for ImportLimits {
+    fn default() -> Self {
+        Self {
+            max_browser_files: 25_000,
+            max_browser_bytes: 20 * 1024 * 1024 * 1024,
+            max_server_files: 50_000,
+            max_source_bytes: 100 * 1024 * 1024 * 1024,
+            max_selected_images: 10_000,
+            max_single_file_bytes: 4 * 1024 * 1024 * 1024,
+            upload_chunk_bytes: 8 * 1024 * 1024,
+            max_selected_categories: 100,
+            max_generated_tasks: 200,
+            max_annotations: 1_000_000,
+            max_annotations_per_image: 10_000,
+            max_keypoints_per_skeleton: 512,
+            max_diagnostic_page_size: 100,
+        }
+    }
+}
+
+#[derive(schemars::JsonSchema, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "transport",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ImportSourceSelection {
+    BrowserFolder,
+    ServerDirectory {
+        import_root_id: String,
+        relative_path: String,
+    },
+}
+
+impl fmt::Debug for ImportSourceSelection {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BrowserFolder => formatter.write_str("BrowserFolder"),
+            Self::ServerDirectory { import_root_id, .. } => formatter
+                .debug_struct("ServerDirectory")
+                .field("import_root_id", import_root_id)
+                .field("relative_path", &"<redacted>")
+                .finish(),
+        }
+    }
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportAttestations {
+    pub ground_truth: bool,
+    pub exhaustive: bool,
+    pub coverage_scope: Vec<String>,
+    pub provenance: String,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateImportRequest {
+    #[schemars(with = "String")]
+    pub destination_dataset_id: DatasetId,
+    pub destination_name: String,
+    pub profile: ImportProfile,
+    pub source: ImportSourceSelection,
+    pub attestations: ImportAttestations,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportLifecycle {
+    Registering,
+    Uploading,
+    Sealed,
+    Preflighting,
+    AwaitingDecision,
+    Building,
+    Verifying,
+    Committing,
+    Succeeded,
+    Failed,
+    Cancelled,
+    Expired,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportProgressPhase {
+    Registration,
+    Upload,
+    Sealing,
+    Preflight,
+    Build,
+    Verification,
+    Commit,
+    Cleanup,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportProgress {
+    pub phase: ImportProgressPhase,
+    #[serde(default)]
+    pub registered_files: u64,
+    #[serde(default)]
+    pub uploaded_files: u64,
+    #[serde(default)]
+    pub total_files: u64,
+    #[serde(default)]
+    pub accepted_bytes: u64,
+    #[serde(default)]
+    pub total_bytes: u64,
+    #[serde(default)]
+    pub processed_images: u64,
+    #[serde(default)]
+    pub total_images: u64,
+    #[serde(default)]
+    pub processed_objects: u64,
+    #[serde(default)]
+    pub total_objects: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportFailure {
+    pub code: String,
+    pub phase: ImportProgressPhase,
+    pub safe_summary: String,
+    #[serde(default)]
+    pub retryable: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportJob {
+    pub import_id: ImportId,
+    pub owner_user_id: UserId,
+    pub destination_dataset_id: DatasetId,
+    pub destination_name: String,
+    pub profile: ImportProfile,
+    pub transport: ImportTransport,
+    pub lifecycle: ImportLifecycle,
+    #[serde(default)]
+    pub progress: ImportProgress,
+    #[serde(default)]
+    pub failure: Option<ImportFailure>,
+    #[serde(default)]
+    pub source_fingerprint: Option<String>,
+    #[serde(default)]
+    pub plan_hash: Option<String>,
+    #[serde(default)]
+    pub preflight_report: Option<ImportPreflightReport>,
+    #[serde(default)]
+    pub can_cancel: bool,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    #[serde(default)]
+    pub expires_at: Option<Timestamp>,
+    #[serde(default)]
+    pub recovery: Option<ImportRecoveryState>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportRecoveryState {
+    pub attestations: ImportAttestations,
+    #[serde(default)]
+    pub server_root_id: Option<String>,
+    #[serde(default)]
+    pub source: Option<ImportSourceConfiguration>,
+    #[serde(default)]
+    pub registered_files: Vec<RegisteredImportFile>,
+    #[serde(default)]
+    pub accepted_plan: Option<ImportPlan>,
+}
+
+#[derive(schemars::JsonSchema, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportFileRegistration {
+    pub client_file_id: String,
+    pub relative_path: String,
+    #[schemars(range(max = 9007199254740991_u64))]
+    pub byte_size: u64,
+    #[serde(default)]
+    pub blake3: Option<String>,
+}
+
+impl fmt::Debug for ImportFileRegistration {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ImportFileRegistration")
+            .field("client_file_id", &self.client_file_id)
+            .field("relative_path", &"<redacted>")
+            .field("byte_size", &self.byte_size)
+            .field("blake3", &self.blake3.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RegisterImportFilesRequest {
+    pub files: Vec<ImportFileRegistration>,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisteredImportFile {
+    pub client_file_id: String,
+    pub file_id: String,
+    #[schemars(range(max = 9007199254740991_u64))]
+    pub byte_size: u64,
+    #[serde(default)]
+    #[schemars(range(max = 9007199254740991_u64))]
+    pub accepted_bytes: u64,
+    #[serde(default)]
+    pub complete: bool,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterImportFilesResult {
+    #[serde(default)]
+    pub files: Vec<RegisteredImportFile>,
+    #[serde(default)]
+    #[schemars(range(max = 9007199254740991_u64))]
+    pub registered_files: u64,
+    #[serde(default)]
+    #[schemars(range(max = 9007199254740991_u64))]
+    pub registered_bytes: u64,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct ImportChunkUpload {
+    pub offset: u64,
+    pub length: u64,
+    pub digest: String,
+    pub bytes: Vec<u8>,
+}
+
+impl fmt::Debug for ImportChunkUpload {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ImportChunkUpload")
+            .field("offset", &self.offset)
+            .field("length", &self.length)
+            .field("digest", &"<redacted>")
+            .field(
+                "bytes",
+                &format_args!("<redacted: {} bytes>", self.bytes.len()),
+            )
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportChunkResult {
+    pub file_id: String,
+    #[serde(default)]
+    pub accepted_offset: u64,
+    #[serde(default)]
+    pub complete: bool,
+    #[serde(default)]
+    pub file_blake3: Option<String>,
+}
+
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportDescriptorKind {
+    YoloDataset,
+    CocoInstances,
+    CocoKeypoints,
+}
+
+#[derive(schemars::JsonSchema, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrowseServerImportRootRequest {
+    #[serde(default)]
+    pub relative_path: String,
+    #[serde(default)]
+    pub offset: u32,
+}
+
+impl fmt::Debug for BrowseServerImportRootRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("BrowseServerImportRootRequest")
+            .field("relative_path", &"<redacted>")
+            .field("offset", &self.offset)
+            .finish()
+    }
+}
+
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportSourceBrowseMode {
+    Descriptors,
+    Images,
+}
+
+#[derive(schemars::JsonSchema, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrowseImportSourceRequest {
+    #[serde(default)]
+    pub relative_path: String,
+    #[serde(default)]
+    pub offset: u32,
+    pub mode: ImportSourceBrowseMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<ImportProfile>,
+}
+
+impl fmt::Debug for BrowseImportSourceRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("BrowseImportSourceRequest")
+            .field("relative_path", &"<redacted>")
+            .field("offset", &self.offset)
+            .field("mode", &self.mode)
+            .finish()
+    }
+}
+
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportBrowseEntryKind {
+    Directory,
+    File,
+}
+
+#[derive(schemars::JsonSchema, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[schemars(extend("required" = ["name", "relativePath", "kind", "fileId"]))]
+pub struct ImportBrowseEntry {
+    pub name: String,
+    pub relative_path: String,
+    pub kind: ImportBrowseEntryKind,
+    #[serde(default)]
+    pub file_id: Option<String>,
+}
+
+impl fmt::Debug for ImportBrowseEntry {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ImportBrowseEntry")
+            .field("name", &"<redacted>")
+            .field("relative_path", &"<redacted>")
+            .field("kind", &self.kind)
+            .field("file_id", &self.file_id.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+#[derive(schemars::JsonSchema, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[schemars(extend("required" = ["relativePath", "entries", "nextOffset"]))]
+pub struct ImportBrowsePage {
+    #[serde(default)]
+    pub relative_path: String,
+    #[serde(default)]
+    pub entries: Vec<ImportBrowseEntry>,
+    #[serde(default)]
+    pub next_offset: Option<u32>,
+}
+
+impl fmt::Debug for ImportBrowsePage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ImportBrowsePage")
+            .field("relative_path", &"<redacted>")
+            .field("entry_count", &self.entries.len())
+            .field("next_offset", &self.next_offset)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InspectYoloDescriptorRequest {
+    pub descriptor_file_id: String,
+}
+
+impl fmt::Debug for InspectYoloDescriptorRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("InspectYoloDescriptorRequest")
+            .field("descriptor_file_id", &"<redacted>")
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YoloDescriptorInspection {
+    #[serde(default)]
+    pub splits: Vec<YoloSplitInspection>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YoloSplitInspection {
+    pub name: String,
+    pub usable: bool,
+    #[serde(default)]
+    pub issue: Option<String>,
+}
+
+#[derive(schemars::JsonSchema, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportDescriptorSelection {
+    pub descriptor_file_id: String,
+    pub kind: ImportDescriptorKind,
+    pub release: String,
+    pub split: String,
+    #[serde(default)]
+    pub image_root_file_id: Option<String>,
+    #[serde(default)]
+    pub pairing_group: Option<String>,
+}
+
+impl fmt::Debug for ImportDescriptorSelection {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ImportDescriptorSelection")
+            .field("descriptor_file_id", &"<redacted>")
+            .field("kind", &self.kind)
+            .field("release", &self.release)
+            .field("split", &self.split)
+            .field(
+                "image_root_file_id",
+                &self.image_root_file_id.as_ref().map(|_| "<redacted>"),
+            )
+            .field("pairing_group", &self.pairing_group)
+            .finish()
+    }
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportSourceConfiguration {
+    pub source_namespace: String,
+    pub descriptors: Vec<ImportDescriptorSelection>,
+    pub selected_splits: Vec<String>,
+    #[serde(default)]
+    pub selected_category_keys: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SealImportRequest {
+    pub source: ImportSourceConfiguration,
+    pub attestations: ImportAttestations,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SealImportResult {
+    pub import_id: ImportId,
+    pub source_fingerprint: String,
+    #[serde(default)]
+    pub files: u64,
+    #[serde(default)]
+    pub bytes: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartImportPreflightRequest {
+    #[serde(default)]
+    pub restart: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSourceCounts {
+    #[serde(default)]
+    pub files: u64,
+    #[serde(default)]
+    pub bytes: u64,
+    #[serde(default)]
+    pub descriptors: u64,
+    #[serde(default)]
+    pub splits: u64,
+    #[serde(default)]
+    pub images: u64,
+    #[serde(default)]
+    pub categories: u64,
+    #[serde(default)]
+    pub objects: u64,
+    #[serde(default)]
+    pub keypoints: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportGeometryCounts {
+    #[serde(default)]
+    pub direct: u64,
+    #[serde(default)]
+    pub clipped: u64,
+    #[serde(default)]
+    pub skipped: u64,
+    #[serde(default)]
+    pub template_derived: u64,
+    #[serde(default)]
+    pub envelope_derived: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportCoverageCounts {
+    #[serde(default)]
+    pub complete: u64,
+    #[serde(default)]
+    pub verified_empty: u64,
+    #[serde(default)]
+    pub incomplete: u64,
+    #[serde(default)]
+    pub excluded: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportCoverageByGeometry {
+    #[serde(default)]
+    pub bounding_boxes: ImportCoverageCounts,
+    #[serde(default)]
+    pub skeletons: ImportCoverageCounts,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportOutputEstimate {
+    #[serde(default)]
+    pub classes: u64,
+    #[serde(default)]
+    pub tasks: u64,
+    #[serde(default)]
+    pub annotations: u64,
+    #[serde(default)]
+    pub events: u64,
+    #[serde(default)]
+    pub output_bytes: u64,
+    #[serde(default)]
+    pub temporary_bytes: u64,
+    #[serde(default)]
+    pub required_free_bytes: u64,
+}
+
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportDiagnosticSeverity {
+    Error,
+    WarningRequiresAck,
+    Warning,
+    Info,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportDiagnosticImpact {
+    #[serde(default)]
+    pub blocks_commit: bool,
+    #[serde(default)]
+    pub requires_acknowledgement: bool,
+    #[serde(default)]
+    pub changes_coverage: bool,
+    #[serde(default)]
+    pub discards_metadata: bool,
+}
+
+#[derive(schemars::JsonSchema, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportDiagnosticSourceReference {
+    #[serde(default)]
+    pub relative_path: Option<String>,
+    #[serde(default)]
+    pub source_image_id: Option<String>,
+    #[serde(default)]
+    pub category_id: Option<String>,
+    #[serde(default)]
+    pub annotation_id: Option<String>,
+    #[serde(default)]
+    #[schemars(range(max = 9007199254740991_u64))]
+    pub line: Option<u64>,
+}
+
+impl fmt::Debug for ImportDiagnosticSourceReference {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ImportDiagnosticSourceReference")
+            .field("authorized_source_reference", &"<redacted>")
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportDiagnosticExample {
+    #[serde(default)]
+    pub source: Option<ImportDiagnosticSourceReference>,
+    #[serde(default)]
+    pub safe_summary: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportDiagnosticSummary {
+    pub code: String,
+    pub severity: ImportDiagnosticSeverity,
+    pub source_profile: ImportProfile,
+    #[serde(default)]
+    pub count: u64,
+    #[serde(default)]
+    pub safe_summary: String,
+    #[serde(default)]
+    pub impact: ImportDiagnosticImpact,
+    #[serde(default)]
+    pub examples: Vec<ImportDiagnosticExample>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPreflightReport {
+    #[serde(default)]
+    pub source_fingerprint: String,
+    #[serde(default)]
+    pub plan_hash: Option<String>,
+    #[serde(default)]
+    pub source: ImportSourceCounts,
+    #[serde(default)]
+    pub geometry: ImportGeometryCounts,
+    #[serde(default)]
+    pub coverage: ImportCoverageCounts,
+    #[serde(default)]
+    pub coverage_by_geometry: ImportCoverageByGeometry,
+    #[serde(default)]
+    pub output: ImportOutputEstimate,
+    #[serde(default)]
+    pub diagnostics: Vec<ImportDiagnosticSummary>,
+    #[serde(default)]
+    pub blocking_diagnostics: u64,
+    #[serde(default)]
+    pub required_acknowledgements: u64,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportDiagnosticsQuery {
+    #[serde(default)]
+    pub cursor: Option<String>,
+    #[serde(default = "default_diagnostic_page_size")]
+    pub limit: u32,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub severity: Option<ImportDiagnosticSeverity>,
+}
+
+impl Default for ImportDiagnosticsQuery {
+    fn default() -> Self {
+        Self {
+            cursor: None,
+            limit: default_diagnostic_page_size(),
+            code: None,
+            severity: None,
+        }
+    }
+}
+
+fn default_diagnostic_page_size() -> u32 {
+    100
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportDiagnostic {
+    pub diagnostic_id: String,
+    pub code: String,
+    pub severity: ImportDiagnosticSeverity,
+    pub source_profile: ImportProfile,
+    #[serde(default)]
+    pub safe_summary: String,
+    #[serde(default)]
+    pub impact: ImportDiagnosticImpact,
+    #[serde(default)]
+    pub source: Option<ImportDiagnosticSourceReference>,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportDiagnosticsPage {
+    #[serde(default)]
+    pub diagnostics: Vec<ImportDiagnostic>,
+    #[serde(default)]
+    pub next_cursor: Option<String>,
+    #[serde(default)]
+    #[schemars(range(max = 9007199254740991_u64))]
+    pub total: u64,
+}
+
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportGeometryKind {
+    BoundingBox,
+    Skeleton,
+}
+
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportGeometryPolicy {
+    Direct,
+    KeypointEnvelopeV1,
+    ManualBoxGuideV1,
+    BoxRelativeTemplateV1,
+    Omit,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportCategoryMappingRequest {
+    pub source_category_key: String,
+    pub source_category_id: String,
+    #[schemars(with = "String")]
+    pub class_id: ClassId,
+    pub class_name: String,
+    pub color: String,
+    pub selected: bool,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportGeometryMappingRequest {
+    pub source_category_key: String,
+    pub source_geometry: ImportGeometryKind,
+    pub target_geometry: ImportGeometryKind,
+    pub policy: ImportGeometryPolicy,
+    #[serde(default)]
+    pub parameters: Vec<ImportMappingParameter>,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum ImportMappingParameter {
+    Scalar {
+        name: String,
+        value: f64,
+    },
+    Boolean {
+        name: String,
+        value: bool,
+    },
+    Point {
+        name: String,
+        x: f64,
+        y: f64,
+        #[schemars(schema_with = "crate::wire_schema::<KeypointState>")]
+        state: KeypointState,
+    },
+}
+
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportWorkflowIntent {
+    AuthoritativeGroundTruth,
+    RequireApproval,
+    SeedFutureAnnotation,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportTaskMappingRequest {
+    pub source_category_key: String,
+    #[schemars(schema_with = "crate::wire_schema::<TaskDefinition>")]
+    pub task: TaskDefinition,
+    pub workflow_intent: ImportWorkflowIntent,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportSkeletonMappingRequest {
+    pub source_category_key: String,
+    #[schemars(with = "String")]
+    pub target_task_id: TaskId,
+    #[schemars(schema_with = "crate::wire_schema::<SkeletonSpec>")]
+    pub skeleton: SkeletonSpec,
+    pub source_keypoint_names: Vec<String>,
+    pub names_confirmed: bool,
+}
+
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum YoloMissingLabelPolicy {
+    #[default]
+    Block,
+    Incomplete,
+    MissingIsBackground,
+}
+
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum YoloDuplicateRowPolicy {
+    #[default]
+    Block,
+    Deduplicate,
+}
+
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CocoCrowdPolicy {
+    #[default]
+    Block,
+    Incomplete,
+    ExcludeImageTask,
+}
+
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CocoStructurePolicy {
+    #[default]
+    Canonical,
+    BboxCompatibility,
+}
+
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum GeometryBoundsPolicy {
+    #[default]
+    Reject,
+    Clip,
+}
+
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CrossSplitDuplicatePolicy {
+    #[default]
+    Block,
+    MergeMemberships,
+}
+
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum MissingKeypointNamesPolicy {
+    #[default]
+    Block,
+    GenerateIndexed,
+}
+
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum YoloZeroKeypointPolicy {
+    #[default]
+    Incomplete,
+    PreserveAbsent,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportCompatibilityPolicies {
+    #[serde(default)]
+    pub yolo_zero_keypoints: YoloZeroKeypointPolicy,
+    #[serde(default)]
+    pub yolo_missing_labels: YoloMissingLabelPolicy,
+    #[serde(default)]
+    pub yolo_duplicate_rows: YoloDuplicateRowPolicy,
+    #[serde(default)]
+    pub coco_crowds: CocoCrowdPolicy,
+    #[serde(default)]
+    pub coco_structure: CocoStructurePolicy,
+    #[serde(default)]
+    pub geometry_bounds: GeometryBoundsPolicy,
+    #[serde(default)]
+    pub cross_split_duplicates: CrossSplitDuplicatePolicy,
+    #[serde(default)]
+    pub missing_keypoint_names: MissingKeypointNamesPolicy,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportAcknowledgementRequest {
+    pub diagnostic_code: String,
+    pub policy: String,
+    #[schemars(range(max = 9007199254740991_u64))]
+    pub affected_count: u64,
+    pub acknowledged: bool,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateImportPlanRequest {
+    pub category_mappings: Vec<ImportCategoryMappingRequest>,
+    pub geometry_mappings: Vec<ImportGeometryMappingRequest>,
+    pub task_mappings: Vec<ImportTaskMappingRequest>,
+    pub skeleton_mappings: Vec<ImportSkeletonMappingRequest>,
+    #[serde(default)]
+    pub compatibility: ImportCompatibilityPolicies,
+    #[serde(default)]
+    pub acknowledgements: Vec<ImportAcknowledgementRequest>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPlan {
+    pub import_id: ImportId,
+    pub source_fingerprint: String,
+    pub plan_hash: String,
+    #[serde(default)]
+    pub commit_ready: bool,
+    #[serde(default)]
+    pub blocking_diagnostic_codes: Vec<String>,
+    #[serde(default)]
+    pub required_acknowledgement_codes: Vec<String>,
+    #[serde(default)]
+    pub report: ImportPreflightReport,
+    #[serde(default)]
+    pub source_categories: Vec<ImportSourceCategory>,
+    #[serde(default)]
+    pub accepted_request: Option<UpdateImportPlanRequest>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSourceCategory {
+    pub source_category_key: String,
+    pub source_category_id: String,
+    pub source_name: String,
+    #[serde(default)]
+    pub source_supercategory: Option<String>,
+    pub source_namespace: String,
+    #[serde(default)]
+    pub direct_geometry: Vec<ImportGeometryKind>,
+    #[serde(default)]
+    pub keypoint_schema: Option<SkeletonSpec>,
+    pub generated_category_mapping: ImportCategoryMappingRequest,
+    #[serde(default)]
+    pub generated_task_mappings: Vec<ImportTaskMappingRequest>,
+    pub current_category_mapping: ImportCategoryMappingRequest,
+    #[serde(default)]
+    pub current_geometry_mappings: Vec<ImportGeometryMappingRequest>,
+    #[serde(default)]
+    pub current_task_mappings: Vec<ImportTaskMappingRequest>,
+    #[serde(default)]
+    pub current_skeleton_mappings: Vec<ImportSkeletonMappingRequest>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitImportRequest {
+    pub plan_hash: String,
+}
+
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitImportResult {
+    #[schemars(with = "String")]
+    pub import_id: ImportId,
+    #[schemars(with = "String")]
+    pub dataset_id: DatasetId,
+    pub plan_hash: String,
+    #[serde(default)]
+    pub recovered: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CancelImportRequest {
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+impl fmt::Debug for CancelImportRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CancelImportRequest")
+            .field("reason", &self.reason.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelImportResult {
+    pub import_id: ImportId,
+    pub lifecycle: ImportLifecycle,
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_profiles_and_fields_use_the_contract_casing() {
+        let request = CreateImportRequest {
+            destination_dataset_id: DatasetId::from("animals"),
+            destination_name: "Animals".to_string(),
+            profile: ImportProfile::CocoKeypointsGtV1,
+            source: ImportSourceSelection::BrowserFolder,
+            attestations: ImportAttestations {
+                ground_truth: true,
+                exhaustive: false,
+                coverage_scope: vec!["person".to_string()],
+                provenance: "curated release".to_string(),
+            },
+        };
+
+        assert_eq!(
+            serde_json::to_value(request).unwrap(),
+            serde_json::json!({
+                "destinationDatasetId": "animals",
+                "destinationName": "Animals",
+                "profile": "coco_keypoints_gt_v1",
+                "source": { "transport": "browser_folder" },
+                "attestations": {
+                    "groundTruth": true,
+                    "exhaustive": false,
+                    "coverageScope": ["person"],
+                    "provenance": "curated release"
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn import_requests_reject_unknown_fields() {
+        let error = serde_json::from_value::<CommitImportRequest>(serde_json::json!({
+            "planHash": "plan",
+            "force": true
+        }))
+        .unwrap_err();
+        assert!(error.to_string().contains("unknown field"));
+
+        let error = serde_json::from_value::<InspectYoloDescriptorRequest>(serde_json::json!({
+            "descriptorFileId": "file-1",
+            "path": "private.yaml"
+        }))
+        .unwrap_err();
+        assert!(error.to_string().contains("unknown field"));
+
+        let error = serde_json::from_value::<BrowseImportSourceRequest>(serde_json::json!({
+            "relativePath": "release",
+            "offset": 0,
+            "mode": "descriptors",
+            "recursive": true
+        }))
+        .unwrap_err();
+        assert!(error.to_string().contains("unknown field"));
+
+        let error = serde_json::from_value::<CreateImportRequest>(serde_json::json!({
+            "destinationDatasetId": "animals",
+            "destinationName": "Animals",
+            "profile": "coco_instances_gt_v1",
+            "source": { "transport": "server_directory", "importRootId": "root", "relativePath": "source", "followLinks": true },
+            "attestations": { "groundTruth": true, "exhaustive": true, "coverageScope": [], "provenance": "release" }
+        }))
+        .unwrap_err();
+        assert!(error.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn import_responses_ignore_new_fields_and_unknown_enum_values() {
+        let capabilities: ImportCapabilities = serde_json::from_value(serde_json::json!({
+            "available": true,
+            "profiles": [{
+                "profile": "future_profile_v2",
+                "enabled": true,
+                "futureOption": true
+            }],
+            "futureCapability": { "enabled": true }
+        }))
+        .unwrap();
+
+        assert_eq!(capabilities.profiles[0].profile, ImportProfile::Unknown);
+        assert!(capabilities.profiles[0].enabled);
+        assert_eq!(capabilities.limits, ImportLimits::default());
+    }
+
+    #[test]
+    fn defaults_are_strict_and_pagination_is_bounded() {
+        let policies: ImportCompatibilityPolicies =
+            serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(policies, ImportCompatibilityPolicies::default());
+        assert_eq!(policies.geometry_bounds, GeometryBoundsPolicy::Reject);
+        assert_eq!(policies.coco_crowds, CocoCrowdPolicy::Block);
+
+        let query: ImportDiagnosticsQuery = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(query, ImportDiagnosticsQuery::default());
+        assert_eq!(query.limit, 100);
+    }
+
+    #[test]
+    fn sensitive_import_debug_output_is_redacted() {
+        let upload = ImportChunkUpload {
+            offset: 0,
+            length: 4,
+            digest: "blake3=secret-digest".to_string(),
+            bytes: b"data".to_vec(),
+        };
+        let registration = ImportFileRegistration {
+            client_file_id: "browser-1".to_string(),
+            relative_path: "private/person/image.jpg".to_string(),
+            byte_size: 4,
+            blake3: Some("secret-file-digest".to_string()),
+        };
+        let inspection = InspectYoloDescriptorRequest {
+            descriptor_file_id: "private/dataset.yaml".to_string(),
+        };
+        let browse = BrowseImportSourceRequest {
+            relative_path: "private/release".to_string(),
+            offset: 0,
+            mode: ImportSourceBrowseMode::Descriptors,
+            profile: None,
+        };
+        let browse_page = ImportBrowsePage {
+            relative_path: "private/release".to_string(),
+            entries: vec![ImportBrowseEntry {
+                name: "dataset.yaml".to_string(),
+                relative_path: "private/release/dataset.yaml".to_string(),
+                kind: ImportBrowseEntryKind::File,
+                file_id: Some("secret-file-id".to_string()),
+            }],
+            next_offset: None,
+        };
+
+        let output =
+            format!("{upload:?} {registration:?} {inspection:?} {browse:?} {browse_page:?}");
+        for secret in [
+            "secret-digest",
+            "data",
+            "private/person/image.jpg",
+            "secret-file-digest",
+            "private/dataset.yaml",
+            "private/release",
+            "dataset.yaml",
+            "secret-file-id",
+        ] {
+            assert!(!output.contains(secret), "Debug output leaked {secret}");
+        }
+    }
+}

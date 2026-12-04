@@ -24,6 +24,27 @@ GENERIC_ASSERTIONS = {
 }
 
 
+# Non-HTTP retirement cases have a named source entry point or an ingress
+# operation. HTTP entries are also sent to the production router by openapi.rs.
+REMOVED_ENTRY_POINTS = {
+    "AUTH-02": "apps/labello-wasm/src/config.rs",
+    "AUTH-04": "crates/labello-ui/src/setup.rs",
+    "AUTH-35": "crates/labello-ui/src/app/shortcuts.rs",
+    "ADM-34": "GET /keybindings/legacy",
+    "ASN-33": "POST /datasets/{dataset_id}/offline-sync",
+    "CNV-27": "crates/labello-ui/src/missing_objects.rs",
+    "CNV-28": "POST /datasets/{dataset_id}/images/{image_id}/missing-object-rejections",
+    "REV-25": "POST /datasets/{dataset_id}/images/{image_id}/missing-object-rejections",
+    "PRE-24": "POST /datasets/{dataset_id}/prelabel-browser-result",
+    "CST-21": "crates/labello-ui/Cargo.toml",
+    "CST-22": "crates/labello-client/src/demo.rs",
+    "CST-23": "apps/egui-mcp-inspector/Cargo.toml",
+    "CST-24": "GET /datasets/{dataset_id}/offline-bundle",
+    "CST-25": "POST /datasets/{dataset_id}/offline-sync",
+    "UX-07": "apps/labello-wasm/src/config.rs",
+}
+
+
 def check_presets(directory, root):
     rows = (directory / "presets.md").read_text(encoding="utf-8").splitlines()
     presets = []
@@ -56,7 +77,10 @@ def check():
         for path, methods in paths.items() for method, operation in methods.items()
     }
     legacy = set((api / "legacy-operations.txt").read_text().splitlines())
-    targets = set(operations.values()) | {"mounted-legacy", "WP44", "WP45", "pending-consumer"}
+    retired = set((api / "retired-operations.txt").read_text().splitlines())
+    if retired.intersection(legacy | operations.keys()):
+        raise ValueError("A retired operation remains mounted")
+    targets = set(operations.values()) | {"mounted-legacy", "WP44", "retired", "pending-consumer"}
     inventory = {}
     for report in sorted((directory.parent / "inventory").glob("*.md")):
         for line in report.read_text(encoding="utf-8").splitlines():
@@ -73,6 +97,13 @@ def check():
     )
     if sorted(witnesses) != sorted(defect_ids):
         raise ValueError("Expected one witness entry for each of D01 through D19")
+    for case, entry in REMOVED_ENTRY_POINTS.items():
+        if " " in entry:
+            if entry not in retired:
+                raise ValueError(f"{case} needs a production-route absence probe for {entry}")
+        elif (root / entry).exists():
+            raise ValueError(f"{case} still exposes {entry}")
+    removed = set()
     referenced_witnesses = set()
     seen = set()
     with (directory / "parity.tsv").open(encoding="utf-8", newline="") as ledger:
@@ -108,14 +139,20 @@ def check():
                 registered = operations.get(route)
                 if registered is None and route in legacy:
                     registered = "mounted-legacy"
+                if route in retired:
+                    registered = "retired"
                 if registered != scope[0]:
                     raise ValueError(f"Review route registration for {case}: {route}")
-            if row["disposition"] == "drop" and "WP45" not in scope:
+            if row["disposition"] == "drop" and "retired" not in scope:
                 raise ValueError(f"Review removal evidence for {case}")
+            if row["disposition"] == "drop":
+                removed.add(case)
             referenced_witnesses.update(
                 ref for ref in row["successor_case"].split() if ref.startswith("W02-")
             )
             seen.add(case)
+    if len(removed) != 36 or {case for case in removed if not case.startswith("API-")} != set(REMOVED_ENTRY_POINTS):
+        raise ValueError("Expected 36 retirement cases, each with explicit evidence")
     if seen != inventory.keys():
         raise ValueError(f"Missing ledger entries {sorted(inventory.keys() - seen)}")
     if {case for case in seen if case.startswith("API-")} != {

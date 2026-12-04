@@ -78,7 +78,7 @@ and excluded from wiki publication.
 
 The workspace separates domain policy, filesystem storage, client transport,
 HTTP handlers, shared UI, and executable apps. The standalone
-[native inspector](apps/egui-mcp-inspector/README.md) supports UI development;
+[native inspector](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/apps/egui-mcp-inspector/README.md) supports UI development;
 Chromium is required to verify browser behavior.
 
 Run changed-path verification from the repository root:

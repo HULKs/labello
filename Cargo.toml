@@ -1,14 +1,12 @@
 [workspace]
 members = [
     "crates/labello-api",
-    "crates/labello-client",
+    "crates/labello-wire",
     "crates/labello-contract",
     "crates/labello-domain",
     "crates/labello-inference",
     "crates/labello-storage",
-    "crates/labello-ui",
     "apps/labello-server",
-    "apps/labello-wasm",
     "tools/labello-deploy",
 ]
 resolver = "3"
@@ -25,16 +23,11 @@ anyhow = "1"
 axum = { version = "0.8", features = ["json", "macros", "multipart"] }
 base64 = "0.22"
 blake3 = "1"
-chrono = { version = "0.4", features = ["serde", "clock", "wasmbind"] }
-console_error_panic_hook = "0.1"
-eframe = { version = "0.35", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
-egui = "0.35"
-egui_kittest = "0.35"
+chrono = { version = "0.4", features = ["serde", "clock"] }
 futures = "0.3"
 fs2 = "0.4"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 infer = "0.16"
-js-sys = "0.3"
 jsonschema = "0.30"
 mime_guess = "2"
 parking_lot = "0.12"
@@ -55,43 +48,9 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["cors", "request-id", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
-tracing-wasm = "0.2"
 unicode-normalization = "0.1"
 url = "2"
 urlencoding = "2"
-uuid = { version = "1", features = ["js", "serde", "v4", "v7"] }
+uuid = { version = "1", features = ["serde", "v4", "v7"] }
 walkdir = "2"
 zip = { version = "8.6", default-features = false }
-wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-web-sys = "0.3"
-web-time = "1"
-
-[profile.wasm-release]
-inherits = "release"
-opt-level = "z"
-lto = true
-codegen-units = 1
-
-# Image decoding, text layout and rendering run before the first usable frame.
-# Optimize those paths for speed while sizing the rest of the browser app.
-[profile.wasm-release.package.image]
-opt-level = 3
-
-[profile.wasm-release.package.image-webp]
-opt-level = 3
-
-[profile.wasm-release.package.epaint]
-opt-level = 3
-
-[profile.wasm-release.package.vello_cpu]
-opt-level = 3
-
-[profile.wasm-release.package.skrifa]
-opt-level = 3
-
-[profile.wasm-release.package.harfrust]
-opt-level = 3
-
-[profile.wasm-release.package.egui]
-opt-level = 2

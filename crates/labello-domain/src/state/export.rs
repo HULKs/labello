@@ -118,7 +118,7 @@ impl ImageState {
                     .map_or(Some(Omitted::ChangedReviewPolicy), |_| None)
             }
             Some(TaskOutcome::ReviewerCorrected) if task.review.workflow == ReviewWorkflow::Approval
-                && (completion.schema_version == crate::POSE_SCHEMA_VERSION || task.review.allow_reviewer_corrections)
+                && (completion.schema_version == crate::POSE_SCHEMA_VERSION || (self.schema_version < crate::POSE_SCHEMA_VERSION && task.review.allow_reviewer_corrections))
                 && self.reviewer_corrections.iter().any(|correction| {
                     correction.task_id == task.task_id
                         && self.current_annotation(&correction.annotation_id).is_some_and(|annotation| {

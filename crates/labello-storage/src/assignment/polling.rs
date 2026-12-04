@@ -1,13 +1,11 @@
 //! Compact, image-local facts shared by presence and availability readers.
 use super::{DatasetRepository, StorageResult};
-use labello_domain::{
-    AssignmentStatus, EventLogEntry, ImageId, ImageState, ReviewDecision, ReviewTarget, TaskId,
-    UserId,
-};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use labello_domain::{AssignmentStatus, EventLogEntry, ImageId, ImageState};
+#[cfg(test)]
+use labello_domain::{ReviewDecision, ReviewTarget, TaskId, UserId};
+#[cfg(test)]
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub(crate) struct PollingImage {
@@ -18,11 +16,14 @@ pub(crate) struct PollingImage {
     // each deadline once per cached projection under the image lock.
     workspace_deadlines:
         parking_lot::Mutex<Vec<(labello_domain::Timestamp, labello_domain::AssignmentId)>>,
+    #[cfg(test)]
     normal: BTreeMap<TaskId, FinalReviews>,
+    #[cfg(test)]
     migration: BTreeMap<TaskId, FinalReviews>,
 }
 
 #[derive(Debug, Default)]
+#[cfg(test)]
 struct FinalReviews {
     users: BTreeSet<UserId>,
     approved: bool,
@@ -33,7 +34,7 @@ impl PollingImage {
         crate::completion_projection::ImageCompletion::from_state(&self.state)
     }
 
-    fn new(state: &ImageState, events: &[EventLogEntry]) -> Self {
+    fn new(state: &ImageState, _events: &[EventLogEntry]) -> Self {
         let mut compact = ImageState::new(state.image_id.clone());
         compact.current_sequence = state.current_sequence;
         compact.task_states = state.task_states.clone();
@@ -55,42 +56,46 @@ impl PollingImage {
                     .insert(assignment.assignment_id.clone(), context.clone());
             }
         }
-        let tasks = state
-            .task_states
-            .keys()
-            .cloned()
-            .chain(
-                state
-                    .reviews
-                    .iter()
-                    .filter_map(|review| match &review.target {
-                        ReviewTarget::Task { task_id }
-                        | ReviewTarget::MigrationConfirmation { task_id, .. } => {
-                            Some(task_id.clone())
-                        }
-                        _ => None,
-                    }),
-            )
-            .collect::<BTreeSet<_>>();
-        let mut normal = BTreeMap::new();
-        let mut migration = BTreeMap::new();
-        for task in tasks {
-            let mut ordinary = FinalReviews::default();
-            for review in labello_domain::current_task_reviews(events, &task) {
-                ordinary.approved |= review.decision == ReviewDecision::Approved;
-                ordinary.users.insert(review.reviewer_user_id);
-            }
-            normal.insert(task.clone(), ordinary);
-            let mut migrated = FinalReviews::default();
-            for review in labello_domain::current_migration_reviews(events, &task) {
-                if matches!(&review.target, ReviewTarget::MigrationConfirmation { task_id, .. } if task_id == &task)
-                {
-                    migrated.approved |= review.decision == ReviewDecision::Approved;
-                    migrated.users.insert(review.reviewer_user_id.clone());
+        #[cfg(test)]
+        let (normal, migration) = {
+            let tasks = state
+                .task_states
+                .keys()
+                .cloned()
+                .chain(
+                    state
+                        .reviews
+                        .iter()
+                        .filter_map(|review| match &review.target {
+                            ReviewTarget::Task { task_id }
+                            | ReviewTarget::MigrationConfirmation { task_id, .. } => {
+                                Some(task_id.clone())
+                            }
+                            _ => None,
+                        }),
+                )
+                .collect::<BTreeSet<_>>();
+            let mut normal = BTreeMap::new();
+            let mut migration = BTreeMap::new();
+            for task in tasks {
+                let mut ordinary = FinalReviews::default();
+                for review in labello_domain::current_task_reviews(_events, &task) {
+                    ordinary.approved |= review.decision == ReviewDecision::Approved;
+                    ordinary.users.insert(review.reviewer_user_id);
                 }
+                normal.insert(task.clone(), ordinary);
+                let mut migrated = FinalReviews::default();
+                for review in labello_domain::current_migration_reviews(_events, &task) {
+                    if matches!(&review.target, ReviewTarget::MigrationConfirmation { task_id, .. } if task_id == &task)
+                    {
+                        migrated.approved |= review.decision == ReviewDecision::Approved;
+                        migrated.users.insert(review.reviewer_user_id.clone());
+                    }
+                }
+                migration.insert(task, migrated);
             }
-            migration.insert(task, migrated);
-        }
+            (normal, migration)
+        };
         let mut workspace_deadlines: Vec<_> = compact
             .assignments
             .iter()
@@ -108,11 +113,14 @@ impl PollingImage {
             workspace_deadlines: parking_lot::Mutex::new(workspace_deadlines),
             state: compact,
             workflow: parking_lot::Mutex::new(Arc::new(state.clone())),
+            #[cfg(test)]
             normal,
+            #[cfg(test)]
             migration,
         }
     }
 
+    #[cfg(test)]
     pub(super) fn already_final(&self, task: &TaskId, user: &UserId, migration: bool) -> bool {
         let reviews = if migration {
             &self.migration

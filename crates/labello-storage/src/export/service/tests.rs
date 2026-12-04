@@ -419,12 +419,6 @@ async fn preview_matches_the_retained_cut_and_stale_inputs_leave_no_job() {
     let archive = service.job_dir(&job.job_id).unwrap().join("dataset.zip");
     let mut file = OpenOptions::new().write(true).open(archive).unwrap();
     std::io::Write::write_all(&mut file, b"bad").unwrap();
-    assert!(
-        service
-            .open_download(&dataset, &job.job_id, false)
-            .await
-            .is_ok()
-    );
     assert_eq!(
         service.download(&dataset, &job.job_id).await.unwrap_err(),
         ExportFailure::Verification

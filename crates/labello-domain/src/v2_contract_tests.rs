@@ -200,8 +200,12 @@ fn current_schema_version_fields_are_present_at_persistence_boundaries() {
         images: Vec::new(),
         import_manifests: Vec::new(),
     };
-    let offline_sync =
-        OfflineSyncRequest::new(DatasetId::from("ds_1"), UserId::from("user_1"), Vec::new());
+    let offline_sync = OfflineSyncRequest {
+        schema_version: SCHEMA_VERSION,
+        dataset_id: "ds_1".into(),
+        user_id: "user_1".into(),
+        fragments: Vec::new(),
+    };
     let keybindings_value = serde_json::to_value(keybindings).unwrap();
     assert_eq!(keybindings_value["panDragModifier"], json!("control"));
 

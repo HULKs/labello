@@ -4,8 +4,8 @@ use axum::{
     extract::{Multipart, Path, Query, State},
     http::HeaderMap,
 };
-use labello_client::{IngestJob, IngestJobStatus};
 use labello_domain::{DatasetId, DatasetRole};
+use labello_wire::{IngestJob, IngestJobStatus};
 
 use crate::{
     ApiState,
@@ -14,38 +14,6 @@ use crate::{
 };
 
 const MAX_INGEST_REPORT_DETAILS: usize = 100;
-
-pub(super) async fn ingest_dataset(
-    State(state): State<ApiState>,
-    Path(dataset_id): Path<DatasetId>,
-    headers: HeaderMap,
-) -> ApiResult<Json<labello_client::IngestReport>> {
-    let actor = actor_from_headers(&state, &headers)?;
-    let repo = state.repo(&dataset_id)?;
-    let metadata = repo.load_dataset_config().await?;
-    ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
-    tracing::info!(
-        event = "ingest.started",
-        dataset_id = %dataset_id,
-        actor_user_id = %actor.user_id,
-        mode = "synchronous",
-        "dataset ingest started"
-    );
-    let started = std::time::Instant::now();
-    let report = storage_ingest_to_client(repo.ingest_images().await?);
-    tracing::info!(
-        event = "ingest.completed",
-        dataset_id = %dataset_id,
-        mode = "synchronous",
-        latency_ms = started.elapsed().as_millis() as u64,
-        discovered_files = report.discovered_files,
-        new_images = report.new_images,
-        duplicate_files = report.duplicate_files.len(),
-        unreadable_files = report.unreadable_files.len(),
-        "dataset ingest completed"
-    );
-    Ok(Json(report))
-}
 
 pub(super) async fn start_ingest_job(
     State(state): State<ApiState>,
@@ -117,7 +85,7 @@ pub(super) async fn upload_images(
     Query(query): Query<UploadQuery>,
     headers: HeaderMap,
     aide::NoApi(mut multipart): aide::NoApi<Multipart>,
-) -> ApiResult<Json<labello_client::IngestReport>> {
+) -> ApiResult<Json<labello_wire::IngestReport>> {
     let dataset_id = DatasetId::from(dataset_id);
     let actor = actor_from_headers(&state, &headers)?;
     let repo = state.repo(&dataset_id)?;
@@ -159,15 +127,15 @@ pub(super) async fn upload_images(
     Ok(Json(report))
 }
 
-fn storage_ingest_to_client(report: labello_storage::IngestReport) -> labello_client::IngestReport {
-    labello_client::IngestReport {
+fn storage_ingest_to_client(report: labello_storage::IngestReport) -> labello_wire::IngestReport {
+    labello_wire::IngestReport {
         discovered_files: report.discovered_files,
         new_images: report.new_images,
         duplicate_files: report
             .duplicate_files
             .into_iter()
             .take(MAX_INGEST_REPORT_DETAILS)
-            .map(|duplicate| labello_client::DuplicateImage {
+            .map(|duplicate| labello_wire::DuplicateImage {
                 image_id: duplicate.image_id,
                 canonical_path: duplicate.canonical_path,
                 duplicate_path: duplicate.duplicate_path,
@@ -178,7 +146,7 @@ fn storage_ingest_to_client(report: labello_storage::IngestReport) -> labello_cl
             .changed_paths
             .into_iter()
             .take(MAX_INGEST_REPORT_DETAILS)
-            .map(|changed| labello_client::ChangedPath {
+            .map(|changed| labello_wire::ChangedPath {
                 relative_path: changed.relative_path,
                 previous_blake3: changed.previous_blake3,
                 current_blake3: changed.current_blake3,

@@ -146,48 +146,41 @@ async fn model_check_accepts_an_unsaved_filename_and_enforces_admin_csrf_and_pat
 #[tokio::test]
 async fn explicit_model_mapping_rejects_unknown_dataset_classes_and_round_trips() {
     let fixture = Fixture::new().await;
-    let mut config = fixture
-        .repo
-        .load_dataset_config()
-        .await
-        .unwrap()
-        .prelabel_configs
-        .remove(0);
-    let spec = config.yolo.as_mut().unwrap();
+    let mut metadata = fixture.repo.load_dataset_config().await.unwrap();
+    let spec = metadata.prelabel_configs[0].yolo.as_mut().unwrap();
     spec.use_explicit_mapping(80);
     spec.output_name = Some("output0".into());
     spec.class_mappings[0].model_class_id = 32;
-    let saved = fixture
-        .request(
-            "POST",
-            "/datasets/ds/prelabels",
-            "admin",
-            serde_json::to_value(&config).unwrap(),
-        )
-        .await;
-    assert_eq!(saved.status(), StatusCode::OK);
+    let save = async |m: &DatasetMetadata| {
+        let baseline = fixture.repo.load_dataset_config().await.unwrap();
+        let revision = DatasetConfig::revision(&baseline).unwrap();
+        let body = labello_wire::UpdateDatasetConfigRequest::from_metadata(m, revision);
+        fixture
+            .request(
+                "PUT",
+                "/datasets/ds/admin",
+                "admin",
+                serde_json::to_value(body).unwrap(),
+            )
+            .await
+    };
+    assert_eq!(save(&metadata).await.status(), StatusCode::OK);
     assert_eq!(
         fixture
             .repo
             .load_dataset_config()
             .await
             .unwrap()
-            .prelabel_configs[0],
-        config
+            .prelabel_configs,
+        metadata.prelabel_configs
     );
-    config.yolo.as_mut().unwrap().class_mappings[0].class_id = "unknown".into();
-    assert_eq!(
-        fixture
-            .request(
-                "POST",
-                "/datasets/ds/prelabels",
-                "admin",
-                serde_json::to_value(config).unwrap()
-            )
-            .await
-            .status(),
-        StatusCode::BAD_REQUEST
-    );
+    metadata.prelabel_configs[0]
+        .yolo
+        .as_mut()
+        .unwrap()
+        .class_mappings[0]
+        .class_id = "unknown".into();
+    assert_eq!(save(&metadata).await.status(), StatusCode::BAD_REQUEST);
 }
 
 struct Fixture {
@@ -195,7 +188,8 @@ struct Fixture {
     app: axum::Router,
     repo: labello_storage::DatasetRepository,
     service: PrelabelService,
-    assignment: Value,
+    state: ApiState,
+    image: ImageId,
 }
 
 #[tokio::test]
@@ -209,7 +203,7 @@ async fn workflow_model_selection_rejects_new_multiple_models_but_preserves_lega
     let submit = async |metadata: labello_domain::DatasetMetadata| {
         let baseline = fixture.repo.load_dataset_config().await.unwrap();
         let revision = labello_domain::DatasetConfig::revision(&baseline).unwrap();
-        let form = labello_client::UpdateDatasetConfigRequest::from_metadata(&metadata, revision);
+        let form = labello_wire::UpdateDatasetConfigRequest::from_metadata(&metadata, revision);
         fixture
             .request(
                 "PUT",
@@ -232,15 +226,13 @@ async fn workflow_model_selection_rejects_new_multiple_models_but_preserves_lega
 }
 
 #[tokio::test]
-async fn server_gpu_provenance_survives_acceptance_replay_snapshots_and_offline_wire() {
+async fn server_gpu_provenance_survives_acceptance_replay_snapshots() {
     for execution in [
         PrelabelExecutionKind::ServerCuda,
         PrelabelExecutionKind::ServerWebGpu,
     ] {
         let fixture = Fixture::with_execution(execution.clone()).await;
-        let response = fixture.hints().await;
-        assert_eq!(response.execution, Some(execution.clone()));
-        let hint = &response.suggestions[0];
+        let (hint, saved) = fixture.accept("accepted", true).await;
         assert_eq!(
             hint.evidence.as_ref().unwrap().provenance.execution,
             execution
@@ -249,11 +241,11 @@ async fn server_gpu_provenance_survives_acceptance_replay_snapshots_and_offline_
             hint.evidence.as_ref().unwrap().provenance.trust,
             PredictionTrust::ServerGenerated
         );
-        let saved = fixture
-            .save(&fixture.batch("accepted", hint, false, false))
-            .await;
-        assert_eq!(saved.status(), StatusCode::OK);
-        let saved: ImageState = serde_json::from_value(response_json(saved).await).unwrap();
+        let annotation = saved.current_annotation(&"accepted".into()).unwrap();
+        assert!(matches!(
+            &annotation.origin,
+            AnnotationOrigin::Prelabel { .. }
+        ));
         let mut replayed = ImageState::new(fixture.image());
         for event in fixture.repo.load_events(&fixture.image()).await.unwrap() {
             replayed.apply_event(&event).unwrap();
@@ -274,14 +266,6 @@ async fn server_gpu_provenance_survives_acceptance_replay_snapshots_and_offline_
             .await
             .unwrap();
         assert_eq!(serde_json::from_slice::<ImageState>(&bytes).unwrap(), saved);
-        let bundle = fixture
-            .repo
-            .create_offline_bundle(&"admin".into(), 10, false)
-            .await
-            .unwrap();
-        let decoded: OfflineBundle =
-            serde_json::from_slice(&serde_json::to_vec(&bundle).unwrap()).unwrap();
-        assert_eq!(decoded.images[0].state, saved);
     }
 }
 impl Fixture {
@@ -343,10 +327,15 @@ impl Fixture {
             repo.upgrade_v4().await.unwrap();
             repo.activate_v4().await.unwrap();
         }
-        // Exercise backward-compatible saves for leases opened by an older
-        // client. These hints come from an admin batch, never a user route.
-        let assignment = claim_assignment(&app, "admin", "annotation").await;
-        assert!(!assignment.is_null());
+        let image = repo
+            .load_images_index()
+            .await
+            .unwrap()
+            .images_by_hash
+            .into_values()
+            .next()
+            .unwrap()
+            .image_id;
         let prepared = service
             .command(
                 &"ds".into(),
@@ -387,11 +376,12 @@ impl Fixture {
             app,
             repo,
             service,
-            assignment,
+            state,
+            image,
         }
     }
     fn image(&self) -> ImageId {
-        self.assignment["imageId"].as_str().unwrap().into()
+        self.image.clone()
     }
     async fn request(
         &self,
@@ -414,31 +404,6 @@ impl Fixture {
             .await
             .unwrap()
     }
-    async fn hints(&self) -> PrelabelResponse {
-        if let Some(retained) = self
-            .service
-            .retained_suggestions(
-                &"ds".into(),
-                &self.repo,
-                &self.image(),
-                &"bounding_box:pixel".into(),
-            )
-            .await
-            .unwrap()
-        {
-            return retained.response;
-        }
-        PrelabelResponse {
-            suggestions: Vec::new(),
-            generation: self
-                .service
-                .generation_status(&"ds".into(), &"bounding_box:pixel".into(), &"model".into())
-                .await
-                .unwrap(),
-            execution: None,
-            from_batch: true,
-        }
-    }
     async fn reset(&self) {
         let response = self
             .request(
@@ -453,312 +418,56 @@ impl Fixture {
             .await;
         assert_eq!(response.status(), StatusCode::OK);
     }
-    fn batch(
+    async fn accept(
         &self,
         id: &str,
-        hint: &PrelabelSuggestion,
-        edited: bool,
-        complete: bool,
-    ) -> labello_client::AnnotationBatchRequest {
-        let mut annotation = AnnotationVersion::native(
-            id.into(),
-            hint.task_id.clone(),
-            hint.class_id.clone(),
-            AnnotationType::BoundingBox,
-            hint.geometry.clone(),
-            "admin".into(),
-            now(),
-        );
-        if edited {
-            annotation.geometry = AnnotationGeometry::BoundingBox(BoundingBox {
-                x: 0.2,
-                y: 0.2,
-                width: 0.4,
-                height: 0.4,
-            });
-        }
-        labello_client::AnnotationBatchRequest {
-            payloads: vec![EventPayload::AnnotationVersionCreated {
-                annotation,
-                previous_version: None,
-                reason: None,
-            }],
-            prelabel_acceptances: BTreeMap::from([(id.into(), hint.evidence.clone().unwrap())]),
-            complete,
-        }
-    }
-    async fn save(
-        &self,
-        batch: &labello_client::AnnotationBatchRequest,
-    ) -> axum::response::Response {
-        self.save_for(&self.assignment, batch).await
-    }
-    async fn save_for(
-        &self,
-        assignment: &Value,
-        batch: &labello_client::AnnotationBatchRequest,
-    ) -> axum::response::Response {
-        let image = assignment["imageId"].as_str().unwrap();
-        let path = format!(
-            "/datasets/ds/images/{}/annotation-batch?assignmentId={}&imageId={}&taskId=bounding_box%3Apixel&kind=annotation",
-            image,
-            assignment["assignmentId"].as_str().unwrap(),
-            image
-        );
-        self.request("POST", &path, "admin", serde_json::to_value(batch).unwrap())
+        reset_after_display: bool,
+    ) -> (PrelabelSuggestion, ImageState) {
+        self.service
+            .synchronize_workflows(&"ds".into(), self.repo.clone(), true)
             .await
-    }
-}
-
-#[tokio::test]
-async fn managed_prediction_acceptance_survives_reset_and_waits_for_overview_before_review() {
-    let f = Fixture::new().await;
-    upload_test_image(&f.app, "queued.png", &png_bytes(101, 100)).await;
-    f.service
-        .synchronize_workflows(&"ds".into(), f.repo.clone(), true)
-        .await
-        .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            let jobs = f.service.admin_state(&"ds".into()).await.unwrap();
-            if jobs
-                .runs
-                .iter()
-                .all(|run| run.phase == PrelabelRunPhase::Completed)
-            {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
-    let selection = |kind: &str, variant: &str| json!({"selection": {"taskId": "bounding_box:pixel", "kind": kind, "variant": variant}});
-    let response = f
-        .request(
-            "POST",
-            "/datasets/ds/work-items/claim",
-            "admin",
-            selection("annotation", "objects"),
+            .unwrap();
+        let session = self.state.create_session("admin".into()).unwrap();
+        let (target, mut visit) = display_test_work(
+            &self.app,
+            &session,
+            "ds",
+            "bounding_box:pixel",
+            "annotation",
+            "objects",
         )
         .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let object = response_json(response).await;
-    assert!(!object.is_null());
-    let action = |assignment: &Value| json!({"assignmentId": assignment["assignmentId"], "imageId": assignment["imageId"], "taskId": assignment["taskId"], "kind": assignment["kind"]});
-    let response = f
-        .request(
-            "POST",
-            "/datasets/ds/work-items/display",
-            "admin",
-            action(&object),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let state: ImageState = serde_json::from_value(response_json(response).await).unwrap();
-    let hint = state.workflow_preparations[&"bounding_box:pixel".into()].prelabels[0].clone();
-    f.reset().await;
-    let response = f
-        .save_for(&object, &f.batch("queued-object", &hint, false, true))
-        .await;
-    let status = response.status();
-    let value = response_json(response).await;
-    assert_eq!(status, StatusCode::OK, "{value}");
-    let saved: ImageState = serde_json::from_value(value).unwrap();
-    assert_eq!(
-        saved.task_states[&hint.task_id].status,
-        TaskStatus::InProgress
-    );
-    assert!(saved.workflow_pending_objects(&hint.task_id).is_empty());
-    let response = f
-        .request(
-            "POST",
-            "/datasets/ds/work-items/claim",
-            "reviewer_2",
-            selection("review", "objects"),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert!(response_json(response).await.is_null());
-    let response = f
-        .request(
-            "POST",
-            "/datasets/ds/work-items/claim",
-            "admin",
-            selection("annotation", "overview"),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let overview = response_json(response).await;
-    assert_eq!(overview["imageId"], object["imageId"]);
-    let response = f
-        .request(
-            "POST",
-            "/datasets/ds/work-items/display",
-            "admin",
-            action(&overview),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let response = f
-        .save_for(
-            &overview,
-            &labello_client::AnnotationBatchRequest {
-                payloads: vec![],
-                prelabel_acceptances: BTreeMap::new(),
-                complete: true,
-            },
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let completed: ImageState = serde_json::from_value(response_json(response).await).unwrap();
-    assert_eq!(
-        completed.task_states[&hint.task_id].status,
-        TaskStatus::Submitted
-    );
-    assert_eq!(
-        f.repo
-            .rebuild_image_state(&hint.evidence.as_ref().unwrap().provenance.image_id)
-            .await
-            .unwrap(),
-        completed
-    );
-    let response = f
-        .request(
-            "POST",
-            "/datasets/ds/work-items/claim",
-            "reviewer_2",
-            selection("review", "objects"),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response_json(response).await["imageId"], object["imageId"]);
-}
-
-#[tokio::test]
-async fn exact_prelabel_acceptance_is_human_reviewable_and_replayable_and_retry_survives_reset() {
-    let f = Fixture::new().await;
-    let hint = f.hints().await.suggestions.remove(0);
-    let batch = f.batch("accepted", &hint, false, true);
-    let response = f.save(&batch).await;
-    let status = response.status();
-    let value = response_json(response).await;
-    assert_eq!(status, StatusCode::OK, "{value}");
-    let state: ImageState = serde_json::from_value(value).unwrap();
-    let annotation = state.current_annotation(&"accepted".into()).unwrap();
-    assert_eq!(
-        annotation.revision_source,
-        RevisionSource::Human {
-            action: HumanRevisionKind::AcceptedUnchanged
-        }
-    );
-    let AnnotationOrigin::Prelabel { prelabel } = &annotation.origin else {
-        panic!("missing prelabel origin");
-    };
-    assert_eq!(
-        prelabel.provenance,
-        hint.evidence.as_ref().unwrap().provenance
-    );
-    assert_eq!(prelabel.predicted_geometry, hint.geometry);
-    assert_eq!(
-        state.task_states[&hint.task_id].status,
-        TaskStatus::Submitted
-    );
-    let events = f.repo.load_events(&f.image()).await.unwrap();
-    let mut replayed = ImageState::new(f.image());
-    for event in &events {
-        replayed.apply_event(event).unwrap();
-        let round_trip: ImageState =
-            serde_json::from_slice(&serde_json::to_vec(&replayed).unwrap()).unwrap();
-        assert_eq!(round_trip, replayed);
-    }
-    assert_eq!(replayed, state);
-    f.reset().await;
-    let retried = f.save(&batch).await;
-    let status = retried.status();
-    let value = response_json(retried).await;
-    assert_eq!(status, StatusCode::OK, "{value}");
-    assert_eq!(value["currentSequence"], state.current_sequence);
-    assert_eq!(f.repo.load_events(&f.image()).await.unwrap(), events);
-    assert!(
-        !claim_assignment(&f.app, "reviewer_2", "review")
-            .await
-            .is_null()
-    );
-}
-
-#[tokio::test]
-async fn edited_acceptance_keeps_original_prediction_and_duplicate_acceptance_is_rejected() {
-    let f = Fixture::new().await;
-    let hint = f.hints().await.suggestions.remove(0);
-    let response = f.save(&f.batch("edited", &hint, true, false)).await;
-    let status = response.status();
-    let value = response_json(response).await;
-    assert_eq!(status, StatusCode::OK, "{value}");
-    let state: ImageState = serde_json::from_value(value).unwrap();
-    let annotation = state.current_annotation(&"edited".into()).unwrap();
-    assert_eq!(
-        annotation.revision_source,
-        RevisionSource::Human {
-            action: HumanRevisionKind::Edited
-        }
-    );
-    let AnnotationOrigin::Prelabel { prelabel } = &annotation.origin else {
-        panic!("missing prelabel origin");
-    };
-    assert_eq!(prelabel.predicted_geometry, hint.geometry);
-    assert_ne!(annotation.geometry, hint.geometry);
-    let response = f.save(&f.batch("duplicate", &hint, false, false)).await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert!(
-        f.repo
-            .load_image_state(&f.image())
-            .await
+        let prepared = self.repo.load_image_state(&self.image()).await.unwrap();
+        let suggestion = &visit["editor"]["suggestions"][0]["suggestionId"];
+        let hint = prepared.workflow_preparations[&TaskId::from("bounding_box:pixel")]
+            .prelabels
+            .iter()
+            .find(|h| h.suggestion_id.as_str() == suggestion.as_str().unwrap())
             .unwrap()
-            .current_annotation(&"duplicate".into())
-            .is_none()
-    );
+            .clone();
+        if reset_after_display {
+            self.reset().await;
+            let (status, refreshed) =
+                workspace_post(&self.app, &session, "/work/display", target.clone()).await;
+            assert_eq!(status, StatusCode::OK);
+            visit = refreshed;
+        }
+        let cmd = json!({"target":target,"expectedRevision":visit["revision"],"operationId":id,"intent":{"kind":"confirmSuggestion","annotationId":id}});
+        let (status, receipt) =
+            workspace_post(&self.app, &session, "/work/command", cmd.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{receipt}");
+        assert_eq!(
+            workspace_post(&self.app, &session, "/work/command", cmd)
+                .await
+                .1["receipt"],
+            receipt["receipt"]
+        );
+        (
+            hint,
+            self.repo.rebuild_image_state(&self.image()).await.unwrap(),
+        )
+    }
 }
-
-#[tokio::test]
-async fn reset_and_tampering_reject_new_acceptance_without_writing_events() {
-    let f = Fixture::new().await;
-    let hint = f.hints().await.suggestions.remove(0);
-    let events = f.repo.load_events(&f.image()).await.unwrap();
-    let mut forged = f.batch("forged", &hint, false, false);
-    forged
-        .prelabel_acceptances
-        .get_mut(&"forged".into())
-        .unwrap()
-        .provenance
-        .model_id = "forged".into();
-    assert_eq!(f.save(&forged).await.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(f.repo.load_events(&f.image()).await.unwrap(), events);
-    f.reset().await;
-    let events = f.repo.load_events(&f.image()).await.unwrap();
-    assert_eq!(
-        f.save(&f.batch("stale", &hint, false, false))
-            .await
-            .status(),
-        StatusCode::CONFLICT
-    );
-    assert!(f.hints().await.generation.paused);
-    assert_eq!(f.repo.load_events(&f.image()).await.unwrap(), events);
-}
-
-#[tokio::test]
-async fn prelabel_acceptance_rechecks_boxes_committed_after_inference() {
-    let f = Fixture::new().await;
-    let hint = f.hints().await.suggestions.remove(0);
-    let mut manual = f.batch("manual", &hint, false, false);
-    manual.prelabel_acceptances.clear();
-    assert_eq!(f.save(&manual).await.status(), StatusCode::OK);
-    let events = f.repo.load_events(&f.image()).await.unwrap();
-    let response = f.save(&f.batch("overlapping", &hint, false, false)).await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(f.repo.load_events(&f.image()).await.unwrap(), events);
-}
-
 #[tokio::test]
 async fn annotators_cannot_select_models_generate_hints_or_download_models() {
     let f = Fixture::new().await;
@@ -796,37 +505,25 @@ async fn annotators_cannot_select_models_generate_hints_or_download_models() {
 }
 
 #[tokio::test]
-async fn accepted_prelabel_survives_later_edits_snapshots_offline_statistics_and_ground_truth_export()
- {
+async fn accepted_prelabel_survives_later_edits_snapshots_statistics_and_ground_truth_export() {
     let f =
         Fixture::with_configuration(PrelabelExecutionKind::ServerCpu, ReviewWorkflow::None).await;
-    let hint = f.hints().await.suggestions.remove(0);
-    let response = f.save(&f.batch("accepted", &hint, false, false)).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let state: ImageState = serde_json::from_value(response_json(response).await).unwrap();
+    let (hint, state) = f.accept("accepted", false).await;
     let original = state.current_annotation(&"accepted".into()).unwrap();
-    let mut edited = original.clone();
-    edited.geometry = AnnotationGeometry::BoundingBox(BoundingBox {
-        x: 0.2,
-        y: 0.2,
-        width: 0.4,
-        height: 0.4,
-    });
-    let response = f
-        .save(&labello_client::AnnotationBatchRequest {
-            payloads: vec![EventPayload::AnnotationVersionCreated {
-                annotation: edited,
-                previous_version: Some(1),
-                reason: None,
-            }],
-            prelabel_acceptances: BTreeMap::new(),
-            complete: true,
-        })
-        .await;
-    let status = response.status();
-    let value = response_json(response).await;
-    assert_eq!(status, StatusCode::OK, "{value}");
-    let saved: ImageState = serde_json::from_value(value).unwrap();
+    let session = f.state.create_session("admin".into()).unwrap();
+    let (target, visit) = display_test_work(
+        &f.app,
+        &session,
+        "ds",
+        "bounding_box:pixel",
+        "annotation",
+        "overview",
+    )
+    .await;
+    let cmd = json!({"target":target,"expectedRevision":visit["revision"],"operationId":"edit","intent":{"kind":"confirm","changes":[{"kind":"edit","annotationId":"accepted","expectedVersion":1,"geometry":{"kind":"box","x":0.2,"y":0.2,"width":0.4,"height":0.4}}]}});
+    let (status, receipt) = workspace_post(&f.app, &session, "/work/command", cmd).await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    let saved = f.repo.rebuild_image_state(&f.image()).await.unwrap();
     let current = saved.current_annotation(&"accepted".into()).unwrap();
     assert_eq!(current.origin, original.origin);
     assert_eq!(current.version, 2);
@@ -857,14 +554,6 @@ async fn accepted_prelabel_survives_later_edits_snapshots_offline_statistics_and
         .await
         .unwrap();
     assert_eq!(serde_json::from_slice::<ImageState>(&bytes).unwrap(), saved);
-    let offline = f
-        .repo
-        .create_offline_bundle(&"admin".into(), 10, false)
-        .await
-        .unwrap();
-    let decoded: OfflineBundle =
-        serde_json::from_slice(&serde_json::to_vec(&offline).unwrap()).unwrap();
-    assert_eq!(decoded.images[0].state, saved);
     let stats = f.repo.dataset_stats().await.unwrap();
     assert_eq!(stats.provenance.accepted_prelabel_annotations, 1);
     assert_eq!(stats.completed_tasks, 1);
@@ -1099,72 +788,35 @@ async fn prediction_selection_is_revision_pinned_and_admitted_once() {
 }
 
 #[tokio::test]
-async fn v4_prediction_acceptance_and_offline_writes_replay_every_prefix() {
+async fn v4_prediction_acceptance_replay_every_prefix() {
     let f = Fixture::dataset(
         PrelabelExecutionKind::ServerCpu,
         ReviewWorkflow::Approval,
         true,
     )
     .await;
-    let hints = f.hints().await.suggestions;
-    assert_eq!(hints.len(), 2);
     let image = f.image();
-    for (index, hint) in hints.iter().enumerate() {
-        let id = format!("accepted_{index}");
-        let response = f.save(&f.batch(&id, hint, false, false)).await;
-        let status = response.status();
-        let body = response_json(response).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-    }
-    for index in 0..2 {
-        let annotation = AnnotationVersion::native(
-            format!("manual_{index}").into(),
-            hints[0].task_id.clone(),
-            "pixel".into(),
-            AnnotationType::BoundingBox,
-            hints[0].geometry.clone(),
-            "admin".into(),
-            now(),
-        );
-        let uri = format!(
-            "/datasets/ds/images/{image}/events?assignmentId={}&imageId={image}&taskId=bounding_box%3Apixel&kind=annotation",
-            f.assignment["assignmentId"].as_str().unwrap()
-        );
-        let response = f
-            .request(
-                "POST",
-                &uri,
-                "admin",
-                json!({"payload":{
-                    "kind":"annotation_version_created","annotation":annotation
-                }}),
-            )
-            .await;
-        let status = response.status();
-        let body = response_json(response).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-    }
-    for index in 0..2 {
-        let state = f.repo.load_image_state(&image).await.unwrap();
-        let result = f
-            .repo
-            .sync_offline_events(OfflineSyncRequest::new(
-                "ds".into(),
-                "admin".into(),
-                vec![OfflineMutationFragment {
-                    image_id: image.clone(),
-                    base_sequence: state.current_sequence,
-                    mutations: vec![OfflineMutation::AnnotationDelete {
-                        annotation_id: format!("accepted_{index}").into(),
-                        expected_version: 1,
-                        reason: None,
-                    }],
-                }],
-            ))
-            .await
-            .unwrap();
-        assert_eq!(result.merged_events, 1);
-    }
+    f.accept("accepted_0", false).await;
+    let native = AnnotationVersion::native(
+        "manual".into(),
+        "bounding_box:pixel".into(),
+        "pixel".into(),
+        AnnotationType::BoundingBox,
+        AnnotationGeometry::BoundingBox(BoundingBox {
+            x: 0.1,
+            y: 0.1,
+            width: 0.2,
+            height: 0.2,
+        }),
+        "admin".into(),
+        now(),
+    );
+    append_test_event(
+        &f.app,
+        &image,
+        json!({"kind":"annotation_version_created","annotation":native}),
+    )
+    .await;
     let events = f.repo.load_events(&image).await.unwrap();
     assert!(
         events
@@ -1266,9 +918,7 @@ async fn prediction_scope_changes_are_authorized_revision_pinned_and_preserve_ac
         StatusCode::CONFLICT
     );
 
-    let hint = f.hints().await.suggestions.remove(0);
-    let saved = f.save(&f.batch("accepted", &hint, false, false)).await;
-    assert_eq!(saved.status(), StatusCode::OK);
+    f.accept("accepted", false).await;
     let before = f.repo.rebuild_image_state(&f.image()).await.unwrap();
     let events = f.repo.load_events(&f.image()).await.unwrap();
     let mut config = f.repo.load_dataset_config().await.unwrap();

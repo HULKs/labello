@@ -23,7 +23,7 @@ A **keep** case exercises the baseline observation under its recorded role. **Ch
 
 Each successor case has a roadmap package number and stable case ID. The case names the expected behavior at its owning package. For example, 44/API-003 runs the readiness probe against a healthy and a damaged disposable root. Keep the role, fixture setup and assertion together when porting a case. Replace the case reference with its executable test location when the owning package lands.
 
-Fixture names such as `prelabel-boxes`, `import-ready` and `review-correction` identify starting states from the [inspector preset catalog](../../../../../apps/egui-mcp-inspector/README.md). Set up the condition named in the baseline or expectation before performing the action. Axum fixture names refer to the test families listed in the [route inventory](../inventory/14-api-contract.md). Those families supply disposable repositories and authenticated operations for backend cases. Setup for export lives in the export handler's tests.
+Fixture names such as `prelabel-boxes`, `import-ready` and `review-correction` identify starting states from the [inspector preset catalog](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/apps/egui-mcp-inspector/README.md). Set up the condition named in the baseline or expectation before performing the action. Axum fixture names refer to the test families listed in the [route inventory](../inventory/14-api-contract.md). Those families supply disposable repositories and authenticated operations for backend cases. Setup for export lives in the export handler's tests.
 
 ## Compatibility evidence
 

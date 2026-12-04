@@ -1,8 +1,6 @@
 //! Shared Labello domain model, validation, schemas, and replay logic.
 //!
-//! This crate intentionally has no server, filesystem, or UI dependencies so
-//! the backend, browser client, and future native offline client can share the
-//! same rules.
+//! This crate has no server, filesystem, or UI dependencies.
 
 pub mod annotation;
 pub mod assignment;
@@ -15,13 +13,13 @@ pub mod error;
 pub mod event;
 pub mod export;
 pub mod geometry;
+mod historical_offline;
 pub mod ids;
 pub mod import;
 mod inspection;
 pub mod keybindings;
 pub mod kinds;
 pub mod migration;
-pub mod offline;
 pub mod pose;
 pub mod prelabel;
 pub mod review;
@@ -41,11 +39,11 @@ pub use error::*;
 pub use event::*;
 pub use export::*;
 pub use geometry::*;
+pub(crate) use historical_offline::*;
 pub use ids::*;
 pub use import::*;
 pub use keybindings::*;
 pub use migration::*;
-pub use offline::*;
 pub use pose::*;
 pub use prelabel::*;
 pub use review::*;

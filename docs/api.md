@@ -1,22 +1,19 @@
 # HTTP API contract
 
-This is the current route, access, transport, and error contract. The API is an
-internal contract between the bundled Labello clients and server. It has no URL
-version prefix and does not promise compatibility for independent external
-clients. Coordinate contract changes across `labello-client`, `labello-api`,
-all UI callers, and tests. Route tables follow the router and handler tests;
-update them with route, role, header, limit, or response changes.
+The API is the unversioned contract between the Svelte client and the Axum
+server. The generated OpenAPI document describes the bundled client's JSON
+operations. Operator and binary routes also appear in the tables below.
+
+The retired operations are recorded in the [absence-test inventory](../crates/labello-api/retired-operations.txt).
+The server returns 404 for an absent path and 405 for an unsupported method
+on a retained path. Export attachments use GET and global shortcuts use
+`/keybindings`.
 
 ## Representation sources
 
-JSON field names and enum wire values are defined by:
-
-- `crates/labello-client/src/dto/` for access, workflow, media, and offline
-  request/response DTOs;
-- `crates/labello-client/src/import.rs` for import and migration DTOs;
-- `crates/labello-client/src/export.rs` for export DTOs; and
-- versioned `labello-domain` types for persisted workflow, dataset, snapshot,
-  and offline artifacts.
+- `crates/labello-contract/src/` defines workspace commands, projections, jobs and session resources.
+- `crates/labello-wire/src/` defines transport types for administration, media, import, export and repair.
+- `crates/labello-domain/src/` defines persisted workflow events and versioned artifact readers.
 
 `SessionInfo` and `DatasetSummary` for `GET /me`, `POST /auth/local-admin` and
 `GET /datasets` are wire types in `crates/labello-contract/src/session.rs`, with
@@ -116,7 +113,6 @@ redacted logs. Clients must display the `x-request-id`, not raw internal state.
 | `GET /stats` | Session; each included dataset requires any role | No input → `DatasetStatistics[]`, each with dataset identity/name, task/class definitions, imbalance configuration, and unchanged `DatasetStats`; `Cache-Control: no-store` |
 | `GET /keybindings` | Session, own account | No input → global `KeybindingSet`, defaults when not saved; `Cache-Control: no-store` |
 | `PUT /keybindings` | Session, same user; CSRF | `KeybindingSet` → normalized global `KeybindingSet` |
-| `GET /keybindings/legacy` | Session, own account; any role in source dataset | No input → saved `LegacyKeybindings[]` for explicit migration; empty after a global save; `Cache-Control: no-store` |
 | `GET /datasets/{dataset_id}/tasks/{task_id}/tutorial-images/{index}` | Any dataset role | Zero-based example index → PNG, JPEG or WebP with `private, no-store` and `nosniff`. An unavailable example returns 404 individually. |
 | `GET /presence` | Session, member datasets | No input → active lease holders, optional GitHub logins/account IDs, and their dataset IDs/names; `ServerPresence`, `Cache-Control: no-store` |
 | `GET /health` | Public | No input → `{"ok":true,"service":"labello"}` |
@@ -140,22 +136,15 @@ redacted logs. Clients must display the `x-request-id`, not raw internal state.
 | `PUT /datasets/{dataset_id}/roles` | Data admin | `SetDatasetRolesRequest` → `DatasetUser` |
 | `GET /datasets/{dataset_id}/admin` | Data admin | No input → full configuration with `expectedRevision` |
 | `PUT /datasets/{dataset_id}/admin` | Data admin | Full form with opening `expectedRevision` → committed form with fresh revision. A stale form returns 409. |
-| `POST /datasets/{dataset_id}/ingest` | Data admin | No body → `IngestReport` |
 | `POST /datasets/{dataset_id}/ingest-jobs` | Data admin | No body → `IngestJob` |
 | `GET /datasets/{dataset_id}/ingest-jobs/{job_id}` | Data admin | No input → `IngestJob` for the same dataset |
 | `POST /datasets/{dataset_id}/uploads` | Data admin | `multipart/form-data`, `root` and `ingest` query → `IngestReport` |
 | `GET /datasets/{dataset_id}/snapshots` | Data admin | No input → `DatasetSnapshot[]` |
 | `POST /datasets/{dataset_id}/snapshots` | Data admin | No body → `DatasetSnapshot` |
 | `GET /datasets/{dataset_id}/snapshots/{snapshot_id}/files/{*file_path}` | Data admin | No input → attachment bytes listed by the snapshot manifest |
-| `GET /datasets/{dataset_id}/tasks` | Any role | No input → `TaskDefinition[]` |
-| `POST /datasets/{dataset_id}/tasks` | Data admin | `TaskDefinition` → `TaskDefinition` |
-| `GET /datasets/{dataset_id}/prelabels` | Any role | No input → `PrelabelConfig[]` |
-| `POST /datasets/{dataset_id}/prelabels` | Data admin | `PrelabelConfig` → `PrelabelConfig` |
 | `GET /datasets/{dataset_id}/images` | Any role | `ImageExplorerQuery` → `ImageExplorerPage` |
 | `GET /datasets/{dataset_id}/stats` | Any role | No input → `DatasetStats` |
 | `GET /datasets/{dataset_id}/stats/me` | Any role | No user selector → `CurrentUserActivity` for the authenticated account and server UTC day; `Cache-Control: no-store` |
-| `GET /datasets/{dataset_id}/keybindings` | Any role | Compatibility alias for the authenticated user's global `KeybindingSet` |
-| `PUT /datasets/{dataset_id}/keybindings` | Any role, same user | Compatibility alias saving the global `KeybindingSet` |
 | `POST /datasets/{dataset_id}/prelabel-model-check` | Data admin | Unsaved `{ location }` managed filename → `PrelabelModelInspection`; control JSON limited to 4 KiB; no inference image, configuration save, or hint mutation |
 | `GET /datasets/{dataset_id}/prelabel-management` | Data admin | No input → `PrelabelAdminState` |
 | `POST /datasets/{dataset_id}/prelabel-management` | Data admin | Preflight/start/cancel/retry/reset/resume command → `PrelabelAdminState` |
@@ -175,12 +164,9 @@ The client aggregates additive totals and UTC contributor days by stable user ID
 Task/class breakdowns, assignment balance, daily scoring multipliers and focus
 remain dataset-scoped. Images present in two datasets count in both.
 
-Global shortcut saving needs no dataset membership. Before the first global save,
-the legacy route lists only the user's saved bindings in currently authorized
-datasets. The UI offers an explicit source selection or saving new settings;
-GET never chooses one dataset's preferences or overwrites old files. Supported
-legacy records normalize through the existing storage migration. Once saved,
-the global value wins on every route; see [persistence](persistence.md).
+Shortcut preferences are account-wide. The first read returns defaults when the
+account has no saved bindings. The one-way artifact migrator can still read
+historical per-dataset files.
 
 Optional `DatasetStats.contributors` maps user IDs to `displayName`, optional
 `githubUserId` for avatars, and chronological UTC `history` rows containing
@@ -459,127 +445,20 @@ inside the existing optional submission reason and retain its 2000-byte limit.
 
 | Method and path | Access | Input → output |
 | --- | --- | --- |
-| `POST /datasets/{dataset_id}/work-items/claim` | Annotator or reviewer for requested kind | `ClaimWorkflowRequest { selection: { taskId, kind, variant }, prefetch, excluded }` → `Assignment?`; variant is `objects` or `overview` |
-| `GET /datasets/{dataset_id}/work-items/availability` | Requested kind authorized by storage | `kind` query → `WorkflowAvailability[]`, including each variant's split flag and blocking reason |
-| `POST /datasets/{dataset_id}/work-items/display` | Exact active item owner | `AssignmentActionRequest` → `ImageState`; records durable seen state and renews the lease |
-| `POST /datasets/{dataset_id}/work-items/draft` | Exact active displayed item owner | `SaveWorkflowDraftRequest { assignment, geometry, expectedSequence }`, or `{ assignment, edits: { changes, reason }, expectedSequence }` → `ImageState`; geometry is an annotation Objects draft, edits are annotation Overview or reviewer proposals |
-| `GET /datasets/{dataset_id}/work-items/history` | Requested kind authorized by storage | `taskId`, `kind`, `variant` query → newest-first `WorkflowHistoryEntry[]` within the configured window |
-| `POST /datasets/{dataset_id}/work-items/reopen` | Owner of an eligible history visit | `AssignmentActionRequest` → renewed or reacquired `Assignment` |
-| `POST /datasets/{dataset_id}/work-items/leave` | Requested kind authorized by storage | `WorkflowSelection` → success; releases the caller's matching reservations |
-| `GET /datasets/{dataset_id}/assignments/availability` | Session; requested kind authorized by storage | `AssignmentAvailabilityRequest` query → `AssignmentAvailability` |
-| `POST /datasets/{dataset_id}/images/next` | Session; requested kind authorized by storage | `AssignNextRequest` → `Assignment?` |
-| `POST /datasets/{dataset_id}/images/{image_id}/assignments/revalidate` | Owner of exact active assignment | `AssignmentActionRequest` → `AssignmentRevalidation?` |
-| `POST /datasets/{dataset_id}/assignments/release` | Assigned actor | `AssignmentActionRequest` → `Assignment` |
-| `POST /datasets/{dataset_id}/assignments/complete` | Assigned annotator | `AssignmentActionRequest` → `Assignment` |
-| `POST /datasets/{dataset_id}/assignments/reopen` | Owner of exact prior annotation or eligible review assignment | `AssignmentActionRequest` → `Assignment` |
 | `GET /datasets/{dataset_id}/images/{image_id}` | Any role | No input → `ImageState`. For staged mixed histories the response includes the replayed v4 pose history. |
 | `GET /datasets/{dataset_id}/images/{image_id}/review-submitters` | Any role | No input → `ReviewSubmitter[]`: image/task/user IDs and optional public GitHub login/account ID for current review-round authors (migration confirmation author if no round exists); no private account fields or history mutation |
 | `GET /datasets/{dataset_id}/images/{image_id}/reasons` | Any role | No input → `WorkflowReasonEntry[]`; see [saved reasons](#saved-workflow-reasons) |
 | `POST /datasets/{dataset_id}/images/{image_id}/return-to-review` | Reviewer or data admin | `ReturnToReviewRequest` → `ImageState`; exact sequence, atomic selected workflows |
 | `GET /datasets/{dataset_id}/images/{image_id}/record` | Any role | No input → `ImageRecord` |
-| `GET /datasets/{dataset_id}/images/{image_id}/file` | Any role | No input → original image bytes and stored media type |
-| `GET /datasets/{dataset_id}/images/{image_id}/preview` | Any role | `max` query clamped to 256–4096 → raw RGBA bytes (`application/octet-stream`) plus `x-image-width` and `x-image-height`; bounded legacy fallback |
 | `GET /datasets/{dataset_id}/images/{image_id}/encoded-preview` | Any role | `profile=standard_v1` (default), `data_saver_v1` or `thumbnail_v1` → bounded `image/webp`, `x-image-width`, `x-image-height`, `x-original-width`, `x-original-height`, `x-preview-profile` |
 | `GET /datasets/{dataset_id}/images/{image_id}/detail` | Any role | Explicit bounded original-detail display; original encoded bytes and decoder-format MIME, `private, no-store` |
-| `POST /datasets/{dataset_id}/images/{image_id}/events` | Assigned annotator; role also derived from allowed payload | `AssignmentActionRequest` query plus `AppendEventRequest` → `EventLogEntry` |
-| `POST /datasets/{dataset_id}/images/{image_id}/annotation-batch` | Assigned annotator | `AssignmentActionRequest` query plus `AnnotationBatchRequest` → `ImageState` |
 | `POST /datasets/{dataset_id}/images/{image_id}/admin/events` | Data admin | `AppendEventRequest` with permitted repair payload → `EventLogEntry` |
 | `POST /datasets/{dataset_id}/images/{image_id}/rebuild` | Any role | No body → replayed `ImageState` |
-| `POST /datasets/{dataset_id}/images/{image_id}/reviews` | Assigned reviewer | `AssignmentActionRequest` query plus `ReviewRecord` → `ImageState` |
-| `POST /datasets/{dataset_id}/images/{image_id}/missing-object-rejections` | Reviewer; retired command | Returns 400; historical evidence remains readable |
-| `POST /datasets/{dataset_id}/images/{image_id}/review-revisions` | Owner of active decision-revision lease; reviewer role | `AssignmentActionRequest` query plus `ReviewRevisionCommit` → `ImageState` |
-| `POST /datasets/{dataset_id}/images/{image_id}/review-corrections` | Assigned reviewer, including revision owner | `AssignmentActionRequest` query plus `ReviewCorrectionSubmission` → `ImageState` |
-| `POST /datasets/{dataset_id}/images/{image_id}/corrections` | Assigned reviewer | `AssignmentActionRequest` query plus `CorrectionRequest` → `EventLogEntry` |
-| `GET /datasets/{dataset_id}/offline-bundle` | Annotator | `OfflineBundleRequest` query → `OfflineBundle` |
-| `POST /datasets/{dataset_id}/offline-sync` | Annotator; same authenticated user and dataset | versioned `OfflineSyncRequest` → `OfflineSyncResult` |
 
-Work-item geometry and edit drafts are provisional; neither confirms work nor awards
-points. Edit proposals contain at most 10000 typed changes and 2000 bytes of reason.
-The sequence is compare-and-swap across reassignments; an exact retry is idempotent.
-Item-aware annotation batches and review/correction commands enforce the captured
-object or Overview scope. Raw event ingress cannot manufacture workflow events.
-
-Per-user inference, retained-hint discovery, generation polling, browser-result
-certification and model-byte routes have been removed. Their paths return 404.
-Administrator configuration and generation routes remain available. New/changed
-task bindings permit at most one prelabel configuration; unchanged legacy lists
-remain readable. Preparation is server-owned and includes both boxes and poses.
-
-The assignment ID, image ID, task ID, actor, kind, current sequence, and live
-state are validated at the transaction boundary. Possessing an ID is not
-authorization.
-
-Claims use completion order for both foreground work and prefetch.
-`AssignNextRequest.prefetch` defaults to false and cannot be combined with
-`assignmentId` reclaim. `excludedImageIds` accepts up to 202 distinct IDs.
-An unavailable legacy image claim returns null. Availability includes
-`queue.size` and `queue.eligibleAssignments`, the caller's current eligible
-reservation IDs. See [Assignment](assignment.md#completion-balance).
-
-Review reopening and replacement follow the strict
-[queue history contract](assignment.md#previous-skip-and-partial-work).
-`ReviewRevisionCommit` contains `reviews`, from 1 to 10001 `ReviewRecord` values.
-Each record must belong to the caller, have a unique ID and captured exact target,
-and contain at most 2000 bytes of comment. The final record is the task or
-migration-confirmation decision. Approval must include every captured target
-without a rejected object. Foreign actors or missing reviewer authority return
-401. Invalid syntax or assignment-kind input returns 400; changed context,
-expired ownership, malformed replacement targets, and conflicting retries return
-409. Ordinary review commands cannot mutate a task held by an exclusive revision
-lease. Its owner may submit corrections through `review-corrections`.
-
-`Workflow`, `ReviewAssignmentOpened`, `ReviewAssignmentFinished`, and
-`ReviewRevisionCommitted`, `ReviewCorrectionSubmitted`, and `MissingObjectEvidenceRecorded` are server-owned events. Raw event, annotation batch,
-admin repair, and offline sync ingress cannot publish them. Clients submit
-commands to the dedicated endpoints and never choose superseded review IDs.
-
-`ReviewCorrectionSubmission` contains `correctionId`, captured `round`,
-`targetFingerprint`, 1–10000 `changes`, and optional `reason` (at most 2000 bytes).
-Changes are tagged `edit`, `add`, `remove`, or `migration_object` and use snake-case
-variant fields: exact `annotation_id`/`expected_version`, new `class_id` and
-`geometry`, or `object_group_id`/`expected_disposition_version` with a `replacement`
-(`skeleton` or `exclude`). The server supplies reviewer attribution and provenance.
-It rejects empty or unchanged corrections, invalid geometry and identifiers,
-stale targets, foreign ownership, and conflicting retries. The full batch,
-rejection of the old round, assignment completion and fresh submitted round are
-atomic. An identical retry does not append events. Saving does not finalize work.
-
-`corrections` is a compatibility adapter for one geometry edit; it now returns
-the `ReviewCorrectionSubmitted` receipt event and has the same fresh-round semantics.
-The `allowReviewerCorrections` flag no longer disables corrections. Ordinary,
-migration and revision commands reject decision-only rejection. Final approval
-requires approval of every current object by this reviewer.
-
-`missing-object-rejections` is retired and rejects writes. Nonempty
-`ReviewRevisionCommit.missingObjects` is rejected as well. Historical evidence
-remains in `ImageState`, snapshots and event replay. Raw event and admin repair
-commands cannot bypass substantive-correction requirements with `ReviewRecorded`
-rejections.
-
-### Assignment availability reasons
-
-The `workflows` entries cover the requested kind and every authorized related kind,
-so cached view changes retain Objects/Overview eligibility. Each entry includes
-its kind in `selection`.
-
-`AssignmentAvailability` and each authorized `related` entry retain their
-`tasks` map of task IDs to booleans. An additive `reasons` map contains a bounded
-reason code for each unavailable task and no entries for available tasks. Older
-responses without this map remain readable; missing or unknown codes display a
-generic unavailable explanation. The codes are `balance_limit`, `review_disabled`,
-`empty_dataset`, `annotation_finished`, `nothing_awaiting_review`,
-`claimed_by_others`, `review_revision`, `import_excluded`, `review_finalized`,
-and `unavailable`.
-
-Task-level configuration restrictions take precedence. The legacy balance code is reserved. Otherwise,
-any eligible image makes the task available. A specific image-level reason is
-reported only when all images have the same first restriction under the claim
-policy; mixed results use `unavailable`. Submitted and completed work needs no
-further annotation. Completed review work uses `review_finalized`; pending,
-in-progress and correction work uses `nothing_awaiting_review`. Availability is
-advisory and does not reserve work. Reasons share the same role checks, bounded
-scan, cache lifetime, and mutation invalidation as the boolean result. No actor,
-image, annotation, or import-source details are exposed by these codes.
+Work uses the [tab-scoped commands](#tab-scoped-work). The server checks
+the session, dataset role, exact assignment, workspace generation and expected
+revision before committing a decision. A draft preserves partial work without
+submitting the image. Earlier events remain available for replay and inspection.
 
 ## Dataset inspection and return to review
 
@@ -707,25 +586,14 @@ cache ownership conflicts, exhausted cache quota, or stale source identity retur
 unavailable cache/encoder failures return 500.
 Errors never include source paths or decoder text.
 
-`ImageApi::get_encoded_image_preview` returns `EncodedImagePreview`, separate
-from `ImagePreview::rgba`. HTTP clients bound streaming response bytes and
-validate MIME/profile/metadata and check encoded WebP dimensions before pixel
-allocation. Native clients use the bounded Rust WebP decoder. The browser UI
-uses asynchronous `createImageBitmap` decoding and an offscreen canvas, checks
-the decoded dimensions and RGBA length, and closes the bitmap after copying its
-pixels. This keeps prefetch decoding from blocking browser input. Browser decode
-errors use bounded messages without decoder details. The UI always requests
-Data Saver v1 for working-image loads, reloads, retries and prefetch. Generation, transfer and decode errors propagate without
-requesting Standard, legacy RGBA or original bytes. The encoded route retains
-its Standard v1 default for API callers that omit the profile. Image assignment,
-annotation geometry and draft state are independent of the representation.
-Existing request/auth/workspace epochs reject stale image replies and clear account-scoped texture/prefetch state.
+The web client requests encoded working previews. The selected profile
+determines the longest edge and compression. The original image dimensions
+remain authoritative for geometry.
 
 ### Explicit original detail
 
-`ImageApi::get_original_detail` and `GET .../detail` remain explicit API
-capabilities; the working UI does not call them or expose an original-detail
-action. Ordinary original-file download keeps its existing separate contract.
+`GET /datasets/{dataset_id}/images/{image_id}/detail` returns the bounded
+original representation to an authorized dataset member.
 Detail reads share preview source-byte, pixel, decoder-header/allocation
 and worker limits, secure source opening/hash verification, and final
 session/role/index checks. They return original source bytes without a derived
@@ -742,78 +610,10 @@ started retain their configured bounds through completion/cleanup.
 
 ## Manual migration routes
 
-Every route requires a valid session, exact owned assignment, the role shown,
-and exactly one `idempotency-key` containing 1–200 visible ASCII characters
-other than comma or semicolon. Responses are
-`ManualMigrationCommandResult`.
-
-| Method and path | Role | Request |
-| --- | --- | --- |
-| `POST /datasets/{dataset_id}/images/{image_id}/migration/skeleton` | Annotator | `SaveMigrationSkeletonRequest` |
-| `POST /datasets/{dataset_id}/images/{image_id}/migration/skeletons` | Annotator | `AddMigrationSkeletonRequest` |
-| `POST /datasets/{dataset_id}/images/{image_id}/migration/skeletons/edit` | Annotator | `EditMigrationSkeletonRequest` |
-| `POST /datasets/{dataset_id}/images/{image_id}/migration/skeletons/delete` | Annotator | `DeleteMigrationSkeletonRequest` |
-| `POST /datasets/{dataset_id}/images/{image_id}/migration/skeletons/reconcile` | Annotator | `ReconcileMigrationCompanionRequest` |
-| `POST /datasets/{dataset_id}/images/{image_id}/migration/exclude` | Annotator | `ExcludeMigrationTargetRequest` |
-| `POST /datasets/{dataset_id}/images/{image_id}/migration/reopen` | Annotator | `ReopenMigrationTargetRequest` |
-| `POST /datasets/{dataset_id}/images/{image_id}/migration/revisit` | Annotator | `RevisitMigrationTargetRequest` |
-| `POST /datasets/{dataset_id}/images/{image_id}/migration/passes` | Annotator | `StartMigrationPassRequest` |
-| `POST /datasets/{dataset_id}/images/{image_id}/migration/keep` | Annotator | `KeepMigrationTargetRequest` |
-| `POST /datasets/{dataset_id}/images/{image_id}/migration/confirm` | Annotator | `ConfirmMigrationRequest` |
-| `POST /datasets/{dataset_id}/images/{image_id}/migration/review` | Reviewer | `ReviewMigrationRequest` |
-
-Adding, editing, or removing a missing-object skeleton is allowed only at the
-full-image cursor. Edit and delete requests identify an active, native,
-group-less skeleton for the selected migration task and supply its exact
-expected version; stale or non-migration annotations are rejected.
-
-New save, add, and edit requests must contain at least one visible or hidden
-keypoint with coordinates. A skeleton containing only absent keypoints returns
-HTTP 400 with the safe invalid-assignment message
-`manual migration skeleton requires at least one positioned keypoint`.
-Idempotent replay is checked first, so an identical retry of a successfully
-recorded historical all-absent command still replays without appending events.
-
-Each newly discovered skeleton is saved with one ordinary bounding box in the
-configured guide task, in the same per-image event transaction. The box bounds
-include positioned visible and hidden keypoints and span at least 15% of each
-image dimension, retaining a one-original-pixel floor per axis for tiny images.
-Expansion is centered on the keypoint bounds and shifted inside the image at
-edges and corners. This derivation rule also applies to automatic regeneration
-and explicit reconciliation, not to independent human box edits. Existing
-persisted geometry is not resized when loaded or replayed. The server chooses its task, class and stable
-identity;
-clients cannot supply another guide task. The guide task enters `needs_correction`
-with its terminal outcome cleared. Existing history and review records remain.
-
-Still-derived companions follow skeleton edits and deletion. An independent box
-edit or review, active guide-task assignment, stale version, or changed guide
-configuration rejects the whole operation. Explicit reconciliation requires the
-same active migration annotation assignment and full-image cursor. Its request
-contains `assignmentId`, `passId`, `taskId`, `annotationId`, `expectedVersion`,
-and nullable `expectedBoxVersion`. A missing box uses null; regenerating an
-existing box requires its exact current version. Reconciliation creates or
-regenerates one box from the saved skeleton and returns the ordinary migration
-command result. Identical command retries do not append or duplicate objects.
-
-Historical reconciliation requires an active group-less native skeleton with a
-recorded full-image discovery creation event. Ordinary skeletons without that
-provenance, coordinate-less skeletons, inconsistent links and competing work
-remain unresolved with an actionable conflict. Each committed link is a durable
-unit of progress: after interruption, inspect current links and reconcile the
-remaining objects. Reads never perform reconciliation.
-
-Migration review defaults to canonical dispositions, then every active discovered
-skeleton in annotation-ID order, then the full-image confirmation. Individual
-items may be approved in any order under the exact active review assignment,
-binding their current disposition or skeleton version. This permits approval of
-a later unchanged item while an earlier correction remains local until overview
-submission. Final confirmation still requires this reviewer to have approved
-every current item in the current submission round. A discovered
-review target is `{ "targetType": "discovered", "annotationId": "…", "version": 1 }`;
-it binds the exact current skeleton version. A rejected discovery must receive
-a new version or be removed before submission. Companion boxes retain the
-ordinary guide-task review flow and are never approved by migration review.
+Guided conversion uses the displayed assignment and `/work/command`. Objects
+resolves the selected guide. Overview can revisit a guide, reconcile its
+companion, or create, edit and remove a discovered pose. Confirming Overview
+submits the image. See [annotation workspace commands](#annotation-workspace-commands).
 
 ## Dataset import routes
 
@@ -883,7 +683,7 @@ Every route requires a current authenticated dataset **DataAdmin**. POST
 requests retain the session CSRF requirement. Control JSON is limited to 1 MiB.
 Capabilities report availability and limits; unavailable operations return 409.
 Jobs are private to their dataset, and current role checks apply to retained
-jobs too. Transport DTOs live in `labello-client/src/export.rs`.
+jobs too. Transport DTOs live in `labello-wire/src/export.rs`.
 
 | Route | Request and response |
 | --- | --- |
@@ -894,7 +694,6 @@ jobs too. Transport DTOs live in `labello-client/src/export.rs`.
 | `POST /datasets/{dataset_id}/exports/{job_id}/start` | Ready job → building job |
 | `POST /datasets/{dataset_id}/exports/{job_id}/cancel` | Cancellation state |
 | `GET /datasets/{dataset_id}/exports/{job_id}/download` | Verified streamed ZIP attachment |
-| `HEAD /datasets/{dataset_id}/exports/{job_id}/download` | Checks authorization, artifact availability, length and configured byte limit |
 
 Options include profile, task/class identities, a nonempty `splits` filter, a
 required fallback split, and optional per-image split choices. Omitting `splits`
@@ -902,10 +701,9 @@ preserves the previous all-splits behavior. Capabilities advertise absent size
 quotas as `null`; explicitly configured numeric limits remain supported. A completed archive above the current archive byte limit returns 413 with code
 `archiveTooLarge` and no field errors. Completed downloads send `application/zip`,
 a safe generated filename, content length, `private, no-store`, and `nosniff`.
-GET and HEAD return a quoted archive digest as the ETag. A matching
+GET returns a quoted archive digest as the ETag. A matching
 `If-None-Match` yields a bodyless 304 after the checks for that method.
-Download checks authorization again after checksum I/O. The browser client
-uses HEAD before returning the attachment URL and does not buffer the archive.
+Download checks authorization again after checksum I/O. The browser streams the authorized attachment directly.
 
 Missing jobs return 404; busy workers, source changes, and invalid lifecycle
 operations return 409; limits return 413; incompatible selections and invalid
@@ -951,12 +749,9 @@ with field error `revision.staleRevision`. An action with no work to perform
 also gives HTTP 409. An unknown workflow/model intersection gives HTTP 400.
 When the server has no prelabel service, the scope routes return HTTP 422.
 
-`AnnotationBatchRequest.prelabelAcceptances` maps new annotation IDs to exact
-signed evidence. The server verifies it, constructs immutable prelabel origin,
-and writes a human accepted/edited revision through the existing assignment
-transaction. Raw client provenance cannot substitute for evidence. Historical
-prelabel revision sources remain readable. See [Model prelabels](prelabels.md)
-for binding, reset, trust, resource limits, and failure behavior.
+When an annotator accepts a displayed suggestion through `/work/command`,
+the server verifies its captured evidence and records immutable prediction
+provenance alongside the human revision. See [Model prelabels](prelabels.md).
 
 ### Bounding-box visibility configuration
 
@@ -971,8 +766,7 @@ hidden records or bypass assignment ownership. See
 
 ### Bounding-box Objects commands
 
-The server provides three authenticated JSON POST operations. The bundled egui client
-uses the legacy workflow routes. Each command requires dataset annotator
+The server provides three authenticated JSON POST operations. Each command requires dataset annotator
 authorization and checks CSRF for cookie sessions. The wire schemas are in the [generated OpenAPI document](../crates/labello-api/openapi.json).
 
 | Operation | Request and result |
@@ -1156,9 +950,7 @@ Reusing a live handle identifies both callers as the same workspace.
 | `/work/skip`, `/work/release` | Release the exact generation. Skip retains persisted partial work. Include the skipped assignment ID in the next claim's exclusions to prefer a different item. |
 | `/work/leave` | Release this workspace's original reservations for the selection, including unacknowledged claims. Include the assignment IDs and generations obtained through takeover in the optional `transferred` map. Stale generations leave the successor's work active. |
 
-The transitional dataset work-item claim and leave routes also honor a supplied
-workspace token. Tokenless egui callers retain access to their legacy leases.
-Use the workspace routes for generation-aware commands and read-only claims.
+An owner can use the workspace takeover command to resume an eligible assignment recorded before workspace generations were introduced.
 
 ### Annotation workspace commands
 

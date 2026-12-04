@@ -2,7 +2,7 @@
 
 These host-specific helper recipes and past results are retained for context.
 They are not prerequisites for current inspection. Use the maintained
-[inspector guide](../../../apps/egui-mcp-inspector/README.md).
+[inspector guide](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/apps/egui-mcp-inspector/README.md).
 
 This account also has `~/.local/bin/labello-inspector-headless`, an untracked
 convenience launcher. From a worktree root, explicitly select that checkout and

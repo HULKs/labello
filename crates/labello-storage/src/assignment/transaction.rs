@@ -196,3 +196,53 @@ impl DatasetRepository {
         Ok((events, next_state))
     }
 }
+
+impl DatasetRepository {
+    pub(crate) async fn append_resequenced_events(
+        &self,
+        image_id: &ImageId,
+        state: &mut ImageState,
+        events: &[EventLogEntry],
+        authoring_assignment: Option<&labello_domain::AssignmentId>,
+    ) -> StorageResult<usize> {
+        let mut next_state = state.clone();
+        let v4_config = if self.artifact_version() == 4 {
+            Some(self.load_dataset_config().await?)
+        } else {
+            None
+        };
+        let previous_completion = self.completion_observation(&next_state);
+        let mut resequenced = Vec::with_capacity(events.len());
+        for original in events {
+            let mut event = original.clone();
+            event.event_sequence = next_state.current_sequence + 1;
+            event.image_id = image_id.clone();
+            event.bounding_box_visibility = next_state.bounding_box_visibility;
+            if let Some(config) = &v4_config {
+                event.prepare_v4_for_assignment(&next_state, config, authoring_assignment)?;
+            }
+            next_state.apply_event(&event)?;
+            resequenced.push(event);
+        }
+        crate::assignment::finalize_review_transaction(state, &mut next_state, &mut resequenced)?;
+        self.prepare_scoring_focus(&resequenced).await?;
+        let history_commit = self.review_history_commit(state, &next_state, None).await?;
+        let completion_publication = self.completion_publication();
+        self.append_events_atomic(image_id, &resequenced).await?;
+        history_commit.observe();
+        self.observe_completion_transition(image_id, previous_completion, &next_state);
+        completion_publication.observed();
+        *state = next_state;
+        #[cfg(test)]
+        self.completion_post_observation_test_hook().await?;
+        crate::fsjson::write_json_atomic(&self.state_path(image_id), state).await?;
+        if resequenced
+            .iter()
+            .any(crate::repository::stats_relevant_event)
+        {
+            self.stats_cache.invalidate();
+        }
+        self.assignment_availability_cache.invalidate();
+        Ok(events.len())
+    }
+}

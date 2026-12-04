@@ -2,6 +2,7 @@ use super::*;
 use labello_domain::WorkflowItem;
 
 impl DatasetRepository {
+    #[cfg(test)]
     pub(super) async fn submit_workflow_corrections(
         &self,
         user: &UserId,

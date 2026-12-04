@@ -30,7 +30,7 @@ defines exact commands and additional risk-specific checks.
 2. Implement the narrowest complete change at its shared owner. Add a focused
    regression test for nontrivial behavior and update its current documentation.
 3. Run canonical verification and applicable manual checks. Use egui_kittest and
-   the [native inspector](apps/egui-mcp-inspector/README.md) for shared UI; use
+   the [native inspector](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/apps/egui-mcp-inspector/README.md) for shared UI; use
    Chromium for browser claims.
 4. Fill the PR template with requirements, evidence, commands/results, omissions,
    risks, and preserved unrelated changes. Visual changes require reviewer-accessible

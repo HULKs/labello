@@ -5,24 +5,27 @@ use labello_domain::{
     ImageState, MigrationConfirmation, MigrationCursor, MigrationDependencyKind,
     MigrationDisposition, MigrationDispositionStatus, MigrationExclusion, MigrationExclusionReason,
     MigrationHash, MigrationPass, MigrationPassId, MigrationPassItem, MigrationPassItemAction,
-    ObjectGroupId, ReviewDecision, ReviewId, ReviewRecord, ReviewTarget, ReviewWorkflow,
-    RevisionSource, SkeletonGeometry, TaskDefinition, TaskId, TaskOutcome, TaskState, TaskStatus,
-    Timestamp, UserId, migration_confirmation_hash, require_role,
-    validate_manual_migration_skeleton,
+    ObjectGroupId, ReviewDecision, ReviewId, ReviewRecord, ReviewWorkflow, RevisionSource,
+    SkeletonGeometry, TaskDefinition, TaskId, TaskOutcome, TaskState, TaskStatus, Timestamp,
+    UserId, migration_confirmation_hash, require_role, validate_manual_migration_skeleton,
 };
 
-use super::{
-    AssignmentContext, DatasetRepository, StorageError, StorageResult, exact_active_assignment,
-    lease_expiration,
-};
+use super::{AssignmentContext, DatasetRepository, StorageError, StorageResult, lease_expiration};
+
+#[cfg(test)]
+use super::exact_active_assignment;
+#[cfg(test)]
+use labello_domain::ReviewTarget;
 
 mod companions;
 mod review_corrections;
 mod workflow;
 use companions::*;
 
+#[cfg(test)]
 const MAX_IDEMPOTENCY_KEY_BYTES: usize = 200;
 const MAX_EXCLUSION_NOTE_BYTES: usize = 2_000;
+#[cfg(test)]
 const MAX_REVIEW_COMMENT_BYTES: usize = 2_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +70,7 @@ pub struct ManualMigrationProgress {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub enum MigrationReviewTarget {
     Discovered {
         annotation_id: AnnotationId,
@@ -93,6 +97,7 @@ pub struct ManualMigrationCommandResult {
 }
 
 impl DatasetRepository {
+    #[cfg(test)]
     pub async fn current_manual_migration(
         &self,
         user_id: &UserId,
@@ -186,6 +191,7 @@ impl DatasetRepository {
         clippy::too_many_arguments,
         reason = "the migration command boundary keeps actor, assignment, and version inputs explicit"
     )]
+    #[cfg(test)]
     pub async fn save_migration_skeleton(
         &self,
         user_id: &UserId,
@@ -444,6 +450,7 @@ impl DatasetRepository {
         )
     }
 
+    #[cfg(test)]
     pub async fn add_migration_skeleton(
         &self,
         user_id: &UserId,
@@ -594,6 +601,7 @@ impl DatasetRepository {
         clippy::too_many_arguments,
         reason = "the migration command boundary keeps actor, assignment, and version inputs explicit"
     )]
+    #[cfg(test)]
     pub async fn edit_migration_skeleton(
         &self,
         user_id: &UserId,
@@ -772,6 +780,7 @@ impl DatasetRepository {
         clippy::too_many_arguments,
         reason = "the migration command boundary keeps actor, assignment, and version inputs explicit"
     )]
+    #[cfg(test)]
     pub async fn delete_migration_skeleton(
         &self,
         user_id: &UserId,
@@ -930,6 +939,7 @@ impl DatasetRepository {
         clippy::too_many_arguments,
         reason = "the migration command boundary keeps actor, assignment, and version inputs explicit"
     )]
+    #[cfg(test)]
     pub async fn exclude_migration_target(
         &self,
         user_id: &UserId,
@@ -1118,6 +1128,7 @@ impl DatasetRepository {
         command_result(state, context.task_id, pass_id, Some(assignment), None)
     }
 
+    #[cfg(test)]
     pub async fn reopen_migration_target(
         &self,
         user_id: &UserId,
@@ -1186,6 +1197,7 @@ impl DatasetRepository {
         command_result(state, context.task_id, pass_id, Some(assignment), None)
     }
 
+    #[cfg(test)]
     pub async fn revisit_migration_target(
         &self,
         user_id: &UserId,
@@ -1361,6 +1373,7 @@ impl DatasetRepository {
         command_result(state, context.task_id, pass_id, Some(assignment), None)
     }
 
+    #[cfg(test)]
     pub async fn start_migration_pass(
         &self,
         user_id: &UserId,
@@ -1471,6 +1484,7 @@ impl DatasetRepository {
         )
     }
 
+    #[cfg(test)]
     pub async fn keep_migration_target(
         &self,
         user_id: &UserId,
@@ -1551,6 +1565,7 @@ impl DatasetRepository {
         )
     }
 
+    #[cfg(test)]
     pub async fn confirm_and_submit_migration(
         &self,
         user_id: &UserId,
@@ -1573,6 +1588,7 @@ impl DatasetRepository {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub async fn confirm_migration_with_lease(
         &self,
         user_id: &UserId,
@@ -1772,6 +1788,7 @@ impl DatasetRepository {
         clippy::too_many_arguments,
         reason = "the migration review boundary keeps actor, assignment, and decision inputs explicit"
     )]
+    #[cfg(test)]
     pub async fn review_migration(
         &self,
         user_id: &UserId,
@@ -1957,6 +1974,7 @@ impl DatasetRepository {
         clippy::too_many_arguments,
         reason = "the transaction helper keeps lock-protected command inputs visible"
     )]
+    #[cfg(test)]
     async fn append_migration_command_unlocked(
         &self,
         image_id: &ImageId,
@@ -2240,6 +2258,7 @@ fn validate_admin_repair_migration_mutation(
     }
 }
 
+#[cfg(test)]
 fn migration_role(kind: &AssignmentKind) -> StorageResult<DatasetRole> {
     match kind {
         AssignmentKind::Annotation => Ok(DatasetRole::Annotator),
@@ -2250,6 +2269,7 @@ fn migration_role(kind: &AssignmentKind) -> StorageResult<DatasetRole> {
     }
 }
 
+#[cfg(test)]
 fn require_annotation_context(
     metadata: &DatasetMetadata,
     user_id: &UserId,
@@ -2401,6 +2421,7 @@ fn validate_migration_task<'a>(
     Ok(task)
 }
 
+#[cfg(test)]
 fn validate_annotation_command(
     state: &ImageState,
     context: &AssignmentContext<'_>,
@@ -2892,6 +2913,7 @@ fn task_state_payload(
     }
 }
 
+#[cfg(test)]
 fn finish_review_assignments(
     state: &ImageState,
     task_id: &TaskId,
@@ -2936,12 +2958,14 @@ fn cancel_competing_reviews(
 }
 
 #[derive(Debug)]
+#[cfg(test)]
 enum CanonicalReviewTarget {
     Discovered,
     Object { object_group_id: ObjectGroupId },
     Confirmation { confirmation_hash: MigrationHash },
 }
 
+#[cfg(test)]
 fn canonical_review_target(
     state: &ImageState,
     events: &[EventLogEntry],
@@ -3013,6 +3037,7 @@ fn canonical_review_target(
     })
 }
 
+#[cfg(test)]
 fn current_migration_reviews<'a>(
     events: &'a [EventLogEntry],
     task_id: &TaskId,
@@ -3020,6 +3045,7 @@ fn current_migration_reviews<'a>(
     labello_domain::current_migration_reviews(events, task_id)
 }
 
+#[cfg(test)]
 pub(super) fn has_migration_final_review_by_user(
     events: &[EventLogEntry],
     task_id: &TaskId,
@@ -3038,6 +3064,7 @@ pub(super) fn has_migration_final_review_by_user(
         })
 }
 
+#[cfg(test)]
 pub(super) fn migration_final_approval_count(events: &[EventLogEntry], task_id: &TaskId) -> u32 {
     current_migration_reviews(events, task_id)
         .into_iter()
@@ -3055,6 +3082,7 @@ pub(super) fn migration_final_approval_count(events: &[EventLogEntry], task_id: 
         .len() as u32
 }
 
+#[cfg(test)]
 fn review_request_matches(
     target: &ReviewTarget,
     state: &ImageState,
@@ -3170,6 +3198,7 @@ fn command_result(
     })
 }
 
+#[cfg(test)]
 fn replay_retry(
     matches: bool,
     state: ImageState,
@@ -3191,12 +3220,14 @@ fn replay_retry(
     command_result(state, task_id, pass_id, assignment, annotation_id)
 }
 
+#[cfg(test)]
 struct PersistedCommand {
     primary: EventLogEntry,
     before: ImageState,
     events: Vec<EventLogEntry>,
 }
 
+#[cfg(test)]
 async fn find_command(
     repository: &DatasetRepository,
     image_id: &ImageId,
@@ -3227,6 +3258,7 @@ async fn find_command(
     }))
 }
 
+#[cfg(test)]
 fn expectation_matches(
     state: &ImageState,
     task_id: &TaskId,
@@ -3251,6 +3283,7 @@ fn expectation_matches(
         && skeleton_version == expected.expected_skeleton_version
 }
 
+#[cfg(test)]
 fn pass_request_matches(events: &[EventLogEntry], pass_id: Option<&MigrationPassId>) -> bool {
     let persisted = events.iter().find_map(|event| match &event.payload {
         EventPayload::MigrationPassItemRecorded { pass_id, .. } => Some(pass_id),
@@ -3272,6 +3305,7 @@ fn assignment_pass<'a>(
         .map(|pass| &pass.pass_id)
 }
 
+#[cfg(test)]
 fn validate_idempotency_key(key: &str) -> StorageResult<()> {
     if key.is_empty()
         || key.len() > MAX_IDEMPOTENCY_KEY_BYTES
@@ -3298,6 +3332,7 @@ fn validate_note(reason: MigrationExclusionReason, note: Option<&str>) -> Storag
     }
 }
 
+#[cfg(test)]
 fn validate_comment(comment: Option<&str>) -> StorageResult<()> {
     if comment.is_some_and(|comment| comment.len() > MAX_REVIEW_COMMENT_BYTES) {
         Err(StorageError::InvalidAssignment(
@@ -3331,6 +3366,7 @@ fn command_event_id(
     })
 }
 
+#[cfg(test)]
 fn command_pass_id(user_id: &UserId, assignment_id: &AssignmentId, key: &str) -> MigrationPassId {
     MigrationPassId::from(format!(
         "migpass_{}",
@@ -3354,14 +3390,17 @@ fn conflict(message: impl Into<String>) -> StorageError {
     StorageError::AssignmentConflict(message.into())
 }
 
+#[cfg(test)]
 fn idempotency_conflict() -> StorageError {
     conflict("idempotency key was already used for a different migration command")
 }
 
+#[cfg(test)]
 trait EventPayloadExt {
     fn task_annotation_id(&self) -> Option<labello_domain::AnnotationId>;
 }
 
+#[cfg(test)]
 impl EventPayloadExt for EventPayload {
     fn task_annotation_id(&self) -> Option<labello_domain::AnnotationId> {
         match self {

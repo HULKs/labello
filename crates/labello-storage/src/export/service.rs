@@ -429,16 +429,6 @@ impl ExportService {
         dataset_id: &DatasetId,
         job_id: &str,
     ) -> Result<(File, ExportJob, tokio::sync::OwnedSemaphorePermit), ExportFailure> {
-        self.open_download(dataset_id, job_id, true).await
-    }
-
-    /// HEAD checks the open artifact and its length. GET also verifies its bytes.
-    pub async fn open_download(
-        &self,
-        dataset_id: &DatasetId,
-        job_id: &str,
-        verify_bytes: bool,
-    ) -> Result<(File, ExportJob, tokio::sync::OwnedSemaphorePermit), ExportFailure> {
         let job = self.job(dataset_id, job_id).await?;
         if job.phase != ExportPhase::Succeeded {
             return Err(ExportFailure::NotReady);
@@ -458,9 +448,6 @@ impl ExportService {
             }
             if Some(length) != expected.archive_bytes {
                 return Err(ExportFailure::Verification);
-            }
-            if !verify_bytes {
-                return Ok(file);
             }
             let (bytes, hash) = hash_file(
                 &mut file,

@@ -1188,7 +1188,7 @@ export interface paths {
         post?: never;
         delete?: never;
         options?: never;
-        head: operations["headExport"];
+        head?: never;
         patch?: never;
         trace?: never;
     };
@@ -1285,38 +1285,6 @@ export interface paths {
         delete?: never;
         options?: never;
         head: operations["getKeybindingsHead"];
-        patch?: never;
-        trace?: never;
-    };
-    "/keybindings/legacy": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["legacyKeybindings"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head: operations["legacyKeybindingsHead"];
-        patch?: never;
-        trace?: never;
-    };
-    "/datasets/{dataset_id}/keybindings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["datasetKeybindings"];
-        put: operations["saveDatasetKeybindings"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head: operations["datasetKeybindingsHead"];
         patch?: never;
         trace?: never;
     };
@@ -3014,30 +2982,6 @@ export interface components {
             id: string;
             /** Format: uint16 */
             revision: number;
-        };
-        LegacyKeybindings: {
-            bindings: {
-                bindings: {
-                    [key: string]: {
-                        alt: boolean;
-                        command: boolean;
-                        ctrl: boolean;
-                        key: string;
-                        shift: boolean;
-                    };
-                };
-                continueWithOtherWorkflows?: boolean;
-                /**
-                 * @default control
-                 * @enum {string}
-                 */
-                panDragModifier?: "control" | "alt" | "shift" | "command";
-                /** Format: uint32 */
-                schemaVersion: number;
-                userId: string;
-            };
-            datasetId: string;
-            name: string;
         };
         /** @enum {string} */
         MissingKeypointNamesPolicy: "block" | "generate_indexed";
@@ -9221,83 +9165,6 @@ export interface operations {
             };
         };
     };
-    headExport: {
-        parameters: {
-            query?: never;
-            header?: {
-                "If-None-Match"?: string;
-            };
-            path: {
-                dataset_id: string;
-                job_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Verified export archive */
-            200: {
-                headers: {
-                    "Cache-Control": string;
-                    "Content-Disposition": string;
-                    "Content-Length": string;
-                    "Content-Type": string;
-                    ETag: string;
-                    "X-Content-Type-Options": string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Archive matches the supplied validator */
-            304: {
-                headers: {
-                    "Cache-Control": string;
-                    ETag: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Stored export archive exceeds the configured size limit (archiveTooLarge) */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Safe public error with the request ID from the response header */
-            default: {
-                headers: {
-                    "x-request-id": string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     getDataset: {
         parameters: {
             query?: never;
@@ -9625,156 +9492,6 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Safe public error with the request ID from the response header */
-            default: {
-                headers: {
-                    "x-request-id": string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    legacyKeybindings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LegacyKeybindings"][];
-                };
-            };
-            /** @description Safe public error with the request ID from the response header */
-            default: {
-                headers: {
-                    "x-request-id": string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    legacyKeybindingsHead: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Safe public error with the request ID from the response header */
-            default: {
-                headers: {
-                    "x-request-id": string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    datasetKeybindings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                dataset_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BindingRead"];
-                };
-            };
-            /** @description Safe public error with the request ID from the response header */
-            default: {
-                headers: {
-                    "x-request-id": string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    saveDatasetKeybindings: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Required with a session cookie */
-                "x-csrf-token"?: string;
-            };
-            path: {
-                dataset_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BindingRead"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BindingRead"];
-                };
-            };
-            /** @description Safe public error with the request ID from the response header */
-            default: {
-                headers: {
-                    "x-request-id": string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    datasetKeybindingsHead: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                dataset_id: string;
-            };
             cookie?: never;
         };
         requestBody?: never;

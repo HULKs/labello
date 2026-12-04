@@ -58,7 +58,10 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
     for (actor, expected) in [("admin", StatusCode::OK), ("viewer", StatusCode::FORBIDDEN)] {
         let response = activity_response(&app, "/jobs/import/capabilities", Some(actor)).await;
         assert_eq!(response.status(), expected);
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "private, no-store"
+        );
         if expected == StatusCode::OK {
             let sources = response_json(response).await;
             assert_eq!(sources["serverRoots"], capabilities["serverRoots"]);
@@ -472,9 +475,8 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         }
         for (file_index, (path, bytes)) in files.iter().enumerate() {
             let digest = blake3::hash(bytes).to_hex().to_string();
-            let upload = || app
-                .clone()
-                .oneshot(
+            let upload = || {
+                app.clone().oneshot(
                     Request::builder()
                         .method("POST")
                         .uri(format!(
@@ -492,7 +494,8 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
                         .header(header::CONTENT_TYPE, "application/octet-stream")
                         .body(Body::from(bytes.clone()))
                         .unwrap(),
-                );
+                )
+            };
             let response = upload().await.unwrap();
             assert_eq!(response.status(), StatusCode::OK, "upload {path}");
             if bytes.is_empty() {
@@ -675,7 +678,15 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         let sealed_job = response_json(sealed_job).await;
         assert_eq!(sealed_job["lifecycle"], "sealed");
         if case_index == 0 {
-            let empty = import_json_request(&app, "GET", &format!("/jobs/import/{import_id}/draft"), "admin", None, json!({})).await;
+            let empty = import_json_request(
+                &app,
+                "GET",
+                &format!("/jobs/import/{import_id}/draft"),
+                "admin",
+                None,
+                json!({}),
+            )
+            .await;
             assert_eq!(empty.0, StatusCode::NOT_FOUND);
         }
         assert_eq!(
@@ -694,19 +705,35 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         })).await;
         assert_eq!(preview.0, StatusCode::OK, "{}", preview.1);
         if profile == "coco_keypoints_gt_v1" {
-            let mut config = labello_storage::ImportConfig { enabled: true, ..Default::default() };
+            let mut config = labello_storage::ImportConfig {
+                enabled: true,
+                ..Default::default()
+            };
             config.limits.annotations_per_image = 1;
-            let service = labello_storage::ImportService::new(temp.path(), config).await.unwrap();
-            app = router(ApiState::new(temp.path()).with_bootstrap_admins([UserId::from("admin")]).with_import_service(service));
+            let service = labello_storage::ImportService::new(temp.path(), config)
+                .await
+                .unwrap();
+            app = router(
+                ApiState::new(temp.path())
+                    .with_bootstrap_admins([UserId::from("admin")])
+                    .with_import_service(service),
+            );
             let blocked = import_json_request(&app, "POST", &format!("/jobs/import/{import_id}/dry-run"), "admin", None, json!({
                 "revision": preview.1["revision"], "source": sealed_job["recovery"]["source"], "attestations": sealed_job["recovery"]["attestations"], "authority": "final"
             })).await;
             assert_eq!(blocked.0, StatusCode::OK, "{}", blocked.1);
             assert_eq!(blocked.1["summary"]["annotations"], 2);
             assert!(blocked.1["acceptedHash"].is_null());
-            assert!(blocked.1["diagnostics"].as_array().unwrap().iter().any(|d| d["id"] == "annotations_per_image_limit" && d["blocking"] == true));
-            let endpoint =
-                format!("/imports/{import_id}/diagnostics?limit=1&code=annotations_per_image_limit");
+            assert!(
+                blocked.1["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|d| d["id"] == "annotations_per_image_limit" && d["blocking"] == true)
+            );
+            let endpoint = format!(
+                "/imports/{import_id}/diagnostics?limit=1&code=annotations_per_image_limit"
+            );
             let (status, page) =
                 import_json_request(&app, "GET", &endpoint, "admin", None, Value::Null).await;
             assert_eq!(status, StatusCode::OK);
@@ -927,7 +954,7 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             assert_eq!(
                 accepted.1["acceptedRequest"],
                 serde_json::to_value(
-                    serde_json::from_value::<labello_client::UpdateImportPlanRequest>(
+                    serde_json::from_value::<labello_wire::UpdateImportPlanRequest>(
                         accepted_body.clone(),
                     )
                     .unwrap(),
@@ -1190,7 +1217,10 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             assert_eq!(nonowner.0, StatusCode::NOT_FOUND);
 
             // Simulate a saved generation whose accepted hash is missing from its job.
-            let directory = temp.path().join(".labello-server/imports/jobs").join(&import_id);
+            let directory = temp
+                .path()
+                .join(".labello-server/imports/jobs")
+                .join(&import_id);
             let record = directory.join("job.json");
             let original = std::fs::read(&record).unwrap();
             let mut stale: serde_json::Value = serde_json::from_slice(&original).unwrap();
@@ -1263,7 +1293,8 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
             draft
         };
         let activity = format!("/jobs/{import_id}");
-        let (status, pending) = import_json_request(&app, "GET", &activity, "admin", None, Value::Null).await;
+        let (status, pending) =
+            import_json_request(&app, "GET", &activity, "admin", None, Value::Null).await;
         assert_eq!(status, StatusCode::OK);
         assert!(pending["dataset"].is_null());
         let endpoint = format!("/jobs/import/{import_id}/commit");
@@ -1288,12 +1319,23 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         .await;
         assert_eq!(committed.0, StatusCode::OK, "{}", committed.1);
         assert_eq!(committed.1["datasetId"], dataset_id);
-        let (status, finished) = import_json_request(&app, "GET", &activity, "admin", None, Value::Null).await;
+        let (status, finished) =
+            import_json_request(&app, "GET", &activity, "admin", None, Value::Null).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(finished["outcome"], "completed");
         assert_eq!(finished["dataset"], dataset_id);
-        assert_eq!(import_json_request(&app, "GET", &activity, "other", None, Value::Null).await.0, StatusCode::NOT_FOUND);
-        published.push((import_id.clone(), plan_hash, case_index, dataset_id.to_string()));
+        assert_eq!(
+            import_json_request(&app, "GET", &activity, "other", None, Value::Null)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        published.push((
+            import_id.clone(),
+            plan_hash,
+            case_index,
+            dataset_id.to_string(),
+        ));
 
         let dataset = app
             .clone()
@@ -1361,10 +1403,19 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
     for (import_id, plan_hash, case_index, dataset_id) in published {
         let path = format!("/jobs/{import_id}");
         let reopen = async || {
-            let (status, result) = import_json_request(&restarted, "GET", &path, "admin", None, Value::Null).await;
+            let (status, result) =
+                import_json_request(&restarted, "GET", &path, "admin", None, Value::Null).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(result["outcome"], "completed");
-            let (status, page) = import_json_request(&restarted, "GET", "/jobs?kind=import", "admin", None, Value::Null).await;
+            let (status, page) = import_json_request(
+                &restarted,
+                "GET",
+                "/jobs?kind=import",
+                "admin",
+                None,
+                Value::Null,
+            )
+            .await;
             assert_eq!(status, StatusCode::OK);
             assert!(page.as_array().unwrap().contains(&result));
             result["dataset"].clone()
@@ -1397,12 +1448,17 @@ async fn imports_all_profiles_publish_atomically_and_remain_accessible_after_res
         if case_index == 0 {
             let repo = labello_storage::DatasetRepository::new(temp.path().join(&dataset_id));
             let mut config = repo.load_dataset_config().await.unwrap();
-            config.role_assignments.retain(|grant| grant.user_id.as_str() != "admin");
+            config
+                .role_assignments
+                .retain(|grant| grant.user_id.as_str() != "admin");
             repo.save_dataset(&config).await.unwrap();
             assert!(reopen().await.is_null());
         } else if case_index == 1 {
             // A readable directory at the retained ID is insufficient without matching publication evidence.
-            let marker = temp.path().join(&dataset_id).join(".labello/import-complete.json");
+            let marker = temp
+                .path()
+                .join(&dataset_id)
+                .join(".labello/import-complete.json");
             std::fs::rename(&marker, marker.with_extension("saved")).unwrap();
             assert!(reopen().await.is_null());
         }

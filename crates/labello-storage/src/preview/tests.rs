@@ -235,14 +235,6 @@ async fn source_pixel_decoder_and_worker_limits_cover_encoded_and_legacy_paths()
             fixture.get(PreviewProfile::StandardV1).await.unwrap_err(),
             expected
         );
-        assert_eq!(
-            fixture
-                .cache
-                .rgba(&fixture.repo, &fixture.record, 1600)
-                .await
-                .unwrap_err(),
-            expected
-        );
         assert_eq!(fixture.generations(), 0);
     }
     let fixture = Fixture::new(
@@ -263,14 +255,6 @@ async fn source_pixel_decoder_and_worker_limits_cover_encoded_and_legacy_paths()
         .unwrap();
     assert_eq!(
         fixture.get(PreviewProfile::StandardV1).await.unwrap_err(),
-        PreviewError::Busy
-    );
-    assert_eq!(
-        fixture
-            .cache
-            .rgba(&fixture.repo, &fixture.record, 1600)
-            .await
-            .unwrap_err(),
         PreviewError::Busy
     );
     drop(permit);
@@ -598,11 +582,6 @@ async fn thumbnail_queue_cannot_block_foreground_admission_or_reserved_worker() 
     fixture
         .cache
         .original_detail(&fixture.repo, &fixture.record)
-        .await
-        .unwrap();
-    fixture
-        .cache
-        .rgba(&fixture.repo, &fixture.record, 1600)
         .await
         .unwrap();
     drop(thumbnail);

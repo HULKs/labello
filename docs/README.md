@@ -43,7 +43,7 @@ any disagreement with the prose.
 | [HTTP API](api.md) | Routes, access, wire types, limits, responses |
 | [UI design](ui-design-guidelines.md) | Layout, interaction, accessibility, viewport acceptance |
 | [UI implementation](ui-ownership.md) | State, async requests, rendering, browser recovery |
-| [Native inspector](../apps/egui-mcp-inspector/README.md) | Headless setup, presets, live inspection, evidence |
+| [Native inspector](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/apps/egui-mcp-inspector/README.md) | Headless setup, presets, live inspection, evidence |
 | [Verification](verification.md) | Canonical checks, risk profiles, CI, review gates |
 | [Parallel development](parallel-development.md) | Worktrees, dependent branches, combined verification |
 | [Documentation and wiki](wiki.md) | Editing, checking links, publication, archive boundary |

@@ -143,14 +143,14 @@ async fn rejects_unsafe_dataset_ids_and_existing_datasets() {
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/datasets/ds/keybindings")
+                .uri("/keybindings")
                 .header("x-test-user-id", "../escape")
                 .body(Body::empty())
                 .unwrap(),
         )
         .await
         .unwrap();
-    assert_eq!(unsafe_user_id.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(unsafe_user_id.status(), StatusCode::UNAUTHORIZED);
 
     let existing = app
         .oneshot(
@@ -293,11 +293,7 @@ async fn config_endpoints_do_not_parse_image_index() {
     .await
     .unwrap();
 
-    for uri in [
-        "/datasets/ds",
-        "/datasets/ds/admin",
-        "/datasets/ds/keybindings",
-    ] {
+    for uri in ["/datasets/ds", "/datasets/ds/admin", "/keybindings"] {
         let response = app
             .clone()
             .oneshot(
@@ -349,11 +345,12 @@ async fn data_admin_lists_discovered_users_and_assigns_roles() {
     assert_eq!(assigned.status(), StatusCode::OK);
 
     let path = "/datasets/ds/admin";
-    let (status, baseline) = import_json_request(&app, "GET", path, "admin", None, Value::Null).await;
+    let (status, baseline) =
+        import_json_request(&app, "GET", path, "admin", None, Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     let metadata: DatasetMetadata = serde_json::from_value(baseline).unwrap();
     let revision = labello_domain::DatasetConfig::revision(&metadata).unwrap();
-    let update = labello_client::UpdateDatasetConfigRequest::from_metadata(&metadata, revision);
+    let update = labello_wire::UpdateDatasetConfigRequest::from_metadata(&metadata, revision);
     let (status, _) = import_json_request(&app, "PUT", path, "admin", None, json!(update)).await;
     assert_eq!(status, StatusCode::OK);
 
@@ -849,76 +846,90 @@ async fn copied_migration_schema_allows_fresh_skeleton_annotation_and_review() {
     for workflow in [ReviewWorkflow::None, ReviewWorkflow::Approval] {
         let fixture = api_migration_fixture().await;
         let mut source = fixture.repository.load_dataset().await.unwrap();
-        source.tasks.iter_mut().find(|task| task.task_id == fixture.task_id).unwrap().review.workflow = workflow.clone();
+        source
+            .tasks
+            .iter_mut()
+            .find(|task| task.task_id == fixture.task_id)
+            .unwrap()
+            .review
+            .workflow = workflow.clone();
         fixture.repository.save_dataset(&source).await.unwrap();
-        let source_events = fixture.repository.load_events(&fixture.image_id).await.unwrap();
+        let source_events = fixture
+            .repository
+            .load_events(&fixture.image_id)
+            .await
+            .unwrap();
         let response = create_with_schema(&fixture.app, "copied", Some("ds"), "admin").await;
         assert_eq!(response.status(), StatusCode::OK);
 
         let png = png_bytes(5, 5);
         let image_id = ImageId::from_blake3_hex(blake3::hash(&png).to_hex().as_ref());
-        let upload = fixture.app.clone().oneshot(Request::builder()
-            .method("POST")
-            .uri("/datasets/copied/uploads?root=uploads/test&ingest=true")
-            .header("x-test-user-id", "admin")
-            .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={TEST_BOUNDARY}"))
-            .body(Body::from(multipart_body("fresh.png", &png))).unwrap()).await.unwrap();
+        let upload = fixture
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/datasets/copied/uploads?root=uploads/test&ingest=true")
+                    .header("x-test-user-id", "admin")
+                    .header(
+                        header::CONTENT_TYPE,
+                        format!("multipart/form-data; boundary={TEST_BOUNDARY}"),
+                    )
+                    .body(Body::from(multipart_body("fresh.png", &png)))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert_eq!(upload.status(), StatusCode::OK);
-        let (status, assignment) = import_json_request(&fixture.app, "POST",
-            "/datasets/copied/images/next", "admin", None,
-            json!({"taskId": fixture.task_id, "kind": "annotation", "excludedImageIds": []})).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(assignment["imageId"], image_id.as_str());
-        let query = format!("assignmentId={}&imageId={image_id}&taskId={}&kind=annotation",
-            assignment["assignmentId"].as_str().unwrap(), urlencoding::encode(fixture.task_id.as_str()));
-        let timestamp = now();
-        let (status, submitted) = import_json_request(&fixture.app, "POST",
-            &format!("/datasets/copied/images/{image_id}/annotation-batch?{query}"), "admin", None,
-            json!({"complete": true, "payloads": [{
-                "kind": "annotation_version_created",
-                "annotation": {
-                    "annotationId": "fresh-pose", "version": 1,
-                    "taskId": fixture.task_id, "classId": "person", "type": "skeleton",
-                    "source": {"source": "human"},
-                    "geometry": {"type": "skeleton", "geometry": {"keypoints": [
-                        {"name": "nose", "state": "visible", "point": {"x": 0.5, "y": 0.5}}
-                    ]}},
-                    "authorUserId": "admin", "createdAt": timestamp, "updatedAt": timestamp, "deleted": false
-                }, "previous_version": null, "reason": null
-            }]})).await;
-        assert_eq!(status, StatusCode::OK, "ordinary skeleton submission failed: {submitted}");
-        let expected_status = if workflow == ReviewWorkflow::Approval { "submitted" } else { "completed" };
-        assert_eq!(submitted["taskStates"][fixture.task_id.as_str()]["status"], expected_status);
-        let mut final_state = submitted;
+        let admin = fixture.state.create_session("admin".into()).unwrap();
+        let task = fixture.task_id.as_str();
+        let (target, visit) = display_test_work(
+            &fixture.app,
+            &admin,
+            "copied",
+            task,
+            "annotation",
+            "overview",
+        )
+        .await;
+        assert_eq!(target["item"]["imageId"], image_id.as_str());
+        let geometry = json!({"kind":"pose","templateRevision":visit["editor"]["template"]["revision"],"slots":[{"state":"positioned","x":0.5,"y":0.5}]});
+        let intent = json!({"kind":"confirm","changes":[{"kind":"add","annotationId":"fresh-pose","classId":"person","geometry":geometry}]});
+        let (status,body)=workspace_post(&fixture.app,&admin,"/work/command",json!({"target":target,"expectedRevision":visit["revision"],"operationId":"submit","intent":intent})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
         if workflow == ReviewWorkflow::Approval {
-            let (status, review) = import_json_request(&fixture.app, "POST",
-                "/datasets/copied/images/next", "admin", None,
-                json!({"taskId": fixture.task_id, "kind": "review", "excludedImageIds": []})).await;
-            assert_eq!(status, StatusCode::OK);
-            let query = format!("assignmentId={}&imageId={image_id}&taskId={}&kind=review",
-                review["assignmentId"].as_str().unwrap(), urlencoding::encode(fixture.task_id.as_str()));
-            for (id, target) in [
-                ("object-review", json!({"targetType": "annotation_version", "annotation_id": "fresh-pose", "version": 1})),
-                ("task-review", json!({"targetType": "task", "task_id": fixture.task_id})),
-            ] {
-                let (status, body) = import_json_request(&fixture.app, "POST",
-                    &format!("/datasets/copied/images/{image_id}/reviews?{query}"), "admin", None,
-                    json!({"reviewId": id, "target": target, "reviewerUserId": "admin",
-                        "decision": "approved", "timestamp": now(), "comment": null})).await;
-                assert_eq!(status, StatusCode::OK, "ordinary review failed: {body}");
+            for variant in ["objects", "overview"] {
+                let (target, visit) =
+                    display_test_work(&fixture.app, &admin, "copied", task, "review", variant)
+                        .await;
+                let (status,body)=workspace_post(&fixture.app,&admin,"/work/command",json!({"target":target,"expectedRevision":visit["revision"],"operationId":variant,"intent":{"kind":"approveUnchanged"}})).await;
+                assert_eq!(status, StatusCode::OK, "{body}");
             }
-            let (status, body) = import_json_request(&fixture.app, "GET",
-                &format!("/datasets/copied/images/{image_id}"), "admin", None, json!(null)).await;
-            assert_eq!(status, StatusCode::OK);
-            final_state = body;
         }
-        let final_state: ImageState = serde_json::from_value(final_state).unwrap();
-        assert_eq!(final_state.task_states[&fixture.task_id].status, TaskStatus::Completed);
+        let final_state = fixture
+            .state
+            .repo(&"copied".into())
+            .unwrap()
+            .rebuild_image_state(&image_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            final_state.task_states[&fixture.task_id].status,
+            TaskStatus::Completed
+        );
         assert_eq!(final_state.active_annotations().count(), 1);
         assert!(final_state.migration_target_sets.is_empty());
         assert!(final_state.migration_confirmations.is_empty());
         assert_eq!(fixture.repository.load_dataset().await.unwrap(), source);
-        assert_eq!(fixture.repository.load_events(&fixture.image_id).await.unwrap(), source_events);
+        assert_eq!(
+            fixture
+                .repository
+                .load_events(&fixture.image_id)
+                .await
+                .unwrap(),
+            source_events
+        );
     }
 }
 

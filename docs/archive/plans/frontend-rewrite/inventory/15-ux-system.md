@@ -2,13 +2,13 @@
 
 ## 1. Summary
 
-Labello has three dataset work destinations: Annotate, Review and Inspect. Dataset administration is a separate role-gated utility. Setup owns sign-in, dataset selection and creation. [Navigation dispatch](../../../../../crates/labello-ui/src/setup.rs#L761)
+Labello has three dataset work destinations: Annotate, Review and Inspect. Dataset administration is a separate role-gated utility. Setup owns sign-in, dataset selection and creation. [Navigation dispatch](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/crates/labello-ui/src/setup.rs#L761)
 
 Statistics is an overlay with an independent dataset scope. A reviewer can check rankings and resume on the same object with the same unsent edits and zoom. [Statistics contract](../../../../ui-design-guidelines.md#screen-patterns)
 
 The work shell gives the canvas the remaining space after the context bar, workflow selector, inspector and bottom decisions. The sides become blocking drawers before the canvas becomes unusable. [Layout contract](../../../../ui-design-guidelines.md#layout)
 
-A change of view can release an assignment, discard edits or require a decision. Browser history and deep links will need the same transition owner as visible navigation. [Transition decisions](../../../../../crates/labello-ui/src/panels/overlays.rs#L111)
+A change of view can release an assignment, discard edits or require a decision. Browser history and deep links will need the same transition owner as visible navigation. [Transition decisions](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/crates/labello-ui/src/panels/overlays.rs#L111)
 
 The design already specifies target sizes, contrast, keyboard behavior and browser zoom. Existing tests are valuable acceptance fixtures, especially where they test a decision across a resize or a late response. [Verification matrix](../../../../ui-design-guidelines.md#verification)
 

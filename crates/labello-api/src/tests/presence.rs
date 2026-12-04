@@ -8,18 +8,12 @@ async fn presence_requires_auth_and_lists_only_leases_in_viewer_datasets() {
         activity_response(&app, "/presence", None).await.status(),
         StatusCode::UNAUTHORIZED
     );
-    let (image, task) = prepare_correction_task(&app, false, true, "presence.png").await;
-    let task = TaskId::from(task);
+    let image = submit_pixel_task(&state, &app, "presence.png").await;
+    let task = TaskId::from("bounding_box:pixel");
     let repo = state.repo(&DatasetId::from("ds")).unwrap();
-    let assignment = repo
-        .assign_next_image(
-            &UserId::from("reviewer_2"),
-            &task,
-            labello_domain::AssignmentKind::Review,
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let reviewer = test_session(&state, "reviewer_2".into());
+    let (active, _) =
+        display_test_work(&app, &reviewer, "ds", task.as_str(), "review", "objects").await;
     let other = state.repo(&DatasetId::from("other")).unwrap();
     let mut metadata = repo.load_dataset().await.unwrap();
     metadata.dataset_id = DatasetId::from("other");
@@ -38,23 +32,23 @@ async fn presence_requires_auth_and_lists_only_leases_in_viewer_datasets() {
         .save_images_index(&repo.load_images_index().await.unwrap())
         .await
         .unwrap();
-    other
-        .assign_next_image(
-            &UserId::from("reviewer_2"),
-            &task,
-            labello_domain::AssignmentKind::Annotation,
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    display_test_work(
+        &app,
+        &reviewer,
+        "other",
+        task.as_str(),
+        "annotation",
+        "overview",
+    )
+    .await;
     let response = activity_response(&app, "/presence?userId=reviewer_2", Some("outsider")).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     let bytes = to_bytes(response.into_body(), 8192).await.unwrap();
-    let value: labello_client::ServerPresence = serde_json::from_slice(&bytes).unwrap();
+    let value: labello_wire::ServerPresence = serde_json::from_slice(&bytes).unwrap();
     assert!(value.users.is_empty());
     let member = activity_response(&app, "/presence", Some("admin")).await;
-    let member: labello_client::ServerPresence =
+    let member: labello_wire::ServerPresence =
         serde_json::from_slice(&to_bytes(member.into_body(), 8192).await.unwrap()).unwrap();
     assert_eq!(
         serde_json::to_value(&member).unwrap(),
@@ -69,7 +63,9 @@ async fn presence_requires_auth_and_lists_only_leases_in_viewer_datasets() {
         member.users[0].datasets[0].dataset_id,
         DatasetId::from("ds")
     );
-    assert!(!String::from_utf8_lossy(&bytes).contains(assignment.assignment_id.as_str()));
+    assert!(
+        !String::from_utf8_lossy(&bytes).contains(active["item"]["assignmentId"].as_str().unwrap())
+    );
     assert!(
         !activity_response(&app, "/datasets/ds/stats", Some("outsider"))
             .await
@@ -102,7 +98,7 @@ async fn presence_requires_auth_and_lists_only_leases_in_viewer_datasets() {
         )
         .await
         .unwrap();
-    let self_value: labello_client::ServerPresence =
+    let self_value: labello_wire::ServerPresence =
         serde_json::from_slice(&to_bytes(self_response.into_body(), 8192).await.unwrap()).unwrap();
     assert_eq!(
         self_value.users.len(),
@@ -114,17 +110,15 @@ async fn presence_requires_auth_and_lists_only_leases_in_viewer_datasets() {
     assert_eq!(self_value.users[0].github_user_id.as_deref(), Some("42"));
     assert_eq!(self_value.users[0].presence_name(), "@octocat");
     assert_eq!(self_value.users[0].datasets.len(), 2);
-    repo.release_assignment(
-        &UserId::from("reviewer_2"),
-        &assignment.assignment_id,
-        &image,
-        &task,
-        labello_domain::AssignmentKind::Review,
-    )
-    .await
-    .unwrap();
+    assert_eq!(active["item"]["imageId"], image.as_str());
+    assert_eq!(
+        workspace_post(&app, &reviewer, "/work/release", active)
+            .await
+            .0,
+        StatusCode::OK
+    );
     let response = activity_response(&app, "/presence", Some("reviewer_2")).await;
-    let value: labello_client::ServerPresence =
+    let value: labello_wire::ServerPresence =
         serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
     let user = value
         .users
@@ -138,7 +132,7 @@ async fn presence_requires_auth_and_lists_only_leases_in_viewer_datasets() {
     config.role_assignments.clear();
     writer.commit(&config).await.unwrap();
     let response = activity_response(&app, "/presence", Some("reviewer_2")).await;
-    let after_revocation: labello_client::ServerPresence =
+    let after_revocation: labello_wire::ServerPresence =
         serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
     assert!(after_revocation.users.is_empty());
 }

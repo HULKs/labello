@@ -1,11 +1,11 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, openSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { cocoFolder, yoloFolder } from '../folders';
 import { liveApiPort, liveWebPort } from './ports';
-import { discoveryDataset, seedUpgradeable, upgrade } from './upgraded';
+import { discoveryDataset, takeoverDataset, seedUpgradeable, upgrade } from './upgraded';
 
 const repositoryRoot = resolve(import.meta.dirname, '../../../..');
 
@@ -77,8 +77,8 @@ export default async function startLabelloServer(): Promise<() => Promise<void>>
 		].join('\n')
 	);
 	const log = openSync(join(root, 'server.log'), 'a');
-	async function start(): Promise<() => Promise<void>> {
-		const server = spawn(binary, [], {
+	async function start(executable: string): Promise<() => Promise<void>> {
+		const server = spawn(executable, [], {
 			cwd: root,
 			env: { ...process.env, LABELLO_CONFIG: config, LABELLO_LOG_FORMAT: 'text' },
 			stdio: ['ignore', log, log]
@@ -108,16 +108,23 @@ export default async function startLabelloServer(): Promise<() => Promise<void>>
 		};
 	}
 
-	let stop = await start();
+	const frozen = execFileSync(join(repositoryRoot, 'scripts/frozen-reader.sh'), {
+		cwd: repositoryRoot,
+		encoding: 'utf8',
+		stdio: ['ignore', 'pipe', 'inherit']
+	}).trim();
+	process.env.LABELLO_E2E_BASELINE_CAPTURE = join(frozen, 'labello-replay-capture');
+	let stop = await start(join(frozen, 'labello-server'));
 	try {
 		await seedUpgradeable();
 		await seedUpgradeable(discoveryDataset);
+		await seedUpgradeable(takeoverDataset);
 	} finally {
 		await stop();
 	}
 	await upgrade(dirname(binary), join(root, 'datasets'), root);
 	await upgrade(dirname(binary), join(root, 'datasets'), root, discoveryDataset);
-	stop = await start();
+	stop = await start(binary);
 
 	return async () => {
 		await stop();

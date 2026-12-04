@@ -7,14 +7,14 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::IntoResponse,
 };
-use labello_client::{
-    CreateDatasetRequest, DatasetUser, ImageExplorerQuery, SetDatasetRolesRequest,
-    UpdateDatasetConfigRequest,
-};
 use labello_contract::AuthOptions;
 use labello_domain::{
     Actor, DatasetId, DatasetMetadata, DatasetRole, DatasetRoleAssignment, ImageExplorerPage,
     PrelabelConfig, TaskDefinition, TaskStatus,
+};
+use labello_wire::{
+    CreateDatasetRequest, DatasetUser, ImageExplorerQuery, SetDatasetRolesRequest,
+    UpdateDatasetConfigRequest,
 };
 
 use crate::{
@@ -34,7 +34,7 @@ macro_rules! contract_schema {
                 stringify!($ty).into()
             }
             fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-                labello_client::wire_schema::<Self>(generator)
+                labello_wire::wire_schema::<Self>(generator)
             }
         }
     };
@@ -868,112 +868,6 @@ async fn list_images(
     }))
 }
 
-async fn list_tasks(
-    State(state): State<ApiState>,
-    Path(dataset_id): Path<DatasetId>,
-    headers: HeaderMap,
-) -> ApiResult<Json<Vec<TaskDefinition>>> {
-    let actor = actor_from_headers(&state, &headers)?;
-    let repo = state.repo(&dataset_id)?;
-    let metadata = repo.load_dataset_config().await?;
-    ensure_any_dataset_role(&metadata, &actor)?;
-    Ok(Json(metadata.tasks))
-}
-
-async fn add_task(
-    State(state): State<ApiState>,
-    Path(dataset_id): Path<DatasetId>,
-    headers: HeaderMap,
-    Json(task): Json<TaskDefinition>,
-) -> ApiResult<Json<TaskDefinition>> {
-    let actor = actor_from_headers(&state, &headers)?;
-    let repo = state.repo(&dataset_id)?;
-    ensure_dataset_role(
-        &repo.load_dataset_config().await?,
-        &actor,
-        DatasetRole::DataAdmin,
-    )?;
-    let _prelabel_guard = state.lock_prelabel_configuration(&dataset_id).await?;
-    let (writer, mut metadata) = repo.config_writer().await?;
-    ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
-    validate_enabled_task(&task)?;
-    validate_prelabel_selection(&task, None)?;
-    let mut tasks = metadata.tasks.clone();
-    tasks.retain(|existing| existing.task_id != task.task_id);
-    tasks.push(task.clone());
-    admin_schema::replace_tasks(&mut metadata, tasks)?;
-    validate_annotation_schema(
-        &metadata.label_classes,
-        &metadata.label_classes,
-        repo.colours_migrated().await?,
-        &metadata.tasks,
-        &metadata.prelabel_configs,
-    )?;
-    metadata.updated_at = labello_domain::now();
-    writer.commit(&metadata).await?;
-    drop(_prelabel_guard);
-    state
-        .synchronize_workflow_prelabels(&dataset_id, &repo, true)
-        .await?;
-    Ok(Json(task))
-}
-
-async fn list_prelabel_configs(
-    State(state): State<ApiState>,
-    Path(dataset_id): Path<DatasetId>,
-    headers: HeaderMap,
-) -> ApiResult<Json<Vec<PrelabelConfig>>> {
-    let actor = actor_from_headers(&state, &headers)?;
-    let repo = state.repo(&dataset_id)?;
-    let metadata = repo.load_dataset_config().await?;
-    ensure_any_dataset_role(&metadata, &actor)?;
-    Ok(Json(sanitize_dataset(metadata, &actor).prelabel_configs))
-}
-
-async fn add_prelabel_config(
-    State(state): State<ApiState>,
-    Path(dataset_id): Path<DatasetId>,
-    headers: HeaderMap,
-    Json(config): Json<PrelabelConfig>,
-) -> ApiResult<Json<PrelabelConfig>> {
-    let actor = actor_from_headers(&state, &headers)?;
-    let repo = state.repo(&dataset_id)?;
-    ensure_dataset_role(
-        &repo.load_dataset_config().await?,
-        &actor,
-        DatasetRole::DataAdmin,
-    )?;
-    let _prelabel_guard = state.lock_prelabel_configuration(&dataset_id).await?;
-    let (writer, mut metadata) = repo.config_writer().await?;
-    ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
-    config
-        .validate()
-        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
-    if config.yolo.as_ref().is_some_and(|spec| {
-        spec.mapped_classes().any(|id| {
-            !metadata
-                .label_classes
-                .iter()
-                .any(|class| &class.class_id == id)
-        })
-    }) {
-        return Err(ApiError::BadRequest(
-            "model mapping references an unknown class".into(),
-        ));
-    }
-    metadata
-        .prelabel_configs
-        .retain(|existing| existing.config_id != config.config_id);
-    metadata.prelabel_configs.push(config.clone());
-    metadata.updated_at = labello_domain::now();
-    writer.commit(&metadata).await?;
-    drop(_prelabel_guard);
-    state
-        .synchronize_workflow_prelabels(&dataset_id, &repo, true)
-        .await?;
-    Ok(Json(config))
-}
-
 fn sanitize_dataset(mut metadata: DatasetMetadata, actor: &Actor) -> DatasetMetadata {
     metadata.images.clear();
     if !has_dataset_role(&metadata, &actor.user_id, &DatasetRole::DataAdmin) {
@@ -1135,21 +1029,6 @@ fn validate_prelabel_selection(
     Ok(())
 }
 
-fn validate_enabled_task(task: &TaskDefinition) -> ApiResult<()> {
-    if !task.review.is_current() {
-        return Err(ApiError::BadRequest(
-            "unsupported review configuration".into(),
-        ));
-    }
-    if task.enabled && task.class_ids.len() != 1 {
-        return Err(ApiError::BadRequest(format!(
-            "enabled task {} must have exactly one class",
-            task.task_id
-        )));
-    }
-    Ok(())
-}
-
 fn normalize_roots(roots: Vec<String>) -> Vec<String> {
     let mut normalized: Vec<_> = roots
         .into_iter()
@@ -1162,41 +1041,4 @@ fn normalize_roots(roots: Vec<String>) -> Vec<String> {
         normalized.push("images".to_string());
     }
     normalized
-}
-
-#[cfg(test)]
-mod report_tests {
-    use super::*;
-
-    #[test]
-    fn enabled_tasks_require_exactly_one_class() {
-        let mut task = TaskDefinition {
-            task_id: labello_domain::TaskId::from("task"),
-            name: "Task".to_string(),
-            annotation_type: labello_domain::AnnotationType::BoundingBox,
-            class_ids: Vec::new(),
-            instructions: labello_domain::TutorialContent {
-                title: "Instructions".to_string(),
-                example_text: "Label it".to_string(),
-                example_images: Vec::new(),
-            },
-            skeleton: None,
-            review: labello_domain::ReviewConfig::default(),
-            prelabel_config_ids: Vec::new(),
-            manual_box_guide_migration: None,
-            enabled: true,
-        };
-        assert!(validate_enabled_task(&task).is_err());
-        task.class_ids = vec![
-            labello_domain::ClassId::from("one"),
-            labello_domain::ClassId::from("two"),
-        ];
-        assert!(validate_enabled_task(&task).is_err());
-        task.class_ids.truncate(1);
-        assert!(validate_enabled_task(&task).is_ok());
-        task.review.workflow = labello_domain::ReviewWorkflow::LegacyIndependentAgreement;
-        assert!(validate_enabled_task(&task).is_err());
-        task.enabled = false;
-        assert!(validate_enabled_task(&task).is_err());
-    }
 }
