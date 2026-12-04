@@ -54,6 +54,9 @@ test('a confirmed box is reviewed under the self-review exception and corrected 
 	await expect(page.getByRole('heading', { name: 'Choose a workflow to review' })).toBeVisible();
 	await openWorkflow(page, 'Ball boxes', 'Objects');
 	await expect(canvas(page).locator('img')).toBeVisible();
+	const submitter = page.getByTestId('review-submitter');
+	await expect(submitter).toContainText('Submitted by admin');
+	await page.screenshot({ path: test.info().outputPath('review-attribution.png') });
 	const panel = page.getByTestId('review-panel');
 	await expect(
 		panel.getByRole('note').filter({ hasText: 'You’re reviewing your own work' })

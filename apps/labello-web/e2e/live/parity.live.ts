@@ -99,6 +99,30 @@ test('the outstanding v3 review is completed through the current Overview', asyn
 	await approve.click();
 	expect(await (await recorded).json()).toMatchObject({ outcome: 'reviewed' });
 	await expect(page.getByTestId('work-item')).toHaveCount(0);
+	const previous = page.getByRole('button', { name: 'Previous', exact: true });
+	await expect(previous).toHaveAttribute('aria-disabled', 'false');
+	await page.screenshot({ path: test.info().outputPath('empty-review.png') });
+	// The receipt is durable even if the response is lost. No decision is sent by reopening.
+	const operations: string[] = [];
+	await page.route('**/api/work/review-previous', async (route) => {
+		operations.push((route.request().postDataJSON() as { operationId: string }).operationId);
+		if (operations.length === 1) {
+			expect((await route.fetch()).ok()).toBe(true);
+			await route.abort('failed');
+		} else await route.continue();
+	});
+	await previous.click();
+	const redisplayed = page.waitForResponse(
+		(response) => response.url().endsWith('/api/work/display') && response.ok()
+	);
+	await page.getByRole('button', { name: 'Retry Previous' }).click();
+	expect(await (await redisplayed).json()).toMatchObject({
+		editor: { review: { effectiveDecision: 'approved' } }
+	});
+	await expect(approve).toHaveAttribute('aria-disabled', 'false');
+	expect(operations).toHaveLength(2);
+	expect(operations[1]).toBe(operations[0]);
+	await expect(page.getByTestId('work-item')).toBeVisible();
 });
 
 test('a build change waits for a real confirmation receipt before reloading', async ({ page }) => {

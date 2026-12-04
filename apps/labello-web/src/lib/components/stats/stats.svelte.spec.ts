@@ -63,6 +63,56 @@ describe('statistics', () => {
 			.toBeVisible();
 	});
 
+	it('opens All time in the first year of the selected contributor scope', async () => {
+		const api = createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
+		const chart = api.stats.chart.bind(api.stats);
+		api.stats.chart = async (q, signal) => {
+			const result = await chart(q, signal);
+			if (q.start === q.end && result.ok && result.value.data.series)
+				result.value.data.series.earliestActivityDay = q.userId ? '2019-02-03' : '2016-05-01';
+			return result;
+		};
+		await mount(ActivityTab, { datasetId: 'robots' }, 'dataAdmin', api);
+		await expect
+			.element(page.getByLabelText('UTC year').getByText('2019 UTC', { exact: true }))
+			.toBeVisible();
+		await expect.element(page.getByRole('button', { name: 'Previous year' })).toBeDisabled();
+		await page.getByRole('button', { name: 'Next year' }).click();
+		await expect
+			.element(page.getByLabelText('UTC year').getByText('2020 UTC', { exact: true }))
+			.toBeVisible();
+		await page.getByRole('radio', { name: 'Everyone' }).click();
+		await expect
+			.element(page.getByLabelText('UTC year').getByText('2016 UTC', { exact: true }))
+			.toBeVisible();
+	});
+
+	it('preserves a manually chosen year when the earliest day arrives later', async () => {
+		const api = createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
+		const chart = api.stats.chart.bind(api.stats);
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		api.stats.chart = async (q, signal) => {
+			const result = await chart(q, signal);
+			if (q.start === q.end && result.ok && result.value.data.series) {
+				await held;
+				result.value.data.series.earliestActivityDay = '2018-07-14';
+			}
+			return result;
+		};
+		await mount(ActivityTab, { datasetId: 'robots' }, 'dataAdmin', api);
+		await page.getByRole('button', { name: 'Previous year' }).click();
+		await expect
+			.element(page.getByLabelText('UTC year').getByText('2025 UTC', { exact: true }))
+			.toBeVisible();
+		release();
+		await expect.element(page.getByText('Earliest activity: 2018-07-14 UTC.')).toBeVisible();
+		await expect
+			.element(page.getByLabelText('UTC year').getByText('2025 UTC', { exact: true }))
+			.toBeVisible();
+	});
 	it('keeps at most four chart reads active when comparing everyone from all-time Activity', async () => {
 		const api = createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
 		const chart = api.stats.chart.bind(api.stats);

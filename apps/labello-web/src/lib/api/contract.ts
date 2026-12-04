@@ -125,6 +125,9 @@ export type PredictionWorkflow = Schemas['PredictionWorkflow'];
 export type GeneratePredictions = Schemas['GeneratePredictions'];
 export { default as predictionSelectionFixture } from '../../../../../crates/labello-contract/fixtures/prediction-selection.json';
 
+export type PreviousReview = Schemas['PreviousReview'];
+export type PreviousReviewOutcome = Schemas['PreviousReviewOutcome'];
+export type ReviewSubmitter = Schemas['ReviewSubmitter'];
 export type QueueChoices = Schemas['QueueChoices'];
 export type QueueBoundary = Schemas['QueueBoundary'];
 export type WorkflowOpportunity = Schemas['WorkflowOpportunity'];
