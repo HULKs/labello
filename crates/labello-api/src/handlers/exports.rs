@@ -2,7 +2,7 @@ use axum::{
     Json,
     body::{Body, Bytes},
     extract::{Path, State},
-    http::{HeaderMap, Method, StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use labello_domain::{DatasetId, DatasetRole, ExportOptions};
@@ -34,12 +34,12 @@ pub(super) async fn capabilities(
     State(state): State<ApiState>,
     Path(dataset): Path<DatasetId>,
     headers: HeaderMap,
-) -> ApiResult<Json<labello_client::ExportCapabilities>> {
+) -> ApiResult<Json<labello_wire::ExportCapabilities>> {
     authorize(&state, &headers, &dataset).await?;
     let limits = state
         .export_service()
         .map_or_else(Default::default, |service| service.limits().clone());
-    Ok(Json(labello_client::ExportCapabilities {
+    Ok(Json(labello_wire::ExportCapabilities {
         available: state.export_service().is_some(),
         limits: serde_json::from_value(serde_json::to_value(limits)?)?,
     }))
@@ -50,7 +50,7 @@ pub(super) async fn preflight(
     Path(dataset): Path<DatasetId>,
     headers: HeaderMap,
     Json(options): Json<ExportOptions>,
-) -> ApiResult<Json<labello_client::ExportJob>> {
+) -> ApiResult<Json<labello_wire::ExportJob>> {
     authorize(&state, &headers, &dataset).await?;
     let job = service(&state)?
         .admit(
@@ -69,7 +69,7 @@ pub(super) async fn list(
     State(state): State<ApiState>,
     Path(dataset): Path<DatasetId>,
     headers: HeaderMap,
-) -> ApiResult<Json<Vec<labello_client::ExportJob>>> {
+) -> ApiResult<Json<Vec<labello_wire::ExportJob>>> {
     authorize(&state, &headers, &dataset).await?;
     let jobs = service(&state)?.jobs(&dataset).await.map_err(map_failure)?;
     Ok(Json(
@@ -83,7 +83,7 @@ pub(super) async fn status(
     State(state): State<ApiState>,
     Path((dataset, job)): Path<(DatasetId, String)>,
     headers: HeaderMap,
-) -> ApiResult<Json<labello_client::ExportJob>> {
+) -> ApiResult<Json<labello_wire::ExportJob>> {
     authorize(&state, &headers, &dataset).await?;
     convert_job(
         service(&state)?
@@ -97,7 +97,7 @@ pub(super) async fn start(
     State(state): State<ApiState>,
     Path((dataset, job)): Path<(DatasetId, String)>,
     headers: HeaderMap,
-) -> ApiResult<Json<labello_client::ExportJob>> {
+) -> ApiResult<Json<labello_wire::ExportJob>> {
     authorize(&state, &headers, &dataset).await?;
     convert_job(
         service(&state)?
@@ -111,7 +111,7 @@ pub(super) async fn cancel(
     State(state): State<ApiState>,
     Path((dataset, job)): Path<(DatasetId, String)>,
     headers: HeaderMap,
-) -> ApiResult<Json<labello_client::ExportJob>> {
+) -> ApiResult<Json<labello_wire::ExportJob>> {
     authorize(&state, &headers, &dataset).await?;
     convert_job(
         service(&state)?
@@ -125,18 +125,18 @@ pub(super) async fn download(
     State(state): State<ApiState>,
     Path(path): Path<labello_contract::ExportPath>,
     headers: HeaderMap,
-    method: Method,
 ) -> ApiResult<Response> {
     let dataset = DatasetId::from(path.dataset_id);
     let job = path.job_id;
     authorize(&state, &headers, &dataset).await?;
-    let (file, job, permit) = service(&state)?
-        .open_download(&dataset, &job, method != Method::HEAD)
-        .await
-        .map_err(|failure| match failure {
-            ExportFailure::Limit => ApiError::ArchiveTooLarge,
-            other => map_failure(other),
-        })?;
+    let (file, job, permit) =
+        service(&state)?
+            .download(&dataset, &job)
+            .await
+            .map_err(|failure| match failure {
+                ExportFailure::Limit => ApiError::ArchiveTooLarge,
+                other => map_failure(other),
+            })?;
     // Recheck after checksum I/O so a revoked role/session cannot gain a new stream.
     authorize(&state, &headers, &dataset).await?;
     let digest = job
@@ -161,9 +161,7 @@ pub(super) async fn download(
         )
             .into_response());
     }
-    let body = if method == Method::HEAD {
-        Body::empty()
-    } else {
+    let body = {
         let file = tokio::fs::File::from_std(file);
         let stream = futures::stream::try_unfold((file, permit), |(mut file, permit)| async move {
             use tokio::io::AsyncReadExt;
@@ -202,7 +200,7 @@ pub(super) async fn download(
 
 fn convert_job(
     job: labello_storage::export::ExportJob,
-) -> ApiResult<Json<labello_client::ExportJob>> {
+) -> ApiResult<Json<labello_wire::ExportJob>> {
     // Storage and client own separate contracts; the API checks their wire compatibility.
     Ok(Json(serde_json::from_value(serde_json::to_value(job)?)?))
 }

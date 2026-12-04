@@ -30,8 +30,6 @@
 	);
 	const saved = $derived(editor.baseline?.tasks.find((entry) => entry.taskId === task.taskId));
 	const pinned = $derived(locked(saved, editor.pins));
-	/** Storage that pins layouts has no layout for a pose workflow added here. */
-	const unrecordable = $derived(task.annotationType === 'skeleton' && !!editor.pins && !pinned);
 	const models = $derived(config.prelabelConfigs.filter((model) => suits(model, task)));
 	// New and broken workflows open by themselves.
 	// svelte-ignore state_referenced_locally
@@ -161,11 +159,6 @@
 				</Field>
 			</fieldset>
 			{#if task.annotationType === 'skeleton' && task.skeleton}
-				{#if unrecordable}
-					<p class="flex items-start gap-2 text-sm lg:col-span-2">
-						<StateGlyph state="warning" class="size-4" />{copy.unrecordable}
-					</p>
-				{/if}
 				{#if errorText(editor, `${path}.skeleton`)}
 					<div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm lg:col-span-2">
 						<p class="text-lb-danger">{errorText(editor, `${path}.skeleton`)}</p>

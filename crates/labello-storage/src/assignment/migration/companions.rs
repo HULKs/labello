@@ -8,6 +8,7 @@ impl DatasetRepository {
         clippy::too_many_arguments,
         reason = "reconciliation checks both persisted object versions and exact assignment ownership"
     )]
+    #[cfg(test)]
     pub async fn reconcile_migration_companion(
         &self,
         user_id: &UserId,

@@ -19,7 +19,6 @@ pub mod repository;
 mod review_history;
 pub mod snapshot_jobs;
 pub mod stats;
-pub mod sync;
 
 pub use error::*;
 pub use import::*;

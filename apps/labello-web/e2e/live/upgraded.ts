@@ -10,6 +10,7 @@ const run = promisify(execFile);
 
 /** A dataset on the v4 storage version, which stores Not present answers and conversions. */
 export const upgradedDataset = 'e2e-upgraded';
+export const takeoverDataset = 'e2e-legacy-takeover';
 export const discoveryDataset = 'e2e-discoveries';
 export const tools = ['labello-replay-capture', 'labello-upgrade'] as const;
 
@@ -153,6 +154,13 @@ export async function seedUpgradeable(id = upgradedDataset): Promise<void> {
 		});
 	}
 	const imageId = images.items[0]!.image.imageId;
+	if (id === takeoverDataset) {
+		const claim = (await send('POST', dataset + '/work-items/claim', {
+			selection: { taskId: 'robot-boxes', kind: 'annotation', variant: 'objects' }
+		})) as { assignmentId: string };
+		process.env.LABELLO_E2E_LEGACY_CLAIM = claim.assignmentId;
+		return;
+	}
 	// Capture a finished, exportable selection alongside the pending review.
 	const finished = (await send('POST', `${dataset}/images/next`, {
 		taskId: 'robot-boxes',

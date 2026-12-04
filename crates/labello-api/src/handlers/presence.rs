@@ -6,8 +6,8 @@ use axum::{
     http::{HeaderMap, header::CACHE_CONTROL},
     response::IntoResponse,
 };
-use labello_client::{PresenceDataset, PresentUser, ServerPresence};
 use labello_domain::{DatasetId, UserId};
+use labello_wire::{PresenceDataset, PresentUser, ServerPresence};
 
 use crate::{ApiState, auth::actor_from_headers, error::ApiResult};
 

@@ -1,39 +1,37 @@
 {$LABELLO_SITE_ADDRESS} {
-    @compressible not path /api/events
-    encode @compressible zstd gzip {
-        match {
-            header Content-Type text/*
-            header Content-Type application/json*
-            header Content-Type application/javascript*
-            header Content-Type application/wasm*
-            header Content-Type application/xhtml+xml*
-            header Content-Type application/atom+xml*
-            header Content-Type application/rss+xml*
-            header Content-Type image/svg+xml*
-            header Content-Type font/*
-            header Content-Type application/font*
-            header Content-Type application/ttf*
-        }
-    }
+	@api path /api /api/*
+	handle @api {
+		uri strip_prefix /api
+		# Caddy flushes text/event-stream immediately. Keep request cancellation
+		# enabled so a disconnected browser releases its subscription.
+		reverse_proxy 127.0.0.1:8080
+	}
 
-    handle_path /api/* {
-        reverse_proxy 127.0.0.1:8080
-    }
-
-    handle /labello.client.json {
-        root * /var/lib/labello/configurations/current/browser
-        header Cache-Control "no-store"
-        file_server
-    }
-
-    handle {
-        root * /var/lib/labello/releases/current/browser
-        @immutable path_regexp ^/labello-wasm-[0-9a-f]+(_bg\.wasm|\.js)$
-        header @immutable Cache-Control "public, max-age=31536000, immutable"
-        @entry path / /index.html /release.json /snippets/*
-        header @entry Cache-Control "no-cache"
-        file_server {
-            precompressed br gzip
-        }
-    }
+	handle {
+		root * /var/lib/labello/releases/current/browser
+		@navigation {
+			method GET HEAD
+			header Accept *text/html*
+			path / /about /datasets /datasets/* /imports /imports/* /login
+		}
+		rewrite @navigation /index.html
+		@immutable {
+			path /_app/immutable/*
+			method GET HEAD
+			file
+			# ServeContent can reject a range or precondition after opening the file.
+			header !Range
+			header !If-Match
+			header !If-Unmodified-Since
+		}
+		header @immutable {
+			Cache-Control "public, max-age=31536000, immutable"
+			defer
+		}
+		@entry not path /_app/immutable/*
+		header @entry Cache-Control "no-cache"
+		file_server {
+			precompressed br gzip
+		}
+	}
 }

@@ -65,7 +65,7 @@ pub(super) async fn statistics(
                 }
             }
         }
-        result.push(labello_client::DatasetStatistics {
+        result.push(labello_wire::DatasetStatistics {
             dataset_id: metadata.dataset_id,
             name: metadata.name,
             tasks: metadata.tasks,
@@ -91,30 +91,6 @@ pub(super) async fn keybindings(
         [(header::CACHE_CONTROL, "no-store")],
         Json(BindingRead(value)),
     ))
-}
-
-pub(super) async fn legacy_keybindings(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-) -> ApiResult<(
-    [(header::HeaderName, &'static str); 1],
-    Json<Vec<labello_client::LegacyKeybindings>>,
-)> {
-    let actor = actor_from_headers(&state, &headers)?;
-    let mut legacy = Vec::new();
-    if state.preferences.load(&actor.user_id).await?.is_none() {
-        for metadata in accessible_datasets(&state, &actor).await? {
-            let repo = state.repo(&metadata.dataset_id)?;
-            if let Some(bindings) = repo.existing_keybindings(&actor.user_id).await? {
-                legacy.push(labello_client::LegacyKeybindings {
-                    dataset_id: metadata.dataset_id,
-                    name: metadata.name,
-                    bindings,
-                });
-            }
-        }
-    }
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(legacy)))
 }
 
 pub(super) async fn save_keybindings(

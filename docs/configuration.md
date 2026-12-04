@@ -151,7 +151,7 @@ the API address before making its first API request, and the server file may
 contain OAuth credentials.
 
 The tracked
-[`labello.client.example.json`](../apps/labello-wasm/labello.client.example.json)
+[`labello.client.example.json`](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/apps/labello-wasm/labello.client.example.json)
 contains every supported browser field with its default value:
 
 ```json

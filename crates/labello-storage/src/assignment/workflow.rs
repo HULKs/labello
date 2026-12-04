@@ -7,6 +7,7 @@ use labello_domain::{
 
 mod availability;
 pub(super) mod commands;
+#[cfg(test)]
 mod edits;
 mod history;
 mod preparation;
@@ -17,6 +18,7 @@ use workspace::{Workspace, WorkspaceLease};
 mod tests;
 
 pub(super) enum ItemSave<'a> {
+    #[cfg(test)]
     Draft,
     Confirm(Option<&'a labello_domain::EventId>),
 }
@@ -58,6 +60,7 @@ fn matches_definition(context: &WorkflowAssignmentContext, fingerprint: &str) ->
     context.task_fingerprint == fingerprint
 }
 
+#[cfg(test)]
 fn add_draft_renewal(
     payloads: &mut Vec<EventPayload>,
     renewed: Assignment,
@@ -334,6 +337,7 @@ fn claimable(
 }
 
 impl DatasetRepository {
+    #[cfg(test)]
     pub async fn save_workflow_draft(
         &self,
         user: &UserId,
@@ -417,6 +421,7 @@ impl DatasetRepository {
         .map(|(_, state)| state)
     }
 
+    #[cfg(test)]
     pub async fn confirm_workflow_review(
         &self,
         user: &UserId,
@@ -583,7 +588,11 @@ impl DatasetRepository {
         mut payloads: Vec<EventPayload>,
         save: ItemSave<'_>,
     ) -> StorageResult<ImageState> {
-        let complete = matches!(save, ItemSave::Confirm(_));
+        let (complete, confirmation_id) = match save {
+            ItemSave::Confirm(id) => (true, id),
+            #[cfg(test)]
+            ItemSave::Draft => (false, None),
+        };
         let context = &state.workflow_assignments[assignment_id];
         let stored = state
             .assignments
@@ -739,10 +748,6 @@ impl DatasetRepository {
             renew_assignment(&mut assignment, now);
             payloads.push(EventPayload::AssignmentUpdated { assignment });
         }
-        let confirmation_id = match save {
-            ItemSave::Confirm(id) => id,
-            ItemSave::Draft => None,
-        };
         self.commit_payloads_unlocked(&state.image_id, actor, payloads, None, confirmation_id)
             .await
             .map(|(_, state)| state)
@@ -750,6 +755,7 @@ impl DatasetRepository {
 
     /// Claims one durable item. Dataset admission serializes the global review
     /// fallback check with other queue claims and submissions.
+    #[cfg(test)]
     pub async fn claim_workflow_item(
         &self,
         user: &UserId,
@@ -760,6 +766,7 @@ impl DatasetRepository {
             .await
     }
 
+    #[cfg(test)]
     pub async fn claim_workflow_item_with_prefetch(
         &self,
         user: &UserId,
@@ -771,6 +778,7 @@ impl DatasetRepository {
             .await
     }
 
+    #[cfg(test)]
     pub async fn claim_workflow_item_for_workspace(
         &self,
         user: &UserId,
@@ -1452,6 +1460,7 @@ impl DatasetRepository {
     }
 
     /// Called when an item is displayed, never for claim/prefetch alone.
+    #[cfg(test)]
     pub async fn display_workflow_item(
         &self,
         user: &UserId,
@@ -1460,6 +1469,7 @@ impl DatasetRepository {
         self.refresh_workflow_item(user, context, true).await
     }
 
+    #[cfg(test)]
     pub(in crate::assignment) async fn refresh_workflow_item(
         &self,
         user: &UserId,

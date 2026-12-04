@@ -2,15 +2,17 @@ use labello_domain::{
     Actor, AnnotationGeometry, AnnotationId, Assignment, AssignmentId, AssignmentKind,
     AssignmentStatus, CorrectionId, DatasetMetadata, DatasetRole, EventLogEntry, EventPayload,
     ImageId, ReviewDecision, ReviewRecord, ReviewTarget, ReviewWorkflow, TaskDefinition, TaskId,
-    TaskOutcome, TaskState, TaskStatus, UserId, WorkflowUnavailableReason, current_task_reviews,
-    has_task_review_by_user, require_role, task_approval_count,
+    TaskOutcome, TaskState, TaskStatus, UserId, WorkflowUnavailableReason, require_role,
 };
 
 use crate::{DatasetRepository, StorageError, StorageResult};
 #[cfg(test)]
-use labello_domain::RevisionSource;
+use labello_domain::{
+    RevisionSource, current_task_reviews, has_task_review_by_user, task_approval_count,
+};
 
 /// One entry per configured task. None means an assignment can be claimed.
+#[cfg(test)]
 pub type TaskAssignmentAvailability =
     std::collections::BTreeMap<TaskId, Option<WorkflowUnavailableReason>>;
 
@@ -24,11 +26,15 @@ pub struct RoleQueues {
     )>,
 }
 
+// Pre-cutover writer fixtures are only compiled by storage unit tests that
+// create historical input for replay, migration, and recovery.
+#[cfg(test)]
 mod claim;
 mod inspection;
 mod migration;
 pub(crate) mod polling;
 pub(crate) mod presence;
+#[cfg(test)]
 mod review;
 mod revision;
 mod transaction;
@@ -76,12 +82,14 @@ pub enum ItemClaim {
     RetryLater,
 }
 
+#[cfg(test)]
 pub enum AssignmentClaimOutcome {
     Assigned(Box<Assignment>),
     ImbalanceLimit,
     Unavailable,
 }
 
+#[cfg(test)]
 impl AssignmentClaimOutcome {
     pub fn into_assignment(self) -> Option<Assignment> {
         match self {
@@ -92,6 +100,42 @@ impl AssignmentClaimOutcome {
 }
 
 impl DatasetRepository {
+    pub(super) fn task_supports_assignment(
+        task: &TaskDefinition,
+        kind: &AssignmentKind,
+    ) -> StorageResult<bool> {
+        Ok(Self::task_configuration_block(task, kind)?.is_none())
+    }
+
+    fn task_configuration_block(
+        task: &TaskDefinition,
+        kind: &AssignmentKind,
+    ) -> StorageResult<Option<WorkflowUnavailableReason>> {
+        if !task.enabled {
+            return Ok(Some(WorkflowUnavailableReason::Unavailable));
+        }
+        if *kind == AssignmentKind::LegacyAdjudication {
+            return Ok(Some(WorkflowUnavailableReason::Unavailable));
+        }
+        if task.review.workflow == ReviewWorkflow::LegacyIndependentAgreement {
+            return Err(StorageError::InvalidAssignment(format!(
+                "independent agreement workflow is not implemented for task {}",
+                task.task_id
+            )));
+        }
+        if task.class_ids.len() != 1 {
+            return Err(StorageError::InvalidAssignment(format!(
+                "enabled task {} must have exactly one class",
+                task.task_id
+            )));
+        }
+        if *kind == AssignmentKind::Review && task.review.workflow == ReviewWorkflow::None {
+            return Ok(Some(WorkflowUnavailableReason::ReviewDisabled));
+        }
+        Ok(None)
+    }
+
+    #[cfg(test)]
     pub async fn release_assignment(
         &self,
         user_id: &UserId,
@@ -163,6 +207,7 @@ impl DatasetRepository {
         Ok(assignment)
     }
 
+    #[cfg(test)]
     pub async fn reopen_assignment(
         &self,
         user_id: &UserId,
@@ -387,6 +432,7 @@ impl DatasetRepository {
         Ok(assignment)
     }
 
+    #[cfg(test)]
     pub async fn complete_assignment(
         &self,
         user_id: &UserId,
@@ -466,6 +512,7 @@ impl DatasetRepository {
         Ok(assignment)
     }
 
+    #[cfg(test)]
     pub async fn append_for_assignment(
         &self,
         user_id: &UserId,
@@ -477,6 +524,7 @@ impl DatasetRepository {
             .await
     }
 
+    #[cfg(test)]
     pub async fn apply_annotation_batch(
         &self,
         user_id: &UserId,
@@ -648,6 +696,7 @@ impl DatasetRepository {
         self.load_image_state(image_id).await
     }
 
+    #[cfg(test)]
     async fn apply_to_assignment(
         &self,
         user_id: &UserId,
@@ -741,6 +790,7 @@ impl DatasetRepository {
     }
 }
 
+#[cfg(test)]
 fn annotation_status_before_completion(
     events: &[EventLogEntry],
     assignment_id: &AssignmentId,
@@ -884,6 +934,7 @@ fn ensure_assignment_target_exists(
     Ok(())
 }
 
+#[cfg(test)]
 fn exact_active_assignment<'a>(
     assignments: &'a [Assignment],
     assignment_id: &AssignmentId,

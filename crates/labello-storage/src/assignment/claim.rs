@@ -691,41 +691,6 @@ impl DatasetRepository {
         Ok(AssignmentClaimOutcome::Unavailable)
     }
 
-    pub(super) fn task_supports_assignment(
-        task: &TaskDefinition,
-        kind: &AssignmentKind,
-    ) -> StorageResult<bool> {
-        Ok(Self::task_configuration_block(task, kind)?.is_none())
-    }
-
-    fn task_configuration_block(
-        task: &TaskDefinition,
-        kind: &AssignmentKind,
-    ) -> StorageResult<Option<WorkflowUnavailableReason>> {
-        if !task.enabled {
-            return Ok(Some(WorkflowUnavailableReason::Unavailable));
-        }
-        if *kind == AssignmentKind::LegacyAdjudication {
-            return Ok(Some(WorkflowUnavailableReason::Unavailable));
-        }
-        if task.review.workflow == ReviewWorkflow::LegacyIndependentAgreement {
-            return Err(StorageError::InvalidAssignment(format!(
-                "independent agreement workflow is not implemented for task {}",
-                task.task_id
-            )));
-        }
-        if task.class_ids.len() != 1 {
-            return Err(StorageError::InvalidAssignment(format!(
-                "enabled task {} must have exactly one class",
-                task.task_id
-            )));
-        }
-        if *kind == AssignmentKind::Review && task.review.workflow == ReviewWorkflow::None {
-            return Ok(Some(WorkflowUnavailableReason::ReviewDisabled));
-        }
-        Ok(None)
-    }
-
     #[allow(
         clippy::too_many_arguments,
         reason = "assignment eligibility is a leaf policy check over explicit claim inputs"

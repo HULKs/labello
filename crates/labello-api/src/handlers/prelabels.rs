@@ -24,7 +24,7 @@ pub(super) async fn inspect_model(
     State(state): State<ApiState>,
     Path(DatasetPath { dataset_id }): Path<DatasetPath>,
     headers: HeaderMap,
-    Json(request): Json<labello_client::PrelabelModelCheckRequest>,
+    Json(request): Json<labello_wire::PrelabelModelCheckRequest>,
 ) -> ApiResult<Json<ModelInspection>> {
     let dataset_id = DatasetId::from(dataset_id);
     let actor = actor_from_headers(&state, &headers)?;

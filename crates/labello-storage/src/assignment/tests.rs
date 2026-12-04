@@ -2475,35 +2475,6 @@ async fn previous_review_conflicts_distinguish_context_changes_and_preserve_deni
     assert_eq!(repo.load_image_state(&image_id).await.unwrap(), before);
 }
 
-fn revision_replacements(
-    state: &labello_domain::ImageState,
-    assignment: &Assignment,
-    decision: ReviewDecision,
-) -> labello_domain::ReviewRevisionCommit {
-    labello_domain::ReviewRevisionCommit {
-        missing_objects: Vec::new(),
-        reviews: state.review_assignment_contexts[&assignment.assignment_id]
-            .targets
-            .iter()
-            .map(|target| ReviewRecord {
-                review_id: ReviewId::generate(),
-                target: target.clone(),
-                reviewer_user_id: assignment.assigned_to.clone(),
-                decision: if matches!(
-                    target,
-                    ReviewTarget::Task { .. } | ReviewTarget::MigrationConfirmation { .. }
-                ) {
-                    decision.clone()
-                } else {
-                    ReviewDecision::Approved
-                },
-                timestamp: now(),
-                comment: None,
-            })
-            .collect(),
-    }
-}
-
 fn review_context(assignment: &Assignment) -> AssignmentContext<'_> {
     AssignmentContext {
         assignment_id: &assignment.assignment_id,
@@ -2607,117 +2578,6 @@ async fn finalize_test_review(
 }
 
 #[tokio::test]
-async fn original_submitter_can_reopen_previous_review_and_commit_idempotently() {
-    let (_temp, repo, image_id, task_id, annotator, _reviewers) =
-        correction_repo(AnnotationType::BoundingBox, false).await;
-    let mut metadata = repo.load_dataset().await.unwrap();
-    metadata
-        .role_assignments
-        .iter_mut()
-        .find(|assignment| assignment.user_id == annotator)
-        .unwrap()
-        .roles
-        .insert(DatasetRole::Reviewer);
-    repo.save_dataset(&metadata).await.unwrap();
-
-    let original = claim_review(&repo, &image_id, &task_id, &annotator).await;
-    let completed = finalize_test_review(&repo, &original, ReviewDecision::Approved).await;
-    assert_eq!(
-        completed.task_states[&task_id].status,
-        TaskStatus::Completed
-    );
-    assert_eq!(completed.reviews[0].reviewer_user_id, annotator);
-
-    let revision = repo
-        .reopen_review_assignment(&annotator, &original.assignment_id, &image_id, &task_id)
-        .await
-        .unwrap();
-    let retry = repo
-        .reopen_review_assignment(&annotator, &original.assignment_id, &image_id, &task_id)
-        .await
-        .unwrap();
-    assert_ne!(revision.assignment_id, original.assignment_id);
-    assert_eq!(revision, retry);
-
-    let opened = repo.load_image_state(&image_id).await.unwrap();
-    let replacement = revision_replacements(&opened, &revision, ReviewDecision::Approved);
-    let committed = repo
-        .commit_review_revision(&annotator, review_context(&revision), replacement.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        committed.task_states[&task_id].status,
-        TaskStatus::Completed
-    );
-    let events = repo.load_events(&image_id).await.unwrap();
-    let retried = repo
-        .commit_review_revision(&annotator, review_context(&revision), replacement)
-        .await
-        .unwrap();
-    assert_eq!(retried, committed);
-    assert_eq!(repo.load_events(&image_id).await.unwrap(), events);
-}
-
-#[tokio::test]
-async fn review_revision_requires_corrections_and_resubmits_atomically() {
-    let (_temp, repo, image, task, _, reviewers) =
-        correction_repo(AnnotationType::BoundingBox, false).await;
-    let original = claim_review(&repo, &image, &task, &reviewers[0]).await;
-    finalize_test_review(&repo, &original, ReviewDecision::Approved).await;
-    let revision = repo
-        .reopen_review_assignment(&reviewers[0], &original.assignment_id, &image, &task)
-        .await
-        .unwrap();
-    let before = repo.load_image_state(&image).await.unwrap();
-    let replacement = revision_replacements(&before, &revision, ReviewDecision::Rejected);
-    assert!(
-        repo.commit_review_revision(&reviewers[0], review_context(&revision), replacement)
-            .await
-            .is_err()
-    );
-    assert_eq!(repo.load_image_state(&image).await.unwrap(), before);
-    let captured = &before.review_assignment_contexts[&revision.assignment_id];
-    let submission = labello_domain::ReviewCorrectionSubmission {
-        correction_id: CorrectionId::generate(),
-        round: captured.round.clone(),
-        target_fingerprint: captured.target_fingerprint.clone(),
-        reason: None,
-        changes: vec![labello_domain::ReviewCorrectionChange::Edit {
-            annotation_id: "ann_1".into(),
-            expected_version: 1,
-            geometry: AnnotationGeometry::BoundingBox(BoundingBox {
-                x: 0.4,
-                y: 0.3,
-                width: 0.2,
-                height: 0.2,
-            }),
-        }],
-    };
-    let (first, retry) = tokio::join!(
-        repo.submit_review_corrections(
-            &reviewers[0],
-            review_context(&revision),
-            submission.clone()
-        ),
-        repo.submit_review_corrections(&reviewers[0], review_context(&revision), submission)
-    );
-    let after = first.unwrap();
-    assert_eq!(after, retry.unwrap());
-    assert_eq!(after.task_states[&task].status, TaskStatus::Submitted);
-    assert_eq!(after.effective_reviews_for_task(&task).count(), 0);
-    assert!(
-        repo.reopen_review_assignment(&reviewers[0], &revision.assignment_id, &image, &task)
-            .await
-            .is_err()
-    );
-    assert_eq!(repo.rebuild_image_state(&image).await.unwrap(), after);
-    let fresh = claim_review(&repo, &image, &task, &reviewers[0]).await;
-    assert_ne!(fresh.assignment_id, revision.assignment_id);
-    let approved = finalize_test_review(&repo, &fresh, ReviewDecision::Approved).await;
-    assert_eq!(approved.task_states[&task].status, TaskStatus::Completed);
-}
-
-#[tokio::test]
 async fn review_revision_rejects_later_work_even_with_equal_event_timestamps() {
     let (_temp, repo, image_id, task_id, _annotator, reviewers) =
         correction_repo(AnnotationType::BoundingBox, false).await;
@@ -2752,48 +2612,6 @@ async fn review_revision_rejects_later_work_even_with_equal_event_timestamps() {
     let before = state.clone();
     assert!(
         repo.reopen_review_assignment(&reviewers[0], &original.assignment_id, &image_id, &task_id)
-            .await
-            .is_err()
-    );
-    assert_eq!(repo.load_image_state(&image_id).await.unwrap(), before);
-}
-
-#[tokio::test]
-async fn review_revision_rejects_expired_later_attempt_and_changed_configuration() {
-    let (_temp, repo, image_id, task_id, annotator, reviewers) =
-        correction_repo(AnnotationType::BoundingBox, false).await;
-    let mut metadata = repo.load_dataset().await.unwrap();
-    metadata.tasks[0].name.push_str(" changed");
-    repo.save_dataset(&metadata).await.unwrap();
-    let original = claim_review(&repo, &image_id, &task_id, &reviewers[0]).await;
-    finalize_test_review(&repo, &original, ReviewDecision::Rejected).await;
-    let later = repo
-        .assign_next_image(&annotator, &task_id, AssignmentKind::Annotation)
-        .await
-        .unwrap()
-        .unwrap();
-    expire_assignment(&repo, &later, &annotator).await;
-    assert!(
-        repo.reopen_review_assignment(&reviewers[0], &original.assignment_id, &image_id, &task_id)
-            .await
-            .is_err()
-    );
-
-    let (_temp, repo, image_id, task_id, _annotator, reviewers) =
-        correction_repo(AnnotationType::BoundingBox, false).await;
-    let original = claim_review(&repo, &image_id, &task_id, &reviewers[0]).await;
-    finalize_test_review(&repo, &original, ReviewDecision::Rejected).await;
-    let revision = repo
-        .reopen_review_assignment(&reviewers[0], &original.assignment_id, &image_id, &task_id)
-        .await
-        .unwrap();
-    let before = repo.load_image_state(&image_id).await.unwrap();
-    let replacement = revision_replacements(&before, &revision, ReviewDecision::Approved);
-    let mut metadata = repo.load_dataset().await.unwrap();
-    metadata.tasks[0].name.push_str(" changed");
-    repo.save_dataset(&metadata).await.unwrap();
-    assert!(
-        repo.commit_review_revision(&reviewers[0], review_context(&revision), replacement)
             .await
             .is_err()
     );
@@ -3829,167 +3647,6 @@ async fn expire_assignment(repo: &DatasetRepository, assignment: &Assignment, us
 }
 
 #[tokio::test]
-async fn review_revision_of_corrected_geometry_preserves_audit_snapshot_and_offline_state() {
-    let (_temp, repo, image_id, task_id, annotator, reviewers) =
-        correction_repo(AnnotationType::BoundingBox, true).await;
-    let original = claim_review(&repo, &image_id, &task_id, &reviewers[0]).await;
-    let geometry = AnnotationGeometry::BoundingBox(BoundingBox {
-        x: 0.3,
-        y: 0.2,
-        width: 0.25,
-        height: 0.3,
-    });
-    correct(
-        &repo,
-        &image_id,
-        &task_id,
-        &reviewers[0],
-        &original,
-        &CorrectionId::from("revision_original_correction"),
-        1,
-        geometry.clone(),
-    )
-    .await
-    .unwrap();
-    let corrected = repo.load_image_state(&image_id).await.unwrap();
-    assert_eq!(
-        corrected.task_states[&task_id].status,
-        TaskStatus::Submitted
-    );
-    assert!(
-        repo.reopen_review_assignment(&reviewers[0], &original.assignment_id, &image_id, &task_id)
-            .await
-            .is_err()
-    );
-    let fresh = claim_review(&repo, &image_id, &task_id, &reviewers[0]).await;
-    finalize_test_review(&repo, &fresh, ReviewDecision::Approved).await;
-    let revision = repo
-        .reopen_review_assignment(&reviewers[0], &fresh.assignment_id, &image_id, &task_id)
-        .await
-        .unwrap();
-    let opened = repo.load_image_state(&image_id).await.unwrap();
-    assert_eq!(opened.annotations, corrected.annotations);
-    assert!(
-        opened.review_assignment_contexts[&revision.assignment_id]
-            .targets
-            .contains(&ReviewTarget::AnnotationVersion {
-                annotation_id: AnnotationId::from("ann_1"),
-                version: 2
-            })
-    );
-    assert!(
-        correct(
-            &repo,
-            &image_id,
-            &task_id,
-            &reviewers[0],
-            &revision,
-            &CorrectionId::from("revision_forbidden_correction"),
-            2,
-            geometry
-        )
-        .await
-        .is_err()
-    );
-    let replacement = revision_replacements(&opened, &revision, ReviewDecision::Approved);
-    let committed = repo
-        .commit_review_revision(&reviewers[0], review_context(&revision), replacement)
-        .await
-        .unwrap();
-    assert_eq!(
-        committed.task_states[&task_id].status,
-        TaskStatus::Completed
-    );
-    assert_eq!(committed.annotations, corrected.annotations);
-    assert_eq!(
-        committed.reviewer_corrections,
-        corrected.reviewer_corrections
-    );
-    assert_eq!(
-        repo.rebuild_image_state(&image_id).await.unwrap(),
-        committed
-    );
-    let bundle = repo
-        .create_offline_bundle(&annotator, 10, false)
-        .await
-        .unwrap();
-    let roundtrip: labello_domain::OfflineBundle =
-        serde_json::from_slice(&serde_json::to_vec(&bundle).unwrap()).unwrap();
-    assert_eq!(roundtrip.images[0].state, committed);
-    let snapshot = repo.create_snapshot().await.unwrap();
-    let file = snapshot
-        .files
-        .iter()
-        .find(|file| file.path.ends_with("/state.json"))
-        .unwrap();
-    let saved: labello_domain::ImageState = serde_json::from_slice(
-        &tokio::fs::read(
-            repo.snapshots_dir()
-                .join(&snapshot.snapshot_id)
-                .join(&file.path),
-        )
-        .await
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(saved, committed);
-}
-
-#[tokio::test]
-async fn review_revision_expired_lease_cannot_commit_and_config_publication_waits_for_validation() {
-    let (_temp, repo, image_id, task_id, _annotator, reviewers) =
-        correction_repo(AnnotationType::BoundingBox, false).await;
-    let original = claim_review(&repo, &image_id, &task_id, &reviewers[0]).await;
-    finalize_test_review(&repo, &original, ReviewDecision::Approved).await;
-    let mut revision = repo
-        .reopen_review_assignment(&reviewers[0], &original.assignment_id, &image_id, &task_id)
-        .await
-        .unwrap();
-    let opened = repo.load_image_state(&image_id).await.unwrap();
-    let replacement = revision_replacements(&opened, &revision, ReviewDecision::Rejected);
-    revision.expires_at = Some(now() - std::time::Duration::from_secs(1));
-    repo.append_payload(
-        &image_id,
-        &Actor {
-            user_id: reviewers[0].clone(),
-            role: DatasetRole::Reviewer,
-        },
-        EventPayload::AssignmentUpdated {
-            assignment: revision.clone(),
-        },
-    )
-    .await
-    .unwrap();
-    let expired = repo.load_image_state(&image_id).await.unwrap();
-    assert!(
-        repo.commit_review_revision(&reviewers[0], review_context(&revision), replacement)
-            .await
-            .is_err()
-    );
-    assert_eq!(repo.load_image_state(&image_id).await.unwrap(), expired);
-    let mut metadata = repo.load_dataset_config().await.unwrap();
-    metadata.tasks[0].name.push_str(" changed");
-    let read_guard = repo.review_config_lock.read().await;
-    let write = repo.save_dataset(&metadata);
-    tokio::pin!(write);
-    assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(20), &mut write)
-            .await
-            .is_err()
-    );
-    assert_ne!(
-        repo.load_dataset_config().await.unwrap().tasks[0],
-        metadata.tasks[0]
-    );
-    drop(read_guard);
-    write.await.unwrap();
-    assert_eq!(
-        repo.load_dataset_config().await.unwrap().tasks[0],
-        metadata.tasks[0]
-    );
-}
-
-#[tokio::test]
 async fn presence_tracks_claim_release_expiry_and_restart_without_renewing_leases() {
     let (temp, repo, task, users) = annotation_repo(3, &["alice", "bob"]).await;
     assert!(repo.active_lease_holders().await.unwrap().is_empty());
@@ -4807,7 +4464,7 @@ async fn inspector_rejects_active_revision_invalid_selection_and_ineligible_work
 
 #[tokio::test]
 async fn inspector_multi_workflow_return_recovers_committed_event_after_cache_failure() {
-    let (temp, repo, image, task, annotator, reviewers) =
+    let (temp, repo, image, task, _annotator, reviewers) =
         correction_repo(AnnotationType::BoundingBox, false).await;
     let assignment = claim_review(&repo, &image, &task, &reviewers[0]).await;
     finalize_test_review(&repo, &assignment, ReviewDecision::Approved).await;
@@ -4883,13 +4540,6 @@ async fn inspector_multi_workflow_return_recovers_committed_event_after_cache_fa
     let preserved = prior.clone();
     assert!(prior.apply_event(&tampered).is_err());
     assert_eq!(prior, preserved);
-    let bundle = restarted
-        .create_offline_bundle(&annotator, 10, false)
-        .await
-        .unwrap();
-    let restored: labello_domain::OfflineBundle =
-        serde_json::from_slice(&serde_json::to_vec(&bundle).unwrap()).unwrap();
-    assert_eq!(restored.images[0].state, recovered);
     let snapshot = restarted.create_snapshot().await.unwrap();
     let file = snapshot
         .files

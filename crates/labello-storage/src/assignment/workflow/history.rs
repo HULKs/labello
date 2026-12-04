@@ -31,6 +31,7 @@ impl DatasetRepository {
 
     /// Reacquisition preserves the original visit's position. Completed work is
     /// not reopened for other workers until this user actually changes it.
+    #[cfg(test)]
     pub async fn reopen_workflow_item(
         &self,
         user: &UserId,
@@ -307,6 +308,7 @@ impl DatasetRepository {
         Ok(Reopened::Assignment(assignment))
     }
 
+    #[cfg(test)]
     pub async fn leave_workflow(
         &self,
         user: &UserId,

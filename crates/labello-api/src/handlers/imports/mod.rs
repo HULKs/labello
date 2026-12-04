@@ -9,9 +9,9 @@ use axum::{
     extract::{Path as AxumPath, Query, State},
     http::HeaderMap,
 };
-use labello_client as client;
 use labello_domain::{ImportId, UserId};
 use labello_storage as storage;
+use labello_wire as client;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{

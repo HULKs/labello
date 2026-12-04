@@ -36,7 +36,7 @@ class VerificationPlan(unittest.TestCase):
     def assert_plan(self, *profiles, baseline, web):
         self.assertEqual(self.cmd("./scripts/verify.sh", "classify", "base"), list(profiles))
         self.assertEqual(self.cmd("./scripts/verify.sh", "ci", "base", "plan"),
-                         [f"baseline={baseline}", "browser=false", f"web={web}"])
+                         [f"baseline={baseline}", f"web={web}"])
 
     def test_contract_deletion_and_web_edit(self):
         (self.root / self.contract).unlink()

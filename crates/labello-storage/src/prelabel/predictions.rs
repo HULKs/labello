@@ -22,6 +22,7 @@ impl AcceptanceGuard {
 }
 
 impl PrelabelService {
+    #[cfg(test)]
     pub async fn generation_status(
         &self,
         dataset: &DatasetId,
@@ -39,6 +40,7 @@ impl PrelabelService {
     }
 
     /// Finds existing nonempty results in configuration order; never invokes inference.
+    #[cfg(test)]
     pub async fn retained_suggestions(
         &self,
         dataset: &DatasetId,
@@ -131,6 +133,7 @@ impl PrelabelService {
         }))
     }
 
+    #[cfg(test)]
     pub async fn suggestions(
         &self,
         dataset: &DatasetId,
@@ -225,6 +228,7 @@ impl PrelabelService {
         })
     }
 
+    #[cfg(test)]
     pub async fn authorize_acceptance(
         &self,
         dataset: &DatasetId,

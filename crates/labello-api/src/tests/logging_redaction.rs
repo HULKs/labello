@@ -570,39 +570,10 @@ async fn diagnostic_overrides_preserve_public_responses_and_dependency_errors_ar
 }
 
 #[tokio::test]
-async fn annotation_batch_resource_limit_is_visible_without_changing_public_status() {
-    let temp = tempfile::tempdir().unwrap();
-    let request = labello_client::AnnotationBatchRequest {
-            prelabel_acceptances: Default::default(),
-        payloads: vec![
-            EventPayload::AnnotationDeleted {
-                annotation_id: AnnotationId::from("private-sentinel"),
-                version: 1,
-                reason: Some("private-sentinel".into()),
-            };
-            10_001
-        ],
-        complete: false,
-    };
-    let (response, events) = captured_request(production_router(ApiState::new(temp.path())),
-        Request::builder().method("POST")
-            .uri("/datasets/ds/images/img/annotation-batch?assignmentId=asn&imageId=img&taskId=box&kind=annotation")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(serde_json::to_vec(&request).unwrap())).unwrap(),
-        "labello_server=info,labello_api=info,labello_storage=info").await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert_failure_logs(
-        &response,
-        &events,
-        Some(("WARN", "resource_limit")),
-        "/datasets/{dataset_id}/images/{image_id}/annotation-batch",
-    );
-}
-
-#[tokio::test]
 async fn ingestion_recovery_uses_categories_without_decoder_text_or_filenames() {
     let temp = tempfile::tempdir().unwrap();
-    let app = router(ApiState::new(temp.path()));
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
     create_dataset(&app).await;
     std::fs::create_dir_all(temp.path().join("ds/images")).unwrap();
     std::fs::write(
@@ -610,19 +581,33 @@ async fn ingestion_recovery_uses_categories_without_decoder_text_or_filenames() 
         "private-sentinel",
     )
     .unwrap();
-    let (response, events) = captured_request(
-        app,
-        Request::builder()
-            .method("POST")
-            .uri("/datasets/ds/ingest")
-            .header("x-test-user-id", "admin")
-            .body(Body::empty())
-            .unwrap(),
-        "labello_server=info,labello_api=info,labello_storage=info",
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_failure_logs(&response, &events, None, "/datasets/{dataset_id}/ingest");
+    // Exercise ingestion directly. The retired synchronous HTTP ingest alias
+    // previously shared this reader with the retained job worker.
+    use tracing::instrument::WithSubscriber;
+    let capture = LogCapture::default();
+    let writer = capture.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || writer.clone())
+        .finish();
+    state
+        .repo(&"ds".into())
+        .unwrap()
+        .ingest_images()
+        .with_subscriber(subscriber)
+        .await
+        .unwrap();
+    let logs = capture.0.lock().unwrap();
+    let events: Vec<Value> = std::str::from_utf8(&logs)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(
+        !std::str::from_utf8(&logs)
+            .unwrap()
+            .contains("private-sentinel")
+    );
     let recovery = events
         .iter()
         .find(|event| event["fields"]["event"] == "ingest.image.unreadable")

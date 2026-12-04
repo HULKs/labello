@@ -1545,13 +1545,6 @@ async fn partial_overview_edits_survive_skip_reassignment_and_replay_without_com
         .await
         .unwrap();
     assert_eq!(serde_json::from_slice::<ImageState>(&bytes).unwrap(), saved);
-    let offline = repo
-        .create_offline_bundle(&users[0], 10, false)
-        .await
-        .unwrap();
-    let decoded: labello_domain::OfflineBundle =
-        serde_json::from_slice(&serde_json::to_vec(&offline).unwrap()).unwrap();
-    assert!(decoded.images.iter().any(|image| image.state == saved));
 
     repo.leave_workflow(&users[0], &selection).await.unwrap();
     let next = repo

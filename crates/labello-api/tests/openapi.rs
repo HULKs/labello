@@ -322,9 +322,6 @@ fn editor_and_administration_operations_document_success_payloads() {
         ("/datasets/{dataset_id}/uploads", "post"),
         ("/keybindings", "get"),
         ("/keybindings", "put"),
-        ("/keybindings/legacy", "get"),
-        ("/datasets/{dataset_id}/keybindings", "get"),
-        ("/datasets/{dataset_id}/keybindings", "put"),
     ] {
         let operation = &spec["paths"][path][method];
         assert!(
@@ -338,4 +335,49 @@ fn editor_and_administration_operations_document_success_payloads() {
         multipart["properties"]["files"]["items"]["format"],
         "binary"
     );
+}
+
+#[tokio::test]
+async fn retired_operations_are_unreachable_on_the_production_router() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = labello_api::production_service(labello_api::ApiState::new(dir.path()));
+    for operation in include_str!("../retired-operations.txt").lines() {
+        let (method, path) = operation.split_once(' ').unwrap();
+        let uri = path
+            .split('/')
+            .map(|segment| {
+                if segment.starts_with('{') {
+                    "example"
+                } else {
+                    segment
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(response.status().as_u16(), 404 | 405),
+            "{operation} reached application policy or a handler"
+        );
+        if let Some(allow) = response.headers().get(header::ALLOW) {
+            assert!(
+                !allow
+                    .to_str()
+                    .unwrap()
+                    .split(',')
+                    .any(|allowed| allowed.trim() == method),
+                "{operation} advertised in Allow"
+            );
+        }
+    }
 }

@@ -71,11 +71,8 @@ async fn box_object_reacquisition_after_config_change() {
         };
         let display = "/work/box-objects/display";
         if rename {
-            let mut task = serde_json::to_value(&config.tasks[0]).unwrap();
-            task["name"] = json!("Renamed pixel task");
-            let (status, _) =
-                import_json_request(&app, "POST", "/datasets/ds/tasks", "admin", None, task).await;
-            assert_eq!(status, StatusCode::OK);
+            config.tasks[0].name = "Renamed pixel task".into();
+            repo.save_dataset(&config).await.unwrap();
             let (status, _) =
                 import_json_request(&app, "POST", display, "admin", None, target(&first)).await;
             assert_eq!(status, StatusCode::CONFLICT);
@@ -132,10 +129,19 @@ async fn d05_item_prefetch_distinguishes_disabled_from_empty_and_ignores_legacy_
     let path = "/work/box-objects/acquire";
     config.tasks[0].enabled = false;
     repo.save_dataset(&config).await.unwrap();
-    let (status, blocked) = import_json_request(&app, "POST", path, "admin", None, claim.clone()).await;
+    let (status, blocked) =
+        import_json_request(&app, "POST", path, "admin", None, claim.clone()).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(blocked, json!({"outcome":"blocked","reason":"workflowDisabled"}));
-    assert_eq!(import_json_request(&app, "POST", path, "admin", None, foreground.clone()).await.1, blocked);
+    assert_eq!(
+        blocked,
+        json!({"outcome":"blocked","reason":"workflowDisabled"})
+    );
+    assert_eq!(
+        import_json_request(&app, "POST", path, "admin", None, foreground.clone())
+            .await
+            .1,
+        blocked
+    );
     config.tasks[0].enabled = true;
     repo.save_dataset(&config).await.unwrap();
     let (status, empty) =
@@ -189,7 +195,7 @@ async fn d05_item_prefetch_distinguishes_disabled_from_empty_and_ignores_legacy_
     let assignment = labello_domain::AssignmentId::from(first["assignmentId"].as_str().unwrap());
     let before = repo.load_events(&image).await.unwrap();
     let request = Request::builder()
-        .uri("/datasets/ds/work-items/availability?kind=annotation")
+        .uri("/datasets/ds/configuration")
         .header("x-test-user-id", "admin")
         .body(Body::empty())
         .unwrap();

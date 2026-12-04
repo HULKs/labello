@@ -3,9 +3,9 @@ use axum::{
     http::{HeaderMap, HeaderValue, header::SET_COOKIE},
     response::{IntoResponse, Redirect, Response},
 };
-use labello_client::OAuthLoginRequest;
 use labello_contract::OAuthCallback;
 use labello_domain::{DatasetId, DatasetRole, DatasetRoleAssignment, UserId};
+use labello_wire::OAuthLoginRequest;
 
 use crate::{
     ApiState,

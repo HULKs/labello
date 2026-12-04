@@ -114,7 +114,7 @@ async fn uploads_images_and_serves_record_and_preview() {
     let preview = app
         .oneshot(
             Request::builder()
-                .uri(format!("/datasets/ds/images/{image_id}/preview?max=256"))
+                .uri(format!("/datasets/ds/images/{image_id}/encoded-preview"))
                 .header("x-test-user-id", "admin")
                 .body(Body::empty())
                 .unwrap(),
@@ -125,7 +125,13 @@ async fn uploads_images_and_serves_record_and_preview() {
     assert_eq!(preview.headers()["x-image-width"].to_str().unwrap(), "2");
     assert_eq!(preview.headers()["x-image-height"].to_str().unwrap(), "3");
     let body = to_bytes(preview.into_body(), usize::MAX).await.unwrap();
-    assert_eq!(body.len(), 2 * 3 * 4);
+    assert_eq!(
+        image::load_from_memory(&body)
+            .unwrap()
+            .to_rgba8()
+            .dimensions(),
+        (2, 3)
+    );
 }
 
 #[tokio::test]
@@ -283,7 +289,7 @@ async fn deferred_upload_reconciles_indexed_path_and_notifies() {
     let read_file = |id: &ImageId| {
         app.clone().oneshot(
             Request::builder()
-                .uri(format!("/datasets/ds/images/{id}/file"))
+                .uri(format!("/datasets/ds/images/{id}/detail"))
                 .header("x-test-user-id", "admin")
                 .body(Body::empty())
                 .unwrap(),
@@ -360,17 +366,10 @@ async fn check_imported_multipart_swap(root: &std::path::Path, dataset: &str) {
         }
         let app = router(ApiState::new(root));
         if interrupted {
-            let scan = app
-                .clone()
-                .oneshot(
-                    Request::post(format!("/datasets/{dataset}/ingest"))
-                        .header("x-test-user-id", "admin")
-                        .body(Body::empty())
-                        .unwrap(),
-                )
+            labello_storage::DatasetRepository::new(root.join(dataset))
+                .ingest_images()
                 .await
                 .unwrap();
-            assert_eq!(scan.status(), StatusCode::OK);
         }
         let response = app
             .clone()

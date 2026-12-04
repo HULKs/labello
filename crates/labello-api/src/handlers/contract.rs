@@ -214,7 +214,7 @@ pub(super) fn snapshot_download<'a>(
         .response::<404, Json<ErrorEnvelope>>()
 }
 
-fn archive(mut op: TransformOperation<'_>, head: bool) -> TransformOperation<'_> {
+pub(super) fn download(mut op: TransformOperation<'_>) -> TransformOperation<'_> {
     let mut headers = json!({});
     for name in [
         "ETag",
@@ -226,10 +226,7 @@ fn archive(mut op: TransformOperation<'_>, head: bool) -> TransformOperation<'_>
     ] {
         headers[name] = header_schema();
     }
-    let mut ok = json!({"description":"Verified export archive","headers":headers});
-    if !head {
-        ok["content"] = json!({"application/zip":{"schema":{"type":"string","format":"binary"}}});
-    }
+    let ok = json!({"description":"Verified export archive","headers":headers,"content":{"application/zip":{"schema":{"type":"string","format":"binary"}}}});
     op.inner_mut().parameters.push(
         serde_json::from_value(json!({
             "name":"If-None-Match","in":"header","schema":{"type":"string"}
@@ -253,14 +250,8 @@ fn archive(mut op: TransformOperation<'_>, head: bool) -> TransformOperation<'_>
                 "Stored export archive exceeds the configured size limit (archiveTooLarge)",
             )
         })
+        .id("downloadExport")
 }
-pub(super) fn download(op: TransformOperation<'_>) -> TransformOperation<'_> {
-    archive(op, false).id("downloadExport")
-}
-pub(super) fn download_head(op: TransformOperation<'_>) -> TransformOperation<'_> {
-    archive(op, true).id("headExport")
-}
-
 static LEGACY: LazyLock<HashSet<(&str, &str)>> = LazyLock::new(|| {
     include_str!("../../legacy-operations.txt")
         .lines()

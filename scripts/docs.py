@@ -92,7 +92,7 @@ def load_manifest(root=ROOT):
     mapping = {}
     names = set()
     allowed = {Path(p) for p in (
-        'README.md', 'CONTRIBUTING.md', 'apps/egui-mcp-inspector/README.md',
+        'README.md', 'CONTRIBUTING.md',
         'deployment/guest/README.md',
     )} | {p.relative_to(root) for p in (root / 'docs').glob('*.md')}
     for group in config['groups']:

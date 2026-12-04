@@ -1,5 +1,6 @@
+import { takeoverDataset } from './upgraded';
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { ok, signInAndSeed, taskId, uniqueDataset } from './seed';
+import { signIn, signInAndSeed, taskId, uniqueDataset } from './seed';
 
 // Package 29 journeys against a disposable real server: tab leases and
 // takeover, device drafts in real IndexedDB across tabs and reloads, a lost
@@ -521,13 +522,10 @@ test('a takeover never silently drops input saved nowhere (QuotaExceededError, s
 test('taking over a legacy claim uses the replacement assignment and generation the server returns', async ({
 	page
 }) => {
-	const datasetId = uniqueDataset('e2e-replacement');
-	await signInAndSeed(page, datasetId);
-	// A tokenless (egui) claim holds the object under a legacy assignment.
-	const legacy = (await ok(page, 'POST', `/datasets/${datasetId}/work-items/claim`, {
-		json: { selection: { taskId, kind: 'annotation', variant: 'objects' } }
-	})) as { assignmentId: string };
-	expect(legacy.assignmentId.startsWith('tab_')).toBe(false);
+	const datasetId = takeoverDataset;
+	await signIn(page);
+	const legacy = process.env.LABELLO_E2E_LEGACY_CLAIM;
+	expect(legacy).toBeTruthy();
 
 	const displays: { status: number; assignmentId: string; generation: string }[] = [];
 	page.on('response', (response) => {
@@ -545,13 +543,14 @@ test('taking over a legacy claim uses the replacement assignment and generation 
 	const takenOver = page.waitForResponse((response) =>
 		response.url().endsWith('/api/work/takeover')
 	);
-	await startLabeling(page, datasetId);
+	await page.goto(`/datasets/${datasetId}/annotate?workflow=robot-boxes`);
+	await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
 	await page.getByRole('button', { name: 'Take over' }).click();
 	const replacement = (await (await takenOver).json()) as {
 		assignmentId: string;
 		generation: string;
 	};
-	expect(replacement.assignmentId).not.toBe(legacy.assignmentId);
+	expect(replacement.assignmentId).not.toBe(legacy);
 	await expect(left(page)).toBeEnabled();
 	expect(displays).toEqual([
 		{ status: 200, assignmentId: replacement.assignmentId, generation: replacement.generation }

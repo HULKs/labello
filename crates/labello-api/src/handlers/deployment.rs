@@ -122,7 +122,7 @@ pub(super) async fn build_information() -> (
     [(header::HeaderName, &'static str); 1],
     Json<labello_contract::BuildIdentity>,
 ) {
-    let identity = labello_client::BuildIdentity::from_metadata(
+    let identity = labello_wire::BuildIdentity::from_metadata(
         option_env!("LABELLO_RELEASE_TAG"),
         option_env!("LABELLO_SOURCE_COMMIT"),
     );

@@ -33,7 +33,6 @@
       {"source": "docs/api.md", "page": "HTTP-API"},
       {"source": "docs/ui-design-guidelines.md", "page": "UI-design"},
       {"source": "docs/ui-ownership.md", "page": "UI-implementation"},
-      {"source": "apps/egui-mcp-inspector/README.md", "page": "Native-inspector"},
       {"source": "docs/verification.md", "page": "Verification"},
       {"source": "docs/parallel-development.md", "page": "Parallel-development"},
       {"source": "docs/wiki.md", "page": "Documentation-and-wiki"}

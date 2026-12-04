@@ -1,10 +1,13 @@
 use super::*;
-use labello_domain::{ImageState, ReviewAssignmentContext, ReviewRevisionCommit};
+use labello_domain::ImageState;
+#[cfg(test)]
+use labello_domain::ReviewAssignmentContext;
 
 fn conflict(message: &str) -> StorageError {
     StorageError::AssignmentConflict(message.into())
 }
 
+#[cfg(test)]
 pub(super) fn capture_review_assignment(
     state: &ImageState,
     task: &TaskDefinition,
@@ -62,6 +65,7 @@ pub(super) fn active_review_revision<'a>(
     })
 }
 
+#[cfg(test)]
 pub(super) fn reject_revision_mutation(state: &ImageState, task_id: &TaskId) -> StorageResult<()> {
     if active_review_revision(state, task_id).is_some() {
         return Err(conflict("this task has an exclusive review revision lease"));
@@ -163,6 +167,7 @@ pub(crate) fn finalize_review_transaction(
     validate_revision_exclusivity(before, after, events)
 }
 
+#[cfg(test)]
 fn event_updates_assignment(event: &EventLogEntry, id: &AssignmentId) -> bool {
     match &event.payload {
         EventPayload::AssignmentUpdated { assignment }
@@ -201,6 +206,7 @@ fn relevant_event(event: &EventLogEntry, state: &ImageState, task: &TaskDefiniti
 }
 
 impl DatasetRepository {
+    #[cfg(test)]
     pub async fn reopen_review_assignment(
         &self,
         user_id: &UserId,
@@ -382,6 +388,7 @@ impl DatasetRepository {
         Ok(assignment)
     }
 
+    #[cfg(test)]
     pub(super) async fn validate_review_revision_context(
         &self,
         state: &ImageState,
@@ -411,163 +418,5 @@ impl DatasetRepository {
             return Err(conflict("later work invalidated this review revision"));
         }
         Ok(())
-    }
-
-    pub async fn commit_review_revision(
-        &self,
-        user_id: &UserId,
-        context: AssignmentContext<'_>,
-        replacement: ReviewRevisionCommit,
-    ) -> StorageResult<ImageState> {
-        if !replacement.missing_objects.is_empty()
-            || replacement
-                .reviews
-                .iter()
-                .any(|review| review.decision == ReviewDecision::Rejected)
-        {
-            return Err(StorageError::InvalidCorrection(
-                "rejection requires a substantive correction submission".into(),
-            ));
-        }
-        self.ensure_artifact_migration().await?;
-        let _config_guard = self.review_config_lock.read().await;
-        let _admission_guard = self.assignment_claim_lock.lock().await;
-        if context.kind != AssignmentKind::Review {
-            return Err(conflict("revision requires a review assignment"));
-        }
-        let metadata = self.load_dataset().await?;
-        require_role(
-            &metadata.role_assignments,
-            &metadata.dataset_id,
-            user_id,
-            DatasetRole::Reviewer,
-        )
-        .map_err(|_| StorageError::Unauthorized("reviewer role is required".into()))?;
-        ensure_assignment_target_exists(&metadata, context.image_id, context.task_id)?;
-        let task = metadata.task(context.task_id).expect("validated above");
-        let lock = self.image_lock(context.image_id);
-        let _guard = lock.lock().await;
-        let state = self.load_image_state(context.image_id).await?;
-        let stored = state
-            .assignments
-            .iter()
-            .find(|assignment| assignment.assignment_id == *context.assignment_id)
-            .ok_or_else(|| conflict("revision assignment is missing"))?;
-        if stored.assigned_to != *user_id {
-            return Err(StorageError::Unauthorized(
-                "revision belongs to another user".into(),
-            ));
-        }
-        if stored.task_id != *context.task_id
-            || stored.image_id != *context.image_id
-            || stored.kind != AssignmentKind::Review
-        {
-            return Err(conflict("revision assignment target does not match"));
-        }
-        if let Some(committed) = state.review_revision_commits.get(context.assignment_id) {
-            return if committed == &replacement {
-                Ok(state)
-            } else {
-                Err(conflict("revision retry contains different decisions"))
-            };
-        }
-        let now = labello_domain::now();
-        let mut assignment = exact_active_assignment(
-            &state.assignments,
-            context.assignment_id,
-            context.image_id,
-            context.task_id,
-            user_id,
-            &AssignmentKind::Review,
-            now,
-        )?
-        .clone();
-        self.validate_review_revision_context(&state, task, &assignment)
-            .await?;
-        let captured = state
-            .review_assignment_contexts
-            .get(context.assignment_id)
-            .expect("validated above");
-        if !captured.decision_revision
-            || !task.enabled
-            || task.review.workflow != ReviewWorkflow::Approval
-        {
-            return Err(conflict(
-                "this assignment is not an enabled decision revision",
-            ));
-        }
-        let mut projected = state.clone();
-        projected
-            .superseded_review_ids
-            .extend(captured.superseded_review_ids.iter().cloned());
-        for review in &replacement.reviews {
-            projected
-                .review_record_rounds
-                .insert(review.review_id.clone(), captured.round.event_id.clone());
-            projected.reviews.push(review.clone());
-        }
-        let (status, outcome) = projected.effective_review_outcome(task);
-        let task_state = TaskState {
-            task_id: context.task_id.clone(),
-            status,
-            outcome,
-            assigned_to: None,
-            completed_by: Some(user_id.clone()),
-            completed_at: Some(now),
-            updated_at: now,
-        };
-        assignment.status = AssignmentStatus::Completed;
-        assignment.updated_at = now;
-        let evidence_payload = if replacement.missing_objects.is_empty() {
-            None
-        } else {
-            let submission = labello_domain::MissingObjectRejection {
-                review: replacement
-                    .reviews
-                    .last()
-                    .ok_or_else(|| conflict("final review is missing"))?
-                    .clone(),
-                round: captured.round.clone(),
-                locations: replacement.missing_objects.clone(),
-            };
-            let evidence = state
-                .missing_object_evidence_for_submission(
-                    &metadata.dataset_id,
-                    context.assignment_id,
-                    &submission,
-                    now,
-                )
-                .map_err(|_| conflict("invalid missing-object evidence"))?;
-            Some(EventPayload::MissingObjectEvidenceRecorded {
-                evidence: Box::new(evidence),
-                submission: Box::new(submission),
-            })
-        };
-        let payload = EventPayload::ReviewRevisionCommitted {
-            assignment,
-            superseded_review_ids: captured.superseded_review_ids.clone(),
-            replacement,
-            task_state,
-        };
-        let mut payloads = vec![payload];
-        payloads.extend(evidence_payload);
-        let (_, state) = self
-            .append_payloads_with_state_unlocked(
-                context.image_id,
-                &Actor {
-                    user_id: user_id.clone(),
-                    role: DatasetRole::Reviewer,
-                },
-                payloads,
-            )
-            .await
-            .map_err(|error| match error {
-                StorageError::Domain(
-                    labello_domain::DomainError::InvalidReviewRevision(message)
-                    | labello_domain::DomainError::InvalidMissingObjectEvidence(message),
-                ) => conflict(&message),
-                other => other,
-            })?;
-        Ok(state)
     }
 }

@@ -106,7 +106,7 @@ fn documented_routes(
             get_with(presence::server_presence, |op| {
                 op.id("serverPresence")
                     .security_requirement("session")
-                    .response::<200, Json<labello_client::ServerPresence>>()
+                    .response::<200, Json<labello_wire::ServerPresence>>()
             }),
         )
         .api_route(
@@ -501,8 +501,7 @@ fn documented_routes(
         )
         .api_route(
             "/datasets/{dataset_id}/exports/{job_id}/download",
-            get_with(exports::download, contract::download)
-                .head_with(exports::download, contract::download_head),
+            get_with(exports::download, contract::download),
         )
         .api_route(
             "/datasets/{dataset_id}",
@@ -550,25 +549,6 @@ fn documented_routes(
                     .id("saveKeybindings")
             }),
         )
-        .api_route(
-            "/keybindings/legacy",
-            get_with(global::legacy_keybindings, |op| {
-                op.security_requirement("session")
-                    .id("legacyKeybindings")
-                    .response::<200, Json<Vec<labello_client::LegacyKeybindings>>>()
-            }),
-        )
-        .api_route(
-            "/datasets/{dataset_id}/keybindings",
-            get_with(workflow::get_keybindings, |op| {
-                op.security_requirement("session").id("datasetKeybindings")
-            })
-            .put_with(workflow::put_keybindings, |op| {
-                contract::csrf_header(op)
-                    .security_requirement("session")
-                    .id("saveDatasetKeybindings")
-            }),
-        )
         .finish_api_with(api, contract::shared_contract)
 }
 
@@ -585,15 +565,16 @@ pub fn openapi_document() -> aide::openapi::OpenApi {
             .collect();
     }
     // Axum serves HEAD through GET unless a handler overrides it.
-    for item in api
+    for (route, item) in api
         .paths
         .iter_mut()
-        .flat_map(|paths| paths.paths.values_mut())
+        .flat_map(|paths| paths.paths.iter_mut())
     {
         let aide::openapi::ReferenceOr::Item(path) = item else {
             continue;
         };
-        if path.head.is_none()
+        if route != "/datasets/{dataset_id}/exports/{job_id}/download"
+            && path.head.is_none()
             && let Some(get) = &path.get
         {
             let mut head = get.clone();
@@ -646,56 +627,17 @@ fn mounted_routes(
 
         "/datasets/{dataset_id}/roles" => put(set_dataset_roles);
         "/datasets/{dataset_id}/admin" => get(get_admin_dataset).put(update_dataset_config);
-        "/datasets/{dataset_id}/ingest" => post(ingest::ingest_dataset);
         "/datasets/{dataset_id}/ingest-jobs" => post(ingest::start_ingest_job);
         "/datasets/{dataset_id}/ingest-jobs/{job_id}" => get(ingest::get_ingest_job);
         "/datasets/{dataset_id}/snapshots" => get(list_snapshots).post(create_snapshot);
-        "/datasets/{dataset_id}/tasks" => get(list_tasks).post(add_task);
-        "/datasets/{dataset_id}/prelabels" => get(list_prelabel_configs).post(add_prelabel_config);
-        "/datasets/{dataset_id}/images/next" => post(workflow::assign_next);
-        "/datasets/{dataset_id}/work-items/claim" => post(workflow::claim_workflow_item);
-        "/datasets/{dataset_id}/work-items/availability" => get(workflow::workflow_availability);
-        "/datasets/{dataset_id}/work-items/history" => get(workflow::workflow_history);
-        "/datasets/{dataset_id}/work-items/reopen" => post(workflow::reopen_workflow_item);
-        "/datasets/{dataset_id}/work-items/leave" => post(workflow::leave_workflow);
-        "/datasets/{dataset_id}/work-items/display" => post(workflow::display_workflow_item);
-        "/datasets/{dataset_id}/work-items/draft" => post(workflow::save_workflow_draft);
-        "/datasets/{dataset_id}/assignments/availability" => get(workflow::assignment_availability);
-        "/datasets/{dataset_id}/images/{image_id}/assignments/revalidate" => post(workflow::revalidate_assignment);
         "/datasets/{dataset_id}/images" => get(list_images);
         "/datasets/{dataset_id}/images/{image_id}/return-to-review" => post(return_to_review);
-        "/datasets/{dataset_id}/assignments/release" => post(workflow::release_assignment);
-        "/datasets/{dataset_id}/assignments/complete" => post(workflow::complete_assignment);
-        "/datasets/{dataset_id}/assignments/reopen" => post(workflow::reopen_assignment);
         "/datasets/{dataset_id}/images/{image_id}" => get(workflow::get_image_state);
         "/datasets/{dataset_id}/images/{image_id}/record" => get(workflow::get_image_record);
-        "/datasets/{dataset_id}/images/{image_id}/file" => get(workflow::get_image_file);
         "/datasets/{dataset_id}/images/{image_id}/detail" => get(workflow::get_original_detail);
         "/datasets/{dataset_id}/images/{image_id}/encoded-preview" => get(workflow::get_encoded_preview);
-        "/datasets/{dataset_id}/images/{image_id}/preview" => get(workflow::get_image_preview);
-        "/datasets/{dataset_id}/images/{image_id}/events" => post(workflow::append_event);
-        "/datasets/{dataset_id}/images/{image_id}/annotation-batch" => post(workflow::apply_annotation_batch);
-        "/datasets/{dataset_id}/images/{image_id}/migration/skeleton" => post(workflow::save_migration_skeleton);
-        "/datasets/{dataset_id}/images/{image_id}/migration/skeletons" => post(workflow::add_migration_skeleton);
-        "/datasets/{dataset_id}/images/{image_id}/migration/skeletons/edit" => post(workflow::edit_migration_skeleton);
-        "/datasets/{dataset_id}/images/{image_id}/migration/skeletons/delete" => post(workflow::delete_migration_skeleton);
-        "/datasets/{dataset_id}/images/{image_id}/migration/skeletons/reconcile" => post(workflow::reconcile_migration_companion);
-        "/datasets/{dataset_id}/images/{image_id}/migration/exclude" => post(workflow::exclude_migration_target);
-        "/datasets/{dataset_id}/images/{image_id}/migration/reopen" => post(workflow::reopen_migration_target);
-        "/datasets/{dataset_id}/images/{image_id}/migration/revisit" => post(workflow::revisit_migration_target);
-        "/datasets/{dataset_id}/images/{image_id}/migration/passes" => post(workflow::start_migration_pass);
-        "/datasets/{dataset_id}/images/{image_id}/migration/keep" => post(workflow::keep_migration_target);
-        "/datasets/{dataset_id}/images/{image_id}/migration/confirm" => post(workflow::confirm_migration);
-        "/datasets/{dataset_id}/images/{image_id}/migration/review" => post(workflow::review_migration);
         "/datasets/{dataset_id}/images/{image_id}/admin/events" => post(workflow::append_admin_repair_event);
         "/datasets/{dataset_id}/images/{image_id}/rebuild" => post(workflow::rebuild_image);
-        "/datasets/{dataset_id}/images/{image_id}/reviews" => post(workflow::record_review);
-        "/datasets/{dataset_id}/images/{image_id}/missing-object-rejections" => post(workflow::reject_missing_objects);
-        "/datasets/{dataset_id}/images/{image_id}/review-revisions" => post(workflow::commit_review_revision);
-        "/datasets/{dataset_id}/images/{image_id}/review-corrections" => post(workflow::submit_review_corrections);
-        "/datasets/{dataset_id}/images/{image_id}/corrections" => post(workflow::record_correction);
-        "/datasets/{dataset_id}/offline-bundle" => get(workflow::offline_bundle);
-        "/datasets/{dataset_id}/offline-sync" => post(workflow::offline_sync);
         "/datasets/{dataset_id}/stats" => get(workflow::stats);
         "/stats" => get(global::statistics);
         "/datasets/{dataset_id}/prelabel-management" => get(prelabels::admin_state).post(prelabels::admin_command);
@@ -774,7 +716,13 @@ async fn unsupported_method(
             .unwrap()
             .into_response();
     }
-    StatusCode::METHOD_NOT_ALLOWED.into_response()
+    let mut allowed: Vec<_> = methods.iter().map(String::as_str).collect();
+    allowed.sort_unstable();
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        [(header::ALLOW, allowed.join(", "))],
+    )
+        .into_response()
 }
 
 fn imports_routes(chunk_limit: DefaultBodyLimit) -> Router<ApiState> {

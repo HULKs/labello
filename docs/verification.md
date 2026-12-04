@@ -211,7 +211,7 @@ unit tests cover encoded-size, profile and header validation before allocation;
 the workflow matrix exercises decoding through the production WASM app.
 
 For native inspection, follow the
-[inspector guide](../apps/egui-mcp-inspector/README.md#development-and-verification-loop).
+[inspector guide](https://github.com/HULKs/labello/blob/5f5521ae4e2483070e1c1bacbce320d6084ce34e/apps/egui-mcp-inspector/README.md#development-and-verification-loop).
 It includes headless startup, MCP readiness checks, independent parallel
 instances, and evidence tied to the tested checkout. Headless execution does
 not remove the visual checks or replace the Chromium evidence above.

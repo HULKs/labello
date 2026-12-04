@@ -16,10 +16,10 @@ Commands:
   ci <base>       Run the complete CI profile sequentially with cargo-nextest.
   ci <base> <stage>
                   Run one CI stage: audit, plan, format, clippy,
-                  workspace-tests, ui-tests, doctests, inspector, wasm, browser,
+                  workspace-tests, doctests,
                   or web.
   baseline        Run the required non-browser repository baseline.
-  all             Run the baseline, the release browser build and the web client checks.
+  all             Run the baseline and web client checks.
   docs            Run the documentation-only checks.
   audit           Audit workflow/docs synchronization and path classification.
   classify [base] Print the risk profiles selected for the changed paths.
@@ -83,7 +83,7 @@ profiles_for_path() {
             printf '%s\n' domain
             ;;
         crates/labello-inference/*)
-            printf '%s\n' domain api browser
+            printf '%s\n' domain api web
             ;;
         crates/labello-storage/*)
             printf '%s\n' storage
@@ -91,23 +91,23 @@ profiles_for_path() {
         crates/labello-api/*|apps/labello-server/*|labello.server.example.toml)
             printf '%s\n' api
             ;;
-        crates/labello-client/*)
-            printf '%s\n' api browser
+        crates/labello-wire/*|crates/labello-client/*)
+            printf '%s\n' api web
             ;;
         crates/labello-ui/*|assets/*)
-            printf '%s\n' ui browser
+            printf '%s\n' web
             ;;
         apps/labello-wasm/*)
-            printf '%s\n' browser
+            printf '%s\n' web
             ;;
         apps/labello-web/*)
             printf '%s\n' web
             ;;
         apps/egui-mcp-inspector/*|opencode.json)
-            printf '%s\n' ui
+            printf '%s\n' web
             ;;
         clippy.toml|Cargo.toml|Cargo.lock|rust-toolchain.toml|.gitignore|scripts/*|.github/workflows/*|deployment/*|tools/*)
-            printf '%s\n' infrastructure browser web
+            printf '%s\n' infrastructure web
             ;;
         *)
             return 1
@@ -173,6 +173,7 @@ audit() {
     run bash -n scripts/verify.sh
     run git diff --check
     run python3 -B scripts/docs.py check
+    run python3 -B docs/archive/plans/frontend-rewrite/ledger/check.py
     run python3 -B -m unittest discover -s scripts -p 'test_*.py'
 
     require_literal README.md './scripts/verify.sh changed origin/main'
@@ -182,15 +183,11 @@ audit() {
     require_literal .github/workflows/ci.yml './scripts/verify.sh ci "$CI_BASE_SHA" plan'
     require_literal .github/workflows/ci.yml 'name: Testing'
     require_literal .github/workflows/ci.yml 'if: always()'
-    require_literal .github/workflows/ci.yml 'require_result browser "$BROWSER_REQUIRED" "$BROWSER_RESULT"'
     require_literal .github/workflows/ci.yml 'require_result web "$WEB_REQUIRED" "$WEB_RESULT"'
     require_literal .github/workflows/ci.yml 'uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
     require_literal .github/workflows/ci.yml 'node-version-file: apps/labello-web/.nvmrc'
     require_literal .github/workflows/ci.yml 'uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6'
-    require_literal .github/workflows/ci.yml 'apps/egui-mcp-inspector -> target'
     require_literal .github/workflows/ci.yml 'cache-bin: false'
-    require_literal .github/workflows/ci.yml 'uses: jetli/trunk-action@1346cc09eace4beb84e403e199a471346d4684c9'
-    require_literal .github/workflows/ci.yml 'version: v0.21.14'
     require_literal .github/workflows/ci.yml 'uses: taiki-e/install-action@5b4d68e2e660441203ab128a23676f1e4faf1532'
     require_literal .github/workflows/ci.yml 'tool: cargo-nextest@0.9.143'
     require_literal .github/workflows/ci.yml 'fallback: none'
@@ -233,15 +230,8 @@ audit() {
         require_literal docs/verification.md "$baseline_command"
     done <<'EOF'
 cargo fmt --all -- --check
-cargo fmt --manifest-path apps/egui-mcp-inspector/Cargo.toml --all -- --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo clippy --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml --all-targets --all-features -- -D warnings
-cargo test --locked --workspace --all-features --exclude labello-ui
-cargo test --locked -p labello-ui --all-features
-cargo check --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml
-cargo test --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml --all-features
-cargo check --locked -p labello-wasm --target wasm32-unknown-unknown
-trunk build --release --locked
+cargo test --locked --workspace --all-features
 EOF
 
     local ci_test_command
@@ -249,8 +239,7 @@ EOF
         require_literal scripts/verify.sh "$ci_test_command"
         require_literal docs/verification.md "$ci_test_command"
     done <<'EOF'
-cargo nextest run --locked --workspace --all-features --exclude labello-ui
-cargo nextest run --locked -p labello-ui --all-features
+cargo nextest run --locked --workspace --all-features
 cargo test --locked --workspace --all-features --doc
 EOF
 
@@ -281,11 +270,7 @@ plan
 format
 clippy
 workspace-tests
-ui-tests
 doctests
-inspector
-wasm
-browser
 web
 EOF
 
@@ -305,38 +290,21 @@ docs_checks() {
 
 format_check() {
     run cargo fmt --all -- --check
-    run cargo fmt --manifest-path apps/egui-mcp-inspector/Cargo.toml --all -- --check
 }
 
 clippy_check() {
     run python3 -B scripts/check-api-ownership.py
     run cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-    run cargo clippy --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml --all-targets --all-features -- -D warnings
 }
 
 workspace_tests() {
     run ./scripts/contract-types.sh check
     case "$test_runner" in
         cargo)
-            run cargo test --locked --workspace --all-features --exclude labello-ui
+            run cargo test --locked --workspace --all-features
             ;;
         nextest)
-            run cargo nextest run --locked --workspace --all-features --exclude labello-ui
-            ;;
-        *)
-            printf 'unsupported verification test runner: %s\n' "$test_runner" >&2
-            return 1
-            ;;
-    esac
-}
-
-ui_tests() {
-    case "$test_runner" in
-        cargo)
-            run cargo test --locked -p labello-ui --all-features
-            ;;
-        nextest)
-            run cargo nextest run --locked -p labello-ui --all-features
+            run cargo nextest run --locked --workspace --all-features
             ;;
         *)
             printf 'unsupported verification test runner: %s\n' "$test_runner" >&2
@@ -350,35 +318,14 @@ doctests() {
     run cargo test --locked --workspace --all-features --doc
 }
 
-inspector_check() {
-    run cargo check --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml
-    run cargo test --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml --all-features
-}
-
-wasm_check() {
-    run cargo check --locked -p labello-wasm --target wasm32-unknown-unknown
-}
-
 baseline() {
     audit
     format_check
     clippy_check
     workspace_tests
-    ui_tests
     if [[ "$test_runner" == nextest ]]; then
         doctests
     fi
-    inspector_check
-    wasm_check
-}
-
-browser_build() {
-    (
-        cd apps/labello-wasm
-        # Trunk 0.21.14 parses NO_COLOR as a boolean and rejects the standard
-        # presence-only value used by some shells and automation harnesses.
-        run env -u NO_COLOR trunk build --release --locked
-    )
 }
 
 web_checks() {
@@ -423,9 +370,6 @@ changed() {
     else
         audit
     fi
-    if grep -qx browser <<<"$profiles"; then
-        browser_build
-    fi
     if grep -qx web <<<"$profiles"; then
         web_checks
     fi
@@ -437,22 +381,17 @@ ci_plan() {
     local base="$1"
     local profiles
     local baseline_required=true
-    local browser_required=false
     local web_required=false
 
     profiles="$(classify_changes "$base")"
     if ! needs_baseline "$profiles"; then
         baseline_required=false
     fi
-    if grep -qx browser <<<"$profiles"; then
-        browser_required=true
-    fi
     if grep -qx web <<<"$profiles"; then
         web_required=true
     fi
 
     printf 'baseline=%s\n' "$baseline_required"
-    printf 'browser=%s\n' "$browser_required"
     printf 'web=%s\n' "$web_required"
 }
 
@@ -477,20 +416,8 @@ ci_stage() {
         workspace-tests)
             workspace_tests
             ;;
-        ui-tests)
-            ui_tests
-            ;;
         doctests)
             doctests
-            ;;
-        inspector)
-            inspector_check
-            ;;
-        wasm)
-            wasm_check
-            ;;
-        browser)
-            browser_build
             ;;
         web)
             web_checks
@@ -525,7 +452,6 @@ case "$command" in
         ;;
     all)
         baseline
-        browser_build
         web_checks
         ;;
     docs)

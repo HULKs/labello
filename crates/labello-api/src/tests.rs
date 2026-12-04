@@ -6,16 +6,15 @@ use axum::{
 use image::{ImageBuffer, Rgba};
 use labello_domain::{
     Actor, AnnotationGeometry, AnnotationId, AnnotationOrigin, AnnotationType, AnnotationVersion,
-    Assignment, BoundingBox, ClassId, DatasetId, DatasetMetadata, DatasetRole,
-    DatasetRoleAssignment, EventPayload, HumanRevisionKind, ImageId, ImageRecord, ImageState,
-    ImagesIndex, ImportCoverage, ImportGeometryProvenance, ImportId, ImportTaskInitialization,
-    ImportedOrigin, KeypointAnnotation, KeypointSpec, KeypointState, LabelClass,
-    ManualBoxGuideMigration, MigrationCardinality, MigrationHashContext, MigrationSequence,
-    MigrationTarget, MigrationTargetSetInitialization, NormalizedPoint, ObjectGroupId,
-    ReviewConfig, ReviewDecision, ReviewWorkflow, RevisionSource, SCHEMA_VERSION, SkeletonGeometry,
-    SkeletonSpec, SourceProfile, TaskDefinition, TaskId, TaskOutcome, TaskState, TaskStatus,
-    TutorialContent, UserAccount, UserId, migration_confirmation_hash, migration_target_set_hash,
-    now,
+    BoundingBox, ClassId, DatasetId, DatasetMetadata, DatasetRole, DatasetRoleAssignment,
+    EventPayload, HumanRevisionKind, ImageId, ImageRecord, ImageState, ImagesIndex, ImportCoverage,
+    ImportGeometryProvenance, ImportId, ImportTaskInitialization, ImportedOrigin,
+    KeypointAnnotation, KeypointSpec, KeypointState, LabelClass, ManualBoxGuideMigration,
+    MigrationCardinality, MigrationHashContext, MigrationSequence, MigrationTarget,
+    MigrationTargetSetInitialization, NormalizedPoint, ObjectGroupId, ReviewConfig, ReviewDecision,
+    ReviewWorkflow, RevisionSource, SCHEMA_VERSION, SkeletonGeometry, SkeletonSpec, SourceProfile,
+    TaskDefinition, TaskId, TaskOutcome, TaskState, TaskStatus, TutorialContent, UserAccount,
+    UserId, migration_target_set_hash, now,
 };
 use serde_json::{Value, json};
 use std::{
@@ -42,19 +41,7 @@ pub(crate) async fn inject_session(
     if request.headers().get(header::COOKIE).is_none()
         && let Some(user_id) = test_user.map(UserId::from)
     {
-        let timestamp = now();
-        state
-            .server_store
-            .upsert_user(UserAccount {
-                user_id: user_id.clone(),
-                display_name: user_id.to_string(),
-                github_user_id: None,
-                github_login: None,
-                created_at: timestamp,
-                updated_at: timestamp,
-            })
-            .unwrap();
-        let session = state.create_session(user_id).unwrap();
+        let session = test_session(&state, user_id);
         request.headers_mut().insert(
             header::COOKIE,
             HeaderValue::from_str(&format!("labello_session={}", session.cookie)).unwrap(),
@@ -67,6 +54,22 @@ pub(crate) async fn inject_session(
         }
     }
     next.run(request).await
+}
+
+fn test_session(state: &ApiState, user_id: UserId) -> crate::session::SessionTokens {
+    let timestamp = now();
+    state
+        .server_store
+        .upsert_user(UserAccount {
+            user_id: user_id.clone(),
+            display_name: user_id.to_string(),
+            github_user_id: None,
+            github_login: None,
+            created_at: timestamp,
+            updated_at: timestamp,
+        })
+        .unwrap();
+    state.create_session(user_id).unwrap()
 }
 
 const TEST_BOUNDARY: &str = "LABELLOBOUNDARY";
@@ -201,119 +204,54 @@ async fn configure_pixel_task_review(app: &axum::Router, workflow: &str) {
     assert_eq!(update.status(), StatusCode::OK);
 }
 
-async fn prepare_correction_task(
+async fn display_test_work(
     app: &axum::Router,
-    skeleton: bool,
-    allow_reviewer_corrections: bool,
-    file_name: &str,
-) -> (ImageId, String) {
-    configure_pixel_task_review(app, "approval").await;
-    let admin = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/datasets/ds/admin")
-                .header("x-test-user-id", "admin")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let body = to_bytes(admin.into_body(), usize::MAX).await.unwrap();
-    let mut metadata: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let task_id = if skeleton {
-        metadata["tasks"][0]["taskId"] = json!("skeleton:pixel");
-        metadata["tasks"][0]["annotationType"] = json!("skeleton");
-        metadata["tasks"][0]["skeleton"] = json!({
-            "keypoints": [{ "name": "nose", "required": true }],
-            "edges": [],
-            "allowHidden": true,
-            "allowAbsent": false
-        });
-        "skeleton:pixel"
-    } else {
-        "bounding_box:pixel"
-    };
-    metadata["tasks"][0]["review"]["allowReviewerCorrections"] = json!(allow_reviewer_corrections);
-    let update = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("PUT")
-                .uri("/datasets/ds/admin")
-                .header("x-test-user-id", "admin")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({
-                        "expectedRevision": metadata["expectedRevision"],
-                        "name": metadata["name"],
-                        "imageRoots": metadata["imageRoots"],
-                        "labelClasses": metadata["labelClasses"],
-                        "tasks": metadata["tasks"],
-                        "roleAssignments": metadata["roleAssignments"],
-                        "imbalance": metadata["imbalance"],
-                        "prelabelConfigs": metadata["prelabelConfigs"]
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(update.status(), StatusCode::OK);
-
-    let png = png_bytes(5, 5);
-    let image_id = ImageId::from_blake3_hex(blake3::hash(&png).to_hex().as_ref());
-    upload_test_image(app, file_name, &png).await;
-    let timestamp = labello_domain::now().to_rfc3339();
-    let (annotation_type, geometry) = if skeleton {
-        (
-            "skeleton",
-            json!({
-                "type": "skeleton",
-                "geometry": {
-                    "keypoints": [{
-                        "name": "nose",
-                        "state": "visible",
-                        "point": { "x": 0.5, "y": 0.5 }
-                    }]
-                }
-            }),
-        )
-    } else {
-        (
-            "bounding_box",
-            json!({
-                "type": "bounding_box",
-                "geometry": { "x": 0.1, "y": 0.1, "width": 0.3, "height": 0.3 }
-            }),
-        )
-    };
-    append_test_event(
+    session: &crate::session::SessionTokens,
+    dataset: &str,
+    task: &str,
+    kind: &str,
+    variant: &str,
+) -> (Value, Value) {
+    let (status, tab) = workspace_post(app, session, "/workspaces", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let selection = json!({"datasetId":dataset,"taskId":task,"kind":kind,"variant":variant,"workspaceToken":tab["workspaceToken"]});
+    let (status, claim) = workspace_post(
         app,
-        &image_id,
-        json!({
-            "kind": "annotation_version_created",
-            "annotation": {
-                "annotationId": "ann_1",
-                "version": 1,
-                "taskId": task_id,
-                "classId": "pixel",
-                "type": annotation_type,
-                "source": { "source": "human" },
-                "geometry": geometry,
-                "authorUserId": "admin",
-                "createdAt": timestamp,
-                "updatedAt": timestamp,
-                "deleted": false
-            },
-            "previous_version": null,
-            "reason": null
-        }),
+        session,
+        "/work/acquire",
+        json!({"selection":selection}),
     )
     .await;
-    submit_test_task_for_task(app, &image_id, task_id).await;
-    (image_id, task_id.to_string())
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(claim["outcome"], "claimed");
+    let item = &claim["item"];
+    let mut target = annotation_target(&tab, item);
+    target["kind"] = json!(kind);
+    target["item"]["datasetId"] = json!(dataset);
+    let (status, visit) = workspace_post(app, session, "/work/display", target.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    (target, visit)
+}
+
+async fn submit_pixel_task(state: &ApiState, app: &axum::Router, file: &str) -> ImageId {
+    configure_pixel_task(app).await;
+    let png = png_bytes(5, 5);
+    let image = ImageId::from_blake3_hex(blake3::hash(&png).to_hex().as_ref());
+    upload_test_image(app, file, &png).await;
+    let session = state.create_session("admin".into()).unwrap();
+    let (target, visit) = display_test_work(
+        app,
+        &session,
+        "ds",
+        "bounding_box:pixel",
+        "annotation",
+        "overview",
+    )
+    .await;
+    let intent = json!({"kind":"confirm","changes":[{"kind":"add","annotationId":"ann_1","classId":"pixel","geometry":{"kind":"box","x":0.1,"y":0.1,"width":0.3,"height":0.3}}]});
+    let (status, result)=workspace_post(app,&session,"/work/command",json!({"target":target,"expectedRevision":visit["revision"],"operationId":"submit","intent":intent})).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    image
 }
 
 async fn upload_test_image(app: &axum::Router, file_name: &str, bytes: &[u8]) {
@@ -355,226 +293,6 @@ async fn append_test_event(app: &axum::Router, image_id: &ImageId, payload: serd
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
 }
 
-async fn submit_test_task(app: &axum::Router, image_id: &ImageId) {
-    submit_test_task_for_task(app, image_id, "bounding_box:pixel").await;
-}
-
-async fn submit_test_task_for_task(app: &axum::Router, image_id: &ImageId, task_id: &str) {
-    let assignment = claim_assignment_for_task(app, "admin", "annotation", task_id).await;
-    assert_eq!(assignment["imageId"], image_id.as_str());
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/datasets/ds/assignments/complete")
-                .header("x-test-user-id", "admin")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({
-                        "assignmentId": assignment["assignmentId"],
-                        "imageId": assignment["imageId"],
-                        "taskId": assignment["taskId"],
-                        "kind": "annotation"
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-}
-
-async fn post_test_review(
-    app: &axum::Router,
-    image_id: &ImageId,
-    reviewer: &str,
-    review_id: &str,
-    target: serde_json::Value,
-    decision: &str,
-) -> axum::response::Response {
-    let assignment = claim_assignment(app, reviewer, "review").await;
-    assert!(!assignment.is_null(), "expected a review assignment");
-    let query = format!(
-        "assignmentId={}&imageId={}&taskId={}&kind=review",
-        assignment["assignmentId"].as_str().unwrap(),
-        assignment["imageId"].as_str().unwrap(),
-        urlencoding::encode(assignment["taskId"].as_str().unwrap())
-    );
-    app.clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/datasets/ds/images/{image_id}/reviews?{query}"))
-                .header("x-test-user-id", reviewer)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({
-                        "reviewId": review_id,
-                        "target": target,
-                        "reviewerUserId": reviewer,
-                        "decision": decision,
-                        "timestamp": labello_domain::now().to_rfc3339(),
-                        "comment": null
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap()
-}
-
-async fn claim_assignment(app: &axum::Router, user_id: &str, kind: &str) -> serde_json::Value {
-    claim_assignment_for_task(app, user_id, kind, "bounding_box:pixel").await
-}
-
-async fn claim_assignment_for_task(
-    app: &axum::Router,
-    user_id: &str,
-    kind: &str,
-    task_id: &str,
-) -> serde_json::Value {
-    let response = claim_assignment_with_body(
-        app,
-        user_id,
-        json!({
-            "taskId": task_id,
-            "kind": kind,
-            "excludedImageIds": []
-        }),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    serde_json::from_slice(&body).unwrap()
-}
-
-async fn claim_assignment_with_body(
-    app: &axum::Router,
-    user_id: &str,
-    request: serde_json::Value,
-) -> axum::response::Response {
-    app.clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/datasets/ds/images/next")
-                .header("x-test-user-id", user_id)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(request.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap()
-}
-
-async fn post_test_correction(
-    app: &axum::Router,
-    image_id: &ImageId,
-    reviewer: &str,
-    assignment: &serde_json::Value,
-    request: serde_json::Value,
-) -> axum::response::Response {
-    let query = format!(
-        "assignmentId={}&imageId={}&taskId={}&kind=review",
-        assignment["assignmentId"].as_str().unwrap(),
-        assignment["imageId"].as_str().unwrap(),
-        urlencoding::encode(assignment["taskId"].as_str().unwrap())
-    );
-    app.clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!(
-                    "/datasets/ds/images/{image_id}/corrections?{query}"
-                ))
-                .header("x-test-user-id", reviewer)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(request.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap()
-}
-
-fn assignment_status_json<'a>(state: &'a serde_json::Value, assignment_id: &str) -> &'a str {
-    state["assignments"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|assignment| assignment["assignmentId"] == assignment_id)
-        .unwrap()["status"]
-        .as_str()
-        .unwrap()
-}
-
-async fn get_test_stats(app: &axum::Router) -> serde_json::Value {
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/datasets/ds/stats")
-                .header("x-test-user-id", "admin")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    serde_json::from_slice(&body).unwrap()
-}
-
-async fn get_assignment_availability(
-    app: &axum::Router,
-    user_id: &str,
-    kind: &str,
-) -> serde_json::Value {
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri(format!("/datasets/ds/assignments/availability?kind={kind}"))
-                .header("x-test-user-id", user_id)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap()
-}
-
-async fn post_assignment_action(
-    app: &axum::Router,
-    user_id: &str,
-    action: &str,
-    assignment: &serde_json::Value,
-) -> axum::response::Response {
-    app.clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/datasets/ds/assignments/{action}"))
-                .header("x-test-user-id", user_id)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({
-                        "assignmentId": assignment["assignmentId"],
-                        "imageId": assignment["imageId"],
-                        "taskId": assignment["taskId"],
-                        "kind": assignment["kind"]
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap()
-}
-
 async fn load_test_image_state(app: &axum::Router, image_id: &ImageId) -> serde_json::Value {
     let response = app
         .clone()
@@ -600,7 +318,6 @@ struct ApiMigrationFixture {
     image_id: ImageId,
     guide_task_id: TaskId,
     task_id: TaskId,
-    targets: Vec<MigrationTarget>,
 }
 
 async fn api_migration_fixture() -> ApiMigrationFixture {
@@ -815,88 +532,6 @@ async fn migration_fixture_with_targets(count: u64) -> ApiMigrationFixture {
         image_id,
         guide_task_id,
         task_id,
-        targets,
-    }
-}
-
-async fn migration_request<T: serde::Serialize>(
-    fixture: &ApiMigrationFixture,
-    user_id: &str,
-    command: &str,
-    idempotency_key: Option<&str>,
-    request: &T,
-) -> (StatusCode, Value) {
-    import_json_request(
-        &fixture.app,
-        "POST",
-        &format!(
-            "/datasets/ds/images/{}/migration/{command}",
-            fixture.image_id
-        ),
-        user_id,
-        idempotency_key,
-        serde_json::to_value(request).unwrap(),
-    )
-    .await
-}
-
-async fn admin_migration_repair_request(
-    fixture: &ApiMigrationFixture,
-    payload: EventPayload,
-) -> (StatusCode, Value) {
-    import_json_request(
-        &fixture.app,
-        "POST",
-        &format!("/datasets/ds/images/{}/admin/events", fixture.image_id),
-        "admin",
-        None,
-        json!({ "payload": payload }),
-    )
-    .await
-}
-
-fn successful_migration(
-    response: (StatusCode, Value),
-) -> labello_client::ManualMigrationCommandResult {
-    assert_eq!(response.0, StatusCode::OK, "{}", response.1);
-    serde_json::from_value(response.1).unwrap()
-}
-
-async fn migration_state(app: &axum::Router, image_id: &ImageId, user_id: &str) -> ImageState {
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri(format!("/datasets/ds/images/{image_id}"))
-                .header("x-test-user-id", user_id)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    serde_json::from_value(response_json(response).await).unwrap()
-}
-
-fn migration_expectation(
-    state: &ImageState,
-    task_id: &TaskId,
-    target: &MigrationTarget,
-) -> labello_client::MigrationTargetExpectation {
-    let guide = state
-        .current_annotation(&target.guide_annotation_id)
-        .unwrap();
-    let skeleton = state
-        .current_annotation(&target.reserved_skeleton_annotation_id)
-        .filter(|annotation| !annotation.deleted);
-    labello_client::MigrationTargetExpectation {
-        object_group_id: target.object_group_id.clone(),
-        expected_guide_annotation_version: guide.version,
-        expected_guide_deleted: guide.deleted,
-        expected_disposition_version: state.migration_dispositions[task_id]
-            [&target.object_group_id]
-            .disposition_version,
-        expected_skeleton_version: skeleton.map(|annotation| annotation.version),
     }
 }
 
@@ -906,16 +541,6 @@ fn migration_skeleton(x: f32) -> SkeletonGeometry {
             name: "nose".to_string(),
             state: KeypointState::Visible,
             point: Some(NormalizedPoint { x, y: 0.5 }),
-        }],
-    }
-}
-
-fn migration_skeleton_without_position() -> SkeletonGeometry {
-    SkeletonGeometry {
-        keypoints: vec![KeypointAnnotation {
-            name: "nose".to_string(),
-            state: KeypointState::Absent,
-            point: None,
         }],
     }
 }
