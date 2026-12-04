@@ -150,7 +150,8 @@ GitHub's standard organization runner group, not private infrastructure data.
 ## Release compiler and image verification
 
 Build `deployment/release/Containerfile` from the repository root. It pins the
-Rust 1.98.0 Bookworm image by digest and includes rustfmt and Clippy. The release workflow
+Rust 1.98.0 Bookworm image by digest and includes rustfmt, Clippy and the
+system libraries and fonts for Playwright Chromium. The release workflow
 installs the Node version from `apps/labello-web/.nvmrc`. Keep the compiler tag aligned
 with `rust-toolchain.toml` when updating the baseline. The retained
 `deployment/guest/github-runner-base/Containerfile` is historical upstream

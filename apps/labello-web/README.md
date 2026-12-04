@@ -788,8 +788,9 @@ advance on every read. The scenario administrator has a prediction service.
 
 `npm run test:e2e:live` seeds its datasets with a server built from the last commit
 before the old runtime was removed, then upgrades them for the candidate.
-`scripts/frozen-reader.sh` builds that server and its replay reader on first use. The
-clone must contain the commit named in the script.
+`scripts/frozen-reader.sh` builds that server and its replay reader on first use. If the clone
+lacks that commit, the script fetches it from the `evidence/wp45-frozen-reader-5f5521ae`
+branch. Keep that branch.
 
 The tests expect `target/debug/labello-server`. Build it with
 `cargo build --locked -p labello-server` and
