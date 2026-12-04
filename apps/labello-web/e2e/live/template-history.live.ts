@@ -106,6 +106,7 @@ test('historical pose edits and new poses keep their slots through revision, dra
 		expectedRevision: string;
 		currentPin: unknown;
 	};
+	await panel.getByLabel('Display label').first().fill('Stale name');
 	await ok(page, 'PUT', templatePath, {
 		json: {
 			expectedRevision: prior.expectedRevision,
@@ -113,13 +114,16 @@ test('historical pose edits and new poses keep their slots through revision, dra
 			change: { kind: 'presentation', presentation: { nose: { label: 'External name' } } }
 		}
 	});
-	await panel.getByLabel('Display label').first().fill('Stale name');
-	await panel.getByRole('button', { name: 'Save template' }).click();
 	await expect(panel.getByRole('button', { name: 'Reload current template' })).toBeVisible();
+	await expect(panel.getByLabel('Display label').first()).toHaveValue('Stale name');
 	await expect(panel.getByRole('button', { name: 'Save template' })).toBeDisabled();
 	await panel.getByRole('button', { name: 'Reload current template' }).click();
 	await expect(panel.getByLabel('Display label').first()).toHaveValue('External name');
 	await panel.getByLabel('Display label').first().fill('Nose tip');
+	await workflow.getByLabel('Workflow name', { exact: true }).fill('Renamed poses');
+	await page.getByTestId('save-bar').getByRole('button', { name: 'Save changes' }).click();
+	await expect(panel.getByText(/Configuration updated/)).toBeVisible();
+	await expect(panel.getByLabel('Display label').first()).toHaveValue('Nose tip');
 	const before = (await ok(page, 'GET', templatePath)) as { currentPin: unknown };
 	await panel.getByRole('button', { name: 'Save template' }).click();
 	await expect(panel.getByRole('status')).toHaveText('Template saved.');
@@ -143,6 +147,13 @@ test('historical pose edits and new poses keep their slots through revision, dra
 	await expect(consent).not.toBeChecked();
 	await panel.getByLabel('Point 3', { exact: true }).fill('snout');
 	await expect(consent).not.toBeChecked();
+	await consent.check();
+	await workflow.getByLabel('Workflow name', { exact: true }).fill('Historical poses');
+	await page.getByTestId('save-bar').getByRole('button', { name: 'Save changes' }).click();
+	await expect(panel.getByText(/Configuration updated/)).toBeVisible();
+	await expect(consent).not.toBeChecked();
+	await expect(panel.getByLabel('Point 3', { exact: true })).toHaveValue('snout');
+	await expect(panel.getByRole('button', { name: 'Save template' })).toBeDisabled();
 	await consent.check();
 	await workflow.screenshot({ path: test.info().outputPath('after.png') });
 	for (const size of [

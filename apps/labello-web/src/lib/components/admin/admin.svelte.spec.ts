@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Component, ComponentProps } from 'svelte';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
@@ -274,4 +274,91 @@ describe('removing a class', () => {
 		expect(editor.staged!.tasks.map((task) => task.enabled)).toEqual([false, true]);
 		expect(editor.staged!.prelabelConfigs[0]!.yolo?.classIds).toEqual(['-', 'ball']);
 	});
+});
+
+describe('template edits across a local configuration save', () => {
+	it.each(['presentation', 'revision', 'concurrent'] as const)(
+		'preserves %s edits and checks the current template',
+		async (kind) => {
+			const { api, editor } = await open();
+			const pose = editor.baseline!.tasks.find((t) => t.taskId === 'robot-pose')!;
+			editor.pins = [pose.taskId];
+			let resource: PoseTemplateRead = {
+				expectedRevision: editor.baseline!.expectedRevision,
+				currentPin: { templateId: 'pose', revision: 'pin' },
+				history: {
+					revisions: [{ templateId: 'pose', layout: pose.skeleton! }],
+					presentation: {},
+					mappings: []
+				}
+			};
+			api.templates.read = () => Promise.resolve({ ok: true, value: structuredClone(resource) });
+			api.configuration.save = (_dataset, body) => {
+				resource = {
+					...resource,
+					expectedRevision: 'after-local-save',
+					history:
+						kind === 'concurrent'
+							? {
+									...resource.history,
+									presentation: { [pose.skeleton!.keypoints[0]!.name]: { label: 'Someone else' } }
+								}
+							: resource.history
+				};
+				return Promise.resolve({
+					ok: true,
+					value: { ...body, expectedRevision: resource.expectedRevision }
+				});
+			};
+			const write = vi.fn(() =>
+				Promise.resolve({ ok: true as const, value: structuredClone(resource) })
+			);
+			api.templates.save = write;
+			await render(DataHarness<ComponentProps<typeof AdminHarness>>, {
+				component: AdminHarness,
+				inner: { component: SchemaPanel, inner: { datasetId: 'robots' }, editor },
+				api,
+				userId: 'admin',
+				catalog: [{ datasetId: 'robots', name: 'Robots', roles: ['data_admin'], totalImages: 1 }]
+			});
+			await page.getByText(pose.name, { exact: true }).click();
+			await page.getByText('Point presentation', { exact: true }).click();
+			const label = page.getByLabelText('Display label', { exact: true }).first();
+			await label.fill('My staged label');
+			const consent = page.getByRole('checkbox', { name: 'Use this mapping for the new revision' });
+			if (kind === 'revision') {
+				await page.getByLabelText('Point 1', { exact: true }).fill('renamed');
+				await consent.click();
+			}
+			editor.staged!.tasks.find((t) => t.taskId === pose.taskId)!.name = 'Renamed workflow';
+			await expect.element(page.getByRole('button', { name: 'Save template' })).toBeDisabled();
+			expect(await editor.save()).toBe(true);
+			await expect.element(label).toHaveValue('My staged label');
+			if (kind === 'concurrent') {
+				await expect
+					.element(page.getByRole('button', { name: 'Reload current template' }))
+					.toBeVisible();
+				await expect.element(page.getByRole('button', { name: 'Save template' })).toBeDisabled();
+				expect(write).not.toHaveBeenCalled();
+				return;
+			}
+			await expect.element(page.getByText(/Configuration updated/)).toBeVisible();
+			if (kind === 'revision') {
+				await expect.element(consent).not.toBeChecked();
+				await expect.element(page.getByRole('button', { name: 'Save template' })).toBeDisabled();
+				await consent.click();
+			}
+			await page.getByRole('button', { name: 'Save template' }).click();
+			expect(write).toHaveBeenCalledWith(
+				'robots',
+				pose.taskId,
+				expect.objectContaining({
+					expectedRevision: 'after-local-save',
+					expectedPin: resource.currentPin,
+					change: expect.objectContaining({ kind }) as unknown
+				}),
+				expect.any(AbortSignal)
+			);
+		}
+	);
 });

@@ -4,7 +4,7 @@
 	import { useApi, useShell } from '#lib/app-context.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
 	import { useConfiguration } from '#lib/admin/configuration-editor.svelte.js';
-	import { suits } from '#lib/admin/configuration.js';
+	import { same, suits } from '#lib/admin/configuration.js';
 	import { editableLayout, templateChange, type TemplateLayout } from '#lib/admin/template.js';
 	import type { PoseTemplateRead } from '#lib/api/contract.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -21,7 +21,8 @@
 		draft = $state<TemplateLayout>(),
 		busy = $state(false),
 		message = $state(''),
-		needsReload = $state(false);
+		needsReload = $state(false),
+		checkedConfiguration = $state<string>();
 	let assessment = $derived(read && draft ? templateChange(read, draft) : {}),
 		change = $derived(assessment.change);
 	let accepted = $state('');
@@ -43,12 +44,14 @@
 			dataset.isAdmin &&
 			!configuration().dirty &&
 			!configuration().saving &&
+			configuration().baseline?.expectedRevision === checkedConfiguration &&
 			!busy &&
 			!needsReload &&
 			!!change &&
 			(change.kind === 'presentation' || accepted === identity)
 	);
 	function install(value: PoseTemplateRead) {
+		checkedConfiguration = configuration().baseline?.expectedRevision;
 		read = value;
 		draft = editableLayout(value);
 		accepted = '';
@@ -67,6 +70,46 @@
 		} else {
 			needsReload = true;
 			message = 'Template unavailable. Reload to try again.';
+		}
+	}
+	$effect(() => {
+		const revision = configuration().baseline?.expectedRevision;
+		if (
+			read &&
+			revision &&
+			revision !== checkedConfiguration &&
+			!configuration().dirty &&
+			!configuration().saving &&
+			!busy &&
+			!needsReload &&
+			dataset.isAdmin
+		) {
+			void refreshRevision(revision);
+		}
+	});
+	async function refreshRevision(revision: string) {
+		const previous = read;
+		checkedConfiguration = revision;
+		busy = true;
+		accepted = '';
+		const result = await api.templates.read(datasetId, taskId, lifetime.signal);
+		if (lifetime.signal.aborted) return;
+		busy = false;
+		if (
+			result.ok &&
+			previous &&
+			same(result.value.currentPin, previous.currentPin) &&
+			same(result.value.history, previous.history)
+		) {
+			// Only the surrounding configuration changed. Keep the staged template.
+			read = result.value;
+			message =
+				'Configuration updated. Your template edits are preserved. Review them before saving.';
+		} else {
+			needsReload = true;
+			message = result.ok
+				? 'The template changed. Reload the current template before editing again.'
+				: 'Current template could not be verified. Reload to try again.';
 		}
 	}
 	async function save() {
