@@ -1,6 +1,6 @@
 # Parity ledger
 
-[The ledger](parity.tsv) has 455 capability cases and 109 HTTP cases. The join key is the ID from the [inventory](../inventory/00-index.md). The HTTP cases include the browser's export download HEAD. Access and current caller are separate columns so that a deployment or repair operation survives a search for unused browser routes.
+[The ledger](parity.tsv) has 455 capability cases and 109 HTTP cases. The join key is the ID from the [inventory](../inventory/00-index.md). The historical HTTP cases include the retired browser export download HEAD. Access and current caller are separate columns so that a deployment or repair operation survives a search for unused browser routes.
 
 ## Baseline
 
@@ -40,7 +40,7 @@ The W02-D01 through W02-D19 IDs in the successor-case column point to [defect wi
 
 The final column of each row identifies the operation or implementation to exercise. For each of the 109 baseline HTTP rows, the first entry classifies the exact method and path in the current generated contract or the router's legacy-operation inventory. Further entries identify successor operations, tests or production owners. `mounted-legacy` includes the operator repair endpoints and readiness probe. Their callers and access policy still apply. `retired` marks a removed entry point. `check.py` verifies removed source files and the router test verifies removed HTTP operations. `pending-consumer` marks a retained operation, control or required assertion still awaiting integrated evidence. A valid operation ID alone proves registration. Check its role, input, failure behavior and outcome against the row.
 
-WP45 removed the 36 dropped capabilities and the HTTP operations only the old client used. API-001/003/066/067 stay for infrastructure and repair. Live tests create historical data with a [frozen server build](../../../../../apps/labello-web/README.md#live-mode).
+WP45 removed the 36 dropped capabilities and 60 method/path pairs. The production-router absence test rejects all 60 pairs. API-001/003/066/067 stay for infrastructure and repair. Live tests create historical data with a [frozen server build](../../../../../apps/labello-web/README.md#live-mode).
 
 The [inspector crosswalk](presets.md) covers all 80 named starting states. It describes which journeys use Chromium scenarios, real Axum or storage replay. The one-fix-round limit in A6 applies only to witnesses of the retired client. It never limits checks on event replay, effective outcomes, source readers, scores or export eligibility.
 
@@ -82,7 +82,7 @@ WP42 still requires measurements against the ceilings on target hardware. WP43 r
 
 The live fixture creates a v3 dataset with finished, exportable boxes and an outstanding legacy approval. After stopping the server it captures the original projection, upgrades the candidate, verifies a separate rehearsal copy, and admits the candidate with the captured baseline. This compares replay, scoring focus history and eligible exports before the browser changes the dataset. The outstanding approval completes through the current Overview. A staged server-directory import resumes after the same server restart.
 
-The live suite captures this baseline with the frozen reader. Each production dataset needs a separate capture with the [deployed release](../../../../deployment.md#capture-replay-with-the-deployed-release).
+The live suite defaults to the frozen reader at `5f5521ae4e2483070e1c1bacbce320d6084ce34e`. An explicit `LABELLO_E2E_BASELINE_CAPTURE` is preserved, and a missing or failing executable fails setup. Before WP45, ordinary live runs used the current-build capture tool for both generations; those runs alone did not establish an independent baseline. Each production dataset needs a separate capture with the [deployed release](../../../../deployment.md#capture-replay-with-the-deployed-release).
 
 On integration `126b5e6e70096f12a6d21aac94f56c253b9d30f8`, the extended `e2e/live/conversion.live.ts` journey poses one guide and excludes the other. The reviewer replaces the exclusion in Overview. The correction receipt requires a new object-review pass. After Objects and Overview approval, the reviewer exports the converted class and reimports the downloaded YOLO pose archive into a fresh dataset. The test compares both class labels, keypoint names, order, states and normalized coordinates (tolerance 1e-6) through Inspect. It distinguishes the two poses by the optional point that is visible on the replacement and absent on the original.
 
