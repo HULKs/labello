@@ -6,6 +6,7 @@
 		type ClassChoice,
 		type ClassEdit,
 		type KeypointSource,
+		type PointState,
 		type TemplatePoint
 	} from '#lib/import/mapping.js';
 	import { importPanel as copy } from '#lib/strings/en.js';
@@ -15,9 +16,15 @@
 	let {
 		choice,
 		offered,
+		layout,
 		onedit
 	}: {
 		choice: ClassChoice;
+		layout?: {
+			allowHidden: boolean;
+			allowAbsent: boolean;
+			keypoints: { name: string; required: boolean }[];
+		} | null;
 		offered: { boxes: BoxSource[]; keypoints: KeypointSource[] };
 		onedit: (edit: ClassEdit) => void;
 	} = $props();
@@ -49,6 +56,15 @@
 		{copy.classOptions(choice.className)}
 	</summary>
 	<div class="grid gap-4 pt-1 pb-3 sm:grid-cols-2">
+		<Field label="Class ID">
+			{#snippet control(attrs)}
+				<Input
+					{...attrs}
+					value={choice.classId}
+					oninput={(e: Event) => onedit({ classId: value(e) })}
+				/>
+			{/snippet}
+		</Field>
 		<Field label={copy.classAuthority} class="sm:col-span-2 sm:w-1/2">
 			{#snippet control(attrs)}
 				<Select
@@ -77,7 +93,53 @@
 					</Select>
 				{/snippet}
 			</Field>
+			{#if choice.boxes === 'keypoints'}
+				<Field label="Envelope padding ratio">
+					{#snippet control(attrs)}
+						<Input
+							{...attrs}
+							type="number"
+							step="any"
+							min="0"
+							max="1"
+							value={choice.paddingRatio}
+							onchange={(e: Event) =>
+								onedit({ paddingRatio: (e.currentTarget as HTMLInputElement).valueAsNumber })}
+						/>
+					{/snippet}
+				</Field>
+				<Field label="Minimum envelope padding (pixels)">
+					{#snippet control(attrs)}
+						<Input
+							{...attrs}
+							type="number"
+							step="1"
+							min="1"
+							max="4294967295"
+							value={choice.minimumPixels}
+							onchange={(e: Event) =>
+								onedit({ minimumPixels: (e.currentTarget as HTMLInputElement).valueAsNumber })}
+						/>
+					{/snippet}
+				</Field>
+				<label class="flex min-h-11 items-center gap-2">
+					<input
+						type="checkbox"
+						checked={choice.includeHidden}
+						onchange={(e) => onedit({ includeHidden: e.currentTarget.checked })}
+					/> Include hidden points in the envelope
+				</label>
+			{/if}
 			{#if choice.boxes !== 'omit'}
+				<Field label="Box workflow ID">
+					{#snippet control(attrs)}
+						<Input
+							{...attrs}
+							value={choice.boxesId}
+							oninput={(e: Event) => onedit({ boxesId: value(e) })}
+						/>
+					{/snippet}
+				</Field>
 				<Field label={copy.boxesWorkflow}>
 					{#snippet control(attrs)}
 						<Input
@@ -104,6 +166,15 @@
 				{/snippet}
 			</Field>
 			{#if choice.keypoints !== 'omit'}
+				<Field label="Keypoint workflow ID">
+					{#snippet control(attrs)}
+						<Input
+							{...attrs}
+							value={choice.keypointsId}
+							oninput={(e: Event) => onedit({ keypointsId: value(e) })}
+						/>
+					{/snippet}
+				</Field>
 				<Field label={copy.keypointsWorkflow}>
 					{#snippet control(attrs)}
 						<Input
@@ -133,6 +204,23 @@
 			{#if choice.keypoints === 'template'}
 				<!-- A row is its position: names are what the user edits. -->
 				{#each choice.points as point, index (index)}
+					<Field label={point.name + ' state'}>
+						{#snippet control(attrs)}
+							<Select
+								{...attrs}
+								value={point.state ?? 'visible'}
+								onchange={(e: Event) => place(index, { state: value(e) as PointState })}
+							>
+								<option value="visible">Visible</option>
+								{#if layout?.allowHidden !== false}<option value="hidden">Hidden</option>{/if}
+								{#if layout?.allowAbsent !== false && !layout?.keypoints.find((p) => p.name === point.name)?.required}<option
+										value="absent"
+									>
+										Absent
+									</option>{/if}
+							</Select>
+						{/snippet}
+					</Field>
 					{#each ['x', 'y'] as const as axis (axis)}
 						<Field label={copy.pointAt(point.name, axis)}>
 							{#snippet control(attrs)}
@@ -141,9 +229,12 @@
 									type="number"
 									min="0"
 									max="1"
-									step="0.05"
+									step="any"
 									value={point[axis]}
-									onchange={(event: Event) => place(index, { [axis]: Number(value(event)) })}
+									onchange={(event: Event) =>
+										place(index, {
+											[axis]: (event.currentTarget as HTMLInputElement).valueAsNumber
+										})}
 								/>
 							{/snippet}
 						</Field>

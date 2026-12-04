@@ -605,6 +605,10 @@ during the upload or a check it waits for them, then commits the checked
 draft. A stale commit re-checks silently and asks again only when the
 accepted outcome changed. Cancel waits for the server's acknowledgement.
 
+Open a class’s **Labels and workflows** to edit its class ID and the IDs of its box and keypoint workflows. The import updates references between the class, workflows, guide and skeleton together. An envelope takes a padding ratio, minimum padding in pixels and a choice about hidden points. A box-relative template stores the state and normalized position of each named point in skeleton order. The server validates the resulting mapping and its configured limits before publication.
+
+Each finding can show ten occurrences per page. Changing settings clears the open examples. Once the server checks the updated import, opening a finding starts on its first page.
+
 ## Exports and snapshots
 
 Admin › Exports and Admin › Snapshots (`src/lib/components/delivery/`) render

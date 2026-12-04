@@ -24,6 +24,7 @@ import type {
 	SnapshotCatalog,
 	SnapshotManifest,
 	SubmitExport,
+	ImportDiagnosticsPage,
 	ImportDetection,
 	ImportDraft,
 	ImportEdit,
@@ -221,6 +222,47 @@ function decodeScope(value: unknown, { action, scope: selection }: ScopeRequest)
 	}
 	return preview;
 }
+const exampleLimit = 10;
+function decodeImportExamples(raw: unknown, code: string, cursor?: string): ImportDiagnosticsPage {
+	const page = shaped<ImportDiagnosticsPage>('import examples', {
+		diagnostics: 'array?',
+		total: 'number?',
+		nextCursor: 'string?'
+	})(raw);
+	const entries = page.diagnostics ?? [];
+	if (
+		entries.length > exampleLimit ||
+		!Number.isSafeInteger(page.total ?? 0) ||
+		(page.total ?? 0) < entries.length ||
+		(page.nextCursor != null && (!page.nextCursor || cursor === page.nextCursor || !entries.length))
+	)
+		throw new ContractMismatch('import example page');
+	const ids = new Set<string>();
+	for (const entry of entries) {
+		shaped('import occurrence', {
+			diagnosticId: 'string',
+			code: 'string',
+			severity: 'string',
+			safeSummary: 'string?',
+			source: 'object?',
+			impact: 'object?'
+		})(entry);
+		if (entry.code !== code || !entry.diagnosticId || ids.has(entry.diagnosticId))
+			throw new ContractMismatch('import occurrence identity');
+		if (entry.source)
+			shaped('import occurrence source', { relativePath: 'string?', line: 'number?' })(
+				entry.source
+			);
+		if (entry.impact)
+			shaped('import occurrence impact', {
+				changesCoverage: 'boolean?',
+				discardsMetadata: 'boolean?'
+			})(entry.impact);
+		ids.add(entry.diagnosticId);
+	}
+	return page;
+}
+
 function decodeBrowse(value: unknown): BrowsePage {
 	const page = browsePage(value);
 	if (page.entries.length > 200 || (page.nextOffset !== null && !unsigned32(page.nextOffset)))
@@ -297,6 +339,12 @@ export interface Resources {
 		cancel(jobId: string): Promise<ApiResult<JobResource>>;
 	};
 	imports: {
+		diagnostics(
+			jobId: string,
+			code: string,
+			cursor: string | undefined,
+			signal: AbortSignal
+		): Promise<ApiResult<ImportDiagnosticsPage>>;
 		browseRoot(
 			rootId: string,
 			body: BrowseRoot,
@@ -327,7 +375,7 @@ export interface Resources {
 		): Promise<ApiResult<ChunkProgress>>;
 		detection(jobId: string): Promise<ApiResult<ImportDetection>>;
 		dryRun(jobId: string, edit: ImportEdit): Promise<ApiResult<ImportDraft>>;
-		draft(jobId: string): Promise<ApiResult<ImportDraft>>;
+		draft(jobId: string, signal?: AbortSignal): Promise<ApiResult<ImportDraft>>;
 		commit(jobId: string, body: PublishImport): Promise<ApiResult<PublishedImport>>;
 	};
 	exports: {
@@ -536,6 +584,17 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 				)
 		},
 		imports: {
+			diagnostics: (import_id, code, cursor, signal) =>
+				watched(
+					settle(
+						() =>
+							client.GET('/imports/{import_id}/diagnostics', {
+								params: { path: { import_id }, query: { code, cursor, limit: exampleLimit } },
+								signal
+							}),
+						(raw) => decodeImportExamples(raw, code, cursor)
+					)
+				),
 			browseRoot: (root_id, body, signal) =>
 				watched(
 					settle(
@@ -639,10 +698,10 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 						decodeDraft
 					)
 				),
-			draft: (id) =>
+			draft: (id, signal) =>
 				watched(
 					settle(
-						() => client.GET('/jobs/import/{id}/draft', { params: { path: { id } } }),
+						() => client.GET('/jobs/import/{id}/draft', { signal, params: { path: { id } } }),
 						decodeDraft
 					)
 				),

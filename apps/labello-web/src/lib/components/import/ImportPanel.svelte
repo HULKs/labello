@@ -29,6 +29,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
 	import Notice from '#lib/components/data/Notice.svelte';
+	import DiagnosticExamples from './DiagnosticExamples.svelte';
 	import ClassOptions from './ClassOptions.svelte';
 	import type { BrowsePage } from '#lib/api/contract.js';
 	import SourceBrowser from './SourceBrowser.svelte';
@@ -167,6 +168,7 @@
 	const yolo = $derived(form.profile.startsWith('ultralytics_yolo'));
 	const draft = $derived(form.draft?.profile === form.profile ? form.draft : null);
 	const mappings = $derived(draft?.mappings.categoryMappings ?? []);
+	const mappingIssues = $derived(form.mappingIssues);
 	const mappingsRefused = $derived(
 		form.refusals.some((entry) => entry.path === 'mappings' || entry.path === 'classAuthority')
 	);
@@ -735,8 +737,19 @@
 										{#if choice.selected}
 											<tr class="border-b border-lb-rule">
 												<td colspan="4" class="pb-2">
+													{#if mappingIssues[key]}<p role="status" class="text-lb-danger">
+															{mappingIssues[key]}
+														</p>{/if}
 													<ClassOptions
 														{choice}
+														layout={draft.mappings.skeletonMappings.find(
+															(row) => row.sourceCategoryKey === key
+														)?.skeleton ??
+															draft.mappings.taskMappings.find(
+																(row) =>
+																	row.sourceCategoryKey === key &&
+																	row.task.annotationType === 'skeleton'
+															)?.task.skeleton}
 														offered={sourcesFor(draft, key)}
 														onedit={(edit: ClassEdit) => form.editClass(key, edit)}
 													/>
@@ -769,6 +782,17 @@
 										</span>
 										<span class="font-mono text-xs text-lb-muted">{finding.id}</span>
 									</p>
+									{#if finding.blocking}<strong class="text-lb-danger">Blocks import</strong>{/if}
+									{#if form.current && draft}
+										{#key JSON.stringify([userId, jobId, draft.revision, finding.id])}
+											<DiagnosticExamples
+												{jobId}
+												{userId}
+												revision={draft.revision}
+												code={finding.id}
+											/>
+										{/key}
+									{/if}
 									{#if finding.option}
 										{@const option = finding.option}
 										<Field label={copy.choice(option.field)} class="max-w-[24rem]">

@@ -57,3 +57,19 @@ it.each([
 		).toEqual({ ok: false, failure: { kind: 'unexpected', status: 200 } });
 	}
 );
+
+it('rejects import occurrences belonging to another finding or repeated in one page', async () => {
+	const example = {
+		code: 'duplicate',
+		diagnosticId: 'duplicate:1',
+		severity: 'warning',
+		safeSummary: 'Duplicate row'
+	};
+	for (const entries of [[{ ...example, code: 'other' }], [example, example]]) {
+		const api = respondingWith({ diagnostics: entries, total: 4, nextCursor: '2' });
+		expect(await api.imports.diagnostics('job', 'duplicate', undefined, signal)).toEqual({
+			ok: false,
+			failure: { kind: 'unexpected', status: 200 }
+		});
+	}
+});

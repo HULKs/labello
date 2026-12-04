@@ -1,11 +1,16 @@
 import type { ImportAuthority, ImportDraft, ImportPlanRequest } from '#lib/api/contract.js';
 
+import { datasetIdProblem } from './folder.js';
+
 /** Where a class's boxes come from. */
 export type BoxSource = 'direct' | 'keypoints' | 'omit';
 /** Where a class's keypoints come from. */
 export type KeypointSource = 'direct' | 'guide' | 'template' | 'omit';
 
+export type PointState = 'visible' | 'hidden' | 'absent';
+
 export interface TemplatePoint {
+	state?: PointState;
 	name: string;
 	/** Position inside the box, 0 to 1. */
 	x: number;
@@ -14,6 +19,12 @@ export interface TemplatePoint {
 
 /** What the user chose for one class of the folder. Unset fields keep the draft's value. */
 export interface ClassEdit {
+	classId?: string;
+	boxesId?: string;
+	keypointsId?: string;
+	paddingRatio?: number;
+	minimumPixels?: number;
+	includeHidden?: boolean;
 	className?: string;
 	color?: string;
 	selected?: boolean;
@@ -75,7 +86,19 @@ export function choiceOf(draft: ImportDraft, key: string, edit: ClassEdit = {}):
 	const box = policy('bounding_box');
 	const skeleton = policy('skeleton');
 	const className = edit.className ?? category?.className ?? key;
-	const saved = taskOf(draft, key, 'skeleton')?.task.skeleton?.keypoints ?? [];
+	const layout =
+		draft.mappings.skeletonMappings.find((row) => row.sourceCategoryKey === key)?.skeleton ??
+		taskOf(draft, key, 'skeleton')?.task.skeleton;
+	const saved = layout?.keypoints ?? [];
+	const defaults = draft.transformations[key]?.find((entry) => entry.policy === 'keypointEnvelope');
+	const setting = (name: string) =>
+		box?.parameters?.find((entry) => entry.name === name && 'value' in entry);
+	const numberSetting = (name: string, fallback: number) => {
+		const entry = setting(name);
+		return entry && 'value' in entry && typeof entry.value === 'number' ? entry.value : fallback;
+	};
+	const hidden = setting('includeHidden');
+	const classId = edit.classId ?? category?.classId ?? key;
 	const placed = skeleton?.parameters ?? [];
 	// A class that was left out has no rows: it takes the folder's own labels.
 	const fresh = !draft.mappings.geometryMappings.some((row) => row.sourceCategoryKey === key);
@@ -83,6 +106,15 @@ export function choiceOf(draft: ImportDraft, key: string, edit: ClassEdit = {}):
 	const own = (sources: readonly string[]) =>
 		fresh && sources.includes('direct') ? ('direct' as const) : ('omit' as const);
 	return {
+		classId,
+		boxesId: taskOf(draft, key, 'bounding_box')?.task.taskId ?? `bounding_box:${classId}`,
+		keypointsId: taskOf(draft, key, 'skeleton')?.task.taskId ?? `skeleton:${classId}`,
+		paddingRatio: numberSetting('paddingRatio', defaults?.paddingRatio ?? 0),
+		minimumPixels: numberSetting('minimumPixels', defaults?.minimumPixels ?? 1),
+		includeHidden:
+			hidden && 'value' in hidden && typeof hidden.value === 'boolean'
+				? hidden.value
+				: (defaults?.includeHidden ?? false),
 		className,
 		color: category?.color ?? '#808080',
 		selected: category?.selected ?? false,
@@ -104,7 +136,12 @@ export function choiceOf(draft: ImportDraft, key: string, edit: ClassEdit = {}):
 		keypointsName: taskOf(draft, key, 'skeleton')?.task.name ?? `${className} keypoints`,
 		points: saved.map(({ name }) => {
 			const at = placed.find((entry) => entry.name === name);
-			return { name, x: at && 'x' in at ? at.x : 0.5, y: at && 'y' in at ? at.y : 0.5 };
+			return {
+				name,
+				state: at && 'state' in at ? at.state : 'visible',
+				x: at && 'x' in at ? at.x : 0.5,
+				y: at && 'y' in at ? at.y : 0.5
+			};
 		}),
 		...edit
 	};
@@ -152,12 +189,12 @@ export function buildMappings(
 	const geometryMappings: Geometry[] = [];
 	const skeletonMappings: Skeleton[] = [];
 	const categoryMappings = draft.mappings.categoryMappings.map((row) => {
-		const { className, color, selected } = choiceOf(
+		const { classId, className, color, selected } = choiceOf(
 			draft,
 			row.sourceCategoryKey,
 			edits[row.sourceCategoryKey]
 		);
-		return { ...row, className, color, selected };
+		return { ...row, classId, className, color, selected };
 	});
 	for (const { sourceCategoryKey: key, classId, selected } of categoryMappings) {
 		if (!selected) continue;
@@ -165,7 +202,15 @@ export function buildMappings(
 		const offered = sourcesFor(draft, key);
 		const task = (kind: 'boxes' | 'keypoints', name: string): Task => {
 			const known = taskOf(draft, key, typeOf[kind]) ?? newTask(key, classId, typeOf[kind], name);
-			return { ...known, task: { ...known.task, name, classIds: [classId] } };
+			return {
+				...known,
+				task: {
+					...known.task,
+					taskId: kind === 'boxes' ? choice.boxesId : choice.keypointsId,
+					name,
+					classIds: [classId]
+				}
+			};
 		};
 		const row = (
 			source: 'boxes' | 'keypoints',
@@ -184,13 +229,10 @@ export function buildMappings(
 		const boxes = task('boxes', choice.boxesName);
 		if (choice.boxes === 'direct') row('boxes', 'boxes', 'direct');
 		else if (choice.boxes === 'keypoints') {
-			const defaults = (draft.transformations[key] ?? []).find(
-				(entry) => entry.policy === 'keypointEnvelope'
-			);
 			row('keypoints', 'boxes', 'keypoint_envelope_v1', [
-				{ name: 'paddingRatio', value: defaults?.paddingRatio ?? 0 },
-				{ name: 'minimumPixels', value: defaults?.minimumPixels ?? 1 },
-				{ name: 'includeHidden', value: defaults?.includeHidden ?? false }
+				{ name: 'paddingRatio', value: choice.paddingRatio },
+				{ name: 'minimumPixels', value: choice.minimumPixels },
+				{ name: 'includeHidden', value: choice.includeHidden }
 			]);
 		} else if (offered.boxes.includes('direct')) row('boxes', 'boxes', 'omit');
 		if (choice.boxes !== 'omit') taskMappings.push(boxes);
@@ -213,11 +255,18 @@ export function buildMappings(
 			skeletonMappings.push({ ...known, targetTaskId: keypoints.task.taskId });
 			continue;
 		}
+		const layout =
+			draft.mappings.skeletonMappings.find((entry) => entry.sourceCategoryKey === key)?.skeleton ??
+			keypoints.task.skeleton;
+		const names = new Set(choice.points.map((point) => point.name.trim()));
 		const skeleton = {
-			allowAbsent: true,
-			allowHidden: true,
-			edges: [],
-			keypoints: choice.points.map(({ name }) => ({ name: name.trim(), required: false }))
+			allowAbsent: layout?.allowAbsent ?? true,
+			allowHidden: layout?.allowHidden ?? true,
+			edges: layout?.edges.filter((edge) => names.has(edge.from) && names.has(edge.to)) ?? [],
+			keypoints: choice.points.map(({ name }) => ({
+				name: name.trim(),
+				required: layout?.keypoints.find((point) => point.name === name)?.required ?? false
+			}))
 		};
 		const guided = choice.keypoints === 'guide';
 		if (guided) row('boxes', 'keypoints', 'manual_box_guide_v1');
@@ -226,7 +275,12 @@ export function buildMappings(
 				'boxes',
 				'keypoints',
 				'box_relative_template_v1',
-				choice.points.map(({ name, x, y }) => ({ name: name.trim(), x, y, state: 'visible' }))
+				choice.points.map(({ name, x, y, state }) => ({
+					name: name.trim(),
+					x,
+					y,
+					state: state ?? 'visible'
+				}))
 			);
 		taskMappings.push({
 			...keypoints,
@@ -266,8 +320,59 @@ export function editsOf(draft: ImportDraft): Record<string, ClassEdit> {
 			// A class left out has no workflows: importing it again takes the folder's own labels.
 			const edit: ClassEdit = choice.selected
 				? choice
-				: { className: choice.className, color: choice.color, selected: false };
+				: {
+						classId: choice.classId,
+						className: choice.className,
+						color: choice.color,
+						selected: false
+					};
 			return [key, authority ? { ...edit, authority } : edit];
 		})
 	);
+}
+
+/** Validate the selected outputs together. The server applies its configured task limit. */
+export function mappingIssues(
+	draft: ImportDraft,
+	edits: Record<string, ClassEdit>
+): Record<string, string> {
+	const choices = draft.mappings.categoryMappings
+		.map(({ sourceCategoryKey: key }) => ({ key, choice: choiceOf(draft, key, edits[key]) }))
+		.filter((row) => row.choice.selected);
+	const issues = Object.create(null) as Record<string, string>;
+	const classes = new Map<string, string>();
+	const workflows = new Map<string, string>();
+	function id(key: string, value: string, label: string, owners: Map<string, string>) {
+		if (datasetIdProblem(value))
+			issues[key] = `Enter a safe ${label} ID (one path segment, maximum 255 bytes).`;
+		const previous = owners.get(value);
+		if (previous !== undefined)
+			issues[previous] = issues[key] = `The ${label} ID “${value}” is used twice.`;
+		owners.set(value, key);
+	}
+	for (const { key, choice: c } of choices) {
+		id(key, c.classId, 'class', classes);
+		if (!/^#[a-f\d]{6}$/i.test(c.color)) issues[key] = 'Use a six-digit hex color.';
+		if (c.boxes !== 'omit') {
+			id(key, c.boxesId, 'workflow', workflows);
+			if (!c.boxesName.trim()) issues[key] = 'Enter a box workflow name.';
+		}
+		if (c.keypoints !== 'omit') {
+			id(key, c.keypointsId, 'workflow', workflows);
+			if (!c.keypointsName.trim()) issues[key] = 'Enter a keypoint workflow name.';
+		}
+		if (c.boxes === 'keypoints') {
+			if (!Number.isFinite(c.paddingRatio) || c.paddingRatio < 0 || c.paddingRatio > 1)
+				issues[key] = 'Envelope padding must be between 0 and 1.';
+			if (!Number.isInteger(c.minimumPixels) || c.minimumPixels < 1 || c.minimumPixels > 4294967295)
+				issues[key] = 'Minimum envelope padding must be a whole number between 1 and 4294967295.';
+		}
+		if (c.keypoints === 'template') {
+			if (!c.points.some((p) => p.state !== 'absent'))
+				issues[key] = 'Place at least one visible or hidden template point.';
+			if (c.points.some((p) => [p.x, p.y].some((n) => !Number.isFinite(n) || n < 0 || n > 1)))
+				issues[key] = 'Template coordinates must be between 0 and 1.';
+		}
+	}
+	return issues;
 }

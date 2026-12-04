@@ -2334,6 +2334,7 @@ export const newDataset = {
 		finalNeedsExhaustive:
 			'Final ground truth needs every object labeled. Confirm it, or choose review.',
 		noSplit: 'Choose at least one split.',
+		mappingInvalid: 'Check the highlighted class and workflow settings.',
 		repeatedKeypoint: 'Give each keypoint its own name.',
 		noImageFolder: 'Choose the folder that holds the images.',
 		provenanceMissing: 'Say where these labels come from.'

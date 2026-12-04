@@ -14,7 +14,7 @@ import type {
 	PublishImport
 } from '#lib/api/contract.js';
 import { datasetIdProblem, slugify } from './folder.js';
-import { buildMappings, editsOf, repeatedPoint, type ClassEdit } from './mapping.js';
+import { buildMappings, mappingIssues, editsOf, repeatedPoint, type ClassEdit } from './mapping.js';
 import type { SourceFile } from './record.js';
 
 /** The draft routes the form uses, as in `LabelloApi['imports']`. */
@@ -33,6 +33,7 @@ export type FormProblem =
 	| 'notGroundTruth'
 	| 'finalNeedsExhaustive'
 	| 'noSplit'
+	| 'mappingInvalid'
 	| 'repeatedKeypoint'
 	| 'noImageFolder'
 	| 'provenanceMissing';
@@ -338,6 +339,12 @@ export class ImportForm {
 	}
 
 	/** Problems the user can fix before the server is asked, in field order. */
+	get mappingIssues() {
+		return this.draft && this.#sameSource(this.draft)
+			? mappingIssues(this.draft, this.classes)
+			: {};
+	}
+
 	get problems(): FormProblem[] {
 		const problems: FormProblem[] = [];
 		if (!this.name.trim()) problems.push('nameMissing');
@@ -354,6 +361,7 @@ export class ImportForm {
 			this.#chosen.some((entry) => !this.imageRoots[entry.fileId])
 		)
 			problems.push('noImageFolder');
+		if (Object.keys(this.mappingIssues).length) problems.push('mappingInvalid');
 		if (this.#repeatedKeypoint) problems.push('repeatedKeypoint');
 		if (this.#anyFinal && !this.exhaustive) problems.push('finalNeedsExhaustive');
 		if (!this.provenance.trim()) problems.push('provenanceMissing');
