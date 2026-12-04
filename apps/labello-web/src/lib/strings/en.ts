@@ -1726,8 +1726,6 @@ export const admin = {
 		pinnedRemoved: (name: string) => `${name} can’t be removed`,
 		restorePoints: 'Use the saved points',
 		restoreWorkflow: 'Put it back',
-		unrecordable:
-			'Poses can’t be recorded in a workflow added here yet. Ask the server operator before people start.',
 		removeClass: {
 			title: (name: string) => `Remove ${name}?`,
 			/** What the staged removal does to everything else that uses the class. */
