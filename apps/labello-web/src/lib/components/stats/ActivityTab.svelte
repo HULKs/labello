@@ -82,13 +82,22 @@
 			? latest.data.data.series
 			: null
 	);
-	// The range read supplies an opening balance, but no first activity date.
-	// Even a zero balance can follow earlier work, so previous years stay reachable.
+	// Older servers omit this bound. A zero opening balance does not prove that earlier years are empty.
+	const earliest = $derived(
+		view === 'calendar' && period === 'overall' && subject !== ''
+			? latestSeries?.earliestActivityDay
+			: null
+	);
+	const earliestYear = $derived(
+		earliest && /^\d{4}-\d{2}-\d{2}$/.test(earliest) && earliest <= end
+			? earliest.slice(0, 4)
+			: undefined
+	);
 	const start = $derived(end ? firstDay(period, end) : '');
 	const lastYear = $derived(end.slice(0, 4));
-	const firstYear = $derived(period === 'overall' ? '0001' : start.slice(0, 4));
+	const firstYear = $derived(period === 'overall' ? (earliestYear ?? '0001') : start.slice(0, 4));
 	const visibleYear = $derived(
-		year && year >= firstYear && year <= lastYear ? year : start.slice(0, 4)
+		year && year <= lastYear ? year : (earliestYear ?? start.slice(0, 4))
 	);
 	const span = $derived(
 		period === 'overall'
@@ -284,7 +293,11 @@
 			>
 				Next year
 			</Button>
-			<span class="text-sm text-lb-muted"> Earliest activity date unavailable. </span>
+			<span class="text-sm text-lb-muted">
+				{earliestYear
+					? 'Earliest activity: ' + earliest + ' UTC.'
+					: 'Earliest activity date unavailable.'}
+			</span>
 		</div>{/if}
 	{#if summary.isError || (summary.isSuccess && !sample)}<p role="alert">Statistics unavailable.</p>
 		<Button variant="secondary" onclick={() => summary.refetch()}>Retry</Button>

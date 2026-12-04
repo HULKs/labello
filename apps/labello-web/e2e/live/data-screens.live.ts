@@ -127,6 +127,12 @@ test('a named contributor’s chart and calendar match the scoped server history
 	await expect(calendar).toContainText('1 confirmed item · 0 labeled · 1 reviewed');
 	await calendar.getByRole('button', { name: 'Previous day' }).click();
 	await expect(calendar).toContainText('0 confirmed items · 0 labeled · 0 reviewed');
+	await dialog.getByLabel('Period').selectOption('overall');
+	await expect(dialog.getByText(/^Earliest activity: .* UTC/)).toBeVisible();
+	await expect(dialog.getByRole('button', { name: 'Previous year' })).toBeDisabled();
+	await dialog
+		.getByLabel('UTC year')
+		.screenshot({ path: test.info().outputPath('calendar-year.png') });
 	await dialog.getByLabel('Statistics scope').selectOption('all');
 	await expect(dialog.getByRole('radio', { name: 'My activity' })).toBeChecked();
 	await dialog.getByRole('radio', { name: 'Contributor history' }).click();

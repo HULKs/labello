@@ -291,7 +291,11 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   reviewed object is editable. `O` or the Compare control shows the
   submission read-only over the editor, whose undo history survives. The
   Inspector lists changes, return reasons, the decision still in force and
-  the self-review exception. A correction needs a change; its comment has a
+  the self-review exception. It looks up the current round’s submission author for
+  the displayed image and workflow. Missing or unavailable attribution leaves
+  the review controls available. When the selected pass has no work,
+  **Previous** reopens the last eligible review offered by the server. Its
+  decision stays in force until the reviewer submits another. A correction needs a change; its comment has a
   2,000-byte budget, and approving sends none. Nothing can be decided before
   the image is on screen. `Y`/`N` decide directly, except on poses, where `N`
   stays with the points.
@@ -569,7 +573,9 @@ the overlay's URL state.
   The calendar shows confirmed labeling and review activity for the signed-in
   user, everyone in scope or a named contributor. Each cell has the day's
   counts in the date selector and daily table. All time pages by calendar
-  year. When the server omits the earliest date, browsing starts in the
+  year, starting with the first recorded activity for the selected dataset scope
+  and contributor. Choosing a year keeps it selected as the chart refreshes.
+  When the server omits the earliest date, browsing starts in the
   current year and earlier years remain available.
 - Contributor history starts with three people ranked for the chosen metric
   and period. Search by name or select the whole ranking. Each line uses the

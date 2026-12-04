@@ -224,3 +224,115 @@ describe('queue choices at a boundary', () => {
 		]);
 	});
 });
+
+describe('Previous in a review pass without work', () => {
+	it('offers only the latest target, even while another pass has work, and explains an independence refusal', async () => {
+		const selection = {
+			datasetId: 'ds',
+			taskId: 'ball',
+			kind: 'review',
+			variant: 'overview'
+		} as const;
+		const previousReview = { imageId: 'image-1', assignmentId: 'old-lease' };
+		const choices = { workflows: [], exhausted: false, continueWithOtherWorkflows: false };
+		const read = vi.fn().mockResolvedValue({ ok: true, value: { ...choices, previousReview } });
+		const previous = vi.fn().mockResolvedValue({
+			ok: true,
+			value: { outcome: 'blocked', reason: 'independentReviewerRequired' }
+		});
+		const api = {
+			openWorkspace: () => Promise.resolve({ ok: true, value: { workspaceToken: 'tab' } }),
+			acquireWork: () => Promise.resolve({ ok: true, value: { outcome: 'empty' } }),
+			queueChoices: read,
+			previousReview: previous
+		} as unknown as LabelloApi;
+		const work = new WorkCoordinator(api, {
+			origin: 'http://labello.test',
+			channel: () => undefined
+		});
+		work.follow(selection, 'reviewer');
+		work.start(selection);
+		await vi.waitFor(() => expect(work.view.kind).toBe('empty'));
+		await work.queueChoices(selection);
+		expect(work.canReopenReview).toBe(true);
+		read.mockResolvedValueOnce({ ok: true, value: choices });
+		await work.queueChoices(selection, true);
+		expect(work.canReopenReview).toBe(false);
+		work.previous(selection);
+		await work.queueChoices(selection);
+		expect(previous).not.toHaveBeenCalled();
+		work.previous(selection);
+		work.previous(selection);
+		await vi.waitFor(() => expect(work.view.kind).toBe('previousFailed'));
+		expect(previous).toHaveBeenCalledTimes(1);
+		expect(previous.mock.calls[0]?.[0]).toMatchObject({
+			selection: { ...selection, workspaceToken: 'tab' },
+			previousReview
+		});
+		if (work.view.kind !== 'previousFailed') throw new Error('Expected review refusal');
+		expect(work.view.message).toMatch(/another reviewer/i);
+		expect(work.view).not.toHaveProperty('retry');
+	});
+});
+
+describe('Previous receipt recovery', () => {
+	it.each([503, 429, 401, 403])(
+		'retains the original operation after an unanswered reopen and retry status %s',
+		async (status) => {
+			const selection = {
+				datasetId: 'ds',
+				taskId: 'ball',
+				kind: 'review',
+				variant: 'overview'
+			} as const;
+			const previous = vi
+				.fn()
+				.mockResolvedValueOnce({ ok: false, failure: { kind: 'unreachable' } })
+				.mockResolvedValueOnce({
+					ok: false,
+					failure: {
+						kind: 'rejected',
+						status,
+						envelope: { code: 'busy', message: 'Busy', requestId: 'retry-probe', fieldErrors: [] }
+					}
+				})
+				.mockResolvedValueOnce({
+					ok: true,
+					value: { outcome: 'blocked', reason: 'historyBoundary' }
+				});
+			const api = {
+				openWorkspace: () => Promise.resolve({ ok: true, value: { workspaceToken: 'tab' } }),
+				acquireWork: () => Promise.resolve({ ok: true, value: { outcome: 'empty' } }),
+				queueChoices: () =>
+					Promise.resolve({
+						ok: true,
+						value: {
+							workflows: [],
+							exhausted: true,
+							continueWithOtherWorkflows: false,
+							previousReview: { imageId: 'image-1', assignmentId: 'old-lease' }
+						}
+					}),
+				previousReview: previous
+			} as unknown as LabelloApi;
+			const work = new WorkCoordinator(api, {
+				origin: 'http://labello.test',
+				channel: () => undefined
+			});
+			work.follow(selection, 'reviewer');
+			work.start(selection);
+			await vi.waitFor(() => expect(work.view.kind).toBe('empty'));
+			await work.queueChoices(selection);
+			for (let attempt = 0; attempt < 2; attempt++) {
+				work.previous(selection);
+				await vi.waitFor(() => expect(work.view.kind).toBe('previousFailed'));
+				expect(work.canReopenReview).toBe(true);
+			}
+			work.previous(selection);
+			await vi.waitFor(() => expect(previous).toHaveBeenCalledTimes(3));
+			expect(previous.mock.calls[1]?.[0]).toEqual(previous.mock.calls[0]?.[0]);
+			expect(previous.mock.calls[2]?.[0]).toEqual(previous.mock.calls[0]?.[0]);
+			await vi.waitFor(() => expect(work.canReopenReview).toBe(false));
+		}
+	);
+});

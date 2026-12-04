@@ -29,6 +29,8 @@ import type {
 	ErrorEnvelope,
 	ObjectSource,
 	QueueChoices,
+	PreviousReviewOutcome,
+	ReviewSubmitter,
 	SessionEvent,
 	SessionInfo
 } from './contract.js';
@@ -688,6 +690,45 @@ function decodeTarget(value: unknown): WorkspaceTarget {
 			assignmentId: text(item.assignmentId, 'workspace target')
 		}
 	};
+}
+
+export function decodePreviousReview(value: unknown): PreviousReviewOutcome {
+	const result = record(value, 'previous review response');
+	if (result.outcome === 'blocked')
+		return {
+			outcome: 'blocked',
+			reason: member(
+				result.reason,
+				{ historyBoundary: true, independentReviewerRequired: true },
+				'review history boundary'
+			)
+		};
+	if (result.outcome === 'navigated')
+		return {
+			outcome: 'navigated',
+			receipt: decodeReceipt(result.receipt),
+			target: decodeTarget(result.target)
+		};
+	throw new ContractMismatch('previous review response');
+}
+
+export function decodeReviewSubmitters(value: unknown, image: string): ReviewSubmitter[] {
+	if (!Array.isArray(value)) throw new ContractMismatch('review submitters');
+	const tasks = new Set<string>();
+	return value.map((raw) => {
+		const row = record(raw, 'review submitter');
+		const taskId = text(row.taskId, 'submitter task');
+		if (row.imageId !== image || tasks.has(taskId))
+			throw new ContractMismatch('review submitter identity');
+		tasks.add(taskId);
+		return {
+			imageId: image,
+			taskId,
+			userId: text(row.userId, 'submitter user'),
+			githubLogin: row.githubLogin == null ? null : text(row.githubLogin, 'public login'),
+			githubUserId: row.githubUserId == null ? null : text(row.githubUserId, 'public avatar')
+		};
+	});
 }
 
 export function decodeCommandOutcome(value: unknown): AnnotationCommandOutcome {

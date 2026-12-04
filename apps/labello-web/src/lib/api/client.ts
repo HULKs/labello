@@ -9,6 +9,9 @@ import type {
 	DatasetSummary,
 	LabelloPaths,
 	QueueBoundary,
+	PreviousReview,
+	PreviousReviewOutcome,
+	ReviewSubmitter,
 	QueueChoices,
 	SessionInfo,
 	TakeoverResult,
@@ -28,6 +31,8 @@ import {
 	decodeDatasets,
 	decodeNothing,
 	decodeQueueChoices,
+	decodePreviousReview,
+	decodeReviewSubmitters,
 	decodeSessionInfo,
 	decodeTakeover,
 	decodeWorkspaceItem,
@@ -76,6 +81,12 @@ export interface LabelloApi extends Administration, Resources {
 	releaseWork(target: WorkspaceTarget, options?: { keepalive?: boolean }): Promise<ApiResult<null>>;
 	leaveWork(body: WorkspaceDeparture): Promise<ApiResult<null>>;
 	workCommand(body: AnnotationCommand): Promise<ApiResult<AnnotationCommandOutcome>>;
+	previousReview(body: PreviousReview): Promise<ApiResult<PreviousReviewOutcome>>;
+	reviewSubmitters(
+		dataset: string,
+		image: string,
+		signal: AbortSignal
+	): Promise<ApiResult<ReviewSubmitter[]>>;
 	/** Ranked workflows and an optional switch at an item boundary (A1). Never claims. */
 	queueChoices(body: QueueBoundary): Promise<ApiResult<QueueChoices>>;
 	/** Kind and conversion descriptors; the editor registry resolves against them. */
@@ -165,6 +176,19 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 		leaveWork: (body) => watched(settle(() => client.POST('/work/leave', { body }), decodeNothing)),
 		workCommand: (body) =>
 			watched(settle(() => client.POST('/work/command', { body }), decodeCommandOutcome)),
+		previousReview: (body) =>
+			watched(settle(() => client.POST('/work/review-previous', { body }), decodePreviousReview)),
+		reviewSubmitters: (dataset_id, image_id, signal) =>
+			watched(
+				settle(
+					() =>
+						client.GET('/datasets/{dataset_id}/images/{image_id}/review-submitters', {
+							params: { path: { dataset_id, image_id } },
+							signal
+						}),
+					(value) => decodeReviewSubmitters(value, image_id)
+				)
+			),
 		queueChoices: (body) =>
 			watched(settle(() => client.POST('/work/queue-choices', { body }), decodeQueueChoices)),
 		capabilities: () => settle(() => client.GET('/capabilities'), decodeCapabilities),
