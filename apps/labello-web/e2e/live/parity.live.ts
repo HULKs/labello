@@ -109,19 +109,31 @@ test('the outstanding v3 review is completed through the current Overview', asyn
 		if (operations.length === 1) {
 			expect((await route.fetch()).ok()).toBe(true);
 			await route.abort('failed');
+		} else if (operations.length === 2) {
+			await route.fulfill({
+				status: 503,
+				json: { code: 'busy', message: 'Busy', requestId: 'retry-probe', fieldErrors: [] }
+			});
 		} else await route.continue();
 	});
 	await previous.click();
 	const redisplayed = page.waitForResponse(
 		(response) => response.url().endsWith('/api/work/display') && response.ok()
 	);
+	const busy = page.waitForResponse(
+		(response) => response.url().endsWith('/api/work/review-previous') && response.status() === 503
+	);
+	await page.getByRole('button', { name: 'Retry Previous' }).click();
+	await busy;
+	await expect(page.getByRole('button', { name: 'Retry Previous' })).toBeVisible();
 	await page.getByRole('button', { name: 'Retry Previous' }).click();
 	expect(await (await redisplayed).json()).toMatchObject({
 		editor: { review: { effectiveDecision: 'approved' } }
 	});
 	await expect(approve).toHaveAttribute('aria-disabled', 'false');
-	expect(operations).toHaveLength(2);
+	expect(operations).toHaveLength(3);
 	expect(operations[1]).toBe(operations[0]);
+	expect(operations[2]).toBe(operations[0]);
 	await expect(page.getByTestId('work-item')).toBeVisible();
 });
 

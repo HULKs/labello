@@ -1,5 +1,5 @@
 import type { ApiFailure, ApiResult, LabelloApi } from '#lib/api/client.js';
-import { outcomeUnknown } from '#lib/api/errors.js';
+import { outcomeUnknown, refusedAgain } from '#lib/api/errors.js';
 import type {
 	AnnotationBlockReason,
 	AnnotationCommand,
@@ -952,6 +952,7 @@ export class WorkCoordinator {
 		const token = this.#visit.token;
 		if (!selection || !this.isActive(selection) || kindOf(selection) !== 'review' || !token) return;
 		const offer = this.#previousOffer;
+		const retrying = this.view.kind === 'previousFailed' && !!this.view.retry;
 		const body: PreviousReview | undefined =
 			this.view.kind === 'previousFailed'
 				? this.view.retry
@@ -976,7 +977,7 @@ export class WorkCoordinator {
 			const result = await this.#resume(epoch, this.#api.previousReview(body));
 			if (result === obsolete) return;
 			if (!result.ok) {
-				this.view = outcomeUnknown(result.failure)
+				this.view = (retrying ? !refusedAgain(result.failure) : outcomeUnknown(result.failure))
 					? {
 							kind: 'previousFailed',
 							message: 'The reopen request may have succeeded. Retry to recover its receipt.',

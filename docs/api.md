@@ -1171,7 +1171,9 @@ result includes a receipt and workspace target for `/work/display`. A
 `blocked` result supplies `historyBoundary` or `independentReviewerRequired`.
 A changed target, closed workspace, occupied lease, or active source cursor
 returns 409. An identical committed request returns its recorded navigation
-receipt. Reopening retains the completed review in history.
+receipt. After an unanswered reopen, clients retain that operation ID across
+transient receipt-retrieval failures while the same owner and workspace remain
+active. Reopening retains the completed review in history.
 
 `POST /work/command` requires the assignment role (annotator or reviewer), CSRF, a workspace
 target with lease generation, an operation ID, an expected revision and a typed
