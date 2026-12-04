@@ -116,6 +116,7 @@
 	import WorkFeedback from './WorkFeedback.svelte';
 	import WorkflowChooser from './WorkflowChooser.svelte';
 	import WorkflowPanel from './WorkflowPanel.svelte';
+	import ReviewSubmitter from './ReviewSubmitter.svelte';
 	import WorkInspector from './WorkInspector.svelte';
 
 	/**
@@ -593,8 +594,9 @@
 				}
 	);
 	offerAction('previous', {
-		run: () => work.decide(passable, { kind: 'previous' }),
-		enabled: () => canPass && !!editorProjection?.history.previous
+		run: () => work.previous(selection, passable),
+		enabled: () =>
+			(started && work.canReopenReview) || (canPass && !!editorProjection?.history.previous)
 	});
 	offerAction('skip', {
 		run: () => work.decide(passable, { kind: 'skip' }),
@@ -947,6 +949,15 @@
 			{canCreate}
 		>
 			{#snippet notices()}
+				{#if kind === 'review' && seen}
+					<ReviewSubmitter
+						{datasetId}
+						imageId={shown.imageId}
+						taskId={shown.taskId}
+						assignmentId={shown.assignmentId}
+						revision={shown.revision}
+					/>
+				{/if}
 				{#if kindReadOnly}
 					<p class="px-4 text-sm text-lb-muted" role="note">
 						{editing?.status === 'readOnly' ? editing.message : workspace.readOnlyKind}
@@ -1189,6 +1200,16 @@
 							>
 								{#snippet actions()}
 									<OfferedActionButton id="checkForWork" run={() => work.checkAgain(selection)} />
+								{/snippet}
+							</OutcomeNotice>
+						{:else if view.kind === 'previousFailed'}
+							<OutcomeNotice state="warning" title="Previous review" body={view.message}>
+								{#snippet actions()}
+									{#if view.retry}<ActionButton id="previous" label="Retry Previous" />
+									{:else}<OfferedActionButton
+											id="checkForWork"
+											run={() => work.checkAgain(selection)}
+										/>{/if}
 								{/snippet}
 							</OutcomeNotice>
 						{:else if view.kind === 'blocked'}

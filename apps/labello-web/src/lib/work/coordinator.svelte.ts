@@ -1,5 +1,5 @@
 import type { ApiFailure, ApiResult, LabelloApi } from '#lib/api/client.js';
-import { outcomeUnknown } from '#lib/api/errors.js';
+import { outcomeUnknown, refusedAgain } from '#lib/api/errors.js';
 import type {
 	AnnotationBlockReason,
 	AnnotationCommand,
@@ -8,6 +8,7 @@ import type {
 	ErrorEnvelope,
 	ExclusionCategory,
 	QueueChoices,
+	PreviousReview,
 	WorkKind,
 	WorkPass,
 	WorkspaceDeparture,
@@ -127,6 +128,7 @@ export type WorkView =
 	/** Another tab of this account holds the item. It is shown read-only with Take over. */
 	| { kind: 'readOnly'; item: WorkspaceItem; takeover: Takeover }
 	| { kind: 'empty' }
+	| { kind: 'previousFailed'; message: string; retry?: PreviousReview }
 	| { kind: 'blocked'; reason: ClaimBlockReason }
 	| { kind: 'retryLater'; attempt: number }
 	| { kind: 'failed'; failure: ApiFailure };
@@ -476,6 +478,10 @@ export class WorkCoordinator {
 	/** Intent given before the route arrived, such as the start form's submit. */
 	#intent: WorkflowSelection | undefined;
 	#epoch = 0;
+	#previousOffer = $state.raw<
+		{ epoch: number; target: PreviousReview['previousReview'] } | undefined
+	>();
+	#choicesRequest = 0;
 	#cancelRetry: (() => void) | undefined;
 	/** The queue choices asked for at the latest boundary. */
 	#asked: { boundary: number; answer: Promise<ApiResult<QueueChoices>> } | undefined;
@@ -931,6 +937,90 @@ export class WorkCoordinator {
 		void this.#enqueueInput(() => this.#send(this.#epoch, current, body));
 	}
 
+	get canReopenReview() {
+		return (
+			(this.view.kind === 'empty' && this.#previousOffer?.epoch === this.#epoch) ||
+			(this.view.kind === 'previousFailed' && !!this.view.retry)
+		);
+	}
+
+	previous(selection: WorkflowSelection | undefined, displayed?: DisplayedItem): void {
+		if (this.view.kind === 'claimed') {
+			this.decide(displayed, { kind: 'previous' });
+			return;
+		}
+		const token = this.#visit.token;
+		if (!selection || !this.isActive(selection) || kindOf(selection) !== 'review' || !token) return;
+		const offer = this.#previousOffer;
+		const retrying = this.view.kind === 'previousFailed' && !!this.view.retry;
+		const body: PreviousReview | undefined =
+			this.view.kind === 'previousFailed'
+				? this.view.retry
+				: this.canReopenReview && offer
+					? {
+							selection: {
+								datasetId: selection.datasetId,
+								taskId: selection.taskId,
+								kind: 'review',
+								variant: passOf(selection),
+								workspaceToken: token
+							},
+							previousReview: offer.target,
+							operationId: this.#newOperationId()
+						}
+					: undefined;
+		if (!body) return;
+		const epoch = this.#beginAcquire();
+		this.view = { kind: 'acquiring' };
+		void this.#enqueue(async () => {
+			if (epoch !== this.#epoch) return;
+			const result = await this.#resume(epoch, this.#api.previousReview(body));
+			if (result === obsolete) return;
+			if (!result.ok) {
+				this.view = (retrying ? !refusedAgain(result.failure) : outcomeUnknown(result.failure))
+					? {
+							kind: 'previousFailed',
+							message: 'The reopen request may have succeeded. Retry to recover its receipt.',
+							retry: body
+						}
+					: {
+							kind: 'previousFailed',
+							message:
+								'The previous review is unavailable. Choose Check again to refresh this pass.'
+						};
+				return;
+			}
+			const outcome = result.value;
+			if (outcome.outcome === 'blocked') {
+				this.view = { kind: 'previousFailed', message: copy.commandBlocked[outcome.reason] };
+				return;
+			}
+			const { target, receipt } = outcome;
+			if (
+				receipt.operationId !== body.operationId ||
+				target.workspaceToken !== token ||
+				target.kind !== 'review' ||
+				target.item.datasetId !== selection.datasetId ||
+				target.item.taskId !== selection.taskId ||
+				target.item.imageId !== body.previousReview.imageId
+			) {
+				this.view = {
+					kind: 'previousFailed',
+					message:
+						'The server returned a different review. Choose Check again to refresh this pass.'
+				};
+				return;
+			}
+			await this.#display(
+				epoch,
+				selection,
+				token,
+				{ ...target.item, generation: target.generation },
+				copy.decisions.previous
+			);
+		});
+	}
+
 	/**
 	 * The account's queue choices for the active workflow at an item boundary
 	 * (A1): ranked workflows, an optional switch and exhaustion. `stayHere`
@@ -945,13 +1035,25 @@ export class WorkCoordinator {
 		if (!token) return undefined;
 		const asked = this.#asked;
 		const atBoundary = asked?.boundary === this.boundaries && this.view.kind !== 'empty';
-		if (!stayHere) {
-			return asked && atBoundary ? asked.answer : this.#askChoices(selection, token, false);
+		// If another item is already displayed, carry Stay here to the next boundary.
+		if (stayHere && this.view.kind === 'claimed') this.#staying = { ...selection };
+		const epoch = this.#epoch;
+		const request = ++this.#choicesRequest;
+		this.#previousOffer = undefined;
+		const result = await (!stayHere && asked && atBoundary
+			? asked.answer
+			: this.#askChoices(selection, token, stayHere));
+		if (
+			epoch === this.#epoch &&
+			request === this.#choicesRequest &&
+			this.view.kind === 'empty' &&
+			kindOf(selection) === 'review' &&
+			result.ok &&
+			result.value.previousReview
+		) {
+			this.#previousOffer = { epoch, target: result.value.previousReview };
 		}
-		// The server takes Stay here only before the next item opens. If one is open
-		// already, the next boundary carries it.
-		if (this.view.kind === 'claimed') this.#staying = { ...selection };
-		return this.#askChoices(selection, token, true);
+		return result;
 	}
 
 	/**
@@ -1495,7 +1597,7 @@ export class WorkCoordinator {
 		epoch: number,
 		selection: WorkflowSelection,
 		token: string,
-		claimed: WorkspaceItem,
+		claimed: Pick<WorkspaceItem, 'taskId' | 'imageId' | 'assignmentId' | 'generation'>,
 		announce?: string
 	): Promise<void> {
 		const target: WorkspaceTarget = {
@@ -1817,8 +1919,7 @@ export class WorkCoordinator {
 			{
 				...observed,
 				assignmentId: result.value.assignmentId,
-				generation: result.value.generation,
-				writable: true
+				generation: result.value.generation
 			},
 			copy.takeover.done
 		);
@@ -2503,8 +2604,7 @@ export class WorkCoordinator {
 					...current.item,
 					imageId: item.imageId,
 					assignmentId: item.assignmentId,
-					generation: outcome.target.generation,
-					writable: true
+					generation: outcome.target.generation
 				},
 				kind === 'previous' ? copy.decisions.previous : copy.decisions.forward
 			);
