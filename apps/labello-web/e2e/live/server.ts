@@ -113,7 +113,7 @@ export default async function startLabelloServer(): Promise<() => Promise<void>>
 		encoding: 'utf8',
 		stdio: ['ignore', 'pipe', 'inherit']
 	}).trim();
-	process.env.LABELLO_E2E_BASELINE_CAPTURE = join(frozen, 'labello-replay-capture');
+	process.env.LABELLO_E2E_BASELINE_CAPTURE ??= join(frozen, 'labello-replay-capture');
 	let stop = await start(join(frozen, 'labello-server'));
 	try {
 		await seedUpgradeable();
