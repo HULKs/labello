@@ -10,7 +10,7 @@ import type { EditorAnnotation, EditorChange, WorkKind, WorkspaceItem } from '#l
 import type { Size } from '#lib/canvas/geometry.js';
 import type { BoxDraft } from '#lib/canvas/tools/box/model.js';
 import type { SlotLabels } from '#lib/canvas/tools/pose/template.js';
-import type { WorkContent } from '../content.js';
+import { editSource, type WorkContent } from '../content.js';
 
 export interface SceneInput {
 	item: WorkspaceItem;
@@ -59,7 +59,7 @@ export interface SceneAdapter<Draft = unknown> {
  * always is.
  */
 export const draftsOneObject = (input: SceneInput): boolean =>
-	input.kind === 'annotation' && !!input.item.source;
+	input.kind === 'annotation' && !!editSource(input.item);
 
 /** The persisted annotation a review's Objects pass is about; undefined in Overview. */
 export function reviewedId(input: SceneInput): string | undefined {

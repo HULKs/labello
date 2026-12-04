@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { BoxEditor } from '#lib/canvas/tools/box/editor.svelte.js';
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { goto } from '$app/navigation';
@@ -103,6 +104,14 @@
 	import SwitchSuggestion from './SwitchSuggestion.svelte';
 	import TutorialDialog from './TutorialDialog.svelte';
 	import ImageConversion from './ImageConversion.svelte';
+	import { discoveryCommand, rapidDiscovery } from '#lib/work/discoveries.js';
+	import {
+		workflowFocus,
+		observeFocus,
+		predictionConfidence,
+		companionsFor,
+		pendingCompanions
+	} from '#lib/work/display-context.js';
 	import WorkCanvas from './WorkCanvas.svelte';
 	import WorkFeedback from './WorkFeedback.svelte';
 	import WorkflowChooser from './WorkflowChooser.svelte';
@@ -150,9 +159,26 @@
 		reads ??
 		datasetQueries(
 			() => datasetId,
-			() => feedbackImage
+			() => feedbackImage,
+			() => kind === 'annotation'
 		);
 	const schema = $derived(data.schema.data);
+	const focusWindow = $derived(
+		kind === 'annotation' && data.focus?.isSuccess
+			? workflowFocus(data.focus.data, datasetId)
+			: undefined
+	);
+	let focus = $state<ReturnType<typeof workflowFocus>>();
+	$effect(() =>
+		observeFocus(
+			focusWindow,
+			data.focus?.dataUpdatedAt,
+			(active) => (focus = active),
+			() => {
+				void data.focus?.refetch();
+			}
+		)
+	);
 
 	// --- what the route shows ---------------------------------------------------
 
@@ -300,6 +326,7 @@
 			confirmation?.kind !== 'sending' &&
 			// A lost answer leaves one command: Retry of that decision.
 			confirmation?.kind !== 'unreachable' &&
+			confirmation?.kind !== 'refreshDiscovery' &&
 			confirmation?.kind !== 'conflict'
 	);
 	const canDecide = $derived(canPass && !!seen);
@@ -326,6 +353,15 @@
 
 	let picked = $state<{ assignment: string; output: string; version: number }>();
 	const imageConversion = $derived(editorProjection?.conversion);
+	const cleanOverview = $derived(
+		kind === 'annotation' &&
+			pass === 'overview' &&
+			correctable &&
+			canDecide &&
+			!editorProjection?.guide &&
+			local?.kind === 'overview' &&
+			local.changes.length === 0
+	);
 	const guideNumbers = $derived(
 		new Map(
 			imageConversion?.guides.map((guide, index) => [guide.disposition.objectGroupId, index + 1])
@@ -409,22 +445,70 @@
 			work.edit(target, withDisposition(local, disposition, replacement));
 	}
 
+	const discoveryOverview = $derived(
+		kind === 'annotation' && shown?.variant === 'overview' && !!imageConversion && !guide
+	);
+	const pendingDiscovery = $derived(
+		discoveryOverview && local?.kind === 'overview' ? local.changes[0] : undefined
+	);
+	const discoveryAction = $derived(
+		pendingDiscovery?.kind === 'remove'
+			? 'removeDiscovery'
+			: pendingDiscovery?.kind === 'edit'
+				? 'editDiscovery'
+				: 'saveDiscovery'
+	);
+	let rapidPlacement: ReturnType<typeof rapidDiscovery>;
+	function editCanvas(content: WorkContent) {
+		const rapid = discoveryOverview && seen && shown && rapidDiscovery(shown, local, content);
+		work.edit(target, content);
+		if (rapid && canDecide) {
+			rapidPlacement = rapid;
+			try {
+				actions.activate(discoveryAction);
+			} finally {
+				rapidPlacement = undefined;
+			}
+		}
+	}
+	const linked = $derived(kind === 'annotation' && seen && shown ? companionsFor(shown) : []);
+	const pendingBoxes = $derived(linked.length && shown ? pendingCompanions(shown, local) : []);
+	const selectedBox = $derived(editor instanceof BoxEditor ? editor.selectedId : undefined);
+	const selectedPending = $derived(
+		pendingBoxes.find(({ box }) => box.annotationId === selectedBox)?.box
+	);
+	const nextBox = $derived(pass === 'overview' ? pendingBoxes[0]?.box : undefined);
+	const savedBoxes = $derived(!!draft && draft.sequence <= draft.serverSequence);
+	offerAction('nextCompanionGuide', {
+		enabled: () => canDecide && !!nextBox && !selectedPending && savedBoxes,
+		run: () => {
+			if (!(editor instanceof BoxEditor) || !nextBox) return;
+			editor.select(nextBox.annotationId);
+			controller.focus(editor.selected?.rect);
+		}
+	});
 	const primary = $derived<ActionId>(
 		kind === 'review'
 			? reviewChanged
 				? 'submitCorrection'
 				: 'approve'
-			: converting
-				? 'saveObject'
-				: pass === 'overview' && task?.guideTaskId
-					? 'submitImage'
-					: pass === 'overview'
-						? objectCount === 0
-							? 'confirmNoObjects'
-							: task?.review === 'approval'
-								? 'submitAndNext'
-								: 'confirmAndNext'
-						: 'confirmAndNext'
+			: nextBox
+				? 'nextCompanionGuide'
+				: linked.length && !pendingBoxes.length
+					? 'submitAndNext'
+					: pendingDiscovery
+						? discoveryAction
+						: converting
+							? 'saveObject'
+							: pass === 'overview' && task?.guideTaskId
+								? 'submitImage'
+								: pass === 'overview'
+									? objectCount === 0
+										? 'confirmNoObjects'
+										: task?.review === 'approval'
+											? 'submitAndNext'
+											: 'confirmAndNext'
+									: 'confirmAndNext'
 	);
 	const primaries: ActionId[] = [
 		'saveObject',
@@ -437,6 +521,8 @@
 	];
 	const canConclude = $derived(
 		canDecide &&
+			!pendingBoxes.length &&
+			(!pendingDiscovery || (!!shown && !!discoveryCommand(shown, pendingDiscovery))) &&
 			!reviewBlocked &&
 			!unfinished &&
 			!(kind === 'review' && reviewChanged && commentTooLong)
@@ -444,6 +530,18 @@
 	for (const id of primaries) {
 		offerAction(id, {
 			run: () => work.confirm(seen),
+			enabled: () => canConclude && primary === id
+		});
+	}
+	for (const id of ['saveDiscovery', 'editDiscovery', 'removeDiscovery'] as const) {
+		offerAction(id, {
+			run: () =>
+				pendingDiscovery &&
+				work.decide(seen, {
+					kind: 'saveDiscovery',
+					localId: rapidPlacement?.saving ?? pendingDiscovery.annotationId,
+					next: rapidPlacement?.next
+				}),
 			enabled: () => canConclude && primary === id
 		});
 	}
@@ -788,21 +886,25 @@
 	]);
 
 	const unavailable = $derived(
-		claimed?.displayed && unfinished
-			? unfinished
-			: claimed && reviewBlocked
-				? workspace.review.blocked[reviewBlocked]
-				: claimed && kind === 'review' && reviewChanged && commentTooLong
-					? workspace.review.comment.tooLong(commentLimit)
-					: claimed?.displayed && !seen && !undrawable
-						? workspace.unavailable.opening
-						: claimed || !selection
-							? undefined
-							: readOnly
-								? workspace.unavailable.readOnly
-								: started
-									? workspace.unavailable.waiting
-									: workspace.unavailable.notStarted
+		selectedPending
+			? 'Draw or delete the selected companion box before continuing.'
+			: nextBox && !savedBoxes
+				? 'Saving the box before opening the next guide.'
+				: claimed?.displayed && unfinished
+					? unfinished
+					: claimed && reviewBlocked
+						? workspace.review.blocked[reviewBlocked]
+						: claimed && kind === 'review' && reviewChanged && commentTooLong
+							? workspace.review.comment.tooLong(commentLimit)
+							: claimed?.displayed && !seen && !undrawable
+								? workspace.unavailable.opening
+								: claimed || !selection
+									? undefined
+									: readOnly
+										? workspace.unavailable.readOnly
+										: started
+											? workspace.unavailable.waiting
+											: workspace.unavailable.notStarted
 	);
 	const progress = $derived(completionCounts(data.progress.data));
 	const moved = $derived(!!draft && isPrediction && !sameContent(draft.local, draft.original));
@@ -820,6 +922,7 @@
 			{datasetId}
 			{selection}
 			{choices}
+			{focus}
 			{palette}
 			onopen={openWorkflow}
 		/>
@@ -835,7 +938,9 @@
 			{editor}
 			image={source.original}
 			{palette}
-			source={guide ? undefined : shown.source}
+			source={seen && !guide ? shown.source : undefined}
+			confidence={seen ? predictionConfidence(shown) : undefined}
+			companions={seen && kind === 'annotation' ? pendingBoxes.map(({ guide }) => guide) : []}
 			{moved}
 			classIds={task?.classIds ?? editorProjection?.classIds ?? []}
 			bind:newClass
@@ -862,6 +967,21 @@
 						</Button>
 					</p>
 				{/if}
+				{#if pass === 'objects' && seen && selectedPending && canDecide}
+					<div class="px-4">
+						<OfferedActionButton
+							id="deleteCompanionBox"
+							label="Delete box and continue"
+							run={() =>
+								selectedPending &&
+								work.decide(seen, {
+									kind: 'deleteCompanionBox',
+									annotationId: selectedPending.annotationId,
+									expectedVersion: selectedPending.version
+								})}
+						/>
+					</div>
+				{/if}
 				{#if guide}
 					<GuidePanel
 						{guide}
@@ -871,12 +991,20 @@
 							''}
 					/>
 				{/if}
-				{#if imageConversion && seen}<ImageConversion
-						image={imageConversion}
-						selectable={canPick}
-						selected={overviewGuide?.outputId}
-						onselect={pickGuide}
-					/>{/if}
+				{#if imageConversion && seen}{#key JSON.stringify( [seen.selection, seen.assignmentId, shown.generation, shown.revision, seen.baseline] )}<ImageConversion
+							image={imageConversion}
+							selectable={canPick}
+							selected={overviewGuide?.outputId}
+							onselect={pickGuide}
+							commands={{
+								work,
+								seen,
+								revisit:
+									!!cleanOverview && !!editorProjection?.capabilities.includes('revisitGuide'),
+								reconcile:
+									!!cleanOverview && !!editorProjection?.capabilities.includes('reconcileCompanion')
+							}}
+						/>{/key}{/if}
 				{#if dispositions.length}
 					<div class="px-4">
 						<DispositionList
@@ -1018,7 +1146,7 @@
 					<div
 						class="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto px-4 py-6 sm:px-10 sm:py-12"
 					>
-						<StrandedChanges {work} {selection} />
+						<StrandedChanges {work} {selection} {seen} />
 						{#if !selection}
 							<WorkflowChooser {kind}>
 								{@render workflowList()}
@@ -1110,7 +1238,7 @@
 						data-testid="work-item"
 						data-image={shown.imageId}
 					>
-						<StrandedChanges {work} {selection} />
+						<StrandedChanges {work} {selection} {seen} />
 						{#if readOnly}
 							<div class="border-b border-lb-rule bg-lb-surface px-4 py-3">
 								<OutcomeNotice
@@ -1157,7 +1285,7 @@
 										{className}
 										bind:editor
 										bind:displayed
-										onedit={(content: WorkContent) => work.edit(target, content)}
+										onedit={editCanvas}
 									>
 										{#snippet status({ phase })}
 											<div class="absolute inset-0 grid place-items-center p-6 text-center">
