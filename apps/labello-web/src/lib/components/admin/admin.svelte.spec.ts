@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Component, ComponentProps } from 'svelte';
+import { settled, type Component, type ComponentProps } from 'svelte';
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { ConfigurationEditor } from '#lib/admin/configuration-editor.svelte.js';
@@ -310,9 +310,10 @@ describe('template edits across a local configuration save', () => {
 					value: { ...body, expectedRevision: resource.expectedRevision }
 				});
 			};
-			const write = vi.fn(() =>
-				Promise.resolve({ ok: true as const, value: structuredClone(resource) })
-			);
+			const write = vi.fn(() => {
+				resource = { ...resource, expectedRevision: 'after-template-save' };
+				return Promise.resolve({ ok: true as const, value: structuredClone(resource) });
+			});
 			api.templates.save = write;
 			await render(DataHarness<ComponentProps<typeof AdminHarness>>, {
 				component: AdminHarness,
@@ -359,6 +360,13 @@ describe('template edits across a local configuration save', () => {
 				}),
 				expect.any(AbortSignal)
 			);
+			await expect.element(page.getByText('Template saved.', { exact: true })).toBeVisible();
+			const reread = vi.spyOn(api.templates, 'read');
+			editor.receive({ ...editor.baseline!, expectedRevision: 'after-template-save' });
+			await settled();
+			await expect.element(page.getByRole('button', { name: 'Save template' })).toBeDisabled();
+			await expect.element(page.getByText('Template saved.', { exact: true })).toBeVisible();
+			expect(reread).not.toHaveBeenCalled();
 		}
 	);
 });

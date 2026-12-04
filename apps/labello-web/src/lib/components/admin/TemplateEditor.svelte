@@ -84,7 +84,12 @@
 			!needsReload &&
 			dataset.isAdmin
 		) {
-			void refreshRevision(revision);
+			if (revision === read.expectedRevision) {
+				// The template receipt already verified this configuration revision.
+				checkedConfiguration = revision;
+			} else {
+				void refreshRevision(revision);
+			}
 		}
 	});
 	async function refreshRevision(revision: string) {
