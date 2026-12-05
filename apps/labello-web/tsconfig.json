@@ -11,6 +11,7 @@
 		"src",
 		"e2e",
 		"scripts",
+		"static/theme.js",
 		"vite.config.ts",
 		"prettier.config.js",
 		"eslint.config.js",

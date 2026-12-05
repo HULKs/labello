@@ -630,7 +630,7 @@ export const overlays = {
 	statisticsDescription:
 		'Image completeness, the leaderboard and daily activity, sampled by the server.',
 	settings: 'Settings',
-	settingsDescription: 'Your keyboard shortcuts and preferences. They follow your account.'
+	settingsDescription: 'Keyboard shortcuts and work preferences follow your account.'
 };
 
 export const pending = {
@@ -1915,6 +1915,8 @@ const configurationErrors: Record<
 
 /** Account settings: shortcuts and preferences. */
 export const settings = {
+	theme: 'Color theme',
+	themeHelp: 'Applies immediately in this browser.',
 	loadFailed: 'Couldn’t load your settings.',
 	retry: 'Try again',
 	work: 'Work',

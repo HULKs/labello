@@ -291,7 +291,8 @@
 {#if pointTag}
 	<div
 		bind:offsetWidth={pointTagWidth}
-		class="absolute flex h-[22px] items-center rounded-mark border border-black bg-lb-ink px-1.5 text-xs leading-none font-bold whitespace-nowrap text-lb-class-ink"
+		class="absolute flex h-[22px] items-center rounded-mark border border-black px-1.5 text-xs leading-none font-bold whitespace-nowrap text-lb-class-ink"
+		style:background-color={palette.strokes.guide.color}
 		style:top="{pointTag.top}px"
 		style:left="{pointTag.left}px"
 		data-testid="point-tag"

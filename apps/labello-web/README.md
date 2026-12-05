@@ -32,7 +32,9 @@ is for developers. The [documentation index](../../docs/README.md) lists the use
   user moved to. The workspace shows, and decides on, only the object of the
   workflow on the current route.
 - **Styling** is Tailwind v4 with shadcn-svelte (Bits UI) components wired to
-  the Touchline tokens in `src/app.css`. Dark only. Product strings live in
+  the Touchline palettes in `static/themes.css` and semantic utilities in
+  `src/app.css`. Settings applies a browser-local color theme immediately.
+  Graphite is the default. Product strings live in
   `src/lib/strings/en.ts`.
 
 ## Shell, routes and identity
@@ -371,8 +373,9 @@ Class and workflow IDs are generated and fixed. In Admin → Schema, open a pinn
 Image uploads (`lib/admin/image-upload.svelte.ts`) belong to the admin area: they
 continue while another section is open and stop when the area closes.
 
-Settings is the shell's overlay. `PreferencesEditor` stages shortcuts and
-preferences; the action registry follows only what is saved. Specs of these
+Settings is the shell's overlay. The theme picker applies its browser-local
+choice across tabs. `PreferencesEditor` stages account shortcuts and work
+preferences. The action registry follows only what is saved. Specs of these
 classes are `*.svelte.spec.ts`, because the Node project compiles runes for the
 server, where `const copy = $state.snapshot(value)` keeps the live object.
 
@@ -441,10 +444,10 @@ scale + offset`); the image, the overlay and hit testing all use it, so
 
 ## Design system and action catalog
 
-The Touchline tokens in `src/app.css` follow
-`docs/archive/plans/frontend-rewrite/design/design-system.md`: `--lb-` custom
-properties first, then the shadcn-svelte slots that point at them, then both
-exposed to Tailwind through `@theme inline`. Atkinson Hyperlegible Next and
+The document loads the chrome tokens from `static/themes.css` and applies
+the saved palette with `static/theme.js` before first paint. `src/app.css`
+owns the shared tokens, maps them to shadcn-svelte slots and exposes them
+to Tailwind through `@theme inline`. Atkinson Hyperlegible Next and
 Mono are self-hosted from `@fontsource-variable` packages, so the bundle loads
 no third-party font.
 

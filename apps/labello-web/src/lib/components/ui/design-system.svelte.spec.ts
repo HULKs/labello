@@ -524,7 +524,7 @@ describe('class chip', () => {
 		const glyph = document.querySelector('[data-glyph]');
 		expect(glyph?.getAttribute('data-glyph')).toBe('square');
 		expect(glyph?.querySelector('path')?.getAttribute('fill')).toBe('#ff5fd2');
-		expect(getComputedStyle(chip.element()).color).toBe('rgb(239, 234, 243)');
+		expect(getComputedStyle(chip.element()).color).toBe('rgb(236, 236, 238)');
 	});
 });
 

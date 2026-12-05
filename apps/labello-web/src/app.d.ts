@@ -1,5 +1,13 @@
 // See https://svelte.dev/docs/kit/types#app.d.ts
 declare global {
+	interface Window {
+		labelloTheme: {
+			choices: Record<string, string>;
+			current(): string;
+			select(id: string): string;
+		};
+	}
+
 	namespace App {
 		// interface Error {}
 		interface PageState {

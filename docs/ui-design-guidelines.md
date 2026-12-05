@@ -3,7 +3,7 @@
 These are the acceptance criteria for the web client in `apps/labello-web`.
 [UI implementation](ui-ownership.md) names the code that owns each rule.
 
-The visual identity is Touchline. Its tokens are in
+The visual identity is Touchline. Its palettes are in [themes.css](../apps/labello-web/static/themes.css) and shared tokens are in
 [`app.css`](../apps/labello-web/src/app.css). The
 [design record](archive/plans/frontend-rewrite/design/design-system.md) explains
 the choices and has the component and stroke details. If it disagrees with the
@@ -13,8 +13,10 @@ code or this page, the code and this page apply.
 
 - Give the image and the current decision visual priority. Each work screen has
   one primary decision, at the bottom right at every width.
-- Use dark plum-graphite chrome without green, so the camera frame is the only
-  green on screen. Use semantic tokens instead of local colors.
+- Graphite is the default. Settings also offers Touchline plum, Ember, Tidewater
+  and Floodlight in dark, and Paper and Porcelain in light. Use semantic tokens
+  for chrome. Completion gains contrast with its surface as work approaches done.
+  Keep annotation colors, glyphs and the black halo consistent across themes.
 - Show a state in the chrome with a shape and a word. On the image, state changes
   only the stroke form: solid, dashed, dotted or dash-dot. Draw class colors over
   a black halo, always with their glyph.
