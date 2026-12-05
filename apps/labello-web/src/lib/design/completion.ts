@@ -1,7 +1,7 @@
 /**
  * Completeness encoding shared by the touchline, the progress histogram and
- * the per-image grid (design-system.md, Completeness ramp). Brighter is closer
- * to done; outside coverage is hatched; unknown is a dotted outline.
+ * the per-image grid (design-system.md, Completeness ramp). Contrast with the surface increases
+ * toward completion. Outside coverage is hatched. Unknown has a dotted outline.
  */
 export type WorkflowsLeft = 0 | 1 | 2 | 3 | 'out' | 'unknown';
 

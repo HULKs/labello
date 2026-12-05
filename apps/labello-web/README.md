@@ -32,7 +32,9 @@ is for developers. The [documentation index](../../docs/README.md) lists the use
   user moved to. The workspace shows, and decides on, only the object of the
   workflow on the current route.
 - **Styling** is Tailwind v4 with shadcn-svelte (Bits UI) components wired to
-  the Touchline tokens in `src/app.css`. Dark only. Product strings live in
+  the Touchline palettes in `static/themes.css` and semantic utilities in
+  `src/app.css`. Settings applies a browser-local color theme immediately.
+  Graphite is the default. Product strings live in
   `src/lib/strings/en.ts`.
 
 ## Shell, routes and identity

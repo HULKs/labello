@@ -23,6 +23,8 @@ Paths are relative to `apps/labello-web/src/lib`. The
 | Staged dataset configuration | `admin/configuration-editor.svelte.ts` |
 | Import upload and session | `import/` |
 | Submissions that retry one request safely | `submission/` |
+| Theme selection | `static/theme.js` validates and applies the browser-local choice before app startup and on cross-tab storage changes. Settings changes it independently of account preferences. Unset, invalid or unavailable storage uses Graphite. |
+| Theme palettes | `static/themes.css` sets chrome colors and the native color scheme on the document root, including portaled content. |
 | Tokens and class palette | `../app.css`, `design/` |
 | Product text | `strings/en.ts` |
 

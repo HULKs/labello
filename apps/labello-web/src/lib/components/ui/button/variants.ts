@@ -15,7 +15,7 @@ export const buttonVariants = tv({
 				'border border-lb-danger text-lb-danger hover:bg-[color-mix(in_oklch,var(--lb-surface),var(--lb-state-danger)_12%)] aria-disabled:border-lb-rule aria-disabled:text-lb-faint',
 			// Only inside a confirm dialog: the one filled danger button.
 			dangerFilled:
-				'bg-lb-danger text-lb-class-ink hover:bg-[color-mix(in_oklch,var(--lb-state-danger),white_12%)]',
+				'bg-lb-danger text-lb-danger-ink hover:bg-[color-mix(in_oklch,var(--lb-state-danger),white_12%)]',
 			link: 'h-auto px-0 text-lb-signal underline underline-offset-4 hover:text-lb-signal-hover'
 		},
 		size: {

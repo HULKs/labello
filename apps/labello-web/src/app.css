@@ -1,10 +1,3 @@
-/*
- * Touchline tokens (docs/archive/plans/frontend-rewrite/design/design-system.md).
- * Dark only (F1). Labello tokens first, then the shadcn-svelte slots that point
- * at them, then both exposed to Tailwind through @theme inline. Package 27 owns
- * the component set in src/lib/components/ui; this file carries tokens and
- * global rules only.
- */
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn-svelte/tailwind.css';
@@ -12,42 +5,6 @@
 @import '@fontsource-variable/atkinson-hyperlegible-mono';
 
 :root {
-	color-scheme: dark;
-
-	/* Chrome */
-	--lb-ground: #16121b;
-	--lb-surface: #211b28;
-	--lb-raised: #2b2434;
-	--lb-sunken: #120e16;
-	--lb-rule: #3b3346;
-	--lb-edge: #7e7292;
-	--lb-ink: #efeaf3;
-	--lb-ink-muted: #a89fb4;
-	--lb-ink-faint: #8a7f9b;
-	--lb-signal: #c2aeff;
-	--lb-signal-hover: #d4c5ff;
-	--lb-signal-press: #ae96f5;
-	--lb-signal-ink: #1a1226;
-	--lb-focus: #c2aeff;
-	--lb-scrim: rgb(10 7 14 / 0.72);
-
-	/* States: each one also has a fixed shape and word */
-	--lb-state-complete: #efeaf3;
-	--lb-state-review: #c2aeff;
-	--lb-state-progress: #a89fb4;
-	--lb-state-pending: #a89fb4;
-	--lb-state-correction: #f2b84b;
-	--lb-state-warning: #f2b84b;
-	--lb-state-danger: #ff7a7c;
-	--lb-state-excluded: #a89fb4;
-	--lb-state-saved: #a89fb4;
-
-	/* Completeness ramp, brighter is closer to done */
-	--lb-done-0: #efeaf3;
-	--lb-done-1: #a89fb4;
-	--lb-done-2: #6e6380;
-	--lb-done-3: #463d52;
-
 	/* Annotation overlay ink and halo. Class colours on the image come from the
 	   renderer palette (#lib/design/palette.ts); these mirror its defaults for chrome. */
 	--lb-class-ink: #140e1a;
@@ -86,10 +43,6 @@
 	--lb-radius-sheet: 14px;
 	--lb-radius-pill: 999px;
 
-	/* Elevation, floating content only */
-	--lb-shadow-float: 0 8px 24px rgb(6 3 10 / 0.55), 0 0 0 1px var(--lb-rule);
-	--lb-shadow-sheet: 0 24px 64px rgb(6 3 10 / 0.7), 0 0 0 1px var(--lb-rule);
-
 	/* Motion answers actions only */
 	--lb-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 	--lb-dur-1: 100ms;
@@ -98,7 +51,7 @@
 	--lb-dur-rail: 600ms;
 	--lb-dur-fade: 180ms;
 
-	/* shadcn-svelte slots. Its `accent` is a hover surface; Labello lilac is `primary`. */
+	/* shadcn-svelte slots. Its `accent` is a hover surface; the theme signal is `primary`. */
 	--background: var(--lb-ground);
 	--foreground: var(--lb-ink);
 	--card: var(--lb-surface);
@@ -213,6 +166,7 @@
 	--color-lb-done-3: var(--lb-done-3);
 	--color-lb-correction: var(--lb-state-correction);
 	--color-lb-scrim: var(--lb-scrim);
+	--color-lb-danger-ink: var(--lb-danger-ink);
 	--color-lb-class-ink: var(--lb-class-ink);
 	--color-lb-halo: var(--lb-halo);
 

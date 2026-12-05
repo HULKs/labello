@@ -32,8 +32,8 @@
 		<circle cx="10" cy="14.25" r="0.9" fill="var(--lb-state-warning)" />
 	{:else if state === 'danger'}
 		<path d="M10 2.75 17.5 16.5h-15z" fill="var(--lb-state-danger)" />
-		<path d="M10 8v4" stroke="var(--lb-class-ink)" stroke-width="1.6" stroke-linecap="round" />
-		<circle cx="10" cy="14.25" r="0.9" fill="var(--lb-class-ink)" />
+		<path d="M10 8v4" stroke="var(--lb-danger-ink)" stroke-width="1.6" stroke-linecap="round" />
+		<circle cx="10" cy="14.25" r="0.9" fill="var(--lb-danger-ink)" />
 	{:else if state === 'excluded'}
 		<defs>
 			<clipPath id={clip}><rect x="3.5" y="3.5" width="13" height="13" /></clipPath>
