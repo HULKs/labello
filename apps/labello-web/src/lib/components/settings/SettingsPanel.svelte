@@ -101,7 +101,7 @@
 		<Select
 			{...attrs}
 			value={theme}
-			onchange={(event) => {
+			onchange={(event: Event & { currentTarget: HTMLSelectElement }) => {
 				theme = window.labelloTheme.select(event.currentTarget.value);
 				event.currentTarget.value = theme;
 			}}
