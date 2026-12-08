@@ -274,6 +274,56 @@ pub struct QueueChoices {
     pub continue_with_other_workflows: bool,
 }
 
+/// The role whose passes `GET /datasets/{dataset_id}/work-availability` reports.
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkAvailabilityQuery {
+    pub kind: WorkKind,
+}
+
+/// The signed-in account's advisory availability of every workflow pass in one
+/// dataset and role. Reading it never claims, prepares or changes queue state.
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkAvailability {
+    pub passes: Vec<PassAvailability>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PassAvailability {
+    pub task_id: String,
+    pub pass: WorkPass,
+    /// Claimable now, or an assignment this account already holds.
+    pub available: bool,
+    /// Why nothing is available; absent when `available`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<PassUnavailableReason>,
+    /// An unavailable review pass with a recorded visit, which Previous reopens.
+    pub history: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum PassUnavailableReason {
+    BalanceLimit,
+    ReviewDisabled,
+    EmptyDataset,
+    AnnotationFinished,
+    NothingAwaitingReview,
+    ClaimedByOthers,
+    ReviewRevision,
+    ImportExcluded,
+    ReviewFinalized,
+    WorkflowDisabled,
+    ObjectsPending,
+    PreparationPending,
+    PreparationFailed,
+    OverviewLimit,
+    NoObjects,
+    Unavailable,
+}
+
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewHistoryTarget {

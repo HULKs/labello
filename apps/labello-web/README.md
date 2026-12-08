@@ -269,6 +269,22 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   narrower, they open as drawers that return focus to their toggle. Below
   600 px the decision bar drops shortcut hints. The workspace fills the
   viewport below the app bar, so the decision bar never scrolls away.
+- **Pass availability.** The Workflow panel reads
+  `GET /datasets/{id}/work-availability?kind=` for the signed-in account
+  under the dataset's query key. A pass with nothing to open is drawn closed
+  (`aria-disabled`, no link) with the server's reason, and Objects points to
+  Overview when Overview is open. The pass on screen and a review pass with a
+  visit to go back to stay open. Until the read answers, and after it fails,
+  every pass stays open and opening it still asks the server. The read is
+  refreshed on entry, by `datasetChanged`, by **Check again**, and every 30 s
+  while no item is on screen. It never claims and never resets the queue
+  dwell.
+- **Continuation.** After a decision the canvas stays mounted through
+  acquisition and opening: the last picture keeps its fit with no objects and
+  no tool, the status floats over it, and the panels and bars keep their
+  size. The next item's objects and decisions appear once its own image has
+  decoded. An empty, blocked or failed queue, another workflow or another
+  account drops the retained picture.
 - **Editors.** The canvas editor comes from the capability manifest through
   the editor registry, falling back to the bundled box and pose editors.
   Scene adapters (`src/lib/work/scene/`) turn the item into an editor draft

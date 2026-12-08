@@ -512,6 +512,19 @@ function readHandlers(): HttpHandler[] {
 		http.get(api('/datasets/ds'), () => HttpResponse.json(recordedSchema)),
 		http.get(api('/capabilities'), () => HttpResponse.json(recordedCapabilities)),
 		http.get(api('/datasets/:datasetId/images/:imageId/reasons'), () => HttpResponse.json([])),
+		// Every pass is open: scenarios exercise the work route, not the picker's closing.
+		http.get(api('/datasets/:datasetId/work-availability'), () =>
+			HttpResponse.json({
+				passes: recordedSchema.tasks.flatMap((task) =>
+					(['objects', 'overview'] as const).map((pass) => ({
+						taskId: task.taskId,
+						pass,
+						available: true,
+						history: false
+					}))
+				)
+			})
+		),
 		http.post(api('/work/queue-choices'), () =>
 			HttpResponse.json({
 				workflows: [],

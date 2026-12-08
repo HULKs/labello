@@ -244,6 +244,12 @@ fn documented_routes(
             }),
         )
         .api_route(
+            "/datasets/{dataset_id}/work-availability",
+            get_with(workspace::availability, |op| {
+                op.id("workAvailability").security_requirement("session")
+            }),
+        )
+        .api_route(
             "/datasets/{dataset_id}/progress",
             get_with(dataset_progress, |op| {
                 op.id("datasetProgress").security_requirement("session")

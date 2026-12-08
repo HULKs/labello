@@ -12,7 +12,9 @@ import type {
 	CapabilityManifest,
 	DatasetProgress,
 	ProgressSample,
-	StatisticsSummary
+	StatisticsSummary,
+	WorkAvailability,
+	WorkKind
 } from '#lib/api/contract.js';
 import type { DatasetSchema } from '#lib/api/dataset-schema.js';
 import type { WorkflowReason } from '#lib/api/reasons.js';
@@ -38,6 +40,16 @@ export interface WorkspaceReads {
 		readonly isSuccess: boolean;
 		refetch(): unknown;
 	};
+	/**
+	 * This account's pass availability for the picker. Advisory: until it
+	 * answers, and when it fails, every pass stays open.
+	 */
+	availability?: {
+		readonly data: WorkAvailability | undefined;
+		readonly isError: boolean;
+		readonly isFetching: boolean;
+		refetch(): unknown;
+	};
 	/** Review feedback on the shown image. Work continues when it is unavailable. */
 	reasons?: {
 		readonly data: WorkflowReason[] | undefined;
@@ -46,11 +58,16 @@ export interface WorkspaceReads {
 	};
 }
 
+/** How often the picker rechecks availability while no item is on screen. */
+export const availabilityInterval = 30_000;
+
 export function datasetQueries(
 	datasetId: () => string,
 	imageId: () => string | undefined,
-	labeling: () => boolean
+	kind: () => WorkKind,
+	picking: () => boolean
 ): WorkspaceReads {
+	const labeling = () => kind() === 'annotation';
 	const api = useApi();
 	const shell = useShell();
 	const owner = () => (shell.session?.kind === 'signedIn' ? shell.session.info.account.userId : '');
@@ -82,7 +99,18 @@ export function datasetQueries(
 		gcTime: 0,
 		refetchOnWindowFocus: true
 	}));
-	return { schema, capabilities, progress, reasons, focus };
+	// Under the dataset's key: `datasetChanged` refreshes it, and signing out drops it.
+	// Expiring leases send no event, so the picker also rechecks on a bounded cadence.
+	const availability = createQuery(() => ({
+		queryKey: [...queryKeys.dataset(owner(), datasetId()), 'work-availability', kind()],
+		queryFn: ({ signal }): Promise<WorkAvailability> =>
+			value(api.workAvailability(datasetId(), kind(), signal)),
+		enabled: !!owner() && !!datasetId(),
+		refetchOnMount: 'always' as const,
+		refetchInterval: picking() ? availabilityInterval : (false as const),
+		refetchIntervalInBackground: false
+	}));
+	return { schema, capabilities, progress, reasons, focus, availability };
 }
 
 /** Touchline counts from a progress sample: images by enabled workflows left. */

@@ -44,6 +44,7 @@
 		labels,
 		classId,
 		showSuppressed = false,
+		retained = false,
 		className,
 		editor = $bindable(),
 		displayed = $bindable(),
@@ -65,6 +66,11 @@
 		/** Class for new objects. */
 		classId: string | undefined;
 		showSuppressed?: boolean;
+		/**
+		 * The workspace keeps this canvas while the next item opens: the
+		 * picture stays, nothing is drawn on it and nothing can be edited.
+		 */
+		retained?: boolean;
 		className: (classId: string) => string | undefined;
 		editor?: EditingTool | undefined;
 		/** What is drawn now; undefined while the item's image is not on screen. */
@@ -134,9 +140,8 @@
 	// draft decision changes what the user should see.
 	$effect(() => {
 		// The previous image stays on screen while this one loads: nothing is drawn on it.
-		const original = source.shows({ datasetId, imageId: item.imageId })
-			? source.original
-			: undefined;
+		const original =
+			!retained && source.shows({ datasetId, imageId: item.imageId }) ? source.original : undefined;
 		const next: SceneInput | undefined = original && {
 			item,
 			overviewGuide,

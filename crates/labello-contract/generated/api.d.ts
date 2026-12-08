@@ -532,6 +532,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/datasets/{dataset_id}/work-availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["workAvailability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["workAvailabilityHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/datasets/{dataset_id}/progress": {
         parameters: {
             query?: never;
@@ -3041,6 +3057,18 @@ export interface components {
             /** Format: uint32 */
             offset?: number | null;
         };
+        PassAvailability: {
+            /** @description Claimable now, or an assignment this account already holds. */
+            available: boolean;
+            /** @description An unavailable review pass with a recorded visit, which Previous reopens. */
+            history: boolean;
+            pass: components["schemas"]["WorkPass"];
+            /** @description Why nothing is available; absent when `available`. */
+            reason?: components["schemas"]["PassUnavailableReason"] | null;
+            taskId: string;
+        };
+        /** @enum {string} */
+        PassUnavailableReason: "balanceLimit" | "reviewDisabled" | "emptyDataset" | "annotationFinished" | "nothingAwaitingReview" | "claimedByOthers" | "reviewRevision" | "importExcluded" | "reviewFinalized" | "workflowDisabled" | "objectsPending" | "preparationPending" | "preparationFailed" | "overviewLimit" | "noObjects" | "unavailable";
         /** @enum {string} */
         Period: "today" | "week" | "month" | "quarter" | "year" | "overall";
         PoseTemplateRead: {
@@ -3787,6 +3815,17 @@ export interface components {
             timestamp: string;
             /** Format: uint32 */
             version: number;
+        };
+        /**
+         * @description The signed-in account's advisory availability of every workflow pass in one
+         *      dataset and role. Reading it never claims, prepares or changes queue state.
+         */
+        WorkAvailability: {
+            passes: components["schemas"]["PassAvailability"][];
+        };
+        /** @description The role whose passes `GET /datasets/{dataset_id}/work-availability` reports. */
+        WorkAvailabilityQuery: {
+            kind: components["schemas"]["WorkKind"];
         };
         WorkItemTarget: {
             assignmentId: string;
@@ -6896,6 +6935,76 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
+            };
+        };
+    };
+    workAvailability: {
+        parameters: {
+            query: {
+                kind: components["schemas"]["WorkKind"];
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description The signed-in account's advisory availability of every workflow pass in one
+             *      dataset and role. Reading it never claims, prepares or changes queue state.
+             */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkAvailability"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    workAvailabilityHead: {
+        parameters: {
+            query: {
+                kind: components["schemas"]["WorkKind"];
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description The signed-in account's advisory availability of every workflow pass in one
+             *      dataset and role. Reading it never claims, prepares or changes queue state.
+             */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

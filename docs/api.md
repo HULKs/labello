@@ -343,6 +343,18 @@ review-only and repair flags, and outside-coverage and unknown flags. A null
 remaining count means unknown, excluded, or no enabled workflows. Ready pages
 seek directly into the cached contributions.
 
+A dataset member reads its own pass availability with
+`GET /datasets/{dataset_id}/work-availability?kind=annotation|review`. The
+kind's role is required (403 otherwise). Each entry gives `taskId`, `pass`,
+`available`, and, when unavailable, a `reason` such as `noObjects`,
+`objectsPending`, `claimedByOthers`, `preparationPending` or
+`nothingAwaitingReview`. An assignment the account already holds counts as
+available. `history` is true for an unavailable review pass with a visit that
+`/work/review-previous` can reopen. The answer is advisory and comes from the
+same role queues as acquisition. It needs no workspace, never claims or
+prepares, and does not touch queue-choice dwell. Refetch on `datasetChanged`;
+lease expiry sends no event.
+
 Dataset members can read `GET /datasets/{dataset_id}/progress`. The initial
 read starts a shared background scan and returns `status: building`. During a
 refresh, `previous` holds the last sample when available. Show “Updating image

@@ -1240,3 +1240,158 @@ async fn conversion_discovery_receipts_keep_the_displayed_overview_open() {
     post("/work/leave", selection).await;
     assert_eq!(post("/work/acquire", json!({"selection":other_selection})).await["outcome"], "empty");
 }
+
+async fn availability_get(app: &axum::Router, user: &str, kind: &str) -> (StatusCode, Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/datasets/ds/work-availability?kind={kind}"))
+                .header("x-test-user-id", user)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    (status, response_json(response).await)
+}
+
+fn pass_state(availability: &Value, pass: &str) -> (bool, Value, bool) {
+    let entry = availability["passes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["taskId"] == "bounding_box:pixel" && entry["pass"] == pass)
+        .unwrap();
+    (
+        entry["available"].as_bool().unwrap(),
+        entry.get("reason").cloned().unwrap_or(Value::Null),
+        entry["history"].as_bool().unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn work_availability_reports_passes_without_claiming_and_recovers() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    configure_pixel_task(&app).await;
+    upload_test_image(&app, "raw.png", &png_bytes(6, 4)).await;
+    let repo = state.repo(&"ds".into()).unwrap();
+    let image = repo.load_dataset().await.unwrap().images.keys().next().unwrap().clone();
+    let before = repo.load_events(&image).await.unwrap();
+
+    // A raw image has nothing to confirm in Objects; Overview is eligible.
+    let (status, raw) = availability_get(&app, "admin", "annotation").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(pass_state(&raw, "objects"), (false, json!("noObjects"), false));
+    assert_eq!(pass_state(&raw, "overview"), (true, Value::Null, false));
+    assert_eq!(
+        repo.load_events(&image).await.unwrap(),
+        before,
+        "reading availability must not claim, prepare or write"
+    );
+
+    // A new object makes Objects available on the next read.
+    let now = labello_domain::now().to_rfc3339();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/datasets/ds/images/{image}/admin/events"))
+                .header("x-test-user-id", "admin")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"payload":{"kind":"annotation_version_created","previous_version":null,
+                        "reason":null,"annotation":{"annotationId":"box","version":1,
+                        "taskId":"bounding_box:pixel","classId":"pixel","type":"bounding_box",
+                        "source":{"source":"human"},"geometry":{"type":"bounding_box","geometry":
+                        {"x":0.1,"y":0.1,"width":0.5,"height":0.5}},"authorUserId":"admin",
+                        "createdAt":now,"updatedAt":now,"deleted":false}}})
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let (_, objects) = availability_get(&app, "admin", "annotation").await;
+    assert_eq!(pass_state(&objects, "objects"), (true, Value::Null, false));
+
+    // A held lease stays available to its owner; others see it claimed.
+    let session = state.create_session("admin".into()).unwrap();
+    display_test_work(&app, &session, "ds", "bounding_box:pixel", "annotation", "objects").await;
+    let (_, owner) = availability_get(&app, "admin", "annotation").await;
+    assert_eq!(pass_state(&owner, "objects"), (true, Value::Null, false));
+    let (_, other) = availability_get(&app, "other_annotator", "annotation").await;
+    assert_eq!(
+        pass_state(&other, "objects"),
+        (false, json!("claimedByOthers"), false)
+    );
+
+    // Each role is checked; the account without it is refused.
+    assert_eq!(
+        availability_get(&app, "reviewer_2", "annotation").await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, review) = availability_get(&app, "reviewer_2", "review").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!pass_state(&review, "objects").0);
+    assert_eq!(
+        availability_get(&app, "admin", "adjudication").await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    // The production route needs a session and no CSRF header.
+    let production = production_router(state.clone());
+    let read = |cookie: Option<String>| {
+        let mut request = Request::builder().uri("/datasets/ds/work-availability?kind=annotation");
+        if let Some(cookie) = cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        production.clone().oneshot(request.body(Body::empty()).unwrap())
+    };
+    assert_eq!(
+        read(Some(format!("labello_session={}", session.cookie)))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(read(None).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn work_availability_reports_review_history_for_an_exhausted_pass() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    submit_pixel_task(&state, &app, "reviewed.png").await;
+    let (_, waiting) = availability_get(&app, "reviewer_2", "review").await;
+    assert_eq!(pass_state(&waiting, "objects"), (true, Value::Null, false));
+    let reviewer = state.create_session("reviewer_2".into()).unwrap();
+    let (target, visit) =
+        display_test_work(&app, &reviewer, "ds", "bounding_box:pixel", "review", "objects").await;
+    let (status, result) = workspace_post(
+        &app,
+        &reviewer,
+        "/work/command",
+        json!({"target":target,"expectedRevision":visit["revision"],
+            "operationId":"approve","intent":{"kind":"approveUnchanged"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let (_, exhausted) = availability_get(&app, "reviewer_2", "review").await;
+    let (available, reason, history) = pass_state(&exhausted, "objects");
+    assert!(!available);
+    assert_eq!(reason, json!("noObjects"));
+    assert!(history, "Previous stays reachable from an exhausted review pass");
+    // Another reviewer with no visits has no history to reopen.
+    let (status, other) = availability_get(&app, "admin", "review").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!pass_state(&other, "objects").2);
+}

@@ -2,14 +2,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { createLabelloApi, type ApiResult } from '#lib/api/client.js';
-import type { WorkspaceOutcome } from '#lib/api/contract.js';
+import type { QueueChoices, WorkspaceOutcome } from '#lib/api/contract.js';
 import { recorded } from '#lib/dev/fixtures.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import { scenarioCsrfToken, scenarioSelection, type ScenarioName } from '#lib/dev/scenarios.js';
 import { recordedCapabilities, type CapabilityManifest } from '#lib/api/contract.js';
 import { decodeDatasetSchema } from '#lib/api/dataset-schema.js';
 import { canvas as canvasCopy, start, work as copy, workspace } from '#lib/strings/en.js';
-import { WorkCoordinator, type StrandedInput } from '#lib/work/coordinator.svelte.js';
+import {
+	boundaryWait,
+	WorkCoordinator,
+	type Scheduler,
+	type StrandedInput
+} from '#lib/work/coordinator.svelte.js';
 import { MemoryDrafts } from '#lib/test/memory-drafts.js';
 import WithActions from '#lib/test/WithActions.svelte';
 import WorkWorkspace from './WorkWorkspace.svelte';
@@ -47,6 +52,9 @@ async function mount(
 		search?: boolean;
 		/** Someone else changes the object after it was first displayed. */
 		changes?: boolean;
+		/** Answers the item-boundary queue read, which a confirmation waits on. */
+		holdChoices?: () => Promise<ApiResult<QueueChoices>> | undefined;
+		scheduler?: Scheduler;
 	} = {}
 ) {
 	const seen: string[] = [];
@@ -83,9 +91,10 @@ async function mount(
 		{
 			...api,
 			displayWork,
+			queueChoices: (body) => options.holdChoices?.() ?? api.queueChoices(body),
 			acquireWork: (body) => options.holdAcquire?.(++acquires) ?? api.acquireWork(body)
 		},
-		{ drafts: () => drafts, channel: () => undefined }
+		{ drafts: () => drafts, channel: () => undefined, scheduler: options.scheduler }
 	);
 	work.follow(scenarioSelection, 'scenario-annotator');
 	if (options.start ?? true) work.start(scenarioSelection);
@@ -419,6 +428,55 @@ describe('work workspace', () => {
 				.toBeVisible();
 		}
 	);
+
+	it('keeps the canvas and its picture in place, without objects or decisions, while the next object opens', async () => {
+		// The confirmation's next item waits for the boundary read, so the workspace stays in acquisition.
+		let answer: (value: ApiResult<QueueChoices>) => void = () => {};
+		const held = new Promise<ApiResult<QueueChoices>>((resolve) => (answer = resolve));
+		let boundary = false;
+		await mount('claimed', {
+			holdChoices: () => (boundary ? held : undefined),
+			// The boundary waits for its answer rather than its time limit.
+			scheduler: {
+				after(ms, run) {
+					if (ms === boundaryWait) return () => {};
+					const handle = setTimeout(run, ms);
+					return () => clearTimeout(handle);
+				}
+			}
+		});
+		const canvas = page.getByRole('application', { name: canvasCopy.label });
+		await expect.poll(() => canvas.element().querySelector('img')?.dataset.quality).toBe('preview');
+		await expect
+			.poll(() => canvas.element().querySelectorAll('[data-object-id]').length)
+			.toBeGreaterThan(0);
+		const surface = canvas.element();
+		const picture = surface.querySelector('img');
+		const box = () => {
+			const { x, y, width, height } = surface.getBoundingClientRect();
+			return { x, y, width, height };
+		};
+		const before = box();
+		boundary = true;
+		await confirmButton().click();
+
+		const item = page.getByTestId('work-item');
+		await expect.element(item).toHaveAttribute('aria-busy', 'true');
+		await expect
+			.element(item.getByRole('status').filter({ hasText: copy.acquiring }))
+			.toBeVisible();
+		// The same canvas and picture, at the same size: nothing unmounts or refits.
+		expect(canvas.element()).toBe(surface);
+		expect(surface.querySelector('img')).toBe(picture);
+		expect(box()).toEqual(before);
+		expect(surface.querySelectorAll('[data-object-id]')).toHaveLength(0);
+		await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'true');
+
+		// A terminal next outcome drops the retained picture.
+		answer({ ok: false, failure: { kind: 'unreachable' } });
+		await expect.element(page.getByRole('heading', { name: copy.empty.title })).toBeVisible();
+		await expect.element(item).not.toBeInTheDocument();
+	});
 
 	it('shows another tab’s object read-only and takes it over with one decision', async () => {
 		await mount('otherTab');
