@@ -532,9 +532,10 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
 - **Thumbnails.** `inspect/thumbnails.svelte.ts` fetches grid thumbnails three
   at a time, visible rows first, and aborts those that leave the rendered
   window. While the selected image's preview is being fetched no new
-  thumbnail starts. Up to 240 ready thumbnails stay in memory for scrolling
-  back; a change of account or dataset aborts every request and revokes every
-  URL. A Busy answer is retried at most three times; other failures show
+  thumbnail starts. Ready thumbnails stay in memory for scrolling back, bounded by the larger
+  of 240 or the unique rendered tile count. Rendered tiles stay pinned; shrinking
+  the window immediately evicts older unshown tiles to that bound. A change of
+  account or dataset aborts every request and revokes every URL. A Busy answer is retried at most three times; other failures show
   **No preview** until the tile leaves and returns.
 - **Image detail.** The shared viewport shows the Data Saver preview with
   **Fit** and **Load original detail** (`L`). **Next image** (`J`) and

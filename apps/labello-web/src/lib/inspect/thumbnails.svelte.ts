@@ -14,7 +14,7 @@ import { imagePreviewUrl } from '#lib/data/dataset.svelte.js';
 
 /** Requests in flight at once; the server serializes thumbnail work anyway. */
 export const thumbnailConcurrency = 3;
-/** Object URLs kept for tiles that scrolled away. */
+/** Ready URL target; a larger rendered window stays pinned until it shrinks. */
 export const thumbnailCacheLimit = 240;
 /** A thumbnail is at most 256 px on its long edge. */
 export const thumbnailByteLimit = 2 * 1024 * 1024;
@@ -122,6 +122,7 @@ export class ThumbnailLoader {
 			this.#ready.delete(id);
 			this.#ready.set(id, url);
 		}
+		this.#evict();
 		this.#pump();
 	}
 
@@ -206,7 +207,7 @@ export class ThumbnailLoader {
 		}
 	}
 
-	/** Drop the oldest URLs of tiles no longer shown, down to the limit. */
+	/** Keep at most max(cacheLimit, unique wanted count), without evicting rendered tiles. */
 	#evict(): void {
 		if (this.#ready.size <= this.#cacheLimit) return;
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a local lookup, never rendered

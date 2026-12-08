@@ -322,7 +322,9 @@ configured bounds.
 
 The Inspect navigator requests at most three 256-pixel thumbnails at a time and
 none while the selected image's preview is on its way. It keeps ready thumbnails
-in memory for the current account and dataset only, so the server's `no-store`
+in memory for the current account and dataset only. The ready-URL count is bounded
+by the larger of 240 or the unique rendered tile count. Rendered tiles stay pinned;
+shrinking the window immediately evicts older unshown tiles to that bound. The server's `no-store`
 responses are not cached by the browser. Each thumbnail request still reads
 and verifies its source image on the server, even on a preview cache hit.
 

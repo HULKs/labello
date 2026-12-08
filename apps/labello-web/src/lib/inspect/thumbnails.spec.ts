@@ -110,6 +110,31 @@ describe('ThumbnailLoader', () => {
 		expect(loader.states.has('a')).toBe(false);
 	});
 
+	it('pins a large rendered window and evicts immediately when it shrinks', async () => {
+		const { loader, calls, revoked } = harness();
+		const ids = Array.from({ length: 243 }, (_, index) => `image-${index}`);
+		loader.want([...ids, ids[0]!]);
+		for (let offset = 0; offset < ids.length; offset += 3) {
+			calls.slice(offset, offset + 3).forEach((call) => call.resolve(ok()));
+			await settle();
+		}
+		expect(loader.cached).toBe(243);
+		expect(calls).toHaveLength(243);
+		expect(revoked).toHaveLength(0);
+		const retained = loader.states.get(ids[242]!);
+		loader.want(ids.slice(2));
+		expect(loader.cached).toBe(241);
+		expect(revoked).toHaveLength(2);
+		loader.want([ids[242]!]);
+		expect(loader.cached).toBe(240);
+		expect(revoked).toHaveLength(3);
+		expect(loader.states.get(ids[242]!)).toEqual(retained);
+		expect(calls).toHaveLength(243);
+		loader.dispose();
+		expect(loader.cached).toBe(0);
+		expect(new Set(revoked).size).toBe(243);
+	});
+
 	it('drops every request and URL when the account or dataset changes', async () => {
 		const { loader, calls, revoked } = harness({ concurrency: 2 });
 		loader.want(['a', 'b']);
