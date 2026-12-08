@@ -55,6 +55,7 @@ async function mount(
 		/** Answers the item-boundary queue read, which a confirmation waits on. */
 		holdChoices?: () => Promise<ApiResult<QueueChoices>> | undefined;
 		scheduler?: Scheduler;
+		viewport?: [number, number];
 	} = {}
 ) {
 	const seen: string[] = [];
@@ -98,7 +99,7 @@ async function mount(
 	);
 	work.follow(scenarioSelection, 'scenario-annotator');
 	if (options.start ?? true) work.start(scenarioSelection);
-	await page.viewport(1440, 900);
+	await page.viewport(...(options.viewport ?? [1440, 900]));
 	const props = {
 		work,
 		kind: 'annotation' as const,
@@ -429,54 +430,71 @@ describe('work workspace', () => {
 		}
 	);
 
-	it('keeps the canvas and its picture in place, without objects or decisions, while the next object opens', async () => {
-		// The confirmation's next item waits for the boundary read, so the workspace stays in acquisition.
-		let answer: (value: ApiResult<QueueChoices>) => void = () => {};
-		const held = new Promise<ApiResult<QueueChoices>>((resolve) => (answer = resolve));
-		let boundary = false;
-		await mount('claimed', {
-			holdChoices: () => (boundary ? held : undefined),
-			// The boundary waits for its answer rather than its time limit.
-			scheduler: {
-				after(ms, run) {
-					if (ms === boundaryWait) return () => {};
-					const handle = setTimeout(run, ms);
-					return () => clearTimeout(handle);
+	it.each([
+		[1440, 900],
+		// The decision bar wraps here: no reason line may take height from the canvas.
+		[390, 844]
+	] as const)(
+		'keeps the canvas and its picture in place at %ix%i, without objects or decisions, while the next object opens',
+		async (width, height) => {
+			// The confirmation's next item waits for the boundary read, so the workspace stays in acquisition.
+			let answer: (value: ApiResult<QueueChoices>) => void = () => {};
+			const held = new Promise<ApiResult<QueueChoices>>((resolve) => (answer = resolve));
+			let boundary = false;
+			await mount('claimed', {
+				viewport: [width, height],
+				holdChoices: () => (boundary ? held : undefined),
+				// The boundary waits for its answer rather than its time limit.
+				scheduler: {
+					after(ms, run) {
+						if (ms === boundaryWait) return () => {};
+						const handle = setTimeout(run, ms);
+						return () => clearTimeout(handle);
+					}
 				}
-			}
-		});
-		const canvas = page.getByRole('application', { name: canvasCopy.label });
-		await expect.poll(() => canvas.element().querySelector('img')?.dataset.quality).toBe('preview');
-		await expect
-			.poll(() => canvas.element().querySelectorAll('[data-object-id]').length)
-			.toBeGreaterThan(0);
-		const surface = canvas.element();
-		const picture = surface.querySelector('img');
-		const box = () => {
-			const { x, y, width, height } = surface.getBoundingClientRect();
-			return { x, y, width, height };
-		};
-		const before = box();
-		boundary = true;
-		await confirmButton().click();
+			});
+			const canvas = page.getByRole('application', { name: canvasCopy.label });
+			await expect
+				.poll(() => canvas.element().querySelector('img')?.dataset.quality)
+				.toBe('preview');
+			await expect
+				.poll(() => canvas.element().querySelectorAll('[data-object-id]').length)
+				.toBeGreaterThan(0);
+			const surface = canvas.element();
+			const picture = surface.querySelector('img');
+			const box = () => {
+				const { x, y, width, height } = surface.getBoundingClientRect();
+				return { x, y, width, height };
+			};
+			const before = box();
+			boundary = true;
+			await confirmButton().click();
 
-		const item = page.getByTestId('work-item');
-		await expect.element(item).toHaveAttribute('aria-busy', 'true');
-		await expect
-			.element(item.getByRole('status').filter({ hasText: copy.acquiring }))
-			.toBeVisible();
-		// The same canvas and picture, at the same size: nothing unmounts or refits.
-		expect(canvas.element()).toBe(surface);
-		expect(surface.querySelector('img')).toBe(picture);
-		expect(box()).toEqual(before);
-		expect(surface.querySelectorAll('[data-object-id]')).toHaveLength(0);
-		await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'true');
+			const item = page.getByTestId('work-item');
+			await expect.element(item).toHaveAttribute('aria-busy', 'true');
+			await expect
+				.element(item.getByRole('status').filter({ hasText: copy.acquiring }))
+				.toBeVisible();
+			// The same canvas and picture, at the same size: nothing unmounts or refits.
+			expect(canvas.element()).toBe(surface);
+			expect(surface.querySelector('img')).toBe(picture);
+			expect(box()).toEqual(before);
+			expect(surface.querySelectorAll('[data-object-id]')).toHaveLength(0);
+			await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'true');
+			// The reason stays the decision's description without being drawn.
+			await expect
+				.element(confirmButton())
+				.toHaveAccessibleDescription(
+					`${workspace.unavailable.opening} ${copy.confirmShortcutHint}`
+				);
+			expect(box()).toEqual(before);
 
-		// A terminal next outcome drops the retained picture.
-		answer({ ok: false, failure: { kind: 'unreachable' } });
-		await expect.element(page.getByRole('heading', { name: copy.empty.title })).toBeVisible();
-		await expect.element(item).not.toBeInTheDocument();
-	});
+			// A terminal next outcome drops the retained picture.
+			answer({ ok: false, failure: { kind: 'unreachable' } });
+			await expect.element(page.getByRole('heading', { name: copy.empty.title })).toBeVisible();
+			await expect.element(item).not.toBeInTheDocument();
+		}
+	);
 
 	it('shows another tab’s object read-only and takes it over with one decision', async () => {
 		await mount('otherTab');

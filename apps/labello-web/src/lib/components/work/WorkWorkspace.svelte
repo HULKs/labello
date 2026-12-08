@@ -940,7 +940,7 @@
 						? workspace.review.blocked[reviewBlocked]
 						: claimed && kind === 'review' && reviewChanged && commentTooLong
 							? workspace.review.comment.tooLong(commentLimit)
-							: claimed?.displayed && !seen && !undrawable
+							: (claimed?.displayed && !seen && !undrawable) || held
 								? workspace.unavailable.opening
 								: claimed || !selection
 									? undefined
@@ -950,6 +950,12 @@
 											? workspace.unavailable.waiting
 											: workspace.unavailable.notStarted
 	);
+	/**
+	 * The next image is opening on the canvas, which already says so. Its reason
+	 * stays the decision's description but is not drawn: on narrow screens the
+	 * line would wrap the decision bar and shrink the canvas for a frame.
+	 */
+	const nextOpening = $derived(!!surface && unavailable === workspace.unavailable.opening);
 	const progress = $derived(completionCounts(data.progress.data));
 	const moved = $derived(!!draft && isPrediction && !sameContent(draft.local, draft.original));
 	const canCreate = $derived(
@@ -1462,6 +1468,7 @@
 			{target}
 			{confirmation}
 			{unavailable}
+			quiet={nextOpening}
 			unavailableId="decision-unavailable"
 		/>
 		<!-- Announce only for the workflow this route shows and the coordinator holds. -->
