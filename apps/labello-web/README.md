@@ -749,6 +749,12 @@ npm run test:e2e       # Playwright against MSW scenarios
 npm run test:e2e:live  # Playwright against a disposable real server
 ```
 
+From the repository root, `./scripts/verify.sh browser scenarios <filter>` and
+`./scripts/verify.sh browser live <filter>` run focused Playwright suites under
+the clone-wide browser lock, and `./scripts/verify.sh web` runs the complete
+stage. [Local browser runs](../../docs/verification.md#local-browser-runs)
+explains when the broad suites run locally.
+
 The dev server uses port 8081 so it matches the default `browserOrigins` in
 `labello.server.example.toml`. Start the API from the
 repository root with `cargo run --locked -p labello-server`. Set

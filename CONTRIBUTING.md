@@ -17,7 +17,9 @@ Run from the repository root:
 ```
 
 The script selects documentation checks, the locked Rust baseline and the web client
-checks for the changed paths. An unclassified path,
+checks for the changed paths. For a change confined to the web client and
+documentation, it leaves the broad browser suites to the hosted `Testing` check
+([local browser runs](docs/verification.md#local-browser-runs)). An unclassified path,
 unavailable required check, or stale lockfile fails verification. Use a recorded
 comparison-base SHA for stacked work. The [verification guide](docs/verification.md)
 defines exact commands and additional risk-specific checks.

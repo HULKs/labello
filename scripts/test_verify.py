@@ -37,6 +37,11 @@ class VerificationPlan(unittest.TestCase):
         self.assertEqual(self.cmd("./scripts/verify.sh", "classify", "base"), list(profiles))
         self.assertEqual(self.cmd("./scripts/verify.sh", "ci", "base", "plan"),
                          [f"baseline={baseline}", f"web={web}"])
+        # Locally, only docs/web-only changes defer the broad browser suites
+        # to hosted Testing; any change that needs the baseline runs them.
+        local_web = "none" if web == "false" else "full" if baseline == "true" else "static"
+        self.assertEqual(self.cmd("./scripts/verify.sh", "plan", "base"),
+                         [f"baseline={baseline}", f"web={local_web}"])
 
     def test_contract_deletion_and_web_edit(self):
         (self.root / self.contract).unlink()

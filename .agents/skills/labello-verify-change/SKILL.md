@@ -40,6 +40,11 @@ against the complete diff, including configuration and normative docs.
 Run focused tests and the checks required by the selected profiles in
 [verification](../../../docs/verification.md). Record the commands, revision,
 results and environment limits. Identify any evidence taken from hosted CI.
+When exact-head hosted `Testing` has passed, cite it for the broad scenario
+and live suites instead of rerunning them. Rerun a broad suite locally only
+to diagnose a failure or to cover a combination that no hosted run tested.
+Spend the time on source review and focused regressions. Run local browser
+suites one at a time through `./scripts/verify.sh browser`.
 
 ## Check the web client
 
@@ -49,6 +54,9 @@ affected loading, stale, disabled and error states across the viewport and
 zoom matrix in the [web README](../../../apps/labello-web/README.md).
 Check visual evidence against the exact revision and the PR capture rules.
 Use Vitest component and logic tests to isolate failures seen in a flow.
+When the change touches session, cache, draft or loading state, check an
+account switch for stale account-scoped data, draft recovery after reload or
+takeover, and the first rendered frame.
 
 ## Return the verdict
 

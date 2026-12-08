@@ -278,6 +278,12 @@ and live tests.
 - Web changes follow `docs/ui-design-guidelines.md` for the viewport, zoom, keyboard
   and accessibility matrix. Check the production route in Chromium. Emulation proves
   neither physical devices nor spoken output.
+- For web-only changes, the local `changed` command runs the static, unit and bundle
+  checks. Hosted exact-head `Testing` runs the broad browser suites. Add focused
+  journeys and a production-route regression with `./scripts/verify.sh browser`.
+  Run one local browser suite at a time. Follow
+  [local browser runs](docs/verification.md#local-browser-runs) and the group
+  freeze in `docs/parallel-development.md`.
 - Documentation-only changes require content review, local-link/anchor checks,
   `git diff --check`, and focused diff inspection. They do not require the Rust
   baseline unless they exercise generated contracts or examples.

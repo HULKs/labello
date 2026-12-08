@@ -12,7 +12,10 @@ usage() {
 Usage: ./scripts/verify.sh <command> [comparison-base] [ci-stage]
 
 Commands:
-  changed [base]  Run the required profile for changes since base plus local changes.
+  changed [base]  Run the required local profile for changes since base plus
+                  local changes. A docs/web-only change runs the static and
+                  unit web checks; its broad browser suites run in hosted
+                  Testing. Any other web-selecting change runs them locally.
   ci <base>       Run the complete CI profile sequentially with cargo-nextest.
   ci <base> <stage>
                   Run one CI stage: audit, plan, format, clippy,
@@ -20,6 +23,10 @@ Commands:
                   or web.
   baseline        Run the required non-browser repository baseline.
   all             Run the baseline and web client checks.
+  web             Run the complete web client stage locally, as CI does.
+  browser <scenarios|live> [playwright-args...]
+                  Run a focused Playwright suite under the browser lock.
+  plan [base]     Print the local checks that changed would select.
   docs            Run the documentation-only checks.
   audit           Audit workflow/docs synchronization and path classification.
   classify [base] Print the risk profiles selected for the changed paths.
@@ -328,23 +335,77 @@ baseline() {
     fi
 }
 
-web_checks() {
-    # The live journeys start the debug server built from this checkout and
-    # upgrade one dataset to v4 with the operator tools.
-    run cargo build --locked -p labello-server
-    run cargo build --locked -p labello-storage --bins
+# Browser suites from every worktree of this clone share one lock, so
+# concurrent agents queue instead of contending for the same host.
+with_browser_lock() {
+    local lock
+    lock="$(git rev-parse --path-format=absolute --git-common-dir)/labello-browser-suite.lock"
+    if ! command -v flock >/dev/null; then
+        printf '%s\n' 'warning: flock is unavailable; browser suites are not serialized.' >&2
+        "$@"
+        return
+    fi
     (
-        cd apps/labello-web
-        run npm ci
-        run npm run check
-        run npm run lint
-        run npx playwright install chromium
-        run npm run test:unit
-        run npm run build
-        run npm run check:bundle
+        if ! flock -n 9; then
+            printf 'Waiting for the browser suite lock held by another run: %s\n' "$lock" >&2
+            flock 9
+        fi
+        "$@"
+    ) 9>"$lock"
+}
+
+web_static_checks() {
+    run npm ci
+    run npm run check
+    run npm run lint
+    run npx playwright install chromium
+}
+
+web_browser_suites() {
+    run npm run test:unit
+    run npm run build
+    run npm run check:bundle
+    if [[ "$1" == full ]]; then
         run npm run test:e2e
         run npm run test:e2e:live
+    fi
+}
+
+web_checks() {
+    local scope="${1:-full}"
+    if [[ "$scope" == full ]]; then
+        # The live journeys start the debug server built from this checkout and
+        # upgrade one dataset to v4 with the operator tools.
+        run cargo build --locked -p labello-server
+        run cargo build --locked -p labello-storage --bins
+    fi
+    (
+        cd apps/labello-web
+        web_static_checks
+        with_browser_lock web_browser_suites "$scope"
     )
+    if [[ "$scope" != full ]]; then
+        printf '%s\n' 'Broad browser suites (npm run test:e2e, npm run test:e2e:live) were not run locally; the hosted Testing web job runs them on the exact head. Run focused journeys with ./scripts/verify.sh browser.'
+    fi
+}
+
+focused_browser() {
+    local suite="${1:-}"
+    shift || true
+    case "$suite" in
+        scenarios)
+            (cd apps/labello-web && with_browser_lock run npm run test:e2e -- "$@")
+            ;;
+        live)
+            run cargo build --locked -p labello-server
+            run cargo build --locked -p labello-storage --bins
+            (cd apps/labello-web && with_browser_lock run npm run test:e2e:live -- "$@")
+            ;;
+        *)
+            usage >&2
+            return 2
+            ;;
+    esac
 }
 
 # Documentation and the web client have their own complete profiles. Any
@@ -353,9 +414,33 @@ needs_baseline() {
     grep -qvxE 'docs|web' <<<"$1"
 }
 
+# Local web scope: none, static (docs/web-only changes, whose broad browser
+# suites the required hosted Testing job runs) or full (every other change
+# that selects the web profile).
+local_web_scope() {
+    local profiles="$1"
+    if ! grep -qx web <<<"$profiles"; then
+        printf '%s\n' none
+    elif [[ "$test_runner" == nextest ]] || needs_baseline "$profiles"; then
+        printf '%s\n' full
+    else
+        printf '%s\n' static
+    fi
+}
+
+local_plan() {
+    local profiles baseline_required=false
+    profiles="$(classify_changes "$1")"
+    if needs_baseline "$profiles"; then
+        baseline_required=true
+    fi
+    printf 'baseline=%s\n' "$baseline_required"
+    printf 'web=%s\n' "$(local_web_scope "$profiles")"
+}
+
 changed() {
     local base="$1"
-    local profiles
+    local profiles web_scope
 
     profiles="$(classify_changes "$base")"
     printf 'Selected risk profiles relative to %s:\n%s\n' "$base" "$profiles"
@@ -370,8 +455,9 @@ changed() {
     else
         audit
     fi
-    if grep -qx web <<<"$profiles"; then
-        web_checks
+    web_scope="$(local_web_scope "$profiles")"
+    if [[ "$web_scope" != none ]]; then
+        web_checks "$web_scope"
     fi
 
     printf '%s\n' 'Machine checks passed. Complete the profile-specific review and evidence in docs/verification.md.'
@@ -420,7 +506,7 @@ ci_stage() {
             doctests
             ;;
         web)
-            web_checks
+            web_checks full
             ;;
         *)
             printf 'unsupported CI verification stage: %s\n' "$stage" >&2
@@ -452,7 +538,18 @@ case "$command" in
         ;;
     all)
         baseline
-        web_checks
+        web_checks full
+        ;;
+    web)
+        audit
+        web_checks full
+        ;;
+    browser)
+        shift
+        focused_browser "$@"
+        ;;
+    plan)
+        local_plan "${2:-$(default_comparison_base)}"
         ;;
     docs)
         docs_checks
