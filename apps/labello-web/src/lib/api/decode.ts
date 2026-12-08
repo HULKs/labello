@@ -29,6 +29,8 @@ import type {
 	ErrorEnvelope,
 	ObjectSource,
 	QueueChoices,
+	PassUnavailableReason,
+	WorkAvailability,
 	PreviousReviewOutcome,
 	ReviewSubmitter,
 	SessionEvent,
@@ -602,6 +604,47 @@ function conversionGuide(value: unknown): AnnotationEditor['guide'] {
 }
 
 /** `POST /work/queue-choices`: ranked workflows, an optional switch and exhaustion (A1). */
+const passReasons: Record<PassUnavailableReason, true> = {
+	balanceLimit: true,
+	reviewDisabled: true,
+	emptyDataset: true,
+	annotationFinished: true,
+	nothingAwaitingReview: true,
+	claimedByOthers: true,
+	reviewRevision: true,
+	importExcluded: true,
+	reviewFinalized: true,
+	workflowDisabled: true,
+	objectsPending: true,
+	preparationPending: true,
+	preparationFailed: true,
+	overviewLimit: true,
+	noObjects: true,
+	unavailable: true
+};
+
+/** A reason this client does not know yet still reads as unavailable. */
+export function decodeWorkAvailability(value: unknown): WorkAvailability {
+	const availability = record(value, 'work availability');
+	return {
+		passes: list(availability.passes, 'work availability', (entry) => {
+			const pass = record(entry, 'pass availability');
+			const available = flag(pass.available, 'pass availability');
+			const reason =
+				typeof pass.reason === 'string' && pass.reason in passReasons
+					? (pass.reason as PassUnavailableReason)
+					: 'unavailable';
+			return {
+				taskId: text(pass.taskId, 'pass availability'),
+				pass: member(pass.pass, workPasses, 'work pass'),
+				available,
+				...(available ? {} : { reason }),
+				history: flag(pass.history, 'pass availability')
+			};
+		})
+	};
+}
+
 export function decodeQueueChoices(value: unknown): QueueChoices {
 	const choices = record(value, 'queue choices');
 	const suggested = choices.suggestedTaskId;

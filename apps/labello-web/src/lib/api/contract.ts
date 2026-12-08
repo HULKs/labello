@@ -133,6 +133,9 @@ export type ReviewSubmitter = Schemas['ReviewSubmitter'];
 export type QueueChoices = Schemas['QueueChoices'];
 export type QueueBoundary = Schemas['QueueBoundary'];
 export type WorkflowOpportunity = Schemas['WorkflowOpportunity'];
+export type WorkAvailability = Schemas['WorkAvailability'];
+export type PassAvailability = Schemas['PassAvailability'];
+export type PassUnavailableReason = Schemas['PassUnavailableReason'];
 export { default as recordedQueueChoices } from '../../../../../crates/labello-contract/fixtures/queue-choices.json';
 
 // Kind and conversion descriptors (package 15). The editor registry is keyed by them.

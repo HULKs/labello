@@ -24,7 +24,8 @@
 		target,
 		confirmation,
 		unavailable,
-		unavailableId
+		unavailableId,
+		quiet = false
 	}: {
 		work: WorkCoordinator;
 		selection: WorkflowSelection | undefined;
@@ -34,6 +35,8 @@
 		/** Why the primary decision is unavailable, when it is. */
 		unavailable: string | undefined;
 		unavailableId: string;
+		/** Keep the reason for assistive technology only: the canvas shows the same state. */
+		quiet?: boolean;
 	} = $props();
 
 	const unprotected = $derived(draft?.protection === 'declined');
@@ -113,6 +116,6 @@
 				</span>{/if}
 		</p>
 	{:else if unavailable}
-		<p class="text-sm text-lb-faint" id={unavailableId}>{unavailable}</p>
+		<p class={quiet ? 'sr-only' : 'text-sm text-lb-faint'} id={unavailableId}>{unavailable}</p>
 	{/if}
 </div>

@@ -15,6 +15,7 @@ Paths are relative to `apps/labello-web/src/lib`. The
 | The shared event stream and refetching | `live/` |
 | Build mismatch and managed reload | `build/` |
 | Leases, work commands, save and leave order | `work/coordinator.svelte.ts` |
+| Canvas continuity between items, picker pass availability | `components/work/WorkWorkspace.svelte`, `work/workspace-data.svelte.ts` |
 | Drafts on this device and their recovery | `drafts/` |
 | Viewport, pointer gestures, image loading | `canvas/` |
 | Geometry editors by annotation kind | `canvas/editors/`, `canvas/tools/` |

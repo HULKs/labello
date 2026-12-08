@@ -119,10 +119,13 @@ test('converted boxes are reviewed, corrected in Overview and round-trip through
 	await placeHead(page);
 	await expect(page.locator('#decision-unavailable')).toHaveText('Answer 1 more point.');
 	await page.keyboard.press('n');
+	// The next guide opens on the same canvas: it is never unmounted between items.
+	await canvas(page).evaluate((element) => element.setAttribute('data-continuity', 'kept'));
 	await decide(page, /Save object/);
 
 	await expect(row(page, 'head')).toContainText('Unanswered');
 	await expect(progress).toContainText('1 of 2 guides resolved');
+	await expect(canvas(page)).toHaveAttribute('data-continuity', 'kept');
 	const exclude = page.getByRole('button', { name: 'Exclude object' });
 	await expect(exclude).toHaveAttribute('aria-disabled', 'false');
 	await exclude.click();

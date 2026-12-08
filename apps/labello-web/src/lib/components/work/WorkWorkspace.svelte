@@ -161,7 +161,12 @@
 		datasetQueries(
 			() => datasetId,
 			() => feedbackImage,
-			() => kind === 'annotation'
+			() => kind,
+			// The picker rechecks while no item is on screen.
+			() => {
+				const shows = work.viewFor(selection).kind;
+				return shows !== 'claimed' && shows !== 'readOnly';
+			}
 		);
 	const schema = $derived(data.schema.data);
 	const focusWindow = $derived(
@@ -262,6 +267,43 @@
 	const poseEditor = $derived(editor instanceof PoseEditor ? editor : undefined);
 	let showSuppressed = $state(false);
 	let newClass = $state<string | undefined>();
+
+	/**
+	 * Submit & next keeps one canvas through the continuation (acquiring, then
+	 * opening the claimed item): the picture last on screen stays at its fit,
+	 * with no objects and no tool, until the next item's own image is decoded.
+	 * Terminal states, another workflow or another account drop it.
+	 */
+	interface Surface {
+		selection: WorkflowSelection;
+		item: WorkspaceItem;
+		local: WorkContent;
+		module: NonNullable<typeof module>;
+		adapter: NonNullable<typeof adapter>;
+	}
+	let lastSurface = $state.raw<Surface | undefined>();
+	const transitioning = $derived(
+		view.kind === 'acquiring' || (view.kind === 'claimed' && !view.displayed)
+	);
+	const live = $derived<Surface | undefined>(
+		visible && selection && shown && module && adapter && local
+			? { selection, item: shown, local, module, adapter }
+			: undefined
+	);
+	const held = $derived(
+		!live && transitioning && started && sameSelection(lastSurface?.selection, selection)
+			? lastSurface
+			: undefined
+	);
+	const surface = $derived(live ?? held);
+	$effect(() => {
+		const next = live;
+		const keep = transitioning;
+		untrack(() => {
+			if (next) lastSurface = next;
+			else if (!keep) lastSurface = undefined;
+		});
+	});
 
 	$effect(() => {
 		const imageId = visible ? shown?.imageId : undefined;
@@ -898,7 +940,7 @@
 						? workspace.review.blocked[reviewBlocked]
 						: claimed && kind === 'review' && reviewChanged && commentTooLong
 							? workspace.review.comment.tooLong(commentLimit)
-							: claimed?.displayed && !seen && !undrawable
+							: (claimed?.displayed && !seen && !undrawable) || held
 								? workspace.unavailable.opening
 								: claimed || !selection
 									? undefined
@@ -908,6 +950,12 @@
 											? workspace.unavailable.waiting
 											: workspace.unavailable.notStarted
 	);
+	/**
+	 * The next image is opening on the canvas, which already says so. Its reason
+	 * stays the decision's description but is not drawn: on narrow screens the
+	 * line would wrap the decision bar and shrink the canvas for a frame.
+	 */
+	const nextOpening = $derived(!!surface && unavailable === workspace.unavailable.opening);
 	const progress = $derived(completionCounts(data.progress.data));
 	const moved = $derived(!!draft && isPrediction && !sameContent(draft.local, draft.original));
 	const canCreate = $derived(
@@ -924,6 +972,10 @@
 			{datasetId}
 			{selection}
 			{choices}
+			availability={data.availability?.data}
+			availabilityFailed={!!data.availability?.isError}
+			checking={!!data.availability?.isFetching}
+			oncheck={data.availability ? () => void data.availability?.refetch() : undefined}
 			{focus}
 			{palette}
 			onopen={openWorkflow}
@@ -1120,7 +1172,7 @@
 				{#if visible && review && wide.current}
 					<ComparisonToggle state={comparison} class="shrink-0" />
 				{/if}
-				{#if visible}
+				{#if visible || held}
 					<div
 						role="toolbar"
 						aria-label={workspace.viewTools}
@@ -1153,7 +1205,7 @@
 
 			<!-- Canvas well -->
 			<div class="flex min-h-0 flex-1 flex-col bg-lb-ground">
-				{#if !shown}
+				{#if !shown && !surface}
 					<div
 						class="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto px-4 py-6 sm:px-10 sm:py-12"
 					>
@@ -1257,7 +1309,8 @@
 						aria-label={canvasCopy.label}
 						class="relative flex min-h-0 flex-1 flex-col"
 						data-testid="work-item"
-						data-image={shown.imageId}
+						data-image={(surface?.item ?? shown)?.imageId}
+						aria-busy={held ? 'true' : undefined}
 					>
 						<StrandedChanges {work} {selection} {seen} />
 						{#if readOnly}
@@ -1278,25 +1331,36 @@
 									{/snippet}
 								</OutcomeNotice>
 							</div>
-						{:else if claimed && !claimed.displayed}
-							<p role="status" class="px-4 py-3 text-lb-muted">{copy.opening}</p>
-						{:else if draft?.protection === 'reading'}
-							<p role="status" class="px-4 py-3 text-lb-muted">{copy.protection.reading}</p>
+						{:else if held || (claimed && !claimed.displayed) || draft?.protection === 'reading'}
+							<!-- Over a canvas the status floats, so the picture never moves or refits. -->
+							<p
+								role="status"
+								class={surface
+									? 'pointer-events-none absolute top-3 left-1/2 z-10 max-w-[calc(100%-2rem)] -translate-x-1/2 truncate rounded-control border border-lb-rule bg-lb-surface px-3 py-1 text-sm text-lb-muted'
+									: 'px-4 py-3 text-lb-muted'}
+							>
+								{held && !claimed
+									? copy.acquiring
+									: claimed && !claimed.displayed
+										? copy.opening
+										: copy.protection.reading}
+							</p>
 						{/if}
-						{#if visible && module && adapter && local}
+						{#if surface}
 							<!-- Comparing covers the editor, which keeps its undo history but takes no input. -->
 							<div class="relative flex min-h-0 flex-1 flex-col">
 								<div class="flex min-h-0 flex-1 flex-col" inert={comparing}>
 									<WorkCanvas
 										bind:this={canvas}
 										{datasetId}
-										item={shown}
-										{overviewGuide}
+										item={surface.item}
+										overviewGuide={held ? undefined : overviewGuide}
 										{kind}
-										{local}
-										{editable}
-										{module}
-										{adapter}
+										local={surface.local}
+										editable={!held && editable}
+										retained={!!held}
+										module={surface.module}
+										adapter={surface.adapter}
 										{source}
 										{controller}
 										{palette}
@@ -1347,7 +1411,7 @@
 			</div>
 		</div>
 
-		{#if wide.current && !inspectorCollapsed && shown}
+		{#if wide.current && !inspectorCollapsed && (shown || held)}
 			<aside
 				aria-label={workspace.inspector}
 				class="flex w-80 shrink-0 flex-col overflow-y-auto border-l border-lb-rule bg-lb-surface"
@@ -1390,7 +1454,7 @@
 					</ActionButton>
 				{/if}
 			</div>
-			{#if visible}
+			{#if visible || held}
 				<!-- The bar measures labels in an invisible row; keep that row from widening the page. -->
 				<div class="relative max-w-[40%] min-w-11 flex-1 overflow-x-clip px-0.5 py-1">
 					<ActionBar label={workspace.editTools} items={barItems} />
@@ -1404,6 +1468,7 @@
 			{target}
 			{confirmation}
 			{unavailable}
+			quiet={nextOpening}
 			unavailableId="decision-unavailable"
 		/>
 		<!-- Announce only for the workflow this route shows and the coordinator holds. -->

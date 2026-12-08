@@ -21,6 +21,8 @@ import type {
 	OriginalDisposition,
 	QueueBoundary,
 	QueueChoices,
+	WorkAvailability,
+	WorkKind,
 	ReviewChange,
 	WorkspaceDeparture,
 	WorkspaceItem,
@@ -594,8 +596,43 @@ export function workbenchHandlers(controls: WorkbenchControls): HttpHandler[] {
 		};
 	}
 
+	/** Every listed pass with an unfinished seed is open; the rest have nothing to confirm. */
+	function availability(kind: WorkKind): WorkAvailability {
+		return {
+			passes: workbenchSchema.tasks.flatMap((task) =>
+				(['objects', 'overview'] as const).map((pass) => {
+					const queue = queueKey(task.taskId, kind, pass);
+					const available = all.some((seed) => seed.queue === queue && !state.items[seed.id]!.done);
+					return {
+						taskId: task.taskId,
+						pass,
+						available,
+						...(available
+							? {}
+							: {
+									reason:
+										kind === 'review'
+											? ('nothingAwaitingReview' as const)
+											: pass === 'objects'
+												? ('noObjects' as const)
+												: ('annotationFinished' as const)
+								}),
+						history: false
+					};
+				})
+			)
+		};
+	}
+
 	return [
 		http.get(api(`/datasets/${workbenchDataset}`), () => HttpResponse.json(workbenchSchema)),
+		http.get(api(`/datasets/${workbenchDataset}/work-availability`), ({ request }) =>
+			HttpResponse.json(
+				availability(
+					new URL(request.url).searchParams.get('kind') === 'review' ? 'review' : 'annotation'
+				)
+			)
+		),
 		http.get(api(`/datasets/${workbenchDataset}/images/:imageId/reasons`), ({ params }) =>
 			params.imageId === 'frame-4'
 				? new HttpResponse(null, { status: 500 })

@@ -62,8 +62,18 @@ test('shows the real Data Saver preview and swaps in original detail without mov
 }) => {
 	await signIn(page);
 	const datasetId = uniqueDataset('e2e-canvas');
-	await seedOneObject(page, datasetId, { width: 1600, height: 1200 });
+	await seedOneObject(page, datasetId, { width: 1600, height: 1200 }, ['ann_e2e', 'ann_next']);
 	await openWorkflowForm(page, datasetId);
+	await page.evaluate(() => {
+		const state = { zooms: [] as number[], frame: 0 };
+		(window as unknown as { initialObjectFrames: typeof state }).initialObjectFrames = state;
+		const capture = () => {
+			const canvas = document.querySelector('[data-testid="viewport"]');
+			if (canvas?.querySelector('img')) state.zooms.push(Number(canvas.getAttribute('data-zoom')));
+			state.frame = requestAnimationFrame(capture);
+		};
+		state.frame = requestAnimationFrame(capture);
+	});
 	await openWorkflow(page);
 	await expect(page.getByTestId('object-source')).toHaveText('Drawn by an annotator.');
 
@@ -78,6 +88,32 @@ test('shows the real Data Saver preview and swaps in original detail without mov
 		}));
 	expect(await pixels()).toEqual({ natural: 1280, laidOut: '1600px' });
 
+	await expect
+		.poll(() =>
+			page.evaluate(
+				() =>
+					(window as unknown as { initialObjectFrames: { zooms: number[] } }).initialObjectFrames
+						.zooms.length
+			)
+		)
+		.toBeGreaterThan(0);
+	const frames = await page.evaluate(() => {
+		const state = (window as unknown as { initialObjectFrames: { zooms: number[]; frame: number } })
+			.initialObjectFrames;
+		cancelAnimationFrame(state.frame);
+		return state.zooms;
+	});
+	expect(frames.every((zoom) => zoom > 1)).toBe(true);
+	// Objects appears already framed around its target.
+	await expect.poll(async () => Number(await canvas.getAttribute('data-zoom'))).toBeGreaterThan(1);
+	const openedTransform = await image.evaluate(
+		(element: HTMLImageElement) => element.style.transform
+	);
+	await page.getByRole('button', { name: 'Refocus', exact: true }).click();
+	expect(await image.evaluate((element: HTMLImageElement) => element.style.transform)).toBe(
+		openedTransform
+	);
+	await page.getByRole('button', { name: 'Fit', exact: true }).click();
 	await canvas.focus();
 	await page.keyboard.press('+');
 	const zoom = await canvas.getAttribute('data-zoom');
@@ -90,6 +126,22 @@ test('shows the real Data Saver preview and swaps in original detail without mov
 	await expect(canvas).toHaveAttribute('data-zoom', zoom!);
 	expect(await image.evaluate((element: HTMLImageElement) => element.style.transform)).toBe(
 		transform
+	);
+
+	// The next object on the same decoded image gets its own initial framing.
+	const active = canvas.locator('[data-active="true"]');
+	const firstId = await active.getAttribute('data-object-id');
+	await page.getByRole('button', { name: 'Fit', exact: true }).click();
+	await expect(canvas).toHaveAttribute('data-zoom', '1');
+	await page.getByRole('button', { name: 'Confirm & next' }).click();
+	await expect(active).not.toHaveAttribute('data-object-id', firstId!);
+	await expect.poll(async () => Number(await canvas.getAttribute('data-zoom'))).toBeGreaterThan(1);
+	const nextTransform = await image.evaluate(
+		(element: HTMLImageElement) => element.style.transform
+	);
+	await page.getByRole('button', { name: 'Refocus', exact: true }).click();
+	expect(await image.evaluate((element: HTMLImageElement) => element.style.transform)).toBe(
+		nextTransform
 	);
 });
 

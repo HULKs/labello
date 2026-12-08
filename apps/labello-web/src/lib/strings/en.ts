@@ -1298,6 +1298,31 @@ export const workspace = {
 		body: 'This dataset has no workflow you can work on with your roles. Ask a dataset administrator for access.'
 	},
 	schemaUnavailable: 'Couldn’t load this dataset’s workflows. Reload the page to try again.',
+	/** Why a pass in the Workflow panel has nothing to open now. */
+	passClosed: {
+		balanceLimit: 'Waiting for other workflows to catch up',
+		reviewDisabled: 'Review is turned off',
+		emptyDataset: 'No images yet',
+		annotationFinished: 'Nothing left to annotate',
+		nothingAwaitingReview: 'Nothing awaits review',
+		claimedByOthers: 'Others are working on every open image',
+		reviewRevision: 'Waiting for a revision',
+		importExcluded: 'Excluded by its import',
+		reviewFinalized: 'Review is finished',
+		workflowDisabled: 'This workflow is turned off',
+		objectsPending: 'Objects are confirmed first',
+		preparationPending: 'Predictions are still being prepared',
+		preparationFailed: 'Predictions couldn’t be prepared',
+		overviewLimit: 'Finish the open Overviews first',
+		noObjects: 'No objects to confirm',
+		unavailable: 'Nothing to open now'
+	} as Record<string, string>,
+	passReason: (pass: 'objects' | 'overview', reason: string, overviewOpen: boolean) =>
+		`${pass === 'overview' ? 'Overview' : 'Objects'}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}.${overviewOpen ? ' Start with Overview.' : ''}`,
+	passHistory: (pass: 'objects' | 'overview') =>
+		`${pass === 'overview' ? 'Overview' : 'Objects'}: nothing awaits review. Open it to go back with Previous.`,
+	availabilityFailed: 'Couldn’t check which passes have work. Every pass stays open.',
+	checkAvailability: 'Check again',
 	choose: {
 		annotate: {
 			title: 'Choose a workflow',

@@ -198,6 +198,76 @@ pub(super) async fn queue_choices(
     }))
 }
 
+fn unavailable(reason: labello_domain::WorkflowUnavailableReason) -> PassUnavailableReason {
+    use PassUnavailableReason as To;
+    use labello_domain::WorkflowUnavailableReason as From;
+    match reason {
+        From::BalanceLimit => To::BalanceLimit,
+        From::ReviewDisabled => To::ReviewDisabled,
+        From::EmptyDataset => To::EmptyDataset,
+        From::AnnotationFinished => To::AnnotationFinished,
+        From::NothingAwaitingReview => To::NothingAwaitingReview,
+        From::ClaimedByOthers => To::ClaimedByOthers,
+        From::ReviewRevision => To::ReviewRevision,
+        From::ImportExcluded => To::ImportExcluded,
+        From::ReviewFinalized => To::ReviewFinalized,
+        From::WorkflowDisabled => To::WorkflowDisabled,
+        From::ObjectsPending => To::ObjectsPending,
+        From::PreparationPending => To::PreparationPending,
+        From::PreparationFailed => To::PreparationFailed,
+        From::OverviewLimit => To::OverviewLimit,
+        From::NoObjects => To::NoObjects,
+        From::Unavailable => To::Unavailable,
+    }
+}
+
+/// The account's pass availability for the workflow picker. Unlike queue
+/// choices it needs no workspace, ranks nothing and leaves boundary dwell alone.
+pub(super) async fn availability(
+    State(state): State<ApiState>,
+    Path(path): Path<super::DatasetPath>,
+    Query(query): Query<WorkAvailabilityQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Json<WorkAvailability>> {
+    use labello_domain::WorkflowUnavailableReason as Reason;
+    let actor = actor_from_headers(&state, &headers)?;
+    let repo = state.repo(&path.dataset_id.as_str().into())?;
+    let role = kind(query.kind);
+    let queues = repo.role_queues(&actor.user_id, role.clone()).await?;
+    let mut passes = Vec::with_capacity(queues.passes.len());
+    for entry in queues.passes {
+        let history = role == AssignmentKind::Review
+            && !entry.available
+            && !matches!(
+                entry.reason,
+                Some(Reason::WorkflowDisabled | Reason::ReviewDisabled)
+            )
+            && !repo
+                .workflow_history(&actor.user_id, &entry.selection)
+                .await?
+                .is_empty();
+        passes.push(PassAvailability {
+            task_id: entry.selection.task_id.to_string(),
+            pass: match entry.selection.variant {
+                WorkflowVariant::Objects => WorkPass::Objects,
+                WorkflowVariant::Overview => WorkPass::Overview,
+            },
+            available: entry.available,
+            reason: if entry.available {
+                None
+            } else {
+                Some(
+                    entry
+                        .reason
+                        .map_or(PassUnavailableReason::Unavailable, unavailable),
+                )
+            },
+            history,
+        });
+    }
+    Ok(Json(WorkAvailability { passes }))
+}
+
 pub(super) async fn previous_review(
     State(state): State<ApiState>,
     headers: HeaderMap,

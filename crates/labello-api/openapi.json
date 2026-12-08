@@ -6894,6 +6894,112 @@
         ]
       }
     },
+    "/datasets/{dataset_id}/work-availability": {
+      "get": {
+        "operationId": "workAvailability",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkKind"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The signed-in account's advisory availability of every workflow pass in one\n dataset and role. Reading it never claims, prepares or changes queue state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkAvailability"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "workAvailabilityHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkKind"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The signed-in account's advisory availability of every workflow pass in one\n dataset and role. Reading it never claims, prepares or changes queue state."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/datasets/{dataset_id}/progress": {
       "get": {
         "operationId": "datasetProgress",
@@ -18104,6 +18210,63 @@
           }
         }
       },
+      "PassAvailability": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "description": "Claimable now, or an assignment this account already holds.",
+            "type": "boolean"
+          },
+          "history": {
+            "description": "An unavailable review pass with a recorded visit, which Previous reopens.",
+            "type": "boolean"
+          },
+          "pass": {
+            "$ref": "#/components/schemas/WorkPass"
+          },
+          "reason": {
+            "description": "Why nothing is available; absent when `available`.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PassUnavailableReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "taskId",
+          "pass",
+          "available",
+          "history"
+        ]
+      },
+      "PassUnavailableReason": {
+        "type": "string",
+        "enum": [
+          "balanceLimit",
+          "reviewDisabled",
+          "emptyDataset",
+          "annotationFinished",
+          "nothingAwaitingReview",
+          "claimedByOthers",
+          "reviewRevision",
+          "importExcluded",
+          "reviewFinalized",
+          "workflowDisabled",
+          "objectsPending",
+          "preparationPending",
+          "preparationFailed",
+          "overviewLimit",
+          "noObjects",
+          "unavailable"
+        ]
+      },
       "Period": {
         "type": "string",
         "enum": [
@@ -21113,6 +21276,34 @@
           "reviewerUserId",
           "timestamp",
           "pass"
+        ]
+      },
+      "WorkAvailability": {
+        "description": "The signed-in account's advisory availability of every workflow pass in one\n dataset and role. Reading it never claims, prepares or changes queue state.",
+        "type": "object",
+        "properties": {
+          "passes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PassAvailability"
+            }
+          }
+        },
+        "required": [
+          "passes"
+        ]
+      },
+      "WorkAvailabilityQuery": {
+        "description": "The role whose passes `GET /datasets/{dataset_id}/work-availability` reports.",
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/WorkKind"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "kind"
         ]
       },
       "WorkItemTarget": {

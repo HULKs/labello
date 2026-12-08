@@ -14,6 +14,8 @@ import type {
 	ReviewSubmitter,
 	QueueChoices,
 	SessionInfo,
+	WorkAvailability,
+	WorkKind,
 	TakeoverResult,
 	WorkspaceDeparture,
 	WorkspaceItem,
@@ -37,6 +39,7 @@ import {
 	decodeTakeover,
 	decodeWorkspaceItem,
 	decodeWorkspaceOutcome,
+	decodeWorkAvailability,
 	decodeWorkspaceToken
 } from './decode.js';
 import { createAdministration, type Administration } from './administration.js';
@@ -89,6 +92,12 @@ export interface LabelloApi extends Administration, Resources {
 	): Promise<ApiResult<ReviewSubmitter[]>>;
 	/** Ranked workflows and an optional switch at an item boundary (A1). Never claims. */
 	queueChoices(body: QueueBoundary): Promise<ApiResult<QueueChoices>>;
+	/** This account's pass availability in one dataset and role, for the picker. Never claims. */
+	workAvailability(
+		datasetId: string,
+		kind: WorkKind,
+		signal?: AbortSignal
+	): Promise<ApiResult<WorkAvailability>>;
 	/** Kind and conversion descriptors; the editor registry resolves against them. */
 	capabilities(): Promise<ApiResult<CapabilityManifest>>;
 	/** Classes and workflows of a dataset, for any member (legacy route; see `dataset-schema.ts`). */
@@ -191,6 +200,17 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 			),
 		queueChoices: (body) =>
 			watched(settle(() => client.POST('/work/queue-choices', { body }), decodeQueueChoices)),
+		workAvailability: (dataset_id, kind, signal) =>
+			watched(
+				settle(
+					() =>
+						client.GET('/datasets/{dataset_id}/work-availability', {
+							params: { path: { dataset_id }, query: { kind } },
+							signal
+						}),
+					decodeWorkAvailability
+				)
+			),
 		capabilities: () => settle(() => client.GET('/capabilities'), decodeCapabilities),
 		datasetSchema: (datasetId) =>
 			watched(
