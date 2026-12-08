@@ -155,7 +155,12 @@ test.describe('inspect', () => {
 			let refused = false;
 			window.fetch = async (input, init) => {
 				const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-				if (refused || !url.pathname.endsWith('/img-0003/encoded-preview'))
+				// The selected image's preview only: grid thumbnails are fetched too.
+				if (
+					refused ||
+					!url.pathname.endsWith('/img-0003/encoded-preview') ||
+					url.searchParams.get('profile') !== 'data_saver_v1'
+				)
 					return send(input, init);
 				refused = true;
 				await new Promise<void>((resolve) => {
