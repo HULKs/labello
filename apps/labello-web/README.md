@@ -292,7 +292,10 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   the focus object's geometry in Objects, additions and removals in
   Overview, annotation changes plus dispositions and comment in review. The
   coordinator saves it on the device and the server exactly as before; a
-  conversion's frozen source box is drawn under the pose as a guide.
+  conversion's frozen source box is drawn under the pose as a guide. Objects
+  opens each displayed lease with the same framing as **Refocus** once its image
+  and editor are ready. Draft edits and original-detail loading preserve later
+  manual zoom and pan.
 - **Decisions.** Every decision is a catalog action (`Space` confirms,
   `X` skips, `A`/`D` accept or discard a prediction, `N` marks an optional
   keypoint Not present). They open once the server records the item as

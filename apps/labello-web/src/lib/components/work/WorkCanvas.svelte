@@ -91,6 +91,16 @@
 	let loadedBaseline: string | undefined;
 	let loadedGuide: string | undefined;
 	let current = $state.raw<EditingTool | undefined>();
+	let prepared = $state.raw<Displayed | undefined>();
+	let framedFor = $state<string>();
+	const frameKey = $derived(`${datasetId}/${item.assignmentId}/${item.imageId}`);
+	const awaitingFocus = $derived(
+		!retained &&
+			item.variant === 'objects' &&
+			source.shows({ datasetId, imageId: item.imageId }) &&
+			framedFor !== frameKey
+	);
+	const drawing = $derived(awaitingFocus ? undefined : current);
 	/**
 	 * The content behind each draft in the editor's history. Undo returns the
 	 * exact draft object, so it also returns the exact content: an untouched
@@ -129,6 +139,7 @@
 		current = undefined;
 		editor = undefined;
 		displayed = undefined;
+		prepared = undefined;
 		input = undefined;
 		loadedFor = undefined;
 		loadedGuide = undefined;
@@ -160,7 +171,7 @@
 			}
 			const baseline = baselineOf(next.item);
 			const report = () => {
-				displayed = {
+				prepared = {
 					datasetId,
 					imageId: next.item.imageId,
 					assignmentId: next.item.assignmentId,
@@ -210,6 +221,32 @@
 			editor = current;
 			report();
 		});
+	});
+
+	// Publish an Objects image, its overlay and decision identity only after
+	// the viewport has its initial framing. A new lease on the same image also
+	// reframes; edits and original-detail replacement keep manual navigation.
+	$effect(() => {
+		const next = prepared;
+		const tool = current;
+		const frame = controller.frame;
+		if (
+			!next ||
+			!tool ||
+			!frame ||
+			retained ||
+			next.assignmentId !== item.assignmentId ||
+			next.imageId !== item.imageId ||
+			controller.image !== next.original
+		) {
+			displayed = undefined;
+			return;
+		}
+		if (item.variant === 'objects' && framedFor !== frameKey) {
+			untrack(() => controller.focus(tool.focusTarget));
+			framedFor = frameKey;
+		}
+		displayed = next;
 	});
 
 	// New objects take the class chosen in the inspector.
@@ -270,28 +307,28 @@
 
 <Viewport
 	{controller}
-	picture={source.picture}
+	picture={awaitingFocus ? undefined : source.picture}
 	phase={source.phase}
-	tool={current}
-	interactive={!!current}
+	tool={drawing}
+	interactive={!!drawing}
 	panModifier={actions.panModifier}
 	label={canvasCopy.label}
 	{status}
 	class="min-h-0 flex-1"
 >
 	{#snippet overlay(frame)}
-		{#each current ? companions : [] as companion (companion.box.annotationId)}
+		{#each drawing ? companions : [] as companion (companion.box.annotationId)}
 			<CompanionPose
 				guide={companion.guide}
 				{frame}
 				color={palette.byId.get(companion.box.classId)?.color ?? palette.strokes.guide.color}
 			/>
 		{/each}
-		{#if guideEditor.draft.objects.length}
+		{#if drawing && guideEditor.draft.objects.length}
 			<BoxOverlay editor={guideEditor} {frame} {palette} />
 		{/if}
-		{#if current}
-			<Overlay editor={current} {frame} {palette} />
+		{#if drawing}
+			<Overlay editor={drawing} {frame} {palette} />
 		{/if}
 	{/snippet}
 </Viewport>

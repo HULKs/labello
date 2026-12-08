@@ -156,6 +156,51 @@ describe('work workspace', () => {
 		await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'true');
 	});
 
+	it('shows the first Objects frame already focused and preserves later manual framing', async () => {
+		const paintedZooms: number[] = [];
+		const insertedZooms: number[] = [];
+		let frame: number;
+		const sample = (values: number[]) => {
+			const canvas = document.querySelector('[data-testid="viewport"]');
+			if (canvas?.querySelector('img')) values.push(Number(canvas.getAttribute('data-zoom')));
+		};
+		const observeFrame = () => {
+			sample(paintedZooms);
+			frame = requestAnimationFrame(observeFrame);
+		};
+		const observer = new MutationObserver(() => sample(insertedZooms));
+		observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+		frame = requestAnimationFrame(observeFrame);
+		try {
+			await mount('claimed');
+			const canvas = page.getByRole('application', { name: canvasCopy.label });
+			await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'false');
+			await expect.poll(() => paintedZooms.length).toBeGreaterThan(0);
+			expect(insertedZooms.length).toBeGreaterThan(0);
+			expect(paintedZooms.every((zoom) => zoom > 1)).toBe(true);
+			expect(insertedZooms.every((zoom) => zoom > 1)).toBe(true);
+			observer.disconnect();
+			cancelAnimationFrame(frame);
+			const framing = () => canvas.element().querySelector('img')?.getAttribute('style');
+			const initial = framing();
+			await page.getByRole('button', { name: 'Refocus', exact: true }).click();
+			expect(framing()).toBe(initial);
+			await page.getByRole('button', { name: 'Fit', exact: true }).click();
+			await expect.element(canvas).toHaveAttribute('data-zoom', '1');
+			await page.getByLabelText(canvasCopy.fields.x).fill('320');
+			await expect.element(canvas).toHaveAttribute('data-zoom', '1');
+			(canvas.element() as HTMLElement).focus();
+			await userEvent.keyboard('l');
+			await expect
+				.poll(() => canvas.element().querySelector('img')?.dataset.quality)
+				.toBe('original');
+			await expect.element(canvas).toHaveAttribute('data-zoom', '1');
+		} finally {
+			observer.disconnect();
+			cancelAnimationFrame(frame);
+		}
+	});
+
 	it('shows the claimed image in the viewport and loads original detail on request', async () => {
 		await mount('claimed');
 		const canvas = page.getByRole('application', { name: canvasCopy.label });
