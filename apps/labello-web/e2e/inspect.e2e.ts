@@ -320,6 +320,32 @@ test.describe('inspect', () => {
 		await page.getByRole('button', { name: 'Return to review' }).click();
 		await expect(dialog.getByLabel('Reason')).toHaveValue('Private reason');
 	});
+
+	test('gives the open image most of the space and remembers a resized list', async ({ page }) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0003');
+		const panel = detail(page);
+		await expect(panel.getByRole('heading', { name: 'frame_0003.png' })).toBeVisible();
+		const width = async (target: ReturnType<typeof results>) => (await target.boundingBox())!.width;
+		const handle = page.getByRole('separator', { name: 'Image list width' });
+		await expect(handle).toHaveAttribute('aria-valuenow', '346');
+		expect(await width(results(page))).toBe(346);
+		expect(await width(panel)).toBeGreaterThan(2.5 * (await width(results(page))));
+		// The image fills the detail column instead of a fixed 30rem box.
+		const image = panel.getByRole('group', { name: 'Committed annotations' });
+		await expect.poll(async () => (await image.boundingBox())?.height ?? 0).toBeGreaterThan(500);
+		await handle.focus();
+		await page.keyboard.press('ArrowRight');
+		await page.keyboard.press('Shift+ArrowRight');
+		await expect(handle).toHaveAttribute('aria-valuenow', '426');
+		await page.reload();
+		await expect(handle).toHaveAttribute('aria-valuenow', '426');
+		await handle.focus();
+		await page.keyboard.press('Enter');
+		await expect(handle).toHaveAttribute('aria-valuenow', '346');
+		await page.getByRole('button', { name: 'Hide images' }).click();
+		await expect(results(page)).toBeHidden();
+		await expect(handle).toHaveCount(0);
+	});
 });
 
 for (const viewport of viewports) {

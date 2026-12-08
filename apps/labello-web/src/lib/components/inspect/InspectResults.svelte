@@ -1,7 +1,7 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import type { InspectionTile } from '#lib/api/contract.js';
-	import { imagePreviewUrl } from '#lib/data/dataset.svelte.js';
+	import type { ThumbnailLoader } from '#lib/inspect/thumbnails.svelte.js';
 	import type { InspectView } from '#lib/inspect/filters.js';
 	import type { InspectWindow } from '#lib/inspect/window.svelte.js';
 	import { inspect as copy } from '#lib/strings/en.js';
@@ -11,10 +11,11 @@
 	 * The result list as a virtual window: only rows near the viewport render,
 	 * and the window keeps only their pages loaded. Every tile is a real link
 	 * (`?image=`), so it opens with Enter, a click or a new tab alike. The
-	 * scroll position is the parent's to keep across Back.
+	 * scroll position is the parent's to keep across Back. Grid thumbnails
+	 * come from the parent's loader, visible rows first.
 	 */
 	let {
-		datasetId,
+		thumbnails,
 		win,
 		view,
 		selected,
@@ -25,7 +26,7 @@
 		scrollTop = $bindable(0),
 		class: className
 	}: {
-		datasetId: string;
+		thumbnails: ThumbnailLoader;
 		win: InspectWindow;
 		view: InspectView;
 		selected: string | undefined;
@@ -39,14 +40,16 @@
 	} = $props();
 
 	const gap = 12;
-	const tileMin = 160;
+	// A narrow navigator beside the image still shows two or three columns.
+	const narrow = 560;
 	const padding = 16;
 	let scroller = $state<HTMLElement | null>(null);
 	let width = $state(0);
 	let height = $state(0);
 
 	const inner = $derived(Math.max(0, width - padding * 2));
-	const compactTable = $derived(view === 'table' && inner < 560);
+	const compactTable = $derived(view === 'table' && inner < narrow);
+	const tileMin = $derived(inner < narrow ? 112 : 160);
 	const columns = $derived(
 		view === 'grid' ? Math.max(1, Math.floor((inner + gap) / (tileMin + gap))) : 1
 	);
@@ -76,6 +79,26 @@
 	$effect(() => {
 		if (!width) return;
 		win.ensure(firstRow * columns, (lastRow + 1) * columns - 1);
+	});
+
+	// Visible rows first, then the rows rendered above and below them.
+	const visibleFirst = $derived(Math.floor(scrollTop / rowHeight));
+	const wantedThumbnails = $derived.by(() => {
+		if (view !== 'grid') return [];
+		const visible: string[] = [];
+		const around: string[] = [];
+		for (const index of indexes) {
+			const tile = win.tile(index);
+			if (!tile) continue;
+			const row = Math.floor(index / columns);
+			const shown = row >= visibleFirst && row * rowHeight < scrollTop + Math.max(height, 1);
+			(shown ? visible : around).push(tile.imageId);
+		}
+		return [...visible, ...around];
+	});
+	$effect(() => {
+		const wanted = wantedThumbnails;
+		untrack(() => thumbnails.want(wanted));
 	});
 
 	// The parent restores a remembered position once the list has its height.
@@ -125,6 +148,8 @@
 				{@const tile = win.tile(index)}
 				{@const row = Math.floor(index / columns)}
 				{@const column = index % columns}
+				{@const thumbnail =
+					tile && view === 'grid' ? thumbnails.states.get(tile.imageId) : undefined}
 				<li
 					class="absolute"
 					style:top="{row * rowHeight}px"
@@ -160,13 +185,25 @@
 									)}
 									style:height="{Math.round(tileWidth * 0.75)}px"
 								>
-									<img
-										src={imagePreviewUrl(datasetId, tile.imageId, 'thumbnail_v1')}
-										alt=""
-										loading="lazy"
-										decoding="async"
-										class="size-full object-contain"
-									/>
+									{#if thumbnail?.kind === 'ready'}
+										<img
+											src={thumbnail.url}
+											alt=""
+											decoding="async"
+											class="size-full object-contain"
+										/>
+									{:else if thumbnail?.kind === 'failed'}
+										<span
+											class="grid size-full place-content-center px-2 text-center text-xs text-lb-muted"
+										>
+											{copy.thumbnailFailed}
+										</span>
+									{:else}
+										<span
+											aria-hidden="true"
+											class="block size-full animate-pulse bg-lb-sunken motion-reduce:animate-none"
+										></span>
+									{/if}
 								</span>
 								<span class="truncate text-sm text-lb-ink">{tile.fileName}</span>
 							{:else}

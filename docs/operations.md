@@ -320,6 +320,12 @@ Original dimensions remain authoritative for annotation coordinates. Superseded
 transfers are cancelled where possible, and started server workers finish within their
 configured bounds.
 
+The Inspect navigator requests at most three 256-pixel thumbnails at a time and
+none while the selected image's preview is on its way. It keeps ready thumbnails
+in memory for the current account and dataset only, so the server's `no-store`
+responses are not cached by the browser. Each thumbnail request still reads
+and verifies its source image on the server, even on a preview cache hit.
+
 ## Login and session recovery
 
 A 401 makes the client check the session again. An expired session keeps device drafts
