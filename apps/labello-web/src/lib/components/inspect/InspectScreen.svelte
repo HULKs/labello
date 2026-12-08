@@ -21,6 +21,14 @@
 	} from '#lib/inspect/filters.js';
 	import { matchesFilters } from '#lib/inspect/membership.js';
 	import { InspectWindow } from '#lib/inspect/window.svelte.js';
+	import {
+		clampNavigator,
+		navigatorBounds,
+		navigatorWidth,
+		readNavigatorShare,
+		writeNavigatorShare
+	} from '#lib/inspect/navigator-width.js';
+	import { ThumbnailLoader } from '#lib/inspect/thumbnails.svelte.js';
 	import { inspect as copy } from '#lib/strings/en.js';
 	import { cn } from '#lib/utils.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -33,6 +41,7 @@
 	import ImageDetail from './ImageDetail.svelte';
 	import InspectFilterBar from './InspectFilterBar.svelte';
 	import InspectResults from './InspectResults.svelte';
+	import NavigatorResizer from './NavigatorResizer.svelte';
 
 	/**
 	 * Inspect: one browser over the dataset's images with a grid and a table
@@ -92,6 +101,11 @@
 		(cursor) => api.inspect.list(datasetId, { ...toQuery(location.filters, 50), cursor }),
 		{ onRestart: () => feedback.announce(copy.restarted) }
 	);
+	// Grid thumbnails: a few at a time, visible first, behind the selected image.
+	const thumbnails = new ThumbnailLoader();
+	$effect(() => thumbnails.setScope(dataset.userId, datasetId));
+	$effect(() => () => thumbnails.dispose());
+
 	const listKey = $derived(`${dataset.userId}\n${datasetId}\n${filterKey(location.filters)}`);
 	let shownKey: string | undefined;
 	$effect(() => {
@@ -243,6 +257,20 @@
 	let width = $state(0);
 	let listCollapsed = $state(false);
 	const split = $derived(width >= 1024);
+
+	// Beside an open image the list is a narrow navigator and the image takes
+	// the rest. Its width is this browser's preference (navigator-width.ts).
+	let share = $state(readNavigatorShare());
+	const listWidth = $derived(navigatorWidth(share, width));
+	const listBounds = $derived(navigatorBounds(width));
+	const beside = $derived(split && !!selected && !listCollapsed);
+	function resizeList(next: number) {
+		if (width > 0) share = clampNavigator(next, width) / width;
+	}
+	function resetList() {
+		share = undefined;
+		writeNavigatorShare(undefined);
+	}
 	const detailKey = $derived(JSON.stringify([dataset.userId, datasetId, selected]));
 	let drawerOwner = $state<string>();
 	const imagesOpen = $derived(!split && !!selected && detailKey === drawerOwner);
@@ -300,7 +328,7 @@
 			bind:this={results}
 			bind:scrollTop
 			class="flex-1"
-			{datasetId}
+			{thumbnails}
 			{win}
 			view={location.view}
 			{selected}
@@ -364,24 +392,32 @@
 			<div
 				id={listId}
 				class={cn(
-					'flex min-h-0 min-w-0 flex-1 flex-col',
-					split && selected && 'border-r border-lb-rule',
+					'flex min-h-0 min-w-0 flex-col',
+					beside ? 'shrink-0' : 'flex-1',
 					split && selected && listCollapsed && 'hidden'
 				)}
+				style:width={beside ? `${listWidth}px` : undefined}
 				inert={!split && !!selected}
 			>
 				{@render imageList()}
 			</div>
 		{/if}
+		{#if beside}
+			<NavigatorResizer
+				value={listWidth}
+				min={listBounds.min}
+				max={listBounds.max}
+				controls={listId}
+				onresize={resizeList}
+				oncommit={() => writeNavigatorShare(share)}
+				onreset={resetList}
+			/>
+		{/if}
 		{#if selected}
 			<div
 				class={cn(
 					'flex min-h-0 flex-col bg-lb-surface',
-					split
-						? listCollapsed
-							? 'w-full'
-							: 'w-[min(40rem,46%)] shrink-0'
-						: 'absolute inset-0 z-20'
+					split ? 'min-w-0 flex-1' : 'absolute inset-0 z-20'
 				)}
 			>
 				{#if split}<Button
@@ -418,6 +454,7 @@
 						{outside}
 						{workflowName}
 						{palette}
+						fetch={thumbnails.foregroundFetch}
 						bind:headingRef={heading}
 						onclose={() => void closeImage()}
 					/>

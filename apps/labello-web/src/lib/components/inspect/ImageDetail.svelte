@@ -12,6 +12,7 @@
 	import type { DatasetView } from '#lib/data/dataset.svelte.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
 	import type { RendererPalette } from '#lib/design/palette.js';
+	import type { ImageFetch } from '#lib/canvas/image-source.svelte.js';
 
 	import { ReturnFlow } from '#lib/inspect/return.svelte.js';
 	import { formatBytes, formatSize, inspect, ui } from '#lib/strings/en.js';
@@ -41,6 +42,7 @@
 		workflowName,
 		palette,
 		onclose,
+		fetch,
 		headingRef = $bindable(null)
 	}: {
 		dataset: DatasetView;
@@ -52,6 +54,8 @@
 		workflowName: (id: string) => string;
 		palette: RendererPalette;
 		onclose: () => void;
+		/** How the image's preview is fetched, so the screen can put it first. */
+		fetch?: ImageFetch;
 		headingRef?: HTMLElement | null;
 	} = $props();
 
@@ -181,7 +185,7 @@
 
 <section
 	aria-labelledby="{id}-title"
-	class="flex min-h-0 flex-col"
+	class="flex min-h-0 flex-1 flex-col"
 	data-testid="inspect-detail"
 	data-image-id={imageId}
 >
@@ -214,7 +218,11 @@
 			</Button>
 		</div>
 	</header>
-	<div class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4">
+	<!-- A size container: the image fills its height, details follow below. -->
+	<div
+		style:container-type="size"
+		class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4"
+	>
 		{#if outside}
 			<p
 				class="flex items-start gap-2 rounded-control border border-lb-edge bg-lb-sunken px-3 py-2 text-sm"
@@ -240,6 +248,7 @@
 				{compact}
 				{palette}
 				{workflowName}
+				{fetch}
 				datasetId={dataset.id}
 				{imageId}
 			/>

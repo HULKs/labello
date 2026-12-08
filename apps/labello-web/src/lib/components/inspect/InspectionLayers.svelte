@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { InspectionAnnotations } from '#lib/api/contract.js';
 	import type { RendererPalette } from '#lib/design/palette.js';
+	import type { ImageFetch } from '#lib/canvas/image-source.svelte.js';
 	import { inspect } from '#lib/strings/en.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Drawer } from '#lib/components/ui/drawer/index.js';
@@ -11,7 +12,8 @@
 		workflowName,
 		datasetId,
 		imageId,
-		compact
+		compact,
+		fetch
 	}: {
 		sample?: InspectionAnnotations;
 		palette: RendererPalette;
@@ -19,6 +21,7 @@
 		datasetId: string;
 		imageId: string;
 		compact: boolean;
+		fetch?: ImageFetch;
 	} = $props();
 	let hiddenKinds = $state<string[]>([]),
 		hiddenStatuses = $state<string[]>([]),
@@ -121,14 +124,16 @@
 			)} · {kindLabel(m.geometry.type)}
 		</p>{/each}
 {/snippet}
-<div class="grid min-w-0 shrink-0 gap-3" class:beside={!compact && expanded}>
+<!-- The image fills the detail column, leaving the Overlays control in view. -->
+<div class="layers grid min-w-0 shrink-0 gap-3" class:beside={!compact && expanded}>
 	<ObjectImage
 		marks={selected}
 		{describe}
 		{datasetId}
 		{imageId}
 		{palette}
-		class="h-[min(52vh,30rem)] shrink-0"
+		{fetch}
+		class="h-(--inspect-image-height) shrink-0"
 	/>
 	{#if sample}
 		{#if compact}<Button
@@ -151,12 +156,16 @@
 </div>
 
 <style>
+	.layers {
+		/* Never smaller than the former fixed preview; otherwise fill the column. */
+		--inspect-image-height: max(min(52vh, 30rem), calc(100cqh - 2.75rem));
+	}
 	.beside {
 		grid-template-columns: minmax(0, 1fr) minmax(10rem, min(36%, 18rem));
 		align-items: start;
 	}
 	.beside details {
-		max-height: min(52vh, 30rem);
+		max-height: var(--inspect-image-height);
 		overflow-y: auto;
 	}
 </style>

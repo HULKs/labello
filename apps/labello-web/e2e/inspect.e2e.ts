@@ -155,7 +155,12 @@ test.describe('inspect', () => {
 			let refused = false;
 			window.fetch = async (input, init) => {
 				const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-				if (refused || !url.pathname.endsWith('/img-0003/encoded-preview'))
+				// The selected image's preview only: grid thumbnails are fetched too.
+				if (
+					refused ||
+					!url.pathname.endsWith('/img-0003/encoded-preview') ||
+					url.searchParams.get('profile') !== 'data_saver_v1'
+				)
 					return send(input, init);
 				refused = true;
 				await new Promise<void>((resolve) => {
@@ -319,6 +324,50 @@ test.describe('inspect', () => {
 		await page.reload();
 		await page.getByRole('button', { name: 'Return to review' }).click();
 		await expect(dialog.getByLabel('Reason')).toHaveValue('Private reason');
+	});
+
+	test('gives the open image most of the space and remembers a resized list', async ({ page }) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0003');
+		const panel = detail(page);
+		await expect(panel.getByRole('heading', { name: 'frame_0003.png' })).toBeVisible();
+		const width = async (target: ReturnType<typeof results>) => (await target.boundingBox())!.width;
+		const handle = page.getByRole('separator', { name: 'Image list width' });
+		await expect(handle).toHaveAttribute('aria-valuenow', '346');
+		expect(await width(results(page))).toBe(346);
+		expect(await width(panel)).toBeGreaterThan(2.5 * (await width(results(page))));
+		// The handle has its own 44 px column beside, not over, the list and the image.
+		const list = (await results(page).boundingBox())!;
+		const bar = (await handle.boundingBox())!;
+		const image = (await panel.boundingBox())!;
+		expect(bar.width).toBeGreaterThanOrEqual(44);
+		expect(list.x + list.width).toBeLessThanOrEqual(bar.x + 0.5);
+		expect(bar.x + bar.width).toBeLessThanOrEqual(image.x + 0.5);
+		const grip = (await page.getByTestId('inspect-resizer-grip').boundingBox())!;
+		expect(Math.min(grip.width, grip.height)).toBeGreaterThanOrEqual(44);
+		// Dragging the grip resizes; the list's own scrolling stays with the list.
+		await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+		await page.mouse.down();
+		await page.mouse.move(grip.x + grip.width / 2 + 40, grip.y + grip.height / 2, { steps: 4 });
+		await page.mouse.up();
+		await expect(handle).toHaveAttribute('aria-valuenow', '386');
+		await handle.focus();
+		await page.keyboard.press('Enter');
+		await expect(handle).toHaveAttribute('aria-valuenow', '346');
+		// The image fills the detail column instead of a fixed 30rem box.
+		const marks = panel.getByRole('group', { name: 'Committed annotations' });
+		await expect.poll(async () => (await marks.boundingBox())?.height ?? 0).toBeGreaterThan(500);
+		await handle.focus();
+		await page.keyboard.press('ArrowRight');
+		await page.keyboard.press('Shift+ArrowRight');
+		await expect(handle).toHaveAttribute('aria-valuenow', '426');
+		await page.reload();
+		await expect(handle).toHaveAttribute('aria-valuenow', '426');
+		await handle.focus();
+		await page.keyboard.press('Enter');
+		await expect(handle).toHaveAttribute('aria-valuenow', '346');
+		await page.getByRole('button', { name: 'Hide images' }).click();
+		await expect(results(page)).toBeHidden();
+		await expect(handle).toHaveCount(0);
 	});
 });
 

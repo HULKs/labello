@@ -519,6 +519,24 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   evicted page directly. A stale cursor or a changed index generation starts
   the list again from the top and says so. A dataset change on the event
   stream offers **Refresh** instead of moving the list.
+- **Image first.** Beside an open image on wide screens (from 1024 px) the
+  list is a narrow navigator, by default 24% of the width within 280–416 px,
+  and the image takes the rest of the width and the height of the detail
+  column; details and history follow below it. The separator between them
+  resizes the list by pointer or with the arrow keys (Shift for larger steps,
+  Home and End for 240 px and half the width, Enter or a double click for the
+  default). The width is a browser-local share in `localStorage`
+  (`inspect/navigator-width.ts`); denied, missing or invalid storage uses the
+  default. **Hide images** still collapses the list. Narrower screens keep the
+  drawer layout.
+- **Thumbnails.** `inspect/thumbnails.svelte.ts` fetches grid thumbnails three
+  at a time, visible rows first, and aborts those that leave the rendered
+  window. While the selected image's preview is being fetched no new
+  thumbnail starts. Ready thumbnails stay in memory for scrolling back, bounded by the larger
+  of 240 or the unique rendered tile count. Rendered tiles stay pinned; shrinking
+  the window immediately evicts older unshown tiles to that bound. A change of
+  account or dataset aborts every request and revokes every URL. A Busy answer is retried at most three times; other failures show
+  **No preview** until the tile leaves and returns.
 - **Image detail.** The shared viewport shows the Data Saver preview with
   **Fit** and **Load original detail** (`L`). **Next image** (`J`) and
   **Previous image** (`K`) step through the list. Data admins see dimensions,

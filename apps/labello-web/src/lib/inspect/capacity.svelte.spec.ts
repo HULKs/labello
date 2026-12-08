@@ -1,19 +1,19 @@
 import { expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import InspectResults from '#lib/components/inspect/InspectResults.svelte';
+import { ThumbnailLoader } from './thumbnails.svelte.js';
 import { InspectWindow } from './window.svelte.js';
 
 // A local thumbnail isolates DOM, image decode and frame scheduling from transport.
-vi.mock('#lib/data/dataset.svelte.js', () => {
+async function localThumbnail(): Promise<Blob> {
 	const canvas = document.createElement('canvas');
 	canvas.width = 160;
 	canvas.height = 120;
 	const context = canvas.getContext('2d')!;
 	context.fillStyle = '#aaa';
 	context.fillRect(0, 0, canvas.width, canvas.height);
-	const thumbnail = canvas.toDataURL('image/png');
-	return { imagePreviewUrl: () => thumbnail };
-});
+	return new Promise((done) => canvas.toBlob((blob) => done(blob!), 'image/png'));
+}
 
 const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
 
@@ -39,9 +39,14 @@ it('retains the viewport pages after crossing a 100,000-image catalog in Chromiu
 			}
 		});
 	});
+	const thumbnail = await localThumbnail();
+	const thumbnails = new ThumbnailLoader({
+		fetch: () => Promise.resolve(new Response(thumbnail, { status: 200 }))
+	});
+	thumbnails.setScope('user', 'capacity');
 	const started = performance.now();
 	const { container } = await render(InspectResults, {
-		datasetId: 'capacity',
+		thumbnails,
 		win,
 		view: 'grid',
 		selected: undefined,
@@ -81,4 +86,9 @@ it('retains the viewport pages after crossing a 100,000-image catalog in Chromiu
 	scroller.scrollTop = 0;
 	await vi.waitFor(() => expect(win.tile(0)?.imageId).toBe('0'));
 	expect(requests).toBe(2001);
+	// Only the rendered window's thumbnails stay; the rest were dropped or never asked for.
+	expect(thumbnails.cached).toBeLessThanOrEqual(240);
+	expect(thumbnails.inFlight).toBeLessThanOrEqual(3);
+	thumbnails.dispose();
+	expect(thumbnails.cached).toBe(0);
 });
