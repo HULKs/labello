@@ -330,9 +330,27 @@ test.describe('inspect', () => {
 		await expect(handle).toHaveAttribute('aria-valuenow', '346');
 		expect(await width(results(page))).toBe(346);
 		expect(await width(panel)).toBeGreaterThan(2.5 * (await width(results(page))));
+		// The handle has its own 44 px column beside, not over, the list and the image.
+		const list = (await results(page).boundingBox())!;
+		const bar = (await handle.boundingBox())!;
+		const image = (await panel.boundingBox())!;
+		expect(bar.width).toBeGreaterThanOrEqual(44);
+		expect(list.x + list.width).toBeLessThanOrEqual(bar.x + 0.5);
+		expect(bar.x + bar.width).toBeLessThanOrEqual(image.x + 0.5);
+		const grip = (await page.getByTestId('inspect-resizer-grip').boundingBox())!;
+		expect(Math.min(grip.width, grip.height)).toBeGreaterThanOrEqual(44);
+		// Dragging the grip resizes; the list's own scrolling stays with the list.
+		await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+		await page.mouse.down();
+		await page.mouse.move(grip.x + grip.width / 2 + 40, grip.y + grip.height / 2, { steps: 4 });
+		await page.mouse.up();
+		await expect(handle).toHaveAttribute('aria-valuenow', '386');
+		await handle.focus();
+		await page.keyboard.press('Enter');
+		await expect(handle).toHaveAttribute('aria-valuenow', '346');
 		// The image fills the detail column instead of a fixed 30rem box.
-		const image = panel.getByRole('group', { name: 'Committed annotations' });
-		await expect.poll(async () => (await image.boundingBox())?.height ?? 0).toBeGreaterThan(500);
+		const marks = panel.getByRole('group', { name: 'Committed annotations' });
+		await expect.poll(async () => (await marks.boundingBox())?.height ?? 0).toBeGreaterThan(500);
 		await handle.focus();
 		await page.keyboard.press('ArrowRight');
 		await page.keyboard.press('Shift+ArrowRight');

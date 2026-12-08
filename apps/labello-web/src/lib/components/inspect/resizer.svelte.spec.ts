@@ -21,6 +21,14 @@ it('resizes the image list from the keyboard and by dragging', async () => {
 	await expect.element(handle).toHaveAttribute('aria-orientation', 'vertical');
 	await expect.element(handle).toHaveAttribute('aria-controls', 'list');
 	await expect.element(handle).toHaveAccessibleDescription(/arrows resize/);
+	// A 44 px target of its own (docs/ui-design-guidelines.md), not an overlay.
+	const target = (handle.element() as HTMLElement).getBoundingClientRect();
+	expect(target.width).toBeGreaterThanOrEqual(44);
+	const grip = container.querySelector('[data-testid="inspect-resizer-grip"]')!;
+	const gripBox = grip.getBoundingClientRect();
+	expect(gripBox.width).toBeGreaterThanOrEqual(44);
+	expect(gripBox.height).toBeGreaterThanOrEqual(44);
+	expect(getComputedStyle(handle.element(), '::before').content).toBe('none');
 
 	(handle.element() as HTMLElement).focus();
 	await userEvent.keyboard('{ArrowRight}');

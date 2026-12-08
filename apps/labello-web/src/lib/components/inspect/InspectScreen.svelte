@@ -423,7 +423,7 @@
 				{#if split}<Button
 						variant="quiet"
 						size="sm"
-						class="relative z-20 self-start"
+						class="self-start"
 						aria-expanded={!listCollapsed}
 						aria-controls={listId}
 						onclick={() => (listCollapsed = !listCollapsed)}

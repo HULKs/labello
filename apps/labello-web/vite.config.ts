@@ -68,7 +68,13 @@ export default defineConfig({
 		projects: [
 			{
 				extends: './vite.config.ts',
-				optimizeDeps: { include: ['@lucide/svelte/icons/flame', '@lucide/svelte/icons/users'] },
+				optimizeDeps: {
+					include: [
+						'@lucide/svelte/icons/flame',
+						'@lucide/svelte/icons/grip-vertical',
+						'@lucide/svelte/icons/users'
+					]
+				},
 				test: {
 					name: 'component',
 					api: { port: Number(process.env.LABELLO_VITEST_API_PORT ?? 23315) },
