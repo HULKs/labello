@@ -28,7 +28,16 @@ explicit authorization.
 Fetch the target and record its SHA. For stacked work use the actual parent.
 Run `./scripts/verify.sh changed <base>` against that ref and complete the
 selected manual checks in [verification](../../../docs/verification.md).
-Recheck the comparison if the base or scoped diff changes.
+Recheck the comparison if the base or scoped diff changes. For a web-only
+change, `changed` leaves the broad browser suites to hosted `Testing`. Add
+the focused journeys and the production-route regression from
+[local browser runs](../../../docs/verification.md#local-browser-runs) with
+`./scripts/verify.sh browser`. Don't start a second local browser suite
+while one runs. The shared lock queues it anyway.
+
+Freeze the revision once verification starts. A blocking finding restarts
+verification after the fix. Record a separable finding, such as polish or a
+new request, for a follow-up instead of adding it to the verified scope.
 
 Map each acceptance criterion to a test, inspection or artifact. Record exact
 commands, results, regression coverage, limitations and any omitted checks.

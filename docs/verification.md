@@ -20,13 +20,17 @@ without a stage runs those same checks sequentially for local reproduction.
 Both forms classify every changed path, and an unclassified path fails closed.
 Documentation-only changes run the documentation profile. Changes confined to
 documentation and the web client in `apps/labello-web` run the audit and the
-[web client checks](#web-client) without the Rust baseline. Classification
+[web client checks](#web-client) without the Rust baseline. For those changes
+the local `changed` command stops before the broad browser suites and leaves
+them to the hosted `Testing` job on the exact head; see
+[local browser runs](#local-browser-runs). Classification
 includes deletions and both paths of Git-detected renames and copies in the
 branch, index, and working tree. Changes to the contract crate or generated
 OpenAPI document select both. Every other change runs the Rust baseline, and
 infrastructure changes also run the web client checks. Use `./scripts/verify.sh all`
 to run everything, or `./scripts/verify.sh classify <base>` to inspect the
-selected profiles.
+selected profiles. `./scripts/verify.sh plan <base>` prints the local checks
+that `changed` would select.
 
 The required baseline is:
 
@@ -113,6 +117,42 @@ with loopback development login. Set `LABELLO_SERVER_BIN` to test another
 server build and `LABELLO_E2E_KEEP_ROOT=1` to keep the temporary root and its
 server log for diagnosis. The Playwright browser download needs network access
 on the first run.
+
+#### Local browser runs
+
+The hosted `web` job always runs the complete stage above, and the required
+`Testing` check gates every PR head on it. Locally, `./scripts/verify.sh changed`
+runs the complete stage only when the change also needs the Rust baseline,
+such as a contract, API or infrastructure change. A change confined to the web
+client and documentation runs every command up to `npm run check:bundle` and
+then stops. The scenario suite and the live journeys take a long time and load
+a shared development host heavily, and hosted CI already runs them on the head
+that gates the PR. For such a change, record locally:
+
+- the static, unit and bundle checks from `changed`;
+- the focused scenarios or live journeys that cover the change, with
+  `./scripts/verify.sh browser scenarios <spec-or-grep>` or
+  `./scripts/verify.sh browser live <spec-or-grep>`. The arguments go to
+  Playwright, so `-g <title>` and file filters work;
+- a regression check on the production route that fails before the fix, such
+  as a live journey against the built bundle, when the change touches loading,
+  first paint, focus, session or draft behavior; and
+- the exact-head hosted `Testing` result once it exists. A local pass never
+  substitutes for it.
+
+Run `./scripts/verify.sh web` for the complete stage locally when hosted CI
+cannot cover the revision. That applies to an untested combination of
+interacting tracks (see [parallel development](parallel-development.md)) and
+to diagnosing a hosted browser failure.
+
+Every local browser suite, including Vitest's component tests, runs under one
+lock in the clone's shared Git directory, so runs from different worktrees
+queue instead of contending for CPU. Run one browser suite at a time on a
+shared host, and don't start one beside a heavy Cargo build that you control.
+Measure wall time and host load from complete runs before raising Playwright
+workers or sharding a suite. CI runs these stages without that contention. Vite refuses a second
+`vite preview` of the same checkout. Run the live journeys from a worktree
+that is not serving a preview, such as a local development instance.
 
 Scenario names and their fixtures are listed in
 [`apps/labello-web/README.md`](../apps/labello-web/README.md). Read
@@ -271,7 +311,11 @@ the package brief calls for it.
 
 An independent human or separately instructed verification agent then
 reconstructs the contract from the issue, PR brief or roadmap package, audits
-the final diff and proof bundle, and tries to falsify each claim. High-risk review follows
+the final diff and proof bundle, and tries to falsify each claim. The reviewer
+may cite the exact-head hosted `Testing` run as evidence for the broad suites
+instead of rerunning them. Review time goes to the source and production-route
+checks those suites miss: focused regressions that distinguish base from head,
+stale responses, account switches, draft recovery and first-frame behavior. High-risk review follows
 the complete applicable transaction, failure, recovery, authorization,
 compatibility, and redaction boundaries. Only after that review and all required
 checks pass may an issue be accepted or closed.

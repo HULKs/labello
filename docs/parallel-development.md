@@ -86,13 +86,29 @@ Once all tracks are ready for group testing:
 4. Run `./scripts/verify.sh changed <common-base-sha>` from the integration
    worktree. Apply every selected risk profile in
    [verification](verification.md), including relevant browser, visual,
-   persistence, authorization, and recovery checks.
+   persistence, authorization, and recovery checks. When web tracks interact
+   through shared state, routes or components, also run the complete browser
+   stage on the combination with `./scripts/verify.sh web`, unless a hosted
+   `Testing` run already covers that exact combination, such as the head of a
+   PR rebased onto the other tracks. Tracks that share no owner or state can
+   rely on each PR's exact-head `Testing`.
 5. Exercise every issue's acceptance criteria on the combined application,
    including interactions between parallel tracks. Use fresh disposable data
    and the [UI acceptance matrix](ui-design-guidelines.md) where applicable.
 6. Record commands, outcomes, artifacts, runtime configuration without secrets,
    omissions, and the exact integrated revision. Follow
    [operations](operations.md) for redaction and permitted evidence.
+
+Freeze the group when combined verification starts. Its recorded revisions
+stay fixed until the run finishes. Triage each finding that arrives during the
+run as one of the following:
+
+- **Blocking:** incorrect behavior, data loss, a regression or a failed
+  acceptance criterion in the included scope. Stop the run, fix the finding on
+  its issue branch and restart from step 1.
+- **Separable:** polish, a new request or behavior outside the included
+  acceptance criteria. Record it for a follow-up change or the next group and
+  let the run finish. Do not fold it into the frozen revisions.
 
 Repeat successful checks only when a changed head/base, failure, or unresolved
 concern invalidates their evidence. A change to any included track invalidates
