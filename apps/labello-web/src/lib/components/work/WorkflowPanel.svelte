@@ -89,6 +89,9 @@
 	const passes: readonly WorkPass[] = ['objects', 'overview'];
 
 	function stateOf(taskId: string, pass: WorkPass): PassAvailability | undefined {
+		// A failed refresh can retain the previous query data. It is no longer
+		// evidence that a pass is closed; acquisition remains authoritative.
+		if (availabilityFailed) return undefined;
 		return availability?.passes.find((entry) => entry.taskId === taskId && entry.pass === pass);
 	}
 	/** Nothing to open: not available, nothing to go back to, and not the pass on screen. */

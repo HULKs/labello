@@ -137,6 +137,29 @@ describe('workflow availability in the picker', () => {
 		await expect.element(page.getByText(workspace.availabilityFailed)).not.toBeInTheDocument();
 	});
 
+	it('reopens cached closed passes after a failed refresh, then uses a successful recheck', async () => {
+		let fail = false;
+		await mount(() =>
+			Promise.resolve(
+				fail ? { ok: false, failure: { kind: 'unreachable' } } : { ok: true, value: raw }
+			)
+		);
+		await expect.element(pass('Objects')).toHaveAttribute('aria-disabled', 'true');
+		fail = true;
+		await page.getByRole('button', { name: workspace.checkAvailability }).click();
+		await expect.element(page.getByText(workspace.availabilityFailed)).toBeVisible();
+		await expect.element(pass('Objects')).toHaveAttribute('href');
+		await expect.element(pass('Objects')).not.toHaveAttribute('aria-disabled');
+		await expect
+			.element(pass('Objects'))
+			.not.toHaveAccessibleDescription('Objects: no objects to confirm. Start with Overview.');
+		fail = false;
+		await page.getByRole('button', { name: workspace.checkAvailability }).click();
+		await expect.element(pass('Objects')).toHaveAttribute('aria-disabled', 'true');
+		await expect.element(pass('Objects')).not.toHaveAttribute('href');
+		await expect.element(page.getByText(workspace.availabilityFailed)).not.toBeInTheDocument();
+	});
+
 	it('never shows a previous account’s late answer', async () => {
 		let late!: (value: ApiResult<WorkAvailability>) => void;
 		const { calls, switchAccount } = await mount((user) =>
