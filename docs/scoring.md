@@ -85,8 +85,9 @@ its selection durably. The first activation starts at that request/submission
 timestamp, never before scoring was enabled. Subsequent selections expire at the
 next `:00`, `:20`, or `:40` boundary. Selection persists across restart and stays
 fixed during the interval even when backlog or configuration changes. Unused
-intervals require no background worker. The workspace names the boosted workflow's
-bonus and its UTC expiry while the interval is active.
+intervals require no background worker. The annotation panel marks the boosted
+workflow with a gold lightning bolt and a glowing outline while the interval
+is active. The pass links describe the bonus percentage to assistive technology.
 
 The bonus encourages balanced completion across tasks. It does not change
 assignment order or guarantee that nearly complete images are selected first.

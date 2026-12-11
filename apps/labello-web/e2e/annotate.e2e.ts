@@ -111,7 +111,13 @@ test.describe('desktop', () => {
 		page
 	}) => {
 		await open(page, 'Robot boxes, Objects');
-		await expect(page.getByRole('navigation', { name: 'Workflow' })).toBeVisible();
+		const workflows = page.getByRole('navigation', { name: 'Workflow' });
+		await expect(workflows.getByRole('img', { name: '1 image', exact: true })).toBeVisible();
+		await expect(workflows.getByRole('img', { name: '3 images' })).toHaveCount(2);
+		await expect(workflows.getByRole('img', { name: '+25% labeling score' })).toBeVisible();
+		await expect(workflows).not.toContainText(
+			/labeling score until|Last workflow on|need review next/
+		);
 		await expect(page.getByRole('link', { name: 'Robot boxes, Objects' })).toHaveAttribute(
 			'aria-current',
 			'page'

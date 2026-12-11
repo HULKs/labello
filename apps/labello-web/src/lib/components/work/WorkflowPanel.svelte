@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { Bone, Square } from '@lucide/svelte';
+	import { Bone, Check, Images, LockKeyhole, RefreshCw, Square, Zap } from '@lucide/svelte';
 	import type {
 		PassAvailability,
 		QueueChoices,
@@ -12,7 +12,7 @@
 	import type { DatasetSchema, SchemaTask } from '#lib/api/dataset-schema.js';
 	import type { RendererPalette } from '#lib/design/palette.js';
 	import ClassGlyph from '#lib/components/ui/class-chip/ClassGlyph.svelte';
-	import { formatUtc, workspace as copy } from '#lib/strings/en.js';
+	import { formatCount, workspace as copy } from '#lib/strings/en.js';
 	import { cn } from '#lib/utils.js';
 	import type { WorkflowSelection } from '#lib/work/coordinator.svelte.js';
 	import { workflowQuery } from '#lib/work/route.js';
@@ -55,7 +55,7 @@
 		/** A recheck is in flight. */
 		checking?: boolean;
 		oncheck?: () => void;
-		focus?: { taskId: string; percent: number; end: number };
+		focus?: { taskId: string; percent: number };
 		palette: RendererPalette;
 		onopen: (selection: WorkflowSelection, event: MouseEvent) => void;
 		class?: string;
@@ -103,64 +103,73 @@
 	const anyClosed = $derived(
 		tasks.some((task) => passes.some((pass) => closed(task.taskId, pass)))
 	);
-	const reviewNext = $derived(
-		(choices?.workflows ?? []).filter((entry) => entry.needsReviewNext > 0)
-	);
 </script>
 
 <nav aria-label={copy.workflowPanel} class={cn('flex flex-col', className)}>
 	{#each groups as group (group.classId)}
 		{@const entry = palette.byId.get(group.classId)}
-		<section class="flex flex-col gap-1 border-b border-lb-rule px-4 py-3">
+		<section class="flex flex-col gap-1 px-2 pt-3 pb-1">
 			{#if group.name}
-				<h3 class="flex items-center gap-2 text-base font-semibold text-lb-ink">
+				<h3 class="flex items-center gap-2 px-2 text-sm font-semibold text-lb-muted">
 					{#if entry}<ClassGlyph shape={entry.glyph} color={entry.color} />{/if}
-					{group.name}
+					<span class="wrap-anywhere">{group.name}</span>
+					<span class="h-px flex-1 bg-lb-rule"></span>
 				</h3>
 			{/if}
 			{#each group.tasks as task (task.taskId)}
 				{@const counts = opportunity(task.taskId)}
 				{@const current = selection?.taskId === task.taskId}
 				{@const overviewOpen = !!stateOf(task.taskId, 'overview')?.available}
-				<div class={cn('flex flex-col gap-2 rounded-control py-1', current && 'bg-lb-raised/60')}>
-					<div class="flex items-baseline gap-2 text-sm">
+				{@const boost = kind === 'annotation' && focus?.taskId === task.taskId ? focus : undefined}
+				{@const objectsClosed = closed(task.taskId, 'objects')}
+				{@const overviewClosed = closed(task.taskId, 'overview')}
+				{@const sharedReason =
+					objectsClosed && overviewClosed && objectsClosed.reason === overviewClosed.reason}
+				<div class="flex flex-col gap-2 rounded-panel p-2" class:boosted={!!boost}>
+					<div class="flex items-center gap-2">
 						{#if task.kindId === 'skeleton'}
-							<Bone class="size-4 shrink-0 self-center text-lb-muted" aria-hidden="true" />
+							<Bone class="size-4 shrink-0 text-lb-muted" aria-hidden="true" />
 						{:else}
-							<Square class="size-4 shrink-0 self-center text-lb-muted" aria-hidden="true" />
+							<Square class="size-4 shrink-0 text-lb-muted" aria-hidden="true" />
 						{/if}
-						<span class="min-w-0 flex-1 truncate font-semibold text-lb-ink" id="wf-{task.taskId}">
+						<span class="min-w-0 font-semibold wrap-anywhere" id="wf-{task.taskId}">
 							{task.name}
 						</span>
+						{#if boost}
+							<span
+								id="focus-{task.taskId}"
+								role="img"
+								aria-label={copy.boost(boost.percent)}
+								class="shrink-0 text-lb-warning"
+							>
+								<Zap class="size-4 fill-current" aria-hidden="true" />
+							</span>
+						{/if}
 						{#if counts}
-							<span class="shrink-0 text-lb-muted">{copy.images(counts.availableImages)}</span>
+							<span
+								class="ml-auto flex shrink-0 items-center gap-1.5 text-sm font-medium text-lb-muted tabular-nums"
+								role="img"
+								aria-label={copy.images(counts.availableImages)}
+							>
+								<Images class="size-4" aria-hidden="true" />
+								{formatCount(counts.availableImages)}
+							</span>
 						{/if}
 					</div>
-					{#if kind === 'annotation' && focus?.taskId === task.taskId}
-						<p
-							id="focus-{task.taskId}"
-							class="text-sm font-semibold text-lb-signal"
-							title="Applies to labels in every class of this workflow."
-						>
-							+{focus.percent}% labeling score until
-							<time datetime={new Date(focus.end).toISOString()}>
-								{formatUtc(new Date(focus.end).toISOString())}
-							</time>
-						</p>
-					{/if}
-					<div role="group" aria-labelledby="wf-{task.taskId}" class="grid grid-cols-2 gap-1">
+					<div
+						role="group"
+						aria-labelledby="wf-{task.taskId}"
+						class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.5rem),1fr))] gap-2 text-sm"
+					>
 						{#each passes as pass (pass)}
 							{@const here = current && selection?.variant === pass}
 							{@const shut = closed(task.taskId, pass)}
 							{@const history = stateOf(task.taskId, pass)}
-							{@const recommended =
-								pass === 'overview' && overviewOpen && !!closed(task.taskId, 'objects')}
+							{@const recommended = pass === 'overview' && overviewOpen && !!objectsClosed}
 							{@const described = [
-								kind === 'annotation' && focus?.taskId === task.taskId
-									? `focus-${task.taskId}`
-									: undefined,
+								boost ? `focus-${task.taskId}` : undefined,
 								shut || (history && !history.available && history.history)
-									? `why-${task.taskId}-${pass}`
+									? `why-${task.taskId}-${sharedReason ? 'objects' : pass}`
 									: undefined
 							]
 								.filter(Boolean)
@@ -173,8 +182,9 @@
 									aria-disabled="true"
 									aria-describedby={described || undefined}
 									aria-label={`${task.name}, ${copy.title(pass)}`}
-									class="grid min-h-11 cursor-not-allowed place-items-center rounded-control border border-dashed border-lb-rule text-sm font-medium text-lb-muted focus-visible:outline-offset-2"
+									class="flex min-h-11 cursor-not-allowed items-center justify-center gap-1 rounded-control border border-dashed border-lb-rule font-medium text-lb-muted"
 								>
+									<LockKeyhole class="size-3.5 shrink-0" aria-hidden="true" />
 									{copy.title(pass)}
 								</a>
 							{:else}
@@ -191,14 +201,17 @@
 										onopen({ datasetId, taskId: task.taskId, kind, variant: pass }, event);
 									}}
 									class={cn(
-										'grid min-h-11 place-items-center rounded-control border text-sm font-medium transition-colors focus-visible:outline-offset-2',
+										'flex min-h-11 items-center justify-center gap-1 rounded-control border font-semibold transition-colors',
 										here
-											? 'border-transparent bg-lb-signal text-lb-signal-ink'
+											? 'border-transparent bg-lb-signal text-lb-signal-ink hover:bg-lb-signal-hover'
 											: recommended
 												? 'border-lb-signal text-lb-ink hover:bg-lb-raised'
 												: 'border-lb-edge text-lb-ink hover:bg-lb-raised'
 									)}
 								>
+									{#if here}
+										<Check class="size-4 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+									{/if}
 									{copy.title(pass)}
 								</a>
 								<!-- eslint-enable svelte/no-navigation-without-resolve -->
@@ -208,13 +221,13 @@
 					{#each passes as pass (pass)}
 						{@const shut = closed(task.taskId, pass)}
 						{@const state = stateOf(task.taskId, pass)}
-						{#if shut}
+						{#if shut && (!sharedReason || pass === 'objects')}
+							{@const reason =
+								copy.passClosed[shut.reason ?? 'unavailable'] ?? copy.passClosed.unavailable!}
 							<p id="why-{task.taskId}-{pass}" class="text-xs text-lb-muted">
-								{copy.passReason(
-									pass,
-									copy.passClosed[shut.reason ?? 'unavailable'] ?? copy.passClosed.unavailable!,
-									pass === 'objects' && overviewOpen
-								)}
+								{sharedReason
+									? reason
+									: copy.passReason(pass, reason, pass === 'objects' && overviewOpen)}
 							</p>
 						{:else if state && !state.available && state.history}
 							<p id="why-{task.taskId}-{pass}" class="text-xs text-lb-muted">
@@ -222,28 +235,65 @@
 							</p>
 						{/if}
 					{/each}
-					{#if counts && counts.lastWorkflowImages > 0}
-						<p class="text-xs text-lb-muted">{copy.lastWorkflowOn(counts.lastWorkflowImages)}</p>
-					{/if}
 				</div>
 			{/each}
 		</section>
 	{/each}
 	{#if availabilityFailed || anyClosed}
-		<div class="flex flex-wrap items-center gap-2 px-4 py-3 text-sm text-lb-muted">
+		<div class="flex flex-wrap items-center justify-center gap-2 px-4 py-2 text-sm text-lb-muted">
 			{#if availabilityFailed}<p role="note">{copy.availabilityFailed}</p>{/if}
 			{#if oncheck}
-				<Button variant="quiet" aria-busy={checking} onclick={oncheck}>
+				<Button
+					variant="quiet"
+					class="text-sm text-lb-muted"
+					aria-busy={checking}
+					onclick={oncheck}
+				>
+					<RefreshCw class="size-4" aria-hidden="true" />
 					{copy.checkAvailability}
 				</Button>
 			{/if}
 		</div>
 	{/if}
-	{#if kind === 'annotation' && reviewNext.length}
-		<div class="flex flex-col gap-1 px-4 py-3 text-sm text-lb-muted">
-			{#each reviewNext as entry (entry.taskId)}
-				<p>{copy.needsReviewNext(entry.name, entry.needsReviewNext)}</p>
-			{/each}
-		</div>
-	{/if}
 </nav>
+
+<style>
+	.boosted {
+		--gold: var(--lb-state-warning);
+		position: relative;
+		background: linear-gradient(
+			110deg,
+			color-mix(in srgb, var(--gold) 13%, transparent),
+			transparent
+		);
+	}
+
+	.boosted::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		pointer-events: none;
+		box-shadow:
+			inset 0 0 0 1px var(--gold),
+			inset 0 0 18px color-mix(in srgb, var(--gold) 14%, transparent),
+			0 0 10px color-mix(in srgb, var(--gold) 32%, transparent);
+		opacity: 0.75;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.boosted::before {
+			animation: glow 3.6s ease-in-out infinite;
+		}
+	}
+
+	@keyframes glow {
+		0%,
+		100% {
+			opacity: 0.42;
+		}
+		50% {
+			opacity: 1;
+		}
+	}
+</style>

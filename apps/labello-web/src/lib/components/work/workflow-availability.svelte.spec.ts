@@ -176,6 +176,21 @@ describe('workflow availability in the picker', () => {
 		await expect.element(pass('Objects')).not.toHaveAttribute('aria-disabled');
 	});
 
+	it('shows a shared reason once and describes both closed passes', async () => {
+		const passes = raw.passes.map((entry) => ({
+			...entry,
+			available: false,
+			reason: 'annotationFinished' as const
+		}));
+		await mount(() => Promise.resolve({ ok: true, value: { passes } }));
+		const reason = 'Nothing left to annotate';
+		await expect.element(page.getByText(reason, { exact: true })).toBeVisible();
+		for (const name of ['Objects', 'Overview']) {
+			await expect.element(pass(name)).toHaveAccessibleDescription(reason);
+			await expect.element(pass(name)).not.toHaveAttribute('href');
+		}
+	});
+
 	it('keeps an exhausted review pass with history open for Previous', async () => {
 		const exhausted: WorkAvailability = {
 			passes: [

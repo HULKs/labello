@@ -1284,10 +1284,7 @@ export const workspace = {
 	/** The context bar title: the pass, and the workflow under it. */
 	title: (pass: 'objects' | 'overview') => (pass === 'overview' ? 'Overview' : 'Objects'),
 	images: (count: number) => (count === 1 ? '1 image' : `${formatCount(count)} images`),
-	lastWorkflowOn: (count: number) =>
-		`Last workflow on ${count === 1 ? '1 image' : `${formatCount(count)} images`}`,
-	needsReviewNext: (name: string, count: number) =>
-		`${name}: ${count === 1 ? '1 image needs' : `${formatCount(count)} images need`} review next.`,
+	boost: (percent: number) => `+${formatCount(percent)}% labeling score`,
 	kinds: {
 		bounding_box: 'Bounding box',
 		skeleton: 'Pose'

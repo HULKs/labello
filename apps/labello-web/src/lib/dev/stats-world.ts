@@ -370,7 +370,19 @@ export function statsHandlers(options: StatsOptions): HttpHandler[] {
 		classNames: { robot: 'Robot', ball: 'Ball' },
 		workflowNames: Object.fromEntries(worldWorkflows.map((entry) => [entry.taskId, entry.name])),
 		...pairs(dataset),
-		stats: emptyStats(dataset.images)
+		stats: {
+			...emptyStats(dataset.images),
+			scoringFocus:
+				dataset.datasetId === 'robots'
+					? {
+							taskId: 'robot-pose',
+							boostPercent: 25,
+							ruleVersion: 2,
+							startsAt: '2026-06-02T09:40:00Z',
+							endsAt: '2026-06-02T10:00:00Z'
+						}
+					: null
+		}
 	});
 	return [
 		http.get(api('/datasets/:datasetId/progress'), ({ params }) => {
