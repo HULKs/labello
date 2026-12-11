@@ -261,8 +261,8 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
 `src/lib/components/work/WorkWorkspace.svelte`:
 
 - **Layout.** The Workflow panel (workflows grouped by class, with Objects
-  and Overview links, image counts, "last workflow on" and "needs review
-  next"), the context bar (pass title, kind and workflow, save state, image
+  and Overview links, available image counts and a checkmark on the selected
+  pass), the context bar (pass title, kind and workflow, save state, image
   view tools), the canvas well, the Inspector (object source, the editor's
   inspector and object list, class, Reset) and the decision bar. At 1288 px
   and wider the panels sit beside the canvas and `W`/`I` collapse them;
@@ -273,7 +273,8 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   `GET /datasets/{id}/work-availability?kind=` for the signed-in account
   under the dataset's query key. A pass with nothing to open is drawn closed
   (`aria-disabled`, no link) with the server's reason, and Objects points to
-  Overview when Overview is open. The pass on screen and a review pass with a
+  Overview when Overview is open. When both passes are closed for the same
+  reason, they share one explanation. The pass on screen and a review pass with a
   visit to go back to stay open. Until the read answers, and after it fails,
   every pass stays open and opening it still asks the server. The read is
   refreshed on entry, by `datasetChanged`, by **Check again**, and every 30 s
@@ -371,8 +372,10 @@ Ordinary box annotation shows the linked pose points of an untouched derived
 companion. Drawing replaces the selected box at its displayed version. In
 Overview **Next guide** focuses the next pending box after the server saves
 the current draft. The last box enables **Submit & next**. Predictions show
-the displayed suggestion’s confidence. During a scoring focus interval, the
-rewarded workflow lists its bonus and UTC expiry.
+the displayed suggestion’s confidence. During a scoring focus interval, a gold
+bolt and a pulsing outline mark the rewarded workflow. The outline stays
+steady with reduced motion. The pass links include the bonus in their
+accessible descriptions.
 
 The server accepts a pose only when every point has an answer and one is on the
 image. A scene adapter's `unfinished` says what is missing beside the decision.

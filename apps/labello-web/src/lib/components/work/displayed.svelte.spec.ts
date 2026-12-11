@@ -224,7 +224,7 @@ describe('decisions are made on what is displayed', () => {
 		);
 	});
 
-	it('names the active workflow bonus and describes the rewarded pass links', async () => {
+	it('marks the boosted workflow without a score paragraph and describes its pass links', async () => {
 		const api = createLabelloApi({
 			fetch: scenarioFetch('dataAdmin'),
 			csrfToken: () => scenarioCsrfToken
@@ -249,13 +249,17 @@ describe('decisions are made on what is displayed', () => {
 			...reads,
 			focus: { data: summary, dataUpdatedAt: received, isSuccess: true, refetch: vi.fn() }
 		});
+		const bonus = '+31% labeling score';
+		await expect.element(page.getByRole('img', { name: bonus })).toBeVisible();
+		await expect.element(page.getByText(/labeling score until/)).not.toBeInTheDocument();
+		for (const pass of ['Objects', 'Overview']) {
+			await expect
+				.element(page.getByRole('link', { name: `Robot boxes, ${pass}` }))
+				.toHaveAccessibleDescription(bonus);
+		}
 		await expect
-			.element(page.getByText('+31% labeling score until', { exact: false }))
-			.toBeVisible();
-		const bonus = /31% labeling score until/;
-		await expect
-			.element(page.getByRole('link', { name: 'Robot boxes, Objects' }))
-			.toHaveAccessibleDescription(bonus);
+			.element(page.getByRole('link', { name: 'Robot pose, Objects' }))
+			.not.toHaveAccessibleDescription(bonus);
 	});
 
 	it('Reset is one undoable edit, and an untouched prediction stays untouched', async () => {
