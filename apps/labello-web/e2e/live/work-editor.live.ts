@@ -1,3 +1,4 @@
+import { openWorkInspector } from '../work';
 import { expect, test, type Page } from '@playwright/test';
 import type { AnnotationCommand, AnnotationCommandOutcome } from '../../src/lib/api/contract';
 import { navigateInApp, openWorkflow, openWorkflowForm, signIn } from './seed';
@@ -81,6 +82,7 @@ test('reacquires the selected guide and creates, edits and removes individual di
 }) => {
 	await signIn(page);
 	await start(page);
+	await openWorkInspector(page);
 	for (let index = 0; index < 2; index++) {
 		await expect(progress(page)).toContainText(`${index} of 2 guides resolved`);
 		await saveGuide(page);
@@ -102,6 +104,7 @@ test('reacquires the selected guide and creates, edits and removes individual di
 	await page.getByRole('button', { name: /^Start/ }).click();
 	expect((await acquire).ok()).toBe(true);
 	await page.getByRole('button', { name: 'Take over' }).click();
+	await openWorkInspector(page);
 	await expect(page.getByTestId('guide-panel')).toBeVisible();
 	expect(
 		(
@@ -141,6 +144,7 @@ test('reacquires the selected guide and creates, edits and removes individual di
 	await page.reload();
 	await page.getByRole('button', { name: /^Start/ }).click();
 	await page.getByRole('button', { name: 'Take over' }).click();
+	await openWorkInspector(page);
 	await expect(progress(page)).toContainText('1 discovery');
 	const recovery = page.getByTestId('stranded-changes');
 	if (delivered) {

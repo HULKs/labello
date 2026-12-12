@@ -1,3 +1,4 @@
+import { openWorkInspector } from '../work';
 import { expect, test, type Page } from '@playwright/test';
 import type { Configuration } from '../../src/lib/api/contract';
 import { ok, openWorkflow, openWorkflowForm, signIn, uniqueDataset } from './seed';
@@ -175,11 +176,13 @@ test('historical pose edits and new poses keep their slots through revision, dra
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await openWorkflowForm(page, upgradedDataset);
 	await openWorkflow(page, 'Historical poses');
+	await openWorkInspector(page);
 	await expect(slots(page).first()).toContainText('nose');
 	await confirm(page);
 	await expect(page.getByTestId('work-item')).toHaveCount(0);
 	await openWorkflowForm(page, upgradedDataset);
 	await openWorkflow(page, 'Historical poses', 'Overview');
+	await openWorkInspector(page);
 	const objects = page.getByTestId('pose-list').getByRole('option');
 	await objects.first().click();
 	await expect(slots(page).nth(2)).toContainText('foot');
@@ -213,6 +216,7 @@ test('historical pose edits and new poses keep their slots through revision, dra
 	await page.reload();
 	await openWorkflowForm(page, upgradedDataset);
 	await openWorkflow(page, 'Historical poses', 'Overview');
+	await openWorkInspector(page);
 	await expect(objects).toHaveCount(2);
 	await objects.first().click();
 	await expect(slots(page).first()).toContainText('nose');

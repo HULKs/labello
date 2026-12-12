@@ -86,6 +86,7 @@ describe('decisions are made on what is displayed', () => {
 	it('keeps the previous boxes with their image and blocks edits and decisions until decode', async () => {
 		const { work, sent, release } = await mount('robot-boxes', ['frame-2']);
 		await expect.element(decide()).toHaveAttribute('aria-disabled', 'false');
+		await userEvent.keyboard('i');
 		const image = picture().element().querySelector('img');
 		const first = image?.src;
 		await userEvent.keyboard(' ');
@@ -172,6 +173,7 @@ describe('decisions are made on what is displayed', () => {
 		expect(marks.querySelectorAll('[data-mark="point"]')).toHaveLength(2);
 		expect(marks.querySelector('[data-mark="point"][data-state="occluded"]')).not.toBeNull();
 		expect(marks.querySelectorAll('[data-mark="edge"]')).toHaveLength(1);
+		await userEvent.keyboard('i');
 		await expect.element(page.getByText('linked-pose', { exact: true })).toBeVisible();
 		await expect.element(decide()).toHaveAttribute('aria-disabled', 'true');
 		expect(
@@ -263,6 +265,7 @@ describe('decisions are made on what is displayed', () => {
 		);
 		const next = page.getByRole('button', { name: actionCopy.nextCompanionGuide.label });
 		await expect.element(next).toHaveAttribute('aria-disabled', 'true');
+		await userEvent.keyboard('i');
 		await expect.element(page.getByText('source-0', { exact: true })).toBeVisible();
 		await moveBox();
 		await expect.element(next).toHaveAttribute('aria-disabled', 'false');
@@ -327,6 +330,7 @@ describe('decisions are made on what is displayed', () => {
 	it('Reset is one undoable edit, and an untouched prediction stays untouched', async () => {
 		const { work, sent } = await mount('robot-boxes');
 		await expect.element(decide()).toHaveAttribute('aria-disabled', 'false');
+		await userEvent.keyboard('i');
 		await userEvent.keyboard(' ');
 		await expect.element(page.getByText('90% confidence', { exact: false })).toBeVisible();
 		await moveBox();

@@ -47,6 +47,7 @@ test('keyboard annotation and approval use the object list, edit pixels and comm
 	expect(await decide(page, /Confirm & next/, 'confirm')).toBe('confirmed');
 	await expect(page.getByRole('heading', { name: 'No objects need confirming' })).toBeVisible();
 	await activate(page, page.getByRole('link', { name: 'Ball boxes, Overview' }));
+	await activate(page, page.getByRole('button', { name: 'Inspector panel' }));
 	const option = page.getByRole('option', { name: /Ball 1/ });
 	await tabTo(page, option);
 	await expect(option).toHaveAttribute('aria-selected', 'false');
@@ -61,6 +62,7 @@ test('keyboard annotation and approval use the object list, edit pixels and comm
 	);
 	const picker = page.getByRole('region', { name: 'Choose a workflow to review' });
 	await activate(page, picker.getByRole('link', { name: 'Ball boxes, Objects' }));
+	await activate(page, page.getByRole('button', { name: 'Inspector panel' }));
 	await expect(page.getByRole('note').filter({ hasText: 'reviewing your own work' })).toBeVisible();
 	expect(await decide(page, /^Approve/, 'approveUnchanged')).toBe('reviewed');
 });
@@ -87,6 +89,7 @@ test('keyboard conversion answers frozen guides and submits the completed image'
 		.toBe('completed');
 	await page.goto(`/datasets/${upgradedDataset}/annotate`);
 	await activate(page, page.getByRole('link', { name: `${workflow}, Objects` }));
+	await activate(page, page.getByRole('button', { name: 'Inspector panel' }));
 	const progress = page.getByRole('region', { name: 'Image conversion' });
 	const guide = canvas(page).locator('[data-role="guide"][data-object-id]');
 	let previousGuide: string | null = null;

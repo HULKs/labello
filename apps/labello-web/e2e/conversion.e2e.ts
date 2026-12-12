@@ -1,3 +1,4 @@
+import { openWorkInspector } from './work';
 import { expect, test, type Page } from '@playwright/test';
 import { contentOverflow, viewports } from './viewports';
 
@@ -129,6 +130,7 @@ test.describe('converting in the workspace', () => {
 
 	async function openGuide(page: Page) {
 		await open(page, 'annotate', 'Robot pose, Objects');
+		await openWorkInspector(page);
 		// The queue starts with an ordinary pose; skip it to reach the boxes.
 		await expect(page.getByRole('button', { name: /Skip/ })).toHaveAttribute(
 			'aria-disabled',
@@ -226,6 +228,7 @@ test.describe('converting in the workspace', () => {
 
 	test('a reviewer changes the reason, or places the missing pose', async ({ page }) => {
 		await open(page, 'review', 'Robot pose, Objects');
+		await openWorkInspector(page);
 		const list = page.getByTestId('disposition-list');
 		await expect(list).toContainText('Excluded: Too few visible features');
 		await expect(list).toContainText('Only an arm shows.');

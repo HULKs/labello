@@ -43,7 +43,7 @@ test('confirms the recorded claimed object with the keyboard and reaches the emp
 }) => {
 	await page.goto(`${workspace}&scenario=claimed`);
 	await startLabeling(page).click();
-	await expect(page.getByTestId('object-source')).toBeVisible();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 	const confirm = page.getByRole('button', { name: 'Confirm & next' });
 	await expect(confirm).toHaveAttribute('aria-disabled', 'false');
 	await page.locator('body').press('Space');
@@ -63,7 +63,7 @@ test('a work URL in a fresh tab reserves nothing until Start labeling', async ({
 	await page.waitForTimeout(300);
 	expect(sent).toMatchObject({ acquire: 0, display: 0, confirm: 0 });
 	await startLabeling(page).click();
-	await expect(page.getByTestId('object-source')).toBeVisible();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 	expect(sent.acquire).toBe(1);
 });
 
@@ -74,7 +74,7 @@ test('the workflow list is the intent: it opens the workflow with its next objec
 	await page.goto('/datasets/ds/annotate?scenario=claimed');
 	await page.getByRole('link', { name: 'Pixel boxes, Objects' }).click();
 	await expect(page).toHaveURL(/workflow=bounding_box%3Apixel/);
-	await expect(page.getByTestId('object-source')).toBeVisible();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 	expect(sent.acquire).toBe(1);
 });
 
@@ -87,7 +87,7 @@ test.describe('opening a workflow starts only for a press the gate admits', () =
 		await startLabeling(page).focus();
 		await page.keyboard.down('Space');
 		// Work starts while Space is still held, not on its release.
-		await expect(page.getByTestId('object-source')).toBeVisible();
+		await expect(page.getByTestId('box-handles')).toBeVisible();
 		expect(sent.acquire).toBe(1);
 		await page.keyboard.up('Space');
 		await page.waitForTimeout(300);
@@ -99,7 +99,7 @@ test.describe('opening a workflow starts only for a press the gate admits', () =
 		await page.goto('/datasets/ds/annotate?scenario=claimed');
 		await objects(page).focus();
 		await page.keyboard.press('Enter');
-		await expect(page.getByTestId('object-source')).toBeVisible();
+		await expect(page.getByTestId('box-handles')).toBeVisible();
 		await page.waitForTimeout(300);
 		expect(sent).toMatchObject({ acquire: 1, display: 1, confirm: 0 });
 	});
@@ -149,7 +149,7 @@ test('Retry waits for all clear: clicking it while Space is still held sends not
 	const sent = commands(page);
 	await page.goto(`${workspace}&scenario=duplicateReceipt`);
 	await startLabeling(page).click();
-	await expect(page.getByTestId('object-source')).toBeVisible();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Confirm & next' })).toHaveAttribute(
 		'aria-disabled',
 		'false'
@@ -199,5 +199,5 @@ test('signs in through local login, then starts labeling', async ({ page }) => {
 	await expect(page.getByRole('heading', { name: 'Nothing reserved for you yet' })).toBeVisible();
 	expect(sent.acquire).toBe(0);
 	await startLabeling(page).click();
-	await expect(page.getByTestId('object-source')).toBeVisible();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 });

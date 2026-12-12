@@ -149,6 +149,9 @@ const confirmButton = () => page.getByRole('button', { name: copy.confirm });
 describe('work workspace', () => {
 	it('names the claimed object and confirms it with the Space shortcut', async () => {
 		await mount('claimed');
+		await expect.element(boxHandles()).toBeVisible();
+		await expect.element(page.getByTestId('work-inspector')).not.toBeInTheDocument();
+		await userEvent.keyboard('i');
 		await expect
 			.element(page.getByTestId('object-source'))
 			.toHaveTextContent(workspace.source.annotation);
@@ -417,6 +420,8 @@ describe('work workspace', () => {
 		expect(sent('/acquire')).toBe(0);
 		expect(sent('/workspaces')).toBe(0);
 		await notice.getByRole('button', { name: start.open }).click();
+		await expect.element(boxHandles()).toBeVisible();
+		await userEvent.keyboard('i');
 		await expect
 			.element(page.getByTestId('object-source'))
 			.toHaveTextContent(workspace.source.annotation);

@@ -46,9 +46,10 @@ Heights below 480 px are short.
 The Inspector follows what is selected on the canvas. Keep navigation on the
 left, selection details on the right and the primary decision in the work bar.
 
-- Annotate and Review show the selected object, its source, relevant fields
-  and the object list. Include conversion guides, review changes and reasons
-  when applicable. Read-only views keep context and suppress edits.
+- Start the Inspector closed in Annotate and Review. Keep the user’s choice
+  when advancing to the next item. Show the selected object, its source,
+  relevant fields and the object list. Include conversion guides, review
+  changes and reasons when applicable. Read-only views keep context and suppress edits.
 - Inspect describes the open image. Its Inspector starts closed and groups
   overlay filters, history and image details in tabs. Keep the viewport tools
   in place when the panel opens. The image list and Inspector can collapse

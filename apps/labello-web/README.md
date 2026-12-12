@@ -269,15 +269,17 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
 
 - **Layout.** The Workflow panel (workflows grouped by class, with Objects
   and Overview links, available image counts and a checkmark on the selected
-  pass) and the Inspector (object source, editor, list, class and Reset) flank
-  the canvas on wide screens. The image bar centers the pass, kind and workflow
-  across the full canvas width. Instructions and Load original detail sit beside
-  the Workflow toggle. The decision bar shows editing tools, review comparison,
-  save warnings and the primary decision directly. At 1288 px
-  and wider `W`/`I` collapse the panels;
-  narrower, they open as drawers that return focus to their toggle. Below
-  600 px the decision bar drops shortcut hints. The workspace fills the
-  viewport below the app bar, so the decision bar never scrolls away.
+  pass) starts open on wide screens. The Inspector (object source, editor,
+  list, class and Reset) starts closed in Annotate and Review. The wide layout
+  keeps your panel choices as you advance through the queue. The image
+  bar centers the pass, kind and workflow across the full canvas width.
+  Instructions and Load original detail sit beside the Workflow toggle.
+  The decision bar shows editing tools, review comparison, save warnings
+  and the primary decision directly. At 1288 px and wider, `W` toggles Workflow
+  and `I` toggles the Inspector. On narrower screens they open as drawers
+  that return focus to their toggle. Below 600 px the decision bar drops
+  shortcut hints. The workspace fills the viewport below the app bar, so the
+  decision bar never scrolls away.
 - **Selection.** The Inspector shows the selected box and its dimensions or
   the pose and its point list. The active point has one answer picker.
   Visible and Occluded keep the position or place an unpositioned point in

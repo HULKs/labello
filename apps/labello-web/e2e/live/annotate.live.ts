@@ -1,3 +1,4 @@
+import { openWorkInspector } from '../work';
 import { expectBoxLeft } from '../box';
 import { expect, test, type Page } from '@playwright/test';
 import { ok, openWorkflow, openWorkflowForm, seedOneObject, signIn, uniqueDataset } from './seed';
@@ -132,6 +133,7 @@ test('D10 on a schema v3 dataset: Not present is kept on this device and the upg
 				'saveDraft'
 	);
 	await page.keyboard.press('n');
+	await openWorkInspector(page);
 	const points = page.getByTestId('point-list');
 	const row = (name: string) => points.locator('li').filter({ hasText: name });
 	await expect(row('left edge')).toContainText('Not present');

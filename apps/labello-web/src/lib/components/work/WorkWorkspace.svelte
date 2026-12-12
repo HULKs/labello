@@ -748,7 +748,7 @@
 	let workflowOpen = $state(false);
 	let inspectorOpen = $state(false);
 	let workflowCollapsed = $state(false);
-	let inspectorCollapsed = $state(false);
+	let inspectorCollapsed = $state(true);
 	let workflowToggle = $state<HTMLButtonElement | null>(null);
 	let inspectorToggle = $state<HTMLButtonElement | null>(null);
 	offerAction('toggleWorkflowPanel', {

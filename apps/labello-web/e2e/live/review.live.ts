@@ -1,3 +1,4 @@
+import { openWorkInspector } from '../work';
 import { expectBoxLeft } from '../box';
 import { expect, test, type Page } from '@playwright/test';
 import {
@@ -55,6 +56,7 @@ test('a confirmed box is reviewed under the self-review exception and corrected 
 	await expect(page.getByRole('heading', { name: 'Choose a workflow to review' })).toBeVisible();
 	await openWorkflow(page, 'Ball boxes', 'Objects');
 	await expect(canvas(page).locator('img')).toBeVisible();
+	await openWorkInspector(page);
 	const submitter = page.getByTestId('review-submitter');
 	await expect(submitter).toContainText('Submitted by admin');
 	await page.screenshot({ path: test.info().outputPath('review-attribution.png') });
