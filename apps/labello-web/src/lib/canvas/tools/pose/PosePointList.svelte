@@ -173,6 +173,7 @@
 									</small>{/if}
 							</span>
 							<span
+								class:sr-only={active && editor.canEdit && slot.state !== 'unanswered'}
 								class="max-w-1/2 text-right text-xs {slot.state === 'unanswered'
 									? 'text-lb-muted'
 									: 'text-lb-ink'}"
@@ -191,7 +192,9 @@
 										onchange={(event: Event & { currentTarget: HTMLSelectElement }) =>
 											choose(index, event.currentTarget.value)}
 									>
-										<option value="unanswered" disabled>{copy.stateNames.unanswered}</option>
+										{#if slot.state === 'unanswered'}
+											<option value="unanswered" disabled>{copy.stateNames.unanswered}</option>
+										{/if}
 										{#each answers as answer (answer)}
 											<option value={answer} disabled={!canAnswer(template, index, answer)}>
 												{copy.stateNames[answer]}
