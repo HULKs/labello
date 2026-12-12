@@ -22,13 +22,12 @@ coverage. render validates and writes Markdown with unchecked handoff gates.
 
 import argparse
 import hashlib
-import json
 from pathlib import Path
 import re
 import subprocess
 import sys
 
-from verify_run import clean_head, directory, receipt, require, write_json
+from verify_run import clean_head, directory, read_record, receipt, require, write_json
 
 
 NOTES = ("behavior", "ownership", "regression", "environment", "browser",
@@ -174,14 +173,14 @@ def main():
         if not path.exists():
             write_json(path, draft(run))
         else:
-            data = json.loads(path.read_text())
-            require(isinstance(data, dict) and all(data.get(k) == v for k, v in run.items()),
+            data = read_record(path)
+            require(all(data.get(k) == v for k, v in run.items()),
                     "stale draft, move it aside and collect again")
         print(path)
         return
     source = getattr(args, "input", None) or path
     require(source.is_file(), "missing draft, run collect first")
-    data = json.loads(source.read_text())
+    data = read_record(source)
     validate(data, run, args.action == "collect")
     if args.action == "collect":
         write_json(path, data)

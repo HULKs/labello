@@ -69,7 +69,9 @@ complete classification of tracked paths.
 
 Start with a clean, committed revision and run the canonical command against
 the fetched PR target. A successful clean run records a private receipt in
-the worktree's Git directory. To check a follow-up commit in the same
+the worktree's Git directory. A new clean `changed` run invalidates that
+head's prior receipt before checking the base, even for revision expressions
+that cannot create a replacement receipt. To check a follow-up commit in the same
 worktree, pass the **full SHA of that canonical head** as the argument.
 
 ```sh
@@ -94,7 +96,9 @@ The Markdown shortcut covers `README.md`, `CONTRIBUTING.md` and Markdown
 under `docs/`. Those edits can accompany specs directly in
 `apps/labello-web/e2e/` (`*.e2e.ts`) and `e2e/live/` (`*.live.ts`).
 The live command builds the server and operator tools. Use a full run
-for deletions, renames, detected copies, symlinks or file type changes.
+for deletions, renames, detected copies or file type changes. Delta checks
+require regular files in both Git and the checkout, excluding symlinks and
+submodule entries.
 The shortcut covers local automation only. Keep the manual profile checks,
 production regressions, updated visual evidence, exact-head hosted `Testing`
 and independent reassessment of the complete change. Record the canonical

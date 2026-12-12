@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,13 @@ def full_id(value):
 def directory(head):
     require(full_id(head), "expected a full commit ID")
     return Path(git("rev-parse", "--absolute-git-dir")) / "labello-evidence" / head
+
+
+def read_record(path):
+    data = json.loads(path.read_text())
+    require(isinstance(data, dict) and type(data.get("version")) is int and data["version"] == 1,
+            "unsupported verification schema version")
+    return data
 
 
 def write_json(path, data):
@@ -81,16 +89,19 @@ def delta_commands(previous, head):
     # from the final PR diff. Never narrow a move, copy, deletion or type change.
     output(VERIFY, "_profiles", previous, head)
     changes = iter(subprocess.check_output([
-        "git", "diff", "-z", "--name-status", "-M", "-C", "--find-copies-harder",
+        "git", "diff", "-z", "--raw", "-M", "-C", "--find-copies-harder", "--ignore-submodules=none",
         previous, head, "--",
     ]).split(b"\0")[:-1])
     paths = []
-    for status in changes:
+    for header in changes:
+        _, mode, _, _, status = header.split()
         require(status in (b"A", b"M"), "path movement, deletion or type change requires changed")
-        paths.append(next(changes).decode())
+        path = next(changes).decode()
+        # With core.symlinks=false a committed symlink appears as ordinary text.
+        require(mode in (b"100644", b"100755") and stat.S_ISREG(Path(path).lstat().st_mode),
+                "delta requires regular files in Git and the checkout")
+        paths.append(path)
     require(paths, "empty delta, run changed")
-    if any(Path(path).is_symlink() for path in paths):
-        raise ValueError("symlink change requires changed")
     non_docs = [p for p in paths if p not in ("README.md", "CONTRIBUTING.md")
                 and not (p.startswith("docs/") and p.endswith(".md"))]
     if not non_docs:
@@ -124,8 +135,7 @@ def delta_plan(previous, head):
 def receipt(head, canonical_only=False):
     path = directory(head) / "verification.json"
     require(path.is_file(), "missing successful verification for this revision, run changed")
-    data = json.loads(path.read_text())
-    require(isinstance(data, dict), "invalid verification receipt")
+    data = read_record(path)
     if "previous" in data:
         require(not canonical_only, "delta requires a canonical changed baseline")
         expected, _ = delta_plan(data["previous"], head)
@@ -140,6 +150,9 @@ def run_changed(base):
     # Run the existing Bash stage directly, with no tee or log capture.
     try:
         head = clean_head()
+        # Even a revision expression that cannot issue a receipt starts a new run.
+        path = directory(head) / "verification.json"
+        path.unlink(missing_ok=True)
         ref = base if full_id(base) else git("rev-parse", "--verify", "--symbolic-full-name",
                                              "--end-of-options", base)
         pinned = base_id(ref)
@@ -147,8 +160,6 @@ def run_changed(base):
         print("No baseline recorded. Use a clean checkout and a named ref or full SHA.", file=sys.stderr)
         subprocess.run([VERIFY, "_changed", base], check=True)
         return
-    path = directory(head) / "verification.json"
-    path.unlink(missing_ok=True)
     subprocess.run([VERIFY, "_changed", pinned], check=True)
     record = canonical(ref, head)
     require(clean_head() == head and record["base"] == pinned == base_id(ref),

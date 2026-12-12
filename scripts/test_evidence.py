@@ -126,6 +126,43 @@ if [[ -n "$DIRTY" ]]; then touch dirty.md; fi
                 self.verify("delta", self.first, success=False)
                 self.verify("evidence", success=False)
 
+    def test_delta_rejects_non_regular_git_modes(self):
+        self.verify("changed", "base")
+        self.git("config", "core.symlinks", "false")
+        for mode, oid in (("120000", self.git("rev-parse", "HEAD:README.md")),
+                          ("160000", self.first)):
+            with self.subTest(mode=mode):
+                self.git("checkout", "--detach", "-q", self.first)
+                path = "docs/archive/linked.md"
+                self.git("update-index", "--add", "--cacheinfo", f"{mode},{oid},{path}")
+                self.git("checkout-index", "-f", "--", path)
+                self.git("commit", "-qm", "unsupported entry")
+                self.assertEqual(self.git("status", "--porcelain"), "")
+                self.assertEqual((self.root / path).is_file(), mode == "120000")
+                self.verify("delta", self.first, success=False)
+                self.verify("evidence", success=False)
+
+    def test_failed_revision_expression_rerun_invalidates_prior_evidence(self):
+        path, data = self.completed()
+        path.write_text(json.dumps(data))
+        self.verify("evidence", "validate")
+        self.assertEqual(self.git("rev-parse", "HEAD^"), self.base)
+        self.verify("changed", "HEAD^", success=False, FAIL="audit")
+        self.verify("evidence", "validate", success=False)
+        self.verify("evidence", "render", success=False)
+
+    def test_schema_version_must_be_an_integer(self):
+        path, data = self.completed()
+        path.write_text(json.dumps(data))
+        for file in (path, path.with_name("verification.json")):
+            original = file.read_text()
+            for version in (True, 1.0):
+                with self.subTest(file=file.name, version=version):
+                    file.write_text(json.dumps({**json.loads(original), "version": version}))
+                    self.verify("evidence", "validate", success=False)
+                    self.verify("evidence", "collect", success=False)
+            file.write_text(original)
+
     def test_edited_receipt_cannot_choose_commands(self):
         self.verify("changed", "base")
         path = Path(self.verify("evidence")).with_name("verification.json")
