@@ -57,6 +57,42 @@ test.describe('inspect', () => {
 		await expect(results(page).getByRole('link', { name: 'frame_0002.png' })).toBeFocused();
 	});
 
+	test('anchors the clicked tile across split and resize, then allows independent scrolling', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
+		const tile = results(page).getByRole('link', { name: 'frame_0018.png' });
+		await expect(tile).toBeInViewport({ ratio: 1 });
+		const center = () =>
+			tile.evaluate((node) => {
+				const box = node.getBoundingClientRect();
+				return box.top + box.height / 2;
+			});
+		const y = await center();
+		await tile.click();
+		const viewer = detail(page);
+		const overlay = viewer.getByRole('group', { name: 'Committed annotations' });
+		await expect(overlay).toBeVisible();
+		await expect.poll(async () => Math.abs((await center()) - y)).toBeLessThan(1);
+		const handle = page.getByRole('separator', { name: 'Image list width' });
+		await handle.press('Shift+ArrowRight');
+		await expect(handle).toHaveAttribute('aria-valuenow', '410');
+		await expect.poll(async () => Math.abs((await center()) - y)).toBeLessThan(1);
+		const slider = page.getByRole('slider', { name: 'Image position' });
+		const grip = (await handle.boundingBox())!,
+			track = (await slider.boundingBox())!;
+		expect(track.x).toBe(grip.x);
+		expect(track.y).toBeGreaterThanOrEqual(grip.y + grip.height);
+		await viewer.getByRole('button', { name: 'Load original detail' }).click();
+		const image = viewer.getByTestId('viewport').locator('img');
+		await expect(image).toHaveAttribute('data-quality', 'original');
+		await slider.press('End');
+		await expect(results(page).getByRole('link', { name: 'frame_0096.png' })).toBeInViewport();
+		await expect(tile).not.toBeInViewport();
+		await expect(image).toHaveAttribute('data-quality', 'original');
+		await expect(overlay.getByRole('img')).toHaveCount(2);
+	});
+
 	test('keeps the list position when Back closes the image and after leaving the route', async ({
 		page
 	}) => {
@@ -428,7 +464,7 @@ test.describe('inspect', () => {
 		await expect(handle).toHaveAttribute('aria-valuenow', '346');
 		expect(await width(results(page))).toBe(346);
 		expect(await width(panel)).toBeGreaterThan(2.5 * (await width(results(page))));
-		// The handle has its own 44 px column beside, not over, the list and the image.
+		// The grip and rail share a column outside the list and image.
 		const list = (await results(page).boundingBox())!;
 		const bar = (await handle.boundingBox())!;
 		const image = (await panel.boundingBox())!;

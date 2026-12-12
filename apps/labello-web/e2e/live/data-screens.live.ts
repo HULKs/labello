@@ -647,3 +647,31 @@ test('Inspect keeps original pixels and annotations across same-account revalida
 	await expect(image).toHaveAttribute('src', original!);
 	await expect(quality).toHaveText('Showing original pixels');
 });
+
+test('Inspect paints a cached ThumbHash while thumbnail bytes are held back', async ({ page }) => {
+	await signIn(page);
+	const datasetId = 'inspect-placeholder';
+	await seedDataset(page, datasetId, 1);
+	await page.goto(`/datasets/${datasetId}/inspect`);
+	const tile = page.getByTestId('inspect-results').getByRole('link', { name: 'frame_0001.png' });
+	await expect(tile.locator('img')).toBeVisible();
+	const pending = Promise.withResolvers<void>();
+	await page.route('**/encoded-preview?profile=thumbnail_v1', async (route) => {
+		await pending.promise;
+		await route.continue();
+	});
+	await page.reload();
+	try {
+		const hash = tile.getByTestId('thumbhash');
+		await expect(hash).toBeVisible();
+		await expect
+			.poll(() => hash.evaluate((el: HTMLCanvasElement) => el.width))
+			.toBeLessThanOrEqual(32);
+		await expect(tile.locator('img')).toHaveCount(0);
+		await expect(tile.getByText('frame_0001.png')).toHaveClass('sr-only');
+	} finally {
+		pending.resolve();
+	}
+	await expect(tile.locator('img')).toBeVisible();
+	await expect(tile.getByTestId('thumbhash')).toHaveCount(0);
+});
