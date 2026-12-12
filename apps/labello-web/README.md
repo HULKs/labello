@@ -278,6 +278,18 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   narrower, they open as drawers that return focus to their toggle. Below
   600 px the decision bar drops shortcut hints. The workspace fills the
   viewport below the app bar, so the decision bar never scrolls away.
+- **Selection.** The Inspector shows the selected box and its dimensions or
+  the pose and its point list. The active point has one answer picker.
+  Visible and Occluded keep the position or place an unpositioned point in
+  the center of the view. Not present answers an eligible optional point
+  without a position. The work bar's Occluded shortcut (`H`) toggles a
+  placed point or arms the next placement. Its pressed state reflects both.
+  `Delete` clears the active answer and keeps that slot selected. Repeating
+  it on an empty slot leaves the pose intact. Without an active point,
+  `Delete` removes the selected object where permitted. Explicit box and
+  pose removal actions appear in the Inspector, and edits support Undo.
+  Context objects, required conversion outputs and prediction decisions
+  keep their own restrictions. Review comparisons suppress editing.
 - **Pass availability.** The Workflow panel reads
   `GET /datasets/{id}/work-availability?kind=` for the signed-in account
   under the dataset's query key. A closed pass is muted and locked
