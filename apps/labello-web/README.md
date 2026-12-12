@@ -835,6 +835,68 @@ The dev server uses port 8081 so it matches the default `browserOrigins` in
 repository root with `cargo run --locked -p labello-server`. Set
 `LABELLO_API_ORIGIN` to proxy elsewhere.
 
+## Visual evidence
+
+Run from `apps/labello-web` on Linux with `flock`, the locked npm install and
+Playwright Chromium installed as above. Use trusted, clean commits. The runner
+checks Git status and HEAD before and after capture. It holds the clone-wide
+browser lock, starts its own Vite server on an ephemeral loopback port with
+the API proxy removed, and uses fresh Chromium contexts with a fixed date,
+UTC, US English and Graphite. It accepts no server address, login, dataset
+or file inputs. Only the built-in synthetic scenarios run.
+
+```sh
+npm run evidence -- inspect
+npm run evidence -- annotate
+npm run evidence -- review
+```
+
+[Journey definitions](e2e/visual/journeys.ts) pair each action with assertions on
+visible controls and accessible state. Inspect opens a committed image and its
+overlays in `dataAdmin`. Annotate selects a pose point and Review switches to
+the original submission in `workbench`. Each run writes two PNGs at 1440×1000
+DPR 1, two at 390×844 DPR 3 and a desktop WebM of the interaction, all at
+100% zoom. This emulation covers a subset of the
+[UI verification matrix](../../docs/ui-design-guidelines.md#verification).
+
+For a comparison, set `BEFORE` to the repository root of another clean worktree
+of this clone at a different commit. Run `npm ci` in its web client first.
+The current checkout supplies the runner and the after revision. Both versions
+must support the selected journey. The runner serves them sequentially without
+switching branches, fetching code or installing packages.
+
+```sh
+npm run evidence -- compare inspect --before "$BEFORE"
+```
+
+Open `index.html` in the printed private `/tmp/labello-evidence-*` directory for
+a local gallery. Keep the bundle together and set `BUNDLE` to that directory.
+`evidence.json` records the commits, scenario, state, browser version, viewport,
+DPR, zoom and SHA-256 of each media file. Recheck it against the same worktrees
+before sharing. Omit `--before` for a single revision. Use the same area name
+for capture and verification.
+
+```sh
+npm run evidence -- verify inspect --before "$BEFORE" --dir "$BUNDLE"
+npm run evidence -- verify inspect --before "$BEFORE" --dir "$BUNDLE" --base-url "$PUBLIC_BASE"
+```
+
+Supply a reviewer-accessible HTTPS directory as `PUBLIC_BASE` to write
+`PR.md` with direct links. Use a DNS hostname and simple path segments without
+credentials, queries or fragments. The option also works during capture.
+Repeat it with the same value when verifying a bundle with Markdown.
+Verification rejects stale commits, missing or extra files, changed hashes,
+mismatched pair metadata and inconsistent gallery or link text. The hashes
+detect accidental changes and do not authenticate the bundle.
+
+Nothing is uploaded or retrieved from the hosting address. Review the captures
+for [sensitive content](../../docs/operations.md#redaction), host only approved
+synthetic media under the generated filenames, describe the change alongside
+the links and check each published link as required by the
+[PR evidence rules](../../docs/verification.md#visual-evidence-in-pull-requests).
+The runner is opt-in. Test report generation without a browser with
+`node --experimental-strip-types --test e2e/visual/report.test.ts`.
+
 ## Scenarios
 
 In development, `?scenario=<name>` replaces the server with a named MSW
