@@ -16,6 +16,12 @@ Commands:
                   local changes. A docs/web-only change runs the static and
                   unit web checks; its broad browser suites run in hosted
                   Testing. Any other web-selecting change runs them locally.
+                  A clean success records a worktree-local baseline.
+  delta <sha>     Check corrections since a clean changed run (full head SHA).
+                  Requires an ancestor, a stable base and a clean checkout.
+  evidence [collect|validate|render]
+                  Manage this head's private PR draft (default collect).
+                  See python3 scripts/pr-evidence.py --help for the schema.
   ci <base>       Run the complete CI profile sequentially with cargo-nextest.
   ci <base> <stage>
                   Run one CI stage: audit, plan, format, clippy,
@@ -156,6 +162,11 @@ diff_paths() {
 
 changed_paths() {
     local base="$1"
+    if [[ $# == 2 ]]; then
+        # Reconstruct a historical receipt without the current checkout.
+        diff_paths "$base...$2"
+        return
+    fi
     diff_paths "$base...HEAD" || return 1
     diff_paths --cached || return 1
     diff_paths || return 1
@@ -163,10 +174,9 @@ changed_paths() {
 }
 
 classify_changes() {
-    local base="$1"
     local path profiles
 
-    profiles="$(changed_paths "$base" |
+    profiles="$(changed_paths "$@" |
         while IFS= read -r -d '' path; do
             profiles_for_path "$path" || {
                 printf 'ci classification: unclassified path: %s\n' "$path" >&2
@@ -562,8 +572,30 @@ ci_stage() {
 
 command="${1:-}"
 case "$command" in
+    --help|-h)
+        usage
+        ;;
     changed)
-        changed "${2:-$(default_comparison_base)}"
+        exec python3 -B scripts/verify_run.py changed "${2:-$(default_comparison_base)}"
+        ;;
+    delta)
+        exec python3 -B scripts/verify_run.py "$@"
+        ;;
+    evidence)
+        shift
+        if [[ $# == 0 ]]; then set -- collect; fi
+        exec python3 -B scripts/pr-evidence.py "$@"
+        ;;
+    # Internal stages used by verify_run.py. None issues its own receipt.
+    _changed)
+        changed "$2"
+        ;;
+    _profiles)
+        classify_changes "$2" "$3"
+        ;;
+    _delta-web)
+        audit
+        (cd apps/labello-web && web_static_checks)
         ;;
     ci)
         if [[ $# -lt 2 || $# -gt 3 ]]; then
