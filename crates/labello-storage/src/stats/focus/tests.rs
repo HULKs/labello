@@ -75,6 +75,7 @@ async fn focus_is_persisted_across_restart_changes_only_at_boundary_and_rejects_
     );
     assert_eq!(initial, concurrent.unwrap());
     assert_eq!(initial[0].task_id, Some(TaskId::from("a")));
+    assert_eq!(initial[0].pass, Some(WorkflowVariant::Overview));
     assert_eq!(initial[0].starts_at, timestamp);
     let boundary: Timestamp = "2026-01-02T12:20:00Z".parse().unwrap();
     assert_eq!(initial[0].ends_at, boundary);
@@ -160,8 +161,9 @@ async fn legacy_winner_survives_rollout_and_yield_breaks_backlog_tie_at_midnight
     let next = repo.scoring_focus(midnight).await.unwrap();
     assert_eq!(next[0], legacy[0]);
     assert_eq!(next[1].starts_at, midnight);
-    assert_eq!(next[1].rule_version, FOCUS_YIELD_RULE);
+    assert_eq!(next[1].rule_version, FOCUS_PASS_RULE);
     assert_eq!(next[1].task_id, Some("b".into()));
+    assert_eq!(next[1].pass, Some(WorkflowVariant::Overview));
 
     assert_eq!(bytes, tokio::fs::read(&path).await.unwrap());
     let snapshot = repo.create_snapshot().await.unwrap();
@@ -288,6 +290,7 @@ async fn bumped_reader_accepts_all_prior_rules_and_recovers_torn_tail() {
                 starts_at,
                 ends_at: starts_at + std::time::Duration::from_secs(1200),
                 task_id: Some("a".into()),
+                pass: (rule == FOCUS_PASS_RULE).then_some(WorkflowVariant::Objects),
                 rule_version: rule,
                 boost_percent: 25,
             })
@@ -313,6 +316,65 @@ async fn bumped_reader_accepts_all_prior_rules_and_recovers_torn_tail() {
         [1, 2, 3]
     );
     assert_eq!(bytes, tokio::fs::read(&path).await.unwrap());
+}
+
+#[tokio::test]
+async fn rule_two_stays_active_and_rollout_neither_backdates_nor_invents_a_pass() {
+    let directory = tempfile::tempdir().unwrap();
+    let before = "2026-01-03T00:19:00Z".parse().unwrap();
+    let activated = "2026-01-03T00:24:00Z".parse().unwrap();
+    let repo = fixture(directory.path(), before).await;
+    let path = directory.path().join(FOCUS_JOURNAL);
+    tokio::fs::create_dir_all(path.parent().unwrap())
+        .await
+        .unwrap();
+    let original = b"{\"ruleVersion\":2,\"taskId\":\"b\",\"startsAt\":\"2026-01-03T00:00:00Z\",\"endsAt\":\"2026-01-03T00:20:00Z\",\"boostPercent\":25}\n";
+    tokio::fs::write(&path, original).await.unwrap();
+    let old = repo.scoring_focus(before).await.unwrap();
+    assert_eq!(old[0].pass, None);
+    let next = repo.scoring_focus(activated).await.unwrap();
+    assert_eq!(next[0], old[0]);
+    assert_eq!(next[1].starts_at, activated);
+    assert_eq!(next[1].task_id, Some("b".into()));
+    assert_eq!(next[1].pass, Some(WorkflowVariant::Overview));
+    assert!(tokio::fs::read(&path).await.unwrap().starts_with(original));
+    let mut config = repo.load_dataset().await.unwrap();
+    for task in &mut config.tasks {
+        task.enabled = false;
+    }
+    repo.save_dataset(&config).await.unwrap();
+    let restarted = DatasetRepository::new(directory.path());
+    assert_eq!(restarted.scoring_focus(activated).await.unwrap(), next);
+    let empty = restarted.scoring_focus(next[1].ends_at).await.unwrap();
+    assert_eq!((empty[2].task_id.as_ref(), empty[2].pass), (None, None));
+}
+
+#[tokio::test]
+async fn contradictory_focus_records_fail_before_recovering_a_torn_tail() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(FOCUS_JOURNAL);
+    tokio::fs::create_dir_all(path.parent().unwrap())
+        .await
+        .unwrap();
+    for (rule, task, pass) in [
+        (2, Some("a"), Some("objects")),
+        (3, Some("a"), None),
+        (3, None, Some("overview")),
+        (3, Some("a"), Some("unknown")),
+    ] {
+        let record = serde_json::json!({
+            "ruleVersion": rule, "taskId": task, "pass": pass, "boostPercent": 25,
+            "startsAt": "2026-01-03T00:00:00Z", "endsAt": "2026-01-03T00:20:00Z"
+        });
+        let bytes = format!("{record}\n{{").into_bytes();
+        tokio::fs::write(&path, &bytes).await.unwrap();
+        assert!(
+            FocusHistory::load(directory.path(), FOCUS_PASS_RULE, None)
+                .await
+                .is_err()
+        );
+        assert_eq!(tokio::fs::read(&path).await.unwrap(), bytes);
+    }
 }
 
 #[tokio::test]
@@ -420,5 +482,12 @@ async fn midnight_focus_matches_annotation_queue_across_generated_datasets() {
             .unwrap();
         let windows = repo.scoring_focus(midnight).await.unwrap();
         assert_eq!(windows[1].task_id.as_ref().unwrap().as_str(), best.task_id);
+        assert_eq!(
+            windows[1].pass,
+            Some(match best.leading_pass {
+                WorkPass::Objects => WorkflowVariant::Objects,
+                WorkPass::Overview => WorkflowVariant::Overview,
+            })
+        );
     }
 }

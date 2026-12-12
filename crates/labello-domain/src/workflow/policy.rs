@@ -311,6 +311,27 @@ impl ImageState {
             })
     }
 
+    /// A reviewer needed for an Object will become an image contributor and
+    /// cannot be saved for Overview. None means some object has no reviewer.
+    pub fn required_object_reviewers<'a>(
+        &self,
+        pending: &[ReviewTarget],
+        reviewers: impl Iterator<Item = &'a UserId> + Clone,
+    ) -> Option<std::collections::BTreeSet<&'a UserId>> {
+        let mut required = std::collections::BTreeSet::new();
+        for target in pending {
+            let item = WorkflowItem::from_review_target(target);
+            let mut eligible = reviewers
+                .clone()
+                .filter(|user| self.workflow_independent_reviewer(&item, target, user));
+            let first = eligible.next()?;
+            if eligible.next().is_none() {
+                required.insert(first);
+            }
+        }
+        Some(required)
+    }
+
     pub fn workflow_independent_reviewer(
         &self,
         item: &WorkflowItem,

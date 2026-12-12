@@ -114,6 +114,14 @@ and builds a fresh index before publishing the new dataset.
 | `.labello/scoring/focus-v1.json` | Authoritative 20-minute focus selections with per-window winner, rule version, and boost. Legacy entries imply backlog rule 1 and 25 percent | Preserve in full backups and snapshots; retain original bytes. Never discard as a cache |
 | `.labello/scoring/windows.jsonl` | New focus selections, one newline-terminated entry per observed interval | Append and sync before awarding points. Replay after legacy history. Discard only an interrupted final line. Include in backups and snapshots |
 
+Focus rule 3 adds `pass` (`objects` or `overview`) whenever a task wins. A
+window without a winner and task-wide rules 1 and 2 omit it. Inconsistent
+task/pass combinations fail validation before recovery. The first new
+selection after upgrade records rule 3 prospectively. Earlier selections and
+per-image events retain their original bytes. Readers limited to rule 2 cannot
+score or publish scoring submissions once a rule-3 record exists. Preserve
+the journal and use a compatible reader. See [Contribution scoring](scoring.md).
+
 A reader that encounters an unsupported rule version in either focus history file leaves the journal intact, including any interrupted final line. Recovery and scoring resume once a reader validates the complete history. Recovery holds the scoring lock through truncation and the file and directory syncs, even if the request is cancelled. A later request can then append safely.
 
 Browser IndexedDB/local-storage drafts and availability caches are recoverable

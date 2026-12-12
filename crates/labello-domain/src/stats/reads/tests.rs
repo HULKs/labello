@@ -49,6 +49,7 @@ fn fixture() -> DatasetStats {
             rule_version: 2,
             boost_percent: 25,
             task_id: Some("boxes".into()),
+            pass: None,
         }),
         scoring_version: Some(1),
         ..Default::default()
@@ -295,6 +296,7 @@ fn unknown_scoring_version_preserves_only_independent_metrics() {
         starts_at: now,
         ends_at: now + chrono::Duration::minutes(20),
         task_id: None,
+        pass: None,
     });
     let date = now.date_naive();
     let page = |metric| {

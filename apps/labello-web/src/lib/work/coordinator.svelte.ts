@@ -361,6 +361,7 @@ interface Pending {
  * its own, so a hung answer there never blocks the next visit.
  */
 interface Visit {
+	suggestedDestination?: WorkflowSelection;
 	token?: string;
 	/** Items reserved ahead and not yet displayed. Leaving releases them. */
 	reserved: WorkspaceItem[];
@@ -482,7 +483,7 @@ export class WorkCoordinator {
 	#cancelRetry: (() => void) | undefined;
 	/** The queue choices asked for at the latest boundary. */
 	#asked: { boundary: number; answer: Promise<ApiResult<QueueChoices>> } | undefined;
-	/** Stay here was chosen with an item open: the next boundary tells the server. */
+	/** Carry an unacknowledged Stay here to the next boundary. */
 	#staying: WorkflowSelection | undefined;
 
 	#visit: Visit = newVisit();
@@ -621,7 +622,7 @@ export class WorkCoordinator {
 		}
 		const next = owner && route ? { ...route } : undefined;
 		if (!sameSelection(next, this.#route)) this.#route = next;
-		if (this.#active && !sameSelection(this.#active, next)) this.#deactivate();
+		if (this.#active && !sameSelection(this.#active, next)) this.#deactivate(next);
 		const intent = this.#intent;
 		this.#intent = undefined;
 		if (intent && sameSelection(intent, next) && !sameSelection(intent, this.#active)) {
@@ -633,7 +634,8 @@ export class WorkCoordinator {
 	 * The visitor asked to label `selection`. If the route is not there yet,
 	 * the intent waits for it and is dropped by any other route.
 	 */
-	start(selection: WorkflowSelection): void {
+	start(selection: WorkflowSelection, followedSuggestion = false): void {
+		this.#visit.suggestedDestination = followedSuggestion ? selection : undefined;
 		if (!sameSelection(selection, this.#route)) {
 			this.#intent = { ...selection };
 			return;
@@ -1032,7 +1034,6 @@ export class WorkCoordinator {
 		if (!token) return undefined;
 		const asked = this.#asked;
 		const atBoundary = asked?.boundary === this.boundaries && this.view.kind !== 'empty';
-		// If another item is already displayed, carry Stay here to the next boundary.
 		if (stayHere && this.view.kind === 'claimed') this.#staying = { ...selection };
 		const epoch = this.#epoch;
 		const request = ++this.#choicesRequest;
@@ -1040,6 +1041,8 @@ export class WorkCoordinator {
 		const result = await (!stayHere && asked && atBoundary
 			? asked.answer
 			: this.#askChoices(selection, token, stayHere));
+		// Repeating an acknowledged dismissal would erase the next confirmation.
+		if (stayHere && result.ok && epoch === this.#epoch) this.#staying = undefined;
 		if (
 			epoch === this.#epoch &&
 			request === this.#choicesRequest &&
@@ -1340,6 +1343,8 @@ export class WorkCoordinator {
 	#beginAcquire(): number {
 		this.#cancelRetry?.();
 		this.#cancelRetry = undefined;
+		// A pass change, Skip or Previous starts a new acquisition without a confirmation.
+		this.#asked = undefined;
 		this.#epoch += 1;
 		return this.#epoch;
 	}
@@ -1367,7 +1372,7 @@ export class WorkCoordinator {
 	 * a claim still being answered is released too, and unsaved edits are
 	 * sent first.
 	 */
-	#deactivate(): void {
+	#deactivate(destination?: WorkflowSelection): void {
 		const selection = this.#active;
 		const visit = this.#visit;
 		const session = this.#session;
@@ -1400,6 +1405,9 @@ export class WorkCoordinator {
 				kind: kindOf(selection),
 				variant: passOf(selection),
 				workspaceToken: token,
+				...(destination && sameSelection(visit.suggestedDestination, destination)
+					? { followedSuggestion: true }
+					: {}),
 				transferred: Object.fromEntries(visit.transferred)
 			});
 		}, visit);
@@ -1612,11 +1620,7 @@ export class WorkCoordinator {
 			}
 		};
 		// Being opened, it is no longer an item ahead that closing the page gives up.
-		const visit = this.#visit;
-		this.#list(
-			visit,
-			visit.reserved.filter((entry) => entry.assignmentId !== claimed.assignmentId)
-		);
+		this.#consumeReservation(claimed);
 		const result = await this.#resume(epoch, this.#api.displayWork(target));
 		if (result === obsolete) return;
 		if (!result.ok) {
@@ -1654,7 +1658,8 @@ export class WorkCoordinator {
 			{ kind: 'claimed', item, displayed: true, confirmation: { kind: 'idle' } },
 			announce
 		);
-		void this.#refill(this.#visit, selection, item);
+		if (this.#away) this.#releaseHiddenReservations();
+		else void this.#refill(this.#visit, selection, item);
 		const found = itemContent(item, kindOf(selection));
 		if (!found) return;
 		const slot = checkedEmpty && this.#slot(current);
@@ -1701,6 +1706,15 @@ export class WorkCoordinator {
 					excludedAssignmentIds: onScreen ? [onScreen, ...held] : held
 				});
 				if (this.#visit !== visit) return;
+				// A confirmation can display this very reservation before its reply
+				// arrives. Ask with the current exclusions so the server returns it
+				// only if it is still unseen, even after several fast decisions.
+				const current = this.#current?.item;
+				if (!this.#away && current && onScreen !== current.assignmentId) {
+					if (current.editor?.history.forward) return;
+					refilling.again = false;
+					continue;
+				}
 				if (!result.ok || result.value.outcome !== 'claimed') {
 					if (!refilling.again || this.#away) return;
 					refilling.again = false;
@@ -1710,11 +1724,12 @@ export class WorkCoordinator {
 				// The item may have opened, or been listed, while this was answered.
 				const known = [this.#current?.item.assignmentId, ...held].includes(item.assignmentId);
 				if (!item.writable || known) return;
-				if (this.#away) {
+				if (this.#away && !this.#openingOverview()) {
 					this.#releaseAhead(visit.token, selection, [item]);
 					return;
 				}
 				this.#list(visit, [...visit.reserved, item]);
+				if (this.#away) return;
 			}
 		} finally {
 			visit.refilling = undefined;
@@ -1723,7 +1738,27 @@ export class WorkCoordinator {
 
 	#list(visit: Visit, reserved: WorkspaceItem[]): void {
 		visit.reserved = reserved;
-		if (visit === this.#visit) this.upcoming = reserved.map((entry) => entry.imageId);
+		if (visit === this.#visit)
+			this.upcoming = this.#away ? [] : reserved.map((entry) => entry.imageId);
+	}
+
+	#consumeReservation(item: Pick<WorkspaceItem, 'assignmentId' | 'imageId'>): void {
+		// If an Overview expired, its replacement can carry a new assignment ID.
+		// Objects on one image can still have multiple distinct live leases.
+		this.#list(
+			this.#visit,
+			this.#visit.reserved.filter(
+				(entry) =>
+					entry.assignmentId !== item.assignmentId &&
+					(entry.variant !== 'overview' || entry.imageId !== item.imageId)
+			)
+		);
+	}
+
+	#openingOverview(): boolean {
+		return (
+			this.#current?.item.variant === 'overview' && !!this.#current.pendingConfirm?.nextReservation
+		);
 	}
 
 	/** Release items nobody has seen, with requests that outlive the page. */
@@ -1752,9 +1787,19 @@ export class WorkCoordinator {
 	 */
 	pageHidden(): void {
 		this.#away = true;
+		this.#releaseHiddenReservations();
+	}
+
+	#releaseHiddenReservations(): void {
 		const visit = this.#visit;
 		const selection = this.#active;
 		const { reserved, token } = visit;
+		// Any reserved Overview could already be on screen at the server. Wait for
+		// the receipt to identify it before releasing the rest of the queue.
+		if (this.#openingOverview()) {
+			this.upcoming = [];
+			return;
+		}
 		this.#list(visit, []);
 		// The server may already have displayed the next lease even if the
 		// combined receipt has not reached this tab yet.
@@ -1775,6 +1820,7 @@ export class WorkCoordinator {
 		const selection = this.#active;
 		const current = this.#current;
 		if (this.#visit !== visit || !selection || !current) return;
+		this.#list(visit, visit.reserved);
 		// A request the cache interrupted may have been refused for the old queue.
 		if (visit.refilling) visit.refilling.again = true;
 		else await this.#refill(visit, selection, current.item);
@@ -1872,14 +1918,20 @@ export class WorkCoordinator {
 	}
 
 	#leaseTakenElsewhere(notice: LeaseNotice): void {
+		if (notice.origin !== this.#origin || notice.userId !== this.#owner) return;
+		const lost = (item: WorkspaceItem) =>
+			(notice.previousAssignmentId === item.assignmentId &&
+				notice.assignmentId !== item.assignmentId) ||
+			(notice.assignmentId === item.assignmentId &&
+				compareGenerations(item.generation, notice.generation) < 0);
+		const visit = this.#visit;
+		if (visit.reserved.some(lost))
+			this.#list(
+				visit,
+				visit.reserved.filter((item) => !lost(item))
+			);
 		const current = this.#current;
-		if (!current || notice.origin !== this.#origin || notice.userId !== this.#owner) return;
-		const held = current.item.assignmentId;
-		const replaced = notice.previousAssignmentId === held && notice.assignmentId !== held;
-		const renewed =
-			notice.assignmentId === held &&
-			compareGenerations(current.item.generation, notice.generation) < 0;
-		if (replaced || renewed) this.#leaseLost(current);
+		if (current && lost(current.item)) this.#leaseLost(current);
 	}
 
 	async #takeOver(
@@ -2601,23 +2653,32 @@ export class WorkCoordinator {
 						? outcome.next.item
 						: undefined;
 			const reserved = body.nextReservation;
+			// A terminal Overview can come from farther back in the queue or
+			// outside it. The displayed projection identifies the consumed lease.
+			const promoted =
+				displayed &&
+				reserved &&
+				current.item.variant === 'overview' &&
+				displayed.assignmentId !== reserved.assignmentId &&
+				displayed.imageId !== reserved.imageId &&
+				displayed.imageId !== current.item.imageId &&
+				!!displayed.editor &&
+				!!displayed.editor.review === (kindOf(current.selection) === 'review');
 			if (
 				displayed &&
 				reserved &&
 				displayed.writable &&
 				displayed.taskId === current.item.taskId &&
 				displayed.variant === current.item.variant &&
-				displayed.assignmentId === reserved.assignmentId &&
-				displayed.generation === reserved.generation &&
-				displayed.imageId === reserved.imageId
+				(promoted ||
+					(displayed.assignmentId === reserved.assignmentId &&
+						displayed.generation === reserved.generation &&
+						displayed.imageId === reserved.imageId))
 			) {
 				void this.#discardDeviceRecord(current, draft, current.confirmCovers);
 				if (this.#current !== current || epoch !== this.#epoch) return;
 				this.#beginAcquire();
-				this.#list(
-					this.#visit,
-					this.#visit.reserved.filter((entry) => entry.assignmentId !== displayed.assignmentId)
-				);
+				this.#consumeReservation(displayed);
 				void this.#boundary(current.selection, current.token);
 				const announce =
 					outcome.outcome === 'confirmed'
@@ -2837,6 +2898,7 @@ export class WorkCoordinator {
 	}
 
 	#setConfirmation(confirmation: Confirmation): void {
+		if (this.#away && this.#visit.reserved.length) this.#releaseHiddenReservations();
 		const view = this.view;
 		if (view.kind === 'claimed') this.view = { ...view, confirmation };
 	}

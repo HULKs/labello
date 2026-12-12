@@ -41,6 +41,21 @@ test.describe('staged configuration', () => {
 		expect((stored as Configuration).members.kim).toEqual(['annotator', 'reviewer']);
 	});
 
+	test('queue settings describe assignments and confirmed-item dwell', async ({ page }) => {
+		await page.goto(admin('automation'));
+		const queue = page.getByTestId('queue-panel');
+		await expect(queue.getByLabel('Assignments kept ready per person')).toHaveAccessibleDescription(
+			/one object or one image in Overview/
+		);
+		await expect(queue.getByLabel('Assignments people can go back to')).toHaveAccessibleDescription(
+			/earlier assignments in the same pass/
+		);
+		const dwell = queue.getByLabel('Confirmed assignments before suggesting a switch');
+		await expect(dwell).toHaveAccessibleDescription(/Skips and retries don’t count/);
+		await expect(dwell).toHaveAttribute('min', '1');
+		await expect(dwell).toHaveAttribute('max', '32');
+	});
+
 	test('someone else’s save is kept below reapplied changes', async ({ page }) => {
 		await page.goto(admin('overview'));
 		await page.getByLabel('Dataset name').fill('Match day');
@@ -197,6 +212,13 @@ for (const { name, deviceScaleFactor, ...viewport } of viewports) {
 				await page.goto(admin(part));
 				await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 				await expect(page.getByTestId('admin-shell')).toBeVisible();
+				if (part === 'automation') {
+					const diagnostics = page.getByRole('region', { name: 'Queue diagnostics' });
+					await expect(diagnostics.getByText('2 of 6')).toBeVisible();
+					await expect(
+						diagnostics.getByRole('link', { name: 'Manage roles in People' })
+					).toHaveAttribute('href', '/datasets/robots/admin/people');
+				}
 				await page.waitForLoadState('networkidle');
 				expect(await page.evaluate(contentOverflow), part).toBeLessThanOrEqual(0);
 			}

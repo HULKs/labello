@@ -126,6 +126,7 @@ redacted logs. Clients must display the `x-request-id`, not raw internal state.
 | `GET /me` | Session | No input → `SessionInfo`, `Cache-Control: no-store`. Without a cookie it answers 401 `unauthenticated`; a cookie for an ended or unknown session answers 401 `sessionExpired` |
 | `POST /logout` | Session optional; CSRF when cookie present | No body needed (4 KiB limit) → 204 plus expired session cookie |
 | `GET /datasets` | Session | No input → `DatasetSummary[]` filtered to accessible datasets; bootstrap administrators also see datasets where they hold no role, with empty `roles` |
+| `GET /datasets/{dataset_id}/queue-diagnostics` | Data admin | No input → `QueueDiagnostics`, aggregate completion, review capacity and queue activity for the saved settings. Private, no-store. |
 | `GET /datasets/{dataset_id}/configuration` | Data admin | Editable configuration and membership, including opaque `expectedRevision` |
 | `PUT /datasets/{dataset_id}/configuration` | Data admin, CSRF | Complete staged configuration and membership with `expectedRevision` → committed configuration. A stale save returns 409 with field differences in the standard envelope. |
 | `GET /datasets/{dataset_id}/schema-preview` | Source data admin | Portable classes and tasks plus `sourceRevision` |
@@ -178,8 +179,11 @@ row adds a defaultable `score` object: `labels` is a count, and `labeling`,
 `reviewing`, `deductions`, and `corrections` are integer hundredths of a point.
 Net points are labeling + reviewing + corrections - deductions. The optional
 `scoringFocus` contains `startsAt`, `endsAt`, and a nullable winning `taskId`.
-Its `ruleVersion` identifies backlog selection (1) or marginal yield (2).
-Labels in the winning task earn the recorded `boostPercent` (25). The focus
+Its `ruleVersion` identifies backlog selection (1), pooled marginal yield (2)
+or pass-specific yield (3). Rules 1 and 2 apply `boostPercent` (25) across
+the winning task. A rule-3 winner includes `pass` (`objects` or `overview`).
+Only that pass earns the bonus, including a one-time 2.5 points when a
+focused first Overview submits without newly credited labels. The focus
 expires at `endsAt`. Missing scoring support is distinct
 from zero points. Policy and historical credit are defined in
 [Contribution scoring](scoring.md). These fields use the existing authenticated,
@@ -987,17 +991,43 @@ Reusing a live handle identifies both callers as the same workspace.
 
 | Route | Request and result |
 | --- | --- |
-| `/work/queue-choices` | Submit the workspace selection for annotation or review. Returns ranked workflows, leading pass, unreserved image and last-workflow counts, downstream review demand, estimated yield, an optional switch, exhaustion and the account continuation preference. Set `stayHere` to dismiss at an item boundary. This command never claims. |
+| `/work/queue-choices` | Submit the workspace selection for annotation or review. Returns a row per unreserved workflow pass, its image and last-workflow counts, downstream review demand, estimated yield, an optional switch, pass exhaustion and the account continuation preference. Set `stayHere` to dismiss at an item boundary. This command never claims. |
 | `/work/acquire` | Select a dataset, task, annotation or review, and Objects or Overview. Foreground and prefetch share the four acquisition outcomes. A claimed projection includes the source, revision, writable flag and decimal-string generation. Repeat a lost claim with the same selection and exclusions. |
 | `/work/display` | Acknowledge display of an exact writable generation and renew its lease. Acquire provides the read-only view for sibling tabs. |
 | `/work/takeover` | Submit the observed generation for an active assignment owned by the same user. Use the returned assignment ID and generation for subsequent commands. |
 | `/work/confirm` | Confirm a displayed bounding-box Objects annotation with its revision and operation ID. Keep the operation ID across retries, including after a lost response. |
 | `/work/skip`, `/work/release` | Release the exact generation. Skip retains persisted partial work. Include the skipped assignment ID in the next claim's exclusions to prefer a different item. |
-| `/work/leave` | Release this workspace's original reservations for the selection, including unacknowledged claims. Include the assignment IDs and generations obtained through takeover in the optional `transferred` map. Stale generations leave the successor's work active. |
+| `/work/leave` | Release this workspace's original reservations for the selection, including unacknowledged claims. Include the assignment IDs and generations obtained through takeover in the optional `transferred` map. Stale generations leave the successor's work active. The optional `followedSuggestion` flag records an explicit choice when the session has an outstanding offer. |
 
 An owner can use the workspace takeover command to resume an eligible assignment recorded before workspace generations were introduced.
 
+### Queue diagnostics
+
+The admin read shares progress replay and reports `ready` with a `sample`,
+or `building` or `unavailable` with a nullable `previous` sample. Sampling
+does not claim work. The response has no user, image or task identifiers.
+Counts can overlap. `lastReviewImages` includes full-coverage images awaiting
+approval on their last workflow. `noIndependentReviewerImages` counts those
+without a path through pending Objects and an independent Overview using
+currently granted roles. Unassessable cases are counted separately. The check
+does not simulate live availability or grant a self-review exception.
+
+Completion times run from first recorded display to the last completion on
+currently complete images. Today's count uses UTC and only timed completions.
+Waits use recorded start times. Missing timings are null. Activity covers up
+to 4,096 recent first displays. Positive gaps up to five minutes for the
+same user and role estimate active time. A change of task counts as a switch.
+Explicit non-exhaustion suggestion responses and displaced reservations are
+separate, saturating counters for the lifetime of the dataset repository in
+the server process. They are advisory and never used for scoring or access.
+
 ### Annotation workspace commands
+
+Each `workflows` row represents one `taskId` and `leadingPass`. Counts cover
+the whole pass. Yield uses up to eight unreserved images. `suggestedTaskId`
+and `suggestedPass` together identify a row, or both are null. `exhausted`
+refers to the selected pass. The sibling pass takes priority when the selected
+pass runs out or the sibling clears the same-workflow threshold after dwell.
 
 When the server suggests a workflow, `suggestionReason` explains the choice.
 During active work, `higherYield` means the alternative cleared the switch
@@ -1039,7 +1069,9 @@ lost response cannot allocate a second lease. Reconcile via `/work/acquire`.
 To advance directly, a client can include `nextReservation` with the image ID,
 assignment ID and decimal-string generation of its next prefetched lease.
 After a successful decision the server can display this unseen reservation
-under the same workspace, actor, task, role and pass. It runs the normal
+or promote an eligible final Overview within the same workspace, actor, task,
+role and pass. The displayed assignment ID determines which reservation, if
+any, to remove. Keep the others in their existing order. It runs the normal
 display checks and returns the fresh editor in `next.item` with
 `displayed: true` for annotation, or in `displayedNext` for review.
 Only these responses replace a separate display request. A stale reservation

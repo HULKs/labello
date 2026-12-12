@@ -774,6 +774,7 @@
 		kind === 'review' ? '/datasets/[datasetId]/review' : '/datasets/[datasetId]/annotate'
 	);
 	let pending: WorkflowSelection | undefined;
+	let acceptingSuggestion = false;
 	let opened: WorkflowSelection | undefined;
 	let continuing: WorkflowSelection | undefined;
 
@@ -815,7 +816,7 @@
 
 	offerAction('startWork', {
 		run: () => {
-			work.start(opening());
+			work.start(opening(), acceptingSuggestion);
 			navigate();
 		},
 		// A workflow link may be pressed before it sets `pending`, so listed
@@ -844,10 +845,19 @@
 	}
 
 	let choices = $state.raw<QueueChoices | undefined>();
-	let choicesAt = $state.raw<WorkflowSelection | undefined>();
-	/** Whether the answer is about the workflow on screen; the workflow list outlives a switch. */
-	const answered = $derived(sameSelection(choicesAt, selection));
+	let choicesAt = $state.raw<{ at: WorkflowSelection; boundary: number; empty: boolean }>();
+	// A pending read for the next boundary must never auto-open an older suggestion.
+	const answered = $derived(
+		started &&
+			choicesAt?.boundary === work.boundaries &&
+			choicesAt.empty === (view.kind === 'empty') &&
+			sameSelection(choicesAt.at, selection)
+	);
 	const exhausted = $derived(answered && !!choices?.exhausted);
+	const siblingOpen = $derived(
+		exhausted &&
+			choices?.workflows.some((row) => row.taskId === selection?.taskId && row.leadingPass !== pass)
+	);
 	/**
 	 * Stay here dismisses the suggestion at one boundary of one workflow. The
 	 * server starts a new dwell and may suggest the same workflow after it (A1).
@@ -858,11 +868,13 @@
 	async function refreshChoices(at: WorkflowSelection | undefined, stayHere = false) {
 		if (!at) return;
 		const request = ++choicesFor;
+		const boundary = work.boundaries;
+		const empty = view.kind === 'empty';
 		const result = await work.queueChoices(at, stayHere);
 		if (request !== choicesFor || !sameSelection(at, selection)) return;
 		if (!result?.ok) return;
 		choices = result.value;
-		choicesAt = at;
+		choicesAt = { at, boundary, empty };
 	}
 
 	// Ask at every item boundary and whenever the queue runs out (A1).
@@ -873,26 +885,39 @@
 		const empty = view.kind === 'empty';
 		untrack(() => {
 			if (active || empty) void refreshChoices(at);
+			else {
+				choicesFor++;
+				choices = undefined;
+				choicesAt = undefined;
+				dismissed = undefined;
+			}
 		});
 	});
 
 	const suggestion = $derived.by(() => {
-		const suggested = answered ? choices?.suggestedTaskId : undefined;
-		if (!suggested || !selection || suggested === selection.taskId) return undefined;
+		if (!answered || !selection || !choices?.suggestedTaskId || !choices.suggestedPass)
+			return undefined;
+		if (view.kind !== 'empty' && (!claimed?.displayed || exhausted)) return undefined;
+		const { suggestedTaskId, suggestedPass } = choices;
+		if (suggestedTaskId === selection.taskId && suggestedPass === pass) return undefined;
 		if (dismissed?.boundary === work.boundaries && sameSelection(dismissed.at, selection))
 			return undefined;
-		return choices?.workflows.find((entry) => entry.taskId === suggested);
+		return choices.workflows.find(
+			(entry) => entry.taskId === suggestedTaskId && entry.leadingPass === suggestedPass
+		);
 	});
 
 	function switchTo() {
 		const next = suggestion;
 		if (!next) return;
+		acceptingSuggestion = true;
 		openWorkflow({
 			datasetId,
 			taskId: next.taskId,
 			kind,
-			variant: next.leadingPass ?? 'objects'
+			variant: next.leadingPass
 		});
+		acceptingSuggestion = false;
 	}
 
 	function stayHere() {
@@ -912,9 +937,9 @@
 				datasetId,
 				taskId: next.taskId,
 				kind,
-				variant: next.leadingPass ?? 'objects'
+				variant: next.leadingPass
 			};
-			feedback?.toast(workspace.exhausted.switching(next.name));
+			feedback?.toast(workspace.exhausted.switching(next.name, next.leadingPass));
 			actions.activate('nextWorkflow');
 		});
 	});
@@ -1253,7 +1278,11 @@
 							{@const nothing = kind === 'review' ? workspace.review.empty : copy.empty}
 							<OutcomeNotice
 								state="complete"
-								title={exhausted ? workspace.exhausted.title : nothing.title}
+								title={exhausted && !siblingOpen
+									? workspace.exhausted.title
+									: kind === 'annotation' && pass === 'overview'
+										? workspace.exhausted.overview
+										: nothing.title}
 								body={exhausted ? workspace.exhausted.body : nothing.body}
 							>
 								{#snippet actions()}

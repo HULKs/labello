@@ -8,12 +8,15 @@ use crate::{
     AnnotationGeometry, AnnotationId, AnnotationVersion, ContributorDay, ContributorStats,
     EventLogEntry, EventPayload, HumanRevisionKind, ImageId, ImageState, ReviewCorrectionChange,
     ReviewDecision, ReviewRecord, ReviewTarget, RevisionSource, TaskId, TaskOutcome, TaskStatus,
-    Timestamp, UserId,
+    Timestamp, UserId, WorkflowEvent, WorkflowItem, WorkflowVariant,
 };
 
 pub const SCORING_VERSION: u32 = 1;
 pub const FOCUS_YIELD_RULE: u32 = 2;
+pub const FOCUS_PASS_RULE: u32 = 3;
 pub const FOCUS_BOOST_PERCENT: u8 = 25;
+// A focused Overview with no new label earns the boost on one minimum-value label.
+const OVERVIEW_BASE: i64 = 1000;
 fn legacy_focus_rule() -> u32 {
     1
 }
@@ -32,11 +35,20 @@ pub struct FocusWindow {
     pub starts_at: Timestamp,
     pub ends_at: Timestamp,
     pub task_id: Option<TaskId>,
+    /// Rules 1 and 2 covered the entire task. Rule 3 pins the winning pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass: Option<WorkflowVariant>,
 }
 
 impl FocusWindow {
     pub fn contains(&self, timestamp: Timestamp) -> bool {
         self.starts_at <= timestamp && timestamp < self.ends_at
+    }
+
+    fn for_task<'a>(windows: &'a [Self], timestamp: Timestamp, task: &TaskId) -> Option<&'a Self> {
+        windows[..windows.partition_point(|window| window.starts_at <= timestamp)]
+            .last()
+            .filter(|window| window.task_id.as_ref() == Some(task) && window.contains(timestamp))
     }
 }
 
@@ -93,13 +105,54 @@ struct LabelAward {
     annotation: AnnotationId,
     user: UserId,
     task: TaskId,
+    pass: Option<WorkflowVariant>,
     base: i64,
     manual: bool,
+}
+
+#[derive(Clone, Debug)]
+struct OverviewAward {
+    timestamp: Timestamp,
+    user: UserId,
+    task: TaskId,
+}
+
+// Ordinary Overview commits its receipt immediately before the task transition.
+// Guided migration commits it immediately after. A history receipt alone is not a submission.
+fn overview_submission(
+    state: &ImageState,
+    events: &[EventLogEntry],
+    index: usize,
+    task: &TaskId,
+) -> bool {
+    let submission = &events[index];
+    events[..index]
+        .last()
+        .into_iter()
+        .chain(events.get(index + 1))
+        .any(|receipt| {
+            let EventPayload::Workflow { event } = &receipt.payload else {
+                return false;
+            };
+            let WorkflowEvent::ItemConfirmed { confirmation } = event.as_ref() else {
+                return false;
+            };
+            receipt.timestamp == submission.timestamp
+                && receipt.actor_user_id == submission.actor_user_id
+                && &confirmation.task_id == task
+                && confirmation.review.is_none()
+                && confirmation.annotation.is_none()
+                && state
+                    .workflow_assignments
+                    .get(&confirmation.assignment_id)
+                    .is_some_and(|context| context.item == WorkflowItem::Overview)
+        })
 }
 
 #[derive(Debug, Default)]
 pub struct ScoringProjection {
     labels: Vec<LabelAward>,
+    overviews: Vec<OverviewAward>,
     days: BTreeMap<UserId, BTreeMap<String, ScoreDay>>,
 }
 
@@ -107,6 +160,7 @@ impl ScoringProjection {
     /// Combine image-local awards before applying globally ordered daily multipliers.
     pub fn extend(&mut self, other: &Self) {
         self.labels.extend(other.labels.iter().cloned());
+        self.overviews.extend(other.overviews.iter().cloned());
         for (user, days) in &other.days {
             for (date, score) in days {
                 self.days
@@ -132,11 +186,12 @@ impl ScoringProjection {
         let mut prelabels = BTreeSet::new();
         let mut credited = BTreeMap::<AnnotationId, (UserId, i64)>::new();
         let mut logical_labels = BTreeSet::new();
+        let mut submitted = BTreeSet::new();
         let mut reviews = Vec::<(&ReviewRecord, ReviewTarget, Timestamp, u64)>::new();
         let mut overview_approvals = Vec::new();
         let mut reviewer_corrections = Vec::new();
         let mut dispositions = BTreeMap::new();
-        for event in events {
+        for (index, event) in events.iter().enumerate() {
             match &event.payload {
                 EventPayload::MigrationDispositionChanged {
                     task_id,
@@ -329,6 +384,10 @@ impl ScoringProjection {
                                     annotation: annotation.annotation_id.clone(),
                                     user: event.actor_user_id.clone(),
                                     task: annotation.task_id.clone(),
+                                    pass: state
+                                        .workflow_assignments
+                                        .get(&confirmation.assignment_id)
+                                        .map(|context| context.item.variant()),
                                     base,
                                     manual: !prelabels.contains(&annotation.annotation_id),
                                 });
@@ -343,6 +402,12 @@ impl ScoringProjection {
                                 && task_state.outcome
                                     == Some(TaskOutcome::AnnotationCompleted))) =>
                 {
+                    // A worker cannot collect the empty-Overview bonus, then reopen
+                    // the image and collect another focus bonus for deferred labels.
+                    let first_overview = submitted.insert(&task_state.task_id)
+                        && task_state.completed_by.as_ref() == Some(&event.actor_user_id)
+                        && overview_submission(state, events, index, &task_state.task_id);
+                    let prior_labels = self.labels.len();
                     for annotation in current.values().filter(|annotation| {
                         annotation.task_id == task_state.task_id
                             && !annotation.deleted
@@ -379,8 +444,16 @@ impl ScoringProjection {
                             annotation: annotation.annotation_id.clone(),
                             user: annotation.author_user_id.clone(),
                             task: annotation.task_id.clone(),
+                            pass: first_overview.then_some(WorkflowVariant::Overview),
                             base,
                             manual: !prelabels.contains(&annotation.annotation_id),
+                        });
+                    }
+                    if first_overview && self.labels.len() == prior_labels {
+                        self.overviews.push(OverviewAward {
+                            timestamp: event.timestamp,
+                            user: event.actor_user_id.clone(),
+                            task: task_state.task_id.clone(),
                         });
                     }
                 }
@@ -541,17 +614,26 @@ impl ScoringProjection {
             ))
         });
         for label in std::mem::take(&mut self.labels) {
-            let focus_bonus = focus
-                [..focus.partition_point(|window| window.starts_at <= label.timestamp)]
-                .last()
-                .filter(|window| {
-                    window.task_id.as_ref() == Some(&label.task) && window.contains(label.timestamp)
+            let focus_bonus = FocusWindow::for_task(focus, label.timestamp, &label.task)
+                .filter(|window| match window.rule_version {
+                    1 | FOCUS_YIELD_RULE => true,
+                    FOCUS_PASS_RULE => window.pass.is_some() && window.pass == label.pass,
+                    _ => false,
                 })
                 .map_or(0, |window| i64::from(window.boost_percent));
             let day = self.day(&label.user, label.timestamp);
             let bonus = 100 + if label.manual { 10 } else { 0 } + focus_bonus;
             day.labeling += label.base * bonus * daily_multiplier(day.labels) / 10_000;
             day.labels += 1;
+        }
+        for overview in std::mem::take(&mut self.overviews) {
+            if let Some(window) = FocusWindow::for_task(focus, overview.timestamp, &overview.task)
+                && window.rule_version == FOCUS_PASS_RULE
+                && window.pass == Some(WorkflowVariant::Overview)
+            {
+                self.day(&overview.user, overview.timestamp).labeling +=
+                    OVERVIEW_BASE * i64::from(window.boost_percent) / 100;
+            }
         }
         for (user, days) in self.days {
             let contributor =

@@ -655,7 +655,35 @@ const suggestionReasons: Record<SuggestionReason, true> = {
 
 export function decodeQueueChoices(value: unknown): QueueChoices {
 	const choices = record(value, 'queue choices');
-	const suggested = choices.suggestedTaskId;
+	const suggestedTaskId =
+		choices.suggestedTaskId == null ? null : text(choices.suggestedTaskId, 'queue choices');
+	const suggestedPass =
+		choices.suggestedPass == null ? null : member(choices.suggestedPass, workPasses, 'work pass');
+	const workflows = list(choices.workflows, 'queue choices', (entry) => {
+		const row = record(entry, 'workflow opportunity');
+		const availableImages = version(row.availableImages, 'available images');
+		const count = (value: unknown) => {
+			const n = finite(value, 'workflow opportunity');
+			if (!Number.isInteger(n) || n < 0 || n > availableImages)
+				throw new ContractMismatch('workflow opportunity');
+			return n;
+		};
+		return {
+			taskId: text(row.taskId, 'workflow opportunity'),
+			name: text(row.name, 'workflow opportunity'),
+			leadingPass: member(row.leadingPass, workPasses, 'work pass'),
+			availableImages,
+			lastWorkflowImages: count(row.lastWorkflowImages),
+			needsReviewNext: count(row.needsReviewNext),
+			estimatedYield: finite(row.estimatedYield, 'workflow opportunity')
+		};
+	});
+	if (
+		(suggestedTaskId === null) !== (suggestedPass === null) ||
+		(suggestedTaskId !== null &&
+			!workflows.some((row) => row.taskId === suggestedTaskId && row.leadingPass === suggestedPass))
+	)
+		throw new ContractMismatch('queue suggestion');
 	const previous =
 		choices.previousReview == null ? null : record(choices.previousReview, 'previous review');
 	return {
@@ -670,20 +698,9 @@ export function decodeQueueChoices(value: unknown): QueueChoices {
 		...(choices.suggestionReason != null && {
 			suggestionReason: member(choices.suggestionReason, suggestionReasons, 'suggestion reason')
 		}),
-		suggestedTaskId:
-			suggested === undefined || suggested === null ? null : text(suggested, 'queue choices'),
-		workflows: list(choices.workflows, 'queue choices', (entry) => {
-			const workflow = record(entry, 'workflow opportunity');
-			return {
-				taskId: text(workflow.taskId, 'workflow opportunity'),
-				name: text(workflow.name, 'workflow opportunity'),
-				leadingPass: member(workflow.leadingPass, workPasses, 'work pass'),
-				availableImages: finite(workflow.availableImages, 'workflow opportunity'),
-				lastWorkflowImages: finite(workflow.lastWorkflowImages, 'workflow opportunity'),
-				needsReviewNext: finite(workflow.needsReviewNext, 'workflow opportunity'),
-				estimatedYield: finite(workflow.estimatedYield, 'workflow opportunity')
-			};
-		})
+		suggestedTaskId,
+		suggestedPass,
+		workflows
 	};
 }
 

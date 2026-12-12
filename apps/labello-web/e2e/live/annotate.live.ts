@@ -80,6 +80,16 @@ test('moves a real box with the keyboard, saves it as a draft and confirms it', 
 		{ kind: 'edit', annotationId: 'ann_e2e', geometry: { kind: 'box', x: 410 / 1600 } }
 	]);
 	await expect(page.getByRole('heading', { name: 'No objects need confirming' })).toBeVisible();
+	const suggestion = page.getByRole('region', { name: 'Workflow suggestion' });
+	await expect(suggestion.getByRole('status')).toContainText(
+		'Ball boxes · Bounding boxes · Overview'
+	);
+	await suggestion.getByRole('button', { name: 'Switch to Ball boxes, Overview' }).click();
+	await expect(page).toHaveURL(/pass=overview/);
+	await expect(page.getByRole('button', { name: /Submit & next/ })).toHaveAttribute(
+		'aria-disabled',
+		'false'
+	);
 });
 
 test('an exhausted workflow suggests keypoints while boxes still need review', async ({ page }) => {

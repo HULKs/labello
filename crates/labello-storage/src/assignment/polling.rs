@@ -11,6 +11,7 @@ use std::sync::Arc;
 pub(crate) struct PollingImage {
     // Deliberately partial: only the fields consumed by assignment eligibility.
     pub(super) state: ImageState,
+    pub(super) schedule: parking_lot::Mutex<Option<super::workflow::scheduling::CachedWork>>,
     workflow: parking_lot::Mutex<Arc<ImageState>>,
     // A poll can cross a lease deadline without an intervening event. Drain
     // each deadline once per cached projection under the image lock.
@@ -112,6 +113,7 @@ impl PollingImage {
         Self {
             workspace_deadlines: parking_lot::Mutex::new(workspace_deadlines),
             state: compact,
+            schedule: Default::default(),
             workflow: parking_lot::Mutex::new(Arc::new(state.clone())),
             #[cfg(test)]
             normal,

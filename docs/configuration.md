@@ -368,8 +368,9 @@ selection and replay contract.
 
 Dataset administrators also configure `preloadQueueSize` in Administration >
 Automation. It is a top-level integer in `labello.dataset.toml`, defaults to two
-when absent, and accepts 1 through 200 upcoming assignments. The current image
-is additional. The setting applies to both annotation and review; the old
+when absent, and accepts 1 through 200 upcoming assignments. The current assignment
+is additional. One assignment covers one object (including a whole pose) or
+one image in Overview. The setting applies to both annotation and review; the old
 browser `queueSize` URL parameter is ignored. Live clients reconcile the target
 through their existing availability refresh, normally within 30 seconds.
 Shrinking releases surplus prepared assignments and preserves current work.
@@ -402,12 +403,19 @@ historyDepth = 5
 # switchDwell = 8
 ```
 
-`historyDepth` accepts 0 through 100. It bounds backward navigation and the retained
-forward reservation window, in addition to the current item. `maxPendingOverviews`
+`historyDepth` accepts 0 through 100 earlier assignments in the same pass.
+It bounds backward navigation and the retained forward reservation window, in
+addition to the current assignment. `maxPendingOverviews`
 is optional. Configuration saves accept values from 1 through 100000. It counts distinct images awaiting
 Overview, reserving capacity for active object work on new images. Already started
 images can finish their prerequisite objects even at the limit. Omission disables
-the limit. Items before suggesting a switch uses `switchDwell`, default 8, range 1 through 32.
+the limit.
+
+**Confirmed assignments before suggesting a switch** uses `switchDwell`,
+default 8, range 1 through 32. It applies to both annotation and review in
+the selected pass. Skips and retries add no confirmations. When a pass runs
+out, Labello can immediately suggest another pass. See
+[switch suggestions](assignment.md#completion-balance) for the selection rules.
 
 ## Reviewer corrections
 

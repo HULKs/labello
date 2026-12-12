@@ -444,7 +444,7 @@ interface WorkbenchState {
 	commands: AnnotationCommand[];
 	operations: Record<string, Remembered>;
 	workspaces: number;
-	boundaries: number;
+	confirmedIn?: string;
 }
 
 const storageKey = 'labello.dev.workbench';
@@ -459,8 +459,7 @@ function fresh(): WorkbenchState {
 		),
 		commands: [],
 		operations: {},
-		workspaces: 0,
-		boundaries: 0
+		workspaces: 0
 	};
 }
 
@@ -560,37 +559,42 @@ export function workbenchHandlers(controls: WorkbenchControls): HttpHandler[] {
 
 	function choices(boundary: QueueBoundary): QueueChoices {
 		const { selection } = boundary;
-		const workflows = workbenchSchema.tasks
-			.filter((task) => selection.kind === 'annotation' || task.review.workflow === 'approval')
-			.map((task) => {
-				const open = all.filter(
-					(seed) =>
-						seed.item.taskId === task.taskId &&
-						seed.queue.includes(`|${selection.kind}|`) &&
-						!state.items[seed.id]!.done
-				);
+		const workflows = workbenchSchema.tasks.flatMap((task) =>
+			(['objects', 'overview'] as const).flatMap((leadingPass) => {
+				const queue = queueKey(task.taskId, selection.kind, leadingPass);
+				const open = all.filter((seed) => seed.queue === queue && !state.items[seed.id]!.done);
 				const images = new Set(open.map((seed) => seed.item.imageId)).size;
-				const objects = open.some((seed) => seed.item.variant === 'objects');
-				return {
-					taskId: task.taskId,
-					name: task.name,
-					leadingPass: objects ? ('objects' as const) : ('overview' as const),
-					availableImages: images,
-					lastWorkflowImages: images,
-					needsReviewNext: task.review.workflow === 'approval' ? images : 0,
-					estimatedYield: images
-				};
-			});
-		const queue = queueKey(selection.taskId, selection.kind, selection.variant);
-		const exhausted = !all.some((seed) => seed.queue === queue && !state.items[seed.id]!.done);
-		const candidate = workflows.find(
-			(entry) => entry.taskId !== selection.taskId && entry.availableImages > 0
+				if (!images) return [];
+				return [
+					{
+						taskId: task.taskId,
+						name: task.name,
+						leadingPass,
+						availableImages: images,
+						lastWorkflowImages: images,
+						needsReviewNext:
+							selection.kind === 'annotation' && task.review.workflow === 'approval' ? images : 0,
+						estimatedYield: images
+					}
+				];
+			})
 		);
-		// Suggest a switch once some work is done here, or when nothing is left.
-		const suggest = candidate && (exhausted || state.boundaries > 0);
+		const exhausted = !workflows.some(
+			(row) => row.taskId === selection.taskId && row.leadingPass === selection.variant
+		);
+		const candidate =
+			workflows.find(
+				(row) => row.taskId === selection.taskId && row.leadingPass !== selection.variant
+			) ?? workflows.find((row) => row.taskId !== selection.taskId);
+		// The small scenario uses one confirmed assignment as its dwell.
+		const suggest =
+			!boundary.stayHere && (exhausted || state.confirmedIn === selection.workspaceToken)
+				? candidate
+				: undefined;
 		return {
 			workflows,
-			suggestedTaskId: suggest ? candidate.taskId : null,
+			suggestedTaskId: suggest?.taskId ?? null,
+			suggestedPass: suggest?.leadingPass ?? null,
 			suggestionReason: suggest ? (exhausted ? 'lastWorkflow' : 'higherYield') : null,
 			exhausted,
 			continueWithOtherWorkflows: controls.continueWithOtherWorkflows
@@ -694,7 +698,7 @@ export function workbenchHandlers(controls: WorkbenchControls): HttpHandler[] {
 			const boundary = (await request.json()) as QueueBoundary;
 			if (boundary.stayHere) {
 				// Dismissing starts a new dwell; the same workflow may be suggested after it.
-				state.boundaries = 0;
+				state.confirmedIn = undefined;
 				save();
 			}
 			return HttpResponse.json(choices(boundary));
@@ -763,6 +767,7 @@ export function workbenchHandlers(controls: WorkbenchControls): HttpHandler[] {
 					answer = { outcome: 'committed', receipt };
 					break;
 				case 'skip':
+					state.confirmedIn = undefined;
 					if (intent.draft) item.draft = intent.draft;
 					item.holder = null;
 					item.sequence += 1;
@@ -782,7 +787,7 @@ export function workbenchHandlers(controls: WorkbenchControls): HttpHandler[] {
 					item.done = true;
 					item.holder = null;
 					item.sequence += 1;
-					state.boundaries += 1;
+					state.confirmedIn = workspace;
 					answer = { outcome: 'reviewed', receipt, requiredNextPass: null };
 					break;
 				default:
@@ -790,7 +795,7 @@ export function workbenchHandlers(controls: WorkbenchControls): HttpHandler[] {
 					item.done = true;
 					item.holder = null;
 					item.sequence += 1;
-					state.boundaries += 1;
+					state.confirmedIn = workspace;
 					answer = { outcome: 'confirmed', receipt, next: next(queue, workspace) };
 			}
 			state.commands.push(command);

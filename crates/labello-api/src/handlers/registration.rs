@@ -36,6 +36,12 @@ fn documented_routes(
             }),
         )
         .api_route(
+            "/datasets/{dataset_id}/queue-diagnostics",
+            get_with(admin_config::queue_diagnostics, |op| {
+                op.security_requirement("session").id("queueDiagnostics")
+            }),
+        )
+        .api_route(
             "/datasets/{dataset_id}/progress/images",
             get_with(inspection::progress_images, |op| {
                 op.security_requirement("session")

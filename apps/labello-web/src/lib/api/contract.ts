@@ -46,6 +46,8 @@ export type BrowseSource = Schemas['BrowseImportSourceRequest'];
 export type DatasetSummary = Schemas['DatasetSummary'];
 export type DatasetRole = Schemas['DatasetRole'];
 export type Configuration = Schemas['Configuration'];
+export type QueueDiagnostics = Schemas['QueueDiagnostics'];
+export type QueueDiagnosticsSample = Schemas['QueueDiagnosticsSample'];
 export type ServerPresence = Schemas['ServerPresence'];
 export type SessionEvent = Schemas['SessionEvent'];
 

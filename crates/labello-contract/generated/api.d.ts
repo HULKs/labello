@@ -36,6 +36,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/datasets/{dataset_id}/queue-diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["queueDiagnostics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head: operations["queueDiagnosticsHead"];
+        patch?: never;
+        trace?: never;
+    };
     "/datasets/{dataset_id}/progress/images": {
         parameters: {
             query?: never;
@@ -3460,11 +3476,93 @@ export interface components {
         };
         QueueChoices: {
             continueWithOtherWorkflows: boolean;
+            /** @description Nothing available in the selected pass, even if its sibling has work. */
             exhausted: boolean;
             previousReview?: components["schemas"]["ReviewHistoryTarget"] | null;
+            /** @description Together with suggestedTaskId identifies one row of workflows. */
+            suggestedPass?: components["schemas"]["WorkPass"] | null;
             suggestedTaskId?: string | null;
             suggestionReason?: components["schemas"]["SuggestionReason"] | null;
             workflows: components["schemas"]["WorkflowOpportunity"][];
+        };
+        QueueDiagnostics: {
+            previous?: components["schemas"]["QueueDiagnosticsSample"] | null;
+            /** @constant */
+            status: "building";
+        } | {
+            sample: components["schemas"]["QueueDiagnosticsSample"];
+            /** @constant */
+            status: "ready";
+        } | {
+            previous?: components["schemas"]["QueueDiagnosticsSample"] | null;
+            /** @constant */
+            status: "unavailable";
+        };
+        QueueDiagnosticsSample: {
+            /** Format: uint32 */
+            approvalWorkflows: number;
+            /** Format: uint32 */
+            completeImages: number;
+            /** Format: uint32 */
+            completedTodayUtc: number;
+            /** Format: uint32 */
+            configuredReviewers: number;
+            /** Format: uint32 */
+            displacedReservations: number;
+            /** Format: uint32 */
+            enabledWorkflows: number;
+            /** Format: uint32 */
+            indexedImages: number;
+            /**
+             * Format: uint32
+             * @description Full-coverage images whose only remaining workflow has been submitted.
+             */
+            lastReviewImages: number;
+            /** Format: uint32 */
+            meanCompletionSeconds?: number | null;
+            /** Format: uint32 */
+            noIndependentReviewerImages: number;
+            /** Format: uint32 */
+            observedActiveMillis: number;
+            /**
+             * Format: uint32
+             * @description Consecutive first displays for one account and role, up to five minutes apart.
+             */
+            observedDisplays: number;
+            /** Format: uint32 */
+            observedSwitches: number;
+            /** Format: uint32 */
+            oldestOverviewSeconds?: number | null;
+            /**
+             * Format: uint32
+             * @description Ages of still-open work with recorded start times.
+             */
+            oldestReviewSeconds?: number | null;
+            /** Format: uint32 */
+            oneWorkflowRemaining: number;
+            /** Format: uint32 */
+            outsideFullCoverage: number;
+            /** Format: uint32 */
+            repairImages: number;
+            /** Format: uint32 */
+            reviewOnlyImages: number;
+            sampledAt: string;
+            /** Format: uint32 */
+            suggestionsDeclined: number;
+            /**
+             * Format: uint32
+             * @description Repository lifetime only. No account or per-suggestion history is retained.
+             */
+            suggestionsFollowed: number;
+            /**
+             * Format: uint32
+             * @description Currently complete images timed from first display to last completion.
+             */
+            timedCompletions: number;
+            /** Format: uint32 */
+            unassessedReviewImages: number;
+            /** Format: uint32 */
+            unknownImages: number;
         };
         RankQuery: {
             ascending?: boolean | null;
@@ -3900,7 +3998,10 @@ export interface components {
         WorkKind: "annotation" | "review";
         /** @enum {string} */
         WorkPass: "objects" | "overview";
-        /** @description Actor-specific opportunities across both passes of one workflow and role. */
+        /**
+         * @description One workflow pass in the selected role. Counts include all unreserved
+         *      images in that pass, while the yield uses only the leading sample.
+         */
         WorkflowOpportunity: {
             /** Format: uint32 */
             availableImages: number;
@@ -3957,6 +4058,11 @@ export interface components {
          */
         WorkspaceDeparture: {
             datasetId: string;
+            /**
+             * @description Explicit choice by the worker, excluding automatic continuation.
+             * @default false
+             */
+            followedSuggestion?: boolean;
             kind: components["schemas"]["WorkKind"];
             taskId: string;
             /** @default {} */
@@ -4117,6 +4223,64 @@ export interface operations {
             path: {
                 dataset_id: string;
                 image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    queueDiagnostics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueDiagnostics"];
+                };
+            };
+            /** @description Safe public error with the request ID from the response header */
+            default: {
+                headers: {
+                    "x-request-id": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    queueDiagnosticsHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
             };
             cookie?: never;
         };
@@ -5173,6 +5337,11 @@ export interface operations {
                                         /** Format: date-time */
                                         endsAt: string;
                                         /**
+                                         * @description Rules 1 and 2 covered the entire task. Rule 3 pins the winning pass.
+                                         * @enum {string|null}
+                                         */
+                                        pass?: "objects" | "overview" | null;
+                                        /**
                                          * Format: uint32
                                          * @default 1
                                          */
@@ -5439,6 +5608,11 @@ export interface operations {
                                     boostPercent?: number;
                                     /** Format: date-time */
                                     endsAt: string;
+                                    /**
+                                     * @description Rules 1 and 2 covered the entire task. Rule 3 pins the winning pass.
+                                     * @enum {string|null}
+                                     */
+                                    pass?: "objects" | "overview" | null;
                                     /**
                                      * Format: uint32
                                      * @default 1
@@ -5714,6 +5888,11 @@ export interface operations {
                                     /** Format: date-time */
                                     endsAt: string;
                                     /**
+                                     * @description Rules 1 and 2 covered the entire task. Rule 3 pins the winning pass.
+                                     * @enum {string|null}
+                                     */
+                                    pass?: "objects" | "overview" | null;
+                                    /**
                                      * Format: uint32
                                      * @default 1
                                      */
@@ -5926,6 +6105,11 @@ export interface operations {
                             boostPercent?: number;
                             /** Format: date-time */
                             endsAt: string;
+                            /**
+                             * @description Rules 1 and 2 covered the entire task. Rule 3 pins the winning pass.
+                             * @enum {string|null}
+                             */
+                            pass?: "objects" | "overview" | null;
                             /**
                              * Format: uint32
                              * @default 1

@@ -12,8 +12,10 @@ import type {
 	LabelloPaths,
 	PoseTemplateRead,
 	PoseTemplateUpdate,
+	QueueDiagnostics,
 	StartConversion
 } from './contract.js';
+import { decodeQueueDiagnostics } from './queue-diagnostics.js';
 import { listOf, shaped } from './shape.js';
 import { settle, type ApiResult, type Exchange } from './settle.js';
 
@@ -123,6 +125,7 @@ const decodeTemplate = shaped<PoseTemplateRead>('pose template', {
 	history: 'object'
 });
 export interface Administration {
+	queueDiagnostics(datasetId: string, signal?: AbortSignal): Promise<ApiResult<QueueDiagnostics>>;
 	templates: {
 		read(dataset: string, task: string, signal: AbortSignal): Promise<ApiResult<PoseTemplateRead>>;
 		save(
@@ -163,6 +166,13 @@ export function createAdministration(client: Client<LabelloPaths>, watched: Watc
 	const dataset = (id: string) => `/datasets/${encodeURIComponent(id)}`;
 	const at = (datasetId: string) => ({ params: { path: { dataset_id: datasetId } } });
 	return {
+		queueDiagnostics: (id, signal) =>
+			watched(
+				settle(
+					() => client.GET('/datasets/{dataset_id}/queue-diagnostics', { ...at(id), signal }),
+					decodeQueueDiagnostics
+				)
+			),
 		templates: {
 			read: (dataset_id, task_id, signal) =>
 				watched(

@@ -1,3 +1,4 @@
+mod scheduling;
 use super::*;
 use labello_domain::{AnnotationType, AnnotationVersion, BoundingBox, ClassId, ReviewId};
 
@@ -2102,6 +2103,7 @@ async fn workflow_polling_rechecks_lease_expiry_without_reloading_images() {
     assert_eq!(repo.image_state_load_count(), 0);
 }
 
+mod diagnostics;
 mod history;
 
 #[tokio::test]
@@ -2417,6 +2419,74 @@ fn workspace_binding_bounds_legacy_digests_and_refreshes_retry_order() {
     assert!(binding.matches_request("i"));
 }
 mod commands;
+
+#[tokio::test]
+async fn both_roles_sample_each_pass_independently() {
+    let (_temp, repo, task, users) =
+        crate::assignment::tests::annotation_repo(18, &["author", "reviewer"]).await;
+    let mut metadata = repo.load_dataset().await.unwrap();
+    metadata.role_assignments[1]
+        .roles
+        .insert(DatasetRole::Reviewer);
+    repo.save_dataset(&metadata).await.unwrap();
+    for image in metadata.images.keys().take(9) {
+        seed(&repo, &task, &users[0], image.as_str(), "a").await;
+    }
+    let check = |queues: RoleQueues, approval: bool| {
+        let scale = if approval { 0.5 } else { 1.0 };
+        let [(_, objects), (_, overview)] = queues.opportunities.as_slice() else {
+            panic!("expected both passes");
+        };
+        assert_eq!(objects.leading_pass, labello_contract::WorkPass::Objects);
+        assert_eq!(overview.leading_pass, labello_contract::WorkPass::Overview);
+        for row in [objects, overview] {
+            assert_eq!(row.available_images, 9);
+            assert_eq!(row.last_workflow_images, 9);
+            assert_eq!(row.needs_review_next, if approval { 9 } else { 0 });
+        }
+        // A lone reviewer is better reserved for the final Overview.
+        assert_eq!(
+            objects.estimated_yield,
+            if approval { 4.0 * scale } else { 2.0 }
+        );
+        assert_eq!(overview.estimated_yield, 8.0 * scale);
+    };
+    check(
+        repo.role_queues(&users[0], AssignmentKind::Annotation)
+            .await
+            .unwrap(),
+        true,
+    );
+    let actor = Actor {
+        user_id: users[0].clone(),
+        role: DatasetRole::Annotator,
+    };
+    for image in metadata.images.keys() {
+        repo.append_payload(
+            image,
+            &actor,
+            EventPayload::TaskStateChanged {
+                task_state: TaskState {
+                    task_id: task.clone(),
+                    status: TaskStatus::Submitted,
+                    outcome: None,
+                    assigned_to: None,
+                    completed_by: Some(actor.user_id.clone()),
+                    completed_at: Some(labello_domain::now()),
+                    updated_at: labello_domain::now(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    }
+    check(
+        repo.role_queues(&users[1], AssignmentKind::Review)
+            .await
+            .unwrap(),
+        false,
+    );
+}
 
 #[tokio::test]
 async fn closest_image_wins_on_cold_start_and_yield_counts_only_eight_free_images() {

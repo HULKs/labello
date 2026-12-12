@@ -548,6 +548,18 @@ reader versions, command logs, archive hashes, and JSON report with acceptance
 evidence. The reader check supplements canonical verification; it does not
 replace it.
 
+## Scheduling sensitivity
+
+Run `python3 scripts/simulate-pass-scheduling.py` for paired synthetic
+workloads with one or three reviewers, sparse and dense images, 1, 2 or 5
+prepared assignments and dwell values of 4, 8, 16 or 32. The two response
+policies accept or decline every voluntary suggestion. Exhaustion can always
+switch. Each row reports images finished at a fixed horizon, class and pass
+changes, responses and displaced reservations. Compare pairs with the same
+inputs. The model assumes fixed switching costs, serial work within a task
+and no self-review exception. It is a sensitivity check. Use the storage
+transaction tests and a disposable replay to verify actual serving.
+
 ## Concurrent polling performance
 
 The opt-in Linux test `tests::polling_performance::nine_client_polling_performance`

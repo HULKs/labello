@@ -33,9 +33,11 @@ For boxes that become poses, see [guided migration](migration.md).
 work, releases the item and prefers another. Leaving the workflow saves and releases
 what this tab reserved.
 
-Labello may suggest another workflow at an item boundary. Choose **Stay here** to
-keep the current one. With **Continue with other workflows** enabled in Settings,
-an empty queue opens the suggested workflow. The [assignment](assignment.md) guide
+After a confirmation, Labello may suggest switching between Objects and Overview
+or changing workflows. Choose **Stay here** to keep the current pass. When the
+pass runs out, Labello offers the other pass of the same workflow first.
+**Continue with other workflows** in Settings opens the suggestion automatically
+only when the current pass is empty. The [assignment](assignment.md) guide
 defines eligibility and completion.
 
 ## Canvas and shortcuts

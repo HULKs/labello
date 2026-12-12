@@ -17,11 +17,16 @@ export function workflowFocus(summary: StatisticsSummary | undefined, datasetId:
 		focus.boostPercent <= 0
 	)
 		return;
+	const rule = focus.ruleVersion ?? 1;
+	const pass = focus.pass ?? undefined;
+	if (rule === 3) {
+		if (pass !== 'objects' && pass !== 'overview') return;
+	} else if ((rule !== 1 && rule !== 2) || pass !== undefined) return;
 	const start = Date.parse(focus.startsAt);
 	const end = Date.parse(focus.endsAt);
 	const sampled = Date.parse(summary.sampledAt);
 	if (!Number.isFinite(sampled) || !(start < end)) return;
-	return { taskId: focus.taskId, percent: focus.boostPercent, start, end, sampled };
+	return { taskId: focus.taskId, pass, percent: focus.boostPercent, start, end, sampled };
 }
 
 type FocusWindow = NonNullable<ReturnType<typeof workflowFocus>>;

@@ -1,7 +1,8 @@
+use labello_contract::WorkPass;
 use labello_domain::{
     AssignmentKind, EventLogEntry, EventPayload, FocusWindow, QueueYield, TaskId, TaskOutcome,
-    TaskStatus, Timestamp, rebuild_state,
-    stats::scoring::{FOCUS_BOOST_PERCENT, FOCUS_SECONDS, FOCUS_YIELD_RULE, SCORING_VERSION},
+    TaskStatus, Timestamp, WorkflowVariant, rebuild_state,
+    stats::scoring::{FOCUS_BOOST_PERCENT, FOCUS_PASS_RULE, FOCUS_SECONDS, SCORING_VERSION},
 };
 use serde::{Deserialize, Serialize};
 
@@ -58,7 +59,9 @@ impl FocusHistory {
         }
         if history.version != SCORING_VERSION
             || history.windows.iter().any(|window| {
-                window.boost_percent != FOCUS_BOOST_PERCENT
+                let needs_pass = window.rule_version == FOCUS_PASS_RULE && window.task_id.is_some();
+                window.pass.is_some() != needs_pass
+                    || window.boost_percent != FOCUS_BOOST_PERCENT
                     || window.starts_at >= window.ends_at
                     || window.ends_at.timestamp().rem_euclid(FOCUS_SECONDS) != 0
                     || (window.ends_at - window.starts_at).num_seconds() > FOCUS_SECONDS
@@ -156,7 +159,7 @@ impl DatasetRepository {
                 *cached = Some(
                     FocusHistory::load(
                         &root,
-                        FOCUS_YIELD_RULE,
+                        FOCUS_PASS_RULE,
                         #[cfg(test)]
                         pause,
                     )
@@ -203,39 +206,45 @@ impl DatasetRepository {
                 false,
             )
             .await?;
-        let yields: std::collections::BTreeMap<_, _> = queues
-            .opportunities
-            .into_iter()
-            .map(|(score, opportunity)| (TaskId::from(opportunity.task_id), score))
-            .collect();
-        let maximum = yields.values().max().cloned().unwrap_or_default();
         let previous = history
             .windows
             .last()
-            .and_then(|window| window.task_id.clone());
-        let task_id = if maximum == QueueYield::default() {
-            None
-        } else {
-            previous
-                .filter(|task| yields.get(task) == Some(&maximum))
-                .or_else(|| {
-                    yields
-                        .into_iter()
-                        .find_map(|(task, score)| (score == maximum).then_some(task))
-                })
-        };
+            .and_then(|window| window.task_id.as_ref())
+            .map(TaskId::as_str);
+        let zero = QueueYield::default();
+        let (task_id, pass) = queues
+            .opportunities
+            .iter()
+            .filter(|(score, _)| score > &zero)
+            .max_by_key(|(score, opportunity)| {
+                let id = opportunity.task_id.as_str();
+                (score, previous == Some(id), std::cmp::Reverse(id))
+            })
+            .map(|(_, winner)| {
+                let pass = match winner.leading_pass {
+                    WorkPass::Objects => WorkflowVariant::Objects,
+                    WorkPass::Overview => WorkflowVariant::Overview,
+                };
+                (TaskId::from(winner.task_id.as_str()), pass)
+            })
+            .unzip();
         let mut next = history.clone();
         next.windows.push(FocusWindow {
-            rule_version: FOCUS_YIELD_RULE,
+            rule_version: FOCUS_PASS_RULE,
             boost_percent: FOCUS_BOOST_PERCENT,
-            // The first activation never invents bonuses for pre-deployment work.
-            starts_at: if next.windows.is_empty() {
+            // Neither initial activation nor rollout can backdate a new reward.
+            starts_at: if next
+                .windows
+                .last()
+                .is_none_or(|w| w.rule_version < FOCUS_PASS_RULE)
+            {
                 timestamp
             } else {
                 interval_start
             },
             ends_at: interval_start + std::time::Duration::from_secs(FOCUS_SECONDS as u64),
             task_id,
+            pass,
         });
         *cached = None;
         // Keep the writer lock through directory sync even if the requesting

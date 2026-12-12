@@ -46,6 +46,10 @@ impl QueueYield {
         &alternative.0 * num_bigint::BigUint::from(2u8) > &self.0 * num_bigint::BigUint::from(3u8)
     }
 
+    pub fn warrants_pass_switch_to(&self, alternative: &Self) -> bool {
+        &alternative.0 * num_bigint::BigUint::from(4u8) > &self.0 * num_bigint::BigUint::from(5u8)
+    }
+
     pub fn display_value(&self) -> f64 {
         num_traits::ToPrimitive::to_f64(&self.0).expect("finite nonnegative rational")
     }

@@ -16,14 +16,17 @@ use labello_domain::{
 pub type TaskAssignmentAvailability =
     std::collections::BTreeMap<TaskId, Option<WorkflowUnavailableReason>>;
 
+pub type RankedOpportunity = (
+    labello_domain::QueueYield,
+    labello_contract::WorkflowOpportunity,
+);
+
 #[derive(Clone, Debug, Default)]
 pub struct RoleQueues {
     pub switch_dwell: u8,
     pub passes: Vec<labello_domain::WorkflowAvailability>,
-    pub opportunities: Vec<(
-        labello_domain::QueueYield,
-        labello_contract::WorkflowOpportunity,
-    )>,
+    /// One independent sample per pass for both suggestions and focus scoring.
+    pub opportunities: Vec<RankedOpportunity>,
 }
 
 // Pre-cutover writer fixtures are only compiled by storage unit tests that

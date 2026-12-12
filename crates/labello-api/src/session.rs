@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use labello_domain::{Timestamp, UserAccount, UserId, now};
+use labello_domain::{Timestamp, UserAccount, UserId, WorkflowVariant, now};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ApiError, ApiResult};
@@ -35,11 +35,13 @@ struct StoreData {
 #[derive(Clone, Default)]
 pub(crate) struct QueueDwell {
     task: String,
+    pass: WorkflowVariant,
     confirmed: u8,
     // Only a receipt for this tab's last displayed assignment can open a boundary.
     displayed: Option<String>,
     pub(crate) focus: Option<labello_storage::assignment::DisplayFocus>,
     boundary: bool,
+    suggestion_pending: bool,
     expires: Option<std::time::Instant>,
 }
 
@@ -63,10 +65,12 @@ impl QueueDwell {
         }
     }
 
-    pub(crate) fn display(&mut self, task: &str, assignment: &str) {
-        if self.task != task {
+    pub(crate) fn display(&mut self, task: &str, pass: WorkflowVariant, assignment: &str) {
+        if self.task != task || self.pass != pass {
             self.confirmed = 0;
+            self.suggestion_pending = false;
             self.task = task.into();
+            self.pass = pass;
         }
         self.displayed = Some(assignment.into());
         self.renew();
@@ -76,6 +80,7 @@ impl QueueDwell {
     pub(crate) fn confirm(&mut self, task: &str, assignment: &str) {
         if self.task == task && self.displayed.as_deref() == Some(assignment) {
             self.displayed = None;
+            self.suggestion_pending = false;
             self.focus = None;
             self.renew();
             self.confirmed = self.confirmed.saturating_add(1);
@@ -85,23 +90,50 @@ impl QueueDwell {
 
     // A combined save and display still earns one opportunity to consider
     // switching. The asynchronous ranking must not detach the new display.
-    pub(crate) fn advance(&mut self, task: &str, previous: &str, next: &str) {
+    pub(crate) fn advance(
+        &mut self,
+        task: &str,
+        pass: WorkflowVariant,
+        previous: &str,
+        next: &str,
+    ) {
         self.confirm(task, previous);
-        let boundary = self.boundary;
-        self.display(task, next);
+        let boundary = self.boundary && self.task == task && self.pass == pass;
+        self.display(task, pass, next);
         self.boundary = boundary;
     }
 
-    pub(crate) fn consider(&mut self, task: &str, dwell: u8, stay: bool) -> bool {
-        if self.task != task || !self.boundary {
+    pub(crate) fn matches_pass(&self, pass: WorkflowVariant) -> bool {
+        self.pass == pass
+    }
+
+    pub(crate) fn offered(&mut self, task: &str, pass: WorkflowVariant) {
+        if self.task == task && self.pass == pass {
+            self.suggestion_pending = true;
+        }
+    }
+
+    pub(crate) fn take_offer(&mut self, task: &str) -> bool {
+        self.task == task && std::mem::take(&mut self.suggestion_pending)
+    }
+
+    pub(crate) fn consider(
+        &mut self,
+        task: &str,
+        pass: WorkflowVariant,
+        dwell: u8,
+        stay: bool,
+    ) -> bool {
+        if self.task != task || self.pass != pass {
             return false;
         }
+        // The next display can overtake a dismissal of the preceding suggestion.
         if stay {
             self.confirmed = 0;
             self.boundary = false;
             return false;
         }
-        self.confirmed >= dwell
+        self.boundary && self.confirmed >= dwell
     }
 }
 
@@ -514,36 +546,80 @@ fn secure_attribute(secure: bool) -> &'static str {
 #[cfg(test)]
 mod queue_tests {
     use super::*;
+    use WorkflowVariant::{Objects, Overview};
 
     #[test]
     fn staying_after_a_combined_display_keeps_the_next_visit() {
         let mut queue = QueueDwell::default();
-        queue.display("pose", "a");
-        queue.advance("pose", "a", "b");
-        assert!(queue.consider("pose", 1, false));
-        assert!(!queue.consider("pose", 1, true));
-        queue.advance("pose", "b", "c");
-        assert!(queue.consider("pose", 1, false));
-        assert!(!queue.consider("pose", 2, false));
+        queue.display("pose", Objects, "a");
+        queue.advance("pose", Objects, "a", "b");
+        assert!(queue.consider("pose", Objects, 1, false));
+        assert!(!queue.consider("pose", Objects, 1, true));
+        queue.advance("pose", Objects, "b", "c");
+        assert!(queue.consider("pose", Objects, 1, false));
+        assert!(!queue.consider("pose", Objects, 2, false));
+    }
+
+    #[test]
+    fn staying_after_the_next_display_counts_that_assignment_towards_a_fresh_dwell() {
+        let mut queue = QueueDwell::default();
+        queue.display("pose", Objects, "a");
+        queue.confirm("pose", "a");
+        assert!(queue.consider("pose", Objects, 1, false));
+        queue.display("pose", Objects, "b");
+        assert!(!queue.consider("pose", Objects, 1, true));
+        queue.confirm("pose", "b");
+        assert!(queue.consider("pose", Objects, 1, false));
+        assert!(!queue.consider("pose", Objects, 2, false));
     }
 
     #[test]
     fn dwell_counts_distinct_confirmations_only_at_boundaries() {
         let mut queue = QueueDwell::default();
-        queue.display("pose", "a");
+        queue.display("pose", Objects, "a");
         queue.confirm("pose", "a");
         queue.confirm("pose", "a");
-        assert!(!queue.consider("pose", 2, false));
-        queue.display("pose", "b");
-        assert!(!queue.consider("pose", 1, false));
+        assert!(!queue.consider("pose", Objects, 2, false));
+        queue.display("pose", Objects, "b");
+        assert!(!queue.consider("pose", Objects, 1, false));
         queue.confirm("pose", "b");
-        assert!(queue.consider("pose", 2, false));
-        assert!(!queue.consider("pose", 2, true));
+        assert!(queue.consider("pose", Objects, 2, false));
+        assert!(!queue.consider("pose", Objects, 2, true));
         queue.confirm("pose", "b");
-        assert!(!queue.consider("pose", 1, false));
-        queue.display("boxes", "c");
+        assert!(!queue.consider("pose", Objects, 1, false));
+        queue.display("boxes", Objects, "c");
         queue.confirm("boxes", "c");
-        assert!(!queue.consider("boxes", 2, false));
+        assert!(!queue.consider("boxes", Objects, 2, false));
+    }
+
+    #[test]
+    fn only_confirmations_in_the_displayed_pass_count_towards_the_configured_dwell() {
+        let mut queue = QueueDwell::default();
+        for n in 1..=32 {
+            let id = format!("object-{n}");
+            queue.display("pose", Objects, &id);
+            queue.confirm("pose", &id);
+            queue.confirm("pose", &id);
+            assert!(!queue.consider("pose", Overview, 1, false));
+            assert_eq!(queue.consider("pose", Objects, 32, false), n == 32);
+        }
+        queue.display("pose", Overview, "image");
+        queue.confirm("pose", "image");
+        assert!(!queue.consider("pose", Overview, 2, false));
+        assert!(queue.consider("pose", Overview, 1, false));
+    }
+
+    #[test]
+    fn one_suggestion_response_per_offer_even_when_stay_is_repeated() {
+        let mut q = QueueDwell::default();
+        q.display("a", Objects, "lease");
+        q.offered("a", Objects);
+        assert!(!q.take_offer("b"));
+        assert!(q.take_offer("a"));
+        assert!(!q.take_offer("a"));
+        q.offered("a", Objects);
+        q.release("a", None);
+        assert!(!q.take_offer("a"));
     }
 
     #[test]
@@ -558,33 +634,33 @@ mod queue_tests {
         };
         for tab in ["a", "b"] {
             assert!(!queue(tab, |q| {
-                q.display("pose", "first");
+                q.display("pose", Objects, "first");
                 q.confirm("pose", "first");
-                q.consider("pose", 2, false)
+                q.consider("pose", Objects, 2, false)
             }));
         }
         queue("a", |q| {
-            q.display("pose", "second");
+            q.display("pose", Objects, "second");
             false
         });
-        assert!(queue("b", |q| q.consider("pose", 1, false)));
+        assert!(queue("b", |q| q.consider("pose", Objects, 1, false)));
         for tab in ["a", "b"] {
             assert!(queue(tab, |q| {
-                q.display("pose", "second");
+                q.display("pose", Objects, "second");
                 q.confirm("pose", "second");
-                q.consider("pose", 2, false)
+                q.consider("pose", Objects, 2, false)
             }));
         }
         queue("a", |q| {
             q.release("pose", None);
             false
         });
-        assert!(!queue("a", |q| q.consider("pose", 1, false)));
-        assert!(queue("b", |q| q.consider("pose", 2, false)));
+        assert!(!queue("a", |q| q.consider("pose", Objects, 1, false)));
+        assert!(queue("b", |q| q.consider("pose", Objects, 2, false)));
         queue("b", |q| {
             q.expires = Some(std::time::Instant::now());
             false
         });
-        assert!(!queue("b", |q| q.consider("pose", 1, false)));
+        assert!(!queue("b", |q| q.consider("pose", Objects, 1, false)));
     }
 }

@@ -3,12 +3,12 @@
 Scores belong to one dataset and user. Contributor activity and score counts are
 separate: `labeled` counts completed annotation Objects and Overview items,
 whereas the score's daily `labels` counts individual annotation objects. A whole
-skeleton is one item. An empty Overview advances activity but earns no label
-points. Item activity counts once per user, image, task and item, including review
-items. Legacy submissions retain one unit in the Overview slot; legacy reviews
-retain distinct-decision counting. Partial saves, Skip, retries and unchanged
-history reconfirmations add no activity. These activity counts drive streaks;
-the score reward policy below is unchanged.
+skeleton is one item. An empty Overview advances activity and can earn a focus
+bonus without increasing the label count. Item activity counts once per user,
+image, task and item, including review items. Legacy submissions retain one
+unit in the Overview slot. Legacy reviews retain distinct-decision counting.
+Partial saves, Skip, retries and unchanged history reconfirmations add no
+activity. These activity counts drive streaks.
 
 ## Rewards
 
@@ -21,7 +21,7 @@ An Objects confirmation earns the label reward immediately for its finisher.
 Partial contributors receive no fraction of that reward. Overview awards any new
 labels it completes, without awarding previously confirmed objects again.
 Legacy whole-image submissions retain their historical reward timing. A manual
-label adds 10% of base, and a label in the focus workflow adds 25% of base.
+label adds 10% of base, and a label earned in the focused pass adds 25% of base.
 Those percentages add together before the daily multiplier. Accepted prelabels
 earn the ordinary base reward. Their recorded provenance survives later human
 edits for scoring purposes. Automatic/import-only geometry and unchanged imported
@@ -64,30 +64,49 @@ used.
 
 ## Focus workflow
 
-Each UTC 20-minute window records its selection rule, winning annotation task
-and label boost (25% of base). Existing windows without a rule version retain
-their version-1 backlog winner. New windows use rule 2. For each enabled task,
-rank eligible images using annotation claim order and sum the exact marginal
-weights of the first eight distinct images. An image with `d` unfinished
-workflows contributes `1 / 4^(d-1)` divided by the remaining annotation items
-(including Overview), halved when approval follows. Images outside full
-coverage contribute zero. Preparation and repair blockers are ineligible.
-Focus uses the annotation queue’s open opportunities, including its visibility policy, lease deadlines and pending-Overview cap at the boundary.
-A tie retains the previous winner if still tied, then uses task ID order.
-Zero yield selects no task.
+Each UTC 20-minute window records the rule, winning annotation task and label
+boost (25% of base). Rule 1 (also the default for unversioned selections) used
+backlog. Rule 2 used marginal yield across Objects and Overview together.
+Both rules continue to boost labels across the entire recorded task. Previously
+recorded windows run to their original expiry, even across an upgrade.
+
+New windows use rule 3. Selection takes each enabled workflow’s best annotation
+pass from the shared queue ranking and compares the exact yields. It uses open
+opportunities at the boundary, including the visibility policy, lease deadlines
+and pending-Overview cap. A tie retains the previous task if still tied, then
+uses task ID order. The winning task's current leading pass is recorded even if
+the task stayed the same. Zero yield selects neither a task nor a pass.
+
+Only the winning pass earns the bonus.
+
+- **Objects** awards the boost on newly credited object confirmations.
+- **Overview** awards the boost on new labels credited by the first annotation
+  submission for an image and task. If that submission earns no new label,
+  for example when checking previously confirmed objects or an empty image,
+  the finisher receives **2.5 points** (25% of the minimum 10-point base).
+  This goes into `labeling` without a manual bonus, daily multiplier or change
+  to `labels`. It never stacks with a new label award.
+
+An Overview bonus requires a matching annotation confirmation and task
+submission in the same commit, in either ordinary or guided migration order.
+A receipt alone, a review or a legacy whole-image submission cannot earn it.
+The first submission consumes the opportunity even outside focus or before
+rule 3. Reopening, resubmitting or changing workers cannot earn it again.
+New labels added on a later visit still earn their ordinary label rewards.
 
 Selection uses the event sequence prefix preceding the interval boundary and
 the indexed images and workflow definitions at selection. Later edits leave
 recorded winners and their awards intact.
 
 The first statistics request or annotation submission needing an interval records
-its selection durably. The first activation starts at that request/submission
-timestamp, never before scoring was enabled. Subsequent selections expire at the
+its selection durably. Initial activation and the first rule-3 selection start
+at that request/submission timestamp, avoiding retroactive bonuses. Later
+windows start at the interval boundary. Selections expire at the
 next `:00`, `:20`, or `:40` boundary. Selection persists across restart and stays
 fixed during the interval even when backlog or configuration changes. Unused
-intervals require no background worker. The annotation panel marks the boosted
-workflow with a gold lightning bolt and a glowing outline while the interval
-is active. The pass links describe the bonus percentage to assistive technology.
+intervals require no background worker. The annotation panel names the rewarded
+pass beside a gold lightning bolt and highlights its link. Only that link
+describes the bonus to assistive technology. Task-wide windows mark both passes.
 
 The bonus encourages balanced completion across tasks. It does not change
 assignment order or guarantee that nearly complete images are selected first.
@@ -109,7 +128,9 @@ On restart, a complete newline-terminated record supplies the recorded winner.
 Recovery discards an incomplete final write. Malformed complete records and
 unknown policy versions fail closed. Snapshots and full-root backups include
 both files when present. No root schema-version bump or historical
-event migration is required.
+event migration is required. After a rule-3 record is committed, older readers
+that support only rules 1 and 2 reject the scoring history. Keep a compatible
+reader available for rollback and preserve both files intact.
 
 ## Leaderboard
 

@@ -460,7 +460,7 @@ fn excluded_unknown_and_last_actions_reconcile() {
     .into_iter()
     .enumerate()
     {
-        model.replace(i.to_string().into(), row.map(|r| Box::from(r.as_slice())));
+        model.insert(i.to_string().into(), row.map(|r| Box::from(r.as_slice())));
     }
     let c = model.counts;
     assert_eq!(c.remaining_histogram, [0, 4, 1]);
