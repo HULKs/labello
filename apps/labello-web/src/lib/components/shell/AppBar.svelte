@@ -104,17 +104,13 @@
 	{/if}
 	<div class="ml-auto flex shrink-0 items-center gap-0.5">
 		{#if signedIn}
-			<ConnectionStatus />
-			<ActivityIndicator />
-			{#key JSON.stringify([signedIn.account.userId, datasetId])}
-				{#if !datasetId || dataset}<Presence userId={signedIn.account.userId} {datasetId} />{/if}
-				{#if dataset}<WorkspaceStreak
-						userId={signedIn.account.userId}
-						datasetId={dataset.datasetId}
-						name={dataset.name}
-						onstatistics={openStatistics}
-					/>{/if}
-			{/key}
+			<ActionButton id="searchActions" variant="quiet" iconOnly class="max-lg:hidden">
+				{#snippet icon()}<SearchIcon
+						class="size-5"
+						strokeWidth={1.75}
+						aria-hidden="true"
+					/>{/snippet}
+			</ActionButton>
 			<Tooltip text={copy.statistics}>
 				{#snippet children(props)}
 					<Button
@@ -129,13 +125,23 @@
 					</Button>
 				{/snippet}
 			</Tooltip>
-			<ActionButton id="searchActions" variant="quiet" iconOnly class="max-lg:hidden">
-				{#snippet icon()}<SearchIcon
-						class="size-5"
-						strokeWidth={1.75}
-						aria-hidden="true"
-					/>{/snippet}
-			</ActionButton>
+			{#key JSON.stringify([signedIn.account.userId, datasetId])}
+				{#if dataset}
+					<WorkspaceStreak
+						userId={signedIn.account.userId}
+						datasetId={dataset.datasetId}
+						name={dataset.name}
+						onstatistics={openStatistics}
+					/>
+				{/if}
+				<span aria-hidden="true" class="mx-1.5 h-5 w-px bg-lb-rule max-lg:hidden"></span>
+				{#if !datasetId || dataset}
+					<Presence userId={signedIn.account.userId} {datasetId} />
+				{/if}
+			{/key}
+			<ActivityIndicator />
+			<ConnectionStatus />
+			<span aria-hidden="true" class="mx-1.5 h-5 w-px bg-lb-rule max-lg:hidden"></span>
 			<span class="max-lg:hidden"><AccountMenu account={signedIn.account} /></span>
 		{:else if page.route.id !== '/login' && !shell.identity.uncertain}
 			<!-- While another tab's change is unconfirmed the bar names no state at all. -->

@@ -39,6 +39,12 @@ is for developers. The [documentation index](../../docs/README.md) lists the use
 
 ## Shell, routes and identity
 
+In the full app bar, Search actions and Statistics come first, with the
+workspace streak beside Statistics. Presence, Activity (when available) and
+connection status follow. The account menu sits at the far right and shows
+only the avatar when space is tight. The compact bar keeps the same order
+for the three live indicators.
+
 The signed-in shell lists active lease holders from `GET /presence`. In a
 workspace it shows holders in that dataset. The dataset list shows holders
 within the account’s grants. Avatar requests omit credentials and referrers,

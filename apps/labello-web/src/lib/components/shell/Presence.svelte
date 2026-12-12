@@ -48,23 +48,22 @@
 
 <Popover.Root>
 	<Popover.Trigger
-		class={buttonVariants({ variant: 'quiet', size: 'sm', class: 'gap-0.5 px-1' })}
+		class={buttonVariants({ variant: 'quiet', size: 'sm', class: 'h-11 min-w-11 gap-0.5 px-1' })}
 		aria-label={'Presence: ' + label}
 		title={detail || label}
 	>
-		<Users class="size-4 lg:hidden" aria-hidden="true" />
-		{#if users.length}<span class="lg:hidden">{users.length}</span>{:else}<Users
-				class="hidden size-4 lg:block"
-				aria-hidden="true"
-			/>{/if}
-		<span class="hidden items-center gap-0.5 lg:flex">
-			{#each users.slice(0, 2) as user (user.userId)}<PresenceAvatar
-					{userId}
-					id={user.githubUserId}
-					name={user.githubLogin ?? user.userId}
-				/>{/each}
-			{#if users.length > 2}+{users.length - 2}{/if}
-		</span>
+		{#if users.length}
+			<Users class="size-4 lg:hidden" aria-hidden="true" />
+			<span class="lg:hidden">{users.length}</span>
+			<span class="hidden items-center gap-0.5 lg:flex">
+				{#each users.slice(0, 2) as user (user.userId)}
+					<PresenceAvatar {userId} id={user.githubUserId} name={user.githubLogin ?? user.userId} />
+				{/each}
+				{#if users.length > 2}+{users.length - 2}{/if}
+			</span>
+		{:else}
+			<Users class="size-5" strokeWidth={1.75} aria-hidden="true" />
+		{/if}
 	</Popover.Trigger>
 	<Popover.Content aria-label="Presence">
 		<h2 class="mb-2 text-lg font-bold">{label}</h2>

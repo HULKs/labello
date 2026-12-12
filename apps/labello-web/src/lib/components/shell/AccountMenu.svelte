@@ -20,7 +20,7 @@
 		aria-label={copy.account(account.displayName)}
 	>
 		<PresenceAvatar userId={account.userId} id={account.githubUserId} name={account.displayName} />
-		<span class="hidden max-w-40 truncate text-sm font-semibold lg:inline">
+		<span class="hidden max-w-40 truncate text-sm font-semibold xl:inline">
 			{account.displayName}
 		</span>
 	</DropdownMenu.Trigger>

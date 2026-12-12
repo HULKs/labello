@@ -17,6 +17,20 @@ test('workspace header shows the current holder and the server’s confirmed-ite
 	const sample = (await ok(page, 'GET', '/datasets/' + datasetId + '/stats/me')) as WorkspaceHeader;
 	const trigger = page.getByRole('button', { name: 'Presence: 1 active labeler' });
 	await expect(trigger).toBeVisible({ timeout: 25_000 });
+	const header = page.getByRole('banner');
+	await header.getByRole('link', { name: 'Admin' }).focus();
+	for (const name of [
+		'Search actions',
+		'Statistics',
+		/day streak/,
+		/^Presence:/,
+		/^Activity:/,
+		/^Connection:/,
+		/^Account:/
+	]) {
+		await page.keyboard.press('Tab');
+		await expect(header.getByRole('button', { name, exact: true })).toBeFocused();
+	}
 	await trigger.focus();
 	await page.keyboard.press('Enter');
 	const popover = page.getByRole('dialog', { name: 'Presence' });

@@ -87,7 +87,7 @@
 	size="sm"
 	class={compact
 		? 'h-auto min-h-11 w-full justify-start py-2 text-left whitespace-normal'
-		: 'max-lg:hidden'}
+		: 'h-11 gap-1 px-2 max-lg:hidden'}
 	title={details}
 	aria-label={details + ' · Open statistics'}
 	onclick={onstatistics}
