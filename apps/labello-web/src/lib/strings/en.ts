@@ -6,7 +6,8 @@ import type {
 	EffectiveDecision,
 	ErrorCode,
 	ObjectSource,
-	ReviewBlock
+	ReviewBlock,
+	SuggestionReason
 } from '#lib/api/contract.js';
 import type { WorkContent } from '#lib/work/content.js';
 
@@ -1035,19 +1036,6 @@ export const work = {
 	}
 };
 
-export const queueChoices = {
-	dwell: 'Items before suggesting a switch',
-	continue: 'Continue with other workflows',
-	reviewNext: 'Needs review next',
-	stay: 'Stay here',
-	switchTo: (workflow: string) => `Switch to ${workflow}`,
-	lastWorkflow: (images: number) =>
-		images === 1
-			? 'On one available image, this is the last workflow.'
-			: `On ${formatCount(images)} available images, this is the last workflow.`,
-	downstream: 'These images will need review after labeling.'
-};
-
 /** The annotation canvas and its object list (decision 04). */
 export const canvas = {
 	label: 'Annotation canvas',
@@ -1364,10 +1352,15 @@ export const workspace = {
 	},
 	switchSuggestion: {
 		region: 'Workflow suggestion',
-		reviewer: (name: string, count: number) =>
-			`Switch to ${name}? On ${formatCount(count)} available ${count === 1 ? 'image' : 'images'}, this is the last workflow.`,
-		annotator: (name: string, count: number, review: boolean) =>
-			`${name} is the last workflow on ${formatCount(count)} ${count === 1 ? 'image' : 'images'}.${review ? (count === 1 ? ' It’ll need review after labeling.' : ' They’ll need review after labeling.') : ''}`,
+		kind: (kind?: string) =>
+			kind === 'skeleton' ? 'Keypoints' : kind === 'bounding_box' ? 'Bounding boxes' : undefined,
+		reasons: {
+			higherYield: 'Switching now could help finish images sooner.',
+			lastWorkflow: 'This is the last workflow needed to finish an image.',
+			completionPriority: 'Labello prioritizes images closest to completion.',
+			available: 'Work is available here.'
+		} satisfies Record<SuggestionReason, string>,
+		switch: 'Switch',
 		switchTo: (name: string) => `Switch to ${name}`,
 		stay: 'Stay here'
 	},

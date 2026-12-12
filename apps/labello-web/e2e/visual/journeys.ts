@@ -87,6 +87,16 @@ export const journeys = {
 						'positioned'
 					);
 				}
+			},
+			{
+				state: 'suggestion',
+				description: 'Confirm a box and show the suggested switch during labeling',
+				async reach(page) {
+					await page.goto('/datasets/robots/annotate?scenario=workbench');
+					await startWork(page, 'Robot boxes, Objects', 'Confirm & next');
+					await page.getByRole('button', { name: 'Confirm & next' }).click();
+					await visible(page.getByRole('region', { name: 'Workflow suggestion' }));
+				}
 			}
 		]
 	},
@@ -119,6 +129,16 @@ export const journeys = {
 						await visible(original);
 						await expect(original).toBeChecked();
 					}
+				}
+			},
+			{
+				state: 'suggestion',
+				description: 'Approve a box and show the suggested switch at the end of review',
+				async reach(page) {
+					await page.goto('/datasets/robots/review?scenario=workbench');
+					await startWork(page, 'Robot boxes, Overview', 'Approve');
+					await page.getByRole('button', { name: 'Approve', exact: true }).click();
+					await visible(page.getByRole('region', { name: 'Workflow suggestion' }));
 				}
 			}
 		]

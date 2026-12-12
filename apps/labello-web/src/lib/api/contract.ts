@@ -130,6 +130,7 @@ export { default as predictionSelectionFixture } from '../../../../../crates/lab
 export type PreviousReview = Schemas['PreviousReview'];
 export type PreviousReviewOutcome = Schemas['PreviousReviewOutcome'];
 export type ReviewSubmitter = Schemas['ReviewSubmitter'];
+export type SuggestionReason = Schemas['SuggestionReason'];
 export type QueueChoices = Schemas['QueueChoices'];
 export type QueueBoundary = Schemas['QueueBoundary'];
 export type WorkflowOpportunity = Schemas['WorkflowOpportunity'];

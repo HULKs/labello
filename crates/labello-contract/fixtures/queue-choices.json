@@ -11,6 +11,7 @@
     }
   ],
   "suggestedTaskId": "pose",
+  "suggestionReason": "lastWorkflow",
   "exhausted": true,
   "continueWithOtherWorkflows": false
 }

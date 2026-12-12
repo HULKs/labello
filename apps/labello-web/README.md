@@ -339,9 +339,11 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
 - **Workflow suggestion (A1).** At each item boundary and when a queue runs
   out the workspace asks `/work/queue-choices`. A suggestion appears as a
   strip above the decision bar that announces politely and never takes
-  focus. **Stay here** tells the server and keeps the strip quiet until the
-  next item. With **Continue with other workflows** on, an exhausted queue
-  opens the suggested workflow.
+  focus. Annotate and Review identify the workflow and its type and explain
+  the server’s recommendation. The workflow panel holds the available image
+  counts. **Switch** opens the suggested pass. **Stay here** tells the server
+  and keeps the strip quiet until the next item. With **Continue with other
+  workflows** on, an exhausted queue opens the suggested workflow.
 - **Touchline.** Counts come from `GET /datasets/{id}/progress`, folding
   three or more workflows left together; a building read shows the previous
   sample as updating.

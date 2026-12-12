@@ -263,6 +263,16 @@ pub struct QueueBoundary {
     pub stay_here: bool,
 }
 
+/// Why the selected alternative is being offered at this boundary.
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SuggestionReason {
+    HigherYield,
+    LastWorkflow,
+    CompletionPriority,
+    Available,
+}
+
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueChoices {
@@ -270,6 +280,8 @@ pub struct QueueChoices {
     pub previous_review: Option<ReviewHistoryTarget>,
     pub workflows: Vec<WorkflowOpportunity>,
     pub suggested_task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion_reason: Option<SuggestionReason>,
     pub exhausted: bool,
     pub continue_with_other_workflows: bool,
 }

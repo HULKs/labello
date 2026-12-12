@@ -999,6 +999,16 @@ An owner can use the workspace takeover command to resume an eligible assignment
 
 ### Annotation workspace commands
 
+When the server suggests a workflow, `suggestionReason` explains the choice.
+During active work, `higherYield` means the alternative cleared the switch
+threshold. At exhaustion, `lastWorkflow` means at least one available image
+needs only this workflow, `completionPriority` means the selected workflow
+has positive estimated yield without any such images, and `available` means
+the best score is zero. Without a suggestion the field is omitted. Older
+servers may omit it even with a suggestion. The client can still offer
+the switch without inferring a reason from counts. See
+[completion balance](assignment.md#completion-balance).
+
 When a review pass is unavailable, `POST /work/queue-choices` can return
 `previousReview: {imageId, assignmentId}` for the worker's most recent
 displayed visit in that dataset, workflow and pass. A reviewer at the empty

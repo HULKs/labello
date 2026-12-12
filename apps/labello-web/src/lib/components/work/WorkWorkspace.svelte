@@ -1419,8 +1419,8 @@
 	{#if suggestion && selection}
 		<SwitchSuggestion
 			opportunity={suggestion}
-			{kind}
-			review={taskById(schema, suggestion.taskId)?.review === 'approval'}
+			kindId={taskById(schema, suggestion.taskId)?.kindId}
+			reason={choices?.suggestionReason}
 			onswitch={switchTo}
 			onstay={stayHere}
 		/>

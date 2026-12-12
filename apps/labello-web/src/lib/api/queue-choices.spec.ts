@@ -1,21 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import type { QueueChoices } from './contract.js';
 import { decodeQueueChoices, decodeWorkAvailability } from './decode.js';
-import { queueChoices } from '../strings/en.js';
 import fixture from '../../../../../crates/labello-contract/fixtures/queue-choices.json';
 
-it('uses the server’s last-workflow count and downstream review demand', () => {
-	const workflows = fixture.workflows.map((row) => {
-		if (row.leadingPass !== 'overview') throw new Error('Expected Overview');
-		return { ...row, leadingPass: 'overview' as const };
+it('retains the recommendation reason separately from availability and review demand', () => {
+	const choices = decodeQueueChoices(fixture);
+	expect(choices.suggestionReason).toBe('lastWorkflow');
+	expect(choices.workflows.find((row) => row.taskId === choices.suggestedTaskId)).toMatchObject({
+		availableImages: 12,
+		lastWorkflowImages: 12,
+		needsReviewNext: 12
 	});
-	const choices = { ...fixture, workflows } satisfies QueueChoices;
-	const next = choices.workflows.find((row) => row.taskId === choices.suggestedTaskId)!;
-	expect(queueChoices.switchTo(next.name)).toBe('Switch to Pose');
-	expect(next.needsReviewNext).toBe(12);
-	expect(queueChoices.lastWorkflow(next.lastWorkflowImages)).toBe(
-		'On 12 available images, this is the last workflow.'
-	);
+	expect(
+		decodeQueueChoices({ ...fixture, suggestionReason: undefined }).suggestionReason
+	).toBeUndefined();
+	expect(() => decodeQueueChoices({ ...fixture, suggestionReason: 'unknown' })).toThrow();
 });
 
 it('retains the exact previous review for an unavailable pass', () => {

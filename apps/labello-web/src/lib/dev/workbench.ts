@@ -591,6 +591,7 @@ export function workbenchHandlers(controls: WorkbenchControls): HttpHandler[] {
 		return {
 			workflows,
 			suggestedTaskId: suggest ? candidate.taskId : null,
+			suggestionReason: suggest ? (exhausted ? 'lastWorkflow' : 'higherYield') : null,
 			exhausted,
 			continueWithOtherWorkflows: controls.continueWithOtherWorkflows
 		};
