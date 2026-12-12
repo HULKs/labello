@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { goto, snapshot } from '$app/navigation';
 	import { page } from '$app/state';
 	import { createQuery } from '@tanstack/svelte-query';
@@ -355,6 +356,8 @@
 	$effect(() => {
 		if (!selected) panel = undefined;
 	});
+	const touch = new MediaQuery('any-pointer: coarse');
+	const railWidth = $derived(touch.current ? 44 : 24);
 	const split = $derived(width >= 1024);
 
 	// Beside an open image the list is a narrow navigator and the image takes
@@ -439,6 +442,7 @@
 				focusIndex={selected ? selectedIndex : restore ? returnIndex : -1}
 				openingCenter={beside ? openingCenter : undefined}
 				{beside}
+				{railWidth}
 				{restore}
 				onrestore={() => (restore = undefined)}
 				{palette}
@@ -521,6 +525,7 @@
 		{/if}
 		{#if beside}
 			<NavigatorResizer
+				{railWidth}
 				shared={hasScrubber(location.view, win.total)}
 				value={listWidth}
 				min={listBounds.min}

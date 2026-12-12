@@ -6,7 +6,8 @@
 	import type { ToolFrame } from '../../types.js';
 	import type { PoseEditor } from './editor.svelte.js';
 	import type { PoseObject } from './model.js';
-	import PoseMarks, { type PoseForm } from './PoseMarks.svelte';
+	import PoseMarks from './PoseMarks.svelte';
+	import type { PoseForm } from './pose-forms.js';
 	import { poseProgress } from './template.js';
 
 	/**

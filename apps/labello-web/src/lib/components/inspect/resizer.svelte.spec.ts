@@ -8,6 +8,7 @@ it('resizes the image list from the keyboard and by dragging', async () => {
 	const oncommit = vi.fn();
 	const onreset = vi.fn();
 	const { container } = await render(NavigatorResizer, {
+		railWidth: 44,
 		value: 320,
 		min: 240,
 		max: 720,
@@ -21,7 +22,7 @@ it('resizes the image list from the keyboard and by dragging', async () => {
 	await expect.element(handle).toHaveAttribute('aria-orientation', 'vertical');
 	await expect.element(handle).toHaveAttribute('aria-controls', 'list');
 	await expect.element(handle).toHaveAccessibleDescription(/arrows resize/);
-	// A 44 px target of its own (docs/ui-design-guidelines.md), not an overlay.
+	// A 44 px touch target of its own (docs/ui-design-guidelines.md), not an overlay.
 	const target = (handle.element() as HTMLElement).getBoundingClientRect();
 	expect(target.width).toBeGreaterThanOrEqual(44);
 	const grip = container.querySelector('[data-testid="inspect-resizer-grip"]')!;

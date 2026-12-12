@@ -455,6 +455,45 @@ test.describe('inspect', () => {
 		await expect(dialog.getByLabel('Reason')).toHaveValue('Private reason');
 	});
 
+	test('redraws thumbnail annotations at display resolution when the list narrows', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
+		const tile = results(page).getByRole('link', { name: 'frame_0003.png' });
+		const canvas = tile.getByTestId('thumbnail-marks');
+		async function checkResolution() {
+			await expect(canvas).toBeVisible();
+			await expect
+				.poll(() =>
+					canvas.evaluate((node: HTMLCanvasElement) => {
+						const rect = node.getBoundingClientRect();
+						return (
+							node.width === Math.round(rect.width * devicePixelRatio) &&
+							node.height === Math.round(rect.height * devicePixelRatio)
+						);
+					})
+				)
+				.toBe(true);
+		}
+		await checkResolution();
+		const classes = tile.getByTestId('thumbnail-classes');
+		await expect(classes).toHaveCSS('opacity', '0');
+		await tile.hover();
+		await expect(classes).toHaveCSS('opacity', '1');
+		await expect(tile.locator('[data-glyph]')).toHaveCount(1);
+		await expect(tile.getByText('Robot', { exact: true })).toBeVisible();
+		await page.mouse.move(0, 0);
+		await expect(classes).toHaveCSS('opacity', '0');
+		await results(page).getByRole('link', { name: 'frame_0002.png' }).press('Tab');
+		await expect(tile).toBeFocused();
+		await expect(classes).toHaveCSS('opacity', '1');
+		await tile.press('Enter');
+		await expect(detail(page)).toBeVisible();
+		await checkResolution();
+		await page.getByRole('separator', { name: 'Image list width' }).press('End');
+		await checkResolution();
+	});
+
 	test('gives the open image most of the space and remembers a resized list', async ({ page }) => {
 		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0003');
 		const panel = detail(page);
@@ -468,11 +507,21 @@ test.describe('inspect', () => {
 		const list = (await results(page).boundingBox())!;
 		const bar = (await handle.boundingBox())!;
 		const image = (await panel.boundingBox())!;
-		expect(bar.width).toBeGreaterThanOrEqual(44);
+		expect(bar.width).toBe(24);
+		const rail = page.getByRole('slider', { name: 'Image position' });
+		const track = (await rail.boundingBox())!;
+		expect(track.x).toBe(bar.x);
+		expect(track.width).toBe(bar.width);
+		expect(track.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+		const line = (await rail.locator(':scope > div').boundingBox())!;
+		const tiles = (await results(page).getByRole('list').boundingBox())!;
+		expect(line.x - (tiles.x + tiles.width)).toBeCloseTo(image.x - (line.x + line.width), 1);
+		expect(image.x - (tiles.x + tiles.width)).toBe(24);
 		expect(list.x + list.width).toBeLessThanOrEqual(bar.x + 0.5);
 		expect(bar.x + bar.width).toBeLessThanOrEqual(image.x + 0.5);
 		const grip = (await page.getByTestId('inspect-resizer-grip').boundingBox())!;
-		expect(Math.min(grip.width, grip.height)).toBeGreaterThanOrEqual(44);
+		expect(grip.width).toBe(bar.width);
+		expect(grip.height).toBeGreaterThanOrEqual(44);
 		// Dragging the grip resizes; the list's own scrolling stays with the list.
 		await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
 		await page.mouse.down();
@@ -570,6 +619,7 @@ test.describe('Inspect touch navigation', () => {
 		const slider = page.getByRole('slider', { name: 'Image position' });
 		await expect(slider).toBeVisible();
 		const track = (await slider.boundingBox())!;
+		expect(track.width).toBeGreaterThanOrEqual(44);
 		const cdp = await page.context().newCDPSession(page);
 		for (let i = 0; i <= 12; i++) {
 			await cdp.send('Input.dispatchTouchEvent', {

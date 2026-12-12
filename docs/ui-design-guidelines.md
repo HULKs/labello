@@ -55,7 +55,9 @@ left, selection details on the right and the primary decision in the work bar.
   independently from 1024 px. Narrower screens use drawers.
 - A class glyph belongs with the class label in Inspect. Keep box corners
   clear so only keypoints look like points. Use the same point shapes and
-  halo as the work canvas.
+  halo as the work canvas. In the timeline, draw at display resolution and
+  show class labels on hover and keyboard focus. Keep the position rail
+  centered between the thumbnails and the image.
 
 ## State and safety
 
@@ -76,7 +78,9 @@ The client targets WCAG 2.2 AA plus these rules:
   button, shortcut, menu or command search. Completion actions need a fresh press:
   holding a key completes at most one item.
 - Interactive targets are at least 44 by 44 px, except dense table and filter rows
-  inside a 44 px trigger.
+  inside a 44 px trigger. The Inspect position rail and resize grip can use a
+  24 px wide column on precise pointers. Keep separate targets at least 44 px
+  high and retain the full 44 px width when any coarse pointer is available.
 - Text contrast is at least 4.5:1, or 3:1 for large text. Control borders, focus
   rings and canvas handles have at least 3:1. Color is never the only cue.
 - Signing in, choosing work, editing geometry, deciding, administering, importing

@@ -27,6 +27,7 @@
 		focusIndex = -1,
 		openingCenter,
 		beside = false,
+		railWidth,
 		restore,
 		onrestore
 	}: {
@@ -46,6 +47,7 @@
 		focusIndex?: number;
 		openingCenter?: number;
 		beside?: boolean;
+		railWidth: number;
 		restore?: string;
 		onrestore?: () => void;
 	} = $props();
@@ -56,9 +58,9 @@
 	const total = $derived(win.total ?? 0);
 	const rail = $derived(hasScrubber(view, total));
 	const padding = $derived(width < 600 ? 8 : 16);
-	// In split view the rail uses the resizer column. Otherwise its hit area
-	// includes the right gutter.
-	const inner = $derived(Math.max(0, width - padding - (rail && !beside ? 44 : padding)));
+	// Beside the image, the shared column supplies both halves of the gutter.
+	const trailing = $derived(beside ? 0 : rail ? railWidth : padding);
+	const inner = $derived(Math.max(0, width - padding - trailing));
 	const compactTable = $derived(view === 'table' && inner < 560);
 	// Use the original density as a target. The actual row breaks follow the images.
 	const density = $derived(Math.max(1, Math.floor((inner + gap) / (inner < 560 ? 104 : 192))));
@@ -295,9 +297,13 @@
 								aria-current={selected === tile.imageId ? 'true' : undefined}
 								data-image-id={tile.imageId}
 								class={cn(
-									'group relative flex size-full flex-col overflow-hidden rounded-[3px] outline-offset-2',
+									'group relative flex size-full flex-col overflow-hidden rounded-[3px]',
+									beside ? 'outline-offset-[-2px]' : 'outline-offset-2',
 									view === 'grid' ? 'bg-lb-raised' : 'justify-center border-b border-lb-rule px-2',
-									selected === tile.imageId && 'ring-2 ring-lb-signal'
+									selected === tile.imageId &&
+										(beside
+											? 'after:pointer-events-none after:absolute after:inset-0 after:rounded-[3px] after:inset-ring-2 after:inset-ring-lb-signal'
+											: 'ring-2 ring-lb-signal')
 								)}
 							>
 								<!-- eslint-enable svelte/no-navigation-without-resolve -->
@@ -328,7 +334,9 @@
 			</ul>
 		{:else}
 			<table
-				class="m-4 w-[calc(100%-2rem)] table-fixed border-collapse text-left"
+				class="my-4 table-fixed border-collapse text-left"
+				style:margin-left="{padding}px"
+				style:width="{inner}px"
 				aria-rowcount={total + 1}
 			>
 				<caption class="sr-only">{copy.tableCaption}</caption>
@@ -392,6 +400,7 @@
 	{#if rail && layout.height + inset > height}
 		<Scrubber
 			shared={beside}
+			{railWidth}
 			value={current}
 			max={total}
 			label={header

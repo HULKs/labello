@@ -17,7 +17,17 @@ test('Inspect lists real images, opens one with its history and flags a linked i
 	const results = page.getByTestId('inspect-results');
 	await expect(page.getByTestId('inspect-count')).toHaveText('3 images');
 	const marked = results.locator(`[data-image-id="${ids[1]}"]`);
-	await expect(marked.getByTestId('thumbnail-marks')).toBeVisible();
+	const overlay = marked.getByTestId('thumbnail-marks');
+	await expect(overlay).toBeVisible();
+	// The committed box stays sharp even though its source is only 17 px wide.
+	await expect
+		.poll(() =>
+			overlay.evaluate((node: HTMLCanvasElement) => {
+				const width = node.getBoundingClientRect().width;
+				return node.width > 17 && node.width === Math.round(width * devicePixelRatio);
+			})
+		)
+		.toBe(true);
 	await expect(results.getByTestId('thumbnail-marks')).toHaveCount(1);
 	// The three fixtures are 16, 17 and 18 pixels wide, each 12 pixels high.
 	// Use the filename because the committed edit changes the display order.

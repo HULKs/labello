@@ -585,7 +585,9 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   when the list narrows, within the available scroll range. Dragging the
   separator preserves a visible selection without pulling a scrolled-away
   selection back into view. The resize grip sits above the position rail
-  when both are present. The separator
+  when both are present. They share a centered 24 px column with no extra
+  padding beside the thumbnails. Touch-capable devices keep a 44 px column.
+  The separator
   resizes the list by pointer or with the arrow keys (Shift for larger steps,
   Home and End for 240 px and half the width, Enter or a double click for the
   default). The width is a browser-local share in `localStorage`
@@ -605,6 +607,10 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   when the page or hash is missing. Visible hashes are decoded before nearby
   ones. Filenames remain accessible during loading. After decode a
   separate canvas draws committed boxes and poses in the class palette.
+  Its resolution follows the displayed tile size and device pixel ratio.
+  Visible points are filled circles and occluded points are hollow diamonds.
+  Hover or focus a thumbnail to see class glyphs and names above the marks.
+  Box corners stay clear.
   Workflow and class filters narrow these marks. Toggle them with **Show annotations on thumbnails**.
   The count covers all matching marks even when the preview reaches its
   [drawing budget](../../docs/api.md#dataset-inspection-and-return-to-review).

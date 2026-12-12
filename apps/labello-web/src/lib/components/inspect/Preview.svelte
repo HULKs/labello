@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { devicePixelRatio } from 'svelte/reactivity/window';
+	import { ClassGlyph } from '#lib/components/ui/class-chip/index.js';
 	import { cn } from '#lib/utils.js';
 	import { drawPlaceholder, placeholderColor, rasterize } from '#lib/inspect/preview.js';
 	import type { InspectionTile } from '#lib/api/contract.js';
@@ -23,6 +25,7 @@
 		palette: RendererPalette;
 	} = $props();
 	let image = $state<HTMLImageElement>();
+	let bounds = $state<DOMRectReadOnly>();
 	let overlay = $state<HTMLCanvasElement>();
 	let placeholder = $state<HTMLCanvasElement>();
 	let loadedUrl = $state<string>();
@@ -35,7 +38,8 @@
 		return drawPlaceholder(placeholder, hash, visible);
 	});
 	$effect(() => {
-		if (overlay && image && loaded && preview) rasterize(overlay, image, preview, palette);
+		if (overlay && image && loaded && preview && bounds)
+			rasterize(overlay, image, preview, palette, bounds, devicePixelRatio.current ?? 1);
 	});
 </script>
 
@@ -75,8 +79,26 @@
 				aria-hidden="true"
 				data-testid="thumbnail-marks"
 				bind:this={overlay}
-				class="pointer-events-none absolute inset-0 size-full object-contain"
+				bind:contentRect={bounds}
+				class="pointer-events-none absolute inset-0 size-full"
 			></canvas>
+			<span
+				data-testid="thumbnail-classes"
+				aria-hidden="true"
+				class="pointer-events-none absolute inset-x-0.5 top-0.5 flex h-4 flex-wrap gap-1 overflow-hidden opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
+			>
+				{#each new Set(preview.marks.map((mark) => mark.classId)) as id (id)}
+					{@const entry = palette.byId.get(id)}
+					{#if entry}
+						<span
+							class="flex h-4 max-w-full items-center gap-1 rounded-mark bg-black px-1 text-xs leading-none font-bold text-white"
+						>
+							<ClassGlyph shape={entry.glyph} color={entry.color} size={10} />
+							<span class="truncate">{entry.name}</span>
+						</span>
+					{/if}
+				{/each}
+			</span>
 		{/if}
 	{/if}
 {/if}
