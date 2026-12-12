@@ -70,7 +70,7 @@ complete classification of tracked paths.
 Start with a clean, committed revision and run the canonical command against
 the fetched PR target. A successful clean run records a private receipt in
 the worktree's Git directory. To check a follow-up commit in the same
-worktree, pass the **full SHA of that canonical head** to:
+worktree, pass the **full SHA of that canonical head** as the argument.
 
 ```sh
 ./scripts/verify.sh delta <canonical-head-sha>
@@ -90,8 +90,11 @@ dirty work before relying on a receipt. Resolve unclassified paths first.
 | Direct scenario or live spec edits | Audit, clean npm install, type and lint checks, Chromium setup and the affected specs under the browser lock |
 | Application, shared fixture, configuration or infrastructure changes | Canonical checks against the original base and the applicable focused journeys |
 
-Use a full run for deletions, renames, copies or file type changes. For a
-live spec, prepare the server and operator tools as for a local live run.
+The Markdown shortcut covers `README.md`, `CONTRIBUTING.md` and Markdown
+under `docs/`. Those edits can accompany specs directly in
+`apps/labello-web/e2e/` (`*.e2e.ts`) and `e2e/live/` (`*.live.ts`).
+The live command builds the server and operator tools. Use a full run
+for deletions, renames, detected copies, symlinks or file type changes.
 The shortcut covers local automation only. Keep the manual profile checks,
 production regressions, updated visual evidence, exact-head hosted `Testing`
 and independent reassessment of the complete change. Record the canonical

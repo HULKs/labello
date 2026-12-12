@@ -110,6 +110,22 @@ if [[ -n "$DIRTY" ]]; then touch dirty.md; fi
         self.commit()
         self.verify("delta", self.first, success=False)
 
+    def test_delta_rejects_deletion_copy_and_symlink(self):
+        self.verify("changed", "base")
+        for change in ("delete", "copy", "replace", "link"):
+            with self.subTest(change=change):
+                self.git("checkout", "--detach", "-q", self.first)
+                if change in ("delete", "replace"):
+                    (self.root / "README.md").unlink()
+                if change == "copy":
+                    self.put("CONTRIBUTING.md", "changed")
+                if change in ("replace", "link"):
+                    file = "README.md" if change == "replace" else "CONTRIBUTING.md"
+                    (self.root / file).symlink_to("scripts/verify.sh")
+                self.commit()
+                self.verify("delta", self.first, success=False)
+                self.verify("evidence", success=False)
+
     def test_edited_receipt_cannot_choose_commands(self):
         self.verify("changed", "base")
         path = Path(self.verify("evidence")).with_name("verification.json")
