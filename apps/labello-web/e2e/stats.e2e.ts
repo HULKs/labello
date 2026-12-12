@@ -134,7 +134,9 @@ test.describe('statistics', () => {
 		await expect(dialog.getByTestId('podium')).toContainText('640');
 	});
 
-	test('activity has a chart, units and a daily table for every day', async ({ page }) => {
+	test('activity shows daily counts through the chart and date picker without a table', async ({
+		page
+	}) => {
 		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&stats=robots');
 		const dialog = statistics(page);
 		await dialog.getByRole('tab', { name: 'Activity' }).click();
@@ -143,15 +145,13 @@ test.describe('statistics', () => {
 		await expect(
 			dialog.getByRole('img', { name: /Daily confirmed items over 31 days/ })
 		).toBeVisible();
-		const table = dialog.getByRole('table', { name: 'Activity by UTC day' });
-		await expect(table.getByRole('row')).toHaveCount(32);
-		await expect(table.getByRole('columnheader', { name: 'Revisions' })).toBeVisible();
-		await expect(
-			dialog.getByTestId('activity-tab').getByText('Server day 2026-06-02 (UTC)', { exact: false })
-		).toBeVisible();
+		const activity = dialog.getByTestId('activity-tab');
+		await expect(activity.getByRole('table')).toHaveCount(0);
+		await expect(activity.getByText('Activity by UTC day')).toHaveCount(0);
 		await dialog.getByLabel('Period').selectOption('week');
-		await expect(table.getByRole('row')).toHaveCount(8);
-		await expect(table.getByRole('row').nth(1)).toContainText('2026-06-02');
+		const day = dialog.getByLabel('Inspect UTC day');
+		await expect(day).toHaveAttribute('min', '2026-05-27');
+		await expect(day).toHaveValue('2026-06-02');
 	});
 
 	test('bars, calendar and day controls inspect the same UTC date', async ({ page }) => {
@@ -170,8 +170,11 @@ test.describe('statistics', () => {
 			.getByRole('region', { name: 'UTC activity calendar' })
 			.getByText('Calendar', { exact: true })
 			.click();
-		await dialog.getByTitle(/^2026-05-31 ·/).click();
+		await dialog.getByTitle(/^2026-05-31 ·/).hover();
 		await expect(day).toHaveValue('2026-05-31');
+		await dialog.getByTitle(/^2026-06-01 ·/).hover();
+		await day.hover();
+		await expect(day).toHaveValue('2026-06-01');
 		await dialog.getByRole('radio', { name: 'Contributor history' }).click();
 		const date = dialog.getByLabel('History day (UTC)');
 		await date.fill('2026-05-27');
@@ -268,10 +271,9 @@ test.describe('statistics', () => {
 		await dialog.getByRole('radio', { name: 'Calendar' }).click();
 		await dialog.getByRole('radio', { name: 'Contributor', exact: true }).click();
 		await dialog.getByRole('combobox', { name: 'Contributor', exact: true }).selectOption('mara');
-		await expect(
-			dialog.getByRole('table', { name: 'Activity by UTC day' }).getByRole('row')
-		).toHaveCount(8);
-		await dialog.getByLabel('Inspect UTC day').fill('2026-05-29');
+		const day = dialog.getByLabel('Inspect UTC day');
+		await day.fill('2026-05-29');
+		await expect(day).toHaveValue('2026-05-29');
 		await dialog.getByLabel('Period').selectOption('today');
 		await dialog.getByRole('tab', { name: 'Leaderboard' }).click();
 		await expect(dialog.getByLabel('Period')).toHaveValue('today');

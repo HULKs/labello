@@ -2390,8 +2390,7 @@ export const stats = {
 		confirmedItems: (count: number) => plural(count, 'confirmed item', 'confirmed items'),
 		chart: 'Daily activity',
 		chartLabel: (labeled: number, reviewed: number, days: number) =>
-			`Daily confirmed items over ${plural(days, 'day', 'days')}: ${formatCount(labeled)} labeled and ${formatCount(reviewed)} reviewed in total. The table below lists every day.`,
-		confirmed: 'Confirmed items',
+			`Daily confirmed items over ${plural(days, 'day', 'days')}: ${formatCount(labeled)} labeled and ${formatCount(reviewed)} reviewed in total.`,
 		view: 'Activity view',
 		calendar: 'Calendar',
 		history: 'Contributor history',
@@ -2408,33 +2407,11 @@ export const stats = {
 		nextDay: 'Next day',
 		inspectDay: 'Inspect UTC day',
 		historyDay: 'History day (UTC)',
-		definitions: 'How counts are defined',
 		cumulative: (metric: string) => 'Cumulative ' + metric.toLowerCase(),
 		legendLabeled: 'Labeled',
 		legendReviewed: 'Reviewed',
-		tableCaption: 'Activity by UTC day',
-		columns: {
-			day: 'Day (UTC)',
-			labeled: 'Labeled',
-			reviewed: 'Reviewed',
-			accepted: 'Accepted',
-			rejected: 'Rejected',
-			score: 'Score',
-			annotations: 'Revisions (dataset)',
-			reviews: 'Reviews (dataset)'
-		},
-		units: {
-			items:
-				'Confirmed items combine labeling and review. Accepted and rejected count decisions received.',
-			score: 'Score is the compressed cumulative score at the end of each day.',
-			throughput:
-				'Revisions and reviews cover the entire dataset, including everyone’s active human-revision annotations and recorded reviews.'
-		},
 		streak: (days: number) =>
 			`${plural(days, 'day', 'days')} labeling streak, across accessible datasets`,
-		opening: (score: number) => `Score before this range: ${formatCount(score)}`,
-		throughput: 'Dataset throughput',
-		throughputCaption: 'Active human-revision annotations and recorded reviews by UTC day',
 		empty: 'Nothing was recorded in this range.',
 		focus: (count: number) => plural(count, 'focus window', 'focus windows')
 	}

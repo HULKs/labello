@@ -676,8 +676,9 @@ dialog header replaces the overlay's URL state.
 - Leaderboard and Activity share the selected UTC period, initially All time.
   The calendar shows confirmed labeling and review activity for the signed-in
   user, everyone in scope or a named contributor. The daily bars, calendar and
-  UTC day controls share one selection. Its breakdown and the sortable daily table
-  give exact counts. The calendar grid starts collapsed for up to 31 days.
+  UTC day controls share one selection. Hover over a calendar day, tap it or
+  use the date controls to see its total and exact labeled and reviewed counts.
+  The calendar grid starts collapsed for up to 31 days.
   All-time totals stay separate from the displayed year's counts. All time
   pages by calendar year, starting with the first recorded activity for the selected dataset scope
   and contributor. Choosing a year keeps it selected as the chart refreshes.
@@ -688,7 +689,6 @@ dialog header replaces the overlay's URL state.
   server's cumulative totals and opening balance. Use the date or adjacent-day
   controls to read the values, including the sample size for acceptance and
   the balance before the range. Line patterns match the selected-day list.
-  Dataset throughput counts remain separate from per-person history.
 - The **touchline** on Inspect shares the progress read and opens Progress.
 - Reads sit under the dataset's (or the account's dataset list) query key, so
   `datasetChanged` and `resync` revalidate them, and they refresh after UTC

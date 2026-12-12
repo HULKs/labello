@@ -14,15 +14,9 @@
 	import { rolloverInterval, statsKey } from '#lib/stats/queries.js';
 	import { stats as copy } from '#lib/strings/en.js';
 	import { Segmented } from '#lib/components/ui/segmented/index.js';
-	import { DataTable, type Column } from '#lib/components/ui/table/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Notice from '#lib/components/data/Notice.svelte';
 
-	/**
-	 * Daily confirmed items as a stacked bar chart with a daily table that
-	 * carries every value (decision 11, Accessibility). Days are UTC and come
-	 * from the server; the browser computes no score.
-	 */
 	let {
 		datasetId,
 		period = $bindable<StatisticsPeriod>('overall'),
@@ -143,107 +137,6 @@
 	const entriesInRange = $derived(
 		current?.data.series ? calendarDays(current.data.series, span.start, span.end) : []
 	);
-
-	interface Day {
-		day: string;
-		labeled: number;
-		reviewed: number;
-		accepted: number;
-		rejected: number;
-		score: number | null;
-		annotations: number;
-		reviews: number;
-	}
-	const days = $derived.by((): Day[] => {
-		const data = current?.data;
-		if (!data) return [];
-		const throughput = new Map(data.throughput.map((point) => [point.day, point]));
-		return entriesInRange.map((entry) => ({
-			day: entry.daily.day,
-			labeled: entry.daily.labeled,
-			reviewed: entry.daily.reviewed,
-			accepted: entry.daily.accepted,
-			rejected: entry.daily.rejected,
-			score: entry.displayedScore ?? null,
-			annotations: throughput.get(entry.daily.day)?.annotations ?? 0,
-			reviews: throughput.get(entry.daily.day)?.reviews ?? 0
-		}));
-	});
-	const scored = $derived(current?.scoringStatus === 'supported');
-	const opening = $derived(current?.data.series?.openingDisplayedScore ?? null);
-
-	const columns = $derived<Column<Day>[]>([
-		{
-			key: 'day',
-			label: copy.activity.columns.day,
-			value: (row: Day) => row.day,
-			mono: true,
-			sortable: true
-		},
-		{
-			key: 'labeled',
-			label: copy.activity.columns.labeled,
-			value: (row: Day) => row.labeled,
-			align: 'end',
-			sortable: true
-		},
-		{
-			key: 'reviewed',
-			label: copy.activity.columns.reviewed,
-			value: (row: Day) => row.reviewed,
-			align: 'end',
-			sortable: true
-		},
-		{
-			key: 'total',
-			label: copy.activity.confirmed,
-			value: (row: Day) => row.labeled + row.reviewed,
-			align: 'end',
-			sortable: true
-		},
-		{
-			key: 'accepted',
-			label: copy.activity.columns.accepted,
-			value: (row: Day) => row.accepted,
-			align: 'end'
-		},
-		{
-			key: 'rejected',
-			label: copy.activity.columns.rejected,
-			value: (row: Day) => row.rejected,
-			align: 'end'
-		},
-		...(scored
-			? [
-					{
-						key: 'score',
-						label: copy.activity.columns.score,
-						value: (row: Day) => row.score ?? '—',
-						align: 'end' as const
-					}
-				]
-			: []),
-		...(datasetId
-			? [
-					{
-						key: 'annotations',
-						label: copy.activity.columns.annotations,
-						value: (row: Day) => row.annotations,
-						align: 'end' as const
-					},
-					{
-						key: 'reviews',
-						label: copy.activity.columns.reviews,
-						value: (row: Day) => row.reviews,
-						align: 'end' as const
-					}
-				]
-			: [])
-	]);
-	let sort = $state<{ key: string; direction: 'ascending' | 'descending' }>({
-		key: 'day',
-		direction: 'descending'
-	});
 </script>
 
 <div class="flex flex-col gap-4" data-testid="activity-tab">
@@ -368,44 +261,10 @@
 			</Notice>
 		{:else if current && !current.data.series}<p>Contributor activity is unavailable.</p>
 		{:else if current}
-			{#if days.length}
+			{#if entriesInRange.length}
 				{#key JSON.stringify([subject, span.start, span.end])}
 					<ActivityCalendar entries={entriesInRange} start={span.start} end={span.end} />
 				{/key}
-				<section class="grid min-w-0 grid-cols-1 gap-2">
-					<div class="flex flex-wrap items-center justify-between gap-x-2">
-						<h3 class="text-lg font-bold">{copy.activity.tableCaption}</h3>
-						<span class="text-xs text-lb-muted">
-							{copy.serverDay(current.serverDay)} · {copy.sampled(current.sampledAt)}
-						</span>
-					</div>
-					<details class="text-sm text-lb-muted">
-						<summary class="min-h-11 cursor-pointer content-center font-semibold">
-							{copy.activity.definitions}
-						</summary>
-						<p>{copy.activity.units.items}</p>
-						{#if scored}<p>
-								{copy.activity.units.score}
-								{#if opening !== null}{copy.activity.opening(opening)}.{/if}
-							</p>{/if}
-						{#if datasetId}<p>{copy.activity.units.throughput}</p>{/if}
-					</details>
-					<div
-						role="region"
-						aria-label={copy.activity.tableCaption}
-						class="min-w-0 overflow-x-auto [&_table]:text-[0.8125rem] [&_td]:px-2 [&_td]:whitespace-nowrap [&_th]:px-2 [&_th]:align-bottom"
-					>
-						<DataTable
-							hideCaption
-							caption={copy.activity.tableCaption}
-							{columns}
-							rows={days}
-							rowKey={(row: Day) => row.day}
-							bind:sort
-							dense
-						/>
-					</div>
-				</section>
 			{/if}
 		{:else}
 			<p class="text-sm text-lb-muted" role="status">{copy.loading}</p>
