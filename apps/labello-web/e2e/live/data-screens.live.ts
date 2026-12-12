@@ -680,7 +680,7 @@ test('Inspect keeps the last complete marks after a transient refresh failure, b
 	page
 }) => {
 	await signIn(page);
-	const datasetId = 'inspect-retry';
+	const datasetId = uniqueDataset('inspect-retry');
 	const [first, second] = await seedDataset(page, datasetId, 2);
 	await seedBox(page, datasetId, first!, 'box');
 	await page.goto(`/datasets/${datasetId}/inspect?image=${first}`);
@@ -690,8 +690,13 @@ test('Inspect keeps the last complete marks after a transient refresh failure, b
 	await detail.getByRole('button', { name: 'Load original detail' }).click();
 	const image = detail.getByTestId('viewport').locator('img');
 	await expect(image).toHaveAttribute('data-quality', 'original');
-	const read = '**/inspect/*/annotations?*';
-	await page.route(read, (route) => route.fulfill({ status: 503, json: {} }));
+	// Keep interception active across transitions. A background refetch can
+	// otherwise reach the server between unroute and the next route.
+	const read = `**/inspect/${first}/annotations?*`;
+	let failure: 403 | 503 | undefined = 503;
+	await page.route(read, (route) =>
+		failure ? route.fulfill({ status: failure, json: {} }) : route.continue()
+	);
 	await seedBox(page, datasetId, first!, 'next', { x: 0.02 });
 	const alert = detail.getByRole('alert');
 	await expect(alert).toBeVisible();
@@ -702,11 +707,11 @@ test('Inspect keeps the last complete marks after a transient refresh failure, b
 		'aria-disabled',
 		'true'
 	);
-	await page.unroute(read);
+	failure = undefined;
 	await alert.getByRole('button', { name: 'Retry' }).click();
 	await expect(overlay.getByRole('img')).toHaveCount(2);
 	await expect(alert).toHaveCount(0);
-	await page.route(read, (route) => route.fulfill({ status: 403, json: {} }));
+	failure = 403;
 	await seedBox(page, datasetId, first!, 'third', { x: 0.45 });
 	await expect(detail.getByText('You can’t open this image')).toBeVisible();
 	await expect(overlay).toHaveCount(0);
@@ -714,13 +719,13 @@ test('Inspect keeps the last complete marks after a transient refresh failure, b
 
 	// Another dataset change can trigger a read while the server is down.
 	// An inconclusive response must not bring back the denied original.
-	await page.unroute(read);
-	await page.route(read, (route) => route.fulfill({ status: 503, json: {} }));
-	const failed = page.waitForResponse(read);
+	failure = 503;
+	// A second 403 can still be in flight. Inspect the new request's own response.
+	const retry = page.waitForRequest(read);
 	await seedBox(page, datasetId, second!, 'update');
-	const response = await failed;
-	expect(response.status()).toBe(503);
-	await response.finished();
+	const response = await (await retry).response();
+	expect(response?.status()).toBe(503);
+	await response!.finished();
 	await page.evaluate(
 		() =>
 			new Promise<void>((resolve) =>
@@ -731,7 +736,7 @@ test('Inspect keeps the last complete marks after a transient refresh failure, b
 	await expect(image).toHaveCount(0);
 	await expect(overlay).toHaveCount(0);
 
-	await page.unroute(read);
+	failure = undefined;
 	await seedBox(page, datasetId, second!, 'recovered', { x: 0.02 });
 	await expect(overlay.getByRole('img')).toHaveCount(3);
 	await expect(image).toHaveAttribute('data-quality', 'original');
