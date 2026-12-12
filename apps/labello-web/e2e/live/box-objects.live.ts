@@ -176,9 +176,11 @@ for (const leave of ['Back', 'a different workflow'] as const) {
 		await expect(confirm).toHaveAttribute('aria-disabled', 'false');
 		const status = page.getByTestId('work-status');
 		await confirm.click();
-		await expect(page.getByRole('heading', { name: 'No objects need confirming' })).toBeVisible();
+		const empty = page.getByRole('status', { name: 'No objects need confirming' });
+		await expect(empty).toBeVisible();
 		await expect(status).toHaveText('Confirmed.');
-		await page.getByRole('button', { name: 'Check again' }).click();
+		// The Workflow panel can also offer Check again to refresh availability.
+		await empty.getByRole('button', { name: 'Check again' }).click();
 		await held;
 
 		// Leaving does not wait for an acquisition: it carries no input.
