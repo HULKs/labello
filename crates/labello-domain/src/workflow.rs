@@ -86,8 +86,10 @@ impl Default for WorkflowQueueConfig {
 }
 
 impl WorkflowQueueConfig {
+    pub const MAX_SWITCH_DWELL: u8 = 32;
+
     pub fn validate(&self) -> crate::DomainResult<()> {
-        if !(1..=32).contains(&self.switch_dwell)
+        if !(1..=Self::MAX_SWITCH_DWELL).contains(&self.switch_dwell)
             || self.history_depth > MAX_WORKFLOW_HISTORY_DEPTH
             || self.max_pending_overviews == Some(0)
         {

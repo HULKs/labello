@@ -137,18 +137,6 @@ pub(super) async fn queue_choices(
             .then_with(|| (b.task_id == task).cmp(&(a.task_id == task)))
             .then_with(|| a.task_id.cmp(&b.task_id))
     });
-    let ready = state.server_store.with_queue(
-        &session_token(&headers).ok_or(ApiError::SessionExpired)?,
-        &dataset,
-        selected.kind == AssignmentKind::Review,
-        &tab.0,
-        |q| {
-            if req.stay_here && q.matches_pass(selected.variant) && q.take_offer(task) {
-                repo.record_suggestion_response(false);
-            }
-            q.consider(task, selected.variant, queues.switch_dwell, req.stay_here)
-        },
-    )?;
     let zero = labello_domain::QueueYield::default();
     let current = queues
         .opportunities
@@ -162,20 +150,39 @@ pub(super) async fn queue_choices(
         .is_some_and(|p| p.continue_with_other_workflows);
     // Keep the worker on the same task when the other pass is worthwhile,
     // even if another task has a higher absolute yield.
-    let suggestion = queues
-        .opportunities
-        .iter()
-        .find(|(score, row)| {
-            row.task_id == task
-                && row.leading_pass != pass
-                && (exhausted || (ready && current.warrants_pass_switch_to(score)))
-        })
-        .or_else(|| {
-            queues.opportunities.iter().find(|(score, row)| {
-                row.task_id != task && (exhausted || (ready && current.warrants_switch_to(score)))
-            })
-        })
-        .filter(|_| !req.stay_here);
+    let (suggestion, suggestion_id) = state.server_store.with_queue(
+        &session_token(&headers).ok_or(ApiError::SessionExpired)?,
+        &dataset,
+        selected.kind == AssignmentKind::Review,
+        &tab.0,
+        |q| {
+            if let Some(id) = req.dismissed_suggestion_id.as_deref()
+                && q.stay(task, selected.variant, id)
+            {
+                repo.record_suggestion_response(false);
+            }
+            if req.stay_here {
+                return (None, None);
+            }
+            let ready = q.consider(task, selected.variant, queues.switch_dwell);
+            let suggestion = queues
+                .opportunities
+                .iter()
+                .find(|(score, row)| {
+                    row.task_id == task
+                        && row.leading_pass != pass
+                        && (exhausted || (ready && current.warrants_pass_switch_to(score)))
+                })
+                .or_else(|| {
+                    queues.opportunities.iter().find(|(score, row)| {
+                        row.task_id != task
+                            && (exhausted || (ready && current.warrants_switch_to(score)))
+                    })
+                });
+            let id = (suggestion.is_some() && !exhausted).then(|| q.offered());
+            (suggestion, id)
+        },
+    )?;
     let suggested_task_id = suggestion.map(|(_, q)| q.task_id.clone());
     let suggested_pass = suggestion.map(|(_, q)| q.leading_pass);
     let suggestion_reason = suggestion.map(|(score, best)| {
@@ -189,15 +196,6 @@ pub(super) async fn queue_choices(
             SuggestionReason::Available
         }
     });
-    if suggested_task_id.is_some() && !exhausted {
-        state.server_store.with_queue(
-            &session_token(&headers).ok_or(ApiError::SessionExpired)?,
-            &dataset,
-            selected.kind == AssignmentKind::Review,
-            &tab.0,
-            |q| q.offered(task, selected.variant),
-        )?;
-    }
     let previous_review = if selected.kind == AssignmentKind::Review
         && exhausted
         && !matches!(
@@ -222,6 +220,7 @@ pub(super) async fn queue_choices(
         previous_review,
         workflows: queues.opportunities.into_iter().map(|(_, q)| q).collect(),
         suggested_task_id,
+        suggestion_id,
         suggestion_reason,
         suggested_pass,
         exhausted,

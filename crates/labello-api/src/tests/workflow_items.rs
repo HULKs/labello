@@ -1067,7 +1067,8 @@ async fn queue_choices_require_strictly_more_than_one_and_a_half_for_a_different
         response
     };
     let (selection, mut item) = prefetch_overview_in_new_tab(&app, &session).await;
-    for remaining in [4, 3] {
+    let mut first = Value::Null;
+    for remaining in [4, 3, 2] {
         let target = annotation_target(&selection, &item);
         let shown = post("/work/display", target.clone()).await;
         let answer = post("/work/command", json!({
@@ -1079,15 +1080,35 @@ async fn queue_choices_require_strictly_more_than_one_and_a_half_for_a_different
         // Each pass has the same weight per image. The next reservation is excluded.
         assert_eq!(choices["workflows"][0]["availableImages"], 6);
         assert_eq!(choices["workflows"][1]["availableImages"], remaining);
-        assert_eq!(choices["suggestedTaskId"].as_str(), (remaining == 3).then_some("peer"));
-        assert_eq!(choices["suggestedPass"].as_str(), (remaining == 3).then_some("overview"));
+        assert_eq!(choices["suggestedTaskId"].as_str(), (remaining <= 3).then_some("peer"));
+        assert_eq!(choices["suggestedPass"].as_str(), (remaining <= 3).then_some("overview"));
+        if remaining == 3 {
+            first = choices["suggestionId"].clone();
+            assert!(first.is_string());
+            let dismissed = post("/work/queue-choices", json!({
+                "selection":selection, "stayHere":true, "dismissedSuggestionId":first
+            })).await;
+            assert!(dismissed["suggestionId"].is_null());
+        }
+        if remaining == 2 {
+            let second = &choices["suggestionId"];
+            assert!(second.is_string());
+            assert_ne!(second, &first);
+            let retry = post("/work/queue-choices", json!({
+                "selection":selection, "dismissedSuggestionId":first
+            })).await;
+            assert_eq!(retry["suggestionId"], *second);
+            post("/work/queue-choices", json!({
+                "selection":selection, "stayHere":true, "dismissedSuggestionId":first
+            })).await;
+        }
     }
     let mut departure = selection;
     departure["followedSuggestion"] = true.into();
     post("/work/leave", departure.clone()).await;
     post("/work/leave", departure).await;
     assert_eq!(repo.queue_activity().followed, 1);
-    assert_eq!(repo.queue_activity().stayed, 0);
+    assert_eq!(repo.queue_activity().stayed, 1);
 }
 
 #[tokio::test]
@@ -1163,7 +1184,10 @@ async fn queue_choices_prefer_the_other_pass_after_dwell_and_immediately_on_exha
             assert_eq!(answer["suggestedTaskId"].as_str(), (step >= 2).then_some("bounding_box:pixel"), "{kind} step {step}: {answer}");
             assert_eq!(answer["suggestedPass"].as_str(), (step >= 2).then_some("overview"));
             if step >= 2 {
-                assert!(choices(true).await["suggestedTaskId"].is_null());
+                let dismissal = post("/work/queue-choices", json!({
+                    "selection":selection,"stayHere":true,"dismissedSuggestionId":answer["suggestionId"]
+                })).await;
+                assert!(dismissal["suggestedTaskId"].is_null());
             }
             if step == 2 {
                 assert!(choices(false).await["suggestedPass"].is_null());

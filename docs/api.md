@@ -991,7 +991,7 @@ Reusing a live handle identifies both callers as the same workspace.
 
 | Route | Request and result |
 | --- | --- |
-| `/work/queue-choices` | Submit the workspace selection for annotation or review. Returns a row per unreserved workflow pass, its image and last-workflow counts, downstream review demand, estimated yield, an optional switch, pass exhaustion and the account continuation preference. Set `stayHere` to dismiss at an item boundary. This command never claims. |
+| `/work/queue-choices` | Submit the workspace selection for annotation or review. Returns a row per unreserved workflow pass, its image and last-workflow counts, downstream review demand, estimated yield, an optional switch, pass exhaustion and the account continuation preference. Send `stayHere` and the active suggestion ID to dismiss at an item boundary. This command never claims. |
 | `/work/acquire` | Select a dataset, task, annotation or review, and Objects or Overview. Foreground and prefetch share the four acquisition outcomes. A claimed projection includes the source, revision, writable flag and decimal-string generation. Repeat a lost claim with the same selection and exclusions. |
 | `/work/display` | Acknowledge display of an exact writable generation and renew its lease. Acquire provides the read-only view for sibling tabs. |
 | `/work/takeover` | Submit the observed generation for an active assignment owned by the same user. Use the returned assignment ID and generation for subsequent commands. |
@@ -1012,11 +1012,32 @@ without a path through pending Objects and an independent Overview using
 currently granted roles. Unassessable cases are counted separately. The check
 does not simulate live availability or grant a self-review exception.
 
-Completion times run from first recorded display to the last completion on
-currently complete images. Today's count uses UTC and only timed completions.
-Waits use recorded start times. Missing timings are null. Activity covers up
-to 4,096 recent first displays. Positive gaps up to five minutes for the
-same user and role estimate active time. A change of task counts as a switch.
+Across full-coverage images, `awaitingReviewImages` includes any submitted
+workflow. `reviewCapacityBlockedImages` estimates how many of those images
+lack independent capacity across the submitted workflows. It allows for
+reviewers needed by particular Objects and a distinct independent reviewer
+per pending Overview. Invalid targets cannot prove a shortage.
+`awaitingOverviewImages` counts images with one or more annotation or review
+Overviews open after Objects, including passes with no Objects and held work.
+
+The median starts at the earliest assignment creation for an enabled workflow,
+including prefetch. The mean starts at the first recorded display. Both end
+at the latest completion time across enabled workflows on currently complete
+images. Today's count uses UTC and only display-timed completions. Missing
+timings are null. The oldest eligible work uses the earliest task update
+(dataset creation for untouched tasks) among full-coverage candidates with
+an available annotator grant or independent reviewer grant. The estimate
+excludes pending preparation, conflicting leases and Objects stopped by the
+Overview limit. It does not simulate reviewer exceptions or personal history.
+
+Activity covers up to 4,096 recent first displays. Positive gaps up to five
+minutes for the same account and role estimate active person-time. A change
+of task counts as a switch. `meanAfterSwitchSeconds` averages display to
+confirmation for the first assignment after such a change, when recorded.
+`observedCompletions` counts display-timed completions from the earliest to
+latest display in the sample. Divide this count or the number of switches
+by `observedActiveMillis` in hours to estimate the corresponding rate.
+A zero denominator gives no rate.
 Explicit non-exhaustion suggestion responses and displaced reservations are
 separate, saturating counters for the lifetime of the dataset repository in
 the server process. They are advisory and never used for scoring or access.
@@ -1028,6 +1049,15 @@ the whole pass. Yield uses up to eight unreserved images. `suggestedTaskId`
 and `suggestedPass` together identify a row, or both are null. `exhausted`
 refers to the selected pass. The sibling pass takes priority when the selected
 pass runs out or the sibling clears the same-workflow threshold after dwell.
+
+An active offer includes a `suggestionId` for that confirmation boundary.
+To stay, echo it as `dismissedSuggestionId` and set `stayHere` to suppress
+the immediate suggestion. An unacknowledged dismissal can accompany the
+next ranking request with the original ID and `stayHere` false. This keeps
+later confirmations and lets that boundary offer a new suggestion. Retries,
+unmatched IDs and ID-free dismissals do not reset dwell or count a response.
+IDs expire with the visit or after 32 subsequent confirmations. Exhaustion
+has no active offer ID.
 
 When the server suggests a workflow, `suggestionReason` explains the choice.
 During active work, `higherYield` means the alternative cleared the switch

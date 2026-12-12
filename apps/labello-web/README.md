@@ -341,7 +341,9 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   strip above the decision bar that announces politely and never takes
   focus. It names the workflow, type and pass and explains the recommendation.
   Available image counts stay in the workflow panel.
-  **Stay here** starts a fresh count of confirmed assignments. When the
+  **Stay here** starts a fresh count of confirmed assignments. An unanswered
+  dismissal uses the original suggestion ID on retry so later confirmations
+  still count. When the
   selected pass runs out, the other pass in the same workflow takes priority.
   **Continue with other workflows** opens the suggested pass automatically
   only when the current pass is empty.
@@ -426,9 +428,12 @@ The panel distinguishes missing Reviewer grants from cases that may need the
 existing review exception. It does not check who's online, reserve work or
 grant exceptions. Changes in People take effect after Save.
 
-The timing sample includes currently complete images with a recorded first
-display and completion times for all enabled workflows. Today's count uses
-UTC. Open waits use the latest submitted state for review and the last
+The panel reports images awaiting Overview and all images awaiting review,
+including those that still need other workflows. The median time to completion
+starts at first assignment, including prefetch. The mean starts at first
+display. Both need completion times for all enabled workflows. Today's count
+uses UTC. Eligible age uses the oldest task update or dataset creation among
+currently open candidates with a grant and no conflicting lease. Open waits use the latest submitted state for review and the last
 Objects confirmation for Overview, or submission for an object-free review.
 They can include time spent working. A missing duration shows **No data**.
 The switch rate uses up to 4,096 recent first displays of assignments across
@@ -436,6 +441,9 @@ full-coverage images and enabled workflows. It counts workflow changes
 between successive displays for the same account and role up to five minutes
 apart, divided by the sum of those intervals in hours. This estimates active
 time and cannot distinguish manual switches from accepted suggestions.
+Completions inside the same display window use those active person-hours.
+The first assignment after a workflow switch is timed from display to
+confirmation when both are recorded.
 Separate counters show how often workers chose **Switch** among explicit
 **Switch** and **Stay here** responses during active work. The server also
 counts final Overviews advanced ahead of the first reservation. These

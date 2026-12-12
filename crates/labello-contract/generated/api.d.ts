@@ -3470,6 +3470,8 @@ export interface components {
             revision: string;
         };
         QueueBoundary: {
+            /** @description Dismiss exactly this active suggestion, including on a later boundary retry. */
+            dismissedSuggestionId?: string | null;
             selection: components["schemas"]["WorkspaceSelection"];
             /** @default false */
             stayHere?: boolean;
@@ -3482,6 +3484,8 @@ export interface components {
             /** @description Together with suggestedTaskId identifies one row of workflows. */
             suggestedPass?: components["schemas"]["WorkPass"] | null;
             suggestedTaskId?: string | null;
+            /** @description Only present for a voluntary switch at a confirmation boundary. */
+            suggestionId?: string | null;
             suggestionReason?: components["schemas"]["SuggestionReason"] | null;
             workflows: components["schemas"]["WorkflowOpportunity"][];
         };
@@ -3502,6 +3506,13 @@ export interface components {
             /** Format: uint32 */
             approvalWorkflows: number;
             /** Format: uint32 */
+            awaitingOverviewImages: number;
+            /**
+             * Format: uint32
+             * @description Full-coverage images awaiting approval in any enabled workflow.
+             */
+            awaitingReviewImages: number;
+            /** Format: uint32 */
             completeImages: number;
             /** Format: uint32 */
             completedTodayUtc: number;
@@ -3519,11 +3530,23 @@ export interface components {
              */
             lastReviewImages: number;
             /** Format: uint32 */
+            meanAfterSwitchSeconds?: number | null;
+            /** Format: uint32 */
             meanCompletionSeconds?: number | null;
+            /**
+             * Format: uint32
+             * @description From the earliest assignment, including reservations, to whole completion.
+             */
+            medianAssignmentToCompletionSeconds?: number | null;
             /** Format: uint32 */
             noIndependentReviewerImages: number;
             /** Format: uint32 */
             observedActiveMillis: number;
+            /**
+             * Format: uint32
+             * @description Timed completions inside the same display window as observed_active_millis.
+             */
+            observedCompletions: number;
             /**
              * Format: uint32
              * @description Consecutive first displays for one account and role, up to five minutes apart.
@@ -3531,6 +3554,8 @@ export interface components {
             observedDisplays: number;
             /** Format: uint32 */
             observedSwitches: number;
+            /** Format: uint32 */
+            oldestEligibleSeconds?: number | null;
             /** Format: uint32 */
             oldestOverviewSeconds?: number | null;
             /**
@@ -3544,6 +3569,8 @@ export interface components {
             outsideFullCoverage: number;
             /** Format: uint32 */
             repairImages: number;
+            /** Format: uint32 */
+            reviewCapacityBlockedImages: number;
             /** Format: uint32 */
             reviewOnlyImages: number;
             sampledAt: string;

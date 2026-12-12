@@ -24,6 +24,8 @@ it('distinguishes fallback from missing roles and removes the sample after acces
 	const region = page.getByRole('region', { name: 'Queue diagnostics' });
 	await expect.element(region.getByText('2 of 6')).toBeVisible();
 	await expect.element(region.getByText('7 of 10')).toBeVisible();
+	for (const value of ['4 of 17', '46 min', '3 h 27 min', '38 s', '4.5'])
+		await expect.element(region.getByText(value, { exact: true })).toBeVisible();
 	await expect.element(region.getByText(/review exception/)).toBeVisible();
 	await expect
 		.element(region.getByRole('link', { name: 'Manage roles in People' }))
@@ -37,7 +39,12 @@ it('distinguishes fallback from missing roles and removes the sample after acces
 		ok: true,
 		value: {
 			status: 'ready',
-			sample: { ...ready.value.sample, configuredReviewers: 0, noIndependentReviewerImages: 6 }
+			sample: {
+				...ready.value.sample,
+				configuredReviewers: 0,
+				reviewCapacityBlockedImages: 17,
+				noIndependentReviewerImages: 6
+			}
 		}
 	};
 	await refresh();

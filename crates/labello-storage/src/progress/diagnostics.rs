@@ -1,5 +1,6 @@
 //! Aggregate-only diagnostics from the same replay and image deltas as progress.
 use super::*;
+use crate::assignment::QueueWait;
 use labello_contract::queue_diagnostics::{QueueDiagnostics, QueueDiagnosticsSample};
 
 impl DatasetRepository {
@@ -30,8 +31,13 @@ impl DatasetRepository {
 impl Model {
     pub(super) fn refresh_diagnostics_policy(&mut self, next: Projection, pending: &mut Pending) {
         let current = &mut self.diagnostics;
-        let visibility_changed = current.visibility != next.visibility;
-        if visibility_changed || current.reviewers != next.reviewers {
+        let visibility_changed =
+            current.visibility != next.visibility || current.created != next.created;
+        current.created = next.created;
+        let grant_changed = current.has_annotator != next.has_annotator;
+        current.cap = next.cap;
+        if visibility_changed || grant_changed || current.reviewers != next.reviewers {
+            current.has_annotator = next.has_annotator;
             current.reviewers = next.reviewers;
             current.visibility = next.visibility;
             pending
@@ -39,7 +45,7 @@ impl Model {
                 .extend(self.rows.iter().filter_map(|(id, row)| {
                     let pairs = row.as_ref()?;
                     (pairs.contains(&Pair::Review)
-                        || visibility_changed && pairs.contains(&Pair::Label))
+                        || (visibility_changed || grant_changed) && pairs.contains(&Pair::Label))
                     .then(|| id.clone())
                 }));
         }
@@ -50,7 +56,10 @@ impl Model {
 struct ImageFacts {
     blocked: bool,
     unassessed: bool,
-    completion: Option<(i64, u32)>,
+    completion: Option<(Timestamp, u32)>,
+    assignment_seconds: Option<u32>,
+    waits: Vec<QueueWait>,
+    capacity_blocked: bool,
     review_since: Option<Timestamp>,
     overview_since: Option<Timestamp>,
 }
@@ -58,6 +67,15 @@ struct ImageFacts {
 #[derive(Debug, Default)]
 pub(super) struct Projection {
     reviewers: BTreeSet<UserId>,
+    created: Timestamp,
+    cap: Option<usize>,
+    has_annotator: bool,
+    waits: BTreeMap<QueueWait, u32>,
+    overview_images: u32,
+    review_images: u32,
+    capacity_blocked: u32,
+    durations: BTreeMap<u32, u32>,
+    completions: BTreeMap<Timestamp, u32>,
     visibility: BoundingBoxVisibility,
     images: BTreeMap<ImageId, ImageFacts>,
     blocked: u32,
@@ -73,6 +91,12 @@ pub(super) struct Projection {
 impl Projection {
     pub(super) fn new(config: &DatasetMetadata) -> Self {
         Self {
+            created: config.created_at,
+            cap: config.workflow_queue.max_pending_overviews,
+            has_annotator: config
+                .role_assignments
+                .iter()
+                .any(|a| a.dataset_id == config.dataset_id && a.has_role(&DatasetRole::Annotator)),
             reviewers: config
                 .role_assignments
                 .iter()
@@ -91,65 +115,89 @@ impl Projection {
         state: &mut ImageState,
         events: &[EventLogEntry],
     ) {
-        if events.is_empty() || pairs.contains(&Pair::Excluded) {
+        if pairs.contains(&Pair::Excluded) {
             return;
         }
         // Progress uses historical evidence. Queue targets use today's visibility rules.
         state.bounding_box_visibility = Some(self.visibility);
         let mut facts = ImageFacts::default();
-        let first = self.displays.observe(state, workflows);
+        let first = self.displays.observe(state, workflows, events);
         let remaining = pairs.iter().filter(|p| **p != Pair::Complete).count();
-        if remaining == 0 {
-            facts.completion = first.and_then(|start| timed_completion(state, workflows, start));
+        if remaining == 0
+            && let Some(end) = completed_at(state, workflows)
+        {
+            facts.completion =
+                first.and_then(|start| seconds(start, end).map(|elapsed| (end, elapsed)));
+            facts.assignment_seconds = state
+                .assignments
+                .iter()
+                .filter(|a| workflows.iter().any(|w| w.task.task_id == a.task_id))
+                .map(|a| a.created_at)
+                .min()
+                .and_then(|start| seconds(start, end));
         }
-        for (workflow, pair) in workflows.iter().zip(pairs) {
+        let mut required = BTreeSet::new();
+        let mut reviews = 0;
+        let mut needs_objects = false;
+        for (index, (workflow, pair)) in workflows.iter().zip(pairs).enumerate() {
             let task = &workflow.task;
             let id = &task.task_id;
-            let review = *pair == Pair::Review;
-            if review {
-                let submitted = state.task_states[id].updated_at;
-                earliest(&mut facts.review_since, submitted);
-                let Ok(pending) = state.workflow_pending_reviews(task) else {
-                    facts.unassessed = remaining == 1;
-                    continue;
-                };
-                if remaining > 1 && !pending.is_empty() {
-                    continue;
+            let pending = match pair {
+                Pair::Review => {
+                    let submitted = state.task_states[id].updated_at;
+                    earliest(&mut facts.review_since, submitted);
+                    let Ok(pending) = state.workflow_pending_reviews(task) else {
+                        facts.unassessed = remaining == 1;
+                        continue;
+                    };
+                    let Ok(targets) = state.review_targets(task) else {
+                        facts.unassessed = remaining == 1;
+                        continue;
+                    };
+                    reviews += 1;
+                    needs_objects |= !pending.is_empty();
+                    if let Some(users) =
+                        state.required_object_reviewers(&pending, self.reviewers.iter())
+                    {
+                        required.extend(users);
+                    } else {
+                        facts.capacity_blocked = true;
+                    }
+                    if pending.is_empty() && targets.len() == 1 {
+                        earliest(&mut facts.overview_since, submitted);
+                    }
+                    Some(pending)
                 }
-                let Ok(targets) = state.review_targets(task) else {
-                    facts.unassessed = remaining == 1;
-                    continue;
-                };
-                if remaining == 1 {
-                    let overview = targets.last().expect("review targets end with Overview");
-                    facts.blocked = !independent_path(state, overview, &pending, &self.reviewers);
-                }
-                if !pending.is_empty() {
-                    continue;
-                }
-                if targets.len() == 1 {
-                    earliest(&mut facts.overview_since, submitted);
-                    continue;
-                }
-            } else if *pair != Pair::Label
-                || !state.assignment_eligible(id)
-                || !state
-                    .workflow_preparations
-                    .get(id)
-                    .is_some_and(|p| !p.objects.is_empty())
-                || !state.workflow_pending_objects(id).is_empty()
-            {
+                Pair::Label => None,
+                _ => continue,
+            };
+            let Some(wait) = QueueWait::for_task(
+                state,
+                index,
+                task,
+                pending.as_deref(),
+                &self.reviewers,
+                self.has_annotator,
+                self.created,
+            ) else {
                 continue;
-            }
-            // Only date an Overview when the end of Objects was actually recorded.
-            if let Some(at) = last_object_confirmation(state, events, id, review) {
-                let since = if review {
+            };
+            facts.waits.push(wait);
+            if wait.overview
+                && let Some(at) = last_object_confirmation(state, events, id, pending.is_some())
+            {
+                let since = if pending.is_some() {
                     at.max(state.task_states[id].updated_at)
                 } else {
                     at
                 };
                 earliest(&mut facts.overview_since, since);
             }
+        }
+        if reviews > 0 {
+            facts.capacity_blocked |= (needs_objects && self.reviewers.len() <= reviews)
+                || !independent_path(state, &required, reviews, &self.reviewers);
+            facts.blocked = remaining == 1 && facts.capacity_blocked;
         }
         if facts != ImageFacts::default() {
             self.account(&facts, true);
@@ -171,7 +219,21 @@ impl Projection {
         if facts.unassessed {
             count(&mut self.unassessed);
         }
-        if let Some((day, elapsed)) = facts.completion {
+        for &wait in &facts.waits {
+            adjust(&mut self.waits, wait, add);
+        }
+        if facts.waits.iter().any(|w| w.overview) {
+            count(&mut self.overview_images);
+        }
+        if facts.capacity_blocked {
+            count(&mut self.capacity_blocked);
+        }
+        if let Some(duration) = facts.assignment_seconds {
+            adjust(&mut self.durations, duration, add);
+        }
+        if let Some((end, elapsed)) = facts.completion {
+            adjust(&mut self.completions, end, add);
+            let day = utc_day(end);
             count(&mut self.timed);
             if add {
                 self.elapsed += u64::from(elapsed);
@@ -181,6 +243,7 @@ impl Projection {
             adjust(&mut self.completed_by_day, day, add);
         }
         if let Some(at) = facts.review_since {
+            count(&mut self.review_images);
             adjust(&mut self.reviews, at, add);
         }
         if let Some(at) = facts.overview_since {
@@ -225,6 +288,12 @@ impl Projection {
             last_review_images: counts.last_blockers.values().map(|b| b.needs_review).sum(),
             no_independent_reviewer_images: self.blocked,
             unassessed_review_images: self.unassessed,
+            awaiting_review_images: self.review_images,
+            review_capacity_blocked_images: self.capacity_blocked,
+            awaiting_overview_images: self.overview_images,
+            oldest_eligible_seconds: QueueWait::oldest(&self.waits, self.cap, at)
+                .and_then(|start| seconds(start, at)),
+            median_assignment_to_completion_seconds: median(&self.durations),
             timed_completions: self.timed,
             mean_completion_seconds: self
                 .elapsed
@@ -238,6 +307,8 @@ impl Projection {
             oldest_review_seconds: age(&self.reviews),
             oldest_overview_seconds: age(&self.overviews),
             observed_displays: self.displays.recent.len() as u32,
+            observed_completions: self.displays.completions(&self.completions),
+            mean_after_switch_seconds: self.displays.mean_after_switch,
             observed_switches: self.displays.switches,
             observed_active_millis: self.displays.active_millis,
             suggestions_followed: activity.followed,
@@ -267,11 +338,28 @@ fn utc_day(at: Timestamp) -> i64 {
     at.timestamp().div_euclid(86_400)
 }
 
-fn timed_completion(
-    state: &ImageState,
-    workflows: &[Workflow],
-    start: Timestamp,
-) -> Option<(i64, u32)> {
+fn seconds(start: Timestamp, end: Timestamp) -> Option<u32> {
+    (end >= start)
+        .then(|| (end - start).num_seconds().try_into().ok())
+        .flatten()
+}
+
+fn median(durations: &BTreeMap<u32, u32>) -> Option<u32> {
+    let count = durations.values().sum::<u32>();
+    let at = |mut index: u32| {
+        durations.iter().find_map(|(&value, &n)| {
+            if index < n {
+                return Some(value);
+            }
+            index -= n;
+            None
+        })
+    };
+    let low = at(count.checked_sub(1)? / 2)?;
+    Some(low.midpoint(at(count / 2)?))
+}
+
+fn completed_at(state: &ImageState, workflows: &[Workflow]) -> Option<Timestamp> {
     let mut end = None;
     for workflow in workflows {
         let completed = state
@@ -280,8 +368,7 @@ fn timed_completion(
             .completed_at?;
         end = Some(end.map_or(completed, |old: Timestamp| old.max(completed)));
     }
-    let end = end.filter(|end| *end >= start)?;
-    Some((utc_day(end), (end - start).num_seconds().try_into().ok()?))
+    end
 }
 
 fn last_object_confirmation(
@@ -313,17 +400,16 @@ fn last_object_confirmation(
 /// A sole eligible reviewer for any object therefore cannot be held for Overview.
 fn independent_path(
     state: &ImageState,
-    overview: &ReviewTarget,
-    pending: &[ReviewTarget],
+    required: &BTreeSet<&UserId>,
+    overviews: usize,
     reviewers: &BTreeSet<UserId>,
 ) -> bool {
-    let Some(required) = state.required_object_reviewers(pending, reviewers.iter()) else {
-        return false;
-    };
-    reviewers.iter().any(|user| {
-        !required.contains(user)
-            && state.workflow_independent_reviewer(&WorkflowItem::Overview, overview, user)
-    })
+    reviewers
+        .iter()
+        .filter(|user| !required.contains(user) && !state.workflow_contributors.contains(*user))
+        .take(overviews)
+        .count()
+        == overviews
 }
 
 // Keep a bounded, chronological suffix across images. A repeated replay of the
@@ -333,14 +419,28 @@ const MAX_ACTIVE_GAP_MS: i64 = 5 * 60 * 1000;
 type DisplayKey = (Timestamp, ImageId, u64);
 #[derive(Debug, Default)]
 struct Displays {
-    recent: BTreeMap<DisplayKey, (UserId, bool, TaskId)>,
+    recent: BTreeMap<DisplayKey, (UserId, bool, TaskId, Option<u32>)>,
+    mean_after_switch: Option<u32>,
     discarded_through: Option<DisplayKey>,
     switches: u32,
     active_millis: u32,
 }
 
 impl Displays {
-    fn observe(&mut self, state: &ImageState, workflows: &[Workflow]) -> Option<Timestamp> {
+    fn completions(&self, times: &BTreeMap<Timestamp, u32>) -> u32 {
+        let Some((first, _)) = self.recent.first_key_value() else {
+            return 0;
+        };
+        let last = self.recent.last_key_value().unwrap().0;
+        times.range(first.0..=last.0).map(|(_, n)| n).sum()
+    }
+
+    fn observe(
+        &mut self,
+        state: &ImageState,
+        workflows: &[Workflow],
+        events: &[EventLogEntry],
+    ) -> Option<Timestamp> {
         let mut first = None;
         for assignment in &state.assignments {
             let Some(seen) = state.workflow_seen.get(&assignment.assignment_id) else {
@@ -361,12 +461,22 @@ impl Displays {
             {
                 continue;
             }
+            let duration = state
+                .workflow_confirmation_sequences
+                .get(&assignment.assignment_id)
+                .and_then(|seq| {
+                    events
+                        .binary_search_by_key(seq, |event| event.event_sequence)
+                        .ok()
+                })
+                .and_then(|i| seconds(seen.timestamp, events[i].timestamp));
             self.recent.insert(
                 key,
                 (
                     assignment.assigned_to.clone(),
                     assignment.kind == AssignmentKind::Review,
                     assignment.task_id.clone(),
+                    duration,
                 ),
             );
             if self.recent.len() > DISPLAY_LIMIT {
@@ -386,15 +496,24 @@ impl Displays {
         let mut previous = BTreeMap::new();
         self.active_millis = 0;
         self.switches = 0;
-        for ((time, _, _), (user, review, task)) in &self.recent {
+        let mut total = 0_u64;
+        let mut timed = 0_u64;
+        for ((time, _, _), (user, review, task, duration)) in &self.recent {
             if let Some((then, prior_task)) = previous.insert((user, review), (*time, task)) {
                 let elapsed = (*time - then).num_milliseconds();
                 if (1..=MAX_ACTIVE_GAP_MS).contains(&elapsed) {
                     self.active_millis += elapsed as u32;
-                    self.switches += u32::from(task != prior_task);
+                    if task != prior_task {
+                        self.switches += 1;
+                        if let Some(elapsed) = duration {
+                            total += u64::from(*elapsed);
+                            timed += 1;
+                        }
+                    }
                 }
             }
         }
+        self.mean_after_switch = total.checked_div(timed).map(|n| n as u32);
     }
 }
 
@@ -407,6 +526,17 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_diagnostics_median_uses_both_middle_entries_and_repeated_values() {
+        let mut times = BTreeMap::new();
+        assert_eq!(median(&times), None);
+        times.insert(4, 2);
+        times.insert(20, 1);
+        assert_eq!(median(&times), Some(4));
+        times.insert(30, 1);
+        assert_eq!(median(&times), Some(12));
+    }
 
     #[test]
     fn queue_diagnostics_time_only_adjacent_displays_in_the_same_account_and_role() {
@@ -428,23 +558,40 @@ mod tests {
         ] {
             displays.recent.insert(
                 (start + Duration::from_secs(seconds), id.clone(), 1),
-                (user.into(), review, task.into()),
+                (
+                    user.into(),
+                    review,
+                    task.into(),
+                    Some(if seconds == 60 { 18 } else { 40 }),
+                ),
             );
         }
         displays.update(&rows);
         assert_eq!((displays.switches, displays.active_millis), (1, 360_000));
+        assert_eq!(displays.mean_after_switch, Some(18));
+        assert_eq!(
+            displays.completions(&BTreeMap::from([
+                (start - Duration::from_secs(1), 5),
+                (start, 2),
+                (start + Duration::from_secs(662), 10)
+            ])),
+            2
+        );
         rows.insert(other, None);
         displays.update(&rows);
         assert_eq!((displays.switches, displays.active_millis), (0, 0));
         assert_eq!(displays.recent.len(), 2);
+        assert_eq!(displays.mean_after_switch, None);
     }
 
     #[test]
     fn queue_diagnostics_keep_overview_free_for_all_pending_objects() {
         let mut state = ImageState::new("image".into());
         let task = TaskId::from("task");
-        let overview = ReviewTarget::Task {
-            task_id: task.clone(),
+        let path = |state: &ImageState, pending: &[ReviewTarget], reviewers: &BTreeSet<UserId>| {
+            state
+                .required_object_reviewers(pending, reviewers.iter())
+                .is_some_and(|required| independent_path(state, &required, 1, reviewers))
         };
         let reviewers = BTreeSet::from([UserId::from("a"), UserId::from("b")]);
         let mut pending = Vec::new();
@@ -461,20 +608,10 @@ mod tests {
                 disposition_version: 1,
             });
         }
-        assert!(!independent_path(&state, &overview, &pending, &reviewers));
+        assert!(!path(&state, &pending, &reviewers));
         state.workflow_contributors.insert("a".into());
-        assert!(!independent_path(
-            &state,
-            &overview,
-            &pending[..1],
-            &reviewers
-        ));
-        assert!(independent_path(
-            &state,
-            &overview,
-            &pending[1..],
-            &reviewers
-        ));
-        assert!(independent_path(&state, &overview, &[], &reviewers));
+        assert!(!path(&state, &pending[..1], &reviewers));
+        assert!(path(&state, &pending[1..], &reviewers));
+        assert!(path(&state, &[], &reviewers));
     }
 }

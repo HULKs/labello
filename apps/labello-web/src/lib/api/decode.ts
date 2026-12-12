@@ -655,6 +655,8 @@ const suggestionReasons: Record<SuggestionReason, true> = {
 
 export function decodeQueueChoices(value: unknown): QueueChoices {
 	const choices = record(value, 'queue choices');
+	const suggestionId =
+		choices.suggestionId == null ? undefined : text(choices.suggestionId, 'queue suggestion');
 	const suggestedTaskId =
 		choices.suggestedTaskId == null ? null : text(choices.suggestedTaskId, 'queue choices');
 	const suggestedPass =
@@ -679,6 +681,7 @@ export function decodeQueueChoices(value: unknown): QueueChoices {
 		};
 	});
 	if (
+		(suggestionId !== undefined && (!suggestionId || choices.exhausted || !suggestedTaskId)) ||
 		(suggestedTaskId === null) !== (suggestedPass === null) ||
 		(suggestedTaskId !== null &&
 			!workflows.some((row) => row.taskId === suggestedTaskId && row.leadingPass === suggestedPass))
@@ -698,6 +701,7 @@ export function decodeQueueChoices(value: unknown): QueueChoices {
 		...(choices.suggestionReason != null && {
 			suggestionReason: member(choices.suggestionReason, suggestionReasons, 'suggestion reason')
 		}),
+		...(suggestionId && { suggestionId }),
 		suggestedTaskId,
 		suggestedPass,
 		workflows

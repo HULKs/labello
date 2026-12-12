@@ -22,6 +22,10 @@ Storage checks eligibility again, including review independence and live lease
 ownership. A fresh claim opens and displays together. Only the displayed lease
 leaves the prepared queue, so the remaining reservations keep their order and
 the queue stays bounded. A confirmation retry never advances twice.
+On the oldest-first turn the prepared head keeps its place. The next fresh
+lease still goes through normal oldest-first selection. A takeover received
+before the display response prevents the browser from installing that stale
+lease and triggers a new read of current ownership.
 
 For controls and the user sequence, see [annotation and review](annotation.md).
 
@@ -156,7 +160,9 @@ selected pass's yield. Otherwise, a pass in a different workflow must exceed
 **Confirmed assignments before suggesting a switch** defaults to 8 and accepts
 1 through 32. Each confirmed object or Overview counts once. Skips and retries
 add nothing. Switching passes or workflows, or choosing **Stay here**, starts
-a new count. The authenticated session keeps separate counts by workspace,
+a new count. A delayed or retried **Stay here** applies only to the original
+suggestion. Later confirmations still count toward the next one.
+The authenticated session keeps separate counts by workspace,
 dataset and role. Leaving, losing the displayed lease through release,
 takeover, expiry or revocation, or reaching the idle lease deadline clears
 that focus.

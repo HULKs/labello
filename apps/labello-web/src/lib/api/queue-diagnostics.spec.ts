@@ -21,7 +21,14 @@ it('reads the admin queue and preserves only aggregate data in current and previ
 		configuredReviewers: 2,
 		oneWorkflowRemaining: 28,
 		completeImages: 31,
-		noIndependentReviewerImages: 2
+		noIndependentReviewerImages: 2,
+		observedCompletions: 9,
+		medianAssignmentToCompletionSeconds: 2760,
+		awaitingOverviewImages: 13,
+		awaitingReviewImages: 17,
+		reviewCapacityBlockedImages: 4,
+		oldestEligibleSeconds: 12420,
+		meanAfterSwitchSeconds: 38
 	});
 	const extra = { ...row, reviewerName: 'hidden', imageId: 'private' };
 	expect(decodeQueueDiagnostics({ status: 'ready', sample: extra, userId: 'private' })).toEqual({
@@ -41,6 +48,13 @@ it('refuses missing, inconsistent, fractional and unsafe queue metrics', async (
 		{ configuredReviewers: undefined },
 		{ oneWorkflowRemaining: -1 },
 		{ reviewOnlyImages: 4.5 },
+		{ observedCompletions: 25 },
+		{ reviewCapacityBlockedImages: 18 },
+		{ awaitingReviewImages: 1 },
+		{ awaitingOverviewImages: 96 },
+		{ meanAfterSwitchSeconds: -2 },
+		{ medianAssignmentToCompletionSeconds: 0.5 },
+		{ oldestEligibleSeconds: '12' },
 		{ noIndependentReviewerImages: 7 },
 		{ unassessedReviewImages: 5 },
 		{ observedSwitches: row.observedDisplays },

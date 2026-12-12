@@ -20158,6 +20158,13 @@
       "QueueBoundary": {
         "type": "object",
         "properties": {
+          "dismissedSuggestionId": {
+            "description": "Dismiss exactly this active suggestion, including on a later boundary retry.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "selection": {
             "$ref": "#/components/schemas/WorkspaceSelection"
           },
@@ -20203,6 +20210,13 @@
             ]
           },
           "suggestedTaskId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suggestionId": {
+            "description": "Only present for a voluntary switch at a confirmation boundary.",
             "type": [
               "string",
               "null"
@@ -20303,6 +20317,17 @@
             "format": "uint32",
             "minimum": 0
           },
+          "awaitingOverviewImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "awaitingReviewImages": {
+            "description": "Full-coverage images awaiting approval in any enabled workflow.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
           "completeImages": {
             "type": "integer",
             "format": "uint32",
@@ -20339,7 +20364,24 @@
             "format": "uint32",
             "minimum": 0
           },
+          "meanAfterSwitchSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
           "meanCompletionSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "medianAssignmentToCompletionSeconds": {
+            "description": "From the earliest assignment, including reservations, to whole completion.",
             "type": [
               "integer",
               "null"
@@ -20357,6 +20399,12 @@
             "format": "uint32",
             "minimum": 0
           },
+          "observedCompletions": {
+            "description": "Timed completions inside the same display window as observed_active_millis.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
           "observedDisplays": {
             "description": "Consecutive first displays for one account and role, up to five minutes apart.",
             "type": "integer",
@@ -20365,6 +20413,14 @@
           },
           "observedSwitches": {
             "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "oldestEligibleSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "uint32",
             "minimum": 0
           },
@@ -20396,6 +20452,11 @@
             "minimum": 0
           },
           "repairImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "reviewCapacityBlockedImages": {
             "type": "integer",
             "format": "uint32",
             "minimum": 0
@@ -20449,6 +20510,9 @@
           "outsideFullCoverage",
           "unknownImages",
           "lastReviewImages",
+          "awaitingReviewImages",
+          "reviewCapacityBlockedImages",
+          "awaitingOverviewImages",
           "noIndependentReviewerImages",
           "unassessedReviewImages",
           "timedCompletions",
@@ -20456,6 +20520,7 @@
           "observedDisplays",
           "observedSwitches",
           "observedActiveMillis",
+          "observedCompletions",
           "suggestionsFollowed",
           "suggestionsDeclined",
           "displacedReservations"

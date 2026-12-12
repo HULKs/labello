@@ -4,7 +4,7 @@ import type { AcquireWorkspaceItem, QueueBoundary, WorkspaceItem } from '#lib/ap
 import { recordedWork } from '#lib/dev/fixtures.js';
 import { MemoryDrafts } from '#lib/test/memory-drafts.js';
 import { baselineOf } from './content.js';
-import { WorkCoordinator, type DisplayedItem } from './coordinator.svelte.js';
+import { WorkCoordinator, type DisplayedItem, type LeaseChannel } from './coordinator.svelte.js';
 
 // The items reserved ahead (finding 7, ASN-12) and the queue choices at a
 // boundary (finding 8, A1), against a server that keeps `size` reservations.
@@ -18,6 +18,7 @@ async function open(
 		forward?: boolean;
 		pose?: boolean;
 		loseStay?: boolean;
+		holdStay?: () => Promise<void>;
 		displayed?: boolean;
 		overview?: 'annotation' | 'review';
 		promote?: number;
@@ -34,6 +35,19 @@ async function open(
 	const boundaries: QueueBoundary[] = [];
 	/** Holds the answers to prefetches; `lose` fails the next one. */
 	const gate = { open: Promise.resolve(), lose: false };
+	let receive: Parameters<LeaseChannel['listen']>[0];
+	const moved = new Set<number>();
+	function takeover(index: number, replacement = false) {
+		moved.add(index);
+		receive({
+			type: 'leaseTaken',
+			origin: 'http://labello.test',
+			userId: 'annotator',
+			previousAssignmentId: 'assignment-' + index,
+			assignmentId: replacement ? 'replacement-' + index : 'assignment-' + index,
+			generation: '2'
+		});
+	}
 	let at = 0;
 	const pending = Array.from({ length: options.size ?? 2 }, (_, index) => index + 1);
 	let next = pending.length + 1;
@@ -77,7 +91,11 @@ async function open(
 	const api = {
 		openWorkspace: () => ok({ workspaceToken: 'tab' }),
 		acquireWork: async (body: AcquireWorkspaceItem) => {
-			if (!body.prefetch) return ok({ outcome: 'claimed', item: item(at) });
+			if (!body.prefetch)
+				return ok({
+					outcome: 'claimed',
+					item: moved.has(at) ? { ...item(at), generation: '2', writable: false } : item(at)
+				});
 			prefetches.push(body);
 			await gate.open;
 			if (gate.lose) {
@@ -109,10 +127,14 @@ async function open(
 		},
 		queueChoices: (body: QueueBoundary) => {
 			log.push(body.stayHere ? 'stay' : 'choices');
+			boundaries.push(body);
+			if (body.stayHere && options.holdStay)
+				return options
+					.holdStay()
+					.then(() => ok({ workflows: [], exhausted: false, continueWithOtherWorkflows: false }));
 			if (body.stayHere && options.loseStay)
 				return Promise.resolve({ ok: false, failure: { kind: 'unreachable' } });
 			if (options.displayed) return new Promise(() => {});
-			boundaries.push(body);
 			return ok({ workflows: [], exhausted: false, continueWithOtherWorkflows: false });
 		},
 		workCommand: (body: {
@@ -141,7 +163,12 @@ async function open(
 	const drafts = new MemoryDrafts();
 	const work = new WorkCoordinator(api, {
 		origin: 'http://labello.test',
-		channel: () => undefined,
+		channel: () => ({
+			post: () => {},
+			listen: (cb) => {
+				receive = cb;
+			}
+		}),
 		scheduler: { after: () => () => undefined },
 		drafts: () => drafts
 	});
@@ -158,7 +185,7 @@ async function open(
 	work.follow(selection, 'annotator');
 	work.start(selection);
 	await ready(0);
-	return { work, log, gate, prefetches, boundaries, ready, seen, drafts };
+	return { work, log, gate, prefetches, boundaries, ready, seen, drafts, takeover };
 }
 
 describe('suggestion responses', () => {
@@ -217,6 +244,48 @@ describe('items reserved ahead', () => {
 			work.confirm(seen());
 			await ready(1);
 			expect(work.upcoming).toEqual([...ahead.slice(1), 'image-6']);
+		}
+	);
+
+	it.each([1, 4, 7])(
+		'reconciles an in-flight handoff after another tab takes item %i',
+		async (promote) => {
+			const { work, log, gate, seen, takeover } = await open({
+				displayed: true,
+				overview: 'annotation',
+				promote,
+				size: 5
+			});
+			let answer = () => {};
+			gate.open = new Promise((resolve) => (answer = resolve));
+			work.confirm(seen());
+			await vi.waitFor(() => expect(log).toContain('next assignment-1'));
+			takeover(promote);
+			answer();
+			await vi.waitFor(() =>
+				expect(work.view).toMatchObject({
+					kind: 'readOnly',
+					item: { imageId: 'image-' + promote, writable: false, generation: '2' }
+				})
+			);
+			expect(work.upcoming).not.toContain('image-' + promote);
+			expect(work.draft).toBeUndefined();
+		}
+	);
+
+	it.each([false, true])(
+		'ignores a delayed prefetch after a takeover (replacement = %s)',
+		async (replacement) => {
+			let answer = () => {};
+			const until = new Promise<void>((resolve) => (answer = resolve));
+			const { work, takeover, prefetches } = await open({ delay: { item: 2, until } });
+			expect(prefetches).toHaveLength(2);
+			takeover(2, replacement);
+			answer();
+			await until;
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(work.upcoming).toEqual(['image-1']);
+			expect(prefetches).toHaveLength(2);
 		}
 	);
 
@@ -414,10 +483,10 @@ describe('queue choices at a boundary', () => {
 	it.each([true, false])(
 		'only carries an unanswered Stay here to the next boundary (lost = %s)',
 		async (loseStay) => {
-			const { work, log, ready, seen } = await open({ loseStay });
+			const { work, log, ready, seen, boundaries } = await open({ loseStay });
 			work.confirm(seen());
 			await ready(1);
-			await work.queueChoices(objects, true);
+			await work.queueChoices(objects, { suggestionId: 'original' });
 			work.confirm(seen());
 			await ready(2);
 			work.confirm(seen());
@@ -425,11 +494,40 @@ describe('queue choices at a boundary', () => {
 			expect(log.filter((entry) => !entry.startsWith('display'))).toEqual([
 				'choices',
 				'stay',
-				loseStay ? 'stay' : 'choices',
+				'choices',
 				'choices'
+			]);
+			expect(boundaries.map((b) => b.dismissedSuggestionId)).toEqual([
+				undefined,
+				'original',
+				loseStay ? 'original' : undefined,
+				undefined
 			]);
 		}
 	);
+
+	it('retries a pending Stay by ID without hiding a newer suggestion', async () => {
+		let acknowledge = () => {};
+		const holdStay = new Promise<void>((done) => (acknowledge = done));
+		let finish = () => {};
+		const holdLatest = new Promise<void>((done) => (finish = done));
+		const holds = [holdStay, holdLatest];
+		const { work, ready, seen, boundaries } = await open({ holdStay: () => holds.shift()! });
+		work.confirm(seen());
+		await ready(1);
+		const first = work.queueChoices(objects, { suggestionId: 'first' });
+		work.confirm(seen());
+		await ready(2);
+		expect(boundaries.at(-1)).toMatchObject({ stayHere: false, dismissedSuggestionId: 'first' });
+		const latest = work.queueChoices(objects, { suggestionId: 'second' });
+		acknowledge();
+		await first;
+		work.confirm(seen());
+		await ready(3);
+		expect(boundaries.at(-1)?.dismissedSuggestionId).toBe('second');
+		finish();
+		await latest;
+	});
 
 	it('does not reuse the previous pass’s answer after switching within one workflow', async () => {
 		const { work, boundaries, ready, seen } = await open();
@@ -475,7 +573,7 @@ describe('Previous in a review pass without work', () => {
 		await work.queueChoices(selection);
 		expect(work.canReopenReview).toBe(true);
 		read.mockResolvedValueOnce({ ok: true, value: choices });
-		await work.queueChoices(selection, true);
+		await work.queueChoices(selection, {});
 		expect(work.canReopenReview).toBe(false);
 		work.previous(selection);
 		await work.queueChoices(selection);

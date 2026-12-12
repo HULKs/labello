@@ -12,6 +12,11 @@ impl DatasetRepository {
         suggested: &AssignmentContext<'_>,
         lease: &WorkspaceLease<'_>,
     ) -> StorageResult<Option<ClaimedItem>> {
+        // Keep the prepared head. Only the normal oldest-first selection may
+        // consume the next fresh lease on this turn.
+        if self.aging_turn() {
+            return Ok(None);
+        }
         let task = metadata.task(&selection.task_id).expect("validated task");
         if selection.kind == AssignmentKind::Annotation
             && task.review.workflow != ReviewWorkflow::None

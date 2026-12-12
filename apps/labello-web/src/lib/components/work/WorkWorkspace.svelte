@@ -870,7 +870,10 @@
 		const request = ++choicesFor;
 		const boundary = work.boundaries;
 		const empty = view.kind === 'empty';
-		const result = await work.queueChoices(at, stayHere);
+		const result = await work.queueChoices(
+			at,
+			stayHere ? { suggestionId: choices?.suggestionId } : undefined
+		);
 		if (request !== choicesFor || !sameSelection(at, selection)) return;
 		if (!result?.ok) return;
 		choices = result.value;

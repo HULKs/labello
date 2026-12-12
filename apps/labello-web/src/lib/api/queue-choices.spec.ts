@@ -42,6 +42,13 @@ it('rejects partial, unknown or unmatched switch targets and impossible counts',
 	).toBeNull();
 });
 
+it('keeps the active suggestion identity for retries, never for exhaustion', () => {
+	const active = { ...fixture, exhausted: false, suggestionId: 'offer-1' };
+	expect(decodeQueueChoices(active).suggestionId).toBe('offer-1');
+	expect(() => decodeQueueChoices({ ...active, exhausted: true })).toThrow();
+	expect(() => decodeQueueChoices({ ...active, suggestionId: 42 })).toThrow();
+});
+
 it('retains the exact previous review for an unavailable pass', () => {
 	const previousReview = { imageId: 'image-one', assignmentId: 'review-one' };
 	expect(decodeQueueChoices({ ...fixture, previousReview }).previousReview).toEqual(previousReview);

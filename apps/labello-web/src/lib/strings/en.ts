@@ -1807,6 +1807,12 @@ export const admin = {
 		remaining: 'One workflow left',
 		repair: 'Need repair',
 		independence: 'Final reviews lacking independent reviewers',
+		reviewCapacity: 'All reviews lacking independent reviewers',
+		awaitingOverview: 'Images waiting for Overview',
+		oldestEligible: 'Oldest eligible work',
+		throughput: 'Images finished per active person-hour',
+		postSwitch: 'First assignment after a switch, mean',
+		median: 'First assignment to completion, median',
 		of: (n: number, total: number) => `${formatCount(n)} of ${formatCount(total)}`,
 		noImages: 'Add images to see queue activity.',
 		noWorkflows: 'Enable a workflow to track completion.',
@@ -1821,7 +1827,7 @@ export const admin = {
 		timing: 'Observed activity',
 		oldestReview: 'Oldest review wait',
 		oldestOverview: 'Oldest Overview wait',
-		completion: 'Mean time to whole completion',
+		completion: 'First display to completion, mean',
 		today: 'Timed completions today (UTC)',
 		switches: 'Workflow switches per active hour',
 		accepted: 'Suggestions followed',
@@ -1837,10 +1843,10 @@ export const admin = {
 				return `${Math.floor(seconds / 3600)} h ${Math.floor((seconds % 3600) / 60)} min`;
 			return `${formatCount(Math.floor(seconds / 86400))} d ${Math.floor((seconds % 86400) / 3600)} h`;
 		},
-		rate: (switches: number, millis: number) =>
-			millis ? ((switches * 3_600_000) / millis).toFixed(1) : 'No data',
+		rate: (count: number, millis: number) =>
+			millis ? ((count * 3_600_000) / millis).toFixed(1) : 'No data',
 		observations: (completions: number, displays: number) =>
-			`Completion runs from first display to final approval or submission on ${formatCount(completions)} complete images. Waits use recorded start times and can include ongoing work. Active time estimates gaps up to five minutes between displays for the same person and role, across ${formatCount(displays)} recent displays. Switches can be manual or suggested.`
+			`The mean covers ${formatCount(completions)} images with recorded displays. The median includes time reserved ahead. Eligible work uses the last task update or dataset creation. Rates cover ${formatCount(displays)} recent displays and estimate active time from gaps up to five minutes for the same person and role. After a workflow change, timing runs from display to confirmation.`
 	},
 	models: {
 		title: 'Suggestion models',

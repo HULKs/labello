@@ -65,8 +65,10 @@ Under **Automation → Work queue**, **Queue diagnostics** reports the saved
 configuration and completed images. If independent reviewers are missing for
 the last workflow, check **People**. Assign reviewers who have not contributed
 to those images and keep a separate person available for Overview after Objects.
-The panel also reports timed completions, oldest waits and estimated switching
-activity. Explicit responses cover voluntary suggestions only. See
+The panel also reports the Overview backlog, independent review coverage
+across submitted workflows, estimated completions and switches per active
+person-hour, median completion time, the oldest eligible work and time to
+confirm the first assignment after a workflow switch. Explicit responses cover voluntary suggestions only. See
 [queue diagnostics](api.md#queue-diagnostics) for the sampling limits.
 
 ## Add images

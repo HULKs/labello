@@ -263,6 +263,9 @@ pub struct QueueBoundary {
     pub selection: WorkspaceSelection,
     #[serde(default)]
     pub stay_here: bool,
+    /// Dismiss exactly this active suggestion, including on a later boundary retry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dismissed_suggestion_id: Option<String>,
 }
 
 /// Why the selected alternative is being offered at this boundary.
@@ -281,6 +284,9 @@ pub struct QueueChoices {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_review: Option<ReviewHistoryTarget>,
     pub workflows: Vec<WorkflowOpportunity>,
+    /// Only present for a voluntary switch at a confirmation boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion_id: Option<String>,
     pub suggested_task_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggestion_reason: Option<SuggestionReason>,

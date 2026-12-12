@@ -15,10 +15,10 @@ from itertools import product
 from random import Random
 
 
-def run(seed, density, reviewers, preload, dwell, accept, adaptive):
+def run(seed, density, annotators, reviewers, preload, dwell, accept, adaptive):
     rng = Random(seed)
     images = range(96)
-    workers = range(4 + reviewers)
+    workers = range(annotators + reviewers)
     # (image, task) -> [role, number of Objects before Overview]
     todo = {(i, t): [int(t == 0 and rng.random() < .65), rng.randrange(density + 1)]
             for i in images for t in range(3) if t == 0 or rng.random() < .4}
@@ -61,7 +61,7 @@ def run(seed, density, reviewers, preload, dwell, accept, adaptive):
         for w in workers:
             if w in active:
                 continue
-            role = int(w >= 4)
+            role = int(w >= annotators)
             old = current[w]
             queues = defaultdict(list)
             for key, (r, n) in todo.items():
@@ -145,7 +145,8 @@ def run(seed, density, reviewers, preload, dwell, accept, adaptive):
 
 
 if __name__ == '__main__':
-    print('density,reviewers,preload,dwell,accept,adaptive,finished,classChanges,passChanges,'
+    print('density,annotators,reviewers,preload,dwell,accept,adaptive,finished,classChanges,passChanges,'
           'followed,stayed,displaced')
-    for scenario in product((1, 5), (1, 3), (1, 2, 5), (4, 8, 16, 32), (0, 1), (0, 1)):
+    for scenario in product((1, 5), (1, 4), (1, 3), (1, 2, 5),
+                            (4, 8, 16, 32), (0, 1), (0, 1)):
         print(*scenario, *run(42, *scenario), sep=',')

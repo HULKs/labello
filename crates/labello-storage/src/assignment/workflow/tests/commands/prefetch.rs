@@ -480,3 +480,51 @@ async fn a_reservation_with_partial_edits_keeps_its_place() {
         matches!(next.editor.unwrap().draft, Some(AnnotationDraft::Overview {changes}) if changes.len() == 1)
     );
 }
+
+#[tokio::test]
+async fn fresh_overview_cannot_spend_the_oldest_first_lease_at_handoff() {
+    use std::sync::atomic::Ordering;
+    let q = Queue::full(AssignmentKind::Annotation, false).await;
+    q.finish_peer(&"img_7".into()).await;
+    let oldest: ImageId = "img_6".into();
+    q.repo
+        .append_payload(
+            &oldest,
+            &Actor {
+                user_id: q.author.clone(),
+                role: DatasetRole::Annotator,
+            },
+            EventPayload::TaskStateChanged {
+                task_state: labello_domain::TaskState::new(
+                    q.selection.task_id.clone(),
+                    labello_domain::now() - std::time::Duration::from_secs(86_400),
+                ),
+            },
+        )
+        .await
+        .unwrap();
+    q.repo.scheduled_claims.store(31, Ordering::Relaxed);
+    let CommandResult::Advanced(_, None, displayed) = q.confirm().await else {
+        panic!("missing combined display")
+    };
+    assert_eq!(
+        displayed.assignment.assignment_id,
+        q.reserved[0].assignment.assignment_id
+    );
+    assert!(q.repo.aging_turn());
+    let exclude = q
+        .reserved
+        .iter()
+        .map(|item| item.assignment.assignment_id.clone())
+        .collect::<Vec<_>>();
+    let ItemClaim::Claimed(next) = q
+        .repo
+        .acquire_workspace_item(&q.worker, &q.selection, &q.tab, true, &exclude)
+        .await
+        .unwrap()
+    else {
+        panic!("missing replacement reservation")
+    };
+    assert_eq!(next.assignment.image_id, oldest);
+    assert_eq!(q.repo.scheduled_claims.load(Ordering::Relaxed), 32);
+}

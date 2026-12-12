@@ -368,11 +368,21 @@ interface Visit {
 	/** The running refill. `again`: the queue was emptied since it last asked. */
 	refilling?: { again: boolean };
 	transferred: Map<string, string>;
+	/** Same-account takeovers can arrive before this visit learns of the lease. Null marks a replaced ID. */
+	taken: Map<string, string | null>;
 	tail: Promise<void>;
 }
 
 function newVisit(): Visit {
-	return { reserved: [], transferred: new Map(), tail: Promise.resolve() };
+	return { reserved: [], transferred: new Map(), taken: new Map(), tail: Promise.resolve() };
+}
+
+function takenElsewhere(visit: Visit, item: WorkspaceItem): boolean {
+	const generation = visit.taken.get(item.assignmentId);
+	return (
+		generation === null ||
+		(generation !== undefined && compareGenerations(item.generation, generation) < 0)
+	);
 }
 
 const inactive: WorkView = { kind: 'idle' };
@@ -484,7 +494,7 @@ export class WorkCoordinator {
 	/** The queue choices asked for at the latest boundary. */
 	#asked: { boundary: number; answer: Promise<ApiResult<QueueChoices>> } | undefined;
 	/** Carry an unacknowledged Stay here to the next boundary. */
-	#staying: WorkflowSelection | undefined;
+	#staying: { selection: WorkflowSelection; id: string } | undefined;
 
 	#visit: Visit = newVisit();
 	/** Lanes with commands still running, departed visits included. */
@@ -1027,22 +1037,21 @@ export class WorkCoordinator {
 	 */
 	async queueChoices(
 		selection: WorkflowSelection | undefined,
-		stayHere = false
+		stayHere?: { suggestionId?: string | null }
 	): Promise<ApiResult<QueueChoices> | undefined> {
 		if (!selection || !this.isActive(selection)) return undefined;
 		const token = this.#visit.token;
 		if (!token) return undefined;
 		const asked = this.#asked;
 		const atBoundary = asked?.boundary === this.boundaries && this.view.kind !== 'empty';
-		if (stayHere && this.view.kind === 'claimed') this.#staying = { ...selection };
+		if (stayHere?.suggestionId && this.view.kind === 'claimed')
+			this.#staying = { selection, id: stayHere.suggestionId };
 		const epoch = this.#epoch;
 		const request = ++this.#choicesRequest;
 		this.#previousOffer = undefined;
 		const result = await (!stayHere && asked && atBoundary
 			? asked.answer
-			: this.#askChoices(selection, token, stayHere));
-		// Repeating an acknowledged dismissal would erase the next confirmation.
-		if (stayHere && result.ok && epoch === this.#epoch) this.#staying = undefined;
+			: this.#askChoices(selection, token, !!stayHere));
 		if (
 			epoch === this.#epoch &&
 			request === this.#choicesRequest &&
@@ -1065,9 +1074,7 @@ export class WorkCoordinator {
 		waitForSuggestion = false
 	): Promise<void> {
 		this.boundaries += 1;
-		const stay = sameSelection(this.#staying, selection);
-		this.#staying = undefined;
-		const answer = this.#askChoices(selection, token, stay);
+		const answer = this.#askChoices(selection, token, false);
 		this.#asked = { boundary: this.boundaries, answer };
 		if (!waitForSuggestion) return;
 		let timer: (() => void) | undefined;
@@ -1078,12 +1085,14 @@ export class WorkCoordinator {
 		timer?.();
 	}
 
-	#askChoices(
+	async #askChoices(
 		selection: WorkflowSelection,
 		token: string,
 		stayHere: boolean
 	): Promise<ApiResult<QueueChoices>> {
-		return this.#api.queueChoices({
+		// Retry the original dismissal without suppressing a later boundary.
+		const pending = sameSelection(this.#staying?.selection, selection) ? this.#staying : undefined;
+		const result = await this.#api.queueChoices({
 			selection: {
 				datasetId: selection.datasetId,
 				taskId: selection.taskId,
@@ -1091,8 +1100,11 @@ export class WorkCoordinator {
 				variant: passOf(selection),
 				workspaceToken: token
 			},
-			stayHere
+			stayHere,
+			...(pending && { dismissedSuggestionId: pending.id })
 		});
+		if (result.ok && this.#staying === pending) this.#staying = undefined;
+		return result;
 	}
 
 	/**
@@ -1582,6 +1594,10 @@ export class WorkCoordinator {
 					this.#settle({ kind: 'readOnly', item, takeover: { kind: 'idle' } }, announce);
 					return;
 				}
+				if (takenElsewhere(this.#visit, item)) {
+					await this.#show(epoch, selection, token, { outcome: 'retryLater' }, attempt, announce);
+					return;
+				}
 				this.view = { kind: 'claimed', item, displayed: false, confirmation: { kind: 'idle' } };
 				await this.#display(epoch, selection, token, item, announce);
 				return;
@@ -1642,6 +1658,13 @@ export class WorkCoordinator {
 		announce?: string,
 		checkedEmpty?: string
 	) {
+		// The confirmation remains final even if a different tab took the
+		// returned lease before its display receipt reached this visit.
+		if (takenElsewhere(this.#visit, item)) {
+			this.#dropItem();
+			await this.#acquire(this.#epoch, 0, announce);
+			return;
+		}
 		const current: Current = {
 			session: this.#session,
 			token,
@@ -1723,7 +1746,7 @@ export class WorkCoordinator {
 				const { item } = result.value;
 				// The item may have opened, or been listed, while this was answered.
 				const known = [this.#current?.item.assignmentId, ...held].includes(item.assignmentId);
-				if (!item.writable || known) return;
+				if (!item.writable || known || takenElsewhere(visit, item)) return;
 				if (this.#away && !this.#openingOverview()) {
 					this.#releaseAhead(visit.token, selection, [item]);
 					return;
@@ -1919,19 +1942,16 @@ export class WorkCoordinator {
 
 	#leaseTakenElsewhere(notice: LeaseNotice): void {
 		if (notice.origin !== this.#origin || notice.userId !== this.#owner) return;
-		const lost = (item: WorkspaceItem) =>
-			(notice.previousAssignmentId === item.assignmentId &&
-				notice.assignmentId !== item.assignmentId) ||
-			(notice.assignmentId === item.assignmentId &&
-				compareGenerations(item.generation, notice.generation) < 0);
 		const visit = this.#visit;
-		if (visit.reserved.some(lost))
-			this.#list(
-				visit,
-				visit.reserved.filter((item) => !lost(item))
-			);
+		if (notice.previousAssignmentId !== notice.assignmentId)
+			visit.taken.set(notice.previousAssignmentId, null);
+		const known = visit.taken.get(notice.assignmentId);
+		if (known === undefined || (known !== null && compareGenerations(known, notice.generation) < 0))
+			visit.taken.set(notice.assignmentId, notice.generation);
+		const remaining = visit.reserved.filter((item) => !takenElsewhere(visit, item));
+		if (remaining.length !== visit.reserved.length) this.#list(visit, remaining);
 		const current = this.#current;
-		if (current && lost(current.item)) this.#leaseLost(current);
+		if (current && takenElsewhere(visit, current.item)) this.#leaseLost(current);
 	}
 
 	async #takeOver(

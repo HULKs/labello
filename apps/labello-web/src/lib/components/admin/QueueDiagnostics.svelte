@@ -65,6 +65,11 @@
 					[copy.reviewers, formatCount(sample.configuredReviewers)],
 					[copy.complete, copy.of(sample.completeImages, sample.indexedImages)],
 					[copy.reviewOnly, formatCount(sample.reviewOnlyImages)],
+					[copy.awaitingOverview, formatCount(sample.awaitingOverviewImages)],
+					[
+						copy.reviewCapacity,
+						copy.of(sample.reviewCapacityBlockedImages, sample.awaitingReviewImages)
+					],
 					[copy.remaining, formatCount(sample.oneWorkflowRemaining)],
 					[copy.repair, formatCount(sample.repairImages)],
 					[copy.independence, copy.of(sample.noIndependentReviewerImages, sample.lastReviewImages)]
@@ -79,7 +84,7 @@
 				{#if sample.unassessedReviewImages}
 					<p class="text-lb-danger">{copy.unassessed(sample.unassessedReviewImages)}</p>
 				{/if}
-				{#if sample.approvalWorkflows && (!sample.configuredReviewers || sample.noIndependentReviewerImages)}
+				{#if sample.approvalWorkflows && (!sample.configuredReviewers || sample.reviewCapacityBlockedImages)}
 					<div class="border-l-4 border-lb-signal pl-4">
 						<p>{!sample.configuredReviewers ? copy.noGrants : copy.fallback}</p>
 						<a
@@ -96,11 +101,15 @@
 				{#if sample.enabledWorkflows && sample.indexedImages}
 					<h4 class="font-bold">{copy.timing}</h4>
 					{@render metrics([
+						[copy.oldestEligible, copy.elapsed(sample.oldestEligibleSeconds)],
+						[copy.median, copy.elapsed(sample.medianAssignmentToCompletionSeconds)],
 						[copy.oldestReview, copy.elapsed(sample.oldestReviewSeconds)],
 						[copy.oldestOverview, copy.elapsed(sample.oldestOverviewSeconds)],
 						[copy.completion, copy.elapsed(sample.meanCompletionSeconds)],
 						[copy.today, formatCount(sample.completedTodayUtc)],
-						[copy.switches, copy.rate(sample.observedSwitches, sample.observedActiveMillis)]
+						[copy.throughput, copy.rate(sample.observedCompletions, sample.observedActiveMillis)],
+						[copy.switches, copy.rate(sample.observedSwitches, sample.observedActiveMillis)],
+						[copy.postSwitch, copy.elapsed(sample.meanAfterSwitchSeconds)]
 					])}
 					<p class="text-sm text-lb-muted">
 						{copy.observations(sample.timedCompletions, sample.observedDisplays)}

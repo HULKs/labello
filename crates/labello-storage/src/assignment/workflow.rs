@@ -6,6 +6,9 @@ use labello_domain::{
 };
 
 mod availability;
+mod waits;
+pub(crate) use waits::QueueWait;
+use waits::object_allocation_until;
 pub(super) mod commands;
 #[cfg(test)]
 mod edits;
@@ -327,19 +330,35 @@ fn claimable(
     now: labello_domain::Timestamp,
 ) -> bool {
     !state.assignments.iter().any(|assignment| {
-        assignment.task_id == selection.task_id
-            && assignment.status == AssignmentStatus::Active
-            && !assignment_is_expired(assignment, now)
-            && state
-                .workflow_assignments
-                .get(&assignment.assignment_id)
-                .is_none_or(|held| {
-                    assignment.kind != selection.kind
-                        || held.item == context.item
-                        || held.item == WorkflowItem::Overview
-                        || context.item == WorkflowItem::Overview
-                })
+        !assignment_is_expired(assignment, now)
+            && blocks_item(
+                state,
+                &selection.task_id,
+                &selection.kind,
+                &context.item,
+                assignment,
+            )
     })
+}
+
+fn blocks_item(
+    state: &ImageState,
+    task: &TaskId,
+    kind: &AssignmentKind,
+    item: &WorkflowItem,
+    assignment: &Assignment,
+) -> bool {
+    assignment.task_id == *task
+        && assignment.status == AssignmentStatus::Active
+        && state
+            .workflow_assignments
+            .get(&assignment.assignment_id)
+            .is_none_or(|held| {
+                assignment.kind != *kind
+                    || held.item == *item
+                    || held.item == WorkflowItem::Overview
+                    || *item == WorkflowItem::Overview
+            })
 }
 
 fn opening_payloads(
@@ -1484,18 +1503,8 @@ impl DatasetRepository {
         } else {
             !state.review_object_targets(task)?.is_empty()
         };
-        let allocated = state.assignments.iter().any(|assignment| {
-            assignment.task_id == task.task_id
-                && assignment.kind == selection.kind
-                && state
-                    .workflow_assignments
-                    .get(&assignment.assignment_id)
-                    .is_some_and(|c| c.item.variant() == WorkflowVariant::Objects)
-                && (state.workflow_seen.contains_key(&assignment.assignment_id)
-                    || (assignment.status == AssignmentStatus::Active
-                        && !assignment_is_expired(assignment, sampled_at)))
-        });
-        Ok(has_objects && allocated)
+        Ok(has_objects
+            && object_allocation_until(state, &task.task_id, &selection.kind) > sampled_at)
     }
 
     /// Called when an item is displayed, never for claim/prefetch alone.

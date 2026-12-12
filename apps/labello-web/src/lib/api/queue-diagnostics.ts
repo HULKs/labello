@@ -33,6 +33,13 @@ function decodeSample(value: unknown): QueueDiagnosticsSample {
 		outsideFullCoverage: count('outsideFullCoverage'),
 		unknownImages: count('unknownImages'),
 		lastReviewImages: count('lastReviewImages'),
+		awaitingReviewImages: count('awaitingReviewImages'),
+		reviewCapacityBlockedImages: count('reviewCapacityBlockedImages'),
+		awaitingOverviewImages: count('awaitingOverviewImages'),
+		oldestEligibleSeconds: duration('oldestEligibleSeconds'),
+		medianAssignmentToCompletionSeconds: duration('medianAssignmentToCompletionSeconds'),
+		observedCompletions: count('observedCompletions'),
+		meanAfterSwitchSeconds: duration('meanAfterSwitchSeconds'),
 		noIndependentReviewerImages: count('noIndependentReviewerImages'),
 		unassessedReviewImages: count('unassessedReviewImages'),
 		timedCompletions: count('timedCompletions'),
@@ -58,6 +65,14 @@ function decodeSample(value: unknown): QueueDiagnosticsSample {
 		result.oneWorkflowRemaining + result.completeImages > result.indexedImages ||
 		result.lastReviewImages > Math.min(result.reviewOnlyImages, result.oneWorkflowRemaining) ||
 		result.noIndependentReviewerImages + result.unassessedReviewImages > result.lastReviewImages ||
+		result.awaitingReviewImages < result.reviewOnlyImages ||
+		result.awaitingReviewImages > result.indexedImages - result.completeImages ||
+		result.reviewCapacityBlockedImages > result.awaitingReviewImages ||
+		result.reviewCapacityBlockedImages < result.noIndependentReviewerImages ||
+		result.awaitingOverviewImages > result.indexedImages - result.completeImages ||
+		result.observedCompletions > result.timedCompletions ||
+		(result.meanAfterSwitchSeconds !== null && !result.observedSwitches) ||
+		(result.medianAssignmentToCompletionSeconds !== null && !result.completeImages) ||
 		result.timedCompletions > result.completeImages ||
 		result.completedTodayUtc > result.timedCompletions ||
 		(result.timedCompletions === 0) !== (result.meanCompletionSeconds === null) ||

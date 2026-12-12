@@ -32,12 +32,19 @@ pub struct QueueDiagnosticsSample {
     pub unknown_images: u32,
     /// Full-coverage images whose only remaining workflow has been submitted.
     pub last_review_images: u32,
+    /// Full-coverage images awaiting approval in any enabled workflow.
+    pub awaiting_review_images: u32,
+    pub review_capacity_blocked_images: u32,
+    pub awaiting_overview_images: u32,
     pub no_independent_reviewer_images: u32,
     pub unassessed_review_images: u32,
     /// Currently complete images timed from first display to last completion.
     pub timed_completions: u32,
     pub mean_completion_seconds: Option<u32>,
     pub completed_today_utc: u32,
+    /// From the earliest assignment, including reservations, to whole completion.
+    pub median_assignment_to_completion_seconds: Option<u32>,
+    pub oldest_eligible_seconds: Option<u32>,
     /// Ages of still-open work with recorded start times.
     pub oldest_review_seconds: Option<u32>,
     pub oldest_overview_seconds: Option<u32>,
@@ -45,6 +52,9 @@ pub struct QueueDiagnosticsSample {
     pub observed_displays: u32,
     pub observed_switches: u32,
     pub observed_active_millis: u32,
+    /// Timed completions inside the same display window as observed_active_millis.
+    pub observed_completions: u32,
+    pub mean_after_switch_seconds: Option<u32>,
     /// Repository lifetime only. No account or per-suggestion history is retained.
     pub suggestions_followed: u32,
     pub suggestions_declined: u32,

@@ -445,6 +445,7 @@ interface WorkbenchState {
 	operations: Record<string, Remembered>;
 	workspaces: number;
 	confirmedIn?: string;
+	suggestionId?: string;
 }
 
 const storageKey = 'labello.dev.workbench';
@@ -593,6 +594,7 @@ export function workbenchHandlers(controls: WorkbenchControls): HttpHandler[] {
 				: undefined;
 		return {
 			workflows,
+			...(suggest && !exhausted && { suggestionId: state.suggestionId }),
 			suggestedTaskId: suggest?.taskId ?? null,
 			suggestedPass: suggest?.leadingPass ?? null,
 			suggestionReason: suggest ? (exhausted ? 'lastWorkflow' : 'higherYield') : null,
@@ -696,7 +698,11 @@ export function workbenchHandlers(controls: WorkbenchControls): HttpHandler[] {
 		}),
 		http.post(api('/work/queue-choices'), async ({ request }) => {
 			const boundary = (await request.json()) as QueueBoundary;
-			if (boundary.stayHere) {
+			if (
+				boundary.dismissedSuggestionId &&
+				boundary.dismissedSuggestionId === state.suggestionId &&
+				state.confirmedIn === boundary.selection.workspaceToken
+			) {
 				// Dismissing starts a new dwell; the same workflow may be suggested after it.
 				state.confirmedIn = undefined;
 				save();
@@ -788,6 +794,7 @@ export function workbenchHandlers(controls: WorkbenchControls): HttpHandler[] {
 					item.holder = null;
 					item.sequence += 1;
 					state.confirmedIn = workspace;
+					state.suggestionId = receipt.eventId;
 					answer = { outcome: 'reviewed', receipt, requiredNextPass: null };
 					break;
 				default:
@@ -796,6 +803,7 @@ export function workbenchHandlers(controls: WorkbenchControls): HttpHandler[] {
 					item.holder = null;
 					item.sequence += 1;
 					state.confirmedIn = workspace;
+					state.suggestionId = receipt.eventId;
 					answer = { outcome: 'confirmed', receipt, next: next(queue, workspace) };
 			}
 			state.commands.push(command);

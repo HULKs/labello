@@ -40,6 +40,8 @@ async fn queue_diagnostics_reserve_an_independent_overview_and_preserve_fallback
             .unwrap();
         if variant == WorkflowVariant::Objects {
             let counts = sample(&repo).await;
+            assert_eq!(counts.awaiting_overview_images, 1);
+            assert!(counts.oldest_eligible_seconds.is_some());
             assert!(counts.oldest_overview_seconds.is_some());
             assert!(counts.oldest_review_seconds.is_none());
             assert_eq!(counts.no_independent_reviewer_images, 0);
@@ -48,6 +50,10 @@ async fn queue_diagnostics_reserve_an_independent_overview_and_preserve_fallback
     let before = repo.load_events(&id).await.unwrap();
     let counts = sample(&repo).await;
     assert_eq!(counts.configured_reviewers, 0);
+    assert_eq!(counts.awaiting_overview_images, 0);
+    assert_eq!(counts.awaiting_review_images, 1);
+    assert_eq!(counts.review_capacity_blocked_images, 1);
+    assert!(counts.oldest_eligible_seconds.is_none());
     assert_eq!(counts.review_only_images, 1);
     assert_eq!(counts.one_workflow_remaining, 1);
     assert_eq!(counts.last_review_images, 1);
@@ -62,6 +68,8 @@ async fn queue_diagnostics_reserve_an_independent_overview_and_preserve_fallback
         let counts = sample(&repo).await;
         assert_eq!(counts.configured_reviewers, (index + 1) as u32);
         assert_eq!(counts.no_independent_reviewer_images, blocked);
+        assert_eq!(counts.review_capacity_blocked_images, blocked);
+        assert_eq!(counts.oldest_eligible_seconds.is_some(), index >= 1);
         assert_eq!(counts.observed_displays, 2);
     }
     assert_eq!(repo.load_events(&id).await.unwrap(), before);
@@ -100,6 +108,10 @@ async fn queue_diagnostics_reserve_an_independent_overview_and_preserve_fallback
     assert!(state.workflow_assignments[&overview.assignment_id].review_exception);
     let counts = sample(&repo).await;
     assert_eq!(counts.complete_images, 1);
+    assert_eq!(counts.awaiting_overview_images, 0);
+    assert_eq!(counts.awaiting_review_images, 0);
+    assert!(counts.median_assignment_to_completion_seconds.is_some());
+    assert!(counts.oldest_eligible_seconds.is_none());
     assert_eq!(counts.timed_completions, 1);
     assert_eq!(counts.completed_today_utc, 1);
     assert!(counts.mean_completion_seconds.is_some());
@@ -113,4 +125,5 @@ async fn queue_diagnostics_reserve_an_independent_overview_and_preserve_fallback
     assert_eq!(counts.observed_displays, 0);
     assert_eq!(counts.timed_completions, 0);
     assert_eq!(counts.mean_completion_seconds, None);
+    assert_eq!(counts.median_assignment_to_completion_seconds, None);
 }
