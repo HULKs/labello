@@ -86,7 +86,7 @@ The `web` profile covers `apps/labello-web`, the generated contract and recorded
 fixtures in `crates/labello-contract` that it consumes, and all
 infrastructure paths. Node.js comes from `apps/labello-web/.nvmrc`; npm is the
 pinned `packageManager` in `package.json`, and `package-lock.json` is the only
-lockfile. The stage runs, from the repository root and then from
+lockfile. The complete local stage runs, from the repository root and then from
 `apps/labello-web`:
 
 ```text
@@ -118,10 +118,43 @@ server build and `LABELLO_E2E_KEEP_ROOT=1` to keep the temporary root and its
 server log for diagnosis. The Playwright browser download needs network access
 on the first run.
 
+#### Hosted web checks
+
+The plan checks out the pull request merge commit with both parents and
+compares it to its first parent, the target revision used for that merge.
+The event payload can name an older base after the target branch advances.
+Planning fails if either parent is unavailable. If the plan selects `web`, the required
+`Testing` job waits for all ten matrix jobs. A failed shard fails the matrix
+and leaves the other jobs running. Each runner checks out the same revision,
+runs `npm ci` and installs Chromium when needed. Reproduce one job with
+`./scripts/verify.sh ci <base> <stage>`.
+
+| Stage | Checks |
+| --- | --- |
+| `web-lint` | Prettier and ESLint |
+| `web-checks` | Svelte and TypeScript checks, both Vitest projects, static build and bundle inspection |
+| `web-scenarios-1` through `web-scenarios-5` | Playwright scenario shards with `--fully-parallel`. Each test has its own browser context. Explicit serial groups stay together. |
+| `web-live-1` through `web-live-3` | Playwright file groups, one worker per runner, each with a fresh preview build, server and disposable data root |
+
+Live jobs overlap npm and Chromium installation with native builds. Each
+builds the pinned historical server and replay reader first, saves them
+outside the Cargo target, then builds the candidate server and storage
+binaries together with `cargo build --locked --target-dir target/web-live -p labello-server -p labello-storage --bins`.
+Both builds use the dev profile with debug assertions, no debug symbols and
+no incremental compilation. The script cleans workspace packages before
+switching revisions so only third-party dependencies can be reused. Only
+`web-live-3` saves the shared Rust dependency cache. A cache miss builds
+from source. No job consumes another runner's executables or test data.
+
+To check a shard split, compare the sorted output of Playwright `--list`
+for the full suite with the combined test entries from every shard. Include
+the stage's parallelism flags and retain duplicates in the comparison.
+Measure hosted wall time through the last required job, including setup
+and cache saves, and report total runner time separately.
+
 #### Local browser runs
 
-The hosted `web` job always runs the complete stage above, and the required
-`Testing` check gates every PR head on it. Locally, `./scripts/verify.sh changed`
+Locally, `./scripts/verify.sh changed`
 runs the complete stage only when the change also needs the Rust baseline,
 such as a contract, API or infrastructure change. A change confined to the web
 client and documentation runs every command up to `npm run check:bundle` and

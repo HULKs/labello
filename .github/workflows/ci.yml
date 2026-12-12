@@ -26,14 +26,19 @@ jobs:
       - name: Check out pull request
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
       - name: Audit verification contract
         run: ./scripts/verify.sh ci "$CI_BASE_SHA" audit
 
       - name: Select verification stages
         id: plan
-        run: ./scripts/verify.sh ci "$CI_BASE_SHA" plan >> "$GITHUB_OUTPUT"
+        run: |
+          # The event base can lag the checked-out merge. Require both parents
+          # and measure the PR against the target actually used for this run.
+          git rev-parse --verify HEAD^2 >/dev/null
+          CI_BASE_SHA=$(git rev-parse --verify HEAD^1)
+          ./scripts/verify.sh ci "$CI_BASE_SHA" plan >> "$GITHUB_OUTPUT"
 
   formatting:
     name: Formatting
@@ -128,16 +133,18 @@ jobs:
         run: ./scripts/verify.sh ci "$CI_BASE_SHA" doctests
 
   web:
-    name: Web client
+    name: Web client (${{ matrix.stage }})
     needs: plan
     if: needs.plan.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [lint, checks, scenarios-1, scenarios-2, scenarios-3, scenarios-4, scenarios-5, live-1, live-2, live-3]
     steps:
       - name: Check out pull request
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
 
       - name: Install Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -145,17 +152,22 @@ jobs:
           node-version-file: apps/labello-web/.nvmrc
 
       - name: Install Rust
-        run: |
-          rustup show
+        if: startsWith(matrix.stage, 'live-')
+        run: rustup show
 
       - name: Restore Rust build cache
+        if: startsWith(matrix.stage, 'live-')
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: . -> target
+          workspaces: . -> target/web-live
+          shared-key: web-live
+          save-if: ${{ matrix.stage == 'live-3' }}
           cache-bin: false
 
       - name: Verify web client
-        run: ./scripts/verify.sh ci "$CI_BASE_SHA" web
+        env:
+          WEB_STAGE: ${{ matrix.stage }}
+        run: ./scripts/verify.sh ci "$CI_BASE_SHA" "web-$WEB_STAGE"
 
   testing:
     name: Testing

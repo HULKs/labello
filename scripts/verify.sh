@@ -19,8 +19,8 @@ Commands:
   ci <base>       Run the complete CI profile sequentially with cargo-nextest.
   ci <base> <stage>
                   Run one CI stage: audit, plan, format, clippy,
-                  workspace-tests, doctests,
-                  or web.
+                  workspace-tests, doctests, web, web-lint, web-checks,
+                  web-scenarios-{1..5}, or web-live-{1..3}.
   baseline        Run the required non-browser repository baseline.
   all             Run the baseline and web client checks.
   web             Run the complete web client stage locally, as CI does.
@@ -178,6 +178,7 @@ classify_changes() {
 
 audit() {
     run bash -n scripts/verify.sh
+    run bash -n scripts/frozen-reader.sh
     run git diff --check
     run python3 -B scripts/docs.py check
     run python3 -B docs/archive/plans/frontend-rewrite/ledger/check.py
@@ -191,6 +192,7 @@ audit() {
     require_literal .github/workflows/ci.yml 'name: Testing'
     require_literal .github/workflows/ci.yml 'if: always()'
     require_literal .github/workflows/ci.yml 'require_result web "$WEB_REQUIRED" "$WEB_RESULT"'
+    require_literal .github/workflows/ci.yml './scripts/verify.sh ci "$CI_BASE_SHA" "web-$WEB_STAGE"'
     require_literal .github/workflows/ci.yml 'uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
     require_literal .github/workflows/ci.yml 'node-version-file: apps/labello-web/.nvmrc'
     require_literal .github/workflows/ci.yml 'uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6'
@@ -278,7 +280,6 @@ format
 clippy
 workspace-tests
 doctests
-web
 EOF
 
     local tracked_path
@@ -388,6 +389,46 @@ web_checks() {
         printf '%s\n' 'Broad browser suites (npm run test:e2e, npm run test:e2e:live) were not run locally; the hosted Testing web job runs them on the exact head. Run focused journeys with ./scripts/verify.sh browser.'
     fi
 }
+
+ci_live_build() {
+    # Keep debug assertions, but avoid the debug info and a second compilation
+    # of storage with a different feature set. Only dependencies cross builds.
+    run ./scripts/frozen-reader.sh --ci
+    CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 run cargo build --locked \
+        --target-dir target/web-live -p labello-server -p labello-storage --bins
+}
+
+ci_web_stage() (
+    local stage="$1" build_pid
+    if [[ "$stage" == web-live-* ]]; then
+        export LABELLO_SERVER_BIN="$PWD/target/web-live/debug/labello-server"
+        ci_live_build &
+        build_pid=$!
+        # Reap the build even if npm or the browser install fails first.
+        trap 'wait "$build_pid"' EXIT
+    fi
+    cd apps/labello-web
+    run npm ci
+    if [[ "$stage" == web-lint ]]; then
+        run npm run lint
+        return
+    fi
+    run npx playwright install chromium
+    case "$stage" in
+        web-checks)
+            run npm run check
+            with_browser_lock web_browser_suites static
+            ;;
+        web-scenarios-*)
+            with_browser_lock run npm run test:e2e -- --fully-parallel --shard="${stage##*-}/5"
+            ;;
+        web-live-*)
+            wait "$build_pid"
+            trap - EXIT
+            with_browser_lock run npm run test:e2e:live -- --shard="${stage##*-}/3"
+            ;;
+    esac
+)
 
 focused_browser() {
     local suite="${1:-}"
@@ -507,6 +548,9 @@ ci_stage() {
             ;;
         web)
             web_checks full
+            ;;
+        web-lint|web-checks|web-scenarios-[1-5]|web-live-[1-3])
+            ci_web_stage "$stage"
             ;;
         *)
             printf 'unsupported CI verification stage: %s\n' "$stage" >&2
