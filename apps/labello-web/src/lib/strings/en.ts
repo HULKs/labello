@@ -2018,6 +2018,9 @@ export const inspect = {
 	browseImages: 'Browse images',
 	showImages: 'Show images',
 	hideImages: 'Hide images',
+	showInspector: 'Show inspector',
+	hideInspector: 'Hide inspector',
+	detailsTab: 'Details',
 	resizeImages: 'Image list width',
 	resizeImagesHint: 'Left and Right arrows resize, Home and End go to the limits, Enter resets.',
 	thumbnailFailed: 'No preview',
@@ -2032,6 +2035,7 @@ export const inspect = {
 	showMarks: 'Show annotations on thumbnails',
 	overlays: {
 		title: 'Overlays',
+		classes: 'Classes',
 		geometry: 'Geometry',
 		boxes: 'Bounding boxes',
 		skeletons: 'Skeletons',

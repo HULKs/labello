@@ -17,20 +17,37 @@ test.describe('inspect', () => {
 		await expect(page).toHaveURL(/image=img-0003/);
 		const heading = detail(page).getByRole('heading', { name: 'frame_0003.png' });
 		await expect(heading).toBeFocused();
-		await detail(page).getByRole('button', { name: 'Image details' }).click();
+		const inspector = detail(page).getByRole('complementary', { name: 'Inspector' });
+		await expect(inspector).toHaveCount(0);
+		const zoom = detail(page).getByRole('button', { name: 'Zoom in' });
+		const before = await zoom.boundingBox();
+		await detail(page).getByRole('button', { name: 'Show inspector' }).press('Enter');
+		await expect(inspector).toBeVisible();
+		expect(await zoom.boundingBox()).toEqual(before);
+		await expect(inspector.getByRole('checkbox', { name: /Ball/ })).toHaveCount(0);
+		const overlays = inspector.getByRole('tab', { name: 'Overlays' });
+		await expect(overlays).toHaveAttribute('aria-selected', 'true');
+		await overlays.press('End');
+		await expect(inspector.getByRole('tab', { name: 'Image details' })).toBeFocused();
 		await expect(detail(page).getByRole('heading', { name: 'Workflow status' })).toBeVisible();
 		await expect(
 			detail(page)
 				.getByRole('region', { name: 'Workflow status' })
 				.getByText('Robot pose', { exact: true })
 		).toBeVisible();
-		await detail(page).getByRole('button', { name: 'History' }).click();
+		await detail(page).getByRole('tab', { name: 'History' }).click();
 		await expect(
 			detail(page).getByRole('list', { name: 'History' }).getByRole('listitem').first()
 		).toBeVisible();
 
 		await page.keyboard.press('j');
 		await expect(detail(page).getByRole('heading', { name: 'frame_0004.png' })).toBeVisible();
+		await expect(inspector.getByRole('tab', { name: 'History' })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
+		await detail(page).getByRole('button', { name: 'Hide inspector' }).click();
+		await expect(inspector).toHaveCount(0);
 		await page.keyboard.press('k');
 		await page.keyboard.press('k');
 		await expect(detail(page).getByRole('heading', { name: 'frame_0002.png' })).toBeVisible();
@@ -165,7 +182,7 @@ test.describe('inspect', () => {
 		await expect(glyph).toHaveCount(1);
 		const boxShape = await glyph.getAttribute('data-glyph');
 		expect(boxShape).toBeTruthy();
-		await panel.getByText('Overlays', { exact: true }).click();
+		await panel.getByRole('button', { name: 'Show inspector' }).click();
 		await panel.getByRole('checkbox', { name: 'Bounding boxes', exact: true }).uncheck();
 		await expect(marks.locator('[data-annotation-id="box-1"]')).toHaveCount(0);
 		await expect(marks).toBeInViewport();
@@ -184,10 +201,10 @@ test.describe('inspect', () => {
 		await page.getByRole('button', { name: 'Show images' }).click();
 		await expect(results(page)).toBeVisible();
 		await page.setViewportSize({ width: 390, height: 844 });
-		const modal = page.getByRole('dialog', { name: 'Overlays' });
+		const modal = page.getByRole('dialog', { name: 'Inspector' });
 		await expect(modal).toBeVisible();
 		await page.keyboard.press('Escape');
-		await expect(panel.getByRole('button', { name: 'Overlays' })).toBeFocused();
+		await expect(panel.getByRole('button', { name: 'Show inspector' })).toBeFocused();
 		const browse = page.getByRole('button', { name: 'Browse images' });
 		await browse.click();
 		const images = page.getByRole('dialog', { name: 'Images' });
@@ -228,7 +245,7 @@ test.describe('inspect', () => {
 		});
 		await results(page).getByRole('link', { name: 'frame_0003.png' }).click();
 		await expect.poll(() => preview.evaluate((control) => control.pending())).toBe(true);
-		await panel.getByText('Overlays', { exact: true }).click();
+		await panel.getByRole('button', { name: 'Show inspector' }).click();
 		const count = panel.getByText('2 of 2 annotations selected for display', { exact: true });
 		const marks = panel.getByRole('group', { name: 'Committed annotations' });
 		await expect(count).toBeVisible();
@@ -292,7 +309,8 @@ test.describe('inspect', () => {
 
 	test('returns to review after the image changed, keeping the reason', async ({ page }) => {
 		await page.goto('/datasets/robots/inspect?scenario=inspectStale&image=img-0002');
-		await detail(page).getByRole('button', { name: 'Image details' }).click();
+		await detail(page).getByRole('button', { name: 'Show inspector' }).click();
+		await detail(page).getByRole('tab', { name: 'Image details' }).click();
 		await expect(detail(page).getByRole('heading', { name: 'Workflow status' })).toBeVisible();
 		await page.getByRole('button', { name: 'Return to review' }).click();
 		const dialog = page.getByRole('dialog', { name: 'Return to review' });
@@ -444,9 +462,9 @@ for (const viewport of viewports) {
 			await expect(close).toBeVisible();
 			await expect(detail(page).getByRole('button', { name: 'Next image' })).toBeVisible();
 			expect(await page.evaluate(contentOverflow)).toBeLessThanOrEqual(0);
-			await detail(page).getByText('Overlays', { exact: true }).click();
+			await detail(page).getByRole('button', { name: 'Show inspector' }).click();
 			const controls =
-				viewport.width >= 1024 ? detail(page) : page.getByRole('dialog', { name: 'Overlays' });
+				viewport.width >= 1024 ? detail(page) : page.getByRole('dialog', { name: 'Inspector' });
 			await expect(controls.getByRole('checkbox', { name: /Robot pose/ })).toBeVisible();
 			await expect
 				.poll(() =>

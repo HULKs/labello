@@ -3,7 +3,7 @@
 	import { defaultClassColors, type RendererPalette } from '#lib/design/palette.js';
 	import type { ToolFrame } from '#lib/canvas/types.js';
 	import type { InspectionAnnotations } from '#lib/api/contract.js';
-	import { untrack, type Snippet } from 'svelte';
+	import { untrack } from 'svelte';
 	import { Fullscreen, ScanSearch, ZoomIn, ZoomOut, Hand } from '@lucide/svelte';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
 	import { offerViewportActions } from '#lib/canvas/actions.svelte.js';
@@ -29,7 +29,6 @@
 		fetch,
 		source: shared,
 		placeholder,
-		tools,
 		class: className
 	}: {
 		marks?: InspectionAnnotations['items'];
@@ -40,12 +39,10 @@
 		fetch?: ImageFetch;
 		source?: ImageSource;
 		placeholder?: string;
-		tools?: Snippet;
 		class?: string;
 	} = $props();
 
-	// svelte-ignore state_referenced_locally
-	const source = shared ?? new ImageSource({ fetch });
+	const source = $derived(shared ?? new ImageSource({ fetch }));
 	const matches = $derived(source.shows({ datasetId, imageId }));
 	const controller = new ViewportController();
 	const id = $props.id();
@@ -56,7 +53,8 @@
 		untrack(() => void source.load(ref));
 	});
 	$effect(() => {
-		if (!shared) return () => source.dispose();
+		const current = source;
+		if (!shared) return () => current.dispose();
 	});
 	$effect(() => {
 		const size = matches ? source.original : undefined;
@@ -249,7 +247,7 @@
 		{/snippet}
 	</Viewport>
 	<div
-		class="@container flex min-h-11 shrink-0 flex-wrap items-center justify-center gap-0 border-t border-lb-rule bg-lb-surface px-1"
+		class="@container flex min-h-11 shrink-0 flex-wrap items-center justify-start gap-0 border-t border-lb-rule bg-lb-surface px-1"
 		role="toolbar"
 		aria-label={copy.viewTools}
 	>
@@ -274,13 +272,12 @@
 		<p
 			class={source.detail === 'failed' || source.detail === 'tooLarge'
 				? 'basis-full px-2 text-center text-sm text-lb-warning'
-				: 'min-w-0 flex-1 truncate px-2 text-sm text-lb-muted @max-[720px]:sr-only'}
+				: 'min-w-0 flex-1 truncate px-3 text-right text-sm text-lb-muted @max-[440px]:sr-only'}
 			title={detailText}
 			role="status"
 			data-testid="detail-status"
 		>
 			{detailText}
 		</p>
-		{@render tools?.()}
 	</div>
 </div>

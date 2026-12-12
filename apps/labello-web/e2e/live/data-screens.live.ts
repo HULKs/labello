@@ -41,13 +41,14 @@ test('Inspect lists real images, opens one with its history and flags a linked i
 	const detail = page.getByTestId('inspect-detail');
 	await expect(detail.getByRole('heading', { level: 2 }).first()).toBeFocused();
 	await expect.poll(aspect).toBeCloseTo(18 / 12, 2);
-	await detail.getByRole('button', { name: 'Image details' }).click();
+	await detail.getByRole('button', { name: 'Show inspector' }).click();
+	await detail.getByRole('tab', { name: 'Image details' }).click();
 	await expect(detail.getByRole('heading', { name: 'Workflow status' })).toBeVisible();
 	await expect(detail.getByLabel('Committed annotations').locator('[data-glyph]')).toBeVisible();
 	await expect(
 		detail.getByRole('region', { name: 'Workflow status' }).getByText('Ball boxes', { exact: true })
 	).toBeVisible();
-	await detail.getByRole('button', { name: 'History' }).click();
+	await detail.getByRole('tab', { name: 'History' }).click();
 	await expect(detail.getByRole('list', { name: 'History' }).getByRole('listitem')).not.toHaveCount(
 		0
 	);
@@ -587,7 +588,7 @@ test('Inspect distinguishes same-color legacy box classes by glyph and accessibl
 		await expect(glyph.locator('path')).toHaveAttribute('fill', ball.color.toLowerCase());
 	}
 	const panel = page.getByTestId('inspect-detail');
-	await panel.getByText('Overlays', { exact: true }).click();
+	await panel.getByRole('button', { name: 'Show inspector' }).click();
 	const workflow = panel.getByRole('checkbox', { name: /Marker boxes/ });
 	await workflow.uncheck();
 	await expect(overlay.getByRole('img', { name: 'Field marker' })).toHaveCount(0);
@@ -597,4 +598,52 @@ test('Inspect distinguishes same-color legacy box classes by glyph and accessibl
 	await expect(overlay).toHaveCount(0);
 	await panel.getByRole('checkbox', { name: 'Bounding boxes', exact: true }).check();
 	await expect(overlay.getByRole('img')).toHaveCount(2);
+});
+
+test('Inspect keeps original pixels and annotations across same-account revalidation', async ({
+	page
+}) => {
+	await signIn(page);
+	const datasetId = 'inspect-original';
+	const [first] = await seedDataset(page, datasetId, 3);
+	await seedBox(page, datasetId, first!, 'box');
+	await page.goto(`/datasets/${datasetId}/inspect?image=${first}`);
+	const detail = page.getByTestId('inspect-detail');
+	const overlay = detail.getByRole('group', { name: 'Committed annotations' });
+	await expect(overlay).toBeVisible();
+	await detail.getByRole('button', { name: 'Load original detail' }).click();
+	const quality = detail.getByTestId('detail-status');
+	await expect(quality).toHaveText('Showing original pixels');
+	const image = detail.getByTestId('viewport').locator('img');
+	const original = await image.getAttribute('src');
+	// A dataset event refreshes committed marks in the background. Delay the
+	// new revision to check the frame while the read is still in flight.
+	const held = Promise.withResolvers<void>();
+	const refreshing = page.waitForRequest('**/inspect/*/annotations?*');
+	await page.route('**/inspect/*/annotations?*', async (route) => {
+		await held.promise;
+		await route.continue();
+	});
+	await seedBox(page, datasetId, first!, 'next', { x: 0.02 });
+	await refreshing;
+	try {
+		await expect(overlay.getByRole('img')).toHaveCount(1);
+	} finally {
+		held.resolve();
+	}
+	await expect(overlay.getByRole('img')).toHaveCount(2);
+	// A stale session read on refocus replaces the session object, just like a heartbeat.
+	await page.clock.setFixedTime(Date.now() + 65_000);
+	const session = page.waitForResponse('**/api/me');
+	await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+	await (await session).finished();
+	await page.evaluate(
+		() =>
+			new Promise<void>((resolve) =>
+				requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+			)
+	);
+	await expect(overlay).toBeVisible();
+	await expect(image).toHaveAttribute('src', original!);
+	await expect(quality).toHaveText('Showing original pixels');
 });

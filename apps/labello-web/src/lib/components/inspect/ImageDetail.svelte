@@ -3,6 +3,7 @@
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
+	import { PanelRightOpen, PanelRightClose } from '@lucide/svelte';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { useApi } from '#lib/app-context.js';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
@@ -48,6 +49,7 @@
 		browse,
 		position,
 		onchanged,
+		panel = $bindable(),
 		headingRef = $bindable(null)
 	}: {
 		dataset: DatasetView;
@@ -65,6 +67,7 @@
 		browse: Snippet;
 		position?: string;
 		onchanged: () => void;
+		panel?: 'layers' | 'details' | 'history';
 		headingRef?: HTMLElement | null;
 	} = $props();
 
@@ -73,7 +76,8 @@
 	const feedback = useFeedback();
 	const id = $props.id();
 
-	let panel = $state<'layers' | 'details' | 'history'>();
+	let inspectorToggle = $state<HTMLButtonElement | null>(null);
+	const toggleLabel = $derived(panel ? inspect.hideInspector : inspect.showInspector);
 	const annotationKey = $derived(dataset.key('inspect', 'annotations', imageId));
 	const annotations = createQuery(() => ({
 		queryKey: annotationKey,
@@ -232,6 +236,20 @@
 			<ActionButton id="returnToReview" variant="quiet" iconOnly bind:ref={returnButton}>
 				{#snippet icon()}<RotateCcwIcon class="size-5" aria-hidden="true" />{/snippet}
 			</ActionButton>
+			{#if !unavailable}
+				<Button
+					variant="quiet"
+					size="icon"
+					bind:ref={inspectorToggle}
+					aria-label={toggleLabel}
+					title={toggleLabel}
+					aria-expanded={!!panel}
+					aria-haspopup={compact ? 'dialog' : undefined}
+					onclick={() => (panel = panel ? undefined : 'layers')}
+				>
+					{#if panel}<PanelRightClose />{:else}<PanelRightOpen />{/if}
+				</Button>
+			{/if}
 			<Button variant="quiet" size="icon" aria-label={copy.close} onclick={onclose}>
 				<XIcon class="size-5" aria-hidden="true" />
 			</Button>
@@ -268,6 +286,7 @@
 				datasetId={dataset.id}
 				{imageId}
 				bind:panel
+				{inspectorToggle}
 			>
 				{#snippet details()}
 					<div>
