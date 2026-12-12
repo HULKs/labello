@@ -312,10 +312,10 @@
 								data-image-id={tile.imageId}
 								class={cn(
 									'group relative flex size-full flex-col overflow-hidden',
-									view === 'grid' ? 'outline-offset-0' : 'rounded-[3px] focus-inset',
-									view === 'grid' ? 'bg-lb-raised' : 'justify-center border-b border-lb-rule px-2',
-									selected === tile.imageId &&
-										(view === 'grid' ? 'selected-tile' : 'ring-2 ring-lb-signal')
+									view === 'grid'
+										? 'grid-tile bg-lb-raised'
+										: 'justify-center rounded-[3px] border-b border-lb-rule px-2 focus-inset',
+									view !== 'grid' && selected === tile.imageId && 'ring-2 ring-lb-signal'
 								)}
 							>
 								<!-- eslint-enable svelte/no-navigation-without-resolve -->
@@ -425,14 +425,17 @@
 
 <style>
 	/* Both frames fit in the five-pixel gap, leaving every image pixel clear. */
-	.selected-tile {
+	.grid-tile:focus-visible {
+		outline: 2px dashed var(--lb-ink);
+		outline-offset: 1px;
+	}
+	.grid-tile[aria-current='true'] {
 		box-shadow: 0 0 0 2px var(--lb-signal);
 	}
-	.selected-tile:focus-visible {
+	.grid-tile[aria-current='true']:focus-visible {
 		box-shadow:
 			0 0 0 2px var(--lb-signal),
 			0 0 0 3px var(--lb-ground);
-		outline: 2px solid var(--lb-ink);
 		outline-offset: 3px;
 	}
 </style>

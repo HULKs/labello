@@ -553,7 +553,7 @@ test.describe('inspect', () => {
 		await expect(marks).toHaveCount(0);
 	});
 
-	test('tabbing to the selected tile adds a separate focus frame without marks', async ({
+	test('keyboard focus stays distinct on the selected tile and its neighbor without marks', async ({
 		page
 	}) => {
 		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
@@ -569,8 +569,19 @@ test.describe('inspect', () => {
 		await expect(tile).toBeFocused();
 		expect(await frame()).not.toBe(selected);
 		await page.keyboard.press('Tab');
-		await expect(tile).not.toBeFocused();
+		const neighbor = results(page).getByRole('link', { name: 'frame_0004.png' });
+		await expect(neighbor).toBeFocused();
+		await expect(tile).toHaveAttribute('aria-current', 'true');
 		expect(await frame()).toBe(selected);
+		// Shape must distinguish focus even when the palette uses identical colors.
+		await expect(neighbor).toHaveCSS('outline-style', 'dashed');
+		await expect(neighbor).toHaveCSS('outline-offset', '1px');
+		await expect(tile).not.toHaveCSS('outline-style', 'dashed');
+		await page.keyboard.press('Shift+Tab');
+		await expect(tile).toBeFocused();
+		await expect(tile).toHaveCSS('outline-style', 'dashed');
+		await expect(tile).toHaveCSS('outline-offset', '3px');
+		await expect(neighbor).not.toHaveCSS('outline-style', 'dashed');
 	});
 
 	test('selection and keyboard focus leave edge annotations visible on the last tile in a row', async ({

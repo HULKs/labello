@@ -613,8 +613,9 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   The thumbnail shows only geometry, including on hover and keyboard focus.
   Class names and glyphs appear in the open image. A black rim separates
   the colored strokes from busy backgrounds. All keypoints draw above the
-  boxes and bones. Selection and keyboard focus use separate frames outside
-  the image so marks along the edges remain visible.
+  boxes and bones. A solid frame marks selection. A dashed frame follows
+  keyboard focus, even when it moves to a different thumbnail. Both frames
+  sit outside the image so marks along the edges remain visible.
   Workflow and class filters narrow these marks. Toggle them with **Show annotations on thumbnails**.
   Each link keeps its filename and an accessible count of all matching marks
   even when the preview reaches its
