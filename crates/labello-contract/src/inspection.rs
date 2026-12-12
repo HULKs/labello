@@ -79,6 +79,8 @@ pub struct InspectionNavigator {
     pub seek: String,
     pub position: Option<u32>,
     pub groups: Vec<InspectionGroup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aspect_ratios: Vec<f32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

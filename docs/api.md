@@ -505,6 +505,12 @@ group list. Pass `seek` and zero-based `offset` together with the same filters
 and order to read a window directly. Neither form combines with `cursor`.
 Stale tokens follow the same 409 contract as cursors.
 
+When both `navigator=true` and `previews=true` are set, a nonempty result
+includes `navigator.aspectRatios`. This array gives the width divided by the
+height of each matching image in display order, across all pages. Members can
+lay out the grid before the thumbnails arrive. Exact pixel dimensions and
+paths remain data-admin columns. Offset and cursor reads omit this array.
+
 With `previews=true` each tile carries a `preview` of committed visible
 annotations. This applies whole-image overlap suppression before the workflow
 and class filters. Other filters select images. The preview includes a total

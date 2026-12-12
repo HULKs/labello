@@ -2857,6 +2857,7 @@ export interface components {
             };
         };
         InspectionNavigator: {
+            aspectRatios?: number[];
             groups: components["schemas"]["InspectionGroup"][];
             /** Format: uint32 */
             position?: number | null;

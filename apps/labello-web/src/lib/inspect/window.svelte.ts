@@ -54,8 +54,16 @@ export class InspectWindow {
 		const end = Math.floor(Math.min(last, (this.total ?? 1) - 1) / this.pageSize);
 		return Array.from({ length: Math.max(0, end - start + 1) }, (_, i) => start + i);
 	}
-	ensure(first: number, last: number) {
+	ensure(first: number, last: number, priority = first) {
 		this.#wanted = this.#range(first, last);
+		// A justified row can straddle two pages. Fetch the destination before
+		// the preceding page, which may contain only offscreen neighbours.
+		const page = Math.floor(priority / this.pageSize);
+		const index = this.#wanted.indexOf(page);
+		if (index > 0) {
+			this.#wanted.splice(index, 1);
+			this.#wanted.unshift(page);
+		}
 		this.#pump();
 	}
 	pin(index: number) {

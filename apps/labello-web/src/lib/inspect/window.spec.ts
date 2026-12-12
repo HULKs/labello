@@ -78,6 +78,16 @@ describe('inspect result window', () => {
 		expect(win.pages.size).toBe(3);
 	});
 
+	it('fetches the jump destination before the overscan page above it', async () => {
+		const { fetch, calls } = server(100);
+		const win = new InspectWindow(fetch, { pageSize: 10 });
+		win.reset();
+		await vi.waitFor(() => expect(win.total).toBe(100));
+		win.ensure(88, 99, 99);
+		await vi.waitFor(() => expect(win.tile(88)).toBeDefined());
+		expect(calls).toEqual([null, '90', '80']);
+	});
+
 	it('reloads an evicted page by rank without walking from the top', async () => {
 		const { fetch, calls } = server(100);
 		const win = new InspectWindow(fetch, { pageSize: 10, retainPages: 2 });

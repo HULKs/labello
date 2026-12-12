@@ -42,6 +42,7 @@ struct Summary {
 
 #[derive(Debug)]
 struct Entry {
+    aspect_ratio: f32,
     hash: String,
     keys: [String; 3],
     searchable: Vec<String>,
@@ -89,6 +90,7 @@ impl Entry {
             .min()
             .unwrap_or("");
         Self {
+            aspect_ratio: image.width as f32 / image.height.max(1) as f32,
             keys: [path.clone(), last, status.to_owned()],
             hash: image.blake3.clone(),
             searchable: [
@@ -350,6 +352,7 @@ impl DatasetRepository {
             seek: token,
             position: None,
             groups: Vec::new(),
+            aspect_ratios: Vec::new(),
         });
         let mut total = index.counts.get(&binding).copied();
         const STRIDE: usize = 50;
@@ -362,8 +365,15 @@ impl DatasetRepository {
             };
             let mut anchors = Vec::new();
             let mut count = 0usize;
-            for (key, id) in iter.filter(|(_, id)| matches(&index.entries[id])) {
+            for (key, id) in iter {
+                let entry = &index.entries[id];
+                if !matches(entry) {
+                    continue;
+                }
                 if let Some(directory) = &mut directory {
+                    if previews {
+                        directory.aspect_ratios.push(entry.aspect_ratio);
+                    }
                     if locate.as_deref() == Some(id.as_str()) {
                         directory.position = Some(count as u32);
                     }

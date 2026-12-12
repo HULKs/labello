@@ -54,22 +54,28 @@
 	const padding = $derived(width < 600 ? 8 : 16);
 	const inner = $derived(Math.max(0, width - padding * 2 - (rail ? 44 : 0)));
 	const compactTable = $derived(view === 'table' && inner < 560);
-	const columns = $derived(
-		view === 'grid' ? Math.max(1, Math.floor((inner + gap) / (inner < 560 ? 104 : 192))) : 1
-	);
-	const tileWidth = $derived(Math.max(0, (inner - gap * (columns - 1)) / columns));
+	// Use the original density as a target. The actual row breaks follow the images.
+	const density = $derived(Math.max(1, Math.floor((inner + gap) / (inner < 560 ? 104 : 192))));
 	const rowHeight = $derived(
-		view === 'grid' ? Math.round(tileWidth * 0.75) + gap : compactTable ? 60 : 44
+		view === 'grid' ? Math.max(80, ((inner + gap) / density - gap) * 0.75) : compactTable ? 60 : 44
 	);
 	const groups = $derived(
 		view === 'grid' && sort === 'status' ? (win.navigator?.groups ?? []) : []
 	);
 	const header = $derived(groups.length ? 44 : 0);
-	const layout = $derived(timeline(groups, total, columns, rowHeight, header));
-	const first = $derived(layout.at(scrollTop));
-	const last = $derived(Math.min(total - 1, layout.at(scrollTop + height) + columns - 1));
-	const start = $derived(Math.max(0, first - columns * 2));
-	const end = $derived(Math.min(total - 1, last + columns * 2));
+	const layout = $derived(
+		timeline(
+			total,
+			inner,
+			rowHeight,
+			view === 'grid' ? { groups, header, gap, ratios: win.navigator?.aspectRatios } : undefined
+		)
+	);
+	const inset = $derived(view === 'grid' && !header ? padding : 0);
+	const first = $derived(layout.at(scrollTop - inset));
+	const last = $derived(layout.at(scrollTop + height - inset, true));
+	const start = $derived(layout.at(scrollTop - inset - 2 * rowHeight));
+	const end = $derived(layout.at(scrollTop + height - inset + 2 * rowHeight, true));
 	const indexes = $derived(
 		Array.from({ length: Math.max(0, end - start + 1) }, (_, i) => start + i)
 	);
@@ -86,7 +92,7 @@
 	}
 	let target = $state<number>();
 	const current = $derived(
-		target ?? (scrollTop > 0 && scrollTop + height >= layout.height - 1 ? total : first + 1)
+		target ?? (scrollTop > 0 && scrollTop + height >= layout.height + inset - 1 ? total : first + 1)
 	);
 	let moving = $state(false);
 	let timer: ReturnType<typeof setTimeout>;
@@ -110,7 +116,8 @@
 			untrack(() => win.ensure(0, -1));
 			return;
 		}
-		untrack(() => win.ensure(from, to));
+		const priority = current - 1;
+		untrack(() => win.ensure(from, to, priority));
 	});
 	$effect(() => {
 		if (!width) return;
@@ -119,7 +126,9 @@
 		if (view === 'grid' && !moving)
 			for (const i of indexes) {
 				const tile = win.tile(i);
-				if (tile) (i >= first && i <= last ? visible : around).push(tile.imageId);
+				if (!tile) continue;
+				if (i === current - 1) visible.unshift(tile.imageId);
+				else (i >= first && i <= last ? visible : around).push(tile.imageId);
 			}
 		untrack(() => thumbnails.want([...visible, ...around]));
 	});
@@ -128,41 +137,39 @@
 			scroller.scrollTop = scrollTop;
 	});
 	export function reveal(index: number) {
-		if (!scroller || index < 0 || !width || !total) return;
-		const y = layout.position(index).top + (view === 'grid' && !header ? padding : 0);
-		if (y < scroller.scrollTop + header) scroller.scrollTop = Math.max(0, y - header);
-		else if (y + rowHeight > scroller.scrollTop + height)
-			scroller.scrollTop = y + rowHeight - height;
+		if (!scroller || index < 0 || index >= total || !width) return;
+		const box = layout.position(index);
+		const y = box.top + inset;
+		if (y < scroller.scrollTop + header || box.height > height - header)
+			scroller.scrollTop = Math.max(0, y - header);
+		else if (y + box.height > scroller.scrollTop + height)
+			scroller.scrollTop = y + box.height - height;
 		scrollTop = scroller.scrollTop;
 	}
 	export function seek(index: number) {
-		if (!scroller) return;
-		const section = layout.group(index);
+		if (!scroller || index < 0 || index >= total) return;
 		scroller.scrollTop =
-			index === total - 1
-				? layout.height
-				: section.start === index
-					? section.top
-					: layout.position(index).top - header;
+			index === total - 1 ? layout.height + inset : layout.position(index).top - header;
 		scroll();
 		target = index + 1;
 	}
-	let previousColumns = 0;
 	let previousLayout: typeof layout | undefined;
 	$effect(() => {
 		const index = focusIndex;
 		const next = layout;
 		if (!width || !height || !total) return;
 		untrack(() => {
-			target = undefined;
-			if (index >= 0) reveal(index);
-			else if (previousLayout && previousColumns !== columns) seek(previousLayout.at(scrollTop));
+			if (index >= 0) {
+				target = undefined;
+				reveal(index);
+			} else if (previousLayout && previousLayout !== next) {
+				seek(target === undefined ? previousLayout.at(scrollTop - inset) : target - 1);
+			}
 			previousLayout = next;
-			previousColumns = columns;
 		});
 	});
 	// A compact drawer or a full-width grid can mount at a different
-	// column count. Focus only after the actual destination row is rendered.
+	// row width. Focus only after the actual destination row is rendered.
 	$effect(() => {
 		const id = restore;
 		if (!id || !width || !height || focusIndex < 0 || win.tile(focusIndex)?.imageId !== id) return;
@@ -222,9 +229,9 @@
 					<li
 						class="absolute"
 						style:top="{pos.top}px"
-						style:left="{pos.column * (tileWidth + gap)}px"
-						style:width="{tileWidth}px"
-						style:height="{rowHeight - (view === 'grid' ? gap : 0)}px"
+						style:left="{pos.left}px"
+						style:width="{pos.width}px"
+						style:height="{pos.height}px"
 						aria-setsize={total}
 						aria-posinset={index + 1}
 					>
@@ -341,7 +348,9 @@
 		<Scrubber
 			value={current}
 			max={total}
-			label={header ? statusLabel(layout.group(current - 1).label) : undefined}
+			label={header
+				? statusLabel(groups.findLast((g) => g.start < current)?.label ?? '')
+				: undefined}
 			{stops}
 			onseek={seek}
 		/>

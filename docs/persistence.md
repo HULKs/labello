@@ -574,8 +574,8 @@ No persisted artifact, schema, polling interval or browser behavior changes.
 
 The ordered inspection index is process-local and rebuildable. Its membership
 comes exclusively from active image records. It maintains three sort orders,
-workflow and class summaries, and event actor/action/time tuples. It retains
-no geometry. An event commit or repair marks its image dirty before publication.
+image aspect ratios from the index, workflow and class summaries, and event
+actor/action/time tuples. It retains no annotation geometry. An event commit or repair marks its image dirty before publication.
 Configuration and image-index writes invalidate the full order. A reader
 coalesces rebuilds, checks for intervening mutations, then publishes a fresh
 generation and discards the previous count cache. Each generation holds at

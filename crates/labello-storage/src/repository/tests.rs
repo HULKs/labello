@@ -1401,7 +1401,10 @@ async fn inspection_seek_is_filter_and_generation_bound_and_locates_across_pages
         images_by_hash: (0..251)
             .map(|i| {
                 let hash = blake3::hash(i.to_string().as_bytes()).to_hex().to_string();
-                (hash.clone(), image_record(&format!("frame_{i:03}"), &hash))
+                let mut record = image_record(&format!("frame_{i:03}"), &hash);
+                record.width = if i == 47 { 300 } else { 800 };
+                record.height = 600;
+                (hash, record)
             })
             .collect(),
         ..Default::default()
@@ -1412,6 +1415,7 @@ async fn inspection_seek_is_filter_and_generation_bound_and_locates_across_pages
             &metadata,
             InspectionQuery {
                 navigator: true,
+                previews: true,
                 locate: Some("frame_047".into()),
                 descending: true,
                 ..Default::default()
@@ -1422,6 +1426,22 @@ async fn inspection_seek_is_filter_and_generation_bound_and_locates_across_pages
         .unwrap();
     let nav = first.navigator.unwrap();
     assert_eq!(nav.position, Some(203));
+    assert_eq!(nav.aspect_ratios.len(), 251);
+    assert_eq!(nav.aspect_ratios[203], 0.5);
+    let filtered = repo
+        .ordered_inspection(
+            &metadata,
+            InspectionQuery {
+                navigator: true,
+                previews: true,
+                search: "frame_047".into(),
+                ..Default::default()
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered.navigator.unwrap().aspect_ratios, [0.5]);
     let mut query = InspectionQuery {
         seek: Some(nav.seek),
         offset: Some(203),
@@ -1432,6 +1452,7 @@ async fn inspection_seek_is_filter_and_generation_bound_and_locates_across_pages
         .ordered_inspection(&metadata, query.clone(), false)
         .await
         .unwrap();
+    assert!(page.navigator.is_none());
     assert_eq!(page.items.len(), 48);
     assert_eq!(page.items[0].image_id, "frame_047");
     query.search = "different".into();

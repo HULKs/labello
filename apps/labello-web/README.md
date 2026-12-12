@@ -541,6 +541,12 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   Up/Down, Home or End, or open the count to jump to a one-based position.
   Status order groups images by the first status in lexical order across
   configured workflows. Path order uses a continuous grid.
+- **Justified rows.** The grid and viewer navigator lay out uncropped images
+  from the first response's ordered aspect ratios. Each row has a common
+  height and variable widths. A short last row stays left aligned. Very
+  narrow images keep a 44 px hit area. `inspect/timeline.ts` builds a row
+  index when the width or catalog changes. Scrolling and jumping look up
+  rows by pixel or image position even when their page is absent.
 - **Bounded window.** `inspect/window.svelte.ts` requests positions in the
   filtered order with a generation-bound seek token. It keeps eight pages of
   50 tiles by default, protecting the visible range, selection and neighbours.

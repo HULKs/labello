@@ -17502,6 +17502,13 @@
       "InspectionNavigator": {
         "type": "object",
         "properties": {
+          "aspectRatios": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            }
+          },
           "groups": {
             "type": "array",
             "items": {

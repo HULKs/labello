@@ -432,6 +432,13 @@ async fn annotation_pages_preserve_visibility_groups_and_configuration_revision(
     let tile = &gallery["items"][0];
     assert!(tile.get("admin").is_none());
     assert_eq!(gallery["navigator"]["position"], 0);
+    assert_eq!(
+        gallery["navigator"]["aspectRatios"].as_array().unwrap().len(),
+        gallery["items"].as_array().unwrap().len()
+    );
+    let (status, table) = read("/datasets/ds/inspect?navigator=true").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(table["navigator"].get("aspectRatios").is_none());
     assert_eq!(gallery["navigator"]["groups"][1]["label"], "");
     assert_eq!(tile["preview"]["count"], 2);
     assert_eq!(tile["preview"]["marks"][0]["kind"], "pose");
