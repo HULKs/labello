@@ -97,7 +97,11 @@
 		{#snippet overlay(frame: ToolFrame)}
 			{#if source.phase === 'ready' && matches && items.length}
 				<div role="group" aria-label="Committed annotations" class="absolute inset-0">
-					<svg class="absolute inset-0 size-full overflow-visible" focusable="false">
+					<svg
+						role="presentation"
+						class="absolute inset-0 size-full overflow-visible"
+						focusable="false"
+					>
 						{#each items as item, index (item.mark.annotationId)}
 							{@const mark = item.mark}
 							{@const entry = palette?.byId.get(mark.classId)}

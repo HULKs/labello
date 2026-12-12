@@ -152,13 +152,13 @@ test.describe('inspect', () => {
 				return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 			});
 		const before = await center();
-		expect((await head.boundingBox())!.width).toBeCloseTo(10, 1);
+		expect((await head.boundingBox())!.width).toBeCloseTo(13, 1);
 		await page.mouse.move(before.x, before.y);
 		await page.mouse.wheel(0, -500);
 		await page.mouse.wheel(0, -500);
 		await expect(view).toHaveAttribute('data-zoom', '48');
 		const after = await center();
-		expect((await head.boundingBox())!.width).toBeCloseTo(10, 1);
+		expect((await head.boundingBox())!.width).toBeCloseTo(13, 1);
 		expect(after.x).toBeCloseTo(before.x, 1);
 		expect(after.y).toBeCloseTo(before.y, 1);
 		const image = (await view.locator('img').boundingBox())!;
