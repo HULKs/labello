@@ -609,10 +609,13 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   separate canvas draws committed boxes and poses in the class palette.
   Its resolution follows the displayed tile size and device pixel ratio.
   Visible points are filled circles and occluded points are hollow diamonds.
-  Hover or focus a thumbnail to see class glyphs and names above the marks.
-  Box corners stay clear.
+  The thumbnail shows only geometry, including on hover and keyboard focus.
+  Class names and glyphs appear in the open image. A black rim separates
+  the colored strokes from busy backgrounds. All keypoints draw above the
+  boxes and bones. Focus adds a second frame to a selected tile.
   Workflow and class filters narrow these marks. Toggle them with **Show annotations on thumbnails**.
-  The count covers all matching marks even when the preview reaches its
+  Each link keeps its filename and an accessible count of all matching marks
+  even when the preview reaches its
   [drawing budget](../../docs/api.md#dataset-inspection-and-return-to-review).
 - **Image detail.** The shared viewport shows the Data Saver preview with
   **Fit** and **Load original detail** (`L`). **Next image** (`J`) and

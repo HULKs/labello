@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { InspectionPage } from '../src/lib/api/contract';
 import { contentOverflow, viewports } from './viewports.js';
 
 const results = (page: Page) => page.getByTestId('inspect-results');
@@ -476,22 +477,76 @@ test.describe('inspect', () => {
 				.toBe(true);
 		}
 		await checkResolution();
-		const classes = tile.getByTestId('thumbnail-classes');
-		await expect(classes).toHaveCSS('opacity', '0');
-		await tile.hover();
-		await expect(classes).toHaveCSS('opacity', '1');
-		await expect(tile.locator('[data-glyph]')).toHaveCount(1);
-		await expect(tile.getByText('Robot', { exact: true })).toBeVisible();
-		await page.mouse.move(0, 0);
-		await expect(classes).toHaveCSS('opacity', '0');
-		await results(page).getByRole('link', { name: 'frame_0002.png' }).press('Tab');
-		await expect(tile).toBeFocused();
-		await expect(classes).toHaveCSS('opacity', '1');
 		await tile.press('Enter');
 		await expect(detail(page)).toBeVisible();
 		await checkResolution();
 		await page.getByRole('separator', { name: 'Image list width' }).press('End');
 		await checkResolution();
+	});
+
+	test('a narrow multi-class tile keeps the marks clear on hover and keyboard focus', async ({
+		page
+	}) => {
+		await page.addInitScript(() => {
+			const send = window.fetch.bind(window);
+			window.fetch = async (input, init) => {
+				const response = await send(input, init);
+				if (
+					!(input instanceof Request) ||
+					!new URL(input.url).pathname.endsWith('/robots/inspect') ||
+					!response.ok
+				)
+					return response;
+				const data = (await response.json()) as InspectionPage;
+				if (data.navigator)
+					data.navigator.aspectRatios = data.items.map((_, i) => (i === 1 ? 0.05 : 1.5));
+				const preview = data.items[1]!.preview!;
+				preview.marks.push({ kind: 'box', classId: 'ball', bounds: [0.6, 0.2, 0.3, 0.4] });
+				preview.count++;
+				return Response.json(data);
+			};
+		});
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
+		const tile = results(page).getByRole('link', { name: 'frame_0002.png' });
+		const marks = tile.getByTestId('thumbnail-marks');
+		await expect(marks).toBeVisible();
+		expect((await tile.boundingBox())!.width).toBeLessThan(48);
+		await expect(tile).toHaveAccessibleDescription('3 annotations');
+		const checkMarks = async () => {
+			await expect(marks).toBeVisible();
+			await expect(tile.locator('[data-glyph]')).toHaveCount(0);
+			await expect(tile).not.toContainText(/Robot|Ball/);
+			await expect(page.getByRole('tooltip')).toHaveCount(0);
+		};
+		await tile.hover();
+		await checkMarks();
+		await page.mouse.move(0, 0);
+		await results(page).getByRole('link', { name: 'frame_0001.png' }).press('Tab');
+		await expect(tile).toBeFocused();
+		await checkMarks();
+		await page.getByRole('button', { name: 'Show annotations on thumbnails' }).click();
+		await expect(tile).toHaveAccessibleDescription('');
+		await expect(marks).toHaveCount(0);
+	});
+
+	test('tabbing to the selected tile adds a separate focus frame without marks', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
+		await page.getByRole('button', { name: 'Show annotations on thumbnails' }).click();
+		const tile = results(page).getByRole('link', { name: 'frame_0003.png' });
+		await tile.click();
+		await expect(tile).toHaveAttribute('aria-current', 'true');
+		await expect(tile.getByTestId('thumbnail-marks')).toHaveCount(0);
+		const frame = () => tile.evaluate((node) => getComputedStyle(node, '::after').boxShadow);
+		const selected = await frame();
+		expect(selected).not.toBe('none');
+		await results(page).getByRole('link', { name: 'frame_0002.png' }).press('Tab');
+		await expect(tile).toBeFocused();
+		expect(await frame()).not.toBe(selected);
+		await page.keyboard.press('Tab');
+		await expect(tile).not.toBeFocused();
+		expect(await frame()).toBe(selected);
 	});
 
 	test('gives the open image most of the space and remembers a resized list', async ({ page }) => {

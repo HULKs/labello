@@ -19,7 +19,7 @@ code or this page, the code and this page apply.
   Keep annotation colors, glyphs and the black halo consistent across themes.
 - Show a state in the chrome with a shape and a word. On the image, state changes
   only the stroke form: solid, dashed, dotted or dash-dot. Draw class colors over
-  a black halo, always with their glyph.
+  a black halo. Pair class labels with their glyphs.
 - Configure each administrative operation in one panel with suggested values,
   live validation and one action button. Show counts, warnings and losses inline.
   Keep dry runs, plans and publication steps internal.
@@ -55,9 +55,10 @@ left, selection details on the right and the primary decision in the work bar.
   independently from 1024 px. Narrower screens use drawers.
 - A class glyph belongs with the class label in Inspect. Keep box corners
   clear so only keypoints look like points. Use the same point shapes and
-  halo as the work canvas. In the timeline, draw at display resolution and
-  show class labels on hover and keyboard focus. Keep the position rail
-  centered between the thumbnails and the image.
+  halo as the work canvas. Timeline thumbnails show only geometry at display
+  resolution, with the filename and count accessible on the link. Keep
+  keyboard focus visually distinct from selection and center the position
+  rail between the thumbnails and the image.
 
 ## State and safety
 

@@ -51,6 +51,7 @@
 		restore?: string;
 		onrestore?: () => void;
 	} = $props();
+	const listId = $props.id();
 	const gap = 5;
 	let scroller = $state<HTMLElement>();
 	let width = $state(0),
@@ -290,20 +291,22 @@
 						aria-posinset={index + 1}
 					>
 						{#if tile}
+							{@const count = view === 'grid' && showMarks ? tile.preview?.count : undefined}
+							{#if count}<span id="{listId}-marks-{index}" hidden>
+									{copy.annotated(count)}
+								</span>{/if}
 							<!-- eslint-disable svelte/no-navigation-without-resolve -- hrefFor resolves the route -->
 							<a
 								href={hrefFor(tile.imageId)}
 								onclick={(event) => open(event, tile)}
 								aria-current={selected === tile.imageId ? 'true' : undefined}
+								aria-describedby={count ? listId + '-marks-' + index : undefined}
 								data-image-id={tile.imageId}
 								class={cn(
 									'group relative flex size-full flex-col overflow-hidden rounded-[3px]',
 									beside ? 'outline-offset-[-2px]' : 'outline-offset-2',
 									view === 'grid' ? 'bg-lb-raised' : 'justify-center border-b border-lb-rule px-2',
-									selected === tile.imageId &&
-										(beside
-											? 'after:pointer-events-none after:absolute after:inset-0 after:rounded-[3px] after:inset-ring-2 after:inset-ring-lb-signal'
-											: 'ring-2 ring-lb-signal')
+									selected === tile.imageId && (beside ? 'selected-tile' : 'ring-2 ring-lb-signal')
 								)}
 							>
 								<!-- eslint-enable svelte/no-navigation-without-resolve -->
@@ -311,7 +314,6 @@
 									{#key tile.imageId}
 										<Preview
 											fileName={tile.fileName}
-											selected={selected === tile.imageId}
 											visible={index >= first && index <= last}
 											thumbnail={thumbnails.states.get(tile.imageId)}
 											preview={tile.preview}
@@ -411,3 +413,22 @@
 		/>
 	{/if}
 </div>
+
+<style>
+	/* Keep selection inside the clipped scroller. Keyboard focus adds a
+	   separate light frame with a dark gap, even on a matching class color. */
+	.selected-tile::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		pointer-events: none;
+		box-shadow: inset 0 0 0 2px var(--lb-signal);
+	}
+	.selected-tile:focus-visible::after {
+		box-shadow:
+			inset 0 0 0 2px var(--lb-signal),
+			inset 0 0 0 4px black,
+			inset 0 0 0 6px white;
+	}
+</style>

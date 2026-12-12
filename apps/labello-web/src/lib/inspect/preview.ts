@@ -88,7 +88,9 @@ export function rasterize(
 		ctx.stroke(path);
 	};
 
-	const box = palette.strokes.context;
+	// A full two-pixel color stroke over a black rim remains legible even
+	// when the background alternates between bright and dark details.
+	const outline = palette.strokes.saved;
 	const pose = poseForms.context;
 	// As in the open image, boxes stay behind keypoints regardless of wire order.
 	for (const mark of preview.marks) {
@@ -99,8 +101,8 @@ export function rasterize(
 		stroke(
 			path,
 			palette.byId.get(mark.classId)?.color ?? defaultClassColors[0],
-			box.stroke,
-			box.halo
+			outline.stroke,
+			outline.halo
 		);
 	}
 	for (const mark of preview.marks) {
@@ -114,7 +116,12 @@ export function rasterize(
 			bones.moveTo(from[0] * w, from[1] * h);
 			bones.lineTo(to[0] * w, to[1] * h);
 		}
-		stroke(bones, color, pose.edge, pose.edgeHalo);
+		stroke(bones, color, outline.stroke, outline.halo);
+	}
+	// A second pose's bones must not cover an earlier pose's keypoints.
+	for (const mark of preview.marks) {
+		if (mark.kind !== 'pose') continue;
+		const color = palette.byId.get(mark.classId)?.color ?? defaultClassColors[0];
 		for (const [x, y, visible] of mark.points) {
 			if (!visible) {
 				stroke(new Path2D(diamondPath(x * w, y * h, pose.diamond)), color, 2, 4);
