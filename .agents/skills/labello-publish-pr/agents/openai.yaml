@@ -1,0 +1,4 @@
+interface:
+  display_name: "Labello Publish PR"
+  short_description: "Publish a scoped Labello PR against its real base"
+  default_prompt: "Use $labello-publish-pr to publish this scoped change and follow the requested CI and draft lifecycle."

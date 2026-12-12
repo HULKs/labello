@@ -17,11 +17,9 @@ ordinary permissions and same-filesystem atomic rename. Import also probes Linux
 beneath-open, file/directory sync, and atomic no-replace publication. Run one
 server per data root, including on shared filesystems.
 
-Serve the complete Trunk distribution separately behind TLS. Enable secure
-cookies, disable local admin login, restrict exact browser origins, and keep
-callback hostnames consistent. The public `labello.client.json` may be replaced
-without rebuilding WASM; it is fetched with no-store after reload. A missing file
-must return 404 rather than `index.html`. See [configuration](configuration.md).
+Serve the web client and the API from one public origin behind TLS. Enable secure
+cookies, disable local admin login and restrict exact browser origins. See
+[configuration](configuration.md).
 
 Restrict log access and retention: even safe IDs and aggregate activity reveal
 operational information.
@@ -176,7 +174,8 @@ unsupported.
 
 ## Upgrades and rollback
 
-The current persistence schema is version 3. The code accepts supported version
+New datasets use version 3. For a v4 cutover, follow the
+[rehearsal and admission procedure](deployment.md#rehearse-and-admit-a-v4-dataset). The code accepts supported version
 2 artifacts and migrates dataset configuration, image indexes, generated
 schema, keybindings, and state caches through a durable migration journal.
 Event logs remain authoritative and are upcast during replay.
@@ -186,7 +185,7 @@ For a manual upgrade outside the supported release workflow:
 1. Read release notes and confirm the supported source schema and version hop.
 2. Complete and verify a full-root backup.
 3. Stop the old server gracefully.
-4. Replace the server and separately built WASM assets.
+4. Replace the server and the web client with the same release.
 5. Start one server process and allow migrations to complete.
 6. Inspect logs, then verify authentication and representative datasets before
    admitting traffic.
@@ -302,7 +301,6 @@ Cache storage is finite and evicts old entries. A corrupt entry regenerates.
 Requests wait in separate bounded thumbnail and foreground queues; a full queue
 or unavailable cache produces an error. With at least two workers, thumbnails
 leave one slot available for foreground work. See [preview limits](configuration.md#image-preview-limits).
-Working-image loads use Data Saver and never automatically fetch a larger representation.
 Logs contain only static preview failure categories, never encoded bytes,
 source paths, or decoder text.
 
@@ -312,32 +310,36 @@ an active cache lock or edit cache entries while the service runs. A second
 owner, unexpected files, or unsafe paths fail closed; fix the directory while
 stopped. Derived cache loss never requires restoring authoritative dataset data.
 
-### Working-image Data saver previews
+### Working-image previews
 
-Working views always use the versioned 1280-pixel quality-80 WebP cache profile,
-including annotation, review, migration, retries and upcoming-image prefetch.
-There is no quality selector or original-detail action. Previous browser quality
-preferences are ignored. A failed load exposes Retry image load; it never
-transfers Standard, legacy RGBA or original bytes as a fallback.
+Annotate, Review and Inspect open the versioned 1280-pixel, quality-80 WebP profile.
+**Load original detail** fetches the original for that view only. Labello never fetches
+it automatically.
 
 Original dimensions remain authoritative for annotation coordinates. Superseded
-image transfers are cancelled where possible; bytes already transferred still
-count against data use. Assignment claims finish independently so unused claims
-can be released, and already-started server workers finish within their configured
-bounds. Network loss retains the documented draft-recovery limitations and does
-not add offline annotation or conflict resolution.
+transfers are cancelled where possible, and started server workers finish within their
+configured bounds.
+
+The Inspect navigator requests at most three 256-pixel thumbnails at a time and
+none while the selected image's preview is on its way. It keeps ready thumbnails
+in memory for the current account and dataset only. The ready-URL count is bounded
+by the larger of 240 or the unique rendered tile count. Rendered tiles stay pinned;
+shrinking the window immediately evicts older unshown tiles to that bound. The server's `no-store`
+responses are not cached by the browser. Each thumbnail request still reads
+and verifies its source image on the server, even on a preview cache hit.
+
+Thumbnail generation or a verified disk hit also produces an in-memory
+ThumbHash, bounded by the preview entry limit. Inspect includes available
+hashes only when a background worker is free and the sources can be verified
+within a 16 MiB source budget per page. Cold or busy reads can show neutral
+tiles until the thumbnails arrive. The viewer can preload the previous and
+next Data Saver previews after the current image has loaded.
 
 ## Login and session recovery
 
-The login page discovers methods and checks the session separately; each failed
-request has its own retry. A current API 401 coalesces a session recheck. Valid
-sessions retain role-denial errors; expired sessions retain drafts for their
-original account. Changing endpoint clears account/dataset/import ownership.
-See [getting started](getting-started.md#connect-and-sign-in) and
-[draft recovery](annotation.md#drafts-feedback-and-connection-state).
-
-Raw browser upload failures also request session revalidation because their
-adapters lack structured HTTP status. Local folder-selection errors do not.
+A 401 makes the client check the session again. An expired session keeps device drafts
+for their original account. See [getting started](getting-started.md#connect-and-sign-in)
+and [draft recovery](annotation.md#saved-work-tabs-and-recovery).
 
 ## OAuth cookie-path rollout
 
@@ -388,8 +390,13 @@ Every HTTP response includes `x-request-id`. Request completion logs contain
 the same ID, HTTP method, matched route template, status, and latency. Browser
 API errors include the request ID in their displayed message.
 
-The WASM development build writes startup and API diagnostics to the browser
-console at `DEBUG` and above. Release builds report only warnings and errors.
+For a role-queue latency investigation enable
+`labello_storage::role_queue_timing=debug` in the log filter. Hits report
+a bounded outcome and cache generation. Misses that scan report generations
+at lookup, lock acquisition and completion, plus microseconds waiting for the
+refresh lock, collecting image states, and ranking/storing the result. These
+elapsed intervals include scheduler delays. The default INFO filter skips
+the timing clock reads and events.
 
 ## Event levels
 
@@ -504,3 +511,7 @@ Persistent inference workers retain model memory between requests. Size
 each with the limits described in the prelabel guide. Session eviction and idle
 expiry do not delete hints. Restarting discards compiled sessions and interrupts
 active runs; completed results remain reusable when the administrator retries.
+
+Treat workspace tokens as credentials. Keep them out of URLs, browser logs,
+telemetry and support captures. Back up workspace verifiers with the matching
+event histories and auth store as described in [persistence](persistence.md#workspace-lease-bindings).

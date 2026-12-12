@@ -5,6 +5,7 @@ const ASSIGNMENT_AVAILABILITY_CACHE_TTL: Duration = Duration::from_secs(30);
 pub(crate) type AssignmentAvailabilityCacheKey = (UserId, String);
 
 #[derive(Clone, Debug)]
+#[cfg(test)]
 struct CachedAssignmentAvailability {
     generation: u64,
     cached_at: Instant,
@@ -14,7 +15,9 @@ struct CachedAssignmentAvailability {
 #[derive(Debug, Default)]
 pub(crate) struct AssignmentAvailabilityCache {
     generation: AtomicU64,
+    #[cfg(test)]
     values: AsyncMutex<BTreeMap<AssignmentAvailabilityCacheKey, CachedAssignmentAvailability>>,
+    #[cfg(test)]
     refresh: AsyncMutex<()>,
     workflow_values:
         AsyncMutex<BTreeMap<AssignmentAvailabilityCacheKey, CachedWorkflowAvailability>>,
@@ -30,7 +33,7 @@ struct CachedWorkflowAvailability {
     generation: u64,
     cached_at: Instant,
     expires_at: Option<labello_domain::Timestamp>,
-    workflows: Vec<labello_domain::WorkflowAvailability>,
+    workflows: crate::assignment::RoleQueues,
 }
 
 #[cfg(test)]
@@ -45,7 +48,7 @@ impl AssignmentAvailabilityCache {
         &self,
         key: &AssignmentAvailabilityCacheKey,
         generation: u64,
-    ) -> Option<Vec<labello_domain::WorkflowAvailability>> {
+    ) -> Option<crate::assignment::RoleQueues> {
         let values = self.workflow_values.lock().await;
         let cached = values.get(key)?;
         if cached.generation != generation
@@ -77,7 +80,7 @@ impl AssignmentAvailabilityCache {
         key: AssignmentAvailabilityCacheKey,
         generation: u64,
         expires_at: Option<labello_domain::Timestamp>,
-        workflows: Vec<labello_domain::WorkflowAvailability>,
+        workflows: crate::assignment::RoleQueues,
     ) {
         let mut values = self.workflow_values.lock().await;
         if self.generation() != generation {
@@ -106,6 +109,7 @@ impl AssignmentAvailabilityCache {
         self.generation.load(Ordering::Acquire)
     }
 
+    #[cfg(test)]
     pub(crate) async fn lookup_batch(
         &self,
         keys: &[AssignmentAvailabilityCacheKey],
@@ -157,10 +161,12 @@ impl AssignmentAvailabilityCache {
         Some(batch)
     }
 
+    #[cfg(test)]
     pub(crate) async fn lock_refresh(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.refresh.lock().await
     }
 
+    #[cfg(test)]
     pub(crate) async fn store_batch_if_current(
         &self,
         scan_generation: u64,
@@ -319,7 +325,7 @@ mod tests {
         let generation = cache.generation();
         cache.invalidate();
         cache
-            .workflow_store(key("annotation"), generation, None, vec![])
+            .workflow_store(key("annotation"), generation, None, Default::default())
             .await;
         assert!(
             cache
@@ -329,7 +335,7 @@ mod tests {
         );
         let generation = cache.generation();
         cache
-            .workflow_store(key("annotation"), generation, None, vec![])
+            .workflow_store(key("annotation"), generation, None, Default::default())
             .await;
         let hook = LookupBatchTestHook {
             reached: Arc::new(tokio::sync::Barrier::new(2)),

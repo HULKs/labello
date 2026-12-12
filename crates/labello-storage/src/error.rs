@@ -4,6 +4,16 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
+    #[error("unsupported stored focus rule")]
+    UnsupportedFocusRule,
+    #[error("{}", .0.message())]
+    ConversionBlocked(labello_contract::jobs::ConversionBlockerCode),
+    #[error("Conversion preview changed")]
+    StaleConversionRevision,
+    #[error("inspection cursor expired; restart from the first page")]
+    StaleInspectionCursor,
+    #[error("image changed; refresh and reconfirm the return")]
+    StaleInspectionSequence,
     #[error("io error at {path:?}: {source}")]
     Io {
         path: PathBuf,
@@ -68,6 +78,11 @@ pub enum StorageError {
 impl StorageError {
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::UnsupportedFocusRule => "unsupported_focus_rule",
+            Self::ConversionBlocked(_) => "conversion_blocked",
+            Self::StaleConversionRevision => "stale_conversion_revision",
+            Self::StaleInspectionSequence => "stale_inspection_sequence",
+            Self::StaleInspectionCursor => "stale_inspection_cursor",
             Self::Io { .. } => "storage_io",
             Self::Json { .. } => "storage_json",
             Self::TomlDecode { .. } => "storage_toml_decode",

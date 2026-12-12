@@ -53,6 +53,25 @@ impl ImageState {
                     object_group_id, ..
                 },
             ) => expected == object_group_id,
+            (
+                WorkflowItem::Object {
+                    object: WorkflowObject::Annotation { annotation_id },
+                },
+                ReviewCorrectionChange::MigrationObject {
+                    object_group_id, ..
+                },
+            ) => {
+                let Some(annotation) = self.current_annotation(annotation_id) else {
+                    return false;
+                };
+                let disposition = self
+                    .migration_dispositions
+                    .get(&annotation.task_id)
+                    .and_then(|items| items.get(object_group_id));
+                matches!(disposition.map(|d| &d.status),
+                    Some(MigrationDispositionStatus::Annotated { skeleton_annotation_id, skeleton_version })
+                    if skeleton_annotation_id == annotation_id && *skeleton_version == annotation.version)
+            }
             _ => false,
         }
     }
@@ -97,6 +116,16 @@ impl ImageState {
             .values()
             .filter(|draft| draft.task_id == *task && draft.item == *item)
             .max_by_key(|draft| draft.sequence)
+    }
+
+    pub fn workflow_preparation_needs_refresh(&self, task: &TaskId, digest: Option<&str>) -> bool {
+        match self.workflow_preparations.get(task) {
+            Some(preparation) => {
+                preparation.config_digest.as_deref() != digest
+                    && !self.workflow_item_seen(task, &WorkflowItem::Overview)
+            }
+            None => digest.is_some(),
+        }
     }
 
     pub fn workflow_item_seen(&self, task: &TaskId, item: &WorkflowItem) -> bool {
@@ -334,6 +363,11 @@ impl ImageState {
             .review_object_targets(task)?
             .into_iter()
             .filter(|target| {
+                if let Some(pass) = self.pending_cutover_review(&task.task_id)
+                    && pass.captured.contains(target)
+                {
+                    return pass.targets.contains(target);
+                }
                 !self.workflow_confirmations.values().any(|confirmation| {
                     confirmation.task_id == task.task_id
                         && self

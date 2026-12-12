@@ -2,6 +2,30 @@ use super::*;
 
 impl ImageState {
     pub fn apply_event(&mut self, event: &EventLogEntry) -> DomainResult<()> {
+        if event.schema_version == crate::POSE_SCHEMA_VERSION {
+            let mut next = self.clone();
+            next.schema_version = crate::POSE_SCHEMA_VERSION;
+            next.pose_history
+                .get_or_insert_with(Default::default)
+                .apply(event, self)?;
+            if let Some(policy) = event.bounding_box_visibility {
+                policy.validate()?;
+                next.bounding_box_visibility = Some(policy);
+            }
+            next.apply_event_payload(event)?;
+            if let EventPayload::Workflow { event } = &event.payload
+                && let crate::WorkflowEvent::AssignmentOpened { assignment, .. } = event.as_ref()
+            {
+                next.resumed_pose_drafts(&assignment.assignment_id)?;
+            }
+            *self = next;
+            return Ok(());
+        }
+        if self.schema_version == crate::POSE_SCHEMA_VERSION {
+            return Err(DomainError::InvalidSchemaArtifact(
+                "legacy event follows v4 cutover".into(),
+            ));
+        }
         if let Some(policy) = event.bounding_box_visibility
             && self.bounding_box_visibility != Some(policy)
         {
@@ -12,6 +36,12 @@ impl ImageState {
             *self = next;
             return Ok(());
         }
+        self.apply_event_payload(event)
+    }
+
+    /// Preview legacy command payloads before the repository supplies a version,
+    /// lease pin and audit ID. The commit replays the fully bound event batch.
+    pub fn preview_command_payload(&mut self, event: &EventLogEntry) -> DomainResult<()> {
         self.apply_event_payload(event)
     }
 
@@ -30,6 +60,11 @@ impl ImageState {
             });
         }
         event.validate_shape()?;
+        let target_fingerprint = event
+            .correction_task
+            .as_ref()
+            .map(|task| self.review_target_fingerprint(task));
+        let correction_input = self.correction_input(event);
         match &event.payload {
             EventPayload::Workflow { event: workflow } => {
                 self.apply_workflow_event(workflow, event)?;
@@ -40,6 +75,10 @@ impl ImageState {
                     self.workflow_review_barriers
                         .insert(task.clone(), event.event_sequence);
                 }
+            }
+            EventPayload::WorkItemsMigrated { work } => self.apply_cutover(work, event)?,
+            EventPayload::ConversionStarted { selection } => {
+                self.apply_conversion(selection, event)?
             }
             EventPayload::MigrationCompanionLinked { companion } => {
                 self.apply_migration_companion(companion)?
@@ -348,6 +387,7 @@ impl ImageState {
         for task_id in crate::review::submitted_review_tasks(event) {
             self.capture_review_round(task_id, event);
         }
+        self.advance_correction_batch(event, correction_input, target_fingerprint);
         self.observe_workflow_contribution(event);
         self.current_sequence = event.event_sequence;
         Ok(())

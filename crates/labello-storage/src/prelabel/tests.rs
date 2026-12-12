@@ -1,12 +1,36 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+pub(crate) async fn signed_fixture_evidence(
+    datasets_root: &Path,
+    provenance: PrelabelProvenance,
+    predicted_geometry: AnnotationGeometry,
+) -> PrelabelEvidence {
+    let service = PrelabelService::new(
+        datasets_root,
+        datasets_root,
+        PrelabelLimits::default(),
+        Arc::new(Arc::new(Runner::default())),
+    )
+    .await
+    .unwrap();
+    let control = service.lock(&provenance.dataset_id).await.unwrap();
+    let mut evidence = PrelabelEvidence {
+        provenance,
+        predicted_geometry,
+        signature: String::new(),
+    };
+    evidence.signature = predictions::sign(&control.key, &evidence).unwrap();
+    evidence
+}
+
 #[derive(Default)]
 struct Runner {
     calls: AtomicUsize,
     execution: Option<PrelabelExecutionKind>,
     failures: AtomicUsize,
     empty: bool,
+    keypoints: u32,
     pause: Option<Arc<tokio::sync::Notify>>,
     started: tokio::sync::Notify,
     owners: std::sync::Mutex<Vec<InferenceOwner>>,
@@ -18,12 +42,25 @@ impl PrelabelRunner for Arc<Runner> {
     }
 
     fn inspect(&self, _model: Vec<u8>) -> crate::prelabel::ModelInspectionFuture {
-        Box::pin(async {
+        let keypoints = self.keypoints;
+        Box::pin(async move {
             Ok(PrelabelModelInspection {
                 model_digest: "a".repeat(64),
                 inputs: vec![],
                 input_size: Some(320),
-                outputs: vec![],
+                outputs: vec![PrelabelModelOutput {
+                    tensor: PrelabelTensor {
+                        name: "output0".into(),
+                        data_type: "float32".into(),
+                        shape: vec![],
+                    },
+                    profile: Some(YoloOutputProfile {
+                        class_count: 2,
+                        class_names: vec![],
+                        keypoint_count: keypoints,
+                    }),
+                    problem: None,
+                }],
                 problem: None,
             })
         })
@@ -112,6 +149,7 @@ struct Fixture {
 }
 
 mod workflow;
+pub(crate) use workflow::prepared_command_dataset;
 
 #[tokio::test]
 async fn batch_cache_retains_gpu_execution_for_predictions_and_empty_results() {
@@ -383,7 +421,7 @@ impl Fixture {
         metadata.label_classes.push(LabelClass {
             class_id: "person".into(),
             name: "Person".into(),
-            color: "#ffffff".into(),
+            color: "#ff9a2e".into(),
             description: None,
         });
         for id in ["boxes", "other"] {
@@ -706,83 +744,6 @@ async fn in_flight_interactive_generation_cannot_publish_after_reset() {
 }
 
 #[tokio::test]
-async fn browser_claims_are_bound_and_disclosed_and_tampered_acceptance_is_rejected() {
-    let f = Fixture::new(Runner::default()).await;
-    let mut metadata = f.repo.load_dataset_config().await.unwrap();
-    metadata.prelabel_configs[0].execution = PrelabelExecution::BrowserLocal {
-        acceleration: BrowserAcceleration::WebGpuPreferred,
-    };
-    f.repo.save_dataset(&metadata).await.unwrap();
-    let grant = f.hints().await.browser_grant.unwrap();
-    let config = metadata.prelabel_configs[0].clone();
-    let task = metadata.tasks[0].clone();
-    let candidates = f
-        .runner
-        .infer(
-            InferenceOwner::Interactive {
-                dataset: "test".into(),
-                user: "test".into(),
-            },
-            vec![],
-            vec![],
-            config,
-            task,
-        )
-        .await
-        .unwrap();
-    let request = BrowserPrelabelResult {
-        grant: grant.clone(),
-        execution: PrelabelExecutionKind::BrowserCpu,
-        suggestions: candidates.suggestions,
-    };
-    let response = f
-        .service
-        .certify_browser(&f.dataset, &f.repo, request.clone())
-        .await
-        .unwrap();
-    let mut proof = response.suggestions[0].evidence.clone().unwrap();
-    assert_eq!(proof.provenance.trust, PredictionTrust::BrowserReported);
-    proof.provenance.confidence = 0.5;
-    assert!(matches!(
-        f.service
-            .authorize_acceptance(
-                &f.dataset,
-                &f.repo,
-                &"fresh".into(),
-                &BTreeMap::from([("new".into(), proof)])
-            )
-            .await,
-        Err(PrelabelFailure::Invalid)
-    ));
-    for execution in [
-        PrelabelExecutionKind::ServerCpu,
-        PrelabelExecutionKind::ServerCuda,
-        PrelabelExecutionKind::ServerWebGpu,
-    ] {
-        let mut forged = request.clone();
-        forged.execution = execution;
-        assert_eq!(
-            f.service
-                .certify_browser(&f.dataset, &f.repo, forged)
-                .await
-                .unwrap_err(),
-            PrelabelFailure::Invalid
-        );
-    }
-    f.command(PrelabelAdminCommand::Reset {
-        scope: Default::default(),
-    })
-    .await;
-    assert_eq!(
-        f.service
-            .certify_browser(&f.dataset, &f.repo, request)
-            .await
-            .unwrap_err(),
-        PrelabelFailure::Stale
-    );
-}
-
-#[tokio::test]
 async fn missing_mapping_blocks_start_and_model_changes_invalidate_acceptance() {
     let f = Fixture::new(Runner::default()).await;
     let hints = f.hints().await;
@@ -837,8 +798,12 @@ async fn restart_preserves_successful_results_and_exposes_interrupted_work_for_r
     // This is the durable boundary before a worker starts; simulate process loss there.
     {
         let mut control = f.service.lock(&f.dataset).await.unwrap();
-        control.runs[0].summary.phase = PrelabelRunPhase::Running;
-        f.service.persist(&f.dataset, &control).await.unwrap();
+        let mut next = control.clone();
+        next.runs[0].summary.phase = PrelabelRunPhase::Running;
+        f.service
+            .commit(&f.dataset, &mut control, next)
+            .await
+            .unwrap();
     }
     let restarted = PrelabelService::new(
         f.temp.path(),

@@ -1,95 +1,10 @@
-fn estimated_annotations(
-    ir: &ImportIr,
-    request: &PreflightRequest,
-    class_ids: &BTreeMap<String, String>,
-) -> usize {
-    let canonical = ir
-        .images
-        .values()
-        .fold(BTreeMap::<&str, &str>::new(), |mut values, image| {
-            values
-                .entry(&image.blake3)
-                .and_modify(|key| {
-                    if image.source_key.as_str() < *key {
-                        *key = &image.source_key;
-                    }
-                })
-                .or_insert(&image.source_key);
-            values
-        })
-        .into_values()
-        .collect::<BTreeSet<_>>();
-    ir.objects
-        .iter()
-        .filter(|object| {
-            canonical.contains(object.source_image_key.as_str())
-                && class_ids.contains_key(&object.source_category_key)
-        })
-        .map(|object| {
-            let mapped_type = |annotation_type| {
-                request.task_mappings.is_empty()
-                    || request.task_mappings.iter().any(|mapping| {
-                        mapping.source_category_key == object.source_category_key
-                            && mapping.task.annotation_type == annotation_type
-                    })
-            };
-            let boxes = geometry_policy(
-                request,
-                &object.source_category_key,
-                ImportGeometryKind::BoundingBox,
-            )
-            .is_some_and(|policy| {
-                mapped_type(labello_domain::AnnotationType::BoundingBox)
-                    && match policy {
-                        ResolvedGeometryPolicy::Direct => object.direct_bbox.is_some(),
-                        ResolvedGeometryPolicy::KeypointEnvelopeV1 { .. } => {
-                            object.direct_skeleton.is_some()
-                        }
-                        _ => false,
-                    }
-            });
-            let skeletons = geometry_policy(
-                request,
-                &object.source_category_key,
-                ImportGeometryKind::Skeleton,
-            )
-            .is_some_and(|policy| {
-                mapped_type(labello_domain::AnnotationType::Skeleton)
-                    && match policy {
-                        ResolvedGeometryPolicy::Direct => object.direct_skeleton.is_some(),
-                        ResolvedGeometryPolicy::BoxRelativeTemplateV1 { .. } => {
-                            object.direct_bbox.is_some()
-                        }
-                        _ => false,
-                    }
-            });
-            usize::from(boxes) + usize::from(skeletons)
-        })
-        .sum()
-}
-
 fn coverage_totals(
     ir: &ImportIr,
     request: &PreflightRequest,
     task_ids: &BTreeMap<String, Vec<String>>,
+    canonical: BTreeSet<&str>,
     cancelled: &AtomicBool,
 ) -> StorageResult<labello_domain::ImportCoverageTotals> {
-    let canonical = ir
-        .images
-        .values()
-        .fold(BTreeMap::<&str, &str>::new(), |mut values, image| {
-            values
-                .entry(&image.blake3)
-                .and_modify(|key| {
-                    if image.source_key.as_str() < *key {
-                        *key = &image.source_key;
-                    }
-                })
-                .or_insert(&image.source_key);
-            values
-        })
-        .into_values()
-        .collect::<Vec<_>>();
     let mut totals = labello_domain::ImportCoverageTotals::default();
     let mut objects_by_image_category = BTreeMap::<(&str, &str), Vec<&IrObject>>::new();
     for object in &ir.objects {

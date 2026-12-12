@@ -4,17 +4,30 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use labello_client::IngestJob;
 use labello_domain::{DatasetId, IdValidationError, UserId};
 use labello_storage::DatasetRepository;
 use labello_storage::ImportService;
-use tokio::sync::{Mutex as AsyncMutex, RwLock};
+use tokio::sync::Mutex as AsyncMutex;
 use url::Url;
 
 use crate::{GithubOAuthConfig, error::ApiResult, session::ServerStore};
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EnrollmentPolicy {
+    #[default]
+    Auto,
+    Invitation,
+}
+
+type InspectionMarks =
+    BTreeMap<(String, String, String), labello_contract::inspection::InspectionPreview>;
+
 #[derive(Clone)]
 pub struct ApiState {
+    pub(crate) changes: labello_storage::changes::ChangeFeed,
+    pub(crate) shutdown: tokio::sync::watch::Sender<bool>,
+    pub(crate) incarnation: uuid::Uuid,
     datasets_root: Arc<PathBuf>,
     bootstrap_admins: Arc<BTreeSet<UserId>>,
     local_admin_user_id: Option<Arc<UserId>>,
@@ -22,15 +35,21 @@ pub struct ApiState {
     session_cookie_secure: bool,
     pub(crate) server_store: ServerStore,
     pub(crate) preferences: labello_storage::UserPreferencesStore,
-    ingest_jobs: Arc<RwLock<BTreeMap<String, IngestJob>>>,
+    pub(crate) snapshot_downloads: Arc<tokio::sync::Semaphore>,
+    pub(crate) conversion_jobs: labello_storage::conversion_jobs::ConversionJobs,
+    pub(crate) snapshot_jobs: labello_storage::snapshot_jobs::SnapshotJobs,
+    pub(crate) ingest_jobs: labello_storage::ingest_jobs::IngestJobs,
+    pub(crate) ingest_workers: Arc<AsyncMutex<crate::ingest_workers::Workers>>,
     repositories: Arc<Mutex<BTreeMap<DatasetId, Arc<DatasetRepository>>>>,
     import_service: Option<Arc<ImportService>>,
+    pub(crate) inspection_marks: Arc<Mutex<InspectionMarks>>,
     pub(crate) previews: labello_storage::PreviewCache,
     export_service: Option<Arc<labello_storage::export::ExportService>>,
     prelabel_service: Option<Arc<labello_storage::prelabel::PrelabelService>>,
     import_root_owners: Arc<BTreeMap<String, BTreeSet<UserId>>>,
     datasets_root_mutation: Arc<AsyncMutex<()>>,
     import_commands: Arc<AsyncMutex<()>>,
+    pub(crate) enrollment: EnrollmentPolicy,
     pub(crate) github_oauth: Option<GithubOAuthConfig>,
     pub(crate) github_oauth_endpoints: crate::oauth::GithubOAuthEndpoints,
     pub http: reqwest::Client,
@@ -45,7 +64,7 @@ impl ApiState {
         mut self,
         service: labello_storage::prelabel::PrelabelService,
     ) -> Self {
-        self.prelabel_service = Some(Arc::new(service));
+        self.prelabel_service = Some(Arc::new(service.with_change_feed(self.changes.clone())));
         self
     }
 
@@ -136,22 +155,76 @@ impl ApiState {
             None => Ok(None),
         }
     }
+    pub async fn recover_conversions(&self) -> ApiResult<()> {
+        for job in self.conversion_jobs.list().await? {
+            if job.resource.phase != labello_contract::jobs::JobPhase::Finished {
+                self.conversion_jobs
+                    .recover(self.repo(&job.dataset)?, job.id)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+    pub async fn shutdown_conversions(&self) {
+        self.conversion_jobs.shutdown().await;
+    }
+    pub async fn shutdown_snapshots(&self) {
+        self.snapshot_jobs.shutdown().await;
+    }
+    pub async fn recover_snapshots(&self) -> ApiResult<()> {
+        use labello_contract::jobs::*;
+        for job in self.snapshot_jobs.list().await? {
+            if job.resource.phase != JobPhase::Finished {
+                let published = self.repo(&job.dataset)?.recover_snapshot(job.id).await?;
+                self.snapshot_jobs
+                    .finish(
+                        job.id,
+                        if published {
+                            JobOutcome::Completed
+                        } else {
+                            JobOutcome::Interrupted
+                        },
+                    )
+                    .await?;
+            }
+        }
+        Ok(())
+    }
     pub fn new(datasets_root: impl Into<PathBuf>) -> Self {
         let datasets_root = datasets_root.into();
+        let changes = labello_storage::changes::ChangeFeed::default();
         Self {
             server_store: ServerStore::new(&datasets_root),
-            preferences: labello_storage::UserPreferencesStore::new(&datasets_root),
+            preferences: labello_storage::UserPreferencesStore::new(&datasets_root)
+                .with_change_feed(changes.clone()),
+            inspection_marks: Default::default(),
             previews: labello_storage::PreviewCache::new(
                 datasets_root.join(".labello-server/previews"),
                 Default::default(),
             )
             .expect("default preview limits are valid"),
+            snapshot_downloads: Arc::new(tokio::sync::Semaphore::new(2)),
+            conversion_jobs: labello_storage::conversion_jobs::ConversionJobs::new(
+                &datasets_root,
+                changes.clone(),
+            ),
+            snapshot_jobs: labello_storage::snapshot_jobs::SnapshotJobs::new(
+                &datasets_root,
+                changes.clone(),
+            ),
+            ingest_jobs: labello_storage::ingest_jobs::IngestJobs::new(
+                &datasets_root,
+                changes.clone(),
+            ),
             datasets_root: Arc::new(datasets_root),
             bootstrap_admins: Arc::new(BTreeSet::from([UserId::from("admin")])),
             local_admin_user_id: None,
             browser_origins: Arc::new(Vec::new()),
             session_cookie_secure: true,
-            ingest_jobs: Arc::new(RwLock::new(BTreeMap::new())),
+            changes,
+            shutdown: tokio::sync::watch::channel(false).0,
+            incarnation: uuid::Uuid::new_v4(),
+            ingest_workers: Default::default(),
             repositories: Arc::new(Mutex::new(BTreeMap::new())),
             import_service: None,
             export_service: None,
@@ -159,6 +232,7 @@ impl ApiState {
             import_root_owners: Arc::new(BTreeMap::new()),
             datasets_root_mutation: Arc::new(AsyncMutex::new(())),
             import_commands: Arc::new(AsyncMutex::new(())),
+            enrollment: Default::default(),
             github_oauth: None,
             github_oauth_endpoints: crate::oauth::GithubOAuthEndpoints::default(),
             http: reqwest::Client::new(),
@@ -220,6 +294,11 @@ impl ApiState {
         self.server_store.create_session(user_id)
     }
 
+    pub fn with_enrollment(mut self, policy: EnrollmentPolicy) -> Self {
+        self.enrollment = policy;
+        self
+    }
+
     pub fn with_github_oauth(mut self, config: GithubOAuthConfig) -> ApiResult<Self> {
         config.flow_cookie_path()?;
         self.github_oauth = Some(config);
@@ -232,12 +311,12 @@ impl ApiState {
     }
 
     pub fn with_import_service(mut self, service: ImportService) -> Self {
-        self.import_service = Some(Arc::new(service));
+        self.import_service = Some(Arc::new(service.with_change_feed(self.changes.clone())));
         self
     }
 
     pub fn with_export_service(mut self, service: labello_storage::export::ExportService) -> Self {
-        self.export_service = Some(Arc::new(service));
+        self.export_service = Some(Arc::new(service.with_change_feed(self.changes.clone())));
         self
     }
 
@@ -283,8 +362,8 @@ impl ApiState {
         self.datasets_root_mutation.lock().await
     }
 
-    pub(crate) async fn lock_import_commands(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.import_commands.lock().await
+    pub(crate) async fn lock_import_commands(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.import_commands.clone().lock_owned().await
     }
 
     pub(crate) async fn import_destination_reserved(
@@ -324,22 +403,12 @@ impl ApiState {
         Ok(repositories
             .entry(dataset_id.clone())
             .or_insert_with(|| {
-                Arc::new(DatasetRepository::new(
-                    self.datasets_root.join(dataset_id.as_str()),
-                ))
+                Arc::new(
+                    DatasetRepository::new(self.datasets_root.join(dataset_id.as_str()))
+                        .with_change_feed(self.changes.clone(), dataset_id.clone()),
+                )
             })
             .clone())
-    }
-
-    pub async fn put_ingest_job(&self, job: IngestJob) {
-        self.ingest_jobs
-            .write()
-            .await
-            .insert(job.job_id.clone(), job);
-    }
-
-    pub async fn get_ingest_job(&self, job_id: &str) -> Option<IngestJob> {
-        self.ingest_jobs.read().await.get(job_id).cloned()
     }
 }
 

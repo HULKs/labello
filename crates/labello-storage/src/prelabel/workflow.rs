@@ -9,6 +9,7 @@ impl PrelabelService {
         repo: DatasetRepository,
         force: bool,
     ) -> Result<()> {
+        let mut control = self.lock(dataset).await?;
         let metadata = repo
             .load_dataset()
             .await
@@ -16,9 +17,9 @@ impl PrelabelService {
         let identity = digest(&(
             &metadata.tasks,
             &metadata.prelabel_configs,
+            &metadata.pose_templates,
             metadata.images.len(),
         ))?;
-        let mut control = self.lock(dataset).await?;
         if !force
             && self
                 .inner
@@ -33,6 +34,17 @@ impl PrelabelService {
             return Ok(());
         }
         self.prune(dataset, &mut control).await?;
+        let interrupted = control
+            .runs
+            .iter()
+            .filter(|r| r.managed && r.summary.phase == PrelabelRunPhase::Interrupted)
+            .flat_map(|r| {
+                r.items
+                    .iter()
+                    .filter(|i| i.outcome == PrelabelItemOutcome::Pending)
+            })
+            .map(predictions::result_key)
+            .collect::<Result<std::collections::BTreeSet<_>>>()?;
         let mut items = Vec::new();
         for task in metadata.tasks.iter().filter(|t| t.enabled) {
             let config = workflow_prelabel_config(&metadata, task);
@@ -82,7 +94,7 @@ impl PrelabelService {
                     image_hash: record.blake3.clone(),
                     task_id: task.task_id.clone(),
                     config_id: config.config_id.clone(),
-                    config_digest: digest(&(task, config))?,
+                    config_digest: prediction_configuration_digest(&metadata, task, config),
                     model_digest: model_digest
                         .clone()
                         .unwrap_or_else(|_| "unavailable".into()),
@@ -120,6 +132,13 @@ impl PrelabelService {
                         retained.suggestions,
                     )
                     .await?;
+                    continue;
+                }
+                // Interrupted managed runs retain their retry checkpoint. Once
+                // storage is writable, expose manual work until an admin retries.
+                if interrupted.contains(&key) {
+                    self.publish_managed(&repo, &item, WorkflowPreparationStatus::Failed, vec![])
+                        .await?;
                     continue;
                 }
                 if items.len() >= self.inner.limits.max_work_items {
@@ -176,9 +195,10 @@ impl PrelabelService {
             }
             let timestamp = now();
             let mut run = Run {
+                creator: None,
                 managed: true,
                 summary: PrelabelRunSummary {
-                    run_id: format!("managed-{}", uuid::Uuid::new_v4()),
+                    run_id: uuid::Uuid::now_v7().to_string(),
                     phase: PrelabelRunPhase::Ready,
                     created_at: timestamp,
                     updated_at: timestamp,

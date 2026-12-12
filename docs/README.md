@@ -1,6 +1,6 @@
 # Labello documentation
 
-See the [product glossary](glossary.md) for canonical UI actions and concepts.
+See the [product glossary](glossary.md) for the names used in the interface.
 
 Start with [getting started](getting-started.md), then choose the guide for your
 work. These pages describe the implemented application. Code and tests resolve
@@ -12,11 +12,11 @@ any disagreement with the prose.
 | --- | --- |
 | [Getting started](getting-started.md) | Local setup, first dataset, sign-in, connection troubleshooting |
 | [Annotation and review](annotation.md) | Boxes, skeletons, controls, corrections, navigation, drafts |
-| [Stylus input](stylus-input.md) | Pen controls, browser/device matrix, emulated checks, physical iPad procedure |
+| [Stylus input](stylus-input.md) | Pen controls, evidence, physical iPad procedure |
 | [Dataset administration](administration.md) | Schema reuse, roles, image ingestion, inspection, statistics, snapshots |
 | [Model prelabels](prelabels.md) | ONNX model supply, inference, selection, batch hints, reset and provenance |
 | [Dataset import](import.md) | Supported YOLO/COCO profiles, source upload, planning, coverage, publication |
-| [Guided migration](migration.md) | Box-to-skeleton work, exclusions, discoveries, companion reconciliation |
+| [Guided migration](migration.md) | Box-to-pose work, exclusions, discoveries, companion boxes |
 | [Dataset export](export.md) | Selection, completeness, artifacts, preservation and round trips |
 | [Assignment](assignment.md) | Eligibility, leases, completion, balance, previous review, correction transactions |
 | [Contribution scoring](scoring.md) | Rewards, deductions, daily tiers, focus workflows, leaderboard meaning |
@@ -26,8 +26,8 @@ any disagreement with the prose.
 
 | Guide | Contents |
 | --- | --- |
-| [Configuration](configuration.md) | Server and browser settings, authentication, environment, resource limits |
-| [Release and deployment](deployment.md) | Release verification, guest transaction, readiness, rollback |
+| [Configuration](configuration.md) | Server settings, authentication, environment, resource limits |
+| [Release and deployment](deployment.md) | Release gates, cutover checklist, guest transaction, rollback |
 | [Guest setup](../deployment/guest/README.md) | Debian LXC provisioning, permissions, user services, Caddy |
 | [Operations](operations.md) | Logging, health, capacity, backup, restore, upgrades, incident handling |
 | [Persistence and recovery](persistence.md) | Artifact authority, event transactions, schema compatibility, recovery |
@@ -42,8 +42,8 @@ any disagreement with the prose.
 | [Workflow policy](workflow-policy.md) | Domain validation, API authorization, storage transaction boundaries |
 | [HTTP API](api.md) | Routes, access, wire types, limits, responses |
 | [UI design](ui-design-guidelines.md) | Layout, interaction, accessibility, viewport acceptance |
-| [UI implementation](ui-ownership.md) | State, async requests, rendering, browser recovery |
-| [Native inspector](../apps/egui-mcp-inspector/README.md) | Headless setup, presets, live inspection, evidence |
+| [UI implementation](ui-ownership.md) | Web client owners and boundaries |
+| [Web client](../apps/labello-web/README.md) | Stack, contracts, commands, scenarios, live tests |
 | [Verification](verification.md) | Canonical checks, risk profiles, CI, review gates |
 | [Parallel development](parallel-development.md) | Worktrees, dependent branches, combined verification |
 | [Documentation and wiki](wiki.md) | Editing, checking links, publication, archive boundary |

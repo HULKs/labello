@@ -1,0 +1,66 @@
+{
+  "catalogRow": {
+    "createdAt": "2026-01-01T00:00:00+00:00",
+    "files": 5,
+    "snapshotId": "snapshot-job",
+    "totalBytes": "2048"
+  },
+  "event": {
+    "datasetId": "export",
+    "jobId": "export-job",
+    "phase": "finished",
+    "progress": {
+      "processed": 1,
+      "total": 1
+    },
+    "type": "jobProgress"
+  },
+  "job": {
+    "createdAtMs": 1767225600000,
+    "cancelable": false,
+    "creator": "admin",
+    "dataset": "export",
+    "diagnosticsLink": "datasets/export/exports/export-job/diagnostics",
+    "id": "export-job",
+    "kind": "export",
+    "outcome": "completed",
+    "payload": {
+      "export": {
+        "expiresAt": "2026-01-01T00:00:00+00:00",
+        "images": 1,
+        "objects": 0,
+        "omitted": 0
+      }
+    },
+    "phase": "finished",
+    "progress": {
+      "processed": 1,
+      "total": 1
+    },
+    "recoverableAction": null
+  },
+  "memberPath": "annotations/image/events.jsonl",
+  "preview": {
+    "blockers": [],
+    "blockingImages": 0,
+    "classes": [
+      {
+        "index": 0,
+        "name": "Person",
+        "selection": {
+          "classId": "person",
+          "taskId": "boxes"
+        },
+        "skeleton": null
+      }
+    ],
+    "emptyImages": 1,
+    "includedImages": 1,
+    "objects": 0,
+    "omissionCounts": {},
+    "omittedImages": 0,
+    "omittedSamples": [],
+    "revision": "0000000000000000000000000000000000000000000000000000000000000000",
+    "sourceBytes": "201"
+  }
+}

@@ -1,0 +1,118 @@
+[
+  {
+    "status": "building",
+    "previous": null
+  },
+  {
+    "status": "ready",
+    "sample": {
+      "revision": "1",
+      "sampledAt": "2026-01-01T00:00:00Z",
+      "indexedImages": 0,
+      "enabledWorkflows": 0,
+      "completeImages": 0,
+      "outsideFullCoverage": 0,
+      "unknownImages": 0,
+      "noEnabledWorkflows": 0,
+      "remainingHistogram": [
+        0
+      ],
+      "nextActionBreakdown": {
+        "labelingOnly": 0,
+        "reviewOnly": 0,
+        "mixed": 0,
+        "waitingForPreparation": 0,
+        "needsRepair": 0
+      },
+      "lastBlockers": {}
+    }
+  },
+  {
+    "status": "building",
+    "previous": {
+      "revision": "1",
+      "sampledAt": "2026-01-01T00:00:00Z",
+      "indexedImages": 0,
+      "enabledWorkflows": 0,
+      "completeImages": 0,
+      "outsideFullCoverage": 0,
+      "unknownImages": 0,
+      "noEnabledWorkflows": 0,
+      "remainingHistogram": [
+        0
+      ],
+      "nextActionBreakdown": {
+        "labelingOnly": 0,
+        "reviewOnly": 0,
+        "mixed": 0,
+        "waitingForPreparation": 0,
+        "needsRepair": 0
+      },
+      "lastBlockers": {}
+    }
+  },
+  {
+    "status": "ready",
+    "sample": {
+      "revision": "2",
+      "sampledAt": "2026-01-01T00:00:01Z",
+      "indexedImages": 2,
+      "enabledWorkflows": 1,
+      "completeImages": 1,
+      "outsideFullCoverage": 0,
+      "unknownImages": 0,
+      "noEnabledWorkflows": 0,
+      "remainingHistogram": [
+        1,
+        1
+      ],
+      "nextActionBreakdown": {
+        "labelingOnly": 1,
+        "reviewOnly": 0,
+        "mixed": 0,
+        "waitingForPreparation": 0,
+        "needsRepair": 0
+      },
+      "lastBlockers": {
+        "t0": {
+          "needsLabeling": 1,
+          "needsReview": 0,
+          "preparation": 0,
+          "repair": 0
+        }
+      }
+    }
+  },
+  {
+    "status": "unavailable",
+    "previous": {
+      "revision": "2",
+      "sampledAt": "2026-01-01T00:00:01Z",
+      "indexedImages": 2,
+      "enabledWorkflows": 1,
+      "completeImages": 1,
+      "outsideFullCoverage": 0,
+      "unknownImages": 0,
+      "noEnabledWorkflows": 0,
+      "remainingHistogram": [
+        1,
+        1
+      ],
+      "nextActionBreakdown": {
+        "labelingOnly": 1,
+        "reviewOnly": 0,
+        "mixed": 0,
+        "waitingForPreparation": 0,
+        "needsRepair": 0
+      },
+      "lastBlockers": {
+        "t0": {
+          "needsLabeling": 1,
+          "needsReview": 0,
+          "preparation": 0,
+          "repair": 0
+        }
+      }
+    }
+  }
+]

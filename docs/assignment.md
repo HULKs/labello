@@ -101,77 +101,48 @@ fallback-exception metadata retroactively.
 
 ## Completion balance
 
-Dataset configuration may contain an assignment-balance window. The window has
-no effect when `imbalance` is absent or `imbalance.enforce` is `false`. When it
-is enforced, Labello compares the selected task with every other enabled task.
-Disabled tasks do not participate. A dataset with fewer than two enabled tasks
-has no balance peer, so the policy cannot block its only enabled task.
+New and existing datasets use whole-image completion order. Within the selected
+queue, foreground and prepared claims prefer the image with the fewest enabled
+workflows left. Ties go to a terminal Overview, then fewer remaining Objects
+and Overview items in this workflow, then image ID. Images outside full coverage
+come last. A worker keeps their displayed item. A valid resume or retry takes
+precedence over choosing a new image.
 
-Each task has a separate count. Labello does not aggregate counts by class when
-multiple tasks share one class.
+Annotation and review have separate rankings. For each workflow, sample the
+first eight distinct available images across both passes in claim order.
+Each contributes `1 / 4^(d-1)` for `d` remaining workflows, divided by its
+remaining items in this workflow's current role. Annotation requiring approval
+contributes half as much. Outside-full-coverage images contribute zero.
+The sample excludes live leases on the same workflow and image. Object claims
+still allow different workers to hold independent objects.
 
-The count depends on the requested assignment kind:
+At an item boundary, an alternative must exceed 1.5 times the current yield
+and the worker must have confirmed the configured number of items. **Items
+before suggesting a switch** defaults to 8 and accepts 1 through 32. Displaying
+work in another workflow or choosing **Stay here** starts another dwell.
+Confirmation retries count once. These counters live in the authenticated
+session separately for each workspace, dataset and role. Leaving the workflow,
+losing the displayed lease through release, takeover, expiry or revocation, or
+reaching the idle lease deadline clears that focus. Manual switches remain available.
+When the queue runs out, **Continue with other workflows** controls whether
+the client names and opens the next workflow or offers a one-click switch.
+Annotators can see **Needs review next** alongside the last-workflow count.
 
-| Assignment kind | Counted image-task states |
-| --- | --- |
-| Annotation | `Submitted` or `Completed` |
-| Review | `Completed` |
-
-An imported image-task pair with `excluded` coverage is outside the completion
-denominator until an explicit include action adds it back. All other coverage
-states participate. A missing task state contributes zero.
-
-The selected task is blocked when `selectedCount - minimumPeerCount` is
-strictly greater than `maxDifference`. Counts below the peer minimum are never
-blocked. A difference equal to `maxDifference` is allowed. A zero window
-therefore allows tied peers and blocks a task as soon as its count is above the
-least-completed peer. Ratio-based assignment balance is not supported.
-
-Foreground claims use current completed-work counts. This preserves progress
-at a zero window: tied tasks can still claim one current item. Existing work is
-not rejected solely because balance subsequently changes.
-
-Prefetch additionally projects the selected task's count after completing its
-live outstanding assignments and the candidate. Each image-task pair contributes
-once; already counted work and expired leases contribute no additional count.
-Peer counts include only actual progress, never unfinished peer assignments.
-A projected gap equal to the window is permitted; a larger gap blocks prefetch
-before image data is fetched. For A=12, B=10 and a window of five, one active A
-and one prepared A leave room for one more A. Foreground and prefetch claims share a process-local dataset admission guard.
-
-Availability refreshes report which of the caller's reservations still fit the
-window, ordered by original claim time and assignment ID. Clients release
-affected prepared entries, preserve current work, and retry when capacity opens.
-Configuration changes and peer corrections can invalidate earlier preparations;
-reconciliation follows the existing refresh interval, normally 30 seconds, and
-local mutations trigger refreshes. This is not a promise that concurrent
-foreground work can never move actual counts outside the window.
+The legacy `imbalance` window is readable for rollback. Neither field gates
+foreground claims, prefetch, review independence or availability.
 
 An optional `workflowQueue.maxPendingOverviews` limits distinct images whose
 Objects work has begun and still needs Overview. It reserves capacity for active
 objects on new images and counts each image once. Further objects on an already
 started image remain eligible, so a crowded image cannot deadlock its own Overview.
-The default is no cap. Objects and Overview share task-level image balance;
-individual object completion never advances the completed-image count.
+The default is no cap.
 
 ## Runtime consistency
 
-Availability and direct claims retain the current-count task-level balance
-check; prepared claims add the prospective check above. Event publication updates
-actual counts and outstanding reservations together in the completion projection and
-invalidates cached availability and statistics. Dataset configuration changes
-invalidate availability and statistics while retaining the count projection,
-because enabling tasks or changing the window does not change historical counts.
+Claims revalidate eligibility under the image lock. Event publication invalidates
+cached opportunities. Cached results expire at the earliest live lease deadline.
 
-The Statistics view reports the same annotation and review counts and the task
-sets currently blocked by the enforced window. Its explanation names the count,
-denominator, peer, zero-count, and exact-boundary rules above.
-
-Assignment leases, per-image eligibility, review workflow rules, and exact
-assignment ownership still apply after the dataset-level balance check. See the
-[HTTP API contract](api.md#assignment-and-image-routes) for routes and access.
-
-## Return completed work from the inspector
+## Return completed work from Inspect
 
 Any dataset member may inspect indexed images without claiming an assignment.
 Reviewers and dataset administrators may explicitly select completed workflows
@@ -235,3 +206,33 @@ Active review no longer creates location markers. A missing object is corrected
 by creating its annotation. Existing marker events, revision records and evidence
 remain replayable, available in snapshots/offline data, and visible as read-only
 history. Historical records never become annotations implicitly.
+
+The tab-scoped work API exposes the same annotation and review queues to each
+workspace. A sibling workspace can inspect the claim read-only. Explicit
+takeover changes its generation and fences requests already queued by the former
+writer. Leaving releases that workspace's reservations. Display history remains
+shared by actor across tabs. Redisplay retains the displayed lease even when a
+sibling has moved its visit outside the history window. Retrying a prefetch with
+the same exclusions returns its still-eligible unseen reservation, even after
+intervening prefetches within the [eight-digest retry window](persistence.md#workspace-lease-bindings). To reserve
+another item, include the assignments already received in the exclusions. See [tab-scoped work](api.md#tab-scoped-work).
+
+The bundled annotation workspace receives its source geometry, draft, visit
+cursor and available actions from storage on both acquire and display.
+Previous and forward follow the displayed assignment's original visit.
+A navigation receipt identifies the destination lease, including its generation.
+Display that lease before editing a newly reopened visit. Skip saves the supplied
+partial work and releases the current lease atomically. A subsequent acquire in the same workspace
+prefers another eligible item, or returns the skipped item if it is the only one.
+Displays in another tab preserve this preference.
+A migration Overview at the full-image phase uses the migration submission transaction.
+An unchanged migration Overview reopened through history can be confirmed again.
+Storage checks the original migration digests and appends one visit receipt.
+The original submission, migration confirmation and contribution credit persist.
+
+Review visits carry the source geometry and version, proposed geometry, change
+list, disposition versions, decision, and inspection feedback. A self-review
+exception stays associated with its captured visit. Review commands recheck
+eligibility under the admission lock before accepting a decision. An active
+legacy review pass blocks workspace acquisition on its image and task until
+that pass is migrated or resolved.

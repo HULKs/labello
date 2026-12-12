@@ -138,7 +138,7 @@ impl DatasetRepository {
             let mut availability = std::collections::BTreeMap::new();
             let mut unresolved = std::collections::BTreeSet::new();
             for task in &metadata.tasks {
-                let reason = self.task_assignment_block(&metadata, task, kind).await?;
+                let reason = Self::task_configuration_block(task, kind)?;
                 if reason.is_none() {
                     unresolved.insert(task.task_id.clone());
                 }
@@ -517,21 +517,11 @@ impl DatasetRepository {
         task_id: &TaskId,
         kind: AssignmentKind,
         excluded_image_ids: &[ImageId],
-        prefetch: bool,
+        _prefetch: bool,
     ) -> StorageResult<AssignmentClaimOutcome> {
         let _config_guard = self.review_config_lock.read().await;
         let metadata = self.load_dataset().await?;
-        // All claims participate while balancing is enabled, including foreground
-        // work. The observed reservation is published before this guard is dropped.
-        let _claim_guard = if metadata
-            .imbalance
-            .as_ref()
-            .is_some_and(|config| config.enforce)
-        {
-            Some(self.assignment_claim_lock.lock().await)
-        } else {
-            None
-        };
+        let _claim_guard = self.assignment_claim_lock.lock().await;
         let required_role = match kind {
             AssignmentKind::Annotation => DatasetRole::Annotator,
             AssignmentKind::Review => DatasetRole::Reviewer,
@@ -549,229 +539,156 @@ impl DatasetRepository {
         if !Self::task_supports_assignment(task, &kind)? {
             return Ok(AssignmentClaimOutcome::Unavailable);
         }
-        if self
-            .task_is_overrepresented(&metadata, task_id, &kind)
-            .await?
-        {
-            return Ok(if prefetch {
-                AssignmentClaimOutcome::ImbalanceLimit
-            } else {
-                AssignmentClaimOutcome::Unavailable
-            });
-        }
-
         let excluded_image_ids = excluded_image_ids
             .iter()
             .collect::<std::collections::BTreeSet<_>>();
-        let mut reusable_images_only = None;
-        if prefetch
-            && let Some(config) = metadata.imbalance.as_ref().filter(|config| config.enforce)
-        {
-            let progress = self.assignment_progress(&kind).await?;
-            if let Some(minimum) = minimum_peer_count(&metadata, task_id, &progress.counts) {
-                let reusable = progress
-                    .reservations
-                    .iter()
-                    .filter(|assignment| {
-                        assignment.assigned_to == *user_id
-                            && assignment.task_id == *task_id
-                            && !excluded_image_ids.contains(&assignment.image_id)
-                    })
-                    .map(|assignment| assignment.image_id.clone())
-                    .collect::<std::collections::BTreeSet<_>>();
-                let projected = progress
-                    .counts
-                    .get(task_id)
-                    .copied()
-                    .unwrap_or_default()
-                    .saturating_add(progress.outstanding(task_id))
-                    .saturating_add(usize::from(reusable.is_empty()));
-                if config.blocks_count(projected, minimum) {
-                    return Ok(AssignmentClaimOutcome::ImbalanceLimit);
-                }
-                if !reusable.is_empty() && config.blocks_count(projected.saturating_add(1), minimum)
-                {
-                    reusable_images_only = Some(reusable);
-                }
-            }
-        }
-
         if kind == AssignmentKind::Review {
             self.prepare_review_history().await?;
         }
-        let image_ids = metadata.images.keys().cloned().collect::<Vec<_>>();
-        if image_ids.is_empty() {
-            return Ok(AssignmentClaimOutcome::Unavailable);
-        }
-        let cursor_key = format!(
-            "{user_id}\u{1f}{task_id}\u{1f}{}",
-            assignment_kind_cache_key(&kind)
+        let key = (
+            user_id.clone(),
+            task_id.clone(),
+            assignment_kind_cache_key(&kind),
         );
-        let start = self
-            .assignment_cursors
+        let previous = self
+            .last_claimed_images
             .lock()
-            .get(&cursor_key)
-            .copied()
-            .unwrap_or_default()
-            % image_ids.len();
-
-        for offset in 0..image_ids.len() {
-            let image_index = (start + offset) % image_ids.len();
-            let image_id = &image_ids[image_index];
-            if excluded_image_ids.contains(image_id) {
-                continue;
-            }
-            if reusable_images_only
-                .as_ref()
-                .is_some_and(|images| !images.contains(image_id))
-            {
-                continue;
-            }
-            let lock = self.image_lock(image_id);
-            let _guard = lock.lock().await;
-            let state = self.load_image_state(image_id).await?;
-            let now = labello_domain::now();
-            let actor = Actor {
-                user_id: user_id.clone(),
-                role: required_role.clone(),
+            .get(&key)
+            .cloned()
+            .filter(|image| {
+                metadata.images.contains_key(image) && !excluded_image_ids.contains(image)
+            });
+        for resume in [true, false] {
+            let images = if resume {
+                previous.iter().collect()
+            } else {
+                let mut ranked = Vec::new();
+                for image in metadata
+                    .images
+                    .keys()
+                    .filter(|id| !excluded_image_ids.contains(id))
+                {
+                    let state = self
+                        .workflow_polling_state(image, metadata.bounding_box_visibility)
+                        .await?;
+                    let owned = active_assignment_for_user(
+                        &state.assignments,
+                        task_id,
+                        user_id,
+                        &kind,
+                        labello_domain::now(),
+                    )
+                    .is_some();
+                    let rank = self.claim_rank(&metadata, &state, task, &kind).await?;
+                    ranked.push((!owned, rank, image));
+                }
+                ranked.sort_unstable();
+                ranked
+                    .into_iter()
+                    .map(|(_, _, image)| image)
+                    .collect::<Vec<_>>()
             };
-            let mut payloads = expired_assignment_payloads(&state.assignments, task_id, &kind, now);
-            let status = effective_assignment_status(&state, task_id, &kind, now);
-            if kind == AssignmentKind::Annotation
-                && status == TaskStatus::Pending
-                && state
-                    .task_states
-                    .get(task_id)
-                    .is_some_and(|state| state.status == TaskStatus::InProgress)
-            {
-                payloads.push(EventPayload::TaskStateChanged {
-                    task_state: TaskState {
+            for image_id in images {
+                let lock = self.image_lock(image_id);
+                let _guard = lock.lock().await;
+                let state = self.load_image_state(image_id).await?;
+                let now = labello_domain::now();
+                let actor = Actor {
+                    user_id: user_id.clone(),
+                    role: required_role.clone(),
+                };
+                if resume
+                    && active_assignment_for_user(&state.assignments, task_id, user_id, &kind, now)
+                        .is_none()
+                {
+                    continue;
+                }
+                let mut payloads =
+                    expired_assignment_payloads(&state.assignments, task_id, &kind, now);
+                let status = effective_assignment_status(&state, task_id, &kind, now);
+                if kind == AssignmentKind::Annotation
+                    && status == TaskStatus::Pending
+                    && state
+                        .task_states
+                        .get(task_id)
+                        .is_some_and(|state| state.status == TaskStatus::InProgress)
+                {
+                    payloads.push(EventPayload::TaskStateChanged {
+                        task_state: TaskState {
+                            task_id: task_id.clone(),
+                            status: TaskStatus::Pending,
+                            outcome: None,
+                            assigned_to: None,
+                            completed_by: None,
+                            completed_at: None,
+                            updated_at: now,
+                        },
+                    });
+                }
+                if !self
+                    .image_accepts_assignment(image_id, &state, task, user_id, &kind, &status, now)
+                    .await?
+                {
+                    if !payloads.is_empty() {
+                        self.append_payloads_unlocked(image_id, &actor, payloads)
+                            .await?;
+                    }
+                    continue;
+                }
+                if let Some(assignment) =
+                    active_assignment_for_user(&state.assignments, task_id, user_id, &kind, now)
+                {
+                    let mut assignment = assignment.clone();
+                    renew_assignment(&mut assignment, now);
+                    payloads.push(EventPayload::AssignmentUpdated {
+                        assignment: assignment.clone(),
+                    });
+                    self.append_payloads_unlocked(image_id, &actor, payloads)
+                        .await?;
+                    self.last_claimed_images
+                        .lock()
+                        .insert(key, image_id.clone());
+                    return Ok(AssignmentClaimOutcome::Assigned(Box::new(assignment)));
+                }
+                let assignment = Assignment {
+                    assignment_id: AssignmentId::generate(),
+                    image_id: image_id.clone(),
+                    task_id: task.task_id.clone(),
+                    assigned_to: user_id.clone(),
+                    kind: kind.clone(),
+                    status: AssignmentStatus::Active,
+                    expires_at: Some(lease_expiration(now)),
+                    created_at: now,
+                    updated_at: now,
+                };
+                payloads.push(if kind == AssignmentKind::Review {
+                    super::revision::capture_review_assignment(&state, task, &assignment, None)?
+                } else {
+                    EventPayload::AssignmentUpdated {
+                        assignment: assignment.clone(),
+                    }
+                });
+                if kind == AssignmentKind::Annotation && status == TaskStatus::Pending {
+                    let task_state = TaskState {
                         task_id: task_id.clone(),
-                        status: TaskStatus::Pending,
+                        status: TaskStatus::InProgress,
                         outcome: None,
-                        assigned_to: None,
+                        assigned_to: Some(user_id.clone()),
                         completed_by: None,
                         completed_at: None,
                         updated_at: now,
-                    },
-                });
-            }
-            if !self
-                .image_accepts_assignment(image_id, &state, task, user_id, &kind, &status, now)
-                .await?
-            {
-                if !payloads.is_empty() {
-                    self.append_payloads_unlocked(image_id, &actor, payloads)
-                        .await?;
+                    };
+                    payloads.push(EventPayload::TaskStateChanged { task_state });
                 }
-                continue;
-            }
-            if let Some(assignment) =
-                active_assignment_for_user(&state.assignments, task_id, user_id, &kind, now)
-            {
-                let mut assignment = assignment.clone();
-                renew_assignment(&mut assignment, now);
-                payloads.push(EventPayload::AssignmentUpdated {
-                    assignment: assignment.clone(),
-                });
                 self.append_payloads_unlocked(image_id, &actor, payloads)
                     .await?;
-                self.assignment_cursors
+                self.last_claimed_images
                     .lock()
-                    .insert(cursor_key.clone(), image_index);
+                    .insert(key, image_id.clone());
                 return Ok(AssignmentClaimOutcome::Assigned(Box::new(assignment)));
             }
-            let assignment = Assignment {
-                assignment_id: AssignmentId::generate(),
-                image_id: image_id.clone(),
-                task_id: task.task_id.clone(),
-                assigned_to: user_id.clone(),
-                kind: kind.clone(),
-                status: AssignmentStatus::Active,
-                expires_at: Some(lease_expiration(now)),
-                created_at: now,
-                updated_at: now,
-            };
-            payloads.push(if kind == AssignmentKind::Review {
-                super::revision::capture_review_assignment(&state, task, &assignment, None)?
-            } else {
-                EventPayload::AssignmentUpdated {
-                    assignment: assignment.clone(),
-                }
-            });
-            if kind == AssignmentKind::Annotation && status == TaskStatus::Pending {
-                let task_state = TaskState {
-                    task_id: task_id.clone(),
-                    status: TaskStatus::InProgress,
-                    outcome: None,
-                    assigned_to: Some(user_id.clone()),
-                    completed_by: None,
-                    completed_at: None,
-                    updated_at: now,
-                };
-                payloads.push(EventPayload::TaskStateChanged { task_state });
-            }
-            self.append_payloads_unlocked(image_id, &actor, payloads)
-                .await?;
-            self.assignment_cursors
-                .lock()
-                .insert(cursor_key.clone(), image_index);
-            return Ok(AssignmentClaimOutcome::Assigned(Box::new(assignment)));
         }
         Ok(AssignmentClaimOutcome::Unavailable)
-    }
-
-    pub(super) fn task_supports_assignment(
-        task: &TaskDefinition,
-        kind: &AssignmentKind,
-    ) -> StorageResult<bool> {
-        Ok(Self::task_configuration_block(task, kind)?.is_none())
-    }
-
-    async fn task_assignment_block(
-        &self,
-        metadata: &DatasetMetadata,
-        task: &TaskDefinition,
-        kind: &AssignmentKind,
-    ) -> StorageResult<Option<WorkflowUnavailableReason>> {
-        if let Some(reason) = Self::task_configuration_block(task, kind)? {
-            return Ok(Some(reason));
-        }
-        if self
-            .task_is_overrepresented(metadata, &task.task_id, kind)
-            .await?
-        {
-            return Ok(Some(WorkflowUnavailableReason::BalanceLimit));
-        }
-        Ok(None)
-    }
-
-    fn task_configuration_block(
-        task: &TaskDefinition,
-        kind: &AssignmentKind,
-    ) -> StorageResult<Option<WorkflowUnavailableReason>> {
-        if !task.enabled {
-            return Ok(Some(WorkflowUnavailableReason::Unavailable));
-        }
-        if *kind == AssignmentKind::LegacyAdjudication {
-            return Ok(Some(WorkflowUnavailableReason::Unavailable));
-        }
-        if task.review.workflow == ReviewWorkflow::LegacyIndependentAgreement {
-            return Err(StorageError::InvalidAssignment(format!(
-                "independent agreement workflow is not implemented for task {}",
-                task.task_id
-            )));
-        }
-        if task.class_ids.len() != 1 {
-            return Err(StorageError::InvalidAssignment(format!(
-                "enabled task {} must have exactly one class",
-                task.task_id
-            )));
-        }
-        if *kind == AssignmentKind::Review && task.review.workflow == ReviewWorkflow::None {
-            return Ok(Some(WorkflowUnavailableReason::ReviewDisabled));
-        }
-        Ok(None)
     }
 
     #[allow(
@@ -881,31 +798,6 @@ impl DatasetRepository {
         Ok(None)
     }
 
-    pub(super) async fn task_is_overrepresented(
-        &self,
-        metadata: &DatasetMetadata,
-        selected_task_id: &TaskId,
-        kind: &AssignmentKind,
-    ) -> StorageResult<bool> {
-        let Some(config) = metadata.imbalance.as_ref().filter(|config| config.enforce) else {
-            return Ok(false);
-        };
-        let counts = if *kind == AssignmentKind::Annotation {
-            self.task_annotation_counts().await?
-        } else {
-            self.task_completion_counts().await?
-        };
-        let enabled_task_ids = metadata
-            .tasks
-            .iter()
-            .filter(|task| task.enabled)
-            .map(|task| task.task_id.clone())
-            .collect::<Vec<_>>();
-        Ok(config
-            .blocked_tasks(&enabled_task_ids, &counts)
-            .contains(selected_task_id))
-    }
-
     pub async fn preload_queue_policy(
         &self,
         user_id: &UserId,
@@ -919,10 +811,7 @@ impl DatasetRepository {
             user_id,
             role_for_kind(kind),
         )?;
-        let config = metadata.imbalance.as_ref().filter(|config| config.enforce);
         let progress = self.assignment_progress(kind).await?;
-        let mut per_task =
-            std::collections::BTreeMap::<TaskId, std::collections::BTreeSet<ImageId>>::new();
         let mut eligible = Vec::new();
         for assignment in &progress.reservations {
             if !metadata.task(&assignment.task_id).is_some_and(|task| {
@@ -932,37 +821,12 @@ impl DatasetRepository {
             }) {
                 continue;
             }
-            let images = per_task.entry(assignment.task_id.clone()).or_default();
-            images.insert(assignment.image_id.clone());
-            let projected = progress
-                .counts
-                .get(&assignment.task_id)
-                .copied()
-                .unwrap_or_default()
-                .saturating_add(images.len());
-            let blocked = minimum_peer_count(&metadata, &assignment.task_id, &progress.counts)
-                .is_some_and(|minimum| {
-                    config.is_some_and(|config| config.blocks_count(projected, minimum))
-                });
-            if !blocked && assignment.assigned_to == *user_id {
+            if assignment.assigned_to == *user_id {
                 eligible.push(assignment.assignment_id.clone());
             }
         }
         Ok((metadata.preload_queue_size, Some(eligible)))
     }
-}
-
-pub(super) fn minimum_peer_count(
-    metadata: &DatasetMetadata,
-    task_id: &TaskId,
-    counts: &std::collections::BTreeMap<TaskId, usize>,
-) -> Option<usize> {
-    metadata
-        .tasks
-        .iter()
-        .filter(|task| task.enabled && task.task_id != *task_id)
-        .map(|task| counts.get(&task.task_id).copied().unwrap_or_default())
-        .min()
 }
 
 fn effective_assignment_status(

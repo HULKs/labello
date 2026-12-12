@@ -1,9 +1,9 @@
 use super::*;
 use labello_domain::{
     AnnotationType, AnnotationVersion, BoundingBox, ClassId, DatasetMetadata, DatasetRole,
-    EventLogEntry, EventPayload, ExportProfile, ImagesIndex, LabelClass, ReviewConfig,
-    ReviewWorkflow, TaskDefinition, TaskOutcome, TaskState, TaskStatus, TutorialContent, UserId,
-    now,
+    EventLogEntry, EventPayload, ExportClassSelection, ExportProfile, ImagesIndex, LabelClass,
+    ReviewConfig, ReviewWorkflow, TaskDefinition, TaskOutcome, TaskState, TaskStatus,
+    TutorialContent, UserId, now,
 };
 
 pub(crate) async fn fixture() -> (tempfile::TempDir, DatasetRepository, ExportOptions) {
@@ -13,7 +13,7 @@ pub(crate) async fn fixture() -> (tempfile::TempDir, DatasetRepository, ExportOp
     metadata.label_classes.push(LabelClass {
         class_id: "person".into(),
         name: "Person".into(),
-        color: "#ffffff".into(),
+        color: "#ff9a2e".into(),
         description: None,
     });
     metadata.tasks.push(TaskDefinition {
@@ -96,6 +96,7 @@ pub(crate) async fn fixture() -> (tempfile::TempDir, DatasetRepository, ExportOp
     }
     repository.save_images_index(&index).await.unwrap();
     let options = ExportOptions {
+        class_order: None,
         profile: ExportProfile::UltralyticsYoloDetectV1,
         classes: BTreeSet::from([ExportClassSelection {
             task_id: "boxes".into(),
@@ -138,11 +139,12 @@ async fn immutable_capture_preserves_verified_empty_split_hash_and_exact_event_c
     let cancel = Arc::new(AtomicBool::new(false));
     let capture = prepare(
         repository.clone(),
-        spool.path().into(),
+        Some(spool.path().into()),
         "job".into(),
         options,
         limits.clone(),
         Arc::clone(&cancel),
+        None,
     )
     .await
     .unwrap();
@@ -262,11 +264,12 @@ async fn split_conflicts_and_unmapped_known_objects_block_the_entire_artifact() 
     let spool = tempfile::tempdir().unwrap();
     let capture = prepare(
         repository.clone(),
-        spool.path().into(),
+        Some(spool.path().into()),
         "job".into(),
         options.clone(),
         ExportLimits::default(),
         Arc::new(AtomicBool::new(false)),
+        None,
     )
     .await
     .unwrap();
@@ -283,11 +286,12 @@ async fn split_conflicts_and_unmapped_known_objects_block_the_entire_artifact() 
     assert!(
         prepare(
             repository.clone(),
-            spool.path().into(),
+            Some(spool.path().into()),
             "job".into(),
             options.clone(),
             ExportLimits::default(),
-            Arc::new(AtomicBool::new(false))
+            Arc::new(AtomicBool::new(false)),
+            None
         )
         .await
         .unwrap()
@@ -310,11 +314,12 @@ async fn split_conflicts_and_unmapped_known_objects_block_the_entire_artifact() 
     let spool = tempfile::tempdir().unwrap();
     let capture = prepare(
         repository,
-        spool.path().into(),
+        Some(spool.path().into()),
         "job".into(),
         options,
         ExportLimits::default(),
         Arc::new(AtomicBool::new(false)),
+        None,
     )
     .await
     .unwrap();
@@ -350,11 +355,12 @@ async fn split_filter_skips_unselected_images_before_reading_their_events() {
     let spool = tempfile::tempdir().unwrap();
     let capture = prepare(
         repository,
-        spool.path().into(),
+        Some(spool.path().into()),
         "job".into(),
         options,
         ExportLimits::default(),
         Arc::new(AtomicBool::new(false)),
+        None,
     )
     .await
     .unwrap();
@@ -382,7 +388,7 @@ async fn split_filter_skips_unselected_images_before_reading_their_events() {
 fn streamed_metadata_preserves_checksum_and_respects_explicit_quota_and_cancel() {
     let root = tempfile::tempdir().unwrap();
     let mut writer = PayloadWriter {
-        root: root.path().into(),
+        root: Some(root.path().into()),
         files: vec![],
         metadata_bytes: 0,
         manifest_bytes: 0,
@@ -412,4 +418,59 @@ fn streamed_metadata_preserves_checksum_and_respects_explicit_quota_and_cancel()
         Err(ExportFailure::Cancelled)
     );
     assert_eq!(writer.files.len(), 1);
+}
+
+#[tokio::test]
+async fn historical_correction_cutover_keeps_selected_members_and_omission_reason() {
+    let source: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "../../../../labello-domain/tests/fixtures/events-v2.json"
+    ))
+    .unwrap();
+    for flag in [false, true] {
+        let (_root, repo, options) = fixture().await;
+        let mut metadata = repo.load_dataset_config().await.unwrap();
+        metadata.tasks[0].review.workflow = ReviewWorkflow::Approval;
+        metadata.tasks[0].review.allow_reviewer_corrections = flag;
+        repo.save_dataset(&metadata).await.unwrap();
+        let text: String = source
+            .iter()
+            .map(|e| {
+                e.to_string()
+                    .replace("bounding_box:person", "boxes")
+                    .replace("img_1", "object")
+                    + "\n"
+            })
+            .collect();
+        let image = "object".into();
+        std::fs::write(repo.events_path(&image), &text).unwrap();
+        let baseline = crate::export::rehearsal_manifest(&repo, options.clone())
+            .await
+            .unwrap();
+        repo.upgrade_v4().await.unwrap();
+        repo.activate_v4().await.unwrap();
+        let cold = DatasetRepository::new(repo.root());
+        let state = cold.load_image_state(&image).await.unwrap();
+        let decision =
+            &state.cutover_work.unwrap().correction_exports[&labello_domain::TaskId::from("boxes")];
+        assert_eq!(
+            decision.omission,
+            (!flag).then_some(labello_domain::ExportOmissionReason::ChangedReviewPolicy)
+        );
+        // Editing the retired setting cannot change the recorded decision.
+        let mut config = cold.load_dataset_config().await.unwrap();
+        config.tasks[0].review.allow_reviewer_corrections = !flag;
+        cold.save_dataset(&config).await.unwrap();
+        let after = crate::export::rehearsal_manifest(&cold, options.clone())
+            .await
+            .unwrap();
+        for key in ["files", "omitted", "summary"] {
+            assert_eq!(baseline[key], after[key], "{key} flag={flag}");
+        }
+        assert_eq!(after["images"].as_array().unwrap().len(), usize::from(flag));
+        assert!(
+            std::fs::read(cold.events_path(&image))
+                .unwrap()
+                .starts_with(text.as_bytes())
+        );
+    }
 }

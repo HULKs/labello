@@ -3,7 +3,10 @@ use labello_domain::{KeybindingSet, UserId};
 
 // Unlike the setup list, this enumeration fails closed on unreadable datasets:
 // skipping one would make an incomplete total appear complete.
-async fn accessible_datasets(state: &ApiState, actor: &Actor) -> ApiResult<Vec<DatasetMetadata>> {
+pub(super) async fn accessible_datasets(
+    state: &ApiState,
+    actor: &Actor,
+) -> ApiResult<Vec<DatasetMetadata>> {
     let root = state.datasets_root();
     let io = |source| labello_storage::StorageError::Io {
         path: root.to_owned(),
@@ -34,6 +37,9 @@ async fn accessible_datasets(state: &ApiState, actor: &Actor) -> ApiResult<Vec<D
             continue;
         }
         let metadata = state.repo(&id)?.load_dataset_config().await?;
+        if metadata.dataset_id != id {
+            return Err(ApiError::Internal("inconsistent dataset identity".into()));
+        }
         if ensure_any_dataset_role(&metadata, actor).is_ok() {
             datasets.push(metadata);
         }
@@ -59,7 +65,7 @@ pub(super) async fn statistics(
                 }
             }
         }
-        result.push(labello_client::DatasetStatistics {
+        result.push(labello_wire::DatasetStatistics {
             dataset_id: metadata.dataset_id,
             name: metadata.name,
             tasks: metadata.tasks,
@@ -74,46 +80,28 @@ pub(super) async fn statistics(
 pub(super) async fn keybindings(
     State(state): State<ApiState>,
     headers: HeaderMap,
-) -> ApiResult<impl IntoResponse> {
+) -> ApiResult<([(header::HeaderName, &'static str); 1], Json<BindingRead>)> {
     let actor = actor_from_headers(&state, &headers)?;
     let value = state
         .preferences
         .load(&actor.user_id)
         .await?
         .unwrap_or_else(|| KeybindingSet::defaults_for(actor.user_id));
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(value)))
-}
-
-pub(super) async fn legacy_keybindings(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-) -> ApiResult<impl IntoResponse> {
-    let actor = actor_from_headers(&state, &headers)?;
-    let mut legacy = Vec::new();
-    if state.preferences.load(&actor.user_id).await?.is_none() {
-        for metadata in accessible_datasets(&state, &actor).await? {
-            let repo = state.repo(&metadata.dataset_id)?;
-            if let Some(bindings) = repo.existing_keybindings(&actor.user_id).await? {
-                legacy.push(labello_client::LegacyKeybindings {
-                    dataset_id: metadata.dataset_id,
-                    name: metadata.name,
-                    bindings,
-                });
-            }
-        }
-    }
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(legacy)))
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(BindingRead(value)),
+    ))
 }
 
 pub(super) async fn save_keybindings(
     State(state): State<ApiState>,
     headers: HeaderMap,
-    Json(mut bindings): Json<KeybindingSet>,
-) -> ApiResult<Json<KeybindingSet>> {
+    Json(BindingRead(mut bindings)): Json<BindingRead>,
+) -> ApiResult<Json<BindingRead>> {
     let actor = actor_from_headers(&state, &headers)?;
     validate_bindings(&mut bindings, &actor.user_id)?;
     state.preferences.save(&bindings).await?;
-    Ok(Json(bindings))
+    Ok(Json(BindingRead(bindings)))
 }
 
 pub(super) fn validate_bindings(bindings: &mut KeybindingSet, user: &UserId) -> ApiResult<()> {

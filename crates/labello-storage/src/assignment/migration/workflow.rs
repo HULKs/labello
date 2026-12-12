@@ -136,7 +136,7 @@ impl DatasetRepository {
             .iter()
             .find(|a| a.assignment_id == *assignment_id)
             .expect("queue assignment");
-        exact_active_assignment(
+        super::super::active_assignment_for_target(
             &state.assignments,
             assignment_id,
             image,
@@ -248,12 +248,16 @@ impl DatasetRepository {
         }
         if context.item == WorkflowItem::Overview
             && !complete_overview
-            && payloads.iter().any(|payload| {
-                matches!(
-                    payload,
-                    EventPayload::AnnotationVersionCreated { .. }
-                        | EventPayload::AnnotationDeleted { .. }
-                )
+            && payloads.iter().any(|payload| match payload {
+                EventPayload::AnnotationVersionCreated { annotation, .. } => {
+                    annotation.task_id == assignment.task_id && annotation.object_group_id.is_none()
+                }
+                EventPayload::AnnotationDeleted { annotation_id, .. } => {
+                    state.current_annotation(annotation_id).is_some_and(|a| {
+                        a.task_id == assignment.task_id && a.object_group_id.is_none()
+                    })
+                }
+                _ => false,
             })
             && let Some(draft) =
                 state.pending_workflow_edits(&assignment.task_id, &context.item, &assignment.kind)
@@ -276,16 +280,7 @@ impl DatasetRepository {
         // geometry/disposition events in this atomic transaction.
         payloads.retain(|p| !matches!(p, EventPayload::AssignmentUpdated { assignment } if assignment.assignment_id == *assignment_id && assignment.status == AssignmentStatus::Completed));
         let mut next = state.clone();
-        for payload in &payloads {
-            next.apply_event(&EventLogEntry::new(
-                next.current_sequence + 1,
-                image.clone(),
-                user.clone(),
-                role.clone(),
-                now,
-                payload.clone(),
-            ))?;
-        }
+        super::simulate_payloads(&mut next, user, role, now, &payloads)?;
         let complete_object = match &context.item {
             WorkflowItem::Object {
                 object: WorkflowObject::Migration { object_group_id },

@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 3,
+  "imageId": "img_1",
+  "currentSequence": 1,
+  "reviewProjectionVersion": 4,
+  "annotations": {
+    "ann_1": [
+      {
+        "annotationId": "ann_1",
+        "version": 1,
+        "objectGroupId": null,
+        "origin": {
+          "origin": "native",
+          "legacyV2": true
+        },
+        "taskId": "bounding_box:person",
+        "classId": "person",
+        "type": "bounding_box",
+        "revisionSource": {
+          "source": "human",
+          "action": "authored"
+        },
+        "geometry": {
+          "type": "bounding_box",
+          "geometry": {
+            "x": 0.1,
+            "y": 0.1,
+            "width": 0.2,
+            "height": 0.2
+          }
+        },
+        "authorUserId": "annotator",
+        "createdAt": "2026-01-02T03:04:05Z",
+        "updatedAt": "2026-01-02T03:04:05Z",
+        "deleted": false
+      }
+    ]
+  },
+  "reviews": [],
+  "reviewRounds": {},
+  "reviewRecordRounds": {},
+  "supersededReviewIds": [],
+  "reviewAssignmentContexts": {},
+  "reviewCorrectionSubmissions": {},
+  "reviewRevisionCommits": {},
+  "reviewFinishedSequences": {},
+  "missingObjectEvidence": {},
+  "missingObjectSubmissions": {},
+  "reviewerCorrections": [],
+  "adjudications": [],
+  "taskStates": {},
+  "assignments": [],
+  "workflowPreparations": {},
+  "workflowAssignments": {},
+  "workflowSeen": {},
+  "workflowConfirmations": {},
+  "workflowConfirmationSequences": {},
+  "workflowReviewBarriers": {},
+  "workflowOverviewVersions": {},
+  "workflowReviewSequences": {},
+  "workflowDrafts": {},
+  "workflowEditDrafts": {},
+  "workflowContributors": [
+    "annotator"
+  ],
+  "migrationAuthors": {},
+  "importIds": [],
+  "importCoverage": {},
+  "includedImportTasks": [],
+  "migrationTargetSets": {},
+  "migrationDispositions": {},
+  "migrationDependencies": {},
+  "migrationPasses": {},
+  "migrationConfirmations": {}
+}

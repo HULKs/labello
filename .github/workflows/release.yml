@@ -113,9 +113,10 @@ jobs:
             exit 1
           fi
 
-      - name: Verify Trunk version
-        run: |
-          trunk --version | grep --fixed-strings 'trunk 0.21.14'
+      - name: Install release Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: apps/labello-web/.nvmrc
 
       - name: Run canonical verification
         run: ./scripts/verify.sh all
@@ -125,31 +126,10 @@ jobs:
           VERSION: ${{ steps.identity.outputs.version }}
           SOURCE_COMMIT: ${{ steps.identity.outputs.source_commit }}
         run: |
-          LABELLO_RELEASE_TAG="$VERSION" LABELLO_SOURCE_COMMIT="$SOURCE_COMMIT" \
-            cargo build --locked --release -p labello-server -p labello-deploy
-
-          (
-            cd apps/labello-wasm
-            LABELLO_RELEASE_TAG="$VERSION" LABELLO_SOURCE_COMMIT="$SOURCE_COMMIT" \
-              trunk build --release --locked
-          )
-
           release_dir="$RUNNER_TEMP/release-assets"
           candidate="$RUNNER_TEMP/candidate"
-          mkdir -p "$release_dir" "$candidate/server" "$candidate/browser"
-          install -m 0755 target/release/labello-server "$candidate/server/labello-server"
-          cp -a apps/labello-wasm/dist/. "$candidate/browser/"
-          target/release/labello-deploy compress-browser "$candidate/browser"
-          printf '{"releaseTag":"%s","sourceCommit":"%s"}\n' \
-            "$VERSION" "$SOURCE_COMMIT" > "$candidate/browser/release.json"
-
-          (
-            cd "$candidate/browser"
-            find . -type f ! -name MANIFEST.sha256 -print0 \
-              | sort -z \
-              | xargs -0 sha256sum > MANIFEST.sha256
-          )
-          target/release/labello-deploy manifest "$candidate" "$VERSION" "$SOURCE_COMMIT"
+          mkdir -p "$release_dir"
+          deployment/release/stage-cutover "$VERSION" "$candidate"
 
           server_asset="labello-server-x86_64-linux-${VERSION}.tar.gz"
           browser_asset="labello-browser-${VERSION}.tar.gz"

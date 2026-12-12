@@ -46,6 +46,13 @@ impl DatasetRepository {
     }
 
     pub(super) async fn compute_dataset_stats(&self) -> StorageResult<DatasetStats> {
+        self.compute_dataset_stats_at(labello_domain::now()).await
+    }
+
+    pub(crate) async fn compute_dataset_stats_at(
+        &self,
+        timestamp: labello_domain::Timestamp,
+    ) -> StorageResult<DatasetStats> {
         let metadata = self.load_dataset().await?;
         // Configuration changes can alter contributions without an image event.
         let config = labello_domain::DatasetConfig::from_metadata(&metadata);
@@ -57,7 +64,7 @@ impl DatasetRepository {
         })?);
         let mut aggregation = StatsAggregation::new(&metadata);
         let mut scoring = labello_domain::ScoringProjection::default();
-        let focus = self.scoring_focus(labello_domain::now()).await?;
+        let focus = self.scoring_focus(timestamp).await?;
         let metadata = Arc::new(metadata);
         let mut missing = Vec::new();
         let mut cached = Vec::new();
@@ -107,7 +114,11 @@ impl DatasetRepository {
             &focus,
         );
         stats.scoring_version = Some(labello_domain::stats::scoring::SCORING_VERSION);
-        stats.scoring_focus = focus.last().cloned();
+        stats.scoring_focus = focus
+            .iter()
+            .rev()
+            .find(|window| window.contains(timestamp))
+            .cloned();
         Ok(stats)
     }
 }

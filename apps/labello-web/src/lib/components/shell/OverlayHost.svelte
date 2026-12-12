@@ -1,0 +1,115 @@
+<script lang="ts">
+	import type { Snippet } from 'svelte';
+	import { Dialog } from 'bits-ui';
+	import XIcon from '@lucide/svelte/icons/x';
+	import { useShell } from '#lib/app-context.js';
+	import { allDatasets, withOverlay, type Overlay } from '#lib/navigation/overlays.js';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { Select } from '#lib/components/ui/field/index.js';
+	import { overlays as copy, stats, ui } from '#lib/strings/en.js';
+	import { buttonVariants } from '#lib/components/ui/button/variants.js';
+	import StatisticsPanel from '#lib/components/stats/StatisticsPanel.svelte';
+
+	/**
+	 * Statistics and Settings over the current route (decision 15). The open
+	 * state is the URL's query: Back, Escape and Close all leave the same way,
+	 * the route underneath never remounts, and focus returns to the invoker.
+	 */
+	let {
+		overlay,
+		onclose,
+		returnFocus,
+		settings
+	}: {
+		overlay: Overlay | undefined;
+		onclose: () => void;
+		returnFocus: () => HTMLElement | null;
+		settings: Snippet;
+	} = $props();
+
+	const shell = useShell();
+	const title = $derived(overlay?.kind === 'settings' ? copy.settings : copy.statistics);
+	function scopeHref(next: string): string {
+		const url = withOverlay(new URL(page.url.href), { kind: 'stats', scope: next });
+		return `${url.pathname}${url.search}`;
+	}
+	function changeScope(next: string) {
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- same route, overlay query only
+		void goto(scopeHref(next), { replace: true, reset: false });
+	}
+</script>
+
+<Dialog.Root
+	open={!!overlay}
+	onOpenChange={(open) => {
+		if (!open) onclose();
+	}}
+>
+	<Dialog.Portal>
+		<Dialog.Overlay
+			class="motion-fade fixed inset-0 z-40 bg-lb-scrim data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
+		/>
+		<Dialog.Content
+			data-overlay={overlay?.kind}
+			onCloseAutoFocus={(event) => {
+				const target = returnFocus();
+				if (target) {
+					event.preventDefault();
+					// Focus must not scroll: the shell restores where the work was.
+					target.focus({ preventScroll: true });
+				}
+			}}
+			class="fixed inset-0 z-50 flex flex-col bg-lb-surface text-lb-ink shadow-sheet outline-none sm:inset-x-6 sm:top-[6dvh] sm:bottom-auto sm:mx-auto sm:max-h-[88dvh] sm:max-w-[56rem] sm:rounded-sheet"
+		>
+			<div
+				class="flex min-h-14 items-center gap-2 border-b border-lb-rule py-2 pr-2 pl-[max(1.25rem,env(safe-area-inset-left))] sm:gap-3 sm:pl-6"
+			>
+				<div class="min-w-max flex-1">
+					<Dialog.Title class="text-xl font-bold">{title}</Dialog.Title>
+				</div>
+				<Dialog.Close
+					class={buttonVariants({ variant: 'quiet', size: 'icon', class: 'order-last' })}
+					aria-label={ui.close}
+				>
+					<XIcon class="size-5" strokeWidth={1.75} aria-hidden="true" />
+				</Dialog.Close>
+				{#if overlay?.kind === 'stats'}
+					{@const scope = overlay.scope}
+					{@const selected = shell.catalog?.find((d) => d.datasetId === scope)}
+					<Select
+						aria-label={stats.scope}
+						class="w-[min(22rem,49%)]"
+						title={scope === allDatasets ? stats.allDatasets : (selected?.name ?? scope)}
+						value={scope}
+						onchange={(event: Event) =>
+							changeScope((event.currentTarget as HTMLSelectElement).value)}
+					>
+						<option value={allDatasets}>{stats.allDatasets}</option>
+						{#each shell.catalog ?? [] as dataset (dataset.datasetId)}
+							<option value={dataset.datasetId}>{dataset.name}</option>
+						{/each}
+						{#if scope !== allDatasets && !selected}
+							<option value={scope}>{scope}</option>
+						{/if}
+					</Select>{/if}
+			</div>
+			<div
+				class="min-h-0 flex-1 overflow-y-auto px-[max(1.25rem,env(safe-area-inset-left))] {overlay?.kind ===
+				'stats'
+					? 'pb-6'
+					: 'py-6'} sm:px-6"
+			>
+				{#if overlay?.kind === 'settings'}
+					<Dialog.Description class="mb-6 max-w-[60ch] text-base text-lb-muted">
+						{copy.settingsDescription}
+					</Dialog.Description>
+					{@render settings()}
+				{:else if overlay?.kind === 'stats'}
+					<Dialog.Description class="sr-only">{copy.statisticsDescription}</Dialog.Description>
+					<StatisticsPanel scope={overlay.scope} {scopeHref} />
+				{/if}
+			</div>
+		</Dialog.Content>
+	</Dialog.Portal>
+</Dialog.Root>

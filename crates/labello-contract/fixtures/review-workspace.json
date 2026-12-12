@@ -1,0 +1,50 @@
+{
+  "targetToken": "target-example",
+  "selfReviewException": true,
+  "effectiveDecision": null,
+  "draftSequence": "0",
+  "versionReceipts": [],
+  "changes": [],
+  "proposal": [],
+  "comment": null,
+  "dispositions": [],
+  "operations": [
+    {
+      "action": "approveUnchanged",
+      "blocked": null
+    },
+    {
+      "action": "submitCorrection",
+      "blocked": "noSubstantiveChanges"
+    },
+    {
+      "action": "addMissingObject",
+      "blocked": null
+    },
+    {
+      "action": "saveReviewDraft",
+      "blocked": null
+    },
+    {
+      "action": "resetItem",
+      "blocked": null
+    },
+    {
+      "action": "previous",
+      "blocked": "historyBoundary"
+    },
+    {
+      "action": "forward",
+      "blocked": "historyBoundary"
+    },
+    {
+      "action": "skip",
+      "blocked": null
+    },
+    {
+      "action": "leave",
+      "blocked": null
+    }
+  ],
+  "returnReasons": []
+}

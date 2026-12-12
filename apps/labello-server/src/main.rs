@@ -1,7 +1,7 @@
 use std::{net::SocketAddr, path::PathBuf};
 
 use anyhow::{Context, bail};
-use labello_api::{ApiState, GithubOAuthConfig, router};
+use labello_api::{ApiState, GithubOAuthConfig};
 use labello_domain::UserId;
 use labello_storage::ImportService;
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,8 @@ mod import_config;
 mod logging;
 mod prelabel;
 mod preview_config;
+#[cfg(test)]
+mod router_tests;
 
 use import_config::{ImportFileConfig, import_root_owners, storage_import_config};
 
@@ -22,6 +24,8 @@ struct ServerConfig {
     browser_origins: Vec<String>,
     session_cookie_secure: bool,
     development_auth: DevelopmentAuthConfig,
+    #[serde(default)]
+    enrollment: labello_api::EnrollmentPolicy,
     github_oauth: Option<GithubOAuthFileConfig>,
     #[serde(default)]
     import: Option<ImportFileConfig>,
@@ -61,6 +65,7 @@ impl Default for ServerConfig {
             development_auth: DevelopmentAuthConfig {
                 local_admin_login: true,
             },
+            enrollment: Default::default(),
             github_oauth: None,
             import: None,
             previews: Default::default(),
@@ -109,6 +114,18 @@ async fn serve() -> anyhow::Result<()> {
     let browser_origin_count = config.browser_origins.len();
     let bootstrap_admin_count = config.bootstrap_admins.len();
     let state = build_state(config, bind).await?;
+    state
+        .recover_conversions()
+        .await
+        .context("cannot recover conversion jobs")?;
+    state
+        .recover_snapshots()
+        .await
+        .context("cannot recover snapshot jobs")?;
+    state
+        .recover_ingests()
+        .await
+        .context("cannot recover ingest jobs")?;
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
     tracing::info!(
@@ -138,15 +155,17 @@ async fn serve() -> anyhow::Result<()> {
             }
         }
     });
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(async move {
-            shutdown_signal().await;
-            preparation.abort();
-            let _ = preparation.await;
-            shutdown_state.shutdown_exports().await;
-            shutdown_state.shutdown_prelabels().await;
-        })
-        .await?;
+    labello_api::serve(listener, state, async move {
+        shutdown_signal().await;
+        preparation.abort();
+        let _ = preparation.await;
+        shutdown_state.shutdown_exports().await;
+        shutdown_state.shutdown_conversions().await;
+        shutdown_state.shutdown_snapshots().await;
+        shutdown_state.shutdown_ingests().await;
+        shutdown_state.shutdown_prelabels().await;
+    })
+    .await?;
     tracing::info!(event = "server.stopped", "labello server stopped");
     Ok(())
 }
@@ -210,6 +229,7 @@ async fn build_state(config: ServerConfig, bind: SocketAddr) -> anyhow::Result<A
     let mut state = ApiState::new(&datasets_root)
         .with_browser_origins(config.browser_origins)
         .context("invalid browserOrigins")?
+        .with_enrollment(config.enrollment)
         .with_session_cookie_secure(config.session_cookie_secure)
         .with_bootstrap_admins(bootstrap_admins)
         .with_local_admin_login(local_admin_user_id)
@@ -283,6 +303,19 @@ sessionCookieSecure = true
 [developmentAuth]
 localAdminLogin = false
 "#;
+
+    #[test]
+    fn first_login_enrollment_defaults_to_auto() {
+        use labello_api::EnrollmentPolicy::{Auto, Invitation};
+        for (setting, expected) in [
+            ("", Auto),
+            ("enrollment = \"auto\"", Auto),
+            ("enrollment = \"invitation\"", Invitation),
+        ] {
+            let config: ServerConfig = toml::from_str(&format!("{setting}\n{CONFIG}")).unwrap();
+            assert_eq!(config.enrollment, expected);
+        }
+    }
 
     #[test]
     fn parses_required_server_schema() {

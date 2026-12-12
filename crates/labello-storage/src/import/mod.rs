@@ -74,7 +74,7 @@ pub struct ImportService {
     capabilities: ImportCapabilities,
     control_store: ImportControlStore,
     #[cfg(test)]
-    fail_create_after_reservation: Arc<std::sync::atomic::AtomicBool>,
+    fail_next_job_save: Arc<std::sync::atomic::AtomicBool>,
 }
 
 struct ActiveBuildGuard {
@@ -97,6 +97,11 @@ impl Drop for ActiveBuildGuard {
 }
 
 impl ImportService {
+    pub fn with_change_feed(self, feed: crate::changes::ChangeFeed) -> Self {
+        *self.control_store.feed.write() = Some(feed);
+        self
+    }
+
     pub async fn new(
         datasets_root: impl Into<PathBuf>,
         config: ImportConfig,
@@ -181,7 +186,7 @@ impl ImportService {
             capabilities,
             control_store,
             #[cfg(test)]
-            fail_create_after_reservation: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            fail_next_job_save: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
     }
 
@@ -242,10 +247,37 @@ impl ImportService {
         Ok(job)
     }
 
+    async fn persist_job(&self, job: &ImportJob) -> StorageResult<()> {
+        #[cfg(test)]
+        if self.fail_next_job_save.swap(false, Ordering::AcqRel) {
+            return Err(import_error(
+                "injected_save_failure",
+                "injected job save failure",
+            ));
+        }
+        crate::fsjson::write_json_with_notice(
+            &self.job_dir(&job.import_id).join(JOB_FILE),
+            job,
+            self.control_store.owner_notice(&job.owner_user_id),
+        )
+        .await
+    }
+
     async fn save_job(&self, job: &ImportJob) -> StorageResult<()> {
         let mut job = job.clone();
         job.updated_at = now();
-        write_json_atomic(&self.job_dir(&job.import_id).join(JOB_FILE), &job).await
+        self.persist_job(&job).await?;
+        if let Some(feed) = self.control_store.feed.read().as_ref() {
+            let resource = job.resource();
+            feed.publish(crate::changes::Change::ImportProgress(
+                job.owner_user_id,
+                resource.id,
+                resource.phase,
+                resource.progress.processed,
+                job.accepted_bytes,
+            ));
+        }
+        Ok(())
     }
 
     async fn load_artifacts(&self, job: &ImportJob) -> StorageResult<PreflightArtifacts> {
@@ -325,11 +357,18 @@ impl ImportService {
             Err(source) => return Err(StorageError::Io { path, source }),
         };
         use tokio::io::AsyncWriteExt;
-        file.write_all(&bytes).await.with_path(&path)?;
-        file.write_all(b"\n").await.with_path(&path)?;
-        file.sync_all().await.with_path(&path)?;
-        sync_parent(&path)?;
-        Ok(())
+        let result = async {
+            file.write_all(&bytes).await.with_path(&path)?;
+            file.write_all(b"\n").await.with_path(&path)?;
+            file.sync_all().await.with_path(&path)?;
+            sync_parent(&path)?;
+            Ok(())
+        }
+        .await;
+        if result.is_err() {
+            self.release_reservation(dataset_id).await?;
+        }
+        result
     }
 
     async fn verify_reservation(&self, job: &ImportJob) -> StorageResult<()> {
@@ -351,6 +390,21 @@ impl ImportService {
                 "destination_exists",
                 "destination dataset appeared before publication",
             ));
+        }
+        Ok(())
+    }
+
+    // Call under mutation_lock. A terminal job can outlive reuse of its destination.
+    async fn release_inactive_reservation(&self, dataset_id: &DatasetId) -> StorageResult<()> {
+        let path = self.reservation_path(dataset_id);
+        if tokio::fs::try_exists(&path).await.with_path(&path)?
+            && !self
+                .list_jobs_internal()
+                .await?
+                .iter()
+                .any(|job| &job.destination_dataset_id == dataset_id && !job.phase.terminal())
+        {
+            self.release_reservation(dataset_id).await?;
         }
         Ok(())
     }
@@ -624,6 +678,7 @@ fn publish_no_replace(
     datasets_root: &Path,
     output: &Path,
     dataset_id: &DatasetId,
+    feed: Option<crate::changes::ChangeFeed>,
 ) -> StorageResult<()> {
     use rustix::fs::{RenameFlags, renameat_with};
     let relative = output.strip_prefix(datasets_root).map_err(|_| {
@@ -649,7 +704,11 @@ fn publish_no_replace(
             }
         }
     })?;
-    source::sync_directory(datasets_root)
+    let result = source::sync_directory(datasets_root);
+    if let Some(feed) = feed {
+        feed.publish(crate::changes::Change::Dataset(dataset_id.clone()));
+    }
+    result
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -658,6 +717,7 @@ fn publish_no_replace(
     _datasets_root: &Path,
     _output: &Path,
     _dataset_id: &DatasetId,
+    _feed: Option<crate::changes::ChangeFeed>,
 ) -> StorageResult<()> {
     Err(import_error(
         "publication_unsupported",

@@ -1371,6 +1371,7 @@ async fn review_waits_for_annotation_overview_then_objects_and_records_final_fal
         .display_workflow_item(&users[1], context(&item))
         .await
         .unwrap();
+    commands::assert_review_commands_rejected(&repo, &users[1], &item).await;
     assert!(!state.workflow_assignments[&item.assignment_id].review_exception);
     let decision = ReviewRecord {
         review_id: ReviewId::generate(),
@@ -1409,6 +1410,7 @@ async fn review_waits_for_annotation_overview_then_objects_and_records_final_fal
         .display_workflow_item(&users[1], context(&overview))
         .await
         .unwrap();
+    commands::assert_review_commands_rejected(&repo, &users[1], &overview).await;
     assert!(state.workflow_assignments[&overview.assignment_id].review_exception);
     let state = repo
         .confirm_workflow_review(
@@ -1543,13 +1545,6 @@ async fn partial_overview_edits_survive_skip_reassignment_and_replay_without_com
         .await
         .unwrap();
     assert_eq!(serde_json::from_slice::<ImageState>(&bytes).unwrap(), saved);
-    let offline = repo
-        .create_offline_bundle(&users[0], 10, false)
-        .await
-        .unwrap();
-    let decoded: labello_domain::OfflineBundle =
-        serde_json::from_slice(&serde_json::to_vec(&offline).unwrap()).unwrap();
-    assert!(decoded.images.iter().any(|image| image.state == saved));
 
     repo.leave_workflow(&users[0], &selection).await.unwrap();
     let next = repo
@@ -1954,13 +1949,16 @@ async fn empty_review_save_does_not_exclude_independent_overview_reviewer() {
         .unwrap();
     approve_item(&repo, &users[2], &item).await;
     let mut old_cache = repo.load_image_state(&item.image_id).await.unwrap();
-    old_cache.review_projection_version = 2;
+    old_cache.review_projection_version = 3;
     old_cache.workflow_contributors.insert(users[1].clone());
     crate::fsjson::write_json_atomic(&repo.state_path(&item.image_id), &old_cache)
         .await
         .unwrap();
     let replay = repo.load_image_state(&item.image_id).await.unwrap();
-    assert_eq!(replay.review_projection_version, 3);
+    assert_eq!(
+        replay.review_projection_version,
+        labello_domain::REVIEW_PROJECTION_VERSION
+    );
     assert!(!replay.workflow_contributors.contains(&users[1]));
     selection.variant = WorkflowVariant::Overview;
     let overview = repo
@@ -2168,4 +2166,329 @@ async fn repeated_workflow_polling_shares_the_visibility_adjusted_state() {
         .await
         .unwrap();
     assert!(std::sync::Arc::ptr_eq(&changed, &repeated));
+}
+
+#[tokio::test]
+async fn workspace_binding_recovery_requires_an_active_event_and_explicit_takeover() {
+    let (_tmp, repo, task, users) = crate::assignment::tests::annotation_repo(1, &["a"]).await;
+    let selection = WorkflowSelection {
+        task_id: task,
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    let user = &users[0];
+    let workspace = Workspace("example-verifier".into());
+    let directory = repo.root().join(".labello/workspaces");
+    std::fs::create_dir_all(directory.parent().unwrap()).unwrap();
+    std::fs::write(&directory, b"unwritable binding directory").unwrap();
+    assert!(
+        repo.acquire_workspace_item(user, &selection, &workspace, false, &[])
+            .await
+            .is_err()
+    );
+    std::fs::remove_file(&directory).unwrap();
+
+    let repo = DatasetRepository::new(repo.root());
+    let ItemClaim::Claimed(item) = repo
+        .acquire_workspace_item(user, &selection, &workspace, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected committed claim")
+    };
+    assert!(!item.writable);
+    let a = &item.assignment;
+    let missing = WorkspaceLease {
+        workspace: &workspace,
+        generation: 0,
+    };
+    assert!(
+        repo.display_workspace_item(user, context(a), &missing)
+            .await
+            .is_err()
+    );
+    let (_, generation) = repo
+        .change_workspace_lease(user, context(a), &missing, true)
+        .await
+        .unwrap();
+    let lease = WorkspaceLease {
+        workspace: &workspace,
+        generation,
+    };
+    repo.display_workspace_item(user, context(a), &lease)
+        .await
+        .unwrap();
+
+    // Recreate the opposite interruption boundary (legacy takeover writes its
+    // binding first). No command may manufacture the absent assignment event.
+    let mut unpublished = a.clone();
+    unpublished.assignment_id = "tab_unpublished".into();
+    repo.bind(
+        &a.image_id,
+        &unpublished.assignment_id,
+        &workspace,
+        generation,
+    )
+    .await
+    .unwrap();
+    let repo = DatasetRepository::new(repo.root());
+    for target in [&unpublished, a] {
+        if target.assignment_id == a.assignment_id {
+            let mut expired = a.clone();
+            expired.expires_at = Some(labello_domain::now() - std::time::Duration::from_secs(1));
+            repo.append_payload(
+                &a.image_id,
+                &Actor {
+                    user_id: user.clone(),
+                    role: DatasetRole::Annotator,
+                },
+                EventPayload::AssignmentUpdated {
+                    assignment: expired,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        let before = repo.load_events(&a.image_id).await.unwrap();
+        assert!(
+            repo.display_workspace_item(user, context(target), &lease)
+                .await
+                .is_err()
+        );
+        assert!(
+            repo.change_workspace_lease(user, context(target), &lease, true)
+                .await
+                .is_err()
+        );
+        assert!(
+            repo.change_workspace_lease(user, context(target), &lease, false)
+                .await
+                .is_err()
+        );
+        assert_eq!(repo.load_events(&a.image_id).await.unwrap(), before);
+    }
+}
+
+#[tokio::test]
+async fn workspace_prefetch_and_lost_response_cleanup_are_tab_scoped() {
+    let (_tmp, repo, task, users) = crate::assignment::tests::annotation_repo(2, &["a"]).await;
+    let user = &users[0];
+    let selection = WorkflowSelection {
+        task_id: task,
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    let first = Workspace("first".into());
+    let second = Workspace("second".into());
+    let ItemClaim::Claimed(a) = repo
+        .acquire_workspace_item(user, &selection, &first, true, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("first reservation")
+    };
+    let ItemClaim::Claimed(b) = repo
+        .acquire_workspace_item(user, &selection, &second, true, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("second reservation")
+    };
+    assert!(a.writable && b.writable);
+    assert_ne!(a.assignment.image_id, b.assignment.image_id);
+    // The second tab lost its claim reply and has no assignment IDs to send.
+    repo.leave_workspace_selection(user, &selection, Some((&second, &Default::default())))
+        .await
+        .unwrap();
+    for (item, status) in [
+        (a, AssignmentStatus::Active),
+        (b, AssignmentStatus::Cancelled),
+    ] {
+        let state = repo
+            .load_image_state(&item.assignment.image_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            state
+                .assignments
+                .iter()
+                .find(|a| a.assignment_id == item.assignment.assignment_id)
+                .unwrap()
+                .status,
+            status
+        );
+    }
+    assert!(
+        repo.acquire_workspace_item(user, &selection, &second, true, &[])
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn workspace_takeover_replaces_an_unbound_legacy_lease_and_keeps_visit_history() {
+    let (_temp, repo, task_id, users) =
+        crate::assignment::tests::annotation_repo(1, &["author"]).await;
+    let selection = WorkflowSelection {
+        task_id,
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    let user = &users[0];
+    let old = repo
+        .claim_workflow_item(user, &selection, &[])
+        .await
+        .unwrap()
+        .unwrap();
+    repo.display_workflow_item(user, context(&old))
+        .await
+        .unwrap();
+    let before = repo.workflow_history(user, &selection).await.unwrap();
+    let workspace = Workspace("tab".into());
+    let ItemClaim::Claimed(view) = repo
+        .acquire_workspace_item(user, &selection, &workspace, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected legacy lease")
+    };
+    assert!(!view.writable);
+    let lease = WorkspaceLease {
+        workspace: &workspace,
+        generation: view.generation,
+    };
+    // A crash after publishing the replacement binding leaves the original
+    // assignment as the only live event-backed writer.
+    repo.bind(&old.image_id, &"tab_orphan".into(), &workspace, 2)
+        .await
+        .unwrap();
+    let repo = DatasetRepository::new(repo.root());
+    let (id, generation) = repo
+        .change_workspace_lease(user, context(&old), &lease, true)
+        .await
+        .unwrap();
+    assert_ne!(old.assignment_id, id);
+    assert!(
+        repo.display_workflow_item(user, context(&old))
+            .await
+            .is_err()
+    );
+    let ItemClaim::Claimed(current) = repo
+        .acquire_workspace_item(user, &selection, &workspace, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected transferred lease")
+    };
+    assert_eq!(current.assignment.assignment_id, id);
+    assert_eq!(current.generation, generation);
+    assert!(current.writable);
+    repo.display_workspace_item(
+        user,
+        context(&current.assignment),
+        &WorkspaceLease {
+            workspace: &workspace,
+            generation,
+        },
+    )
+    .await
+    .unwrap();
+    let after = repo.workflow_history(user, &selection).await.unwrap();
+    assert_eq!(before.len(), after.len());
+    assert_eq!(before[0].assignment_id, after[0].assignment_id);
+}
+
+#[test]
+fn workspace_binding_bounds_legacy_digests_and_refreshes_retry_order() {
+    let mut binding: workspace::Binding = serde_json::from_value(serde_json::json!({
+        "owner": "test",
+        "generation": 1,
+        "prefetch_request": "opening",
+        "additional_requests": ["a","b","c","d","e","f","g","h"]
+    }))
+    .unwrap();
+    assert!(binding.record_request("opening".into()));
+    assert!(!binding.matches_request("a"));
+    assert!(binding.record_request("b".into()));
+    assert!(binding.record_request("i".into()));
+    assert!(!binding.matches_request("c"));
+    assert!(binding.matches_request("opening"));
+    assert!(binding.matches_request("b"));
+    assert!(binding.matches_request("i"));
+}
+mod commands;
+
+#[tokio::test]
+async fn closest_image_wins_on_cold_start_and_yield_counts_only_eight_free_images() {
+    let (_temp, repo, task, users) =
+        crate::assignment::tests::annotation_repo(12, &["worker"]).await;
+    let mut metadata = repo.load_dataset_config().await.unwrap();
+    let mut peer = metadata.tasks[0].clone();
+    peer.task_id = "peer".into();
+    peer.review.workflow = ReviewWorkflow::None;
+    metadata.tasks.push(peer.clone());
+    metadata.imbalance = Some(labello_domain::ImbalanceConfig {
+        enforce: true,
+        max_difference: 0,
+    });
+    repo.save_dataset(&metadata).await.unwrap();
+    let last: ImageId = "img_9".into();
+    let actor = Actor {
+        user_id: users[0].clone(),
+        role: DatasetRole::Annotator,
+    };
+    let now = labello_domain::now();
+    repo.append_payload(
+        &last,
+        &actor,
+        EventPayload::TaskStateChanged {
+            task_state: TaskState {
+                task_id: peer.task_id,
+                status: TaskStatus::Completed,
+                outcome: Some(TaskOutcome::AnnotationCompleted),
+                assigned_to: None,
+                completed_by: Some(users[0].clone()),
+                completed_at: Some(now),
+                updated_at: now,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let selection = WorkflowSelection {
+        task_id: task.clone(),
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    let before = repo.load_events(&last).await.unwrap();
+    let row = |queues: RoleQueues| {
+        queues
+            .opportunities
+            .into_iter()
+            .map(|(_, opportunity)| opportunity)
+            .find(|r| r.task_id == task.as_str())
+            .unwrap()
+    };
+    let opportunity = row(repo
+        .role_queues(&users[0], AssignmentKind::Annotation)
+        .await
+        .unwrap());
+    assert_eq!(opportunity.available_images, 12);
+    assert_eq!(opportunity.last_workflow_images, 1);
+    assert_eq!(opportunity.needs_review_next, 12);
+    assert_eq!(opportunity.estimated_yield, 0.5 + 7.0 * 0.125);
+    assert_eq!(repo.load_events(&last).await.unwrap(), before);
+    let item = repo
+        .claim_workflow_item(&users[0], &selection, &[])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(item.image_id, last);
+    let next = row(repo
+        .role_queues(&users[0], AssignmentKind::Annotation)
+        .await
+        .unwrap());
+    assert_eq!(next.available_images, 11);
+    assert_eq!(next.last_workflow_images, 0);
+    assert_eq!(next.estimated_yield, 8.0 * 0.125);
 }

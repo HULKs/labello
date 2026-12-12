@@ -71,7 +71,6 @@ install -d -o hulk -g hulk -m 0750 \
   /var/lib/labello/caddy/live \
   /var/lib/labello/caddy/maintenance \
   /var/lib/labello/config \
-  /var/lib/labello/config/browser \
   /var/lib/labello/configurations \
   /var/lib/labello/data \
   /var/lib/labello/releases \
@@ -105,8 +104,6 @@ Keep these values untracked:
 
 - `/var/lib/labello/config/caddy.env` contains only
   `LABELLO_SITE_ADDRESS=<public HTTPS site address>`.
-- `/var/lib/labello/config/browser/labello.client.json` contains
-  `{"apiBaseUrl":"https://<public site>/api/"}`.
 - `/var/lib/labello/config/labello.server.toml` contains the production server
   configuration and references `/var/lib/labello/data` as `datasetsRoot`.
 - `/var/lib/labello/config/labello-server.env` may contain OAuth environment

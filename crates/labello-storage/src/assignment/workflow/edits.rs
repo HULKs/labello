@@ -73,7 +73,16 @@ impl DatasetRepository {
                 _ => None,
             };
             if let Some(geometry) = geometry {
-                labello_domain::validate_workflow_partial_geometry(task, &geometry)?;
+                labello_domain::validate_workflow_partial_geometry(
+                    state
+                        .pose_task_for_target(
+                            task,
+                            assignment.assignment_id,
+                            change.pose_target(&state, &task.task_id),
+                        )?
+                        .as_ref(),
+                    &geometry,
+                )?;
             }
         }
         if let Some(previous) = state.workflow_edit_drafts.get(assignment.assignment_id)
@@ -99,9 +108,7 @@ impl DatasetRepository {
                 labello_domain::now(),
             ));
         }
-        payloads.push(EventPayload::AssignmentUpdated {
-            assignment: renewed,
-        });
+        add_draft_renewal(&mut payloads, renewed, &metadata, &state);
         self.append_payloads_with_state_unlocked(
             assignment.image_id,
             &Actor {

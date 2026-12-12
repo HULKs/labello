@@ -8,3 +8,7 @@
 /scripts/__pycache__/
 
 /.labello-preview-cache/
+/.claude/*
+!/.claude/skills
+
+/apps/egui-mcp-inspector/target/

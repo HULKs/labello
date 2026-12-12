@@ -1,116 +1,70 @@
 ---
 name: labello-frontend-design
-description: Design, implement, or critique Labello's Rust/egui UI with deliberate visual hierarchy and interaction design. Use for new screens, layout changes, and visual polish; not for backend work or UI logic fixes with no design component.
+description: Design, implement, or critique Labello web screens and interactions within Touchline. Use for layout, annotation tools, responsive states, and visual changes in apps/labello-web.
 license: Apache-2.0; see LICENSE.txt
 ---
 
 # Labello frontend design
 
-Adapted from Anthropic's [frontend-design skill](https://github.com/anthropics/skills/blob/41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f/skills/frontend-design/SKILL.md).
-Modified for Labello's Rust/egui implementation, established visual identity,
-and verification workflow. The upstream license is retained in
-[LICENSE.txt](LICENSE.txt).
+Adapted from Anthropic's [frontend-design skill](https://github.com/anthropics/skills/blob/41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f/skills/frontend-design/SKILL.md)
+for Labello's Touchline web client. Retain the [Apache license](LICENSE.txt).
 
-Make the annotation task easier to see, understand, and complete. Give the
-requested screen a deliberate composition grounded in its real content. Keep
-the user's requested scope and visual direction; a design critique can end in
-findings, while an implementation request should reach a working UI.
+## Choose the reference
 
-## Ground the design
+Build new UI in `apps/labello-web`. Follow its [README](../../../apps/labello-web/README.md)
+and the [Touchline design system](../../../docs/archive/plans/frontend-rewrite/design/design-system.md).
+Read the matching [screen mockup](../../../docs/archive/plans/frontend-rewrite/design/screens/index.html)
+alongside the package brief and [rewrite decisions](../../../docs/archive/plans/frontend-rewrite/decisions.md).
+Use the mockup for composition and the actual route and capability manifest for available behavior.
 
-Read [UI design guidelines](../../../docs/ui-design-guidelines.md) and
-[UI ownership](../../../docs/ui-ownership.md) before proposing changes. They
-own the current product rules and acceptance criteria. Inspect the affected
-screen, its callers, and the relevant command/response flow to distinguish
-supported actions from presets or unfinished capabilities.
+Touchline fixes the visual identity. Apply aesthetic exploration from the generic
+`frontend-design` skill only within Touchline. Introduce a new palette, font or
+theme only when the brief requests it.
+[UI design guidelines](../../../docs/ui-design-guidelines.md) are the acceptance
+criteria and [UI implementation](../../../docs/ui-ownership.md) maps the owners.
 
-Identify the user, current decision, primary action, and content that needs the
-most space. Use the request and existing screen to resolve ordinary choices;
-ask only when missing information materially changes scope or correctness.
-Use representative Labello content, including long labels and realistic object
-counts, when judging a composition.
+## Compose the interaction
 
-For a new screen or substantial redesign, outline the composition before
-coding. Name the focal content, action hierarchy, typography roles, existing
-semantic tokens, and how the layout changes when width or height runs out.
-A small wireframe helps when comparing layouts. For a narrow polish request,
-keep this to the affected region. Review the proposal against the brief and
-current product rules, then proceed within the authorized scope.
+- Give the canvas and the current decision visual priority. Establish hierarchy
+  through placement, type and spacing before adding a card or border. Choose
+  density by how much context the person needs to make that decision.
+- Keep primary decisions reachable in compact layouts. Move secondary commands
+  into More. Check long labels, drawers and open menus at the smallest size.
+- Apply U1 to each administrative operation. Use one configuration panel with
+  live validation, autofilled or suggested values, and one action button.
+  Show counts, warnings and lossy consequences inline. Keep preflight, plan,
+  capture and publication internal. Never expose them as steps.
+- Define loading, empty, error, stale and disabled states. Say what happened
+  and which action is available next. Use verbs and the product vocabulary
+  from the [glossary](../../../docs/glossary.md) in `src/lib/strings/en.ts`.
+- Use motion only to explain state changes. Respect reduced motion and keep
+  pointer-driven geometry, zoom and fit immediate.
 
-## Make deliberate visual choices
+## Use the web owners
 
-- Give the screen one clear focal area. In annotation and review, the image and
-  current decision earn that space. Supporting metadata should help the task
-  without competing with the canvas.
-- Build hierarchy with grouping, alignment, spacing, and type before adding
-  containers. A border should explain a boundary; a card should group a real
-  unit; numbering should represent an actual sequence. Remove decoration that
-  contributes no information.
-- Work from [theme.rs](../../../crates/labello-ui/src/theme.rs). Select tokens
-  by meaning and reuse its typography and action helpers. Improve composition
-  within the established identity. A palette or font redesign belongs only in
-  a brief that calls for it, with shared tokens and affected screens updated
-  together.
-- Make density serve the task. Align values for comparison and give forms a
-  readable measure. On small screens, reorganize secondary content while
-  keeping the current decision and primary controls reachable. Test short
-  viewports as well as narrow ones.
-- Spend visual emphasis where it helps users act. Keep canvas decoration quiet
-  enough to preserve image detail and annotation distinctions. Use existing
-  semantic cues consistently across the canvas and its inspector.
-- Use motion only to explain a state change or acknowledge input. Keep any new
-  motion brief and nonessential; account for reduced-motion needs before
-  introducing it. Avoid continuous repainting for decorative effects.
-- Write labels around the user's action and use the same vocabulary throughout
-  the flow. Empty and failure states should explain the situation and offer an
-  available next step. Keep implementation details out of product copy unless
-  they help the user decide what to do.
+Paths below are relative to `apps/labello-web`.
 
-## Implement in Rust and egui
+- Compose Svelte 5 components from the shared shadcn-svelte/Bits UI controls.
+  Use Tailwind v4 utilities backed by semantic tokens in `src/app.css`.
+- Read class colors and glyphs from the shared renderer palette in
+  `src/lib/design/palette.ts`. Follow A5 for compliant defaults in class
+  order. Keep a chip and its corresponding mark identifiable without color.
+- Define every action in `src/lib/actions/catalog.ts` and route activation
+  through `ActionRegistry.activate` in `src/lib/actions/registry.svelte.ts`.
+  Buttons, More, search and shortcuts share availability, labels and bindings.
+- Resolve tools through `src/lib/canvas/editors/registry.ts` by kind and
+  payload revision. Keep viewport navigation with the viewport, draft geometry
+  with the editor and server commands with the workspace. An unsupported kind
+  stays read-only.
 
-Shared UI belongs in `labello-ui`; follow the feature and rendering owners in
-the ownership document. Keep browser bootstrap in `labello-wasm` thin. Translate
-design intent into egui layout and widget composition rather than introducing
-an HTML/CSS/React layer.
+## Verify the affected route
 
-Reuse `LayoutMode` and existing panel, grid, wrapping, scrolling, drawer, and
-modal patterns. Lay out in egui logical points using available space; account
-for text measurement and clipping instead of scaling a fixed desktop mockup.
-Keep widget IDs stable across frames and repeated items so focus, editing, and
-open state survive redraws and responsive changes.
+Use Vitest for logic and component states. Exercise the production route in
+Playwright Chromium for flows, keyboard-only operation and focus restoration.
+Check accessible names, roles, disabled reasons and visible focus. Exercise
+desktop, iPad, phone, 200% zoom, 320×568 and 320×320 as in the web README.
+Check reachability and horizontal overflow with the relevant panels open.
 
-Prefer standard widgets and theme helpers so hover, pressed, selected,
-disabled, and keyboard focus states stay intact. Scope local style changes to
-their region. Use custom painting for canvas geometry or necessary visuals,
-with corresponding interaction and AccessKit semantics for interactive parts.
-A painted label or hit rectangle alone does not make an accessible control.
-
-Rendering reads feature state and emits actions through the existing command
-path. Preserve loading ownership, draft edits, and stale-response handling
-when reorganizing controls. Plan the affected loading, empty, failure,
-refreshing, stale, and disabled presentations along with the loaded screen.
-
-## Inspect and critique
-
-For implementation work, read the
-[inspector guide](../../../apps/egui-mcp-inspector/README.md) before launching
-inspection. Use its headless recipe when needed. Compare before and after
-screenshots of the affected states, and inspect the accessibility tree.
-Check whether the primary action is obvious, labels remain legible, alignment
-supports scanning, and the canvas retains useful space. Revise specific
-problems found in that pass rather than adding another layer of decoration.
-
-Use the applicable viewport, DPR, zoom, larger-text, keyboard, contrast, and
-focus matrix in the UI guidelines. Follow
-[verification](../../../docs/verification.md) for focused `egui_kittest`
-regressions and canonical changed-path checks. Native inspection proves shared
-egui rendering and semantics; Chromium is required for actual browser claims.
-Keep evidence tied to the tested revision and report missing checks explicitly.
-
-For a critique-only request, report the observed design problems and proposed
-changes with their user impact. For implementation, report what changed, the
-inspection and test evidence, and remaining limitations. Use the authorized
-Labello publication workflow when the user also requests a PR. Supply the
-captures and captions required by
-[visual evidence in pull requests](../../../docs/verification.md#visual-evidence-in-pull-requests)
-so reviewers can see the visual changes in the PR itself.
+For visual changes capture the affected states in Chromium and follow the
+[PR evidence rules](../../../docs/verification.md#visual-evidence-in-pull-requests)
+for comparisons, captions, revision, redaction and reviewer-accessible links.

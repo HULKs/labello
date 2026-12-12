@@ -1,6 +1,11 @@
 use super::*;
 use labello_domain::WorkflowHistoryEntry;
 
+pub(super) enum Reopened {
+    Assignment(Assignment),
+    IndependentReviewerRequired,
+}
+
 impl DatasetRepository {
     pub async fn workflow_history(
         &self,
@@ -26,6 +31,7 @@ impl DatasetRepository {
 
     /// Reacquisition preserves the original visit's position. Completed work is
     /// not reopened for other workers until this user actually changes it.
+    #[cfg(test)]
     pub async fn reopen_workflow_item(
         &self,
         user: &UserId,
@@ -53,6 +59,36 @@ impl DatasetRepository {
             && self
                 .has_independent_workflow_review(&metadata, user)
                 .await?;
+        self.reopen_history_locked(
+            user,
+            requested,
+            task,
+            &metadata,
+            independent_available,
+            None,
+        )
+        .await
+        .and_then(|result| match result {
+            Reopened::Assignment(a) => Ok(a),
+            Reopened::IndependentReviewerRequired => Err(StorageError::AssignmentConflict(
+                "independent review work is available".into(),
+            )),
+        })
+    }
+
+    pub(super) async fn reopen_history_locked(
+        &self,
+        user: &UserId,
+        requested: AssignmentContext<'_>,
+        task: &TaskDefinition,
+        metadata: &DatasetMetadata,
+        independent_available: bool,
+        mut navigation: Option<(
+            &Workspace,
+            &mut commands::NavigationIntent,
+            &std::path::Path,
+        )>,
+    ) -> StorageResult<Reopened> {
         let lock = self.image_lock(requested.image_id);
         let _image = lock.lock().await;
         let mut state = self.load_image_state(requested.image_id).await?;
@@ -104,6 +140,13 @@ impl DatasetRepository {
         validate_definition(&captured, task)?;
         let now = labello_domain::now();
         let mut payloads = Vec::new();
+        captured.source_assignment_id = Some(root.clone());
+        if requested.kind == AssignmentKind::Review
+            && independent_available
+            && !state.workflow_assignment_independent_reviewer(&captured, user)
+        {
+            return Ok(Reopened::IndependentReviewerRequired);
+        }
         for existing in state.assignments.iter_mut().filter(|a| {
             a.assigned_to == *user
                 && a.task_id == task.task_id
@@ -115,6 +158,21 @@ impl DatasetRepository {
                     .get(&a.assignment_id)
                     .is_some_and(|c| c.item == captured.item)
         }) {
+            let binding = if let Some((w, _, _)) = &navigation {
+                Some(
+                    self.binding(requested.image_id, &existing.assignment_id)
+                        .await?
+                        .filter(|b| b.owner == w.0)
+                        .ok_or_else(|| {
+                            StorageError::AssignmentConflict(
+                                "history lease belongs to another workspace".into(),
+                            )
+                        })?,
+                )
+            } else {
+                workspace::require_legacy(&existing.assignment_id)?;
+                None
+            };
             let held = &state.workflow_assignments[&existing.assignment_id];
             if held
                 .source_assignment_id
@@ -122,7 +180,26 @@ impl DatasetRepository {
                 .unwrap_or(&existing.assignment_id)
                 == &root
             {
-                return Ok(existing.clone());
+                if let Some((_, intent, path)) = &mut navigation {
+                    intent
+                        .record(path, binding.expect("verified workspace").generation)
+                        .await?;
+                    renew_assignment(existing, now);
+                    self.commit_payloads_unlocked(
+                        requested.image_id,
+                        &Actor {
+                            user_id: user.clone(),
+                            role: role_for_kind(&requested.kind),
+                        },
+                        vec![EventPayload::AssignmentUpdated {
+                            assignment: existing.clone(),
+                        }],
+                        None,
+                        Some(&intent.event_id),
+                    )
+                    .await?;
+                }
+                return Ok(Reopened::Assignment(existing.clone()));
             }
             // A fresh prefetch is not the historical visit being requested.
             // Replace its lease atomically so display retains the visit's order.
@@ -161,7 +238,6 @@ impl DatasetRepository {
                 "another worker has changed or reviewed this history item".into(),
             ));
         }
-        captured.source_assignment_id = Some(root);
         if requested.kind == AssignmentKind::Review {
             if !state
                 .task_states
@@ -179,11 +255,6 @@ impl DatasetRepository {
                 ));
             }
             let independent = state.workflow_assignment_independent_reviewer(&captured, user);
-            if !independent && independent_available {
-                return Err(StorageError::AssignmentConflict(
-                    "independent review work is available".into(),
-                ));
-            }
             captured.review_exception = !independent;
             if captured.item == WorkflowItem::Overview
                 && !state.workflow_pending_reviews(task)?.is_empty()
@@ -200,7 +271,11 @@ impl DatasetRepository {
             ));
         }
         let assignment = Assignment {
-            assignment_id: AssignmentId::generate(),
+            assignment_id: if navigation.is_some() {
+                format!("tab_{}", AssignmentId::generate()).into()
+            } else {
+                AssignmentId::generate()
+            },
             image_id: requested.image_id.clone(),
             task_id: task.task_id.clone(),
             assigned_to: user.clone(),
@@ -214,22 +289,39 @@ impl DatasetRepository {
             assignment: assignment.clone(),
             context: captured,
         }));
-        self.append_payloads_unlocked(
+        if let Some((w, intent, path)) = &mut navigation {
+            intent.record(path, 1).await?;
+            self.bind(requested.image_id, &assignment.assignment_id, w, 1)
+                .await?;
+        }
+        self.commit_payloads_unlocked(
             requested.image_id,
             &Actor {
                 user_id: user.clone(),
                 role: role_for_kind(&requested.kind),
             },
             payloads,
+            None,
+            navigation.map(|(_, intent, _)| &intent.event_id),
         )
         .await?;
-        Ok(assignment)
+        Ok(Reopened::Assignment(assignment))
     }
 
+    #[cfg(test)]
     pub async fn leave_workflow(
         &self,
         user: &UserId,
         selection: &WorkflowSelection,
+    ) -> StorageResult<()> {
+        self.leave_workspace_selection(user, selection, None).await
+    }
+
+    pub async fn leave_workspace_selection(
+        &self,
+        user: &UserId,
+        selection: &WorkflowSelection,
+        workspace: Option<workspace::Departure<'_>>,
     ) -> StorageResult<()> {
         self.ensure_artifact_migration().await?;
         let _config = self.review_config_lock.read().await;
@@ -241,12 +333,24 @@ impl DatasetRepository {
             user,
             role_for_kind(&selection.kind),
         )?;
-        self.release_workflow_reservations(&metadata, user, selection, &[], true)
-            .await
+        if let Some((w, _)) = workspace {
+            self.close_selection(selection, w).await?;
+        }
+        self.release_workflow_reservations(
+            &metadata,
+            user,
+            selection,
+            &[],
+            true,
+            workspace.map(|(w, _)| w),
+            workspace.map(|(_, generations)| generations),
+        )
+        .await
     }
 
     /// The caller holds dataset admission. Keep only the bounded history window;
     /// saved geometry and visit records survive lease release.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn release_workflow_reservations(
         &self,
         metadata: &DatasetMetadata,
@@ -254,6 +358,8 @@ impl DatasetRepository {
         selection: &WorkflowSelection,
         keep: &[AssignmentId],
         release_unseen: bool,
+        workspace: Option<&Workspace>,
+        transferred: Option<&workspace::Generations>,
     ) -> StorageResult<()> {
         let now = labello_domain::now();
         let releasable = |state: &ImageState, assignment: &Assignment| {
@@ -269,6 +375,7 @@ impl DatasetRepository {
                 && assignment.kind == selection.kind
                 && context.item.variant() == selection.variant
                 && assignment.status == AssignmentStatus::Active
+                && (workspace.is_none() || !assignment_is_expired(assignment, now))
                 && !keep.contains(root)
                 && (release_unseen || state.workflow_seen.contains_key(&assignment.assignment_id))
         };
@@ -293,19 +400,22 @@ impl DatasetRepository {
             let lock = self.image_lock(image_id);
             let _image = lock.lock().await;
             let state = self.load_image_state(image_id).await?;
-            let payloads = state
-                .assignments
-                .iter()
-                .filter(|assignment| releasable(&state, assignment))
-                .map(|assignment| {
-                    let mut released = assignment.clone();
-                    released.status = AssignmentStatus::Cancelled;
-                    released.updated_at = now;
-                    EventPayload::AssignmentUpdated {
-                        assignment: released,
-                    }
-                })
-                .collect::<Vec<_>>();
+            let mut payloads = Vec::new();
+            for assignment in state.assignments.iter().filter(|a| releasable(&state, a)) {
+                let id = &assignment.assignment_id;
+                let owned = match workspace {
+                    Some(w) => self.binding(image_id, id).await?.is_some_and(|b| {
+                        b.owner == w.0
+                            && transferred.is_none_or(|g| {
+                                b.generation == 1 || g.get(id) == Some(&b.generation)
+                            })
+                    }),
+                    None => !workspace::scoped(id),
+                };
+                if owned {
+                    payloads.push(release_item_payload(assignment, now));
+                }
+            }
             if !payloads.is_empty() {
                 self.append_payloads_unlocked(
                     image_id,

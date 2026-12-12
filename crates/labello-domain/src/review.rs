@@ -13,7 +13,7 @@ pub enum ReviewDecision {
     Rejected,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "targetType", rename_all = "snake_case")]
 pub enum ReviewTarget {
     AnnotationVersion {
@@ -89,6 +89,8 @@ pub use missing_objects::{
     MissingObjectRejection, validate_missing_object_locations,
 };
 
+mod correction_inputs;
+pub use correction_inputs::CorrectionBatch;
 mod corrections;
 mod policy;
 mod revision;
@@ -104,4 +106,4 @@ pub use policy::{
 pub use revision::{ReviewAssignmentContext, ReviewRevisionCommit, ReviewRound};
 
 mod reasons;
-pub use reasons::{WorkflowReason, WorkflowReasonAction, workflow_reasons};
+pub use reasons::{WorkflowReason, WorkflowReasonAction, workflow_reason_text, workflow_reasons};

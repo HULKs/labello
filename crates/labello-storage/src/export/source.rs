@@ -42,9 +42,12 @@ impl Source {
         .map_err(|_| ExportFailure::InvalidInput)?;
         let index: ImagesIndex =
             serde_json::from_slice(&index_bytes).map_err(|_| ExportFailure::InvalidInput)?;
-        labello_domain::validate_schema_version(config.schema_version)
-            .map_err(|_| ExportFailure::InvalidInput)?;
-        labello_domain::validate_schema_version(index.schema_version)
+        if !matches!(config.schema_version, 3 | 4) || config.schema_version != index.schema_version
+        {
+            return Err(ExportFailure::InvalidInput);
+        }
+        config
+            .validate_pose_templates()
             .map_err(|_| ExportFailure::InvalidInput)?;
         if index.images_by_hash.len() > limits.max_images.unwrap_or(usize::MAX) {
             return Err(ExportFailure::Limit);
@@ -117,6 +120,10 @@ impl Source {
             }
         }
         Ok(())
+    }
+
+    pub fn open_original(&self, image: &ImageRecord) -> Result<File, ExportFailure> {
+        open_regular(&self.root, &image.canonical_path)
     }
 
     /// The caller creates an exclusive private destination and accounts aggregate bytes.

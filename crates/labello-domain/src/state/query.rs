@@ -15,6 +15,9 @@ impl ImageState {
     }
 
     pub fn assignment_eligible(&self, task_id: &TaskId) -> bool {
+        if self.pending_cutover_review(task_id).is_some() {
+            return false;
+        }
         if self.import_coverage.get(task_id) == Some(&ImportCoverage::Excluded)
             && !self.included_import_tasks.contains(task_id)
         {

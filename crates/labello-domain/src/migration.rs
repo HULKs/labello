@@ -7,6 +7,9 @@ use crate::{
     Timestamp, UserId,
 };
 
+mod conversion;
+pub use conversion::*;
+
 pub fn validate_manual_migration_skeleton(skeleton: &SkeletonGeometry) -> DomainResult<()> {
     if skeleton.keypoints.iter().any(|keypoint| {
         matches!(

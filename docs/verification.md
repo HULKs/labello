@@ -18,48 +18,33 @@ contract. The hosted workflow first calls its `audit` and `plan` stages, then
 runs the selected verification stages as separate parallel jobs. Calling `ci`
 without a stage runs those same checks sequentially for local reproduction.
 Both forms classify every changed path, and an unclassified path fails closed.
-Documentation-only changes run the documentation profile; every other change
-runs the baseline, and browser-affecting changes also run the release Trunk
-build. Use `./scripts/verify.sh all` to run the baseline and browser build
-without changed-path optimization, or `./scripts/verify.sh classify <base>` to
-inspect the selected profiles.
-
-Hosted native-build jobs refresh Ubuntu's `ubuntu.sources` package index only.
-The required native libraries come from Ubuntu; third-party repositories bundled
-with the runner image must not block their installation. APT signature and hash
-verification remain enabled.
+Documentation-only changes run the documentation profile. Changes confined to
+documentation and the web client in `apps/labello-web` run the audit and the
+[web client checks](#web-client) without the Rust baseline. For those changes
+the local `changed` command stops before the broad browser suites and leaves
+them to the hosted `Testing` job on the exact head; see
+[local browser runs](#local-browser-runs). Classification
+includes deletions and both paths of Git-detected renames and copies in the
+branch, index, and working tree. Changes to the contract crate or generated
+OpenAPI document select both. Every other change runs the Rust baseline, and
+infrastructure changes also run the web client checks. Use `./scripts/verify.sh all`
+to run everything, or `./scripts/verify.sh classify <base>` to inspect the
+selected profiles. `./scripts/verify.sh plan <base>` prints the local checks
+that `changed` would select.
 
 The required baseline is:
 
 ```text
 cargo fmt --all -- --check
-cargo fmt --manifest-path apps/egui-mcp-inspector/Cargo.toml --all -- --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo clippy --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml --all-targets --all-features -- -D warnings
-cargo test --locked --workspace --all-features --exclude labello-ui
-cargo test --locked -p labello-ui --all-features
-cargo check --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml
-cargo test --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml --all-features
-cargo check --locked -p labello-wasm --target wasm32-unknown-unknown
-```
-
-The workspace and `labello-ui` tests are disjoint so CI can run them in
-parallel. The dedicated UI command uses all features, which keeps
-`inspector-presets` coverage explicit without executing those tests twice.
-Browser, shared-rendering, browser-persistence, browser-import,
-deployment-asset, and relevant shared dependency changes additionally run,
-from `apps/labello-wasm`:
-
-```text
-trunk build --release --locked
+cargo test --locked --workspace --all-features
 ```
 
 CI preserves those test selections with pinned cargo-nextest 0.9.143 and a
 separate doctest job:
 
 ```text
-cargo nextest run --locked --workspace --all-features --exclude labello-ui
-cargo nextest run --locked -p labello-ui --all-features
+cargo nextest run --locked --workspace --all-features
 cargo test --locked --workspace --all-features --doc
 ```
 
@@ -68,62 +53,26 @@ doctests on stable Rust. The local `changed`, `baseline`, and `all` commands use
 ordinary `cargo test`, so contributors do not need cargo-nextest. The `ci`
 command requires it and fails if the pinned prebuilt tool was not installed.
 
-Every Cargo command that resolves dependencies and the Trunk build use locked
-mode. A stale tracked lockfile is therefore a failure and is never implicitly
-rewritten by verification.
+Every Cargo command that resolves dependencies uses locked mode, and the web client
+installs with `npm ci`. A stale tracked lockfile is a failure and is never rewritten
+by verification.
 
-Prerequisites are Python 3.10 or newer for documentation checks, Rust 1.98.0,
-Cargo, `rustfmt`, Clippy, the
-`wasm32-unknown-unknown` target, Trunk 0.21.14, and the native libraries required
-by `eframe`. CI declares the applicable prerequisites per job in
-`.github/workflows/ci.yml`, restores job-scoped dependency build artifacts for
-the root or standalone-inspector target directory, downloads pinned prebuilt
-Trunk and cargo-nextest binaries only where needed, and invokes this script
-rather than duplicating verification commands. Job identity is part of each
-cache key, preventing parallel jobs from racing to publish one immutable cache;
-keys also include the Rust toolchain, Cargo manifests and lockfiles, and relevant
-compiler environment. Caches therefore work across compatible hosted runners
-without relying on machine reuse. The final `Testing` job fails closed unless
-the plan and every selected parallel job succeeded, while requiring an
-unselected conditional job to be skipped. The script's audit checks those
-links, the PR evidence sections, shell syntax, diff whitespace, and complete
-classification of tracked paths.
+Prerequisites are Python 3.10 or newer, Rust 1.98.0 with rustfmt and Clippy, and the
+Node.js version in `apps/labello-web/.nvmrc`. CI declares the prerequisites per job in
+`.github/workflows/ci.yml` and calls this script rather than duplicating commands. The
+final `Testing` job fails closed unless the plan and every selected parallel job
+succeeded, while requiring an unselected conditional job to be skipped. The script's
+audit checks those links, the PR evidence sections, shell syntax, diff whitespace, and
+complete classification of tracked paths.
 
 ## Rust compatibility contract
 
-`rust-toolchain.toml` is the compiler source for local commands and CI bootstrap.
-The root workspace and standalone inspector workspace both require Rust 1.98.
-Every maintained package inherits that MSRV. Commands from either directory
-resolve to the exact 1.98.0 compiler, including rustfmt, Clippy, and the WASM
-target. Install the pinned prerequisites with:
-
-```sh
-rustup show
-```
-
-Rustup reads the repository toolchain file and installs the declared compiler,
-components, and target. Cargo manifests declare the MSRV for both workspaces.
-CI uses that toolchain to build and test the supported matrix below. Release
-images include the same compiler and build prerequisites. Keep these settings
-aligned when changing the baseline; there is no custom toolchain-policy audit.
-
-| Workspace or target | Required locked compatibility evidence |
-| --- | --- |
-| Root, native host | All maintained members including server and deployment tool; all targets/features in Clippy and all features in tests, with separate UI and doctest coverage |
-| Standalone inspector, native host | Its own lockfile; formatting, all-target/all-feature Clippy, compiler check, and all-feature tests |
-| Browser, `wasm32-unknown-unknown` | Production WASM app compiler check and release Trunk build with the root lockfile |
-| Release, Linux x86-64 Debian Bookworm | Same baseline and browser build, then locked release server/deployment-tool builds inside the configured immutable image |
-
-The inspector is a native application. Browser-only code is verified through
-`labello-wasm`; inspector-only features do not imply browser support. Native GUI
-and Chromium evidence retain the limits and risk-specific requirements below.
-
-Dependency updates must pass this matrix with both tracked lockfiles on 1.98.0.
-Do not repair lockfiles during verification. An MSRV increase requires an
-explicit coordinated change to workspace policies, the toolchain pin,
-CI/release configuration and images, and current documentation. Optional checks
-on newer compilers do not replace this baseline. The external release image
-must be verified before rollout as described in [deployment](deployment.md).
+`rust-toolchain.toml` selects the exact 1.98.0 compiler for local commands, CI and the
+release image. Run `rustup show` to install it. Every maintained package declares that
+MSRV. An increase is a coordinated change to the toolchain pin, manifests, CI, release
+image and current documentation. Dependency updates must pass on 1.98.0 with the tracked
+lockfile. The external release image must be verified before rollout as described in
+[deployment](deployment.md).
 
 ## Risk profiles
 
@@ -131,124 +80,123 @@ The script selects profiles conservatively from changed paths. The machine
 baseline is shared; the following checks are additional acceptance evidence.
 If a change crosses profiles, apply all of them.
 
-### UI and shared rendering
+### Web client
 
-Read [`ui-design-guidelines.md`](ui-design-guidelines.md) and
-[`ui-ownership.md`](ui-ownership.md). Add the smallest `egui_kittest` regression
-covering behavior, geometry, and AccessKit semantics. Exercise long content and
-loading, empty, stale, failure, disabled, keyboard, focus, and overlay states
-that the change can affect. Inspect applicable shared states at the viewport,
-DPR, zoom, larger-text, and keyboard matrix in the UI guidelines. Native
-inspector evidence proves shared egui behavior only; use Chromium for browser
-layout, zoom, input, accessibility-tree, networking, cookie, or IndexedDB
-claims. Shared-rendering changes require the locked release Trunk build.
+The `web` profile covers `apps/labello-web`, the generated contract and recorded
+fixtures in `crates/labello-contract` that it consumes, and all
+infrastructure paths. Node.js comes from `apps/labello-web/.nvmrc`; npm is the
+pinned `packageManager` in `package.json`, and `package-lock.json` is the only
+lockfile. The complete local stage runs, from the repository root and then from
+`apps/labello-web`:
 
-For completion input, build the server and release browser distribution and use
-the isolated Python environment from the [browser input procedure](stylus-input.md#automated-browser-procedure).
-Run `python apps/labello-wasm/tests/completion_input.py --kind bounding_box` and
-repeat with `--kind skeleton`. Optional `--width`, `--height`, and `--dpr` select
-the browser matrix. This creates disposable synthetic work and checks that
-trusted repeated Space keydowns cannot complete successive images, while release
-and repress can. It reports only browser settings and aggregate counts; shared
-UI tests cover custom shortcuts, focused buttons, review, and migration.
+```text
+cargo build --locked -p labello-server
+cargo build --locked -p labello-storage --bins
+npm ci
+npm run check
+npm run lint
+npx playwright install chromium
+npm run test:unit
+npm run build
+npm run check:bundle
+npm run test:e2e
+npm run test:e2e:live
+```
 
-For silent image navigation, run
-`python apps/labello-wasm/tests/silent_loading.py --kind bounding_box` and repeat
-with `--kind skeleton`, with and without `--review`. The procedure uses the same
-private Python environment and disposable production server as the completion
-check. It delays next/previous assignment requests and samples the retained
-image in memory to detect dimmed or blank frames. `--width`, `--height` and
-`--dpr` select the browser matrix; `--zoom` applies actual 200% Chrome tab zoom.
-Optional `--artifacts` captures only the
-application bars for review evidence. It does not prove migration-specific
-transactions, failure recovery or absence of every possible spinner; shared UI
-tests and native inspection cover those presentation states.
+`npm ci` installs exactly the committed lockfile and fails when it is stale.
+`check` is strict TypeScript and Svelte checking, and `lint` is Prettier and
+ESLint. `test:unit` runs Vitest twice: node tests for the generated-operation
+adapter, fixture decoding and the work coordinator against the named MSW
+scenarios, and component tests in headless Chromium that assert roles, names,
+descriptions and keyboard behavior. `check:bundle` fails when the static build
+lacks its HTML entry or contains development scenario code. `test:e2e` drives
+the named scenarios on the Vite dev server. `test:e2e:live` builds the release
+bundle, serves it with `vite preview` on one origin with `/api` proxied, and runs
+the journeys against a disposable `labello-server` on a temporary datasets root
+with loopback development login. Set `LABELLO_SERVER_BIN` to test another
+server build and `LABELLO_E2E_KEEP_ROOT=1` to keep the temporary root and its
+server log for diagnosis. The Playwright browser download needs network access
+on the first run.
 
-For Objects/Overview queues, run `python apps/labello-wasm/tests/workflow_items.py
---kind bounding_box` and repeat with `--kind skeleton`. It uses disposable
-production data to check cross-image Objects work, C → B → A → B → C history,
-separate annotation Overview completion, focused review, review Overview submission
-through the shortcut and visible action, and one streak unit per completed item.
-Run each kind with `--correct-overview` to select and move an existing box or
-keypoint in review Overview, submit the correction, and verify one new version
-and one correction receipt. Optional `--artifacts` captures only the workflow
-selector. Storage tests cover multi-user handoff,
-prelabel replacement, migration transactions, and exact score/replay invariants.
+#### Hosted web checks
 
-To measure navigation, build the release server and browser distribution, then
-add `--server target/release/labello-server --latency-budget-ms 500` to each
-Objects/Overview command. This opt-in Chromium check clicks the visible Submit,
-Approve and Previous buttons in annotation and review. Timing starts at pointer
-release and ends after successful display validation, the new working-image
-draw, an enabled primary action and the next animation frame. It fails if any
-measured transition reaches the budget and checks that workflow requests start
-before their dispatch frame finishes. The probe uses the fixture's fixed
-1440 × 1000 viewport at DPR 1 and 100% zoom; pixels remain in browser memory.
-It also checks item order and completion through the API. Terminal empty queues
-are checked functionally and have no next-item latency sample. These local
-synthetic measurements exclude startup and do not establish a production
-network or hardware latency guarantee. Record larger-dataset and migration
-measurements separately, including their readiness criteria. Include both fresh
-forward work and history return while prefetch runs; warm history alone misses
-queue contention. Repeat with `--browser firefox` when investigating Firefox or
-Zen. Install Playwright Firefox in the same private environment and run with a
-display, or the inspector guide's Xvfb setup and `LIBGL_ALWAYS_SOFTWARE=1`.
-Record first-use samples separately from warmed operation, and report budget
-failures rather than dropping them.
+The plan checks out the pull request merge commit with both parents and
+compares it to its first parent, the target revision used for that merge.
+The event payload can name an older base after the target branch advances.
+Planning fails if either parent is unavailable. If the plan selects `web`, the required
+`Testing` job waits for all ten matrix jobs. A failed shard fails the matrix
+and leaves the other jobs running. Each runner checks out the same revision,
+runs `npm ci` and installs Chromium when needed. Reproduce one job with
+`./scripts/verify.sh ci <base> <stage>`.
 
-For working-preview decoder changes, run `python
-apps/labello-wasm/tests/preview_decode.py --server target/release/labello-server`
-in Chromium and repeat with `--browser firefox` under the same display setup.
-It loads the built production decoder module and checks asynchronous completion,
-RGBA output, malformed input, mismatched dimensions and bitmap cleanup. Client
-unit tests cover encoded-size, profile and header validation before allocation;
-the workflow matrix exercises decoding through the production WASM app.
+| Stage | Checks |
+| --- | --- |
+| `web-lint` | Prettier and ESLint |
+| `web-checks` | Svelte and TypeScript checks, both Vitest projects, static build and bundle inspection |
+| `web-scenarios-1` through `web-scenarios-5` | Playwright scenario shards with `--fully-parallel`. Each test has its own browser context. Explicit serial groups stay together. |
+| `web-live-1` through `web-live-3` | Playwright file groups, one worker per runner, each with a fresh preview build, server and disposable data root |
 
-For native inspection, follow the
-[inspector guide](../apps/egui-mcp-inspector/README.md#development-and-verification-loop).
-It includes headless startup, MCP readiness checks, independent parallel
-instances, and evidence tied to the tested checkout. Headless execution does
-not remove the visual checks or replace the Chromium evidence above.
+Live jobs overlap npm and Chromium installation with native builds. Each
+builds the pinned historical server and replay reader first, saves them
+outside the Cargo target, then builds the candidate server and storage
+binaries together with `cargo build --locked --target-dir target/web-live -p labello-server -p labello-storage --bins`.
+Both builds use the dev profile with debug assertions, no debug symbols and
+no incremental compilation. The script cleans workspace packages before
+switching revisions so only third-party dependencies can be reused. Only
+`web-live-3` saves the shared Rust dependency cache. A cache miss builds
+from source. No job consumes another runner's executables or test data.
 
-### Browser and WASM
+To check a shard split, compare the sorted output of Playwright `--list`
+for the full suite with the combined test entries from every shard. Include
+the stage's parallelism flags and retain duplicates in the comparison.
+Measure hosted wall time through the last required job, including setup
+and cache saves, and report total runner time separately.
 
-Read [`ui-ownership.md`](ui-ownership.md),
-[`ui-design-guidelines.md`](ui-design-guidelines.md), and the browser portions
-of [`operations.md`](operations.md). Run the WASM compiler check and locked
-release Trunk build. In Chromium, exercise startup plus the affected networking,
-credentials, persistence, folder import, responsive layout, input, and failure
-paths. Record browser version, viewport, DPR/zoom, accessibility inspection, and
-unsupported coverage. Do not infer browser behavior from the native inspector.
+#### Local browser runs
 
-For startup performance, build the server and release browser distribution,
-then run `cargo run --locked --release -p labello-deploy -- compress-browser
-apps/labello-wasm/dist`. Use the isolated Python environment from the
-[browser input procedure](stylus-input.md#automated-browser-procedure) to run
-`python apps/labello-wasm/tests/startup.py --browser chromium`, then Firefox
-with `--browser firefox --headed` under the documented Xvfb setup when needed.
-The default benchmark uses five fresh contexts, 50 Mbps per static response
-and 40 ms latency per request in one reused browser process. It carries only a
-disposable session across contexts. The default `--screen datasets` measures
-the first draw of the fixture's recommended-dataset button and verifies that
-clicking it opens the dataset. The draw probe uses a fixed point inside that
-button at the benchmark viewport, confirmed by an in-memory screenshot.
-It fails when median navigation-to-dataset-list-draw time reaches 1000 ms.
-Use `--screen restored-image` to carry a workspace preference and measure the
-first draw of the restored synthetic image instead. The procedure also checks
-logout and session rotation during the WASM download, failed workflow reopens
-in both response orders, signed-out and failed startup, font fallback, and
-restoration of a dataset that is no longer in the catalog. Use
-`--server target/release/labello-server` to measure the optimized server binary.
-Reports contain timings,
-aggregate sizes and bounded request categories only. Optional `--mbps`,
-`--latency-ms`, `--runs`, `--dist` and `--budget-ms` select a measurement profile.
-This local network model does not prove production TLS, throughput, API latency
-or user hardware; verify those after the authorized browser and Caddy rollout.
+Locally, `./scripts/verify.sh changed`
+runs the complete stage only when the change also needs the Rust baseline,
+such as a contract, API or infrastructure change. A change confined to the web
+client and documentation runs every command up to `npm run check:bundle` and
+then stops. The scenario suite and the live journeys take a long time and load
+a shared development host heavily, and hosted CI already runs them on the head
+that gates the PR. For such a change, record locally:
 
-Pen-input changes also run the focused production-client checks in
-[Stylus input](stylus-input.md#automated-browser-procedure). Record CDP-generated
-events separately from scripted DOM events. iPadOS Safari/Firefox support requires
-the named physical-device procedure; desktop WebKit is only adapter evidence.
+- the static, unit and bundle checks from `changed`;
+- the focused scenarios or live journeys that cover the change, with
+  `./scripts/verify.sh browser scenarios <spec-or-grep>` or
+  `./scripts/verify.sh browser live <spec-or-grep>`. The arguments go to
+  Playwright, so `-g <title>` and file filters work;
+- a regression check on the production route that fails before the fix, such
+  as a live journey against the built bundle, when the change touches loading,
+  first paint, focus, session or draft behavior; and
+- the exact-head hosted `Testing` result once it exists. A local pass never
+  substitutes for it.
+
+Run `./scripts/verify.sh web` for the complete stage locally when hosted CI
+cannot cover the revision. That applies to an untested combination of
+interacting tracks (see [parallel development](parallel-development.md)) and
+to diagnosing a hosted browser failure.
+
+Every local browser suite, including Vitest's component tests, runs under one
+lock in the clone's shared Git directory, so runs from different worktrees
+queue instead of contending for CPU. Run one browser suite at a time on a
+shared host, and don't start one beside a heavy Cargo build that you control.
+Measure wall time and host load from complete runs before raising Playwright
+workers or sharding a suite. CI runs these stages without that contention. Vite refuses a second
+`vite preview` of the same checkout. Run the live journeys from a worktree
+that is not serving a preview, such as a local development instance.
+
+Scenario names and their fixtures are listed in
+[`apps/labello-web/README.md`](../apps/labello-web/README.md). Read
+[UI design](ui-design-guidelines.md) and [UI implementation](ui-ownership.md) before
+changing the client. Visual changes need the screenshots described in
+[visual evidence](#visual-evidence-in-pull-requests) and the viewport, zoom and keyboard
+[matrix](ui-design-guidelines.md#verification).
+
+Pen and touch changes also run the Chromium, Firefox and WebKit
+[qualification journeys](archive/plans/frontend-rewrite/ledger/accessibility.md#running-the-journeys).
+They do not replace the [physical iPad procedure](stylus-input.md#physical-ipad-procedure).
 
 ### Domain, events, and schema
 
@@ -290,8 +238,7 @@ generated contracts or examples. Run `python3 scripts/docs.py check` for local
 links, anchors, metadata, and wiki publication coverage.
 
 Infrastructure changes never receive the documentation-only optimization. They
-run the baseline, and dependency/workflow/script changes conservatively run the
-browser build as well. An unknown path has no profile: if the classifier cannot
+run the Rust baseline and the web client checks. An unknown path has no profile: if the classifier cannot
 prove a surface irrelevant, verification fails instead of skipping it.
 
 Release workflow, deploy workflow, `deployment/`, and `tools/` changes use the
@@ -309,28 +256,24 @@ boundaries do not waive verification or independent acceptance:
 
 | Request | Endpoint and owner |
 | --- | --- |
-| Analyze or review | Findings and evidence; no implementation or publication unless requested |
-| Clean up or implement a change, then open a PR | Finish the authorized edits, verify, then publish a draft marked **Awaiting CI** |
-| Package existing changes as a PR | Verify and publish the prepared scope as a draft marked **Awaiting CI**; report implementation blockers to the caller |
-| Implement an existing issue end to end | Implement, verify, publish, fix CI failures, and complete the CI-gated **Ready for review** handoff |
-| Ready a draft for review | Manage CI state and handoff metadata; return implementation failures to the implementation owner |
-| Independently verify | Audit the requirements, final diff, and evidence; report an acceptance decision separately from implementation |
+| Analyze or independently verify | Reconstruct the issue, PR or package contract and report findings and an evidence-backed verdict. |
+| Package existing changes | Verify the exact scope and publish the draft. Report implementation failures to the owner. |
+| Implement and publish | Own scoped fixes through the requested endpoint. A request to open a PR ends at **Awaiting CI**. |
+| Publish a roadmap package | Use the orchestrator's brief and the package decisions, target the integration branch and follow the brief on the CI wait and draft or ready state. |
+| Implement an existing issue end to end | Implement, publish, fix CI failures and hand the green PR to independent review. |
+| Ready an existing draft | Verify exact-head Testing, complete authorized metadata updates and read back the handoff. |
 
-The repository skills implement these stages:
-[package current changes](../.agents/skills/labello-package-current-changes-as-pr/SKILL.md),
-[open a draft](../.agents/skills/labello-open-draft-pr/SKILL.md),
-[implement an issue](../.agents/skills/labello-implement-issue/SKILL.md),
-[ready for review](../.agents/skills/labello-ready-pr-for-review/SKILL.md), and
-[independent verification](../.agents/skills/labello-verify-issue/SKILL.md).
-Finish edits authorized by the user before entering the packaging stage.
-Publication alone does not authorize CI management, assignments, or project
-transitions. A later request can extend that scope without repeating completed
-preparation when the verified revision and base remain unchanged.
+Use [issue implementation](../.agents/skills/labello-implement-issue/SKILL.md)
+for filed issues and [PR publication](../.agents/skills/labello-publish-pr/SKILL.md)
+for the scope, verification, publication and CI loop. Use
+[independent verification](../.agents/skills/labello-verify-change/SKILL.md)
+for a separate acceptance decision. In unattended work, report a blocker or
+inseparable scope in the final result.
 
-For a PR without an issue, use the user's requirements as its acceptance
-contract and apply issue/project updates only to existing linked items. Do not
-create an issue to satisfy the handoff checklist. Merging, closing issues, and
-marking work accepted require user authorization as well as the gates below.
+For an issue-free PR, use the user or orchestrator brief as the acceptance
+contract. Update status, iteration and assignments only for an existing linked
+issue or project item when the request authorizes it. Merge, issue closure
+and acceptance require user authorization and the gates below.
 
 Before coordinating multiple issues or testing dependent PRs together, follow
 [parallel development](parallel-development.md) for worktree ownership and
@@ -362,8 +305,7 @@ after for existing views where a comparison is available; for a new view, show
 the resulting view. Explain any unavailable before capture. Use a recording
 when motion or an interaction sequence cannot be demonstrated by still images.
 Caption each artifact with the change it demonstrates, state or scenario,
-viewport, DPR/zoom or native scale, tested revision, and whether it came from
-the native inspector or Chromium. Record any uncommitted diff at capture time
+viewport, DPR/zoom, tested revision and browser. Record any uncommitted diff at capture time
 and its resulting published commit. Refresh evidence when later edits change
 the depicted result.
 
@@ -394,15 +336,19 @@ cancelled, or inaccessible check is recorded as not verified.
 
 Within an authorized review handoff, only after exact-head CI success may the
 change become **Ready for review**.
-At that boundary, use the pull-request author as the accountable implementation
-owner and assign the pull request and any linked issue to that user. Keep the
-existing reviewer requests unchanged. Request review as a lifecycle transition
-by moving project items to `In review` and reporting the change as **Ready for
-review**. The agent does not add or remove requested reviewers.
+For authorized assignment updates involving an existing linked issue or
+project item, assign the PR and linked issue, if present, to the PR author.
+Move applicable existing items to `In review` when authorized. Preserve all
+requested reviewers. An integration PR may stay draft after green CI when
+the package brief calls for it.
 
 An independent human or separately instructed verification agent then
-reconstructs the contract from the original issue, audits the final production
-diff and proof bundle, and tries to falsify each claim. High-risk review follows
+reconstructs the contract from the issue, PR brief or roadmap package, audits
+the final diff and proof bundle, and tries to falsify each claim. The reviewer
+may cite the exact-head hosted `Testing` run as evidence for the broad suites
+instead of rerunning them. Review time goes to the source and production-route
+checks those suites miss: focused regressions that distinguish base from head,
+stale responses, account switches, draft recovery and first-frame behavior. High-risk review follows
 the complete applicable transaction, failure, recovery, authorization,
 compatibility, and redaction boundaries. Only after that review and all required
 checks pass may an issue be accepted or closed.
@@ -431,7 +377,7 @@ fully enforced; record that repository-setting check in rollout evidence.
 Export changes require storage capture, source mutation, cancellation,
 publication failure, retention/restart, and archive integrity checks. API
 checks exercise unauthenticated, non-admin, CSRF, revoked-role, safe-error,
-HEAD, and streamed GET paths. UI checks additionally exercise real browser
+rejection of the retired HEAD operation, and streamed GET paths. UI checks additionally exercise real browser
 preflight, start, download, reload/history, cancellation and retry, including
 the documented viewport and keyboard matrix.
 
@@ -486,12 +432,13 @@ uses the production Axum router with authenticated sessions, authorization, CSRF
 real storage transactions, and disposable synthetic metadata. It does not contact
 production or use real user data. It creates 6,928 images with eight annotations
 and eight versions per annotation, then warms statistics and presence. Nine
-concurrent clients each perform five claim/submit/statistics/presence/availability
-cycles. This is an accelerated contention workload, not a simulation of human
-labeling speed. Image delivery, browser rendering, TLS and proxy latency are
-outside this measurement; route handlers and response bodies are exercised.
-This benchmark uses the image-assignment endpoint, not Objects/Overview item
-display. Storage workflow regressions separately bound image-state and event-log
+concurrent clients each open a workspace and perform five cycles. Each cycle
+acquires and displays an Objects item, confirms it, then reads queue choices,
+the statistics summary and presence. The claim timing includes reuse if the preceding confirm
+already reserved the next item. This is an accelerated contention workload.
+Timing covers the router through JSON decoding and excludes HTTP transport,
+image delivery, browser rendering, TLS and proxy latency. Storage workflow
+regressions separately bound image-state and event-log
 reads during warm item claims, display and submission in both annotation and review,
 including claims after a prefix of finished images, and
 check retained and unseen reservation release on departure.
@@ -501,17 +448,88 @@ cargo test --locked --release -p labello-api nine_client_polling_performance -- 
 ```
 
 `LABELLO_BENCH_IMAGES` and `LABELLO_BENCH_ROUNDS` override the default image and
-cycle counts. Use at least nine images per round. Output contains only aggregate
+cycle counts. Provide at least nine images per round plus nine for next-item
+reservations. Output contains only aggregate
 fixture size, workload counts, process CPU seconds, logical read bytes, process
 peak RSS, wall time, and route mean/p95 microseconds. Peak RSS includes fixture
 creation and warming. Logical reads include filesystem-cache hits and do not
 measure physical disk throughput. The test requires Linux `/proc` and `getconf`.
 
-For a before/after comparison, copy the same test module and its `mod` declaration
-into an isolated checkout of the comparison commit. Build both release test
-binaries, then run each on the same otherwise idle machine with identical
-parameters. Record the base and changed SHAs, hardware, filesystem, Rust version,
-and full aggregate output. Repeat when scheduling variance obscures claim or
-submit latency. Keep fixtures out of commits; temporary data is removed when the
-test finishes. A smoke run with 100 images and two rounds checks the procedure,
-not the production-scale performance claim.
+For WP42 capacity qualification set `LABELLO_BENCH_CAPACITY=1`. The same
+driver defaults to 100,000 indexed synthetic images, ten enabled workflows
+and one round of nine Overview claims. The coordinator opens every workspace
+before starting claim workers. A failed open terminates setup with its HTTP
+status. The catalog starts with pending work and no image binaries or
+annotation histories. Use separate processes to
+repeat a cold repository run. Filesystem pages may stay warm. The driver
+returns the first 100 filtered tiles, walks every cursor, samples pages in the
+second half and probes the last cursor during claims until a write invalidates
+it. After the workers finish, it reads page one again, republishes the index
+and times the synchronous rebuild through delivery of the first page. The
+rebuilt page must preserve the stable total and ordered first-page image IDs.
+Repeat with `LABELLO_BENCH_CAPACITY=cold` for cold and warm first-page reads racing the
+nine claims in a fresh process. The driver prints aggregate timings and process
+counters to stdout. Provision scratch space through `TMPDIR`. To diagnose
+role-queue contention, add `LABELLO_BENCH_QUEUE_TIMING=1` and run with
+`LABELLO_BENCH_CLIENTS=1`, then `9`. This enables only the storage queue
+timing target and repeats each queue-choice read immediately to probe reuse.
+
+Run the candidate and baseline polling drivers with identical counts and
+build profiles. Record their revisions and route differences. For the browser
+measurements, run the Chromium canvas performance suite and the Inspect
+capacity component test. The [WP42 measurement record](archive/plans/frontend-rewrite/capacity.md)
+gives commands, equipment and the outstanding target-hardware gate.
+
+## Whole-image progress benchmark
+
+Run `cargo test --locked -p labello-storage --lib benchmark_progress -- --ignored --nocapture`
+to measure the storage read model with 100,000 active image records and ten
+enabled workflows. The synthetic images start with empty histories. The test
+warms the assignment cache before issuing two overlapping Overview claims.
+
+On the development Linux host with Rust 1.98.0, an unoptimized build scanned
+the million pairs in 1.28 s. Warm sample reads averaged 1.37 µs over 10,000
+reads and candidate distance averaged 1.20 µs over 100,000 lookups. A terminal
+event write followed by a fresh sample took 39.9 ms. The two concurrent claims
+returned in 367 ms and 797 ms, with the subsequent progress refresh taking
+18.2 ms. Peak process RSS was 418 MiB including fixture construction, the image
+index and both assignment and progress caches. Dense histories add replay
+work. Deployment hardware and transport latency require separate measurements.
+
+## Generated HTTP contract
+
+From the repository root, regenerate the OpenAPI
+document with the production route registrations:
+
+```sh
+cargo run --locked -p labello-api --bin generate-openapi > crates/labello-api/openapi.json
+cargo test --locked -p labello-api --test openapi
+```
+
+Regenerate the TypeScript declarations with `./scripts/contract-types.sh generate`.
+Run `./scripts/contract-types.sh check` to regenerate in a temporary directory,
+compile with TypeScript 5.9.3 in strict mode and compare against the checked-in
+declarations. Both commands require Node and npm and use openapi-typescript
+7.10.1. The script installs the locked dependency tree with `npm ci` in the
+temporary directory. The workspace test stage checks both generated artifacts and compares
+the mounted methods and paths against OpenAPI and the legacy inventory.
+
+The registration boundary protects against accidental undocumented operations
+introduced by ordinary code outside `handlers::registration`. Changes to the
+owner itself require review. Its `production_service` composes the full HTTP
+service and its `serve` function attaches that service to the listener. After
+Axum matches a path, the outer guard checks the template and method before
+running any application middleware. It handles routing failures and registered
+CORS preflights directly. Rejections use the standard request ID, envelope, and
+redacted request log.
+
+The Clippy stage runs `python3 -B scripts/check-api-ownership.py`. It checks
+Rust sources for registration lint suppressions outside the owner and uses Cargo
+metadata to check all direct dependencies of `labello-server`, including renamed,
+optional, development, and target-specific dependencies. Axum, Tower, tower-http
+and Hyper belong behind the API service entry point. The server configuration
+matrix starts that entry point on a loopback listener.
+
+The web client reads the declarations and `crates/labello-contract/fixtures`
+only through `apps/labello-web/src/lib/api/contract.ts`, so a contract change
+also selects the [web client](#web-client) profile.

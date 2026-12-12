@@ -12,7 +12,7 @@ fallback split. Train, validation, and test are all selected by default; any
 subset can be exported. At least one split must be selected. Images assigned to
 unselected splits are omitted before reading their event logs or copying originals,
 and the manifest records `unselected_split`. Older saved options without a split
-filter retain the all-splits behavior. Class indices follow stable task/class ID order. Distinct
+filter retain the all-splits behavior. Class indices default to stable task/class ID order. An optional `classOrder` assigns indices by listing every selected identity once. Distinct
 class IDs with equal display names remain separate; selecting one class ID
 through multiple tasks blocks the export. Pose classes must have equal,
 nonempty keypoint counts and unique names within each class. Per-class names
@@ -35,14 +35,15 @@ omissions. A blocked or wholly omitted selection cannot start.
 A single recognized `train`, `val`, or `test` membership is preserved. Images
 without such membership use the selected fallback, initially `train` in the
 UI. Conflicting recognized memberships require an explicit per-image choice.
-There is no random split or silent reassignment of an unambiguous split.
+Preflight blocks a per-image choice with `unexpected_split_choice` when the
+image has fewer than two distinct recognized memberships.
 
 ### Compatible exports from copied schemas
 
 Dataset creation can copy classes and workflows from an existing dataset.
 This preserves the task/class IDs that determine class indices and the exact
 skeleton keypoint order. With unchanged copied definitions, the same profile
-and corresponding task/class selections produce matching class-index meanings
+and corresponding task/class selections and ordering produce matching class-index meanings
 and pose keypoint layouts across both datasets, including distinct classes
 with equal display names. Their labels require no class or keypoint remapping.
 Different selections or later schema edits can break that compatibility.
@@ -99,6 +100,8 @@ package.
 
 ## Capture and job lifecycle
 
+The dry-run endpoint previews the selection without creating a job or writing payloads. Its revision binds the options, configuration, image index, selected event cuts and projected content. Submission validates the actual capture before publishing a job to Activity. A stale revision requires a fresh preview.
+
 Preflight reloads configuration and the image index from disk. Each image's
 state and event sequence are captured together under the existing image lock.
 Image copying and archive construction happen after releasing that lock.
@@ -121,12 +124,17 @@ The normal lifecycle is `capturing -> ready -> building -> succeeded`.
 Preflight can instead become `blocked` or `failed`. Cancellation requests
 transition active work through `cancelling` and remove private payloads after
 the worker releases them. Retry creates a new preflight and a new capture.
+GET and HEAD accept `If-None-Match` against the verified archive ETag and
+return 304 on a match. HEAD opens the artifact and checks its length and size limit. GET also verifies its BLAKE3 digest once before streaming the same descriptor.
 Only succeeded jobs are downloadable. Cancellation or restart after the archive
 link but before durable success removes that still-unavailable artifact.
 
 Export has no default image-count, file-count, source-size, single-file, decoded
 image, metadata, or archive-size quota. Operators may explicitly configure these
-limits. Disk space and memory remain finite: image validation decodes one original
+limits. The dry run checks the complete member list against the archive limit, including
+the ZIP builder’s allowance for headers and directory records. An archive quota blocker
+reports the projected bytes and configured limit. Missing or unsupported originals
+produce image-specific blockers. Disk space and memory remain finite: image validation decodes one original
 at a time, while the index, captured row provenance, and ZIP directory still grow
 with the dataset. Original and archive I/O use fixed-size buffers; manifest and
 checksum JSON stream directly to disk. Export does not reserve disk capacity. It verifies ZIP entry paths, sizes, CRCs, and hashes before atomic
@@ -178,3 +186,15 @@ annotation origin. Once normal workflow/review rules establish ground truth,
 that origin does not exclude them. The manifest preserves selected annotation
 origin; ordinary format re-import creates new import provenance rather than
 restoring native prediction history. Unaccepted private hints are never exported.
+
+Pose preflight checks each selected skeleton against its class's ordered slot
+layout. A mismatch blocks capture with the image and one-based label row. In a
+v4 replay, a pinned row must have a recorded revision matching the export
+template. Exporting a mixture of incompatible revisions requires an explicit
+conversion before capture. The descriptor carries slot names and order.
+
+After work migration, a completed reviewer correction uses the export decision
+bound to its historical completion event. An omitted correction retains
+`changed_review_policy` when the historical configuration disallowed its
+export. A later completion is evaluated against its own event. See
+[work migration at cutover](event-history.md#work-migration-at-cutover).

@@ -1,0 +1,24 @@
+{
+  "detachedByHash": {
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+      "blake3": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "byteSize": 1,
+      "canonicalPath": "images/legacy.png",
+      "duplicatePaths": [],
+      "fileName": "legacy.png",
+      "height": 1,
+      "imageId": "img_1",
+      "knownPaths": [
+        "images/legacy.png"
+      ],
+      "mediaType": "image/png",
+      "sourceMemberships": [
+        "train"
+      ],
+      "width": 1
+    }
+  },
+  "imageCount": 0,
+  "imagesByHash": {},
+  "schemaVersion": 4
+}

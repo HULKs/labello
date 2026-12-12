@@ -98,6 +98,7 @@ mod tests {
             source_fingerprint: None,
             plan_hash: None,
             preflight_generation: None,
+            pending_profile: None,
             accepted_files: 2,
             accepted_bytes: 10,
             created_at: timestamp,
@@ -156,6 +157,7 @@ mod tests {
             plan: None,
             accepted_plan_request: None,
             pending_plan_request: None,
+            pending_draft: None,
         }
     }
 
@@ -548,44 +550,38 @@ mod tests {
                 "targetGeometry": "bounding_box", "policy": "direct",
                 "parameters": []
             }));
-        request["taskMappings"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({
-                "sourceCategoryKey": "0",
-                "task": {
-                    "taskId": "person-skeleton", "name": "Person skeleton",
-                    "annotationType": "skeleton", "classIds": ["person"],
-                    "instructions": {"title": "Skeleton", "exampleText": "Draw", "exampleImages": []},
-                    "skeleton": {
-                        "keypoints": [{"name": "center", "required": false}],
-                        "edges": [], "allowHidden": false, "allowAbsent": true
-                    },
-                    "review": {"workflow": "approval", "allowReviewerCorrections": false},
-                    "prelabelConfigIds": [],
-                    "manualBoxGuideMigration": {
-                        "guideTaskId": "person-box", "cardinality": "exactly_one",
-                        "allowExclusion": true, "sequence": "imported_spatial_order_v1"
-                    },
-                    "enabled": true
+        request["taskMappings"].as_array_mut().unwrap().push(json!({
+            "sourceCategoryKey": "0",
+            "task": {
+                "taskId": "person-skeleton", "name": "Person skeleton",
+                "annotationType": "skeleton", "classIds": ["person"],
+                "instructions": {"title": "Skeleton", "exampleText": "Draw", "exampleImages": []},
+                "skeleton": {
+                    "keypoints": [{"name": "center", "required": false}],
+                    "edges": [], "allowHidden": false, "allowAbsent": true
                 },
-                "workflowIntent": "authoritative_ground_truth"
-            }));
-        request["taskMappings"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({
-                "sourceCategoryKey": "1",
-                "task": {
-                    "taskId": "car-box", "name": "Car boxes",
-                    "annotationType": "bounding_box", "classIds": ["car"],
-                    "instructions": {"title": "Boxes", "exampleText": "Draw", "exampleImages": []},
-                    "skeleton": null,
-                    "review": {"workflow": "none", "allowReviewerCorrections": false},
-                    "prelabelConfigIds": [], "manualBoxGuideMigration": null, "enabled": true
+                "review": {"workflow": "approval", "allowReviewerCorrections": false},
+                "prelabelConfigIds": [],
+                "manualBoxGuideMigration": {
+                    "guideTaskId": "person-box", "cardinality": "exactly_one",
+                    "allowExclusion": true, "sequence": "imported_spatial_order_v1"
                 },
-                "workflowIntent": "authoritative_ground_truth"
-            }));
+                "enabled": true
+            },
+            "workflowIntent": "authoritative_ground_truth"
+        }));
+        request["taskMappings"].as_array_mut().unwrap().push(json!({
+            "sourceCategoryKey": "1",
+            "task": {
+                "taskId": "car-box", "name": "Car boxes",
+                "annotationType": "bounding_box", "classIds": ["car"],
+                "instructions": {"title": "Boxes", "exampleText": "Draw", "exampleImages": []},
+                "skeleton": null,
+                "review": {"workflow": "none", "allowReviewerCorrections": false},
+                "prelabelConfigIds": [], "manualBoxGuideMigration": null, "enabled": true
+            },
+            "workflowIntent": "authoritative_ground_truth"
+        }));
         request["skeletonMappings"] = json!([{
             "sourceCategoryKey": "0", "targetTaskId": "person-skeleton",
             "sourceKeypointNames": [], "namesConfirmed": true,
@@ -702,6 +698,7 @@ mod tests {
                 images: 2,
                 categories: 1,
                 source_objects: 7,
+                skipped_objects: 0,
                 keypoints: 0,
                 direct_boxes: 7,
                 direct_skeletons: 0,
@@ -747,9 +744,103 @@ mod tests {
                     allow_hidden: false,
                 },
             )]),
+            default_colors: BTreeMap::from([("0".into(), "#ff9a2e".into())]),
             class_ids: BTreeMap::from([("0".to_string(), "person".to_string())]),
             task_ids: BTreeMap::from([("0".to_string(), vec!["person-box".to_string()])]),
         }
+    }
+
+    #[test]
+    fn nonempty_chunk_requires_progress() {
+        assert!(validate_chunk_progress(10, 4, 14).is_ok());
+        assert!(
+            matches!(validate_chunk_progress(10,4,10), Err(ApiError::Validation(fields)) if fields[0].code == "noProgress")
+        );
+    }
+
+    #[test]
+    fn mapping_errors_identify_the_row() {
+        let plan = report_plan();
+        let mut mapping = generated_plan_request(&plan);
+        mapping.category_mappings[0].color = "#000000".into();
+        assert!(
+            matches!(validate_plan_update_against_current(&plan,&mapping), Err(ApiError::Validation(fields)) if fields[0].path == "mappings.categoryMappings[0].color" && fields[0].code == "classColor.haloContrast")
+        );
+        mapping.category_mappings[0].source_category_id = "unknown".into();
+        assert!(
+            matches!(validate_plan_update_against_current(&plan,&mapping), Err(ApiError::Validation(fields)) if fields[0].path == "mappings.categoryMappings[0].sourceCategoryId")
+        );
+    }
+
+    #[test]
+    fn draft_hides_source_text_in_historical_parser_errors() {
+        let mut plan = report_plan();
+        let mut job = job(storage::ImportProfile::UltralyticsYoloDetectV1);
+        job.preflight_generation = Some("rev".into());
+        let control = control(client::ImportProfile::UltralyticsYoloDetectV1);
+        plan.diagnostics[0].summary = "invalid at private-source-name:1".into();
+        for code in [
+            "yolo_yaml_invalid",
+            "coco_json_invalid",
+            "yolo_keypoint_bounds",
+        ] {
+            plan.diagnostics[0].code = code.into();
+            let response =
+                serde_json::to_string(&project_draft(&job, &plan, &control).unwrap()).unwrap();
+            assert!(response.contains(code));
+            assert!(!response.contains("private-source-name"));
+        }
+    }
+
+    #[test]
+    fn import_adapter_fixture_matches_rust_projection() {
+        let mut input = report_plan();
+        input.diagnostics[0].code = "yolo_label_missing".into();
+        input.diagnostics[0].summary = "images have no matching label file".into();
+        input
+            .task_ids
+            .insert("0".into(), vec!["bounding_box:person".into()]);
+        let mut job = job(storage::ImportProfile::UltralyticsYoloDetectV1);
+        job.created_at = "2026-01-01T00:00:00Z".parse().unwrap();
+        job.preflight_generation = Some("revision-1".into());
+        job.phase = storage::ImportJobPhase::AwaitingDecision;
+        let control = control(client::ImportProfile::UltralyticsYoloDetectV1);
+        let draft = project_draft(&job, &input, &control).unwrap();
+        let resource = job.resource();
+        let detection = ImportDetection {
+            suggested_name: job.destination_name.clone(),
+            suggested_dataset_id: job.destination_dataset_id.to_string(),
+            descriptors: vec![DescriptorSuggestion {
+                file_id: "file_1".into(),
+                profile: client_profile(job.profile),
+                splits: vec!["train".into()],
+            }],
+        };
+        let event = labello_contract::SessionEvent::ImportProgress {
+            job_id: resource.id.clone(),
+            phase: resource.phase,
+            accepted_files: resource.progress.processed,
+            accepted_bytes: labello_contract::DecimalU64(job.accepted_bytes),
+        };
+        let sample = json!({"detection":detection,"draft":draft,"job":resource,"progress":event});
+        let recorded: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../labello-contract/fixtures/import-draft.json"
+        ))
+        .unwrap();
+        assert_eq!(sample, recorded);
+    }
+
+    #[test]
+    fn only_a_successful_publication_names_a_destination() {
+        use storage::ImportJobPhase::*;
+        let mut job = job(storage::ImportProfile::UltralyticsYoloDetectV1);
+        for phase in [Registering, Uploading, Sealed, Preflighting, AwaitingDecision,
+                      Building, Verifying, Committing, Cancelled, Failed, Expired] {
+            job.phase = phase;
+            assert!(job.resource().dataset.is_none());
+        }
+        job.phase = Succeeded;
+        assert_eq!(job.resource().dataset.as_deref(), Some(job.destination_dataset_id.as_str()));
     }
 
     #[test]
@@ -798,6 +889,39 @@ mod tests {
         }]);
         let request = serde_json::from_value(bad_acknowledgement).unwrap();
         assert!(validate_plan_update_against_current(&plan, &request).is_err());
+    }
+
+    #[test]
+    fn diagnostic_identity_survives_filter_and_page_boundaries() {
+        let mut plan = report_plan();
+        let mut later = plan.diagnostics[0].clone();
+        later.code = "later".into();
+        later.severity = storage::DiagnosticSeverity::Warning;
+        later.count = 2;
+        plan.diagnostics.push(later);
+        let query = client::ImportDiagnosticsQuery {
+            limit: 1,
+            ..Default::default()
+        };
+        let original = diagnostic_page(&plan, &query, 8);
+        let filtered = client::ImportDiagnosticsQuery {
+            code: Some("later".into()),
+            severity: Some(client::ImportDiagnosticSeverity::Warning),
+            ..query
+        };
+        let first = diagnostic_page(&plan, &filtered, 0);
+        let second = diagnostic_page(&plan, &filtered, 1);
+        assert_eq!(first.total, 2);
+        assert_eq!(first.next_cursor.as_deref(), Some("1"));
+        assert_ne!(
+            first.diagnostics[0].diagnostic_id,
+            second.diagnostics[0].diagnostic_id
+        );
+        assert_eq!(
+            second.diagnostics[0].diagnostic_id,
+            original.diagnostics[0].diagnostic_id
+        );
+        assert!(second.next_cursor.is_none());
     }
 
     #[tokio::test]

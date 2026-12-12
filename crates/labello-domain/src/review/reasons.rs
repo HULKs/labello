@@ -38,6 +38,7 @@ pub enum WorkflowReasonAction {
     ReviewRevisionComment,
     ReviewerCorrection,
     MigrationExclusion,
+    WorkReturnedToReview,
     ImportedTaskReopened,
     ImportCoverageIncluded,
 }
@@ -71,7 +72,7 @@ pub fn workflow_reasons(state: &ImageState, events: &[EventLogEntry]) -> Vec<Wor
                 entry.action = WorkflowReasonAction::AnnotationEdit;
                 entry.annotation_id = Some(annotation.annotation_id.clone());
                 entry.object_group_id = annotation.object_group_id.clone();
-                entry.text = human_text(reason.as_deref());
+                entry.text = workflow_reason_text(reason.as_deref());
             }
             EventPayload::AnnotationDeleted {
                 annotation_id,
@@ -87,12 +88,12 @@ pub fn workflow_reasons(state: &ImageState, events: &[EventLogEntry]) -> Vec<Wor
                         version: 0,
                     },
                 );
-                entry.text = human_text(reason.as_deref());
+                entry.text = workflow_reason_text(reason.as_deref());
             }
             EventPayload::ReviewRecorded { review } => {
                 set_target(&mut entry, state, &review.target);
                 entry.review_decision = Some(review.decision.clone());
-                entry.text = human_text(review.comment.as_deref());
+                entry.text = workflow_reason_text(review.comment.as_deref());
                 entry.superseded = state.superseded_review_ids.contains(&review.review_id);
             }
             EventPayload::ReviewRevisionCommitted { replacement, .. } => {
@@ -101,7 +102,7 @@ pub fn workflow_reasons(state: &ImageState, events: &[EventLogEntry]) -> Vec<Wor
                     comment.action = WorkflowReasonAction::ReviewRevisionComment;
                     comment.review_decision = Some(review.decision.clone());
                     set_target(&mut comment, state, &review.target);
-                    comment.text = human_text(review.comment.as_deref());
+                    comment.text = workflow_reason_text(review.comment.as_deref());
                     comment.superseded = state.superseded_review_ids.contains(&review.review_id);
                     push_reason(&mut reasons, state, comment);
                 }
@@ -112,20 +113,20 @@ pub fn workflow_reasons(state: &ImageState, events: &[EventLogEntry]) -> Vec<Wor
             } => {
                 entry.action = WorkflowReasonAction::ReviewerCorrection;
                 entry.annotation_id = Some(correction.annotation_id.clone());
-                entry.text = human_text(correction.reason.as_deref());
+                entry.text = workflow_reason_text(correction.reason.as_deref());
                 // The legacy transaction normally copies the reason into the review comment.
-                if human_text(review.comment.as_deref()) != entry.text {
+                if workflow_reason_text(review.comment.as_deref()) != entry.text {
                     let mut comment = entry.clone();
                     comment.action = WorkflowReasonAction::ReviewComment;
                     comment.review_decision = Some(review.decision.clone());
-                    comment.text = human_text(review.comment.as_deref());
+                    comment.text = workflow_reason_text(review.comment.as_deref());
                     comment.superseded = state.superseded_review_ids.contains(&review.review_id);
                     push_reason(&mut reasons, state, comment);
                 }
             }
             EventPayload::ReviewCorrectionSubmitted { submission, .. } => {
                 entry.action = WorkflowReasonAction::ReviewerCorrection;
-                entry.text = human_text(submission.reason.as_deref());
+                entry.text = workflow_reason_text(submission.reason.as_deref());
             }
             EventPayload::MigrationDispositionChanged {
                 task_id,
@@ -153,20 +154,29 @@ pub fn workflow_reasons(state: &ImageState, events: &[EventLogEntry]) -> Vec<Wor
                 entry.timestamp = exclusion.timestamp;
                 entry.object_group_id = Some(object_group_id.clone());
                 entry.category = Some(exclusion.reason);
-                entry.text = human_text(exclusion.note.as_deref());
+                entry.text = workflow_reason_text(exclusion.note.as_deref());
                 entry.current_exclusion = state.migration_dispositions.get(task_id)
                     .and_then(|objects| objects.get(object_group_id))
                     .is_some_and(|current| matches!(&current.status,
                         MigrationDispositionStatus::Excluded { exclusion: active } if active.event_id == exclusion.event_id));
                 entry.superseded = !entry.current_exclusion;
             }
+            EventPayload::WorkReturnedToReview { request, .. } => {
+                entry.action = WorkflowReasonAction::WorkReturnedToReview;
+                entry.text = Some(request.reason.clone());
+                for task in &request.task_ids {
+                    entry.task_id = Some(task.clone());
+                    push_reason(&mut reasons, state, entry.clone());
+                }
+                continue;
+            }
             EventPayload::ImportedTaskReopened { reason, .. } => {
                 entry.action = WorkflowReasonAction::ImportedTaskReopened;
-                entry.text = human_text(Some(reason));
+                entry.text = workflow_reason_text(Some(reason));
             }
             EventPayload::ImportCoverageIncluded { reason, .. } => {
                 entry.action = WorkflowReasonAction::ImportCoverageIncluded;
-                entry.text = human_text(Some(reason));
+                entry.text = workflow_reason_text(Some(reason));
             }
             _ => continue,
         }
@@ -216,7 +226,7 @@ fn push_reason(reasons: &mut Vec<WorkflowReason>, state: &ImageState, mut reason
     reasons.push(reason);
 }
 
-fn human_text(text: Option<&str>) -> Option<String> {
+pub fn workflow_reason_text(text: Option<&str>) -> Option<String> {
     let text = text?.trim();
     if text.is_empty()
         || matches!(

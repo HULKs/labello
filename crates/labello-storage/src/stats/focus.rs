@@ -1,13 +1,14 @@
 use labello_domain::{
-    EventLogEntry, EventPayload, FocusWindow, TaskOutcome, TaskStatus, Timestamp, rebuild_state,
-    stats::scoring::{FOCUS_SECONDS, SCORING_VERSION},
+    AssignmentKind, EventLogEntry, EventPayload, FocusWindow, QueueYield, TaskId, TaskOutcome,
+    TaskStatus, Timestamp, rebuild_state,
+    stats::scoring::{FOCUS_BOOST_PERCENT, FOCUS_SECONDS, FOCUS_YIELD_RULE, SCORING_VERSION},
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
     DatasetRepository, StorageError, StorageResult,
-    error::PathIo,
-    fsjson::{read_json, write_json_atomic},
+    error::{PathIo, PathJson},
+    fsjson::{Publication, create_dir_all_synced, read_json, sync_parent},
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -17,7 +18,99 @@ pub(crate) struct FocusHistory {
     windows: Vec<FocusWindow>,
 }
 
+pub(crate) const FOCUS_JOURNAL: &str = ".labello/scoring/windows.jsonl";
+
+impl FocusHistory {
+    async fn load(
+        root: &std::path::Path,
+        current_rule: u32,
+        #[cfg(test)] pause: Option<tests::RecoveryPause>,
+    ) -> StorageResult<Self> {
+        let legacy = root.join(".labello/scoring/focus-v1.json");
+        let mut history: Self = if tokio::fs::try_exists(&legacy).await.with_path(&legacy)? {
+            read_json(&legacy).await?
+        } else {
+            Self {
+                version: SCORING_VERSION,
+                windows: Vec::new(),
+            }
+        };
+        let path = root.join(FOCUS_JOURNAL);
+        let torn_suffix = if tokio::fs::try_exists(&path).await.with_path(&path)? {
+            let bytes = tokio::fs::read(&path).await.with_path(&path)?;
+            let mut records = bytes.split(|b| *b == b'\n');
+            let torn = records.next_back().unwrap_or_default();
+            for record in records {
+                history
+                    .windows
+                    .push(serde_json::from_slice(record).with_json_path(&path)?);
+            }
+            Some(bytes.len() - torn.len()..bytes.len())
+        } else {
+            None
+        };
+        if history
+            .windows
+            .iter()
+            .any(|window| !(1..=current_rule).contains(&window.rule_version))
+        {
+            return Err(StorageError::UnsupportedFocusRule);
+        }
+        if history.version != SCORING_VERSION
+            || history.windows.iter().any(|window| {
+                window.boost_percent != FOCUS_BOOST_PERCENT
+                    || window.starts_at >= window.ends_at
+                    || window.ends_at.timestamp().rem_euclid(FOCUS_SECONDS) != 0
+                    || (window.ends_at - window.starts_at).num_seconds() > FOCUS_SECONDS
+            })
+            || history
+                .windows
+                .windows(2)
+                .any(|pair| pair[0].ends_at > pair[1].starts_at)
+        {
+            return Err(StorageError::InvalidAssignment(
+                "invalid scoring focus history".into(),
+            ));
+        }
+        if let Some(suffix) = torn_suffix {
+            // Only the newline commits a complete journal record. Discard a torn
+            // suffix before the next append and sync any record recovered after a kill.
+            let file = tokio::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .await
+                .with_path(&path)?;
+            if !suffix.is_empty() {
+                #[cfg(test)]
+                if let Some((started, resume)) = pause {
+                    started.notify_one();
+                    resume.notified().await;
+                }
+                file.set_len(suffix.start as u64).await.with_path(&path)?;
+            }
+            file.sync_all().await.with_path(&path)?;
+            sync_parent(&path).await?;
+        }
+        Ok(history)
+    }
+}
+
 impl DatasetRepository {
+    /// Recorded windows in the chart's inclusive UTC day range. Every window
+    /// ends by midnight, so its start date identifies its scoring day.
+    pub async fn scoring_focus_range(
+        &self,
+        sampled_at: Timestamp,
+        start: labello_domain::reads::NaiveDate,
+        end: labello_domain::reads::NaiveDate,
+    ) -> StorageResult<Vec<FocusWindow>> {
+        let windows = self.scoring_focus(sampled_at).await?;
+        Ok(windows
+            .into_iter()
+            .filter(|w| (start..=end).contains(&w.starts_at.date_naive()))
+            .collect())
+    }
+
     pub(crate) async fn prepare_scoring_focus(
         &self,
         events: &[EventLogEntry],
@@ -51,33 +144,28 @@ impl DatasetRepository {
         &self,
         timestamp: Timestamp,
     ) -> StorageResult<Vec<FocusWindow>> {
-        let mut cached = self.scoring.lock().await;
-        let path = self.root().join(".labello/scoring/focus-v1.json");
+        let mut cached = self.scoring.clone().lock_owned().await;
+        let path = self.root().join(FOCUS_JOURNAL);
         if cached.is_none() {
-            let history: FocusHistory = if tokio::fs::try_exists(&path).await.with_path(&path)? {
-                read_json(&path).await?
-            } else {
-                FocusHistory {
-                    version: SCORING_VERSION,
-                    windows: Vec::new(),
-                }
-            };
-            if history.version != SCORING_VERSION
-                || history.windows.iter().any(|window| {
-                    window.starts_at >= window.ends_at
-                        || window.ends_at.timestamp().rem_euclid(FOCUS_SECONDS) != 0
-                        || (window.ends_at - window.starts_at).num_seconds() > FOCUS_SECONDS
-                })
-                || history
-                    .windows
-                    .windows(2)
-                    .any(|pair| pair[0].ends_at > pair[1].starts_at)
-            {
-                return Err(StorageError::InvalidAssignment(
-                    "invalid scoring focus history".into(),
-                ));
-            }
-            *cached = Some(history);
+            let root = self.root().to_path_buf();
+            #[cfg(test)]
+            let pause = tests::PAUSE_RECOVERY.try_with(Clone::clone).ok();
+            // The truncate can outlive a cancelled filesystem future. Keep the
+            // guard in the recovery task through both the file and directory sync.
+            cached = tokio::spawn(async move {
+                *cached = Some(
+                    FocusHistory::load(
+                        &root,
+                        FOCUS_YIELD_RULE,
+                        #[cfg(test)]
+                        pause,
+                    )
+                    .await?,
+                );
+                StorageResult::Ok(cached)
+            })
+            .await
+            .map_err(|error| StorageError::BackgroundTask(error.to_string()))??;
         }
         let history = cached.as_ref().expect("focus history loaded");
         if history
@@ -93,48 +181,53 @@ impl DatasetRepository {
         )
         .expect("current UTC interval is representable");
         let metadata = self.load_dataset().await?;
-        let mut pending = metadata
-            .tasks
-            .iter()
-            .filter(|task| task.enabled)
-            .map(|task| (task.task_id.clone(), 0_usize))
-            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut states = Vec::with_capacity(metadata.images.len());
         for image in metadata.images.keys() {
             let events = self.load_events(image).await?;
-            // Replay a sequence prefix, never reorder/filter individual events.
             let cut = events
                 .iter()
                 .position(|event| event.timestamp >= interval_start)
                 .unwrap_or(events.len());
-            let state = rebuild_state(image.clone(), &events[..cut])?;
-            for (task, count) in &mut pending {
-                if state.included_in_completion_denominator(task)
-                    && !state.task_states.get(task).is_some_and(|task| {
-                        matches!(task.status, TaskStatus::Submitted | TaskStatus::Completed)
-                    })
-                {
-                    *count += 1;
-                }
-            }
+            states.push(std::sync::Arc::new(rebuild_state(
+                image.clone(),
+                &events[..cut],
+            )?));
         }
-        let maximum = pending.values().copied().max().unwrap_or_default();
+        let queues = self
+            .queues_at(
+                &metadata,
+                &mut states,
+                AssignmentKind::Annotation,
+                None,
+                interval_start,
+                false,
+            )
+            .await?;
+        let yields: std::collections::BTreeMap<_, _> = queues
+            .opportunities
+            .into_iter()
+            .map(|(score, opportunity)| (TaskId::from(opportunity.task_id), score))
+            .collect();
+        let maximum = yields.values().max().cloned().unwrap_or_default();
         let previous = history
             .windows
             .last()
             .and_then(|window| window.task_id.clone());
-        let task_id = if maximum == 0 {
+        let task_id = if maximum == QueueYield::default() {
             None
         } else {
             previous
-                .filter(|task| pending.get(task) == Some(&maximum))
+                .filter(|task| yields.get(task) == Some(&maximum))
                 .or_else(|| {
-                    pending
+                    yields
                         .into_iter()
-                        .find_map(|(task, count)| (count == maximum).then_some(task))
+                        .find_map(|(task, score)| (score == maximum).then_some(task))
                 })
         };
         let mut next = history.clone();
         next.windows.push(FocusWindow {
+            rule_version: FOCUS_YIELD_RULE,
+            boost_percent: FOCUS_BOOST_PERCENT,
             // The first activation never invents bonuses for pre-deployment work.
             starts_at: if next.windows.is_empty() {
                 timestamp
@@ -144,10 +237,66 @@ impl DatasetRepository {
             ends_at: interval_start + std::time::Duration::from_secs(FOCUS_SECONDS as u64),
             task_id,
         });
-        write_json_atomic(&path, &next).await?;
-        let windows = next.windows.clone();
-        *cached = Some(next);
-        Ok(windows)
+        *cached = None;
+        // Keep the writer lock through directory sync even if the requesting
+        // statistics read or submission is cancelled during publication.
+        let notice = self.notice();
+        #[cfg(test)]
+        let pause = tests::PAUSE_PUBLICATION.try_with(Clone::clone).ok();
+        #[cfg(test)]
+        let interrupt = tests::INTERRUPT.try_with(|step| *step).ok();
+        tokio::spawn(async move {
+            #[cfg(test)]
+            if let Some((started, resume)) = pause {
+                started.notify_one();
+                resume.notified().await;
+            }
+            use tokio::io::AsyncWriteExt;
+            create_dir_all_synced(path.parent().expect("scoring directory")).await?;
+            let mut record = serde_json::to_vec(next.windows.last().expect("new focus window"))
+                .with_json_path(&path)?;
+            record.push(b'\n');
+            let mut file = tokio::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .await
+                .with_path(&path)?;
+            #[cfg(test)]
+            if interrupt == Some(0) {
+                return Err(StorageError::BackgroundTask(
+                    "interrupted journal append".into(),
+                ));
+            }
+            file.write_all(&record).await.with_path(&path)?;
+            file.flush().await.with_path(&path)?;
+            #[cfg(test)]
+            if interrupt == Some(1) {
+                return Err(StorageError::BackgroundTask(
+                    "interrupted journal append".into(),
+                ));
+            }
+            file.sync_all().await.with_path(&path)?;
+            #[cfg(test)]
+            if interrupt == Some(2) {
+                return Err(StorageError::BackgroundTask(
+                    "interrupted journal append".into(),
+                ));
+            }
+            sync_parent(&path).await?;
+            #[cfg(test)]
+            if interrupt == Some(3) {
+                return Err(StorageError::BackgroundTask(
+                    "interrupted journal append".into(),
+                ));
+            }
+            Publication::from(notice).publish();
+            let windows = next.windows.clone();
+            *cached = Some(next);
+            Ok(windows)
+        })
+        .await
+        .map_err(|e| StorageError::BackgroundTask(e.to_string()))?
     }
 }
 

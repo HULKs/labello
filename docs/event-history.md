@@ -1,9 +1,12 @@
 # Event history and compatibility
 
-Current writes use schema version 3. These rules preserve historical replay,
+Datasets write schema version 3 until the operator activates version 4. These rules preserve historical replay,
 server-owned commands, and exact retries. Read [persistence](persistence.md) for
 the shared transaction and recovery rules and [assignment](assignment.md) for
 current workflow behavior.
+
+Offline bundles and mutations below are historical formats. Labello still reads their
+schemas during migration, but has no offline synchronization.
 
 ## Discovered migration companions
 
@@ -100,6 +103,14 @@ appends version/delete/disposition/companion events, renewed migration confirmat
 where needed, cancelled competing leases, and this receipt in one atomic log
 replacement. The receipt stores the immutable submission, rejected old-round
 review, completed assignment and `Submitted` task state with no final outcome.
+A submission may change each annotation ID or migration object group only once.
+The writer and replay enforce this across all change kinds. A canonical skeleton
+change must name its migration object group. New item-queue correction batches
+record the current task definition in `correctionTask` on their first event.
+Replay uses that definition and the image state before the first change (including
+a guide companion change) to check the receipt's target fingerprint. Older
+item-queue batches omit the definition. Replay checks their effect set and input versions but cannot recompute the pre-change fingerprint. Correction effects on another task must belong to a linked companion derived from a discovery changed by the same submission.
+Whole-image review uses the fingerprint recorded when the assignment opened.
 Replay applies the rejection to the captured round before creating the fresh round.
 Derived `reviewCorrectionSubmissions` supports exact retries; missing historical
 fields default empty. Existing `ReviewerCorrectionRecorded` events retain their
@@ -178,8 +189,8 @@ history and the replayed current state.
 The server-owned version-3 `work_returned_to_review` event stores the complete
 request and captured workflow definitions. The event envelope identifies the
 image, actor, role and server timestamp; the request retains the reason and
-explicit workflow selection. This is the audit source for later reason
-notifications. The inspector does not implement those notifications.
+explicit workflow selection. Review displays the reason. Labello sends no
+notification.
 
 One image transaction validates the complete selection and appends one event.
 Replay checks the exact prior sequence, completed states, approval configuration,
@@ -274,6 +285,15 @@ resume them. `ItemConfirmed` binds the final annotation/review version, finishes
 that item and supplies once-only score attribution. It does not finish a pending
 Overview. A later receipt clears an earlier edit proposal logically; its audit
 record remains. Review correction receipts preserve approvals for unchanged targets.
+For correction commands, each event before the receipt carries the receipt ID
+with a zero-based ordinal suffix. The actor and timestamp are constant across
+the transaction. Replay retains each affected target's input on its first
+mutation, including its version and prior geometry or disposition. The
+receipt must account for the complete set of affected targets in the reviewed
+task. A derived companion in the guide task is a side effect of the skeleton
+change. The same domain validator checks the writer's inputs and these
+replayed inputs. Replay also checks the actual resulting versions, geometry
+and exclusions. The receipt clears the intermediate evidence.
 
 Replay validates ownership, role, displayed state, item scope and sequence before
 applying each event. Cache projection version 3 also distinguishes empty edit
@@ -283,3 +303,96 @@ Objects receipt and score owner. Older caches rebuild from unchanged events.
 Events at every committed boundary must replay to the same state. Snapshot and
 offline serialization preserve the new fields; offline mutation cannot author
 server-owned workflow events or bypass an online item lease.
+
+A bundled bounding-box Objects confirmation uses the existing
+`WorkflowEvent::ItemConfirmed` event. The transaction derives its event ID
+from the dataset, actor, assignment, image, task, operation ID and expected
+revision. A retry reauthorizes the annotator and checks the committed event log
+under the image lock. The receipt survives a process restart and state-cache
+rebuild. The annotation workspace also uses existing event kinds for its commands.
+Its receipt identifies the committed draft, cancellation, visit opening or
+renewal, migration full-image confirmation, or item confirmation. See [annotation command receipts and pose
+drafts](persistence.md#annotation-command-receipts-and-pose-drafts) for retry
+and recovery behavior.
+
+## V4 pose events
+
+Activation selects the version for every new event in the dataset, including
+the first write to an image with only legacy history. Existing event bytes stay
+intact. The repository binds the version and pose facts before replaying and
+publishing a batch. New-dataset import initializes its own v3 history before
+any upgrade.
+
+A v4 event can carry a top-level `pose` field. On a pose workflow assignment
+opening it captures the structural revision. The first draft on a fingerprint-proven legacy assignment records the pin on its lease renewal before recording the draft in the same transaction. On an annotation creation,
+correction or compact import it associates each pose annotation ID with its
+revision in that event. Authored versions and corrections must cite an active authoring
+assignment named by the command whose lease expires after the event timestamp. New objects use that assignment's pinned revision. An edit or correction uses
+the recorded revision of its target annotation version in the same template lineage.
+Replay also accepts earlier events that used the authoring lease's exact revision. Imports and human geometry repairs by a data administrator omit the
+assignment. A repair preserves the object's last recorded template revision,
+or uses the task's current revision when the object has no pin. Replay keeps the association by
+annotation ID and version. Each final skeleton must have the pinned slot order and obey its
+visibility and optionality rules. Appending a structural template revision is a
+configuration change. Fresh assignments capture the new pin. A history visit or a replacement for a pending pose draft retains the source lease pin. Replaying earlier
+assignments and authored versions uses their recorded pins.
+
+On `DraftSaved` or `EditsSaved`, the field holds one pinned draft per skeleton
+in payload order. Each draft records a slot array in the pinned order.
+`positioned` and `occluded` carry normalized coordinates. `absent` records a
+deliberate answer and `unanswered` leaves the slot open. Replay checks the
+redundant geometry against these values by slot name before applying the event.
+Draft points may appear in any order. Duplicate and unknown names are invalid. A draft
+saved in Overview can contain several objects under different revisions. Each
+versioned edit keeps its target's pin, and each addition keeps the draft owner's
+lease pin. The existing task, item, kind
+and draft sequence resolve the latest edits after release and reacquisition.
+Replay rejects a claim with a missing or mismatched pin when that claim would
+resume a pinned draft.
+
+V2 and v3 retain their historical encodings and digest inputs. The
+reader rejects v4 pose metadata on those versions. An omitted legacy draft slot
+or a legacy partial slot marked absent yields unanswered when projected onto a
+proven baseline. The original event bytes retain the evidence. This rule
+applies only when reading historical partial drafts. When a live assignment saves again after activation, its pin makes each supplied absent slot explicit. Omitted slots remain unanswered. A required slot can be absent in a partial draft when the layout allows absence, but must be positioned or occluded before final submission. An absent slot on a final annotation retains
+its recorded state.
+
+## V4 conversion selections
+
+A data admin's `conversion_started` event binds one image to a job, source and
+destination task fingerprints, conversion policy revision, target set and frozen
+source versions. Each source fingerprint covers the serialized annotation
+version with its deletion flag cleared. The selection records the flag separately
+because deletion can tombstone a version without incrementing its number.
+Reserved output IDs and spatial order are part of the target-set digest.
+
+Replay checks the frozen version against annotation history. A changed guide
+receives a correction dependency, or a guide-unavailable dependency after
+deletion. An adopted import selection must match the complete existing target
+set. Replay retains its dispositions and pass evidence. For an active historical
+annotation lease it closes the lease and checks each guide against the latest
+pass's recorded guide and disposition versions. Outstanding pass items retain
+their disposition and receive a revisit dependency. Current work-item commands
+append the existing audited disposition, geometry and confirmation events.
+
+## Work migration at cutover
+
+The offline upgrade appends a v4 `work_items_migrated` event to each affected
+image. Its ID derives from the dataset, image, source-log digest and migrated
+records. The event uses the final source event's timestamp. Historical events,
+review IDs, annotation versions, authors and scoring events keep their original
+bytes. The migration itself grants no contribution credit.
+
+The event closes whole-image leases and records unfinished review targets.
+A reopened revision retains the IDs of the decisions it can replace. Confirming
+a current item supersedes the corresponding prior decision. Migration passes
+use the same visit transfer as in-place conversion. Their existing guide and
+disposition versions determine which objects still require a visit.
+
+Missing-object records retain their review IDs, rounds, locations and
+attribution. Accepted predictions retain their original geometry, model
+identity, execution and trust fields. A historical reviewer-correction export
+decision binds its omission reason or inclusion to the completion event ID.
+A new completion has its own export decision.
+
+A migrated reopened approval or rejection can be corrected while its captured review work is pending. When an object correction regenerates a migration confirmation, the next Overview decision reviews the current hash and retires the captured confirmation for that task. Object approvals remain version-specific.

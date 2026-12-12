@@ -50,6 +50,23 @@ fn event(sequence: u64, payload: EventPayload) -> EventLogEntry {
 }
 
 #[test]
+fn registered_kinds_require_a_terminal_event_at_the_supplied_cut() {
+    for kind in crate::kinds::KINDS {
+        let mut task = task();
+        task.annotation_type = kind.annotation_type.clone();
+        let events = [event(
+            1,
+            EventPayload::TaskStateChanged {
+                task_state: state(&task, TaskOutcome::AnnotationCompleted),
+            },
+        )];
+        let image = rebuild_state(ImageId::from("image"), &events).unwrap();
+        assert!(kind.completion_evidence(&image, &task, &events));
+        assert!(!kind.completion_evidence(&image, &task, &[]));
+    }
+}
+
+#[test]
 fn only_completed_coverage_can_become_an_empty_label() {
     let task = task();
     for status in [

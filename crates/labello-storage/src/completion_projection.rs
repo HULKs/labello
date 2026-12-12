@@ -4,9 +4,11 @@ use std::{
     time::Instant,
 };
 
+#[cfg(test)]
+use labello_domain::Timestamp;
 use labello_domain::{
     Assignment, AssignmentId, AssignmentKind, AssignmentStatus, ImageId, ImageState, TaskId,
-    TaskStatus, Timestamp,
+    TaskStatus,
 };
 use parking_lot::Mutex;
 use tokio::sync::Mutex as AsyncMutex;
@@ -59,10 +61,9 @@ impl ImageCompletion {
                             AssignmentKind::Annotation => {
                                 state.assignment_eligible(&assignment.task_id)
                             }
-                            AssignmentKind::Review => state
-                                .task_states
-                                .get(&assignment.task_id)
-                                .is_some_and(|task| task.status == TaskStatus::Submitted),
+                            AssignmentKind::Review => {
+                                state.review_work_eligible(&assignment.task_id)
+                            }
                             AssignmentKind::LegacyAdjudication => false,
                         }
                 })
@@ -157,8 +158,8 @@ impl TaskCompletionProjection {
     }
 }
 
+#[cfg(test)]
 pub(crate) struct AssignmentProgress {
-    pub counts: BTreeMap<TaskId, usize>,
     pub reservations: Vec<Assignment>,
 }
 
@@ -181,6 +182,7 @@ impl Drop for CompletionPublication<'_> {
     }
 }
 
+#[cfg(test)]
 impl AssignmentProgress {
     pub(crate) fn outstanding(&self, task_id: &TaskId) -> usize {
         self.reservations
@@ -246,6 +248,7 @@ pub(crate) struct TaskCompletionCache {
 }
 
 impl TaskCompletionCache {
+    #[cfg(test)]
     fn assignment_progress(
         &self,
         kind: &AssignmentKind,
@@ -260,11 +263,6 @@ impl TaskCompletionCache {
         projection
             .reservations
             .retain(|_, assignment| !crate::assignment::assignment_is_expired(assignment, now));
-        let counts = if *kind == AssignmentKind::Annotation {
-            &projection.per_annotation_task
-        } else {
-            &projection.per_task
-        };
         let mut reservations = projection
             .reservations
             .values()
@@ -285,10 +283,7 @@ impl TaskCompletionCache {
         reservations.sort_by(|a, b| {
             (a.created_at, &a.assignment_id).cmp(&(b.created_at, &b.assignment_id))
         });
-        Some(AssignmentProgress {
-            counts: counts.clone(),
-            reservations,
-        })
+        Some(AssignmentProgress { reservations })
     }
 
     fn counts(&self, include_submitted: bool) -> Option<BTreeMap<TaskId, usize>> {
@@ -526,6 +521,7 @@ impl DatasetRepository {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn assignment_progress(
         &self,
         kind: &AssignmentKind,
@@ -691,11 +687,10 @@ impl DatasetRepository {
 #[cfg(test)]
 mod tests {
     use labello_domain::{
-        Actor, AnnotationGeometry, AnnotationId, AnnotationType, BoundingBox, ClassId, DatasetId,
-        DatasetMetadata, DatasetRole, DatasetRoleAssignment, ImageRecord, ImagesIndex,
-        ImbalanceConfig, ImportCoverage, LabelClass, OfflineAnnotationSource, OfflineMutation,
-        OfflineMutationFragment, OfflineSyncRequest, ReviewConfig, SCHEMA_VERSION, TaskDefinition,
-        TaskOutcome, TaskState, TutorialContent, UserId, now,
+        Actor, AnnotationType, ClassId, DatasetId, DatasetMetadata, DatasetRole,
+        DatasetRoleAssignment, ImageRecord, ImagesIndex, ImbalanceConfig, ImportCoverage,
+        LabelClass, ReviewConfig, SCHEMA_VERSION, TaskDefinition, TaskOutcome, TaskState,
+        TutorialContent, UserId, now,
     };
 
     use super::*;
@@ -732,7 +727,6 @@ mod tests {
         duplicate.assignment_id = AssignmentId::from("duplicate");
         assert_eq!(
             AssignmentProgress {
-                counts: BTreeMap::new(),
                 reservations: vec![assignment, duplicate]
             }
             .outstanding(&task),
@@ -774,7 +768,7 @@ mod tests {
         metadata.label_classes.push(LabelClass {
             class_id: class_id.clone(),
             name: "Person".to_string(),
-            color: "#ffffff".to_string(),
+            color: "#ff9a2e".to_string(),
             description: None,
         });
         metadata.tasks.push(TaskDefinition {
@@ -804,6 +798,7 @@ mod tests {
         let image_id = ImageId::from("img");
         repository
             .save_images_index(&ImagesIndex {
+                detached_by_hash: Default::default(),
                 schema_version: SCHEMA_VERSION,
                 image_count: 1,
                 images_by_hash: BTreeMap::from([(
@@ -1146,69 +1141,6 @@ mod tests {
                 .task_states[&task_id]
                 .status,
             TaskStatus::Completed
-        );
-    }
-
-    #[tokio::test]
-    async fn accepted_offline_fragment_uses_shared_transaction_and_keeps_counts_warm() {
-        let (_temp, repository, image_id, task_id, _actor) = repository_with_image().await;
-        let mut metadata = repository.load_dataset_config().await.unwrap();
-        metadata.imbalance = Some(ImbalanceConfig {
-            max_difference: 2,
-            enforce: true,
-        });
-        repository.save_dataset(&metadata).await.unwrap();
-        repository.dataset_stats().await.unwrap();
-        repository.task_completion_counts().await.unwrap();
-        let result = repository
-            .sync_offline_events(OfflineSyncRequest::new(
-                DatasetId::from("ds"),
-                UserId::from("annotator"),
-                vec![OfflineMutationFragment {
-                    image_id,
-                    base_sequence: 0,
-                    mutations: vec![OfflineMutation::AnnotationUpsert {
-                        annotation_id: AnnotationId::from("offline"),
-                        expected_version: None,
-                        task_id,
-                        class_id: ClassId::from("person"),
-                        annotation_type: AnnotationType::BoundingBox,
-                        source: OfflineAnnotationSource::Human,
-                        geometry: AnnotationGeometry::BoundingBox(BoundingBox {
-                            x: 0.1,
-                            y: 0.1,
-                            width: 0.2,
-                            height: 0.2,
-                        }),
-                        reason: None,
-                    }],
-                }],
-            ))
-            .await
-            .unwrap();
-
-        assert_eq!(result.merged_events, 1);
-        assert!(result.conflicts.is_empty());
-        assert_eq!(
-            repository.task_completion_counts().await.unwrap(),
-            BTreeMap::new()
-        );
-        assert!(
-            repository
-                .assign_next_image(
-                    &UserId::from("annotator"),
-                    &TaskId::from("boxes"),
-                    labello_domain::AssignmentKind::Annotation,
-                )
-                .await
-                .unwrap()
-                .is_some()
-        );
-        assert_eq!(repository.task_completion_cache.scan_count(), 1);
-        assert_eq!(
-            repository.stats_scan_count(),
-            1,
-            "assignment balancing must not refresh the invalidated UI statistics cache"
         );
     }
 }

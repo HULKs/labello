@@ -3,6 +3,26 @@ use crate::{ExportOmissionReason, ReviewWorkflow, TaskDefinition};
 use super::*;
 
 impl ImageState {
+    pub(crate) fn correction_export_decision(
+        &self,
+        task: &TaskDefinition,
+        events: &[EventLogEntry],
+    ) -> Option<crate::CorrectionExportDecision> {
+        let state = self.task_states.get(&task.task_id)?;
+        if state.status != TaskStatus::Completed
+            || state.outcome != Some(TaskOutcome::ReviewerCorrected)
+        {
+            return None;
+        }
+        let completion = events
+            .iter()
+            .rfind(|event| terminal_state(&event.payload, &task.task_id) == Some(state))?;
+        Some(crate::CorrectionExportDecision {
+            completion: completion.event_id.clone(),
+            omission: self.export_task_omission(task, events),
+        })
+    }
+
     /// Ground-truth coverage is established for the entire task before selecting rows.
     /// This prevents incomplete work or filtered suggestions becoming empty labels.
     pub fn export_task_omission(
@@ -72,6 +92,19 @@ impl ImageState {
                 return Some(Omitted::ExcludedCoverage);
             }
         }
+        if state.outcome == Some(TaskOutcome::ReviewerCorrected)
+            && let Some(record) = self
+                .cutover_work
+                .as_ref()
+                .and_then(|w| w.correction_exports.get(&task.task_id))
+            && record.completion == completion.event_id
+        {
+            return if task.review.workflow == ReviewWorkflow::Approval {
+                record.omission
+            } else {
+                Some(Omitted::ChangedReviewPolicy)
+            };
+        }
         match state.outcome {
             Some(TaskOutcome::AnnotationCompleted) if task.review.workflow == ReviewWorkflow::None => None,
             Some(TaskOutcome::ImportedGroundTruth) => {
@@ -85,7 +118,7 @@ impl ImageState {
                     .map_or(Some(Omitted::ChangedReviewPolicy), |_| None)
             }
             Some(TaskOutcome::ReviewerCorrected) if task.review.workflow == ReviewWorkflow::Approval
-                && task.review.allow_reviewer_corrections
+                && (completion.schema_version == crate::POSE_SCHEMA_VERSION || (self.schema_version < crate::POSE_SCHEMA_VERSION && task.review.allow_reviewer_corrections))
                 && self.reviewer_corrections.iter().any(|correction| {
                     correction.task_id == task.task_id
                         && self.current_annotation(&correction.annotation_id).is_some_and(|annotation| {

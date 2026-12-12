@@ -1,0 +1,21 @@
+reviewPolicyVersion = 1
+schemaVersion = 3
+datasetId = "ds_synthetic"
+name = "Synthetic"
+datasetRoot = "."
+imageRoots = ["images"]
+createdAt = "2026-01-02T03:04:05Z"
+updatedAt = "2026-01-02T03:04:05Z"
+migrationHistory = []
+labelClasses = []
+tasks = []
+roleAssignments = []
+preloadQueueSize = 2
+prelabelConfigs = []
+
+[workflowQueue]
+historyDepth = 5
+maxPendingOverviews = 3
+
+[boundingBoxVisibility]
+iouThreshold = 0.8999999761581421

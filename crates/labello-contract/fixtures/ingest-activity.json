@@ -1,0 +1,37 @@
+{
+  "event": {
+    "datasetId": "ds",
+    "jobId": "00000000-0000-0000-0000-000000000000",
+    "phase": "scanning",
+    "progress": {
+      "processed": 2,
+      "total": 5
+    },
+    "type": "jobProgress"
+  },
+  "job": {
+    "cancelable": true,
+    "creator": "creator",
+    "dataset": "ds",
+    "diagnosticsLink": "jobs/00000000-0000-0000-0000-000000000000/diagnostics",
+    "id": "00000000-0000-0000-0000-000000000000",
+    "kind": "ingest",
+    "outcome": null,
+    "payload": {
+      "ingest": {
+        "changedPaths": 0,
+        "detachedImages": 0,
+        "duplicateFiles": 0,
+        "newImages": 0,
+        "restoredImages": 0,
+        "unreadable": 0
+      }
+    },
+    "phase": "scanning",
+    "progress": {
+      "processed": 2,
+      "total": 5
+    },
+    "recoverableAction": null
+  }
+}

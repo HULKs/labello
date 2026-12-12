@@ -38,10 +38,16 @@ fn validate_or_clip_box(
         return Ok(false);
     }
     if policy == GeometryBoundsPolicy::Block {
-        return Err(import_error(
+        diagnostics.add(
             "geometry_out_of_bounds",
+            DiagnosticSeverity::Error,
             "bounding box crosses decoded image bounds",
-        ));
+            true,
+            false,
+            false,
+            Some(example_line(path, line)),
+        );
+        return Ok(false);
     }
     let right = (bbox.x + bbox.width).clamp(0.0, 1.0);
     let bottom = (bbox.y + bbox.height).clamp(0.0, 1.0);

@@ -1,0 +1,13 @@
+{
+  "users": [
+    {
+      "userId": "reviewer_2",
+      "datasets": [
+        {
+          "datasetId": "ds",
+          "name": "Dataset"
+        }
+      ]
+    }
+  ]
+}

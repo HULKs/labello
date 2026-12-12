@@ -3,10 +3,26 @@ use super::*;
 /// Keeps reset/config changes serialized with the caller's annotation transaction.
 /// Dropping it after the event commit is essential: validation alone is insufficient.
 pub struct AcceptanceGuard {
-    _control: OwnedMutexGuard<Control>,
+    control: OwnedMutexGuard<Control>,
+}
+
+impl AcceptanceGuard {
+    pub(crate) fn verify_displayed(
+        &self,
+        dataset: &DatasetId,
+        image: &ImageId,
+        evidence: &PrelabelEvidence,
+    ) -> bool {
+        let mut unsigned = evidence.clone();
+        let signature = std::mem::take(&mut unsigned.signature);
+        unsigned.provenance.dataset_id == *dataset
+            && unsigned.provenance.image_id == *image
+            && valid_signature(&self.control.key, &unsigned, &signature).unwrap_or(false)
+    }
 }
 
 impl PrelabelService {
+    #[cfg(test)]
     pub async fn generation_status(
         &self,
         dataset: &DatasetId,
@@ -19,11 +35,12 @@ impl PrelabelService {
 
     pub async fn configuration_guard(&self, dataset: &DatasetId) -> Result<AcceptanceGuard> {
         Ok(AcceptanceGuard {
-            _control: self.lock(dataset).await?,
+            control: self.lock(dataset).await?,
         })
     }
 
     /// Finds existing nonempty results in configuration order; never invokes inference.
+    #[cfg(test)]
     pub async fn retained_suggestions(
         &self,
         dataset: &DatasetId,
@@ -73,7 +90,7 @@ impl PrelabelService {
                 image_hash: record.blake3.clone(),
                 task_id: task_id.clone(),
                 config_id: config.config_id.clone(),
-                config_digest: digest(&(task, config))?,
+                config_digest: prediction_configuration_digest(&metadata, task, config),
                 model_digest: blake3::hash(&model).to_hex().to_string(),
                 generation,
                 outcome: PrelabelItemOutcome::Pending,
@@ -103,18 +120,20 @@ impl PrelabelService {
         }) else {
             return Ok(None);
         };
-        let suggestions = read_json(&self.directory(dataset)?.join(format!("result-{key}.json")))
-            .await
-            .map_err(|_| PrelabelFailure::Storage)?;
+        let path = self.directory(dataset)?.join(format!("result-{key}.json"));
+        let Ok(suggestions) = read_json(&path).await else {
+            // Derived files can be regenerated under the same result key.
+            return Ok(None);
+        };
         Ok(Some(PrelabelResponse {
             execution: Some(cached.execution.clone()),
             generation: item.generation.clone(),
             suggestions,
             from_batch: true,
-            browser_grant: None,
         }))
     }
 
+    #[cfg(test)]
     pub async fn suggestions(
         &self,
         dataset: &DatasetId,
@@ -143,11 +162,10 @@ impl PrelabelService {
         if !config.available_to_annotators {
             return Err(PrelabelFailure::Invalid);
         }
-        let _permit = if matches!(config.execution, PrelabelExecution::ServerSide { .. }) {
-            Some(self.inner.workers.interactive().await?)
-        } else {
-            None
-        };
+        if !matches!(config.execution, PrelabelExecution::ServerSide { .. }) {
+            return Err(PrelabelFailure::Invalid);
+        }
+        let _permit = self.inner.workers.interactive().await?;
         let model = self.model(config).await?;
         let model_digest = blake3::hash(&model).to_hex().to_string();
         let control = self.lock(dataset).await?;
@@ -158,7 +176,6 @@ impl PrelabelService {
                 generation,
                 suggestions: vec![],
                 from_batch: false,
-                browser_grant: None,
             });
         }
         let item = WorkItem {
@@ -173,28 +190,6 @@ impl PrelabelService {
         };
         if let Some(response) = self.retained_response(dataset, &control, &item).await? {
             return Ok(response);
-        }
-        if matches!(config.execution, PrelabelExecution::BrowserLocal { .. }) {
-            let mut grant = BrowserPrelabelGrant {
-                dataset_id: dataset.clone(),
-                image_id: image_id.clone(),
-                image_hash: record.blake3.clone(),
-                task_id: task_id.clone(),
-                config_id: config_id.clone(),
-                config_digest: item.config_digest,
-                model_digest: item.model_digest,
-                generation: generation.clone(),
-                expires_at: now() + std::time::Duration::from_secs(600),
-                signature: String::new(),
-            };
-            grant.signature = sign(&control.key, &grant)?;
-            return Ok(PrelabelResponse {
-                execution: None,
-                generation,
-                suggestions: vec![],
-                from_batch: false,
-                browser_grant: Some(grant),
-            });
         }
         drop(control);
         let image = files::image(repo, record)?;
@@ -230,71 +225,10 @@ impl PrelabelService {
             generation,
             suggestions,
             from_batch: false,
-            browser_grant: None,
         })
     }
 
-    pub async fn certify_browser(
-        &self,
-        dataset: &DatasetId,
-        repo: &DatasetRepository,
-        result: BrowserPrelabelResult,
-    ) -> Result<PrelabelResponse> {
-        let mut grant = result.grant;
-        let control = self.lock(dataset).await?;
-        let signature = std::mem::take(&mut grant.signature);
-        if &grant.dataset_id != dataset
-            || grant.expires_at < now()
-            || !valid_signature(&control.key, &grant, &signature)?
-            || result.execution.is_server()
-        {
-            return Err(PrelabelFailure::Invalid);
-        }
-        let item = WorkItem {
-            image_id: grant.image_id,
-            image_hash: grant.image_hash,
-            task_id: grant.task_id,
-            config_id: grant.config_id,
-            config_digest: grant.config_digest,
-            model_digest: grant.model_digest,
-            generation: grant.generation,
-            outcome: PrelabelItemOutcome::Pending,
-        };
-        self.revalidate(repo, &control, &item).await?;
-        let metadata = repo
-            .load_dataset()
-            .await
-            .map_err(|_| PrelabelFailure::Storage)?;
-        let (task, config, _) = configuration(&metadata, &item.task_id, &item.config_id)?;
-        if !config.available_to_annotators
-            || !matches!(config.execution, PrelabelExecution::BrowserLocal { .. })
-        {
-            return Err(PrelabelFailure::Invalid);
-        }
-        let record = metadata
-            .images
-            .get(&item.image_id)
-            .ok_or(PrelabelFailure::Invalid)?;
-        let suggestions = certify(
-            dataset,
-            &control,
-            &item,
-            config,
-            task,
-            record.dimensions(),
-            result.suggestions,
-            result.execution.clone(),
-        )?;
-        self.check_result_size(&suggestions)?;
-        Ok(PrelabelResponse {
-            execution: Some(result.execution),
-            generation: item.generation,
-            suggestions,
-            from_batch: false,
-            browser_grant: None,
-        })
-    }
-
+    #[cfg(test)]
     pub async fn authorize_acceptance(
         &self,
         dataset: &DatasetId,
@@ -360,7 +294,7 @@ impl PrelabelService {
             };
             self.revalidate(repo, &control, &item).await?;
         }
-        Ok(AcceptanceGuard { _control: control })
+        Ok(AcceptanceGuard { control })
     }
 
     pub(super) async fn revalidate(
@@ -425,7 +359,7 @@ pub(super) fn result_key(item: &WorkItem) -> Result<String> {
     ))
 }
 
-fn sign<T: Serialize>(key: &[u8; 32], value: &T) -> Result<String> {
+pub(super) fn sign<T: Serialize>(key: &[u8; 32], value: &T) -> Result<String> {
     Ok(blake3::keyed_hash(
         key,
         &serde_json::to_vec(value).map_err(|_| PrelabelFailure::Invalid)?,
@@ -455,6 +389,9 @@ pub(super) fn certify(
     candidates: Vec<PrelabelSuggestion>,
     execution: PrelabelExecutionKind,
 ) -> Result<Vec<PrelabelSuggestion>> {
+    if !execution.is_server() {
+        return Err(PrelabelFailure::Invalid);
+    }
     if candidates.len() > 35_000 {
         return Err(PrelabelFailure::Limit);
     }
@@ -503,11 +440,7 @@ pub(super) fn certify(
             model_version: config.model.version.clone(),
             model_digest: item.model_digest.clone(),
             execution: execution.clone(),
-            trust: if execution.is_server() {
-                PredictionTrust::ServerGenerated
-            } else {
-                PredictionTrust::BrowserReported
-            },
+            trust: PredictionTrust::ServerGenerated,
             processing: config.output_processing.clone(),
             generation: item.generation.generation,
             scope_generation: item.generation.scope_generation,

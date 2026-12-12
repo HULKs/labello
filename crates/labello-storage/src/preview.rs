@@ -119,7 +119,7 @@ pub struct EncodedPreview {
 }
 
 #[derive(Clone, Debug)]
-pub struct RgbaPreview {
+struct RgbaPreview {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
@@ -138,8 +138,22 @@ struct Inner {
     thumbnail_requests: Arc<Semaphore>,
     flights: Mutex<BTreeMap<String, Weak<AsyncMutex<()>>>>,
     disk: Mutex<disk::CacheState>,
+    hashes: parking_lot::Mutex<BTreeMap<String, Vec<u8>>>,
     #[cfg(test)]
     generations: std::sync::atomic::AtomicUsize,
+}
+
+impl Inner {
+    fn remember_hash(&self, key: &str, image: image::DynamicImage) {
+        let small = image.thumbnail(32, 32).into_rgba8();
+        let hash =
+            thumbhash::rgba_to_thumb_hash(small.width() as usize, small.height() as usize, &small);
+        let mut hashes = self.hashes.lock();
+        if hashes.len() >= self.config.cache_entries {
+            hashes.pop_first();
+        }
+        hashes.insert(key.to_owned(), hash);
+    }
 }
 
 impl PreviewCache {
@@ -157,6 +171,7 @@ impl PreviewCache {
                 thumbnail_requests: Arc::new(Semaphore::new(config.workers * 16)),
                 config,
                 flights: Mutex::new(BTreeMap::new()),
+                hashes: Default::default(),
                 disk: Mutex::new(disk::CacheState::default()),
                 #[cfg(test)]
                 generations: std::sync::atomic::AtomicUsize::new(0),
@@ -230,33 +245,94 @@ impl PreviewCache {
             let (_guard, _permit, _thumbnail, _admission) =
                 (guard, permit, thumbnail_permit, admission);
             let source = codec::source_bytes(&repo_root, &record, &inner.config)?;
-            {
+            let cached = {
                 let mut disk = inner.disk.lock().map_err(|_| PreviewError::Cache)?;
                 disk.initialize(&inner.root, &inner.config)?;
-                if let Some(preview) = disk.read(&inner.root, &key, profile, &record)? {
-                    return Ok(preview);
-                }
-            }
-            let rgba = codec::resize(&source, &record, profile.max_edge(), &inner.config)?;
-            let webp = codec::encode(&rgba, profile)?;
-            let preview = EncodedPreview {
-                profile,
-                width: rgba.width,
-                height: rgba.height,
-                original_width: record.width,
-                original_height: record.height,
-                webp,
+                disk.read(&inner.root, &key, profile, &record)?
             };
-            let mut disk = inner.disk.lock().map_err(|_| PreviewError::Cache)?;
-            disk.publish(&inner.root, &inner.config, &key, &preview)?;
-            #[cfg(test)]
-            inner
-                .generations
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let preview = if let Some(preview) = cached {
+                if thumbnail
+                    && !inner.hashes.lock().contains_key(&key)
+                    && let Ok(image) =
+                        image::load_from_memory_with_format(&preview.webp, image::ImageFormat::WebP)
+                {
+                    inner.remember_hash(&key, image);
+                }
+                preview
+            } else {
+                let rgba = codec::resize(&source, &record, profile.max_edge(), &inner.config)?;
+                let webp = codec::encode(&rgba, profile)?;
+                let preview = EncodedPreview {
+                    profile,
+                    width: rgba.width,
+                    height: rgba.height,
+                    original_width: record.width,
+                    original_height: record.height,
+                    webp,
+                };
+                if thumbnail
+                    && let Some(pixels) =
+                        image::RgbaImage::from_raw(rgba.width, rgba.height, rgba.rgba)
+                {
+                    inner.remember_hash(&key, image::DynamicImage::ImageRgba8(pixels));
+                }
+                let mut disk = inner.disk.lock().map_err(|_| PreviewError::Cache)?;
+                disk.publish(&inner.root, &inner.config, &key, &preview)?;
+                #[cfg(test)]
+                inner
+                    .generations
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                preview
+            };
             Ok(preview)
         })
         .await
         .map_err(|_| PreviewError::Encode)?
+    }
+
+    /// Never queue the catalog behind image decoding. Recheck source identity
+    /// even for placeholders, with a separate per-page read budget.
+    pub async fn cached_thumb_hashes(
+        &self,
+        repo: &DatasetRepository,
+        records: &[ImageRecord],
+    ) -> BTreeMap<String, Vec<u8>> {
+        let mut budget = 16 * 1024 * 1024;
+        let mut hits = Vec::new();
+        for record in records.iter().take(100) {
+            if record.byte_size > budget {
+                continue;
+            }
+            let key = cache_key(repo, record, PreviewProfile::ThumbnailV1);
+            if let Some(hash) = self.inner.hashes.lock().get(&key).cloned() {
+                budget -= record.byte_size;
+                hits.push((record.clone(), hash));
+            }
+        }
+        if hits.is_empty() {
+            return BTreeMap::new();
+        }
+        let Ok(background) = self.inner.thumbnail_workers.clone().try_acquire_owned() else {
+            return BTreeMap::new();
+        };
+        let Ok(worker) = self.inner.workers.clone().try_acquire_owned() else {
+            return BTreeMap::new();
+        };
+        let root = repo.root().to_path_buf();
+        let mut config = self.inner.config.clone();
+        tokio::task::spawn_blocking(move || {
+            let (_background, _worker) = (background, worker);
+            let max = config.max_source_bytes;
+            hits.into_iter()
+                .filter_map(|(record, hash)| {
+                    config.max_source_bytes = max.min(record.byte_size);
+                    codec::source_bytes(&root, &record, &config).ok()?;
+                    Some((record.image_id.to_string(), hash))
+                })
+                .collect()
+        })
+        .await
+        .unwrap_or_default()
     }
 
     /// Explicit full-detail display only; downloads retain their separate contract.
@@ -276,27 +352,6 @@ impl PreviewCache {
             // Validate decoder headers and configured allocation/pixel bounds before transfer.
             drop(codec::decoder(&source, &record, &inner.config)?);
             Ok(source)
-        })
-        .await
-        .map_err(|_| PreviewError::Decode)?
-    }
-
-    /// The legacy fallback shares the same source, pixel, allocation and worker limits.
-    pub async fn rgba(
-        &self,
-        repo: &DatasetRepository,
-        record: &ImageRecord,
-        max_edge: u32,
-    ) -> Result<RgbaPreview, PreviewError> {
-        let admission = self.admit(false)?;
-        let permit = self.worker().await?;
-        let inner = self.inner.clone();
-        let root = repo.root().to_path_buf();
-        let record = record.clone();
-        tokio::task::spawn_blocking(move || {
-            let (_permit, _admission) = (permit, admission);
-            let source = codec::source_bytes(&root, &record, &inner.config)?;
-            codec::resize(&source, &record, max_edge.clamp(256, 4096), &inner.config)
         })
         .await
         .map_err(|_| PreviewError::Decode)?

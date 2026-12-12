@@ -46,8 +46,7 @@ Add this section to `labello.server.toml` or the file selected by `LABELLO_CONFI
 Create the model directory before starting the server. Restart the server and
 reload the web app after changing this configuration. Without the section,
 administrative model controls show a server-configuration notice. Existing model
-settings remain stored. Work requiring preparation reports unavailable; annotators
-cannot bypass a configured model.
+settings remain stored. Failed preparation allows manual Overview work on untouched images.
 
 There is no model upload endpoint. Dataset administrators select a managed
 basename such as `people.onnx` in **Admin > Automation**. Paths, symlinks, URLs,
@@ -219,7 +218,10 @@ remaining hints and existing objects.
 
 Displaying an item records a durable seen event. Config/model changes and resets
 replace unseen unused predictions, including prefetched or claimed items never
-displayed. Previously displayed objects retain their original evidence across
+displayed. Before recording first display, the server compares the captured
+dataset and workflow/model generations with private control. A reset therefore
+takes effect even when the preparation sweep skips that image or the server
+restarts before the sweep. Previously displayed objects retain their original evidence across
 Skip, partial saves, history and restart. An already displayed Overview rejects
 late predictions. Completed work never reopens merely because generation finishes.
 
@@ -236,10 +238,17 @@ and publication against image, task/configuration, model and reset identities.
 Obsolete results cannot publish into unused work. Compatible retained results are
 reused without rerunning inference.
 
-**Admin > Automation > Dataset prelabels** shows job state and administrative
-preflight, start, retry, cancellation and removal controls. Explicit preflight
-continues to support box batches. Automatic workflow preparation also supports
-poses. Pending and failed preparation are visible as unavailable reasons to users.
+The Predictions API lists bound box and pose workflows. A selection dry run
+checks the selected model output against the workflow's input size, classes and
+keypoints. It counts unavailable image sources and readable retained results,
+projects the retained result count, and checks whether even empty results would
+exceed the byte limits. It reports blockers and pause scopes per workflow.
+Generate repeats these checks under the dataset guard. Changes in source availability
+or result reuse invalidate the revision. A rejected request creates no job.
+Image decoding and the actual result sizes are checked during execution. The session SSE feed delivers job progress after durable checkpoints. Reconnect
+reads the job resource for the current counts. A failed prediction leaves manual Overview
+available on untouched images. The legacy Automation panel still exposes its
+original box selection and administrative reset, resume and retry controls.
 Jobs continue after the browser disconnects. Interrupted or cancelled work remains
 administrative retry work; polling does not silently retry a failed generation.
 Cancellation preserves completed results and marks unfinished managed items failed.
@@ -255,7 +264,17 @@ Private state lives below `.labello-server/prelabels/<dataset-id>/`.
 `control.json` holds the signing secret, durable generations, pause scopes, run
 progress, and result index. Result files are derived hints. Publication writes
 the complete result before durably indexing it; recovery removes orphan results.
-Reset commits invalidation before deleting files. Preserve control state in full
+The revisioned Predictions scope preview counts matching indexed result files
+(including empty results) and whole ready, running or interrupted jobs that
+contain a matching work item. Reset cancels each affected job in full even if
+it also covers another workflow. Display these counts before confirming. The
+workflow and model filters apply to existing workflow/configuration pairs.
+Resuming one pair leaves other paused pairs alone. Resuming enables new
+preparation and does not restore removed hints or restart canceled jobs.
+
+Reset commits invalidation before deleting files. Once the new control file is
+visible, later preflights, job updates and maintenance retain its generation
+even if the reset request disconnects or syncing the directory reports an error. Preserve control state in full
 backups and use the API for removal rather than hand-editing private files.
 
 The default retention is seven days, with 16 runs, 100000 captured work items,
@@ -290,8 +309,10 @@ statistics, and export rules. Unaccepted hints never become ground truth.
 Schema version 3 events, states, generated schemas, snapshots, and offline bundles
 retain accepted provenance. Historical version-2 and version-3 annotations remain
 readable; version-2 output rejects new prelabel origins instead of dropping them.
-New prelabel acceptance requires signed evidence in an online annotation batch. Historical
+New prelabel acceptance requires signed evidence. The online annotation batch verifies the submitted proof, and the workspace command verifies the proof retained for the displayed suggestion. Historical
 `prelabel_suggestion` revisions remain readable but cannot be newly authored by
 ordinary event or offline synchronization requests.
 
 External prediction-file import is outside this feature's scope.
+
+The prediction dry-run revision includes the modification time of each available selected image, read from the opened file. A timestamp change invalidates admission under the earlier revision even when file size stays constant. Execution still verifies the image content hash.

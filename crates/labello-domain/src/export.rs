@@ -62,6 +62,9 @@ pub struct ExportClassSelection {
 pub struct ExportOptions {
     pub profile: ExportProfile,
     pub classes: BTreeSet<ExportClassSelection>,
+    /// A complete permutation of the selected identities. Absent on legacy requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class_order: Option<Vec<ExportClassSelection>>,
     /// Required even when every current image already has split provenance.
     pub fallback_split: ExportSplit,
     #[serde(default = "ExportSplit::all")]
@@ -88,6 +91,8 @@ pub enum ExportPolicyError {
     SelectionSize,
     #[error("select at least one export split")]
     NoSplits,
+    #[error("class order must include each selected identity exactly once")]
+    InvalidClassOrder,
     #[error("a selected task or class is missing or incompatible with the profile")]
     IncompatibleSelection,
     #[error("one class cannot be exported through multiple task identities")]
@@ -96,8 +101,12 @@ pub enum ExportPolicyError {
     AmbiguousBox,
     #[error("selected pose classes must have equal nonempty keypoint counts")]
     IncompatibleSkeletons,
+    #[error("pose row {row} has an incompatible template revision")]
+    IncompatiblePoseRow { row: usize },
     #[error("conflicting split provenance requires an explicit split choice")]
     SplitConflict,
+    #[error("a split choice requires conflicting split memberships")]
+    UnexpectedSplitChoice,
     #[error("the image or annotation has invalid geometry")]
     InvalidGeometry,
     #[error("a pose requires a valid linked box or at least one placed keypoint")]
@@ -140,14 +149,28 @@ impl ExportOptions {
         }
         let mut class_ids = BTreeSet::new();
         let mut keypoint_count = None;
-        self.classes
-            .iter()
+        let selections: Vec<_> = if let Some(order) = &self.class_order {
+            if order.len() != self.classes.len()
+                || !order
+                    .iter()
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .eq(self.classes.iter())
+            {
+                return Err(ExportPolicyError::InvalidClassOrder);
+            }
+            order.iter().collect()
+        } else {
+            self.classes.iter().collect()
+        };
+        selections
+            .into_iter()
             .enumerate()
             .map(|(index, selection)| {
                 let task = dataset
                     .task(&selection.task_id)
                     .filter(|task| {
-                        task.annotation_type == self.profile.annotation_type()
+                        task.annotation_type.kind().export_profile == Some(self.profile)
                             && task.allows_class(&selection.class_id)
                     })
                     .ok_or(ExportPolicyError::IncompatibleSelection)?;
@@ -196,9 +219,6 @@ impl ExportOptions {
         image_id: &ImageId,
         memberships: &[String],
     ) -> Result<ExportSplit, ExportPolicyError> {
-        if let Some(choice) = self.split_choices.get(image_id) {
-            return Ok(*choice);
-        }
         let splits = memberships
             .iter()
             .filter_map(|membership| match membership.as_str() {
@@ -208,9 +228,11 @@ impl ExportOptions {
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
-        match splits.len() {
-            0 => Ok(self.fallback_split),
-            1 => Ok(*splits.first().expect("one split")),
+        match (splits.len(), self.split_choices.get(image_id)) {
+            (0 | 1, Some(_)) => Err(ExportPolicyError::UnexpectedSplitChoice),
+            (_, Some(choice)) => Ok(*choice),
+            (0, None) => Ok(self.fallback_split),
+            (1, None) => Ok(*splits.first().expect("one split")),
             _ => Err(ExportPolicyError::SplitConflict),
         }
     }

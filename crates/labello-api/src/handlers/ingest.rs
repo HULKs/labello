@@ -1,10 +1,11 @@
+use super::DatasetPath;
 use axum::{
     Json,
     extract::{Multipart, Path, Query, State},
     http::HeaderMap,
 };
-use labello_client::{IngestJob, IngestJobStatus};
 use labello_domain::{DatasetId, DatasetRole};
+use labello_wire::{IngestJob, IngestJobStatus};
 
 use crate::{
     ApiState,
@@ -13,38 +14,6 @@ use crate::{
 };
 
 const MAX_INGEST_REPORT_DETAILS: usize = 100;
-
-pub(super) async fn ingest_dataset(
-    State(state): State<ApiState>,
-    Path(dataset_id): Path<DatasetId>,
-    headers: HeaderMap,
-) -> ApiResult<Json<labello_client::IngestReport>> {
-    let actor = actor_from_headers(&state, &headers)?;
-    let repo = state.repo(&dataset_id)?;
-    let metadata = repo.load_dataset_config().await?;
-    ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
-    tracing::info!(
-        event = "ingest.started",
-        dataset_id = %dataset_id,
-        actor_user_id = %actor.user_id,
-        mode = "synchronous",
-        "dataset ingest started"
-    );
-    let started = std::time::Instant::now();
-    let report = storage_ingest_to_client(repo.ingest_images().await?);
-    tracing::info!(
-        event = "ingest.completed",
-        dataset_id = %dataset_id,
-        mode = "synchronous",
-        latency_ms = started.elapsed().as_millis() as u64,
-        discovered_files = report.discovered_files,
-        new_images = report.new_images,
-        duplicate_files = report.duplicate_files.len(),
-        unreadable_files = report.unreadable_files.len(),
-        "dataset ingest completed"
-    );
-    Ok(Json(report))
-}
 
 pub(super) async fn start_ingest_job(
     State(state): State<ApiState>,
@@ -55,79 +24,11 @@ pub(super) async fn start_ingest_job(
     let repo = state.repo(&dataset_id)?;
     let metadata = repo.load_dataset_config().await?;
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
-    let job = IngestJob {
-        job_id: uuid::Uuid::new_v4().to_string(),
-        dataset_id: dataset_id.clone(),
-        status: IngestJobStatus::Running,
-        report: None,
-        error: None,
-    };
-    state.put_ingest_job(job.clone()).await;
-    tracing::info!(
-        event = "ingest.started",
-        dataset_id = %dataset_id,
-        job_id = %job.job_id,
-        actor_user_id = %actor.user_id,
-        mode = "background",
-        "dataset ingest started"
-    );
-
-    let state_for_job = state.clone();
-    let job_for_task = job.clone();
-    let repo_for_job = repo.clone();
-    let started = std::time::Instant::now();
-    let ingest_task = tokio::spawn(async move { repo_for_job.ingest_images().await });
-    tokio::spawn(async move {
-        let mut finished = job_for_task;
-        match ingest_task.await {
-            Ok(Ok(report)) => {
-                finished.status = IngestJobStatus::Completed;
-                let report = storage_ingest_to_client(report);
-                tracing::info!(
-                    event = "ingest.completed",
-                    dataset_id = %finished.dataset_id,
-                    job_id = %finished.job_id,
-                    mode = "background",
-                    latency_ms = started.elapsed().as_millis() as u64,
-                    discovered_files = report.discovered_files,
-                    new_images = report.new_images,
-                    duplicate_files = report.duplicate_files.len(),
-                    unreadable_files = report.unreadable_files.len(),
-                    "dataset ingest completed"
-                );
-                finished.report = Some(report);
-            }
-            Ok(Err(error)) => {
-                finished.status = IngestJobStatus::Failed;
-                finished.error = Some("ingest failed".to_string());
-                tracing::error!(
-                    event = "ingest.failed",
-                    dataset_id = %finished.dataset_id,
-                    job_id = %finished.job_id,
-                    error_kind = error.kind(),
-                    latency_ms = started.elapsed().as_millis() as u64,
-                    "dataset ingest failed"
-                );
-            }
-            Err(error) => {
-                finished.status = IngestJobStatus::Failed;
-                finished.error = Some("ingest task failed".to_string());
-                tracing::error!(
-                    event = "ingest.failed",
-                    dataset_id = %finished.dataset_id,
-                    job_id = %finished.job_id,
-                    error_kind = "background_task",
-                    cancelled = error.is_cancelled(),
-                    panic = error.is_panic(),
-                    latency_ms = started.elapsed().as_millis() as u64,
-                    "dataset ingest task failed"
-                );
-            }
-        }
-        state_for_job.put_ingest_job(finished).await;
-    });
-
-    Ok(Json(job))
+    if metadata.dataset_id != dataset_id {
+        return Err(ApiError::NotFound("dataset".into()));
+    }
+    let job = state.start_ingest(metadata, actor.user_id, None).await?;
+    Ok(Json(legacy_job(job)))
 }
 
 pub(super) async fn get_ingest_job(
@@ -139,15 +40,34 @@ pub(super) async fn get_ingest_job(
     let repo = state.repo(&dataset_id)?;
     let metadata = repo.load_dataset_config().await?;
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
-    let job = state
-        .get_ingest_job(&job_id)
-        .await
-        .filter(|job| job.dataset_id == dataset_id)
-        .ok_or_else(|| ApiError::NotFound(format!("ingest job {job_id}")))?;
-    Ok(Json(job))
+    let id = super::jobs::parse_id(&job_id)?;
+    let job = state.ingest_jobs.get(id).await?;
+    if job.dataset != dataset_id {
+        return Err(ApiError::NotFound("job".into()));
+    }
+    Ok(Json(legacy_job(job)))
 }
 
-#[derive(serde::Deserialize)]
+fn legacy_job(job: labello_storage::ingest_jobs::IngestControl) -> IngestJob {
+    use labello_contract::jobs::JobOutcome;
+    let status = match job.outcome {
+        Some(JobOutcome::Completed) => IngestJobStatus::Completed,
+        None => IngestJobStatus::Running,
+        Some(_) => IngestJobStatus::Failed,
+    };
+    IngestJob {
+        job_id: job.id.to_string(),
+        dataset_id: job.dataset,
+        status,
+        report: job.report.map(storage_ingest_to_client),
+        error: job
+            .outcome
+            .filter(|o| *o != JobOutcome::Completed)
+            .map(|_| "ingest stopped".into()),
+    }
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct UploadQuery {
     root: String,
@@ -161,18 +81,19 @@ fn default_upload_ingest() -> bool {
 
 pub(super) async fn upload_images(
     State(state): State<ApiState>,
-    Path(dataset_id): Path<DatasetId>,
+    Path(DatasetPath { dataset_id }): Path<DatasetPath>,
     Query(query): Query<UploadQuery>,
     headers: HeaderMap,
-    mut multipart: Multipart,
-) -> ApiResult<Json<labello_client::IngestReport>> {
+    aide::NoApi(mut multipart): aide::NoApi<Multipart>,
+) -> ApiResult<Json<labello_wire::IngestReport>> {
+    let dataset_id = DatasetId::from(dataset_id);
     let actor = actor_from_headers(&state, &headers)?;
     let repo = state.repo(&dataset_id)?;
-    let mut metadata = repo.load_dataset_config().await?;
+    let metadata = repo.load_dataset_config().await?;
     ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
     let root = normalize_upload_root(&query.root)?;
     repo.safe_relative_root(&root)?;
-    let mut written_files = 0usize;
+    let mut uploads = Vec::new();
     while let Some(field) = multipart.next_field().await.map_err(multipart_error)? {
         if field.name() != Some("files") {
             continue;
@@ -181,39 +102,18 @@ pub(super) async fn upload_images(
             continue;
         };
         let relative_path = upload_relative_path(&root, &file_name)?;
-        let path = repo.image_path(&relative_path)?;
-        if let Some(parent) = path.parent() {
-            tokio::fs::create_dir_all(parent).await.map_err(|source| {
-                labello_storage::StorageError::Io {
-                    path: parent.to_path_buf(),
-                    source,
-                }
-            })?;
-        }
         let bytes = field.bytes().await.map_err(multipart_error)?;
-        tokio::fs::write(&path, bytes).await.map_err(|source| {
-            labello_storage::StorageError::Io {
-                path: path.clone(),
-                source,
-            }
-        })?;
-        written_files += 1;
+        uploads.push((relative_path, bytes));
     }
+    let written_files = uploads.len();
     if written_files == 0 {
         return Err(ApiError::BadRequest(
             "upload contained no files".to_string(),
         ));
     }
-    if !metadata.image_roots.contains(&root) {
-        metadata.image_roots.push(root);
-        metadata.updated_at = labello_domain::now();
-        repo.save_dataset(&metadata).await?;
-    }
-    let report = if query.ingest {
-        repo.ingest_images().await?
-    } else {
-        labello_storage::IngestReport::default()
-    };
+    let report = repo
+        .publish_uploads(actor.user_id.clone(), root, uploads, query.ingest)
+        .await?;
     let report = storage_ingest_to_client(report);
     tracing::info!(
         event = "upload.completed",
@@ -227,15 +127,15 @@ pub(super) async fn upload_images(
     Ok(Json(report))
 }
 
-fn storage_ingest_to_client(report: labello_storage::IngestReport) -> labello_client::IngestReport {
-    labello_client::IngestReport {
+fn storage_ingest_to_client(report: labello_storage::IngestReport) -> labello_wire::IngestReport {
+    labello_wire::IngestReport {
         discovered_files: report.discovered_files,
         new_images: report.new_images,
         duplicate_files: report
             .duplicate_files
             .into_iter()
             .take(MAX_INGEST_REPORT_DETAILS)
-            .map(|duplicate| labello_client::DuplicateImage {
+            .map(|duplicate| labello_wire::DuplicateImage {
                 image_id: duplicate.image_id,
                 canonical_path: duplicate.canonical_path,
                 duplicate_path: duplicate.duplicate_path,
@@ -246,7 +146,7 @@ fn storage_ingest_to_client(report: labello_storage::IngestReport) -> labello_cl
             .changed_paths
             .into_iter()
             .take(MAX_INGEST_REPORT_DETAILS)
-            .map(|changed| labello_client::ChangedPath {
+            .map(|changed| labello_wire::ChangedPath {
                 relative_path: changed.relative_path,
                 previous_blake3: changed.previous_blake3,
                 current_blake3: changed.current_blake3,
@@ -315,7 +215,7 @@ mod tests {
     }
 }
 
-fn multipart_error(error: axum::extract::multipart::MultipartError) -> ApiError {
+pub(super) fn multipart_error(error: axum::extract::multipart::MultipartError) -> ApiError {
     let limited = error.status() == axum::http::StatusCode::PAYLOAD_TOO_LARGE;
     let rejection = ApiError::BadRequest(error.to_string());
     if limited {
@@ -327,21 +227,11 @@ fn multipart_error(error: axum::extract::multipart::MultipartError) -> ApiError 
 
 #[cfg(test)]
 mod logging_tests {
-    use super::*;
-    use axum::{Router, extract::DefaultBodyLimit, routing::post};
     use tower::ServiceExt;
 
     #[tokio::test]
     async fn multipart_stream_limit_keeps_public_400_and_warn_diagnostic() {
-        async fn read(mut multipart: Multipart) -> ApiResult<()> {
-            while let Some(field) = multipart.next_field().await.map_err(multipart_error)? {
-                field.bytes().await.map_err(multipart_error)?;
-            }
-            Ok(())
-        }
-        let app = Router::new()
-            .route("/", post(read))
-            .layer(DefaultBodyLimit::max(16));
+        let app = crate::handlers::fixtures::multipart_app();
         let response = app.oneshot(axum::http::Request::builder().method("POST").uri("/")
             .header(axum::http::header::CONTENT_TYPE, "multipart/form-data; boundary=fixture")
             .body(axum::body::Body::from("--fixture\r\nContent-Disposition: form-data; name=\"files\"\r\n\r\nfixture\r\n--fixture--\r\n"))

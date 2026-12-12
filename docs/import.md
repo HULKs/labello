@@ -54,15 +54,46 @@ safe source roots outside `datasetsRoot`; administrators browse them by opaque
 root ID and relative path. The server copies the selected source into private
 staging before sealing it.
 
+The server-root picker lists immediate directories under a granted root. It
+opens the directory beneath the root handle pinned at startup and skips symlink
+entries. The staged-source picker reads the owner's job index while the job is
+registering, uploading, sealed or awaiting a decision. It lists completed files
+and directories containing matches. Descriptor mode filters YAML for YOLO or
+JSON for COCO. The panel can supply its selected profile before saving a draft.
+Image mode lists supported image files as representatives for an image root.
+Both pickers return paths relative to their source and up to 200 entries per
+page. Use the returned offset for the same directory and filter. Restart at
+zero when either changes, after an upload, or when refreshing a live root.
+Offsets refer to the current listing. Staged file IDs remain stable across a
+server restart.
+
 Browser-folder import registers each relative path, size, and BLAKE3 digest,
-then uploads bounded, idempotent chunks. It is resumable within the advertised
+then uploads bounded, idempotent chunks. For a registered zero-byte file, send
+one empty chunk at offset zero with the BLAKE3 digest of empty input. Completion
+requires the registered file digest to match and returns an accepted offset of
+zero. Nonempty files require nonempty chunks. Browser upload is resumable within the advertised
 limits, but the user must select the folder again after reload when the browser
-does not retain a directory handle.
+does not retain a directory handle. On reselection the browser hashes each file again.
+An exact path, size, and digest match resumes at the recorded offset. Only new
+paths consume additional file and byte capacity. A conflicting registration
+rejects the entire batch.
 
 Both transports enforce portable relative paths and reject traversal,
 collisions, symlinks, unsafe file types, source mutation, and configured byte,
 file, depth, and resource ceilings. Archive and URL transports are not
 supported.
+
+## Editable import drafts
+
+The import job API can start uploading before the administrator chooses the final profile. Descriptor inspection reads staged bytes. A YOLO mapping supplies split names and its keypoint shape distinguishes pose from detection. COCO inspection looks for ground-truth arrays and category keypoints. The first dry run seals the source. Changing profiles on a later revision rechecks the same file manifest and invalidates the old mappings.
+
+When reopening an import, the web client waits for its saved draft before showing editable settings. If the draft is absent, the client verifies that the current account owns a queued import before it opens a fresh form. A failed restore offers a retry and keeps submission unavailable. Closing the panel allows an in-flight server request to finish and stops further checks and publication attempts from that panel. Changing the signed-in creator or losing create permission closes both the new-dataset form and any open import controls. A different creator opening the same job URL starts with their own authorized reads.
+
+A draft destination edit keeps the registered upload and pins the current revision. The server reserves the new ID before switching the job and releasing the old ID. A collision preserves the existing draft. The summary counts source objects before policy skips, including COCO crowds and duplicate YOLO rows. Skipped objects have no published annotation. The clipped count includes clipped keypoint envelopes. Edited class colours must pass the class-colour rule against the other selected classes.
+
+Each successful dry run records a new revision, including when the content hash matches the previous run. Source category mappings, keypoint mappings and task definitions go through the same parser and builder used at publication. A dataset-level choice of final ground truth requires exhaustive-label attestation. A class override changes the workflow for its mapped tasks. Generated classes receive the shared default colours in source-category order. Explicit mapping colours carry through to the dataset.
+
+The common job list exposes the creator's imports and their last durable progress. Browser registration and status requests accept 256 files per batch. Clients resume using the offset returned for the selected file identity. Commit requires both the accepted hash and the revision returned by the dry run.
 
 ## Import workflow
 
@@ -77,9 +108,14 @@ supported.
    generation, and records its fingerprint.
 5. Preflight parses the selected descriptors, validates image bytes and source
    semantics, and produces aggregate findings plus bounded diagnostics.
+   It generates each canonical image’s initialization event and replays its
+   state in memory. Generated tasks, annotations per image, and serialized
+   event and state sizes must fit their limits before a draft receives an
+   accepted hash. One pose object can contribute both a box and a skeleton.
 6. The administrator maps source categories, geometry, tasks, skeletons,
    coverage, and compatibility policies. Any request-affecting edit
-   invalidates the previously accepted plan.
+   invalidates the previously accepted plan. A failed destination edit keeps
+   the previous destination reserved and releases the proposed destination.
 7. Commit builds a complete native dataset in staging, verifies that caches
    replay exactly from event logs, and publishes with an atomic no-replace
    rename.
@@ -124,8 +160,20 @@ non-terminal jobs outside the protected build, verification, and commit
 phases. See [Operations](operations.md#dataset-import) for the current
 operational limitation.
 
+If the server cannot traverse a selected source directory, creation returns 422
+with a bounded message and cancels the import. After correcting the source,
+the owner can create a new import with the same destination.
+
 A retryable operation can resume only while the sealed source and accepted
 plan still match.
+
+The import owner can page through the current plan's diagnostic occurrences
+with `GET /imports/{import_id}/diagnostics`. Filter by code or severity and
+pass the returned `nextCursor` with the same filters. An occurrence keeps its
+ID across pages and filters of the same plan. Source references are relative
+and appear only for retained examples. Summary text omits parser input and
+source locations. Restart at the first page after changing the filters or
+replacing the plan in a dry run.
 
 ## Mapping and workflow semantics
 
@@ -178,6 +226,17 @@ indexes, upload state, and API controls live below `.labello-server/imports`.
 [Persistence](persistence.md) defines their authority; [operations](operations.md#dataset-import)
 covers startup recovery and unscheduled terminal-job cleanup.
 
+Replacing a job record, its file registration/progress index, or its API job
+control invalidates the owner's import reads. A job-control replacement can
+already be visible when syncing its parent directory fails. Storage still
+sends the notice in that case, and the write returns the sync error. Request
+idempotency records are private replay state.
+
+A completed import in activity can reopen the dataset created by that job.
+The link requires a matching published destination and a current dataset role.
+It remains available after restart under the same conditions. A job that has
+not published successfully has no dataset link.
+
 ## Code ownership
 
 Import representations remain separate across domain, storage, wire, API, and
@@ -192,8 +251,8 @@ transport boundary, or supports an editable draft.
 | Storage parsing and planning | YOLO/COCO parsing, normalized IR, diagnostics, mappings, and deterministic IDs | `crates/labello-storage/src/import/formats/`, `crates/labello-storage/src/import/ir.rs`, `crates/labello-storage/src/import/planning.rs` |
 | Storage publication | Dataset build, verification, no-replace publication, recovery, and durable jobs | `crates/labello-storage/src/import/builder/`, `crates/labello-storage/src/import/publication.rs`, `crates/labello-storage/src/import/recovery.rs` |
 | API | Authentication, bootstrap-admin authorization, idempotency, safe errors, control records, and DTO adaptation | `crates/labello-api/src/handlers/imports/` |
-| Client | Stable wire enums, requests, responses, and the closed `LabelloApi` capability | `crates/labello-client/src/import.rs` |
-| UI | Editable drafts, local guidance, request ownership, recovery, polling, upload, and stage rendering | `crates/labello-ui/src/import_flow/`, `crates/labello-ui/src/live/` |
+| Wire types | Stable enums, requests and responses | `crates/labello-wire/src/import.rs` |
+| Web client | Folder upload, import session, editable draft and findings | `apps/labello-web/src/lib/import/`, `apps/labello-web/src/lib/components/import/` |
 
 `ImportService` is the storage facade. The API does not read job files or
 construct persisted events directly. The UI does not infer durable lifecycle
@@ -232,3 +291,13 @@ Import does not currently support merging into an existing dataset, native
 snapshot restore, prediction or prelabel import, segmentation, remote sources,
 archives or multi-process filesystem coordination. Separate [dataset export](export.md)
 supports the documented detection and pose round trips.
+
+Direct pose mappings require the source and destination to agree on slot names
+and order. When preflight rejects a direct layout mapping, its
+`pose_layout_incompatible` diagnostic includes bounded source-object examples
+for the affected rows. The import creates new dataset identities. External
+keypoint positions alone cannot establish a historical Labello template pin.
+
+To convert a box task already present in an activated v4 dataset, use the
+[conversion job](migration.md#convert-an-existing-box-task). An existing
+imported guide set keeps its original groups, reserved IDs and dispositions.

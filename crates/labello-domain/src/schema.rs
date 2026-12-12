@@ -106,6 +106,67 @@ fn remove_meta_schema(schema: &mut Value) {
     }
 }
 
+/// Formats written after the operator admits v4. The v3 bundle stays stable.
+pub fn v4_schema_bundle() -> Value {
+    let mut bundle = labello_schema_bundle();
+    bundle["schemaVersion"] = 4.into();
+    fn property(parent: &mut Value, name: &str, mut schema: Value) {
+        merge_definitions(
+            parent["definitions"]
+                .as_object_mut()
+                .expect("schema definitions"),
+            &mut schema,
+        );
+        remove_meta_schema(&mut schema);
+        parent["properties"][name] = schema;
+    }
+    property(
+        &mut bundle["dataset"],
+        "poseTemplates",
+        serde_json::json!(schema_for!(std::collections::BTreeMap<String,crate::TemplateHistory>)),
+    );
+    property(
+        &mut bundle["imageState"],
+        "poseHistory",
+        serde_json::json!(schema_for!(crate::PoseHistory)),
+    );
+    property(
+        &mut bundle["imageState"],
+        "conversions",
+        serde_json::json!(
+            schema_for!(std::collections::BTreeMap<String,crate::ConversionSelection>)
+        ),
+    );
+    property(
+        &mut bundle["imageState"],
+        "cutoverWork",
+        serde_json::json!(schema_for!(crate::CutoverWork)),
+    );
+    let events = &mut bundle["eventLogEntry"];
+    let mut v4 = events["oneOf"][1].clone();
+    let mut pose = serde_json::json!(schema_for!(crate::PoseFacts));
+    merge_definitions(events["definitions"].as_object_mut().unwrap(), &mut pose);
+    remove_meta_schema(&mut pose);
+    v4["properties"]["pose"] = pose;
+    let mut selection = serde_json::json!(schema_for!(crate::ConversionSelection));
+    merge_definitions(
+        events["definitions"].as_object_mut().unwrap(),
+        &mut selection,
+    );
+    remove_meta_schema(&mut selection);
+    let mut work = serde_json::json!(schema_for!(crate::CutoverWork));
+    merge_definitions(events["definitions"].as_object_mut().unwrap(), &mut work);
+    remove_meta_schema(&mut work);
+    let legacy_type = &v4["properties"]["type"];
+    v4["properties"]["type"] = serde_json::json!({"anyOf":[legacy_type,{"enum":["conversion_started","work_items_migrated"]}]});
+    let legacy_payload = &v4["properties"]["payload"];
+    v4["properties"]["payload"] = serde_json::json!({"oneOf":[legacy_payload,{"type":"object","required":["kind","selection"],"properties":{"kind":{"enum":["conversion_started"]},"selection":selection}},{"type":"object","required":["kind","work"],"properties":{"kind":{"enum":["work_items_migrated"]},"work":work}}]});
+    constrain_schema_version(&mut v4, 4);
+    events["oneOf"].as_array_mut().unwrap().push(v4);
+    events["discriminator"]["mapping"]["4"] = "#/oneOf/2".into();
+    bundle
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

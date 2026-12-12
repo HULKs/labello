@@ -10,8 +10,8 @@ use std::{
 };
 
 use labello_domain::{
-    AnnotationGeometry, AnnotationId, AnnotationOrigin, DatasetId, ExportClassSelection,
-    ExportOptions, ExportSplit, ImageId, ImageRecord, ObjectGroupId, RevisionSource, Timestamp,
+    AnnotationGeometry, AnnotationId, AnnotationOrigin, DatasetId, ExportOptions, ExportSplit,
+    ImageId, ImageRecord, ObjectGroupId, RevisionSource,
 };
 use serde::Serialize;
 
@@ -31,9 +31,14 @@ pub(super) struct Capture {
     originals: Vec<ImageRecord>,
     pub files: Vec<CapturedFile>,
     pub summary: ExportSummary,
+    pub revision: String,
 }
 
 impl Capture {
+    pub fn image_count(&self) -> usize {
+        self.source.metadata.images.len()
+    }
+
     pub fn dataset_id(&self) -> &DatasetId {
         &self.source.metadata.dataset_id
     }
@@ -55,7 +60,7 @@ impl Capture {
 struct Manifest {
     format_version: u32,
     job_id: String,
-    captured_at: Timestamp,
+    captured_at: String,
     dataset_id: DatasetId,
     configuration_blake3: String,
     index_blake3: String,
@@ -94,14 +99,14 @@ struct Provenance {
 }
 
 struct PayloadWriter {
-    root: PathBuf,
+    root: Option<PathBuf>,
     files: Vec<CapturedFile>,
     metadata_bytes: u64,
     manifest_bytes: u64,
 }
 
 struct JsonOutput<'a> {
-    writer: BufWriter<File>,
+    writer: BufWriter<Box<dyn Write + Send>>,
     bytes: u64,
     maximum: u64,
     cancel: &'a AtomicBool,
@@ -159,8 +164,11 @@ impl PayloadWriter {
         {
             return Err(ExportFailure::Limit);
         }
-        let mut file = private_file(&self.root, name)?;
-        file.write_all(bytes).map_err(|_| ExportFailure::Storage)?;
+        if let Some(root) = &self.root {
+            private_file(root, name)?
+                .write_all(bytes)
+                .map_err(|_| ExportFailure::Storage)?;
+        }
         self.record(
             CapturedFile {
                 path: name.into(),
@@ -184,7 +192,10 @@ impl PayloadWriter {
             .saturating_sub(self.metadata_bytes)
             .min(limits.max_file_bytes.unwrap_or(u64::MAX));
         let mut output = JsonOutput {
-            writer: BufWriter::new(private_file(&self.root, name)?),
+            writer: BufWriter::new(match &self.root {
+                Some(root) => Box::new(private_file(root, name)?),
+                None => Box::new(std::io::sink()),
+            }),
             bytes: 0,
             maximum,
             cancel,
@@ -243,11 +254,12 @@ impl PayloadWriter {
 /// The service supplies a newly created private directory, never a source dataset path.
 pub(super) async fn prepare(
     repository: DatasetRepository,
-    root: PathBuf,
+    root: Option<PathBuf>,
     job_id: String,
     options: ExportOptions,
     limits: ExportLimits,
     cancel: Arc<AtomicBool>,
+    progress: Option<super::ExportService>,
 ) -> Result<Capture, ExportFailure> {
     let source_path = repository.root().to_path_buf();
     let read_limits = limits.clone();
@@ -256,6 +268,14 @@ pub(super) async fn prepare(
             .await
             .map_err(|_| ExportFailure::Storage)??,
     );
+    if source.metadata.schema_version == labello_domain::POSE_SCHEMA_VERSION
+        && repository.artifact_version() != source.metadata.schema_version
+    {
+        repository
+            .ensure_artifact_migration()
+            .await
+            .map_err(|_| ExportFailure::InvalidInput)?;
+    }
     let mapping = options
         .class_mapping(&source.metadata)
         .map_err(ExportFailure::Policy)?;
@@ -267,6 +287,14 @@ pub(super) async fn prepare(
     {
         return Err(ExportFailure::InvalidInput);
     }
+    let mut revision = blake3::Hasher::new();
+    revision.update(source.configuration_digest.as_bytes());
+    revision.update(source.index_digest.as_bytes());
+    revision.update(&serde_json::to_vec(&options).map_err(|_| ExportFailure::InvalidInput)?);
+    let by_class = mapping
+        .iter()
+        .map(|class| ((&class.selection.task_id, &class.selection.class_id), class))
+        .collect::<BTreeMap<_, _>>();
     let tasks = options
         .classes
         .iter()
@@ -283,11 +311,20 @@ pub(super) async fn prepare(
         ..ExportSummary::default()
     };
     let mut omitted = Vec::new();
+    let mut diagnostics = Vec::new();
     let mut images = Vec::new();
     let mut originals = Vec::new();
     let mut attempted_source_bytes = 0_u64;
     let mut split_lists = BTreeMap::<ExportSplit, String>::new();
-    for record in source.metadata.images.values() {
+    for (processed, record) in source.metadata.images.values().enumerate() {
+        if processed % 32 == 0
+            && let Some(service) = &progress
+        {
+            service
+                .checkpoint(&job_id, processed, source.metadata.images.len())
+                .await?;
+        }
+
         if cancel.load(Ordering::Acquire) {
             return Err(ExportFailure::Cancelled);
         }
@@ -299,7 +336,8 @@ pub(super) async fn prepare(
             Err(reason) => {
                 block(
                     &mut summary,
-                    &record.image_id,
+                    &mut diagnostics,
+                    record,
                     ExportFailure::Policy(reason),
                 );
                 continue;
@@ -317,6 +355,7 @@ pub(super) async fn prepare(
             if summary.omitted_samples.len() < 100 {
                 summary.omitted_samples.push(value.clone());
             }
+            diagnostics.push(super::ExportDiagnostic::Omitted(value.clone()));
             omitted.push(value);
             continue;
         }
@@ -329,6 +368,7 @@ pub(super) async fn prepare(
                 limits.max_metadata_bytes.unwrap_or(u64::MAX),
             )
             .await?;
+        revision.update(&state.current_sequence.to_le_bytes());
         if let Some(reason) = tasks.iter().find_map(|task_id| {
             state.export_task_omission(
                 source.metadata.task(task_id).expect("validated task"),
@@ -345,6 +385,7 @@ pub(super) async fn prepare(
             if summary.omitted_samples.len() < 100 {
                 summary.omitted_samples.push(value.clone());
             }
+            diagnostics.push(super::ExportDiagnostic::Omitted(value.clone()));
             omitted.push(value);
             continue;
         }
@@ -355,16 +396,47 @@ pub(super) async fn prepare(
         let projection = (|| {
             let mut rows = Vec::new();
             let mut provenance = Vec::new();
-            for annotation in selected {
-                let selection = ExportClassSelection {
-                    task_id: annotation.task_id.clone(),
-                    class_id: annotation.class_id.clone(),
-                };
-                // Filtering a known object would turn selected coverage into false negatives.
-                let class = mapping
-                    .iter()
-                    .find(|class| class.selection == selection)
+            for &annotation in &selected {
+                let class = by_class
+                    .get(&(&annotation.task_id, &annotation.class_id))
                     .ok_or(ExportFailure::UnmappedObjects)?;
+                if let Some(pose) = annotation.geometry.as_skeleton() {
+                    let pinned = state
+                        .pose_history
+                        .as_ref()
+                        .and_then(|history| history.annotations.get(&annotation.annotation_id))
+                        .and_then(|versions| versions.get(&annotation.version));
+                    let layout_matches = class.skeleton.as_ref().is_some_and(|spec| {
+                        spec.keypoints
+                            .iter()
+                            .map(|p| &p.name)
+                            .eq(pose.keypoints.iter().map(|p| &p.name))
+                    });
+                    let current = source
+                        .metadata
+                        .pose_templates
+                        .get(&annotation.task_id)
+                        .and_then(|history| history.revisions.last());
+                    if !layout_matches || (pinned.is_some() && pinned != current) {
+                        // labels() sorts by class index and then stable annotation ID.
+                        let key = (class.index, &annotation.annotation_id);
+                        let before = selected
+                            .iter()
+                            .filter(|other| {
+                                by_class
+                                    .get(&(&other.task_id, &other.class_id))
+                                    .is_some_and(|mapped| {
+                                        (mapped.index, &other.annotation_id) < key
+                                    })
+                            })
+                            .count();
+                        return Err(ExportFailure::Policy(
+                            labello_domain::ExportPolicyError::IncompatiblePoseRow {
+                                row: before + 1,
+                            },
+                        ));
+                    }
+                }
                 annotation
                     .validate_for_task(
                         source
@@ -403,7 +475,7 @@ pub(super) async fn prepare(
         let (split, labels, traces, provenance) = match projection {
             Ok(value) => value,
             Err(reason) => {
-                block(&mut summary, &record.image_id, reason);
+                block(&mut summary, &mut diagnostics, record, reason);
                 continue;
             }
         };
@@ -418,36 +490,55 @@ pub(super) async fn prepare(
             return Err(ExportFailure::Limit);
         }
         let temporary_name = format!("original-{}.tmp", record.blake3);
-        let temporary = writer.root.join(&temporary_name);
-        let mut output = private_file(&writer.root, &temporary_name)?;
+        let directory = writer.root.clone();
         let copy_source = Arc::clone(&source);
         let copy_record = record.clone();
         let copy_limits = limits.clone();
         let copy_cancel = Arc::clone(&cancel);
         let validated = tokio::task::spawn_blocking(move || {
-            copy_source.copy_original(&copy_record, &mut output, &copy_limits, &copy_cancel)?;
-            image::validate(&mut output, &copy_record, &copy_limits)
+            let mut file = if let Some(root) = directory {
+                let mut output = private_file(&root, &temporary_name)?;
+                copy_source.copy_original(&copy_record, &mut output, &copy_limits, &copy_cancel)?;
+                output
+            } else {
+                copy_source.verify_original(&copy_record, &copy_limits, &copy_cancel)?;
+                copy_source.open_original(&copy_record)?
+            };
+            image::validate(&mut file, &copy_record, &copy_limits)
         })
         .await
         .map_err(|_| ExportFailure::Storage)?;
+        let temporary = writer
+            .root
+            .as_ref()
+            .map(|root| root.join(format!("original-{}.tmp", record.blake3)));
         let extension = match validated {
             Ok(extension) => extension,
-            Err(ExportFailure::UnsupportedImage) => {
-                std::fs::remove_file(temporary).map_err(|_| ExportFailure::Storage)?;
-                block(
-                    &mut summary,
-                    &record.image_id,
-                    ExportFailure::UnsupportedImage,
-                );
+            Err(
+                reason @ (ExportFailure::UnsupportedImage
+                | ExportFailure::InvalidInput
+                | ExportFailure::SourceChanged),
+            ) => {
+                if let Some(path) = temporary {
+                    std::fs::remove_file(path).map_err(|_| ExportFailure::Storage)?;
+                }
+                let reason = if reason == ExportFailure::InvalidInput {
+                    ExportFailure::UnavailableOriginal
+                } else {
+                    reason
+                };
+                block(&mut summary, &mut diagnostics, record, reason);
                 continue;
             }
             Err(reason) => return Err(reason),
         };
         let (image_path, label_path) = encoding::image_paths(split, &record.blake3, extension)?;
-        let destination = writer.root.join(&image_path);
-        std::fs::create_dir_all(destination.parent().expect("image directory"))
-            .map_err(|_| ExportFailure::Storage)?;
-        std::fs::rename(temporary, &destination).map_err(|_| ExportFailure::Storage)?;
+        if let (Some(root), Some(temporary)) = (&writer.root, temporary) {
+            let destination = root.join(&image_path);
+            std::fs::create_dir_all(destination.parent().expect("image directory"))
+                .map_err(|_| ExportFailure::Storage)?;
+            std::fs::rename(temporary, destination).map_err(|_| ExportFailure::Storage)?;
+        }
         writer.record(
             CapturedFile {
                 path: image_path.clone(),
@@ -497,10 +588,18 @@ pub(super) async fn prepare(
         &encoding::descriptor(options.profile, &mapping)?,
         &limits,
     )?;
+    for item in &images {
+        serde_json::to_writer(&mut revision, item).map_err(|_| ExportFailure::Storage)?;
+    }
+    serde_json::to_writer(&mut revision, &writer.files).map_err(|_| ExportFailure::Storage)?;
+    serde_json::to_writer(&mut revision, &summary).map_err(|_| ExportFailure::Storage)?;
     let manifest = Manifest {
         format_version: 1,
         job_id,
-        captured_at: labello_domain::now(),
+        // Fixed-width fractional seconds keep preview and capture member sizes identical.
+        captured_at: labello_domain::now()
+            .format("%Y-%m-%dT%H:%M:%S%.9fZ")
+            .to_string(),
         dataset_id: source.metadata.dataset_id.clone(),
         configuration_blake3: source.configuration_digest.clone(),
         index_blake3: source.index_digest.clone(),
@@ -513,7 +612,22 @@ pub(super) async fn prepare(
     writer.json("labello-export.json", &manifest, &limits, &cancel)?;
     let files = writer.files.clone();
     writer.json("checksums.json", &files, &limits, &cancel)?;
+    if let Some(limit) = limits.max_archive_bytes {
+        let projected = archive::projected_bytes(&writer.files)?;
+        if projected > limit {
+            summary.archive_quota = Some(super::ArchiveQuota { projected, limit });
+        }
+    }
+    if let Some(root) = &writer.root {
+        let mut file = BufWriter::new(private_file(root, "diagnostics.jsonl")?);
+        for row in diagnostics {
+            serde_json::to_writer(&mut file, &row).map_err(|_| ExportFailure::Storage)?;
+            file.write_all(b"\n").map_err(|_| ExportFailure::Storage)?;
+        }
+        file.flush().map_err(|_| ExportFailure::Storage)?;
+    }
     let capture = Capture {
+        revision: revision.finalize().to_hex().to_string(),
         repository,
         source,
         originals,
@@ -529,13 +643,44 @@ pub(super) async fn prepare(
     .map_err(|_| ExportFailure::Storage)?
 }
 
-fn block(summary: &mut ExportSummary, image_id: &ImageId, reason: ExportFailure) {
+fn block(
+    summary: &mut ExportSummary,
+    diagnostics: &mut Vec<super::ExportDiagnostic>,
+    record: &ImageRecord,
+    reason: ExportFailure,
+) {
+    use labello_domain::ExportPolicyError::*;
+    let split = matches!(
+        reason,
+        ExportFailure::Policy(SplitConflict | UnexpectedSplitChoice)
+    );
+    let target = if split {
+        "splits"
+    } else if matches!(reason, ExportFailure::UnmappedObjects) {
+        "classes"
+    } else {
+        "inspectImage"
+    };
+    let row = ExportBlocker {
+        image_id: record.image_id.clone(),
+        reason,
+        target: target.into(),
+        memberships: if split {
+            record
+                .source_memberships
+                .iter()
+                .flatten()
+                .filter(|m| matches!(m.as_str(), "train" | "val" | "test"))
+                .cloned()
+                .collect()
+        } else {
+            vec![]
+        },
+    };
+    diagnostics.push(super::ExportDiagnostic::Blocked(row.clone()));
     summary.blocking_images += 1;
     if summary.blockers.len() < 100 {
-        summary.blockers.push(ExportBlocker {
-            image_id: image_id.clone(),
-            reason,
-        });
+        summary.blockers.push(row);
     }
 }
 

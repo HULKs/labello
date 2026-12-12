@@ -1,0 +1,389 @@
+{
+  "conversions": [
+    {
+      "cardinality": "exactly_one",
+      "companion": "atomic_box_for_discovered_pose_independent_review",
+      "completion": "all_guides_resolved_and_overview_confirmed",
+      "destination": {
+        "id": "skeleton",
+        "revision": 1
+      },
+      "dispositions": [
+        "annotated",
+        "excluded"
+      ],
+      "frozenSelection": "direct_boxes_at_import",
+      "inPlaceSelection": "source_boxes_at_start",
+      "policyRevision": 1,
+      "sequence": "imported_spatial_order_v1",
+      "source": {
+        "id": "bounding_box",
+        "revision": 1
+      }
+    }
+  ],
+  "kinds": [
+    {
+      "adapters": {
+        "batchInference": {
+          "adapters": [
+            "ultralytics_yolo_detect_onnx"
+          ],
+          "status": "available"
+        },
+        "export": {
+          "adapters": [
+            "ultralytics_yolo_detect_v1"
+          ],
+          "status": "available"
+        },
+        "import": {
+          "adapters": [
+            "ultralytics_yolo_detect_v1",
+            "ultralytics_yolo_pose_v1",
+            "coco_instances_gt_v1",
+            "coco_keypoints_gt_v1"
+          ],
+          "status": "available"
+        },
+        "inference": {
+          "adapters": [
+            "ultralytics_yolo_detect_onnx"
+          ],
+          "status": "available"
+        },
+        "review": {
+          "status": "available",
+          "target": "object_and_overview"
+        },
+        "statistics": {
+          "adapters": [
+            "workflow_scoring_v1"
+          ],
+          "status": "available"
+        }
+      },
+      "completionUnit": "image_workflow",
+      "configSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "title": "Null",
+        "type": "null"
+      },
+      "displayName": "Bounding box",
+      "draftSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "height": {
+            "format": "float",
+            "type": "number"
+          },
+          "width": {
+            "format": "float",
+            "type": "number"
+          },
+          "x": {
+            "format": "float",
+            "type": "number"
+          },
+          "y": {
+            "format": "float",
+            "type": "number"
+          }
+        },
+        "required": [
+          "height",
+          "width",
+          "x",
+          "y"
+        ],
+        "title": "BoundingBox",
+        "type": "object"
+      },
+      "finalSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "height": {
+            "format": "float",
+            "type": "number"
+          },
+          "width": {
+            "format": "float",
+            "type": "number"
+          },
+          "x": {
+            "format": "float",
+            "type": "number"
+          },
+          "y": {
+            "format": "float",
+            "type": "number"
+          }
+        },
+        "required": [
+          "height",
+          "width",
+          "x",
+          "y"
+        ],
+        "title": "BoundingBox",
+        "type": "object"
+      },
+      "key": {
+        "id": "bounding_box",
+        "revision": 1
+      },
+      "scoreWeight": "box2000",
+      "workflowVariants": [
+        "objects",
+        "overview"
+      ]
+    },
+    {
+      "adapters": {
+        "batchInference": {
+          "reason": "adapterUnavailable",
+          "status": "unsupported"
+        },
+        "export": {
+          "adapters": [
+            "ultralytics_yolo_pose_v1"
+          ],
+          "status": "available"
+        },
+        "import": {
+          "adapters": [
+            "ultralytics_yolo_pose_v1",
+            "coco_keypoints_gt_v1"
+          ],
+          "status": "available"
+        },
+        "inference": {
+          "adapters": [
+            "ultralytics_yolo_pose_onnx"
+          ],
+          "status": "available"
+        },
+        "review": {
+          "status": "available",
+          "target": "object_and_overview"
+        },
+        "statistics": {
+          "adapters": [
+            "workflow_scoring_v1"
+          ],
+          "status": "available"
+        }
+      },
+      "completionUnit": "image_workflow",
+      "configSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "definitions": {
+          "KeypointSpec": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "required": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "required"
+            ],
+            "type": "object"
+          },
+          "SkeletonEdge": {
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "type": "object"
+          }
+        },
+        "properties": {
+          "allowAbsent": {
+            "type": "boolean"
+          },
+          "allowHidden": {
+            "type": "boolean"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/definitions/SkeletonEdge"
+            },
+            "type": "array"
+          },
+          "keypoints": {
+            "items": {
+              "$ref": "#/definitions/KeypointSpec"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "allowAbsent",
+          "allowHidden",
+          "edges",
+          "keypoints"
+        ],
+        "title": "SkeletonSpec",
+        "type": "object"
+      },
+      "displayName": "Skeleton",
+      "draftSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "definitions": {
+          "KeypointAnnotation": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "point": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/NormalizedPoint"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "$ref": "#/definitions/KeypointState"
+              }
+            },
+            "required": [
+              "name",
+              "state"
+            ],
+            "type": "object"
+          },
+          "KeypointState": {
+            "enum": [
+              "visible",
+              "hidden",
+              "absent"
+            ],
+            "type": "string"
+          },
+          "NormalizedPoint": {
+            "properties": {
+              "x": {
+                "format": "float",
+                "type": "number"
+              },
+              "y": {
+                "format": "float",
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "type": "object"
+          }
+        },
+        "properties": {
+          "keypoints": {
+            "items": {
+              "$ref": "#/definitions/KeypointAnnotation"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "keypoints"
+        ],
+        "title": "SkeletonGeometry",
+        "type": "object"
+      },
+      "finalSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "definitions": {
+          "KeypointAnnotation": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "point": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/NormalizedPoint"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "$ref": "#/definitions/KeypointState"
+              }
+            },
+            "required": [
+              "name",
+              "state"
+            ],
+            "type": "object"
+          },
+          "KeypointState": {
+            "enum": [
+              "visible",
+              "hidden",
+              "absent"
+            ],
+            "type": "string"
+          },
+          "NormalizedPoint": {
+            "properties": {
+              "x": {
+                "format": "float",
+                "type": "number"
+              },
+              "y": {
+                "format": "float",
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "type": "object"
+          }
+        },
+        "properties": {
+          "keypoints": {
+            "items": {
+              "$ref": "#/definitions/KeypointAnnotation"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "keypoints"
+        ],
+        "title": "SkeletonGeometry",
+        "type": "object"
+      },
+      "key": {
+        "id": "skeleton",
+        "revision": 1
+      },
+      "scoreWeight": "first_landmark1000_additional500",
+      "workflowVariants": [
+        "objects",
+        "overview"
+      ]
+    }
+  ]
+}

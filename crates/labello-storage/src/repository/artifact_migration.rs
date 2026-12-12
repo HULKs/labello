@@ -9,6 +9,10 @@ impl DatasetRepository {
         if self.migration_complete.load(Ordering::Acquire) {
             return Ok(());
         }
+        if self.admit_v4().await? {
+            self.migration_complete.store(true, Ordering::Release);
+            return Ok(());
+        }
         let journal_path = self.artifact_migration_journal_path();
         let mut journal = if tokio::fs::try_exists(&journal_path)
             .await
@@ -32,6 +36,7 @@ impl DatasetRepository {
                 return Ok(());
             }
             let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
+            config.validate_pose_templates()?;
             labello_domain::validate_supported_schema_version(config.schema_version)?;
             if config.schema_version == SCHEMA_VERSION && !self.has_legacy_artifacts().await? {
                 self.upgrade_review_policy().await?;
@@ -317,7 +322,18 @@ impl DatasetRepository {
                     journal.generation
                 )));
             }
-            write_bytes_atomic(&self.root.join(&file.relative_path), &bytes).await?;
+            let notice = match kind {
+                ArtifactMigrationKind::DatasetConfig | ArtifactMigrationKind::ImagesIndex => {
+                    self.notice()
+                }
+                ArtifactMigrationKind::Schema | ArtifactMigrationKind::Keybindings => None,
+            };
+            crate::fsjson::write_bytes_with_notice(
+                &self.root.join(&file.relative_path),
+                &bytes,
+                notice,
+            )
+            .await?;
         }
         Ok(())
     }
@@ -366,7 +382,9 @@ impl DatasetRepository {
             while let Some(entry) = reader.next_entry().await.with_path(&annotations)? {
                 if entry.file_type().await.with_path(entry.path())?.is_dir()
                     && let Some(name) = entry.file_name().to_str()
-                    && !name.starts_with('.')
+                    && tokio::fs::try_exists(entry.path().join(paths::EVENTS_FILE))
+                        .await
+                        .with_path(entry.path())?
                 {
                     let image_id = ImageId::from(name);
                     image_id
@@ -392,6 +410,7 @@ impl DatasetRepository {
 
     #[cfg(test)]
     fn maybe_fail_artifact_migration(&self, phase: ArtifactMigrationPhase) -> StorageResult<()> {
+        super::v4::kill_boundary(&format!("v2-{phase:?}"));
         let mut failure = self.migration_failure.lock();
         if *failure == Some(phase) {
             *failure = None;

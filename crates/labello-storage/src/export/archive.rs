@@ -97,6 +97,16 @@ pub(crate) fn open_regular(_root: &File, _relative: &str) -> Result<File, Export
     Err(ExportFailure::InvalidInput)
 }
 
+/// Stored payload plus the builder's allowance for ZIP headers and central records.
+pub(super) fn projected_bytes(files: &[CapturedFile]) -> Result<u64, ExportFailure> {
+    files.iter().try_fold(1024_u64, |total, file| {
+        total
+            .checked_add(1024)
+            .and_then(|n| n.checked_add(file.bytes))
+            .ok_or(ExportFailure::Limit)
+    })
+}
+
 pub(super) fn build(
     root: &Path,
     output: File,
@@ -110,7 +120,6 @@ pub(super) fn build(
     }
     let root = File::open(root).map_err(|_| ExportFailure::Storage)?;
     let mut names = BTreeSet::new();
-    let mut total = 0_u64;
     for file in files {
         check_entry(&file.path)?;
         if !names.insert(file.path.to_ascii_lowercase()) {
@@ -119,18 +128,8 @@ pub(super) fn build(
         if file.bytes > limits.max_file_bytes.unwrap_or(u64::MAX) {
             return Err(ExportFailure::Limit);
         }
-        total = total.checked_add(file.bytes).ok_or(ExportFailure::Limit)?;
     }
-    // Stored members need only bounded ZIP headers plus central directory records.
-    let overhead = u64::try_from(files.len())
-        .ok()
-        .and_then(|n| n.checked_mul(1024))
-        .and_then(|n| n.checked_add(1024))
-        .ok_or(ExportFailure::Limit)?;
-    if total
-        .checked_add(overhead)
-        .is_none_or(|bytes| bytes > limits.max_archive_bytes.unwrap_or(u64::MAX))
-    {
+    if projected_bytes(files)? > limits.max_archive_bytes.unwrap_or(u64::MAX) {
         return Err(ExportFailure::Limit);
     }
     let mut zip = ZipWriter::new(BoundedFile {

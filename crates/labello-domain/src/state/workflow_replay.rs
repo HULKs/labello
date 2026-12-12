@@ -46,16 +46,6 @@ impl ImageState {
             || task_state.completed_by.is_some()
             || task_state.completed_at.is_some()
             || task_state.updated_at != event.timestamp
-            || submission
-                .changes
-                .iter()
-                .any(|change| !self.workflow_correction_in_scope(&context.item, change))
-            || !submission.matches_applied_changes(
-                self,
-                &assignment.task_id,
-                &event.actor_user_id,
-                event.timestamp,
-            )
         {
             return Err(invalid("invalid queue correction boundary"));
         }
@@ -68,6 +58,7 @@ impl ImageState {
             review: Some(review.clone()),
         };
         let mut next = self.clone();
+        next.supersede_cutover_target(&assignment.task_id, &review.target);
         next.apply_review_record(review);
         next.apply_task_state(task_state)?;
         *next
@@ -227,10 +218,7 @@ impl ImageState {
             } => {
                 if assignment.image_id != self.image_id
                     || assignment.assigned_to != event.actor_user_id
-                    || assignment.status != AssignmentStatus::Active
-                    || assignment
-                        .expires_at
-                        .is_none_or(|expires| expires <= event.timestamp)
+                    || !assignment.has_live_lease_at(event.timestamp)
                     || self
                         .assignments
                         .iter()
@@ -294,10 +282,7 @@ impl ImageState {
                 }
                 if self.assignments.iter().any(|other| {
                     other.task_id == assignment.task_id
-                        && other.status == AssignmentStatus::Active
-                        && other
-                            .expires_at
-                            .is_some_and(|expiry| expiry > event.timestamp)
+                        && other.has_live_lease_at(event.timestamp)
                         && self
                             .workflow_assignments
                             .get(&other.assignment_id)
@@ -339,6 +324,9 @@ impl ImageState {
             }
             WorkflowEvent::ItemConfirmed { confirmation } => {
                 self.validate_workflow_confirmation(confirmation, event)?;
+                if let Some(review) = &confirmation.review {
+                    self.supersede_cutover_target(&confirmation.task_id, &review.target);
+                }
                 self.workflow_confirmations
                     .insert(confirmation.assignment_id.clone(), confirmation.clone());
                 self.workflow_confirmation_sequences
@@ -372,10 +360,7 @@ impl ImageState {
             .ok_or_else(|| invalid("item assignment context is missing"))?;
         if assignment.task_id != *task_id
             || assignment.assigned_to != event.actor_user_id
-            || assignment.status != AssignmentStatus::Active
-            || assignment
-                .expires_at
-                .is_none_or(|expires| expires <= event.timestamp)
+            || !assignment.has_live_lease_at(event.timestamp)
             || event.actor_role
                 != if assignment.kind == AssignmentKind::Annotation {
                     DatasetRole::Annotator

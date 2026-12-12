@@ -15,8 +15,10 @@ use crate::{
     migration_target_set_hash,
 };
 
+pub const REVIEW_PROJECTION_VERSION: u32 = 4;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(remote = "Self", rename_all = "camelCase")]
 pub struct ImageState {
     pub schema_version: u32,
     pub image_id: ImageId,
@@ -24,9 +26,15 @@ pub struct ImageState {
     /// Policy captured by events; live repository reads overlay current dataset settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bounding_box_visibility: Option<crate::BoundingBoxVisibility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub pose_history: Option<crate::PoseHistory>,
     /// Derived-cache generation; authoritative event schema remains version 3.
     #[serde(default)]
     pub review_projection_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub correction_batch: Option<crate::CorrectionBatch>,
     pub annotations: BTreeMap<AnnotationId, Vec<AnnotationVersion>>,
     pub reviews: Vec<ReviewRecord>,
     #[serde(default)]
@@ -83,6 +91,9 @@ pub struct ImageState {
     pub import_coverage: BTreeMap<TaskId, ImportCoverage>,
     #[serde(default)]
     pub included_import_tasks: BTreeSet<TaskId>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(skip)]
+    pub conversions: BTreeMap<TaskId, crate::ConversionSelection>,
     #[serde(default)]
     pub migration_target_sets: BTreeMap<TaskId, MigrationTargetSetInitialization>,
     #[serde(default)]
@@ -92,10 +103,43 @@ pub struct ImageState {
         BTreeMap<TaskId, BTreeMap<ObjectGroupId, MigrationDependencyMarker>>,
     #[serde(default)]
     pub migration_passes: BTreeMap<MigrationPassId, MigrationPass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub cutover_work: Option<crate::CutoverWork>,
     #[serde(default)]
     pub migration_confirmations: BTreeMap<TaskId, MigrationConfirmation>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub migration_companions: BTreeMap<AnnotationId, crate::MigrationCompanion>,
+}
+
+/// The read endpoint exposes replayed state even during a staged migration.
+#[derive(Serialize)]
+pub struct ImageStateResponse(#[serde(with = "ImageState")] pub ImageState);
+
+impl Serialize for ImageState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.schema_version == crate::POSE_SCHEMA_VERSION
+            || self.pose_history.is_some()
+            || self.cutover_work.is_some()
+            || !self.conversions.is_empty()
+        {
+            crate::pose::validate_pose_write(self.schema_version)
+                .map_err(serde::ser::Error::custom)?;
+        }
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ImageState {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let state = Self::deserialize(deserializer)?;
+        if (!state.conversions.is_empty() || state.cutover_work.is_some())
+            && state.schema_version != crate::POSE_SCHEMA_VERSION
+        {
+            return Err(serde::de::Error::custom("conversion selections require v4"));
+        }
+        Ok(state)
+    }
 }
 
 impl ImageState {
@@ -105,7 +149,9 @@ impl ImageState {
             image_id,
             current_sequence: 0,
             bounding_box_visibility: None,
-            review_projection_version: 3,
+            pose_history: None,
+            review_projection_version: REVIEW_PROJECTION_VERSION,
+            correction_batch: None,
             annotations: BTreeMap::new(),
             reviews: Vec::new(),
             review_rounds: BTreeMap::new(),
@@ -136,10 +182,12 @@ impl ImageState {
             import_ids: BTreeSet::new(),
             import_coverage: BTreeMap::new(),
             included_import_tasks: BTreeSet::new(),
+            conversions: BTreeMap::new(),
             migration_target_sets: BTreeMap::new(),
             migration_dispositions: BTreeMap::new(),
             migration_dependencies: BTreeMap::new(),
             migration_passes: BTreeMap::new(),
+            cutover_work: None,
             migration_confirmations: BTreeMap::new(),
             migration_companions: BTreeMap::new(),
         }

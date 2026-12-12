@@ -53,7 +53,9 @@ pub enum PrelabelExecution {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputProcessing {
+    #[schemars(range(min = 0, max = 1))]
     pub confidence_threshold: f32,
+    #[schemars(range(min = 0, max = 1))]
     pub suppress_overlaps_iou: Option<f32>,
 }
 
@@ -81,6 +83,7 @@ impl OutputProcessing {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct YoloModelSpec {
+    #[schemars(range(min = 32, max = 1280))]
     pub input_size: u32,
     /// Legacy positional mapping, retained when reading existing configurations.
     #[serde(default, with = "class_mapping", skip_serializing_if = "Vec::is_empty")]
@@ -89,6 +92,7 @@ pub struct YoloModelSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 1000))]
     pub class_count: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub class_mappings: Vec<YoloClassMapping>,
@@ -168,24 +172,27 @@ impl PrelabelConfig {
     }
 
     pub fn validate_for_task(&self, task: &TaskDefinition) -> DomainResult<()> {
+        if !task.enabled {
+            return Err(DomainError::InvalidGeometry(
+                "prelabel model is incompatible with workflow".into(),
+            ));
+        }
+        self.validate_task_compatibility(task)
+    }
+
+    pub fn validate_task_compatibility(&self, task: &TaskDefinition) -> DomainResult<()> {
         self.validate()?;
         let spec = self.yolo.as_ref().expect("validated model profile");
-        let compatible = task.enabled
-            && task.prelabel_config_ids.contains(&self.config_id)
+        let compatible = task.prelabel_config_ids.contains(&self.config_id)
             && task
                 .class_ids
                 .iter()
                 .all(|id| spec.mapped_classes().any(|mapped| mapped == id))
-            && match task.annotation_type {
-                crate::AnnotationType::BoundingBox => spec.keypoints.is_empty(),
-                crate::AnnotationType::Skeleton => task.skeleton.as_ref().is_some_and(|s| {
-                    !spec.keypoints.is_empty()
-                        && s.keypoints
-                            .iter()
-                            .map(|k| &k.name)
-                            .eq(spec.keypoints.iter())
-                }),
-            };
+            && task
+                .annotation_type
+                .kind()
+                .model_adapter
+                .is_some_and(|adapter| adapter.accepts(task, spec));
         if !compatible {
             return Err(DomainError::InvalidGeometry(
                 "prelabel model is incompatible with workflow".into(),
@@ -282,5 +289,25 @@ pub struct PrelabelSuggestion {
 impl PrelabelSuggestion {
     pub fn passes(&self, processing: &OutputProcessing) -> bool {
         self.confidence >= processing.confidence_threshold
+    }
+}
+
+impl crate::AnnotationVersion {
+    pub fn accept_prediction(&mut self, proof: &PrelabelEvidence) {
+        self.revision_source = crate::RevisionSource::Human {
+            action: if self.geometry == proof.predicted_geometry
+                && self.class_id == proof.provenance.class_id
+            {
+                crate::HumanRevisionKind::AcceptedUnchanged
+            } else {
+                crate::HumanRevisionKind::Edited
+            },
+        };
+        self.origin = crate::AnnotationOrigin::Prelabel {
+            prelabel: Box::new(AcceptedPrelabel {
+                provenance: proof.provenance.clone(),
+                predicted_geometry: proof.predicted_geometry.clone(),
+            }),
+        };
     }
 }

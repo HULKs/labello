@@ -12,13 +12,21 @@ usage() {
 Usage: ./scripts/verify.sh <command> [comparison-base] [ci-stage]
 
 Commands:
-  changed [base]  Run the required profile for changes since base plus local changes.
+  changed [base]  Run the required local profile for changes since base plus
+                  local changes. A docs/web-only change runs the static and
+                  unit web checks; its broad browser suites run in hosted
+                  Testing. Any other web-selecting change runs them locally.
   ci <base>       Run the complete CI profile sequentially with cargo-nextest.
   ci <base> <stage>
                   Run one CI stage: audit, plan, format, clippy,
-                  workspace-tests, ui-tests, doctests, inspector, wasm, or browser.
+                  workspace-tests, doctests, web, web-lint, web-checks,
+                  web-scenarios-{1..5}, or web-live-{1..3}.
   baseline        Run the required non-browser repository baseline.
-  all             Run the baseline and the release browser build.
+  all             Run the baseline and web client checks.
+  web             Run the complete web client stage locally, as CI does.
+  browser <scenarios|live> [playwright-args...]
+                  Run a focused Playwright suite under the browser lock.
+  plan [base]     Print the local checks that changed would select.
   docs            Run the documentation-only checks.
   audit           Audit workflow/docs synchronization and path classification.
   classify [base] Print the risk profiles selected for the changed paths.
@@ -71,14 +79,18 @@ profiles_for_path() {
     local path="$1"
 
     case "$path" in
-        *.md|LICENSE|docs/*|.agents/*|.github/pull_request_template.md)
+        crates/labello-contract/*|crates/labello-api/openapi.json)
+            # The web client consumes the generated declarations and recorded fixtures.
+            printf '%s\n' api web
+            ;;
+        *.md|LICENSE|docs/*|.agents/*|.claude/skills|.github/pull_request_template.md)
             printf '%s\n' docs
             ;;
         crates/labello-domain/*)
             printf '%s\n' domain
             ;;
         crates/labello-inference/*)
-            printf '%s\n' domain api browser
+            printf '%s\n' domain api web
             ;;
         crates/labello-storage/*)
             printf '%s\n' storage
@@ -86,20 +98,23 @@ profiles_for_path() {
         crates/labello-api/*|apps/labello-server/*|labello.server.example.toml)
             printf '%s\n' api
             ;;
-        crates/labello-client/*)
-            printf '%s\n' api browser
+        crates/labello-wire/*|crates/labello-client/*)
+            printf '%s\n' api web
             ;;
         crates/labello-ui/*|assets/*)
-            printf '%s\n' ui browser
+            printf '%s\n' web
             ;;
         apps/labello-wasm/*)
-            printf '%s\n' browser
+            printf '%s\n' web
+            ;;
+        apps/labello-web/*)
+            printf '%s\n' web
             ;;
         apps/egui-mcp-inspector/*|opencode.json)
-            printf '%s\n' ui
+            printf '%s\n' web
             ;;
-        Cargo.toml|Cargo.lock|rust-toolchain.toml|.gitignore|scripts/*|.github/workflows/*|deployment/*|tools/*)
-            printf '%s\n' infrastructure browser
+        clippy.toml|Cargo.toml|Cargo.lock|rust-toolchain.toml|.gitignore|scripts/*|.github/workflows/*|deployment/*|tools/*)
+            printf '%s\n' infrastructure web
             ;;
         *)
             return 1
@@ -119,49 +134,55 @@ default_comparison_base() {
     fi
 }
 
+diff_paths() {
+    local status source path
+    git diff --name-status -z -M -C --find-copies-harder "$@" -- |
+        while IFS= read -r -d '' status; do
+            case "$status" in
+                [RC][0-9][0-9][0-9])
+                    IFS= read -r -d '' source || return 1
+                    printf '%s\0' "$source"
+                    ;;
+                A|D|M|T|U) ;;
+                *)
+                    printf 'ci classification: unexpected Git status: %s\n' "$status" >&2
+                    return 1
+                    ;;
+            esac
+            IFS= read -r -d '' path || return 1
+            printf '%s\0' "$path"
+        done
+}
+
 changed_paths() {
     local base="$1"
-
-    if ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
-        printf 'verification base is not a commit: %s\n' "$base" >&2
-        return 1
-    fi
-
-    {
-        git diff --name-only --diff-filter=ACMRTUXB "$base...HEAD"
-        git diff --name-only --diff-filter=ACMRTUXB
-        git diff --cached --name-only --diff-filter=ACMRTUXB
-        git ls-files --others --exclude-standard
-    } | sed '/^$/d' | sort -u
+    diff_paths "$base...HEAD" || return 1
+    diff_paths --cached || return 1
+    diff_paths || return 1
+    git ls-files -z --others --exclude-standard
 }
 
 classify_changes() {
     local base="$1"
-    local path
-    local path_profiles
-    local paths
+    local path profiles
 
-    paths="$(changed_paths "$base")"
-    if [[ -z "$paths" ]]; then
-        printf 'No changed paths found relative to %s.\n' "$base"
-        printf '%s\n' baseline
-        return
-    fi
-
-    while IFS= read -r path; do
-        if ! path_profiles="$(profiles_for_path "$path")"; then
-            printf 'ci classification: unclassified path: %s\n' "$path" >&2
-            return 1
-        fi
-        printf '%s\n' "$path_profiles"
-    done <<<"$paths" | sort -u
+    profiles="$(changed_paths "$base" |
+        while IFS= read -r -d '' path; do
+            profiles_for_path "$path" || {
+                printf 'ci classification: unclassified path: %s\n' "$path" >&2
+                return 1
+            }
+        done | sort -u)" || return 1
+    printf '%s\n' "${profiles:-baseline}"
 }
 
 audit() {
     run bash -n scripts/verify.sh
+    run bash -n scripts/frozen-reader.sh
     run git diff --check
     run python3 -B scripts/docs.py check
-    run python3 -B -m unittest discover -s scripts -p test_docs.py
+    run python3 -B docs/archive/plans/frontend-rewrite/ledger/check.py
+    run python3 -B -m unittest discover -s scripts -p 'test_*.py'
 
     require_literal README.md './scripts/verify.sh changed origin/main'
     require_literal CONTRIBUTING.md './scripts/verify.sh changed origin/main'
@@ -170,12 +191,12 @@ audit() {
     require_literal .github/workflows/ci.yml './scripts/verify.sh ci "$CI_BASE_SHA" plan'
     require_literal .github/workflows/ci.yml 'name: Testing'
     require_literal .github/workflows/ci.yml 'if: always()'
-    require_literal .github/workflows/ci.yml 'require_result browser "$BROWSER_REQUIRED" "$BROWSER_RESULT"'
+    require_literal .github/workflows/ci.yml 'require_result web "$WEB_REQUIRED" "$WEB_RESULT"'
+    require_literal .github/workflows/ci.yml './scripts/verify.sh ci "$CI_BASE_SHA" "web-$WEB_STAGE"'
+    require_literal .github/workflows/ci.yml 'uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
+    require_literal .github/workflows/ci.yml 'node-version-file: apps/labello-web/.nvmrc'
     require_literal .github/workflows/ci.yml 'uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6'
-    require_literal .github/workflows/ci.yml 'apps/egui-mcp-inspector -> target'
     require_literal .github/workflows/ci.yml 'cache-bin: false'
-    require_literal .github/workflows/ci.yml 'uses: jetli/trunk-action@1346cc09eace4beb84e403e199a471346d4684c9'
-    require_literal .github/workflows/ci.yml 'version: v0.21.14'
     require_literal .github/workflows/ci.yml 'uses: taiki-e/install-action@5b4d68e2e660441203ab128a23676f1e4faf1532'
     require_literal .github/workflows/ci.yml 'tool: cargo-nextest@0.9.143'
     require_literal .github/workflows/ci.yml 'fallback: none'
@@ -218,15 +239,8 @@ audit() {
         require_literal docs/verification.md "$baseline_command"
     done <<'EOF'
 cargo fmt --all -- --check
-cargo fmt --manifest-path apps/egui-mcp-inspector/Cargo.toml --all -- --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo clippy --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml --all-targets --all-features -- -D warnings
-cargo test --locked --workspace --all-features --exclude labello-ui
-cargo test --locked -p labello-ui --all-features
-cargo check --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml
-cargo test --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml --all-features
-cargo check --locked -p labello-wasm --target wasm32-unknown-unknown
-trunk build --release --locked
+cargo test --locked --workspace --all-features
 EOF
 
     local ci_test_command
@@ -234,9 +248,26 @@ EOF
         require_literal scripts/verify.sh "$ci_test_command"
         require_literal docs/verification.md "$ci_test_command"
     done <<'EOF'
-cargo nextest run --locked --workspace --all-features --exclude labello-ui
-cargo nextest run --locked -p labello-ui --all-features
+cargo nextest run --locked --workspace --all-features
 cargo test --locked --workspace --all-features --doc
+EOF
+
+    local web_command
+    while IFS= read -r web_command; do
+        require_literal scripts/verify.sh "$web_command"
+        require_literal docs/verification.md "$web_command"
+    done <<'EOF'
+cargo build --locked -p labello-server
+cargo build --locked -p labello-storage --bins
+npm ci
+npm run check
+npm run lint
+npx playwright install chromium
+npm run test:unit
+npm run build
+npm run check:bundle
+npm run test:e2e
+npm run test:e2e:live
 EOF
 
     local ci_stage
@@ -248,11 +279,7 @@ plan
 format
 clippy
 workspace-tests
-ui-tests
 doctests
-inspector
-wasm
-browser
 EOF
 
     local tracked_path
@@ -271,36 +298,21 @@ docs_checks() {
 
 format_check() {
     run cargo fmt --all -- --check
-    run cargo fmt --manifest-path apps/egui-mcp-inspector/Cargo.toml --all -- --check
 }
 
 clippy_check() {
+    run python3 -B scripts/check-api-ownership.py
     run cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-    run cargo clippy --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml --all-targets --all-features -- -D warnings
 }
 
 workspace_tests() {
+    run ./scripts/contract-types.sh check
     case "$test_runner" in
         cargo)
-            run cargo test --locked --workspace --all-features --exclude labello-ui
+            run cargo test --locked --workspace --all-features
             ;;
         nextest)
-            run cargo nextest run --locked --workspace --all-features --exclude labello-ui
-            ;;
-        *)
-            printf 'unsupported verification test runner: %s\n' "$test_runner" >&2
-            return 1
-            ;;
-    esac
-}
-
-ui_tests() {
-    case "$test_runner" in
-        cargo)
-            run cargo test --locked -p labello-ui --all-features
-            ;;
-        nextest)
-            run cargo nextest run --locked -p labello-ui --all-features
+            run cargo nextest run --locked --workspace --all-features
             ;;
         *)
             printf 'unsupported verification test runner: %s\n' "$test_runner" >&2
@@ -314,40 +326,162 @@ doctests() {
     run cargo test --locked --workspace --all-features --doc
 }
 
-inspector_check() {
-    run cargo check --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml
-    run cargo test --locked --manifest-path apps/egui-mcp-inspector/Cargo.toml --all-features
-}
-
-wasm_check() {
-    run cargo check --locked -p labello-wasm --target wasm32-unknown-unknown
-}
-
 baseline() {
     audit
     format_check
     clippy_check
     workspace_tests
-    ui_tests
     if [[ "$test_runner" == nextest ]]; then
         doctests
     fi
-    inspector_check
-    wasm_check
 }
 
-browser_build() {
+# Browser suites from every worktree of this clone share one lock, so
+# concurrent agents queue instead of contending for the same host.
+with_browser_lock() {
+    local lock
+    lock="$(git rev-parse --path-format=absolute --git-common-dir)/labello-browser-suite.lock"
+    if ! command -v flock >/dev/null; then
+        printf '%s\n' 'warning: flock is unavailable; browser suites are not serialized.' >&2
+        "$@"
+        return
+    fi
     (
-        cd apps/labello-wasm
-        # Trunk 0.21.14 parses NO_COLOR as a boolean and rejects the standard
-        # presence-only value used by some shells and automation harnesses.
-        run env -u NO_COLOR trunk build --release --locked
+        if ! flock -n 9; then
+            printf 'Waiting for the browser suite lock held by another run: %s\n' "$lock" >&2
+            flock 9
+        fi
+        "$@"
+    ) 9>"$lock"
+}
+
+web_static_checks() {
+    run npm ci
+    run npm run check
+    run npm run lint
+    run npx playwright install chromium
+}
+
+web_browser_suites() {
+    run npm run test:unit
+    run npm run build
+    run npm run check:bundle
+    if [[ "$1" == full ]]; then
+        run npm run test:e2e
+        run npm run test:e2e:live
+    fi
+}
+
+web_checks() {
+    local scope="${1:-full}"
+    if [[ "$scope" == full ]]; then
+        # The live journeys start the debug server built from this checkout and
+        # upgrade one dataset to v4 with the operator tools.
+        run cargo build --locked -p labello-server
+        run cargo build --locked -p labello-storage --bins
+    fi
+    (
+        cd apps/labello-web
+        web_static_checks
+        with_browser_lock web_browser_suites "$scope"
     )
+    if [[ "$scope" != full ]]; then
+        printf '%s\n' 'Broad browser suites (npm run test:e2e, npm run test:e2e:live) were not run locally; the hosted Testing web job runs them on the exact head. Run focused journeys with ./scripts/verify.sh browser.'
+    fi
+}
+
+ci_live_build() {
+    # Keep debug assertions, but avoid the debug info and a second compilation
+    # of storage with a different feature set. Only dependencies cross builds.
+    run ./scripts/frozen-reader.sh --ci
+    CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 run cargo build --locked \
+        --target-dir target/web-live -p labello-server -p labello-storage --bins
+}
+
+ci_web_stage() (
+    local stage="$1" build_pid
+    if [[ "$stage" == web-live-* ]]; then
+        export LABELLO_SERVER_BIN="$PWD/target/web-live/debug/labello-server"
+        ci_live_build &
+        build_pid=$!
+        # Reap the build even if npm or the browser install fails first.
+        trap 'wait "$build_pid"' EXIT
+    fi
+    cd apps/labello-web
+    run npm ci
+    if [[ "$stage" == web-lint ]]; then
+        run npm run lint
+        return
+    fi
+    run npx playwright install chromium
+    case "$stage" in
+        web-checks)
+            run npm run check
+            with_browser_lock web_browser_suites static
+            ;;
+        web-scenarios-*)
+            with_browser_lock run npm run test:e2e -- --fully-parallel --shard="${stage##*-}/5"
+            ;;
+        web-live-*)
+            wait "$build_pid"
+            trap - EXIT
+            with_browser_lock run npm run test:e2e:live -- --shard="${stage##*-}/3"
+            ;;
+    esac
+)
+
+focused_browser() {
+    local suite="${1:-}"
+    shift || true
+    case "$suite" in
+        scenarios)
+            (cd apps/labello-web && with_browser_lock run npm run test:e2e -- "$@")
+            ;;
+        live)
+            run cargo build --locked -p labello-server
+            run cargo build --locked -p labello-storage --bins
+            (cd apps/labello-web && with_browser_lock run npm run test:e2e:live -- "$@")
+            ;;
+        *)
+            usage >&2
+            return 2
+            ;;
+    esac
+}
+
+# Documentation and the web client have their own complete profiles. Any
+# other path needs the Rust baseline.
+needs_baseline() {
+    grep -qvxE 'docs|web' <<<"$1"
+}
+
+# Local web scope: none, static (docs/web-only changes, whose broad browser
+# suites the required hosted Testing job runs) or full (every other change
+# that selects the web profile).
+local_web_scope() {
+    local profiles="$1"
+    if ! grep -qx web <<<"$profiles"; then
+        printf '%s\n' none
+    elif [[ "$test_runner" == nextest ]] || needs_baseline "$profiles"; then
+        printf '%s\n' full
+    else
+        printf '%s\n' static
+    fi
+}
+
+local_plan() {
+    local profiles baseline_required=false
+    profiles="$(classify_changes "$1")"
+    if needs_baseline "$profiles"; then
+        baseline_required=true
+    fi
+    printf 'baseline=%s\n' "$baseline_required"
+    printf 'web=%s\n' "$(local_web_scope "$profiles")"
 }
 
 changed() {
     local base="$1"
-    local profiles
+    local profiles web_scope
 
     profiles="$(classify_changes "$base")"
     printf 'Selected risk profiles relative to %s:\n%s\n' "$base" "$profiles"
@@ -357,9 +491,14 @@ changed() {
         return
     fi
 
-    baseline
-    if grep -qx browser <<<"$profiles"; then
-        browser_build
+    if needs_baseline "$profiles"; then
+        baseline
+    else
+        audit
+    fi
+    web_scope="$(local_web_scope "$profiles")"
+    if [[ "$web_scope" != none ]]; then
+        web_checks "$web_scope"
     fi
 
     printf '%s\n' 'Machine checks passed. Complete the profile-specific review and evidence in docs/verification.md.'
@@ -369,18 +508,18 @@ ci_plan() {
     local base="$1"
     local profiles
     local baseline_required=true
-    local browser_required=false
+    local web_required=false
 
     profiles="$(classify_changes "$base")"
-    if [[ "$profiles" == docs ]]; then
+    if ! needs_baseline "$profiles"; then
         baseline_required=false
     fi
-    if grep -qx browser <<<"$profiles"; then
-        browser_required=true
+    if grep -qx web <<<"$profiles"; then
+        web_required=true
     fi
 
     printf 'baseline=%s\n' "$baseline_required"
-    printf 'browser=%s\n' "$browser_required"
+    printf 'web=%s\n' "$web_required"
 }
 
 ci_stage() {
@@ -404,20 +543,14 @@ ci_stage() {
         workspace-tests)
             workspace_tests
             ;;
-        ui-tests)
-            ui_tests
-            ;;
         doctests)
             doctests
             ;;
-        inspector)
-            inspector_check
+        web)
+            web_checks full
             ;;
-        wasm)
-            wasm_check
-            ;;
-        browser)
-            browser_build
+        web-lint|web-checks|web-scenarios-[1-5]|web-live-[1-3])
+            ci_web_stage "$stage"
             ;;
         *)
             printf 'unsupported CI verification stage: %s\n' "$stage" >&2
@@ -449,7 +582,18 @@ case "$command" in
         ;;
     all)
         baseline
-        browser_build
+        web_checks full
+        ;;
+    web)
+        audit
+        web_checks full
+        ;;
+    browser)
+        shift
+        focused_browser "$@"
+        ;;
+    plan)
+        local_plan "${2:-$(default_comparison_base)}"
         ;;
     docs)
         docs_checks
