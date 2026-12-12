@@ -65,6 +65,45 @@ succeeded, while requiring an unselected conditional job to be skipped. The scri
 audit checks those links, the PR evidence sections, shell syntax, diff whitespace, and
 complete classification of tracked paths.
 
+## Rechecking a correction
+
+Start with a clean, committed revision and run the canonical command against
+the fetched PR target. A successful clean run records a private receipt in
+the worktree's Git directory. A new clean `changed` run invalidates that
+head's prior receipt before checking the base, even for revision expressions
+that cannot create a replacement receipt. To check a follow-up commit in the same
+worktree, pass the **full SHA of that canonical head** as the argument.
+
+```sh
+./scripts/verify.sh delta <canonical-head-sha>
+```
+
+The comparison covers every change since the canonical run, including earlier
+corrections. Never chain delta receipts. Fetch and check the target again
+before handoff. The local command cannot see remote movement, and a pinned
+base SHA stays fixed even after a fetch. Rerun `changed` against the new
+target if it moved, the earlier head is no longer an ancestor, the receipt
+is missing or stale, or the change cannot be classified safely. Finish any
+dirty work before relying on a receipt. Resolve unclassified paths first.
+
+| Correction since the canonical head | Local verification |
+|---|---|
+| Eligible Markdown only | Documentation checks and manual content review |
+| Direct scenario or live spec edits | Audit, clean npm install, type and lint checks, Chromium setup and the affected specs under the browser lock |
+| Application, shared fixture, configuration or infrastructure changes | Canonical checks against the original base and the applicable focused journeys |
+
+The Markdown shortcut covers `README.md`, `CONTRIBUTING.md` and Markdown
+under `docs/`. Those edits can accompany specs directly in
+`apps/labello-web/e2e/` (`*.e2e.ts`) and `e2e/live/` (`*.live.ts`).
+The live command builds the server and operator tools. Use a full run
+for deletions, renames, detected copies or file type changes. Delta checks
+require regular files in both Git and the checkout, excluding symlinks and
+submodule entries.
+The shortcut covers local automation only. Keep the manual profile checks,
+production regressions, updated visual evidence, exact-head hosted `Testing`
+and independent reassessment of the complete change. Record the canonical
+head, the follow-up head, the selected checks and any evidence carried over.
+
 ## Rust compatibility contract
 
 `rust-toolchain.toml` selects the exact 1.98.0 compiler for local commands, CI and the
@@ -292,6 +331,42 @@ The pull-request template is the required proof bundle. It records:
 - normative documentation reviewed or updated;
 - unresolved risks and checks not performed; and
 - preservation of unrelated worktree changes.
+
+### Local evidence record
+
+After verification on a clean commit, prepare a draft in the same worktree:
+
+```sh
+./scripts/verify.sh evidence collect
+# Edit the printed evidence.json file, then check it and preview the PR body.
+./scripts/verify.sh evidence validate
+./scripts/verify.sh evidence render
+```
+
+These commands also work as `python3 scripts/pr-evidence.py` followed by
+the same subcommand. The worktree's Git directory holds
+`labello-evidence/<head>/verification.json` and the separate `evidence.json`.
+Keep the generated fields intact. Fill in the behavior, ownership, regression,
+environment, browser checks, documentation, risks and limitations. Use one
+acceptance row per criterion. Record additional commands and outcomes in
+`checks`, and carry findings and their resolution evidence in `reviewFindings`.
+Use short, redacted summaries. Never paste logs, credentials or user data.
+
+For a nonvisual change start `visual` with `Not applicable` and explain why.
+Otherwise describe the comparison, place reviewed captures in the sibling
+`visual/` directory and add a `visualEvidence` row per file. Supply a basename,
+full revision, direct HTTPS link and caption covering state, browser,
+viewport, DPR and zoom. Include the current head. To import a completed
+copy of the draft and compute omitted SHA-256 hashes, run
+`./scripts/verify.sh evidence collect --input <file>`. Follow the
+[publication rules](#visual-evidence-in-pull-requests) before sharing.
+
+Report CI and independent review separately. Leave pending results pending.
+For final results record the check link and independent source against the
+reviewed head. Validation checks local consistency using trusted checkout
+and Git metadata. It cannot verify a remote claim, redact free text, publish
+a PR or grant acceptance. Inspect the rendered Markdown and confirm each
+checklist item yourself against the hosted revision and review decision.
 
 ### Visual evidence in pull requests
 

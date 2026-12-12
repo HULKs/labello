@@ -106,18 +106,24 @@ class VerificationPlan(unittest.TestCase):
 
     def web_stage(self, stage, fail=""):
         # Exercise the actual dispatch and wait logic without building in the audit job.
+        # Build and browser setup write to stdout concurrently. Record invocations
+        # separately from shell tracing, including calls that return a failure.
+        calls = Path(tempfile.mkdtemp(dir=self.root))
         for tool in ("npm", "npx", "cargo", "frozen-reader.sh"):
             stub = self.root / "scripts" / tool
             stub.write_text("""#!/bin/bash
-echo "${0##*/} $*"
+echo "${0##*/} $*" >> "$CALLS/${0##*/}"
 if [[ "${0##*/} $*" == "$FAIL"* && -n "$FAIL" ]]; then exit 42; fi
 """)
             stub.chmod(0o755)
-        return subprocess.run(
+        result = subprocess.run(
             ["./scripts/verify.sh", "ci", "base", "web-" + stage],
             cwd=self.root, text=True, capture_output=True,
-            env={**os.environ, "PATH": f"{self.root}/scripts:{os.environ['PATH']}", "FAIL": fail},
+            env={**os.environ, "PATH": f"{self.root}/scripts:{os.environ['PATH']}",
+                 "FAIL": fail, "CALLS": str(calls)},
         )
+        self.invocations = [line for path in calls.iterdir() for line in path.read_text().splitlines()]
+        return result
 
     def test_web_matrix_runs_each_check_and_shard_once(self):
         workflow = (Path(__file__).parents[1] / ".github/workflows/ci.yml").read_text()
@@ -130,7 +136,7 @@ if [[ "${0##*/} $*" == "$FAIL"* && -n "$FAIL" ]]; then exit 42; fi
         for stage in stages:
             result = self.web_stage(stage)
             self.assertEqual(result.returncode, 0, result.stderr)
-            lines = result.stdout.splitlines()
+            lines = self.invocations
             self.assertIn("npm ci", lines)
             if stage != "lint":
                 self.assertIn("npx playwright install chromium", lines)
@@ -145,11 +151,22 @@ if [[ "${0##*/} $*" == "$FAIL"* && -n "$FAIL" ]]; then exit 42; fi
             *(f"npm run test:e2e:live -- --shard={i}/3" for i in range(1, 4)),
         ])
 
+    def test_parallel_build_and_install_record_each_invocation(self):
+        for _ in range(10):
+            result = self.web_stage("live-1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for command in ("frozen-reader.sh --ci", "npm ci", "npx playwright install chromium",
+                            "npm run test:e2e:live -- --shard=1/3"):
+                self.assertEqual(self.invocations.count(command), 1, self.invocations)
+            self.assertEqual(sum(call.startswith("cargo build --locked ")
+                                 for call in self.invocations), 1)
+
     def test_live_build_failure_blocks_browser_and_fails_stage(self):
         for fail in ("frozen-reader.sh", "cargo build"):
             result = self.web_stage("live-1", fail)
             self.assertEqual(result.returncode, 42, result.stderr)
-            self.assertNotIn("npm run test:e2e:live", result.stdout)
+            self.assertFalse(any(call.startswith("npm run test:e2e:live")
+                                 for call in self.invocations))
 
     def test_browser_failure_and_invalid_shard_fail_closed(self):
         self.assertEqual(self.web_stage("live-1", "npm ci").returncode, 42)

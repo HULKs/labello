@@ -272,6 +272,8 @@ and live tests.
 
 - Before handing off a change, run the canonical changed-path command above.
   Use the appropriate comparison base for a stacked PR and record its SHA.
+  For follow-up commits with a clean canonical receipt, follow
+  [rechecking a correction](docs/verification.md#rechecking-a-correction).
   Read `docs/verification.md` for every selected risk profile and complete its
   additional manual checks. A stale lockfile, unavailable required check, or
   unclassified path is not a pass.
