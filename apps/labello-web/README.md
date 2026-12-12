@@ -635,7 +635,11 @@ and workflow status, offering only options with drawable marks. **Details**
 lists all workflow statuses, including workflows without marks. An unrecognized
 geometry kind is listed as unsupported. These display controls leave the image
 search and committed annotations intact. Existing marks stay visible during
-a background refresh until a complete revision arrives.
+a background refresh until a complete revision arrives. A network or temporary
+server failure keeps the last complete marks with a warning and Retry.
+A new return to review needs a current read. Losing access hides the image
+and its marks. The viewport toolbar spans the image and Inspector so resizing
+the list cannot force its controls onto a second row when the panel opens.
 
 Boxes and poses sharing an object group have one class label with its glyph.
 Labels and points keep their screen size at any zoom. Visible points are circles

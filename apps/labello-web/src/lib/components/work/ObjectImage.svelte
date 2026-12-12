@@ -11,7 +11,7 @@
 	import { inspectionLabels, inspectionMarks, tagHeight } from './inspection-marks.js';
 	import type { ToolFrame } from '#lib/canvas/types.js';
 	import type { InspectionAnnotations } from '#lib/api/contract.js';
-	import { untrack } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { Fullscreen, ScanSearch, ZoomIn, ZoomOut, Hand } from '@lucide/svelte';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
 	import { offerViewportActions } from '#lib/canvas/actions.svelte.js';
@@ -37,6 +37,7 @@
 		fetch,
 		source: shared,
 		placeholder,
+		sidebar,
 		class: className
 	}: {
 		marks?: InspectionAnnotations['items'];
@@ -47,6 +48,7 @@
 		fetch?: ImageFetch;
 		source?: ImageSource;
 		placeholder?: string;
+		sidebar?: Snippet;
 		class?: string;
 	} = $props();
 
@@ -87,100 +89,103 @@
 </script>
 
 <div class={cn('flex min-h-0 flex-col', className)} data-testid="object-image">
-	<Viewport
-		{controller}
-		picture={matches ? source.picture : undefined}
-		phase={!matches && source.ref?.imageId !== imageId ? 'loading' : source.phase}
-		label={copy.label}
-		class="min-h-0 flex-1"
-	>
-		{#snippet overlay(frame: ToolFrame)}
-			{#if source.phase === 'ready' && matches && items.length}
-				<div role="group" aria-label="Committed annotations" class="absolute inset-0">
-					<svg
-						role="presentation"
-						class="absolute inset-0 size-full overflow-visible"
-						focusable="false"
-					>
-						{#each items as item, index (item.mark.annotationId)}
-							{@const mark = item.mark}
-							{@const entry = palette?.byId.get(mark.classId)}
-							{@const color = entry?.color ?? defaultClassColors[0]}
-							<g
-								role="img"
-								data-annotation-id={mark.annotationId}
-								aria-label={entry?.name ?? mark.classId}
-								aria-describedby={id + '-mark-' + index}
-							>
-								<desc id={id + '-mark-' + index}>{describe(mark)}</desc>
-								{#if 'rect' in item}
-									{@const rect = rectToScreen(item.rect, frame.transform)}
-									<rect {...rect} fill="none" stroke={halo} stroke-width={saved.halo} />
-									<rect
-										{...rect}
-										data-mark="outline"
-										fill={color}
-										fill-opacity={saved.fillOpacity}
-										stroke={color}
-										stroke-width={saved.stroke}
-									/>
-								{:else}
-									<PoseMarks
-										id={mark.annotationId}
-										slots={item.pose.slots}
-										template={item.pose}
-										transform={frame.transform}
-										{color}
-									/>
-								{/if}
-							</g>
-						{/each}
-					</svg>
-					{#each inspectionLabels(items, frame) as label (label.mark.annotationId)}
-						{@const entry = palette?.byId.get(label.mark.classId)}
-						<!-- The spacer shrinks first to keep the entire tag inside the right edge. -->
-						<div class="absolute inset-x-0 flex" style:top="{label.top}px" aria-hidden="true">
-							<div style:width="{label.left}px"></div>
-							<div
-								data-class-id={label.mark.classId}
-								class="flex max-w-[min(10rem,100%)] shrink-0 items-center gap-1 rounded-mark bg-black px-1.5 text-xs leading-none font-bold text-white"
-								style:height="{tagHeight}px"
-							>
-								<ClassGlyph
-									shape={entry?.glyph ?? 'circle'}
-									color={entry?.color ?? defaultClassColors[0]}
-									size={10}
-								/>
-								<span class="truncate">{entry?.name ?? copy.unknownClass}</span>
-							</div>
-						</div>
-					{/each}
-				</div>
-			{/if}
-		{/snippet}
-		{#snippet status({ phase })}
-			<div class="absolute inset-0 grid place-items-center p-6 text-center">
-				{#if phase === 'failed'}
-					<div class="flex flex-col items-center gap-3" role="alert">
-						<p class="font-semibold text-lb-ink">{copy.unavailable}</p>
-						<p class="text-sm text-lb-muted">{copy.unavailableBody}</p>
-						<button
-							type="button"
-							class="pointer-events-auto min-h-11 rounded-control border border-lb-edge px-4 text-sm text-lb-ink hover:bg-lb-raised"
-							onclick={() => source.retry()}
+	<div class="flex min-h-0 flex-1">
+		<Viewport
+			{controller}
+			picture={matches ? source.picture : undefined}
+			phase={!matches && source.ref?.imageId !== imageId ? 'loading' : source.phase}
+			label={copy.label}
+			class="min-h-0 min-w-0 flex-1"
+		>
+			{#snippet overlay(frame: ToolFrame)}
+				{#if source.phase === 'ready' && matches && items.length}
+					<div role="group" aria-label="Committed annotations" class="absolute inset-0">
+						<svg
+							role="presentation"
+							class="absolute inset-0 size-full overflow-visible"
+							focusable="false"
 						>
-							{copy.retry}
-						</button>
+							{#each items as item, index (item.mark.annotationId)}
+								{@const mark = item.mark}
+								{@const entry = palette?.byId.get(mark.classId)}
+								{@const color = entry?.color ?? defaultClassColors[0]}
+								<g
+									role="img"
+									data-annotation-id={mark.annotationId}
+									aria-label={entry?.name ?? mark.classId}
+									aria-describedby={id + '-mark-' + index}
+								>
+									<desc id={id + '-mark-' + index}>{describe(mark)}</desc>
+									{#if 'rect' in item}
+										{@const rect = rectToScreen(item.rect, frame.transform)}
+										<rect {...rect} fill="none" stroke={halo} stroke-width={saved.halo} />
+										<rect
+											{...rect}
+											data-mark="outline"
+											fill={color}
+											fill-opacity={saved.fillOpacity}
+											stroke={color}
+											stroke-width={saved.stroke}
+										/>
+									{:else}
+										<PoseMarks
+											id={mark.annotationId}
+											slots={item.pose.slots}
+											template={item.pose}
+											transform={frame.transform}
+											{color}
+										/>
+									{/if}
+								</g>
+							{/each}
+						</svg>
+						{#each inspectionLabels(items, frame) as label (label.mark.annotationId)}
+							{@const entry = palette?.byId.get(label.mark.classId)}
+							<!-- The spacer shrinks first to keep the entire tag inside the right edge. -->
+							<div class="absolute inset-x-0 flex" style:top="{label.top}px" aria-hidden="true">
+								<div style:width="{label.left}px"></div>
+								<div
+									data-class-id={label.mark.classId}
+									class="flex max-w-[min(10rem,100%)] shrink-0 items-center gap-1 rounded-mark bg-black px-1.5 text-xs leading-none font-bold text-white"
+									style:height="{tagHeight}px"
+								>
+									<ClassGlyph
+										shape={entry?.glyph ?? 'circle'}
+										color={entry?.color ?? defaultClassColors[0]}
+										size={10}
+									/>
+									<span class="truncate">{entry?.name ?? copy.unknownClass}</span>
+								</div>
+							</div>
+						{/each}
 					</div>
-				{:else}
-					{#if placeholder}
-						<img src={placeholder} alt="" class="absolute inset-0 size-full object-contain" />
-					{/if}
-					<p class="text-lb-muted" class:sr-only={!!placeholder} role="status">{copy.loading}</p>
 				{/if}
-			</div>
-		{/snippet}
-	</Viewport>
+			{/snippet}
+			{#snippet status({ phase })}
+				<div class="absolute inset-0 grid place-items-center p-6 text-center">
+					{#if phase === 'failed'}
+						<div class="flex flex-col items-center gap-3" role="alert">
+							<p class="font-semibold text-lb-ink">{copy.unavailable}</p>
+							<p class="text-sm text-lb-muted">{copy.unavailableBody}</p>
+							<button
+								type="button"
+								class="pointer-events-auto min-h-11 rounded-control border border-lb-edge px-4 text-sm text-lb-ink hover:bg-lb-raised"
+								onclick={() => source.retry()}
+							>
+								{copy.retry}
+							</button>
+						</div>
+					{:else}
+						{#if placeholder}
+							<img src={placeholder} alt="" class="absolute inset-0 size-full object-contain" />
+						{/if}
+						<p class="text-lb-muted" class:sr-only={!!placeholder} role="status">{copy.loading}</p>
+					{/if}
+				</div>
+			{/snippet}
+		</Viewport>
+		{@render sidebar?.()}
+	</div>
 	<div
 		class="@container flex min-h-11 shrink-0 flex-wrap items-center justify-start gap-0 border-t border-lb-rule bg-lb-surface px-1"
 		role="toolbar"

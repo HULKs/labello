@@ -2152,7 +2152,8 @@ export const inspect = {
 			body: 'The server didn’t answer. Try again.'
 		} satisfies Notice,
 		overlaysLoading: 'Loading annotations…',
-		overlaysFailed: 'Annotations could not be loaded.'
+		overlaysFailed: 'Annotations could not be loaded.',
+		overlaysStale: 'Refresh failed. Showing the last loaded annotations.'
 	},
 	history: {
 		title: 'History',

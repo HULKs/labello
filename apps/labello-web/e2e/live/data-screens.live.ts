@@ -675,3 +675,67 @@ test('Inspect paints a cached ThumbHash while thumbnail bytes are held back', as
 	await expect(tile.locator('img')).toBeVisible();
 	await expect(tile.getByTestId('thumbhash')).toHaveCount(0);
 });
+
+test('Inspect keeps the last complete marks after a transient refresh failure, but drops them on access loss', async ({
+	page
+}) => {
+	await signIn(page);
+	const datasetId = 'inspect-retry';
+	const [first] = await seedDataset(page, datasetId, 2);
+	await seedBox(page, datasetId, first!, 'box');
+	await page.goto(`/datasets/${datasetId}/inspect?image=${first}`);
+	const detail = page.getByTestId('inspect-detail');
+	const overlay = detail.getByRole('group', { name: 'Committed annotations' });
+	await expect(overlay.getByRole('img')).toHaveCount(1);
+	await detail.getByRole('button', { name: 'Load original detail' }).click();
+	const image = detail.getByTestId('viewport').locator('img');
+	await expect(image).toHaveAttribute('data-quality', 'original');
+	const read = '**/inspect/*/annotations?*';
+	await page.route(read, (route) => route.fulfill({ status: 503, json: {} }));
+	await seedBox(page, datasetId, first!, 'next', { x: 0.02 });
+	const alert = detail.getByRole('alert');
+	await expect(alert).toBeVisible();
+	await expect(overlay.getByRole('img')).toHaveCount(1);
+	await expect(image).toHaveAttribute('data-quality', 'original');
+	await expect(alert).toContainText('Showing the last loaded annotations');
+	await expect(detail.getByRole('button', { name: 'Return to review' })).toHaveAttribute(
+		'aria-disabled',
+		'true'
+	);
+	await page.unroute(read);
+	await alert.getByRole('button', { name: 'Retry' }).click();
+	await expect(overlay.getByRole('img')).toHaveCount(2);
+	await expect(alert).toHaveCount(0);
+	await page.route(read, (route) => route.fulfill({ status: 403, json: {} }));
+	await seedBox(page, datasetId, first!, 'third', { x: 0.45 });
+	await expect(detail.getByText('You can’t open this image')).toBeVisible();
+	await expect(overlay).toHaveCount(0);
+	await expect(image).toHaveCount(0);
+});
+
+test('Inspect keeps the toolbar fixed with the image list at its maximum width', async ({
+	page
+}) => {
+	await signIn(page);
+	const datasetId = 'inspect-rail';
+	const [first] = await seedDataset(page, datasetId, 2);
+	await page.goto(`/datasets/${datasetId}/inspect?image=${first}`);
+	const detail = page.getByTestId('inspect-detail');
+	const toolbar = detail.getByRole('toolbar', { name: 'Image view' });
+	const positions = () =>
+		toolbar
+			.getByRole('button')
+			.evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().toJSON()));
+	for (const width of [1024, 1080, 1152, 1288, 1440]) {
+		await page.setViewportSize({ width, height: 820 });
+		const handle = page.getByRole('separator', { name: 'Image list width' });
+		await handle.press('End');
+		await expect(handle).toHaveAttribute('aria-valuenow', String(width / 2));
+		await expect(toolbar).toBeVisible();
+		const before = await positions();
+		await detail.getByRole('button', { name: 'Show inspector' }).press('Enter');
+		await expect(detail.getByRole('tab', { name: 'Overlays' })).toBeVisible();
+		expect(await positions()).toEqual(before);
+		await detail.getByRole('button', { name: 'Hide inspector' }).press('Enter');
+	}
+});

@@ -7,7 +7,7 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import { useApi } from '#lib/app-context.js';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
-	import type { TimelinePage } from '#lib/api/contract.js';
+	import type { InspectionAnnotations, TimelinePage } from '#lib/api/contract.js';
 	import { failureOf, statusOf, unwrap } from '#lib/api/errors.js';
 	import { decimal } from '#lib/api/shape.js';
 	import type { DatasetView } from '#lib/data/dataset.svelte.js';
@@ -121,15 +121,37 @@
 	}));
 
 	const rows = $derived(timeline.data?.pages.flatMap((page) => page.items) ?? []);
-	const sample = $derived(annotations.isSuccess ? annotations.data : undefined);
-	const sequence = $derived(sample?.sequence);
-	const failure = $derived(failureOf(annotations.error) ?? failureOf(timeline.error));
+	const annotationFailure = $derived(failureOf(annotations.error));
 	const unavailable = $derived.by(() => {
-		const status = statusOf(failure);
-		if (status === 404) return copy.absent;
-		if (status === 403) return copy.forbidden;
+		for (const failure of [
+			annotationFailure,
+			failureOf(timeline.error),
+			failureOf(metadata.error)
+		]) {
+			const status = statusOf(failure);
+			if (status === 401 || status === 403) return copy.forbidden;
+			if (status === 404) return copy.absent;
+		}
 		return undefined;
 	});
+	const sample = $derived(!unavailable && annotations.isSuccess ? annotations.data : undefined);
+	const sequence = $derived(sample?.sequence);
+	// The component is keyed by account, dataset and image. Only the drawing
+	// can reuse an earlier revision. Never offer its sequence for a new return.
+	let lastComplete = $state.raw<InspectionAnnotations>();
+	const transient = $derived.by(() => {
+		const status = statusOf(annotationFailure);
+		return (
+			annotationFailure?.kind === 'unreachable' ||
+			status === 408 ||
+			status === 429 ||
+			(status !== undefined && status >= 500)
+		);
+	});
+	$effect(() => {
+		if (unavailable || !transient) lastComplete = sample;
+	});
+	const displayed = $derived(transient && !unavailable ? lastComplete : sample);
 	const meta = $derived(metadata.data);
 	const name = $derived(fileName ?? meta?.canonicalPath.split('/').at(-1) ?? imageId);
 	const statuses = $derived(Object.entries(sample?.workflowStatus ?? {}));
@@ -277,7 +299,7 @@
 			<Notice state="warning" title={unavailable.title} body={unavailable.body} level={3} />
 		{:else}
 			<InspectionLayers
-				{sample}
+				sample={displayed}
 				{compact}
 				{palette}
 				{workflowName}
@@ -351,10 +373,12 @@
 					/>{/snippet}
 			</InspectionLayers>
 			{#if annotations.isError}<p
-					class="absolute top-2 left-2 bg-lb-surface px-3 text-sm"
+					class="absolute top-2 left-2 flex max-w-[calc(100%-1rem)] items-center gap-2 rounded-control bg-lb-surface px-3 text-sm"
 					role="alert"
 				>
-					{copy.overlaysFailed}<Button onclick={() => annotations.refetch()}>
+					{displayed ? copy.overlaysStale : copy.overlaysFailed}<Button
+						onclick={() => annotations.refetch()}
+					>
 						{inspect.retry}
 					</Button>
 				</p>

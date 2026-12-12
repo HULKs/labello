@@ -191,38 +191,40 @@
 		</Tabs.Content>
 	</Tabs.Root>
 {/snippet}
-<div class="flex min-h-0 flex-1">
-	<ObjectImage
-		marks={selected}
-		{describe}
-		{datasetId}
-		{imageId}
-		{palette}
-		{fetch}
-		{source}
-		{placeholder}
-		class="min-h-0 min-w-0 flex-1"
-	/>
-	{#if compact}
-		<Drawer
-			bind:open={
-				() => !!panel,
-				(open) => {
-					if (!open) panel = undefined;
-				}
+<ObjectImage
+	marks={selected}
+	{describe}
+	{datasetId}
+	{imageId}
+	{palette}
+	{fetch}
+	{source}
+	{placeholder}
+	class="min-h-0 min-w-0 flex-1"
+>
+	{#snippet sidebar()}
+		{#if !compact && panel}
+			<aside
+				aria-label={workspace.inspector}
+				class="w-[clamp(16rem,32%,20rem)] shrink-0 border-l border-lb-rule bg-lb-surface"
+			>
+				{@render content()}
+			</aside>
+		{/if}
+	{/snippet}
+</ObjectImage>
+{#if compact}
+	<Drawer
+		bind:open={
+			() => !!panel,
+			(open) => {
+				if (!open) panel = undefined;
 			}
-			side="right"
-			title={workspace.inspector}
-			returnFocus={() => inspectorToggle}
-		>
-			{@render content()}
-		</Drawer>
-	{:else if panel}
-		<aside
-			aria-label={workspace.inspector}
-			class="w-[clamp(16rem,32%,20rem)] shrink-0 border-l border-lb-rule bg-lb-surface"
-		>
-			{@render content()}
-		</aside>
-	{/if}
-</div>
+		}
+		side="right"
+		title={workspace.inspector}
+		returnFocus={() => inspectorToggle}
+	>
+		{@render content()}
+	</Drawer>
+{/if}
