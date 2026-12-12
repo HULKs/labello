@@ -390,6 +390,13 @@ has its own Save, edit and removal commands. Only **Submit image** finishes
 Overview. Replacing an independently edited companion asks for confirmation
 against the displayed pose and box versions.
 
+A converted pose needs at least one visible or occluded point with a position.
+For a one-point conversion, **Not present** and `N` are disabled even when the
+template marks the point optional. Place the point and press Space to save.
+If you cannot locate it, choose **Exclude object** and confirm the reason.
+Use **Skip for now** to defer that decision. On multi-point poses, `N` still
+marks eligible optional points as absent.
+
 With a one-point template, a second click on blank image space saves the
 preceding discovery. The device record keeps the first change and the intended
 next placement separately. A retry in the live workspace sends the same

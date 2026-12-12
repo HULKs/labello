@@ -168,9 +168,11 @@
 							</svg>
 							<span class="min-w-0 flex-1 text-sm font-semibold text-lb-ink">
 								{spec.label}
-								{#if !spec.required}<small class="ml-1 text-xs font-normal text-lb-muted">
+								{#if canAnswer(template, index, 'absent') && !editor.absenceDisabledReason}
+									<small class="ml-1 text-xs font-normal text-lb-muted">
 										{copy.optional}
-									</small>{/if}
+									</small>
+								{/if}
 							</span>
 							<span
 								class:sr-only={active && editor.canEdit && slot.state !== 'unanswered'}

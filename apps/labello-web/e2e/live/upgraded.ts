@@ -87,7 +87,7 @@ export async function seedUpgradeable(id = upgradedDataset): Promise<void> {
 	};
 	const keypoints =
 		id === discoveryDataset
-			? [{ name: 'head', required: true }]
+			? [{ name: 'head', required: false }]
 			: [
 					{ name: 'left_hand', required: false },
 					{ name: 'head', required: true }

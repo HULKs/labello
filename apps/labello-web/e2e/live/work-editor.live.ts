@@ -67,7 +67,8 @@ async function saveGuide(page: Page) {
 	await expect(label.locator('img')).toBeVisible();
 	await label.focus();
 	await page.keyboard.press('Enter');
-	await page.getByRole('button', { name: /Save object/ }).click();
+	await expect(page.getByRole('button', { name: /Save object/ })).toBeEnabled();
+	await page.keyboard.press('Space');
 }
 
 async function point(page: Page, x: number, y: number) {
@@ -82,7 +83,26 @@ test('reacquires the selected guide and creates, edits and removes individual di
 }) => {
 	await signIn(page);
 	await start(page);
+	const absent = page.getByRole('button', { name: 'Not present', exact: true });
+	const exclude = page.getByRole('button', { name: 'Exclude object' });
+	const save = page.getByRole('button', { name: /Save object/ });
+	await expect(canvas(page).locator('img')).toBeVisible();
+	await expect(absent).toHaveAttribute('aria-disabled', 'true');
+	await expect(absent).toHaveAccessibleDescription(/Exclude object/);
+	await expect(save).toHaveAccessibleDescription(/Exclude object/);
+	await expect(exclude).toBeEnabled();
+	await canvas(page).press('n');
 	await openWorkInspector(page);
+	const answer = page.getByRole('combobox', { name: 'head answer' });
+	await expect(answer).toHaveValue('unanswered');
+	await expect(answer.getByRole('option', { name: 'Not present' })).toBeDisabled();
+	await expect(answer).toHaveAccessibleDescription(/Exclude object/);
+	await expect(page.getByTestId('point-list')).not.toContainText(/N marks|optional/);
+	await exclude.click();
+	await page
+		.getByRole('dialog', { name: 'Exclude this object?' })
+		.getByRole('button', { name: 'Cancel' })
+		.click();
 	for (let index = 0; index < 2; index++) {
 		await expect(progress(page)).toContainText(`${index} of 2 guides resolved`);
 		await saveGuide(page);

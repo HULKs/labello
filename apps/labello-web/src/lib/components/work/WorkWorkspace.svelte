@@ -65,6 +65,7 @@
 		guide as guideCopy,
 		pose as poseCopy,
 		start,
+		unfinishedPose,
 		work as copy,
 		workspace
 	} from '#lib/strings/en.js';
@@ -275,15 +276,6 @@
 	let displayed = $state.raw<Displayed | undefined>();
 	let canvas = $state<{ reset(original: WorkContent): void; focusTarget(): Rect | undefined }>();
 	const poseEditor = $derived(editor instanceof PoseEditor ? editor : undefined);
-	$effect.pre(() => {
-		if (!poseEditor) return;
-		poseEditor.absenceDisabledReason =
-			schema?.datasetId !== datasetId
-				? poseCopy.absenceUnavailable
-				: schema.supportsNotPresent
-					? undefined
-					: poseCopy.absenceUpgrade;
-	});
 	let showSuppressed = $state(false);
 	let newClass = $state<string | undefined>();
 
@@ -466,14 +458,32 @@
 	/** The annotator's item is one source box to pose or exclude. */
 	const converting = $derived(kind === 'annotation' && !!guide);
 	const isPrediction = $derived(shown?.source?.kind === 'prelabel');
-	/** Why the object or image can't be decided yet, beside the decision. */
-	const unfinished = $derived(
-		converting && guide?.deleted
-			? guideCopy.deleted
-			: local
-				? adapter?.unfinished?.(local)
-				: undefined
+	// The pinned layout can differ from the current workflow definition.
+	const singlePointConversion = $derived(
+		!!(guide || imageConversion || task?.guideTaskId) &&
+			poseEditor?.activeTemplate?.slots.length === 1
 	);
+	$effect.pre(() => {
+		if (!poseEditor) return;
+		if (singlePointConversion) {
+			poseEditor.absenceDisabledReason = converting
+				? guideCopy.singlePoint
+				: unfinishedPose.noPoint;
+			return;
+		}
+		poseEditor.absenceDisabledReason =
+			schema?.datasetId !== datasetId
+				? poseCopy.absenceUnavailable
+				: schema.supportsNotPresent
+					? undefined
+					: poseCopy.absenceUpgrade;
+	});
+	/** Why the object or image can't be decided yet, beside the decision. */
+	const unfinished = $derived.by(() => {
+		if (converting && guide?.deleted) return guideCopy.deleted;
+		const reason = local ? adapter?.unfinished?.(local) : undefined;
+		return reason && converting && singlePointConversion ? guideCopy.singlePoint : reason;
+	});
 	const proposals = $derived(proposedDispositions(local));
 	const dispositions = $derived(
 		(review?.dispositions ?? []).toSorted(

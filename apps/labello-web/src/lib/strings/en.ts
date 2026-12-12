@@ -1456,6 +1456,7 @@ export const unfinishedPose = {
 
 /** Converting boxes to poses in the annotation workspace (package 34). */
 export const guide = {
+	singlePoint: 'Place the point. If you can’t locate it, use Exclude object.',
 	heading: 'Source box',
 	from: (workflow: string, version: number) => `From ${workflow}, box version ${version}.`,
 	changed: (version: number) =>
