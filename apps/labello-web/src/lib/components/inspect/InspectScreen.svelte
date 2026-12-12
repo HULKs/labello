@@ -2,7 +2,7 @@
 	import { tick, untrack } from 'svelte';
 	import { goto, snapshot } from '$app/navigation';
 	import { page } from '$app/state';
-	import { createQuery } from '@tanstack/svelte-query';
+	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { useApi, useShell } from '#lib/app-context.js';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
 	import type { InspectionTile } from '#lib/api/contract.js';
@@ -19,7 +19,8 @@
 		type InspectView,
 		type WorkflowOption
 	} from '#lib/inspect/filters.js';
-	import { matchesFilters } from '#lib/inspect/membership.js';
+	import { ImageSource } from '#lib/canvas/image-source.svelte.js';
+	import { PanelLeftClose, PanelLeftOpen, Images } from '@lucide/svelte';
 	import { InspectWindow } from '#lib/inspect/window.svelte.js';
 	import {
 		clampNavigator,
@@ -53,6 +54,11 @@
 
 	// Back and Forward return to the same place in the list (decision 12, INS-23).
 	let scrollTop = $state(0);
+	let sideTop = $state(0);
+	let showMarks = $state(true);
+	let returnIndex = $state(-1);
+	let restore = $state<string>();
+	const queryClient = useQueryClient();
 	snapshot<number>({
 		id: 'inspect-scroll',
 		capture: () => scrollTop,
@@ -97,43 +103,128 @@
 
 	// --- the result window ----------------------------------------------------------
 
+	let located = $state<string>();
 	const win = new InspectWindow(
-		(cursor) => api.inspect.list(datasetId, { ...toQuery(location.filters, 50), cursor }),
+		(offset, seek, signal) => {
+			if (!seek) located = location.image;
+			return api.inspect.list(
+				datasetId,
+				{
+					...toQuery(location.filters, 50),
+					previews: location.view === 'grid',
+					...(seek ? { offset, seek } : { navigator: true, locate: located })
+				},
+				signal
+			);
+		},
 		{ onRestart: () => feedback.announce(copy.restarted) }
 	);
 	// Grid thumbnails: a few at a time, visible first, behind the selected image.
 	const thumbnails = new ThumbnailLoader();
 	$effect(() => thumbnails.setScope(dataset.userId, datasetId));
-	$effect(() => () => thumbnails.dispose());
+	$effect(() => () => {
+		thumbnails.dispose();
+		win.dispose();
+	});
+	const source = $derived.by(() => {
+		// A source can carry preloaded Data Saver bytes across image changes only in this scope.
+		if (!dataset.userId || !datasetId) return undefined;
+		return new ImageSource({ fetch: thumbnails.foregroundFetch });
+	});
+	$effect(() => {
+		const owner = source;
+		return () => owner?.dispose();
+	});
+	$effect(() => {
+		const current = source;
+		const id = selected;
+		if (!current) return;
+		if (!id) {
+			untrack(() => current.dispose());
+			return;
+		}
+		const ref = { datasetId, imageId: id };
+		untrack(() => void current.load(ref));
+	});
+	$effect(() => {
+		const current = source;
+		if (!current || !selected || current.phase !== 'ready' || current.shown?.imageId !== selected)
+			return;
+		const ids = [neighbour(1), neighbour(-1)].flatMap((tile) =>
+			tile ? [{ datasetId, imageId: tile.imageId }] : []
+		);
+		const timer = setTimeout(() => current.preload(ids), 120);
+		return () => clearTimeout(timer);
+	});
 
-	const listKey = $derived(`${dataset.userId}\n${datasetId}\n${filterKey(location.filters)}`);
+	const listKey = $derived(
+		location.view + `${dataset.userId}\n${datasetId}\n${filterKey(location.filters)}`
+	);
 	let shownKey: string | undefined;
 	$effect(() => {
 		const key = listKey;
 		untrack(() => {
 			// A new filter set starts from the top; the first one keeps a restored position.
-			if (shownKey !== undefined && shownKey !== key) scrollTop = 0;
+			if (shownKey !== undefined && shownKey !== key) {
+				scrollTop = 0;
+				sideTop = 0;
+				returnIndex = -1;
+			}
+			if (!dataset.userId) {
+				win.dispose();
+				win.pages.clear();
+				return;
+			}
 			shownKey = key;
+			checking = 0;
 			changed = false;
 			win.reset();
 		});
 	});
 
-	// The stream says the dataset changed: offer a refresh instead of moving the list.
+	// A connection starts with a resync, which can arrive after the first page.
+	// Hide marks until a cheap read confirms the same filtered generation.
 	let changed = $state(false);
+	let checking = $state(0);
 	$effect(() =>
 		shell.live.subscribe((event) => {
 			if (
 				event.type === 'resync' ||
 				(event.type === 'datasetChanged' && event.datasetId === datasetId)
-			)
-				changed = true;
+			) {
+				checking += 1;
+				resetDetail();
+			}
 		})
 	);
+	$effect(() => {
+		const seek = win.navigator?.seek;
+		if (!checking || !seek || changed || !dataset.userId) return;
+		const controller = new AbortController();
+		void api.inspect
+			.list(datasetId, { ...toQuery(location.filters, 1), offset: 0, seek }, controller.signal)
+			.then((result) => {
+				if (controller.signal.aborted) return;
+				checking = 0;
+				changed = !result.ok;
+			});
+		return () => controller.abort();
+	});
 
+	function markChanged() {
+		changed = true;
+		resetDetail();
+	}
+	function resetDetail() {
+		if (selected) {
+			for (const part of ['annotations', 'timeline', 'metadata'])
+				void queryClient.resetQueries({ queryKey: dataset.key('inspect', part, selected) });
+		}
+	}
 	function refresh() {
+		checking = 0;
 		changed = false;
-		scrollTop = 0;
+		void configuration.refetch();
 		win.reset();
 	}
 
@@ -161,12 +252,13 @@
 	}
 
 	let heading = $state<HTMLElement | null>(null);
-	let results = $state<{ reveal(index: number): void } | null>(null);
+	let results = $state<{ reveal(index: number): void; seek(index: number): void } | null>(null);
 
 	// The image being opened, ahead of the URL, so quick J or K presses step from it.
 	let opening = $state<string | undefined>(undefined);
 
 	async function openImage(imageId: string, replace = false) {
+		returnIndex = win.indexOf(imageId);
 		opening = imageId;
 		await navigate({ image: imageId }, replace);
 		if (opening === imageId) opening = undefined;
@@ -176,27 +268,39 @@
 
 	async function closeImage() {
 		listCollapsed = false;
-		const imageId = selected;
 		opening = undefined;
-		await navigate({ image: undefined });
-		await tick();
-		const tile = imageId
-			? document.querySelector<HTMLElement>(
-					`[data-testid="inspect-results"] a[data-image-id="${CSS.escape(imageId)}"]`
-				)
-			: null;
-		tile?.focus({ preventScroll: true });
+
+		await navigate({ image: undefined }, true);
 	}
 
 	const selected = $derived(opening ?? location.image);
-	const selectedIndex = $derived(selected ? win.indexOf(selected) : -1);
+	const thumbnail = $derived(selected ? thumbnails.states.get(selected) : undefined);
+	$effect(() => {
+		if (!results) untrack(() => thumbnails.want([]));
+	});
+	const selectedIndex = $derived(
+		selected
+			? Math.max(win.indexOf(selected), selected === located ? (win.navigator?.position ?? -1) : -1)
+			: -1
+	);
+	let previousSelection: string | undefined;
+	$effect(() => {
+		const id = selected;
+		const index = selectedIndex;
+		if (id && index >= 0) returnIndex = index;
+		if (!id && previousSelection) restore = previousSelection;
+		if (id) restore = undefined;
+		previousSelection = id;
+	});
 
 	function neighbour(step: 1 | -1) {
 		if (selectedIndex < 0) return undefined;
 		return win.tile(selectedIndex + step);
 	}
 	$effect(() => {
-		if (selectedIndex >= 0) win.ensure(Math.max(0, selectedIndex - 1), selectedIndex + 1);
+		const index = selectedIndex;
+		const total = win.total;
+		if (total !== undefined) untrack(() => win.pin(index));
 	});
 
 	function step(direction: 1 | -1) {
@@ -215,19 +319,14 @@
 		enabled: () => !!neighbour(-1)
 	});
 
-	// A linked image that the loaded window doesn't hold may still be in the
-	// results further down: ask the server for that one image under the filters.
-	const membership = createQuery(() => ({
-		queryKey: dataset.key('inspect', 'membership', selected, filterKey(location.filters)),
-		queryFn: () =>
-			matchesFilters(
-				async (query) => unwrap(await api.inspect.list(datasetId, query)),
-				location.filters,
-				selected ?? ''
-			),
-		enabled: !!dataset.userId && !!selected && selectedIndex < 0 && win.total !== undefined
-	}));
-	const outside = $derived(!!selected && selectedIndex < 0 && membership.data === false);
+	const outside = $derived(
+		!!selected && located === selected && !!win.navigator && selectedIndex < 0
+	);
+	// Back and Forward can land outside the retained pages.
+	$effect(() => {
+		const id = selected;
+		if (id && id !== located && selectedIndex < 0 && win.navigator) untrack(() => win.reset());
+	});
 
 	const filtered = $derived(
 		!!location.filters.search ||
@@ -282,7 +381,7 @@
 	function chooseImage(imageId: string) {
 		choosing = imagesOpen;
 		setImagesOpen(false);
-		void openImage(imageId);
+		void openImage(imageId, !!selected);
 	}
 	$effect(() => {
 		if (drawerOwner && !imagesOpen) drawerOwner = undefined;
@@ -324,23 +423,36 @@
 			{/snippet}
 		</Notice>
 	{:else}
-		<InspectResults
-			bind:this={results}
-			bind:scrollTop
-			class="flex-1"
-			{thumbnails}
-			{win}
-			view={location.view}
-			{selected}
-			{hrefFor}
-			{adminHeaders}
-			onopen={chooseImage}
-		>
-			{#snippet adminCells(tile: InspectionTile)}<AdminCells
-					meta={tile.admin}
-					total={Object.keys(win.workflowNames).length}
-				/>{/snippet}
-		</InspectResults>
+		{#key !!selected}
+			<InspectResults
+				bind:this={results}
+				bind:scrollTop={
+					() => (selected ? sideTop : scrollTop),
+					(value) => {
+						if (selected) sideTop = value;
+						else scrollTop = value;
+					}
+				}
+				focusIndex={selected ? selectedIndex : restore ? returnIndex : -1}
+				{restore}
+				onrestore={() => (restore = undefined)}
+				{palette}
+				sort={location.filters.sort}
+				showMarks={showMarks && !changed && !checking}
+				class="flex-1"
+				{thumbnails}
+				{win}
+				view={location.view}
+				{selected}
+				{hrefFor}
+				{adminHeaders}
+				onopen={chooseImage}
+			>
+				{#snippet adminCells(tile: InspectionTile)}<AdminCells
+						meta={tile.admin}
+						total={Object.keys(win.workflowNames).length}
+					/>{/snippet}
+			</InspectResults>{/key}
 		{#if win.failure}
 			<div class="flex items-center gap-3 border-t border-lb-rule px-4 py-2 text-sm" role="alert">
 				<span class="flex-1 text-lb-danger">{copy.failed.title}</span>
@@ -355,19 +467,24 @@
 <div
 	bind:this={root}
 	class="flex min-h-0 flex-col"
-	style:height="max(28rem, calc(100dvh - {top}px))"
+	style:height="max(22rem, calc(100dvh - {top}px))"
 	bind:clientWidth={width}
 >
 	<DatasetTouchline {datasetId} />
 	<h1 class="sr-only">{copy.title}</h1>
-	<InspectFilterBar
-		filters={location.filters}
-		view={location.view}
-		{workflows}
-		total={win.total}
-		onchange={setFilters}
-		onview={setView}
-	/>
+	{#if !selected}<InspectFilterBar
+			bind:showMarks
+			onjump={(index: number) => results?.seek(index)}
+			filters={location.filters}
+			view={location.view}
+			{workflows}
+			total={win.total}
+			onchange={setFilters}
+			onview={setView}
+		/>{/if}
+	{#if selected}<span class="sr-only" data-testid="inspect-count">
+			{win.total === undefined ? copy.counting : copy.count(win.total)}
+		</span>{/if}
 	{#if changed}
 		<div
 			class="flex items-center gap-3 border-b border-lb-rule bg-lb-sunken px-4 py-2 text-sm"
@@ -388,16 +505,11 @@
 				<div class="flex h-full min-h-0 flex-col">{@render imageList()}</div>
 			</Drawer>
 		{/if}
-		{#if split || !selected || !imagesOpen}
+		{#if beside || !selected}
 			<div
 				id={listId}
-				class={cn(
-					'flex min-h-0 min-w-0 flex-col',
-					beside ? 'shrink-0' : 'flex-1',
-					split && selected && listCollapsed && 'hidden'
-				)}
+				class={cn('flex min-h-0 min-w-0 flex-col', beside ? 'shrink-0' : 'flex-1')}
 				style:width={beside ? `${listWidth}px` : undefined}
-				inert={!split && !!selected}
 			>
 				{@render imageList()}
 			</div>
@@ -420,31 +532,36 @@
 					split ? 'min-w-0 flex-1' : 'absolute inset-0 z-20'
 				)}
 			>
-				{#if split}<Button
-						variant="quiet"
-						size="sm"
-						class="self-start"
-						aria-expanded={!listCollapsed}
-						aria-controls={listId}
-						onclick={() => (listCollapsed = !listCollapsed)}
-					>
-						{listCollapsed ? copy.showImages : copy.hideImages}
-					</Button>{:else}
-					<Button
-						size="sm"
-						variant="quiet"
-						class="self-start"
-						bind:ref={imageTrigger}
-						aria-haspopup="dialog"
-						aria-expanded={imagesOpen}
-						onclick={() => {
-							choosing = false;
-							setImagesOpen(true);
-						}}
-					>
-						{copy.browseImages}
-					</Button>
-				{/if}
+				{#snippet browse()}
+					{#if split}
+						<Button
+							variant="quiet"
+							size="icon"
+							aria-label={listCollapsed ? copy.showImages : copy.hideImages}
+							title={listCollapsed ? copy.showImages : copy.hideImages}
+							aria-expanded={!listCollapsed}
+							aria-controls={listId}
+							onclick={() => (listCollapsed = !listCollapsed)}
+						>
+							{#if listCollapsed}<PanelLeftOpen />{:else}<PanelLeftClose />{/if}
+						</Button>
+					{:else}
+						<Button
+							size="icon"
+							variant="quiet"
+							aria-label={copy.browseImages}
+							bind:ref={imageTrigger}
+							aria-haspopup="dialog"
+							aria-expanded={imagesOpen}
+							onclick={() => {
+								choosing = false;
+								setImagesOpen(true);
+							}}
+						>
+							<Images />
+						</Button>
+					{/if}
+				{/snippet}
 				{#key detailKey}
 					<ImageDetail
 						compact={!split}
@@ -454,7 +571,13 @@
 						{outside}
 						{workflowName}
 						{palette}
-						fetch={thumbnails.foregroundFetch}
+						{source}
+						placeholder={thumbnail?.kind === 'ready' ? thumbnail.url : undefined}
+						{browse}
+						onchanged={markChanged}
+						position={selectedIndex >= 0 && win.total
+							? copy.positionOf(selectedIndex + 1, win.total)
+							: undefined}
 						bind:headingRef={heading}
 						onclose={() => void closeImage()}
 					/>

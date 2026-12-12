@@ -6,7 +6,7 @@
  */
 
 export const navigatorKey = 'labello.inspect.navigatorWidth';
-/** The narrowest list that still shows two grid columns. */
+/** Leave room for thumbnails, gutters and the position rail. */
 export const navigatorMin = 240;
 /** The list never takes more than half the space. */
 export const navigatorMaxShare = 0.5;

@@ -315,7 +315,11 @@ export interface Resources {
 			query: RevisionQuery,
 			signal?: AbortSignal
 		): Promise<ApiResult<InspectionAnnotations>>;
-		list(datasetId: string, query: InspectionQuery): Promise<ApiResult<InspectionPage>>;
+		list(
+			datasetId: string,
+			query: InspectionQuery,
+			signal?: AbortSignal
+		): Promise<ApiResult<InspectionPage>>;
 		timeline(
 			datasetId: string,
 			imageId: string,
@@ -478,11 +482,12 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 						})
 					)
 				),
-			list: (dataset_id, query) =>
+			list: (dataset_id, query, signal) =>
 				watched(
 					settle(
 						() =>
 							client.GET('/datasets/{dataset_id}/inspect', {
+								signal,
 								params: { path: { dataset_id }, query }
 							}),
 						decodeInspectionPage

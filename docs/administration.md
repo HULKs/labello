@@ -76,7 +76,11 @@ for a new dataset from supported YOLO or COCO ground truth.
 Inspect lists every image to any dataset member, as a grid or table. Search by image
 ID, hash or path, and filter by workflow, status, class, who changed an image and when.
 The address bar keeps the filters and the open image, so a link reopens the same view.
-When the dataset changes, choose **Refresh** to update the list.
+The grid shows the latest changes first in one continuous list. Rows fit
+portrait and landscape images together without cropping them. Drag the right
+rail to browse by image number or select the count to jump to a position. **Show annotations on thumbnails**
+toggles thumbnail annotations. Open an image for the complete set of marks.
+When the dataset changes, choose **Refresh** to update the list and its marks.
 
 A workflow filter includes images with Pending status. With no workflow selected,
 Completed requires every configured workflow to be complete, including disabled ones.

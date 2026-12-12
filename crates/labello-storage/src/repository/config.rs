@@ -290,11 +290,19 @@ impl DatasetRepository {
     }
 
     pub async fn load_image_record(&self, image_id: &ImageId) -> StorageResult<ImageRecord> {
-        self.load_images_index_shared()
-            .await?
-            .images_by_hash
-            .values()
-            .find(|record| &record.image_id == image_id)
+        let index = self.load_images_index_shared().await?;
+        // Imported and older IDs need not be the canonical hash-derived ID.
+        image_id
+            .as_str()
+            .strip_prefix("img_")
+            .and_then(|hash| index.images_by_hash.get(hash))
+            .filter(|record| &record.image_id == image_id)
+            .or_else(|| {
+                index
+                    .images_by_hash
+                    .values()
+                    .find(|record| &record.image_id == image_id)
+            })
             .cloned()
             .ok_or_else(|| StorageError::NotFound(self.images_index_path()))
     }

@@ -2021,6 +2021,15 @@ export const inspect = {
 	resizeImages: 'Image list width',
 	resizeImagesHint: 'Left and Right arrows resize, Home and End go to the limits, Enter resets.',
 	thumbnailFailed: 'No preview',
+	position: 'Image position',
+	jump: 'Jump to image',
+	noStatus: 'No workflow status',
+	details: 'Image details',
+	annotated: (count: number) =>
+		count === 1 ? '1 annotation' : formatCount(count) + ' annotations',
+	positionOf: (index: number, total: number) => formatCount(index) + ' / ' + formatCount(total),
+	filters: 'Filters',
+	showMarks: 'Show annotations on thumbnails',
 	overlays: {
 		title: 'Overlays',
 		geometry: 'Geometry',
@@ -2085,7 +2094,7 @@ export const inspect = {
 		body: 'The server didn’t answer. Check your connection and try again.'
 	} satisfies Notice,
 	retry: 'Retry',
-	restarted: 'The image list changed while you were browsing. It now starts from the top.',
+	restarted: 'The image list changed and has been refreshed.',
 	changed: 'Images in this dataset changed since the list loaded.',
 	refresh: 'Refresh',
 	columns: {

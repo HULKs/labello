@@ -1,5 +1,6 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use futures::future::try_join_all;
 use labello_contract::{DecimalU64, inspection::*};
 use labello_domain::{TaskStatus, Timestamp};
 use std::ops::Bound::{Excluded, Unbounded};
@@ -41,6 +42,7 @@ struct Summary {
 
 #[derive(Debug)]
 struct Entry {
+    aspect_ratio: f32,
     hash: String,
     keys: [String; 3],
     searchable: Vec<String>,
@@ -55,6 +57,8 @@ struct Index {
     entries: BTreeMap<ImageId, Entry>,
     ordered: [BTreeSet<Key>; 3],
     counts: BTreeMap<String, usize>,
+    // Every 50th match, in query order. No paths or labels in the seek token.
+    anchors: BTreeMap<String, Vec<ImageId>>,
     images: Option<Arc<ImagesIndex>>,
     tasks: Vec<String>,
 }
@@ -86,6 +90,7 @@ impl Entry {
             .min()
             .unwrap_or("");
         Self {
+            aspect_ratio: image.width as f32 / image.height.max(1) as f32,
             keys: [path.clone(), last, status.to_owned()],
             hash: image.blake3.clone(),
             searchable: [
@@ -235,13 +240,24 @@ impl DatasetRepository {
                         histories.insert(name.to_owned());
                     }
                 }
-                for image in images.images_by_hash.values() {
-                    let summary = if histories.contains(image.image_id.as_str()) {
-                        self.inspection_summary(&image.image_id).await?
-                    } else {
-                        Summary::default()
-                    };
-                    next.replace(&image.image_id, Entry::new(image, summary, &next.tasks));
+                // Overlap independent history reads without spawning tasks that
+                // outlive a cancelled request or holding the entire corpus in RAM.
+                let mut records = images.images_by_hash.values();
+                loop {
+                    let batch: Vec<_> = records.by_ref().take(8).collect();
+                    if batch.is_empty() {
+                        break;
+                    }
+                    let reads = batch.iter().map(|image| async {
+                        if histories.contains(image.image_id.as_str()) {
+                            self.inspection_summary(&image.image_id).await
+                        } else {
+                            Ok(Summary::default())
+                        }
+                    });
+                    for (image, summary) in batch.iter().zip(try_join_all(reads).await?) {
+                        next.replace(&image.image_id, Entry::new(image, summary, &next.tasks));
+                    }
                 }
                 next.images = Some(images);
                 *index = next;
@@ -259,10 +275,21 @@ impl DatasetRepository {
                 dirty.images.clear();
                 dirty.rebuild = false;
                 index.counts.clear();
+                index.anchors.clear();
                 index.generation = uuid::Uuid::now_v7().to_string();
                 return Ok(());
             }
         }
+    }
+
+    /// Reject a page whose marks were read across an invalidation boundary.
+    pub async fn check_inspection_generation(&self, generation: &str) -> StorageResult<()> {
+        let index = self.ordered.index.lock().await;
+        let dirty = self.ordered.dirty.lock();
+        if generation != index.generation || dirty.rebuild || !dirty.images.is_empty() {
+            return Err(StorageError::StaleInspectionCursor);
+        }
+        Ok(())
     }
 
     pub async fn ordered_inspection(
@@ -273,6 +300,20 @@ impl DatasetRepository {
     ) -> StorageResult<InspectionPage> {
         let limit = super::timeline::limit(query.limit.take())?;
         let cursor = query.cursor.take();
+        let offset = query.offset.take();
+        let seek = query.seek.take();
+        let locate = query.locate.take();
+        let navigator = std::mem::take(&mut query.navigator);
+        let previews = std::mem::take(&mut query.previews);
+        if offset.is_some() != seek.is_some()
+            || (offset.is_some() && (cursor.is_some() || navigator))
+            || (locate.is_some() && !navigator)
+            || (navigator && cursor.is_some())
+        {
+            return Err(StorageError::InvalidAssignment(
+                "invalid inspection position".into(),
+            ));
+        }
         query.search = query.search.trim().to_lowercase();
         let parse = |raw: &mut Option<String>| -> StorageResult<Option<Timestamp>> {
             let parsed = raw
@@ -300,15 +341,83 @@ impl DatasetRepository {
             InspectionSort::LastChange => 1,
             InspectionSort::Status => 2,
         };
-        let after = cursor
-            .map(|raw| decode(&raw, &index, &binding, slot))
-            .transpose()?;
+        let token = blake3::hash(format!("{}:{binding}", index.generation).as_bytes())
+            .to_hex()
+            .to_string();
+        if seek.as_ref().is_some_and(|s| s != &token) {
+            return Err(StorageError::StaleInspectionCursor);
+        }
         let matches = |entry: &Entry| entry.matches(&query, &index.tasks, from, until);
-        let total = index
-            .counts
-            .get(&binding)
-            .copied()
-            .unwrap_or_else(|| index.entries.values().filter(|e| matches(e)).count());
+        let mut directory = navigator.then(|| InspectionNavigator {
+            seek: token,
+            position: None,
+            groups: Vec::new(),
+            aspect_ratios: Vec::new(),
+        });
+        let mut total = index.counts.get(&binding).copied();
+        const STRIDE: usize = 50;
+        if navigator || (offset.is_some() && !index.anchors.contains_key(&binding)) {
+            let order = &index.ordered[slot];
+            let iter: Box<dyn Iterator<Item = &Key>> = if query.descending {
+                Box::new(order.iter().rev())
+            } else {
+                Box::new(order.iter())
+            };
+            let mut anchors = Vec::new();
+            let mut count = 0usize;
+            for (key, id) in iter {
+                let entry = &index.entries[id];
+                if !matches(entry) {
+                    continue;
+                }
+                if let Some(directory) = &mut directory {
+                    if previews {
+                        directory.aspect_ratios.push(entry.aspect_ratio);
+                    }
+                    if locate.as_deref() == Some(id.as_str()) {
+                        directory.position = Some(count as u32);
+                    }
+                    let label = match query.sort {
+                        InspectionSort::Path => "",
+                        InspectionSort::LastChange => key.get(..10).unwrap_or_default(),
+                        InspectionSort::Status => key.as_str(),
+                    };
+                    if directory.groups.len() <= 2048
+                        && directory.groups.last().is_none_or(|g| g.label != label)
+                    {
+                        directory.groups.push(InspectionGroup {
+                            start: count as u32,
+                            label: label.to_owned(),
+                        });
+                    }
+                }
+                count += 1;
+                if count.is_multiple_of(STRIDE) {
+                    anchors.push(id.clone());
+                }
+            }
+            if let Some(directory) = &mut directory
+                && directory.groups.len() > 2048
+            {
+                directory.groups.clear();
+            }
+            total = Some(count);
+            if index.anchors.len() >= 8 && !index.anchors.contains_key(&binding) {
+                index.anchors.pop_first();
+            }
+            index.anchors.insert(binding.clone(), anchors);
+        }
+        let matches = |entry: &Entry| entry.matches(&query, &index.tasks, from, until);
+        let total = total.unwrap_or_else(|| index.entries.values().filter(|e| matches(e)).count());
+        let offset = (offset.unwrap_or_default() as usize).min(total);
+        let after = if offset >= STRIDE {
+            let id = &index.anchors[&binding][offset / STRIDE - 1];
+            Some((index.entries[id].keys[slot].clone(), id.clone()))
+        } else {
+            cursor
+                .map(|raw| decode(&raw, &index, &binding, slot))
+                .transpose()?
+        };
         let bound = after.as_ref().map_or(Unbounded, Excluded);
         let order = &index.ordered[slot];
         let iter: Box<dyn Iterator<Item = &Key>> = if query.descending {
@@ -316,7 +425,9 @@ impl DatasetRepository {
         } else {
             Box::new(order.range((bound, Unbounded)))
         };
-        let mut rows = iter.filter(|(_, id)| matches(&index.entries[id]));
+        let mut rows = iter
+            .filter(|(_, id)| matches(&index.entries[id]))
+            .skip(offset % STRIDE);
         let page: Vec<_> = rows.by_ref().take(limit).collect();
         let next_cursor = rows
             .next()
@@ -330,6 +441,8 @@ impl DatasetRepository {
                 let image = &images[&entry.hash];
                 InspectionTile {
                     image_id: id.to_string(),
+                    preview: (previews && entry.summary.classes.is_empty())
+                        .then(InspectionPreview::default),
                     file_name: image.file_name.clone(),
                     admin: admin_columns.then(|| InspectionAdminColumns {
                         width: image.width,
@@ -364,6 +477,7 @@ impl DatasetRepository {
                 .collect(),
             items,
             next_cursor,
+            navigator: directory,
             total: DecimalU64(total as u64),
             generation: index.generation.clone(),
         })

@@ -12,7 +12,8 @@
 	import type { DatasetView } from '#lib/data/dataset.svelte.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
 	import type { RendererPalette } from '#lib/design/palette.js';
-	import type { ImageFetch } from '#lib/canvas/image-source.svelte.js';
+	import type { Snippet } from 'svelte';
+	import type { ImageSource } from '#lib/canvas/image-source.svelte.js';
 
 	import { ReturnFlow } from '#lib/inspect/return.svelte.js';
 	import { formatBytes, formatSize, inspect, ui } from '#lib/strings/en.js';
@@ -42,7 +43,11 @@
 		workflowName,
 		palette,
 		onclose,
-		fetch,
+		source,
+		placeholder,
+		browse,
+		position,
+		onchanged,
 		headingRef = $bindable(null)
 	}: {
 		dataset: DatasetView;
@@ -55,7 +60,11 @@
 		palette: RendererPalette;
 		onclose: () => void;
 		/** How the image's preview is fetched, so the screen can put it first. */
-		fetch?: ImageFetch;
+		source?: ImageSource;
+		placeholder?: string;
+		browse: Snippet;
+		position?: string;
+		onchanged: () => void;
 		headingRef?: HTMLElement | null;
 	} = $props();
 
@@ -64,9 +73,12 @@
 	const feedback = useFeedback();
 	const id = $props.id();
 
+	let panel = $state<'layers' | 'details' | 'history'>();
 	const annotationKey = $derived(dataset.key('inspect', 'annotations', imageId));
 	const annotations = createQuery(() => ({
 		queryKey: annotationKey,
+		gcTime: 0,
+		staleTime: 0,
 		queryFn: ({ signal }) => {
 			const datasetId = dataset.id,
 				image = imageId;
@@ -83,6 +95,7 @@
 	type TimelineParam = { before: string | null; pinned: string | null };
 	const timeline = createInfiniteQuery(() => ({
 		queryKey: timelineKey,
+		gcTime: 0,
 		queryFn: async ({ pageParam }: { pageParam: TimelineParam }): Promise<TimelinePage> =>
 			unwrap(
 				await api.inspect.timeline(dataset.id, imageId, {
@@ -94,18 +107,19 @@
 		initialPageParam: { before: null, pinned: null },
 		getNextPageParam: (last: TimelinePage): TimelineParam | undefined =>
 			last.nextBefore ? { before: last.nextBefore, pinned: last.pinnedSequence } : undefined,
-		enabled: !!dataset.userId
+		enabled: !!dataset.userId && panel === 'history'
 	}));
 	const metadata = createQuery(() => ({
 		queryKey: metadataKey,
 		queryFn: async () => unwrap(await api.inspect.metadata(dataset.id, imageId)),
-		enabled: !!dataset.userId && dataset.isAdmin
+		gcTime: 0,
+		enabled: !!dataset.userId && dataset.isAdmin && (panel === 'details' || outside)
 	}));
 
 	const rows = $derived(timeline.data?.pages.flatMap((page) => page.items) ?? []);
 	const sample = $derived(annotations.isSuccess ? annotations.data : undefined);
 	const sequence = $derived(sample?.sequence);
-	const failure = $derived(failureOf(timeline.error));
+	const failure = $derived(failureOf(annotations.error) ?? failureOf(timeline.error));
 	const unavailable = $derived.by(() => {
 		const status = statusOf(failure);
 		if (status === 404) return copy.absent;
@@ -176,6 +190,7 @@
 	}
 
 	function returned() {
+		onchanged();
 		feedback.toast(inspect.returnDialog.done);
 		void queryClient.invalidateQueries({ queryKey: timelineKey });
 		void queryClient.invalidateQueries({ queryKey: metadataKey });
@@ -189,24 +204,28 @@
 	data-testid="inspect-detail"
 	data-image-id={imageId}
 >
-	<header class="flex items-start gap-2 border-b border-lb-rule px-4 py-3">
+	<header class="relative flex min-h-12 shrink-0 items-center gap-1 border-b border-lb-rule px-1">
+		{@render browse()}
 		<div class="flex min-w-0 flex-1 flex-col gap-0.5">
 			<h2
 				id="{id}-title"
 				bind:this={headingRef}
 				tabindex="-1"
-				class="truncate text-lg font-bold text-lb-ink outline-none"
+				class="truncate px-1 text-base font-semibold text-lb-ink outline-none max-sm:text-sm"
+				title={name}
 			>
 				{name}
 			</h2>
-			<p class="truncate font-mono text-xs text-lb-muted">
-				<span class="sr-only">{copy.imageId}:</span>{imageId}
-			</p>
 		</div>
 		<div class="flex shrink-0 items-center gap-0.5">
 			<ActionButton id="previousImage" variant="quiet" iconOnly>
 				{#snippet icon()}<ChevronLeftIcon class="size-5" aria-hidden="true" />{/snippet}
 			</ActionButton>
+			{#if position}<span
+					class="min-w-16 text-center text-sm text-lb-muted tabular-nums max-sm:hidden"
+				>
+					{position}
+				</span>{/if}
 			<ActionButton id="nextImage" variant="quiet" iconOnly>
 				{#snippet icon()}<ChevronRightIcon class="size-5" aria-hidden="true" />{/snippet}
 			</ActionButton>
@@ -218,11 +237,7 @@
 			</Button>
 		</div>
 	</header>
-	<!-- A size container: the image fills its height, details follow below. -->
-	<div
-		style:container-type="size"
-		class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4"
-	>
+	<div class="relative flex min-h-0 flex-1 flex-col">
 		{#if outside}
 			<p
 				class="flex items-start gap-2 rounded-control border border-lb-edge bg-lb-sunken px-3 py-2 text-sm"
@@ -248,39 +263,46 @@
 				{compact}
 				{palette}
 				{workflowName}
-				{fetch}
+				{source}
+				{placeholder}
 				datasetId={dataset.id}
 				{imageId}
-			/>
-			{#if annotations.isError}<p role="alert">
-					{copy.overlaysFailed}
-					<Button onclick={() => annotations.refetch()}>Retry</Button>
-				</p>{:else if annotations.isPending}<p role="status">{copy.overlaysLoading}</p>{/if}
-			{#if dataset.isAdmin}
-				{#if meta}
-					<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-						<dt class="text-lb-muted">{copy.size}</dt>
-						<dd class="font-mono tabular-nums">
-							{formatSize(meta.width, meta.height)}
-							{ui.pixels}
-						</dd>
-						<dt class="text-lb-muted">{copy.bytes}</dt>
-						<dd class="font-mono tabular-nums">{formatBytes(decimal(meta.bytes))}</dd>
-						<dt class="text-lb-muted">{copy.path}</dt>
-						<dd class="min-w-0 font-mono text-xs break-all">{meta.canonicalPath}</dd>
-					</dl>
-					{#if meta.knownPaths.length > 1 || meta.duplicatePaths.length}
-						<details class="text-sm">
-							<summary class="min-h-11 cursor-pointer content-center font-semibold">
-								{copy.knownPaths(meta.knownPaths.length + meta.duplicatePaths.length)}
-							</summary>
-							<ul class="flex flex-col gap-1 font-mono text-xs break-all text-lb-muted">
-								{#each meta.knownPaths as path (path)}<li>{path}</li>{/each}
-								{#each meta.duplicatePaths as path (path)}
-									<li>{path} <span class="font-sans">({copy.duplicatePaths})</span></li>
-								{/each}
-							</ul>
-						</details>
+				bind:panel
+			>
+				{#snippet details()}
+					<div>
+						<p class="text-lb-muted">{copy.imageId}</p>
+						<p class="font-mono text-xs break-all">{imageId}</p>
+					</div>
+					{#if dataset.isAdmin}
+						{#if meta}
+							<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
+								<dt class="text-lb-muted">{copy.size}</dt>
+								<dd class="font-mono tabular-nums">
+									{formatSize(meta.width, meta.height)}
+									{ui.pixels}
+								</dd>
+								<dt class="text-lb-muted">{copy.bytes}</dt>
+								<dd class="font-mono tabular-nums">{formatBytes(decimal(meta.bytes))}</dd>
+								<dt class="text-lb-muted">{copy.path}</dt>
+								<dd class="min-w-0 font-mono text-xs break-all">{meta.canonicalPath}</dd>
+							</dl>
+							{#if meta.knownPaths.length > 1 || meta.duplicatePaths.length}
+								<details class="text-sm">
+									<summary class="min-h-11 cursor-pointer content-center font-semibold">
+										{copy.knownPaths(meta.knownPaths.length + meta.duplicatePaths.length)}
+									</summary>
+									<ul class="flex flex-col gap-1 font-mono text-xs break-all text-lb-muted">
+										{#each meta.knownPaths as path (path)}<li>{path}</li>{/each}
+										{#each meta.duplicatePaths as path (path)}
+											<li>{path} <span class="font-sans">({copy.duplicatePaths})</span></li>
+										{/each}
+									</ul>
+								</details>
+							{/if}
+						{:else if metadata.isError}
+							<p class="text-sm text-lb-danger" role="alert">{copy.failed.title}</p>
+						{/if}
 					{/if}
 					{#if sample}
 						<section aria-labelledby="{id}-status" class="flex flex-col gap-2">
@@ -299,18 +321,30 @@
 							{/if}
 						</section>
 					{/if}
-				{:else if metadata.isError}
-					<p class="text-sm text-lb-danger" role="alert">{copy.failed.title}</p>
-				{/if}
-			{/if}
-			<Timeline
-				{rows}
-				{workflowName}
-				loading={timeline.isFetching}
-				failed={timeline.isError && !unavailable}
-				hasEarlier={!!timeline.hasNextPage}
-				onearlier={() => void timeline.fetchNextPage()}
-			/>
+				{/snippet}
+				{#snippet history()}<Timeline
+						{rows}
+						{workflowName}
+						loading={timeline.isFetching}
+						failed={timeline.isError && !unavailable}
+						hasEarlier={!!timeline.hasNextPage}
+						onearlier={() => void timeline.fetchNextPage()}
+					/>{/snippet}
+			</InspectionLayers>
+			{#if annotations.isError}<p
+					class="absolute top-2 left-2 bg-lb-surface px-3 text-sm"
+					role="alert"
+				>
+					{copy.overlaysFailed}<Button onclick={() => annotations.refetch()}>
+						{inspect.retry}
+					</Button>
+				</p>
+			{:else if annotations.isPending}<p
+					class="absolute top-2 left-2 rounded-control bg-lb-surface px-2 py-1 text-sm text-lb-muted"
+					role="status"
+				>
+					{copy.overlaysLoading}
+				</p>{/if}
 		{/if}
 	</div>
 </section>

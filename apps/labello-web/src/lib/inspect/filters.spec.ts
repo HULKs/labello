@@ -58,6 +58,6 @@ describe('inspect URL state', () => {
 			Object.entries({ ...emptyFilters, search: 'a' }).reverse()
 		) as unknown as typeof emptyFilters;
 		expect(filterKey({ ...emptyFilters, search: 'a' })).toBe(filterKey(reordered));
-		expect(filterKey(emptyFilters)).not.toBe(filterKey({ ...emptyFilters, descending: true }));
+		expect(filterKey(emptyFilters)).not.toBe(filterKey({ ...emptyFilters, descending: false }));
 	});
 });

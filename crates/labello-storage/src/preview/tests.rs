@@ -594,3 +594,22 @@ async fn thumbnail_queue_cannot_block_foreground_admission_or_reserved_worker() 
     fixture.get(PreviewProfile::ThumbnailV1).await.unwrap();
     assert_eq!(fixture.generations(), 2);
 }
+
+#[tokio::test]
+async fn gallery_hash_is_decodable_and_never_served_after_source_replacement() {
+    let fixture = Fixture::new(340, 255, PreviewConfig::default());
+    let hashes = async || {
+        fixture
+            .cache
+            .cached_thumb_hashes(&fixture.repo, std::slice::from_ref(&fixture.record))
+            .await
+    };
+    assert!(hashes().await.is_empty());
+    fixture.get(PreviewProfile::ThumbnailV1).await.unwrap();
+    let result = hashes().await;
+    let (width, height, rgba) = thumbhash::thumb_hash_to_rgba(&result["image"]).unwrap();
+    assert!(width > height);
+    assert_eq!(width * height * 4, rgba.len());
+    fs::write(fixture.repo.root().join("source.png"), b"replaced").unwrap();
+    assert!(hashes().await.is_empty());
+}

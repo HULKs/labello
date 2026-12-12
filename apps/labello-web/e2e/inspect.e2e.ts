@@ -17,12 +17,14 @@ test.describe('inspect', () => {
 		await expect(page).toHaveURL(/image=img-0003/);
 		const heading = detail(page).getByRole('heading', { name: 'frame_0003.png' });
 		await expect(heading).toBeFocused();
+		await detail(page).getByRole('button', { name: 'Image details' }).click();
 		await expect(detail(page).getByRole('heading', { name: 'Workflow status' })).toBeVisible();
 		await expect(
 			detail(page)
 				.getByRole('region', { name: 'Workflow status' })
 				.getByText('Robot pose', { exact: true })
 		).toBeVisible();
+		await detail(page).getByRole('button', { name: 'History' }).click();
 		await expect(
 			detail(page).getByRole('list', { name: 'History' }).getByRole('listitem').first()
 		).toBeVisible();
@@ -43,7 +45,7 @@ test.describe('inspect', () => {
 	}) => {
 		await page.goto('/datasets/ds/inspect?scenario=claimed');
 		await expect(count(page)).toHaveText('240 images');
-		await results(page).evaluate((element) => (element.scrollTop = 2400));
+		await results(page).evaluate((element) => (element.scrollTop = 1850));
 		const tile = results(page).getByRole('link', { name: 'frame_0101.png' });
 		await expect(tile).toBeVisible();
 		await tile.click();
@@ -60,6 +62,35 @@ test.describe('inspect', () => {
 		await page.goBack();
 		await expect(count(page)).toHaveText('240 images');
 		await expect(results(page).getByRole('link', { name: 'frame_0101.png' })).toBeInViewport();
+	});
+
+	test('resets the scrubber after a jump when filters shrink the result set', async ({ page }) => {
+		await page.setViewportSize({ width: 1288, height: 540 });
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
+		const slider = page.getByRole('slider', { name: 'Image position' });
+		await expect(count(page)).toHaveText('96 images');
+		await page.getByRole('button', { name: 'Jump to image' }).click();
+		const input = page.getByRole('spinbutton', { name: 'Image position' });
+		await input.fill('78');
+		await input.press('Enter');
+		await expect(slider).toHaveAttribute('aria-valuenow', '78');
+		await page.getByLabel('Status', { exact: true }).selectOption('pending');
+		await expect(count(page)).toHaveText('27 images');
+		await expect(slider).toHaveAttribute('aria-valuetext', '1 / 27');
+		await slider.press('ArrowDown');
+		await expect(slider).toHaveAttribute('aria-valuenow', '2');
+		await page.getByRole('button', { name: 'Clear filters' }).click();
+		await expect(slider).toHaveAttribute('aria-valuetext', '1 / 96');
+	});
+
+	test('restores visible table focus after closing a distant deep link', async ({ page }) => {
+		await page.goto('/datasets/ds/inspect?scenario=claimed&view=table&image=img-0210');
+		const viewer = detail(page);
+		await expect(viewer.getByRole('heading', { name: 'frame_0210.png' })).toBeVisible();
+		await viewer.getByRole('button', { name: 'Close image' }).click();
+		const restored = results(page).getByRole('link', { name: 'frame_0210.png' });
+		await expect(restored).toBeFocused();
+		await expect(restored).toBeInViewport({ ratio: 1 });
 	});
 
 	test('filters by status and shows data-admin columns only to data admins', async ({ page }) => {
@@ -171,9 +202,9 @@ test.describe('inspect', () => {
 	test('overlay selection stays accurate while the image loads, fails and recovers', async ({
 		page
 	}) => {
-		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0002');
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0006');
 		const panel = detail(page);
-		await expect(panel.getByRole('heading', { name: 'frame_0002.png' })).toBeVisible();
+		await expect(panel.getByRole('heading', { name: 'frame_0006.png' })).toBeVisible();
 		const preview = await page.evaluateHandle(() => {
 			const send = window.fetch.bind(window);
 			let held: (() => void) | undefined;
@@ -261,6 +292,7 @@ test.describe('inspect', () => {
 
 	test('returns to review after the image changed, keeping the reason', async ({ page }) => {
 		await page.goto('/datasets/robots/inspect?scenario=inspectStale&image=img-0002');
+		await detail(page).getByRole('button', { name: 'Image details' }).click();
 		await expect(detail(page).getByRole('heading', { name: 'Workflow status' })).toBeVisible();
 		await page.getByRole('button', { name: 'Return to review' }).click();
 		const dialog = page.getByRole('dialog', { name: 'Return to review' });
@@ -430,3 +462,53 @@ for (const viewport of viewports) {
 		});
 	});
 }
+
+test('Inspect seeks directly, keeps a linked selection pinned and returns focus after reflow', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1440, height: 1000 });
+	await page.goto('/datasets/ds/inspect?scenario=claimed&image=img-0210');
+	const viewer = detail(page);
+	await expect(viewer.getByRole('heading', { name: 'frame_0210.png' })).toBeVisible();
+	const slider = page.getByRole('slider', { name: 'Image position' });
+	await expect(results(page).getByRole('heading')).toHaveCount(0);
+	await slider.press('Home');
+	await expect(slider).toHaveAttribute('aria-valuetext', '1 / 240');
+	await expect(results(page).getByRole('link', { name: 'frame_0001.png' })).toBeInViewport();
+	await viewer.getByRole('button', { name: 'Next image' }).click();
+	await expect(viewer.getByRole('heading', { name: 'frame_0211.png' })).toBeVisible();
+	await viewer.getByRole('button', { name: 'Close image' }).click();
+	const restored = results(page).getByRole('link', { name: 'frame_0211.png' });
+	await expect(restored).toBeInViewport();
+	await expect(restored).toBeFocused();
+	await expect(results(page).getByRole('heading')).toHaveCount(0);
+	await slider.press('End');
+	await expect(slider).toHaveAttribute('aria-valuetext', '240 / 240');
+	await expect(results(page).getByRole('link', { name: 'frame_0240.png' })).toBeInViewport();
+	await page.getByRole('button', { name: 'Jump to image' }).click();
+	await page.getByRole('spinbutton', { name: 'Image position' }).fill('105');
+	await page.getByRole('spinbutton', { name: 'Image position' }).press('Enter');
+	await expect(results(page).getByRole('link', { name: 'frame_0105.png' })).toBeInViewport();
+});
+
+test.describe('Inspect touch navigation', () => {
+	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+	test('opens a tile on the first tap after dragging the rail', async ({ page }) => {
+		await page.goto('/datasets/ds/inspect?scenario=claimed');
+		const slider = page.getByRole('slider', { name: 'Image position' });
+		await expect(slider).toBeVisible();
+		const track = (await slider.boundingBox())!;
+		const cdp = await page.context().newCDPSession(page);
+		for (let i = 0; i <= 12; i++) {
+			await cdp.send('Input.dispatchTouchEvent', {
+				type: i ? 'touchMove' : 'touchStart',
+				touchPoints: [
+					{ x: track.x + track.width / 2, y: track.y + 22 + ((track.height - 44) * i) / 12 }
+				]
+			});
+		}
+		await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+		await results(page).getByRole('link', { name: 'frame_0240.png' }).tap();
+		await expect(detail(page).getByRole('heading', { name: 'frame_0240.png' })).toBeVisible();
+	});
+});

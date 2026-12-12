@@ -858,10 +858,66 @@
           },
           {
             "in": "query",
+            "name": "locate",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "navigator",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "default": null,
+              "minimum": 0
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "previews",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
             "name": "search",
             "schema": {
               "type": "string",
               "default": ""
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "seek",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
             },
             "style": "form"
           },
@@ -1056,10 +1112,66 @@
           },
           {
             "in": "query",
+            "name": "locate",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "navigator",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "default": null,
+              "minimum": 0
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "previews",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
             "name": "search",
             "schema": {
               "type": "string",
               "default": ""
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "seek",
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
             },
             "style": "form"
           },
@@ -17345,6 +17457,23 @@
           "items"
         ]
       },
+      "InspectionGroup": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "start": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "start",
+          "label"
+        ]
+      },
       "InspectionMetadata": {
         "type": "object",
         "properties": {
@@ -17393,6 +17522,39 @@
           "workflowStatus"
         ]
       },
+      "InspectionNavigator": {
+        "type": "object",
+        "properties": {
+          "aspectRatios": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InspectionGroup"
+            }
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "seek": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "seek",
+          "groups"
+        ]
+      },
       "InspectionPage": {
         "type": "object",
         "properties": {
@@ -17404,6 +17566,16 @@
             "items": {
               "$ref": "#/components/schemas/InspectionTile"
             }
+          },
+          "navigator": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InspectionNavigator"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "nextCursor": {
             "type": [
@@ -17426,6 +17598,38 @@
           "workflowNames",
           "total",
           "items"
+        ]
+      },
+      "InspectionPreview": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "marks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreviewMark"
+            }
+          },
+          "thumbHash": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            }
+          }
+        },
+        "required": [
+          "count",
+          "marks"
         ]
       },
       "InspectionQuery": {
@@ -17480,9 +17684,40 @@
             "maximum": 65535,
             "minimum": 0
           },
+          "locate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "navigator": {
+            "type": "boolean",
+            "default": false
+          },
+          "offset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "default": null,
+            "minimum": 0
+          },
+          "previews": {
+            "type": "boolean",
+            "default": false
+          },
           "search": {
             "type": "string",
             "default": ""
+          },
+          "seek": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           },
           "sort": {
             "allOf": [
@@ -17580,6 +17815,16 @@
           },
           "imageId": {
             "type": "string"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InspectionPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -19385,6 +19630,89 @@
           "labelClasses",
           "sourceRevision",
           "tasks"
+        ]
+      },
+      "PreviewMark": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "bounds": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "float"
+                },
+                "maxItems": 4,
+                "minItems": 4
+              },
+              "classId": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "const": "box"
+              }
+            },
+            "required": [
+              "kind",
+              "classId",
+              "bounds"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "classId": {
+                "type": "string"
+              },
+              "edges": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0
+                  },
+                  "maxItems": 2,
+                  "minItems": 2
+                }
+              },
+              "kind": {
+                "type": "string",
+                "const": "pose"
+              },
+              "points": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": [
+                    {
+                      "type": "number",
+                      "format": "float"
+                    },
+                    {
+                      "type": "number",
+                      "format": "float"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ],
+                  "maxItems": 3,
+                  "minItems": 3
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "classId",
+              "points",
+              "edges"
+            ]
+          }
         ]
       },
       "PreviewReference": {

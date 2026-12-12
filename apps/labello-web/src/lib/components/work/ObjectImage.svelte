@@ -3,8 +3,8 @@
 	import { defaultClassColors, type RendererPalette } from '#lib/design/palette.js';
 	import type { ToolFrame } from '#lib/canvas/types.js';
 	import type { InspectionAnnotations } from '#lib/api/contract.js';
-	import { untrack } from 'svelte';
-	import { Fullscreen, ScanSearch } from '@lucide/svelte';
+	import { untrack, type Snippet } from 'svelte';
+	import { Fullscreen, ScanSearch, ZoomIn, ZoomOut, Hand } from '@lucide/svelte';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
 	import { offerViewportActions } from '#lib/canvas/actions.svelte.js';
 	import { ImageSource, type ImageFetch } from '#lib/canvas/image-source.svelte.js';
@@ -27,6 +27,9 @@
 		datasetId,
 		imageId,
 		fetch,
+		source: shared,
+		placeholder,
+		tools,
 		class: className
 	}: {
 		marks?: InspectionAnnotations['items'];
@@ -35,21 +38,28 @@
 		datasetId: string;
 		imageId: string;
 		fetch?: ImageFetch;
+		source?: ImageSource;
+		placeholder?: string;
+		tools?: Snippet;
 		class?: string;
 	} = $props();
 
 	// svelte-ignore state_referenced_locally
-	const source = new ImageSource({ fetch });
+	const source = shared ?? new ImageSource({ fetch });
+	const matches = $derived(source.shows({ datasetId, imageId }));
 	const controller = new ViewportController();
 	const id = $props.id();
 
 	$effect(() => {
+		if (shared) return;
 		const ref = { datasetId, imageId };
 		untrack(() => void source.load(ref));
 	});
-	$effect(() => () => source.dispose());
 	$effect(() => {
-		const size = source.original;
+		if (!shared) return () => source.dispose();
+	});
+	$effect(() => {
+		const size = matches ? source.original : undefined;
 		controller.setImage(size, size ? source.shown?.imageId : undefined);
 	});
 
@@ -97,10 +107,10 @@
 <div class={cn('flex min-h-0 flex-col', className)} data-testid="object-image">
 	<Viewport
 		{controller}
-		picture={source.picture}
-		phase={source.phase}
+		picture={matches ? source.picture : undefined}
+		phase={!matches && source.ref?.imageId !== imageId ? 'loading' : source.phase}
 		label={copy.label}
-		class="min-h-48 flex-1"
+		class="min-h-0 flex-1"
 	>
 		{#snippet overlay(frame: ToolFrame)}
 			{#if source.phase === 'ready' && source.shows({ datasetId, imageId }) && marks.length}
@@ -230,24 +240,47 @@
 						</button>
 					</div>
 				{:else}
-					<p class="text-lb-muted" role="status">{copy.loading}</p>
+					{#if placeholder}
+						<img src={placeholder} alt="" class="absolute inset-0 size-full object-contain" />
+					{/if}
+					<p class="text-lb-muted" class:sr-only={!!placeholder} role="status">{copy.loading}</p>
 				{/if}
 			</div>
 		{/snippet}
 	</Viewport>
 	<div
-		class="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-t border-lb-rule bg-lb-surface px-2"
+		class="@container flex min-h-11 shrink-0 flex-wrap items-center justify-center gap-0 border-t border-lb-rule bg-lb-surface px-1"
 		role="toolbar"
 		aria-label={copy.viewTools}
 	>
+		<ActionButton id="zoomOut" variant="quiet" iconOnly>
+			{#snippet icon()}<ZoomOut aria-hidden="true" />{/snippet}
+		</ActionButton>
+		<span class="w-12 text-center text-sm tabular-nums">
+			{Math.round(controller.view.zoom * 100)}%
+		</span>
+		<ActionButton id="zoomIn" variant="quiet" iconOnly>
+			{#snippet icon()}<ZoomIn aria-hidden="true" />{/snippet}
+		</ActionButton>
+		<ActionButton id="togglePan" variant="quiet" iconOnly aria-pressed={controller.panMode}>
+			{#snippet icon()}<Hand aria-hidden="true" />{/snippet}
+		</ActionButton>
 		<ActionButton id="fit" variant="quiet" iconOnly>
 			{#snippet icon()}<Fullscreen aria-hidden="true" />{/snippet}
 		</ActionButton>
 		<ActionButton id="loadOriginalDetail" variant="quiet" iconOnly>
 			{#snippet icon()}<ScanSearch aria-hidden="true" />{/snippet}
 		</ActionButton>
-		<p class="ml-auto px-2 text-sm text-lb-muted" role="status" data-testid="detail-status">
+		<p
+			class={source.detail === 'failed' || source.detail === 'tooLarge'
+				? 'basis-full px-2 text-center text-sm text-lb-warning'
+				: 'min-w-0 flex-1 truncate px-2 text-sm text-lb-muted @max-[720px]:sr-only'}
+			title={detailText}
+			role="status"
+			data-testid="detail-status"
+		>
 			{detailText}
 		</p>
+		{@render tools?.()}
 	</div>
 </div>
