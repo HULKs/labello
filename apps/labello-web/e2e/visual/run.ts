@@ -31,7 +31,7 @@ let stage =
 async function run() {
 	const { values, positionals } = parseArgs({
 		allowPositionals: true,
-		options: { before: { type: 'string' }, dir: { type: 'string' }, 'base-url': { type: 'string' } }
+		options: { before: { type: 'string' }, dir: { type: 'string' } }
 	});
 	const compare = positionals[0] === 'compare';
 	const verify = positionals[0] === 'verify';
@@ -39,7 +39,11 @@ async function run() {
 	const area = positionals.at(-1) as Area;
 	assert(Object.hasOwn(journeys, area));
 	assert(verify === !!values.dir && (verify || compare === !!values.before));
-	const base = values['base-url'] === undefined ? undefined : hostedBase(values['base-url']);
+	// npm records command arguments before validation. Keep the hosting address
+	// out of argv and out of the environment passed to Git, Vite and Chromium.
+	const address = process.env.LABELLO_EVIDENCE_BASE_URL;
+	delete process.env.LABELLO_EVIDENCE_BASE_URL;
+	const base = address === undefined ? undefined : hostedBase(address);
 	stage = 'source checks (use clean worktrees of this clone at distinct commits)';
 	const sources = [
 		...(values.before ? [source(realpathSync(values.before), 'before')] : []),

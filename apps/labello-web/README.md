@@ -878,19 +878,22 @@ for capture and verification.
 
 ```sh
 npm run evidence -- verify inspect --before "$BEFORE" --dir "$BUNDLE"
-npm run evidence -- verify inspect --before "$BEFORE" --dir "$BUNDLE" --base-url "$PUBLIC_BASE"
+LABELLO_EVIDENCE_BASE_URL="$PUBLIC_BASE" npm run evidence -- verify inspect --before "$BEFORE" --dir "$BUNDLE"
 ```
 
-Supply a reviewer-accessible HTTPS directory as `PUBLIC_BASE` to write
-`PR.md` with direct links and `visualEvidence.json` with the corresponding
+Set `PUBLIC_BASE` to a reviewer-accessible HTTPS directory. Pass it through
+`LABELLO_EVIDENCE_BASE_URL` as shown above. Keep the address out of command
+arguments because npm prints them and writes them to its debug logs before
+the runner can validate them. The runner writes `PR.md` with direct links
+and `visualEvidence.json` with the corresponding
 [PR evidence rows](../../docs/verification.md#local-evidence-record). For
 a verified PR head, copy only the reviewed media to `visual/` beside the
 private PR draft and use those rows in its `visualEvidence` array. The PR
 record requires the exact comparison base and head. Keep the capture manifest
 separate from the draft even though both files are named `evidence.json`.
 Use a DNS hostname and simple path segments without credentials, queries or
-fragments. The option also works during capture.
-Repeat it with the same value when verifying a bundle with Markdown.
+fragments. The environment variable also works during capture. Supply the
+same value again when verifying a bundle with Markdown.
 Verification rejects stale commits, missing or extra files, changed hashes,
 mismatched pair metadata and inconsistent gallery or link text. The hashes
 detect accidental changes and do not authenticate the bundle.

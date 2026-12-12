@@ -1,5 +1,16 @@
 import { strict as assert } from 'node:assert';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync
+} from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { screens } from './journeys.ts';
@@ -13,7 +24,7 @@ const host = 'https://artifacts.example.org/labello/run';
 const version = '150.0.0.1';
 
 function fixture(t: TestContext, sources = pair) {
-	const directory = mkdtempSync('/tmp/labello-report-test-');
+	const directory = mkdtempSync('/tmp/labello-evidence-');
 	t.after(() => rmSync(directory, { recursive: true, force: true }));
 	// Only the signature and viewport header matter to the report validator.
 	for (const screen of screens) {
@@ -130,4 +141,66 @@ await test('rejects manifest edits and unsafe host syntax', (t) => {
 		host + '%20'
 	])
 		assert.throws(() => hostedBase(url));
+});
+
+await test('npm keeps accepted and rejected hosting values out of output and debug logs', (t) => {
+	// Use a clean fixture with its own Git lock. The parent suite can already hold the clone lock.
+	const root = mkdtempSync('/tmp/labello-npm-test-');
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const cwd = join(root, 'apps/labello-web');
+	mkdirSync(cwd, { recursive: true });
+	const web = join(import.meta.dirname, '../..');
+	copyFileSync(join(web, 'package.json'), join(cwd, 'package.json'));
+	for (const name of ['node_modules', 'e2e']) symlinkSync(join(web, name), join(cwd, name));
+	const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+	git('init', '-q', root);
+	git('add', '-f', 'package.json', 'node_modules', 'e2e');
+	git(
+		'-c',
+		'user.name=Test',
+		'-c',
+		'user.email=test@example.org',
+		'commit',
+		'--no-gpg-sign',
+		'-qm',
+		'fixture'
+	);
+	const revision = git('rev-parse', 'HEAD');
+
+	for (const valid of [true, false]) {
+		const directory = fixture(t, [{ side: 'after', revision }]);
+		const cache = join(root, '.git', valid ? 'valid' : 'invalid');
+		const logs = join(cache, '_logs');
+		const result = spawnSync(
+			'npm',
+			['run', 'evidence', '--', 'verify', 'inspect', '--dir', directory],
+			{
+				cwd,
+				encoding: 'utf8',
+				timeout: 20000,
+				env: {
+					...process.env,
+					npm_config_cache: cache,
+					npm_config_logs_dir: logs,
+					npm_config_logs_max: '5',
+					LABELLO_EVIDENCE_BASE_URL: valid ? host : host + '?synthetic-probe'
+				}
+			}
+		);
+		const files = readdirSync(logs).filter((name) => name.endsWith('.log'));
+		assert(files.length > 0);
+		for (const output of [
+			result.stdout,
+			result.stderr,
+			...files.map((file) => readFileSync(join(logs, file), 'utf8'))
+		]) {
+			assert(!output.includes('artifacts.example.org'));
+			assert(!output.includes('synthetic-probe'));
+		}
+		assert.equal(result.status, valid ? 0 : 1);
+		const markdown = join(directory, 'PR.md');
+		assert.equal(existsSync(markdown), valid);
+		if (valid)
+			assert(readFileSync(markdown, 'utf8').includes(host + '/after-inspect-desktop-viewer.png'));
+	}
 });
