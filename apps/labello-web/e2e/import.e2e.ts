@@ -169,19 +169,41 @@ test.describe('import from a folder', () => {
 		await expect(page).toHaveURL(/\/datasets\/pitch-frames/);
 	});
 
-	test('Import chosen during the upload waits for it, then runs once', async ({ page }, info) => {
+	test('Import waits for the upload and check before resolving findings', async ({
+		page
+	}, info) => {
 		await page.goto('/datasets/new?scenario=dataAdmin');
-		await page.getByTestId('folder-input').setInputFiles(yoloFolder(info.outputPath('f'), 'p', 30));
+		// Detection enables Import only after upload. Hold both phases so a fast
+		// dry run cannot replace the waiting message before the assertion.
+		const folder = page.getByTestId('folder-input');
+		await expect(folder).toBeAttached();
+		const gate = await page.evaluateHandle(() => {
+			const send = window.fetch.bind(window);
+			const upload = Promise.withResolvers<void>();
+			const check = Promise.withResolvers<void>();
+			window.fetch = async (input, init) => {
+				if (input instanceof Request) {
+					const path = new URL(input.url).pathname;
+					if (path.endsWith('/chunks')) await upload.promise;
+					if (path.endsWith('/dry-run')) await check.promise;
+				}
+				return send(input, init);
+			};
+			return { upload: upload.resolve, check: check.resolve };
+		});
+		await folder.setInputFiles(yoloFolder(info.outputPath('f'), 'p'));
 		await expect(page).toHaveURL(/\/imports\/import-1$/);
 		const view = panel(page);
 		await view.getByRole('textbox', { name: 'Name' }).fill('Pitch frames');
 		await view.getByRole('checkbox', { name: /These labels are ground truth/ }).check();
 		await expect(view.getByRole('progressbar')).toBeVisible();
 		await expect(view.getByText('Import waits for the upload.', { exact: true })).toBeVisible();
+		await gate.evaluate((gate) => gate.upload());
 		await importButton(page).click();
 		await expect(
 			view.getByText('Import starts when the upload and the check finish.')
 		).toBeVisible();
+		await gate.evaluate((gate) => gate.check());
 		// The finding blocks it once checked: the wait ends and says why.
 		await expect(importButton(page)).toHaveAccessibleDescription(
 			'Resolve the findings above to import.',
