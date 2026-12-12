@@ -2014,11 +2014,24 @@ pub(crate) fn verify_cutover_queue(
         .iter()
         .filter(|(_, work)| !work.targets.is_empty())
         .map(|(id, _)| (id, AssignmentKind::Review))
-        .chain(
-            work.migration_passes
-                .keys()
-                .map(|id| (id, AssignmentKind::Annotation)),
-        );
+        .chain(work.migration_passes.iter().map(|(id, pass)| {
+            // A legacy lease can outlive submission. With every visit
+            // resolved and confirmation intact, Review owns the next item.
+            let submitted = pass.unvisited.is_empty()
+                && state.migration_confirmations.contains_key(id)
+                && state
+                    .task_states
+                    .get(id)
+                    .is_some_and(|task| task.status == TaskStatus::Submitted);
+            (
+                id,
+                if submitted {
+                    AssignmentKind::Review
+                } else {
+                    AssignmentKind::Annotation
+                },
+            )
+        }));
     for (task_id, kind) in queues {
         let task = config
             .tasks
