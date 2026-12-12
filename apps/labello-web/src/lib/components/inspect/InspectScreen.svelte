@@ -22,7 +22,6 @@
 	} from '#lib/inspect/filters.js';
 	import { ImageSource } from '#lib/canvas/image-source.svelte.js';
 	import { PanelLeftClose, PanelLeftOpen, Images } from '@lucide/svelte';
-	import { hasScrubber } from '#lib/inspect/timeline.js';
 	import { InspectWindow } from '#lib/inspect/window.svelte.js';
 	import {
 		clampNavigator,
@@ -249,7 +248,11 @@
 	}
 
 	let heading = $state<HTMLElement | null>(null);
-	let results = $state<{ reveal(index: number): void; seek(index: number): void } | null>(null);
+	let results = $state<{
+		reveal(index: number): void;
+		seek(index: number): void;
+		showsScrubber(): boolean;
+	} | null>(null);
 
 	// The image being opened, ahead of the URL, so quick J or K presses step from it.
 	let opening = $state<string | undefined>(undefined);
@@ -526,7 +529,7 @@
 		{#if beside}
 			<NavigatorResizer
 				{railWidth}
-				shared={hasScrubber(location.view, win.total)}
+				shared={results?.showsScrubber() ?? false}
 				value={listWidth}
 				min={listBounds.min}
 				max={listBounds.max}

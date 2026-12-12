@@ -584,8 +584,9 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   column. Opening a grid tile anchors its center at the same screen height
   when the list narrows, within the available scroll range. Dragging the
   separator preserves a visible selection without pulling a scrolled-away
-  selection back into view. The resize grip sits above the position rail
-  when both are present. They share a centered 24 px column with no extra
+  selection back into view. When the grid beside the image overflows, the
+  resize grip sits above the position rail. Otherwise the grip uses the
+  full divider height. They share a centered 24 px column with no extra
   padding beside the thumbnails. Touch-capable devices keep a 44 px column.
   The separator
   resizes the list by pointer or with the arrow keys (Shift for larger steps,

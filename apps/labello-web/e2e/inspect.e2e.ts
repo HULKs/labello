@@ -6,6 +6,48 @@ const results = (page: Page) => page.getByTestId('inspect-results');
 const detail = (page: Page) => page.getByTestId('inspect-detail');
 const count = (page: Page) => page.getByTestId('inspect-count');
 
+async function seedTimeline(page: Page, variant: 'narrow' | 'edge' | 'short') {
+	await page.addInitScript((fixture) => {
+		const send = window.fetch.bind(window);
+		window.fetch = async (input, init) => {
+			const response = await send(input, init);
+			if (
+				!(input instanceof Request) ||
+				!new URL(input.url).pathname.endsWith('/robots/inspect') ||
+				!response.ok
+			)
+				return response;
+			const data = (await response.json()) as InspectionPage;
+			if (fixture === 'short') {
+				return Response.json({
+					...data,
+					items: data.items.slice(0, 12),
+					total: '12',
+					nextCursor: null,
+					navigator: null
+				});
+			}
+			if (fixture === 'narrow') {
+				if (data.navigator)
+					data.navigator.aspectRatios = data.items.map((_, i) => (i === 1 ? 0.05 : 1.5));
+				const preview = data.items[1]!.preview!;
+				preview.marks.push({ kind: 'box', classId: 'ball', bounds: [0.6, 0.2, 0.3, 0.4] });
+				preview.count++;
+			} else {
+				data.items[2]!.preview = {
+					count: 3,
+					marks: [
+						{ kind: 'box', classId: 'robot', bounds: [0.03, 0.03, 0.94, 0.94] },
+						{ kind: 'box', classId: 'ball', bounds: [0, 0.25, 1, 0.5] },
+						{ kind: 'pose', classId: 'ball', points: [[0.5, 0.02, true]], edges: [] }
+					]
+				};
+			}
+			return Response.json(data);
+		};
+	}, variant);
+}
+
 test.describe('inspect', () => {
 	test.use({ viewport: { width: 1440, height: 1000 } });
 
@@ -487,25 +529,7 @@ test.describe('inspect', () => {
 	test('a narrow multi-class tile keeps the marks clear on hover and keyboard focus', async ({
 		page
 	}) => {
-		await page.addInitScript(() => {
-			const send = window.fetch.bind(window);
-			window.fetch = async (input, init) => {
-				const response = await send(input, init);
-				if (
-					!(input instanceof Request) ||
-					!new URL(input.url).pathname.endsWith('/robots/inspect') ||
-					!response.ok
-				)
-					return response;
-				const data = (await response.json()) as InspectionPage;
-				if (data.navigator)
-					data.navigator.aspectRatios = data.items.map((_, i) => (i === 1 ? 0.05 : 1.5));
-				const preview = data.items[1]!.preview!;
-				preview.marks.push({ kind: 'box', classId: 'ball', bounds: [0.6, 0.2, 0.3, 0.4] });
-				preview.count++;
-				return Response.json(data);
-			};
-		});
+		await seedTimeline(page, 'narrow');
 		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
 		const tile = results(page).getByRole('link', { name: 'frame_0002.png' });
 		const marks = tile.getByTestId('thumbnail-marks');
@@ -552,28 +576,7 @@ test.describe('inspect', () => {
 	test('selection and keyboard focus leave edge annotations visible on the last tile in a row', async ({
 		page
 	}) => {
-		await page.addInitScript(() => {
-			const send = window.fetch.bind(window);
-			window.fetch = async (input, init) => {
-				const response = await send(input, init);
-				if (
-					!(input instanceof Request) ||
-					!new URL(input.url).pathname.endsWith('/robots/inspect') ||
-					!response.ok
-				)
-					return response;
-				const data = (await response.json()) as InspectionPage;
-				data.items[2]!.preview = {
-					count: 3,
-					marks: [
-						{ kind: 'box', classId: 'robot', bounds: [0.03, 0.03, 0.94, 0.94] },
-						{ kind: 'box', classId: 'ball', bounds: [0, 0.25, 1, 0.5] },
-						{ kind: 'pose', classId: 'ball', points: [[0.5, 0.02, true]], edges: [] }
-					]
-				};
-				return Response.json(data);
-			};
-		});
+		await seedTimeline(page, 'edge');
 		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0002');
 		const tile = results(page).getByRole('link', { name: 'frame_0003.png' });
 		const canvas = tile.getByTestId('thumbnail-marks');
@@ -605,6 +608,36 @@ test.describe('inspect', () => {
 		await results(page).getByRole('link', { name: 'frame_0002.png' }).press('Tab');
 		await expect(tile).toBeFocused();
 		expect((await pixels()).equals(plain)).toBe(true);
+	});
+
+	test('short split grids keep the full focus frame and share the divider only on overflow', async ({
+		page
+	}) => {
+		await seedTimeline(page, 'short');
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0003');
+		await expect(count(page)).toHaveText('12 images');
+		const tile = results(page).getByRole('link', { name: 'frame_0003.png' });
+		const handle = page.getByRole('separator', { name: 'Image list width' });
+		const rail = page.getByRole('slider', { name: 'Image position' });
+		await results(page).getByRole('link', { name: 'frame_0002.png' }).press('Tab');
+		await expect(tile).toBeFocused();
+		await expect(rail).toHaveCount(0);
+		const edge = (await tile.boundingBox())!;
+		const area = (await results(page).boundingBox())!;
+		const outside = await tile.evaluate((node) => {
+			const style = getComputedStyle(node);
+			return parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+		});
+		expect(outside).toBe(5);
+		expect(area.x + area.width - edge.x - edge.width).toBeGreaterThanOrEqual(outside);
+		expect((await handle.boundingBox())!.height).toBe(area.height);
+		await page.setViewportSize({ width: 1100, height: 320 });
+		await handle.press('Home');
+		await expect(rail).toBeVisible();
+		await expect.poll(async () => (await handle.boundingBox())!.height).toBe(44);
+		await rail.press('End');
+		await expect(rail).toHaveAttribute('aria-valuenow', '12');
+		await expect(results(page).getByRole('link', { name: 'frame_0012.png' })).toBeInViewport();
 	});
 
 	test('gives the open image most of the space and remembers a resized list', async ({ page }) => {

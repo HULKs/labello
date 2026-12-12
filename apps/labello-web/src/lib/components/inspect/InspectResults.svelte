@@ -4,7 +4,7 @@
 	import type { ThumbnailLoader } from '#lib/inspect/thumbnails.svelte.js';
 	import type { InspectView } from '#lib/inspect/filters.js';
 	import type { InspectWindow } from '#lib/inspect/window.svelte.js';
-	import { anchoredScroll, hasScrubber, timeline } from '#lib/inspect/timeline.js';
+	import { anchoredScroll, timeline } from '#lib/inspect/timeline.js';
 	import { createRendererPalette, type RendererPalette } from '#lib/design/palette.js';
 	import { inspect as copy, formatCount } from '#lib/strings/en.js';
 	import { cn } from '#lib/utils.js';
@@ -57,7 +57,8 @@
 	let width = $state(0),
 		height = $state(0);
 	const total = $derived(win.total ?? 0);
-	const rail = $derived(hasScrubber(view, total));
+	// Split grids always have a divider to host the rail, even for short lists.
+	const rail = $derived(view === 'grid' && (beside || total > 24));
 	const padding = $derived(width < 600 ? 8 : 16);
 	// Let outer focus rings paint into the shared rail's empty margin.
 	// Keep the tiles and the rail's pointer target strictly side by side.
@@ -126,6 +127,9 @@
 		if (scroller && width && total && Math.abs(scroller.scrollTop - scrollTop) > 1)
 			scroller.scrollTop = scrollTop;
 	});
+	export function showsScrubber() {
+		return rail && layout.height + inset > height;
+	}
 	export function reveal(index: number) {
 		if (!scroller || index < 0 || index >= total || !width) return;
 		const box = layout.position(index);
@@ -404,7 +408,7 @@
 		{/if}
 	</div>
 
-	{#if rail && layout.height + inset > height}
+	{#if showsScrubber()}
 		<Scrubber
 			shared={beside}
 			{railWidth}

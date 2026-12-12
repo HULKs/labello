@@ -1,4 +1,3 @@
-import type { InspectView } from './filters.js';
 import type { InspectionPage } from '#lib/api/contract.js';
 
 type Groups = NonNullable<InspectionPage['navigator']>['groups'];
@@ -9,10 +8,6 @@ type Grid = {
 	gap: number;
 };
 const minimum = 44;
-
-export function hasScrubber(view: InspectView, total: number | undefined) {
-	return view === 'grid' && (total ?? 0) > 24;
-}
 
 /** Keep the tile center under its old screen position, constrained by the
  * sticky heading and viewport. The scroll container clamps the list ends. */
