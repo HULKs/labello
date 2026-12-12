@@ -261,6 +261,7 @@ boundaries do not waive verification or independent acceptance:
 | Implement and publish | Own scoped fixes through the requested endpoint. A request to open a PR ends at **Awaiting CI**. |
 | Publish a roadmap package | Use the orchestrator's brief and the package decisions, target the integration branch and follow the brief on the CI wait and draft or ready state. |
 | Implement an existing issue end to end | Implement, publish, fix CI failures and hand the green PR to independent review. |
+| Guide changes through merge | Coordinate independent review alongside CI, fix blockers, verify all gates and merge only authorized revisions in dependency order. |
 | Ready an existing draft | Verify exact-head Testing, complete authorized metadata updates and read back the handoff. |
 
 Use [issue implementation](../.agents/skills/labello-implement-issue/SKILL.md)
@@ -342,9 +343,12 @@ Move applicable existing items to `In review` when authorized. Preserve all
 requested reviewers. An integration PR may stay draft after green CI when
 the package brief calls for it.
 
-An independent human or separately instructed verification agent then
-reconstructs the contract from the issue, PR brief or roadmap package, audits
-the final diff and proof bundle, and tries to falsify each claim. The reviewer
+When independent acceptance is in scope, start the review as soon as the draft
+and evidence are available. CI and review can proceed concurrently. This
+does not change the draft state or request GitHub reviewers. An independent
+human or separately instructed verification agent reconstructs the contract
+from the issue, PR brief or roadmap package, audits the final diff and proof
+bundle, and tries to falsify each claim. The reviewer
 may cite the exact-head hosted `Testing` run as evidence for the broad suites
 instead of rerunning them. Review time goes to the source and production-route
 checks those suites miss: focused regressions that distinguish base from head,
@@ -352,6 +356,44 @@ stale responses, account switches, draft recovery and first-frame behavior. High
 the complete applicable transaction, failure, recovery, authorization,
 compatibility, and redaction boundaries. Only after that review and all required
 checks pass may an issue be accepted or closed.
+
+### Combining review and CI
+
+Record the reviewer, PR, base and head SHAs, acceptance matrix, findings,
+limitations and any checks still needed. Return blocking findings immediately.
+A successful independent review with only hosted checks pending may report
+**REVIEW PASSED — CI PENDING**. It cannot authorize readiness or merge.
+
+The reviewer may explicitly make acceptance conditional on successful
+`Testing` covering the recorded revision. The coordinator can record that
+decision as **VERIFIED** only after reading back the same base and head,
+successful `Testing`, all other required checks and the absence of unresolved
+blockers. If review work remains, a required check failed, either revision
+changed or the reviewer gave no such decision, obtain an independent
+re-check. The implementer cannot supply the verdict.
+
+On revision, carry forward the findings and their reproduction steps.
+Inspect the full new merge-base diff and the changes since the last reviewed
+head. Re-test fixes and adjacent failure paths. Reuse earlier observations
+only where the relevant implementation, inputs and assumptions still match.
+Record their source revision and why they apply. A changed base or head
+requires reassessment and applicable verification, including current CI.
+A new reviewer can resume from this record.
+
+For stateful changes, try transitions as well as isolated failures. Examples
+include success followed by an outage and recovery, denial followed by a
+failed retry, and delayed responses after navigation or a change of account.
+Check both the permitted recovery and what must remain inaccessible.
+
+### CI failures
+
+Match a failure notification to the active head and inspect the failing job.
+Distinguish a worker failure from its aggregate `Testing` result. Reproduce
+the failing case with the smallest relevant command, fix the cause and
+verify the affected suite. Retry a transient runner or service failure with
+the reason and prior result recorded. A retry alone cannot resolve an
+unexplained product failure. Track unrelated intermittent failures separately
+with a reproducer when possible. Keep required checks and assertions intact.
 
 ## Repository enforcement
 

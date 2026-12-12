@@ -175,6 +175,9 @@ otherwise report the follow-up needed.
 - Explicit user instructions take precedence over repository and skill
   guidelines. If an instruction requires a pause, name its file and quote the
   applicable rule; distinguish that rule from your interpretation.
+- For multi-item requests, including issue-free batches, use
+  [labello-orchestrate](.agents/skills/labello-orchestrate/SKILL.md).
+  The coordinator owns dependency order, integration and consolidated updates.
 - Before orchestrating multiple issues, delegating implementation tracks, or
   testing stacked PRs together, read
   [`docs/parallel-development.md`](docs/parallel-development.md). It owns track
@@ -303,11 +306,28 @@ the PR's exact current head SHA and the authorized handoff is complete. Follow
 `docs/verification.md` for assignments and project transitions. Preserve
 existing reviewer requests; agents do not add or remove requested reviewers.
 
+For authorized acceptance, start independent review while CI runs. Follow the
+[review gates](docs/verification.md#artifact-safety-and-review-gates) for
+provisional verdicts and re-checks after revisions.
 Independent acceptance belongs to a human or separately instructed verification
 agent who audits the original requirements, final diff, and evidence. The
 implementer cannot provide that decision. Merging, closing issues, and marking
 work accepted require both the CI and independent-review gates plus user
 authorization for those actions.
+
+## Updating a checkout
+
+- Fetch the intended upstream and inspect divergence and local changes first.
+  Fast-forward a clean branch when possible. For an authorized update of a
+  diverged branch with only unpublished local commits, prefer rebasing those
+  commits onto the fetched tip. Preserve local changes and merge topology.
+  Never rewrite published history without explicit authorization.
+- Use temporary integration branches for test merges. Prefer squash merges
+  for authorized PR merges when supported and consistent with the target.
+- Restart uses the existing build. For an update and rebuild, update the
+  intended checkout first, use its configured development build and restart
+  procedure, then check API health, the frontend and the running source SHA
+  against the intended revision when the build exposes it.
 
 ## Commits
 
