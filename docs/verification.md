@@ -120,8 +120,10 @@ on the first run.
 
 #### Hosted web checks
 
-The plan compares the pull request merge commit to its base parent. A depth
-of two includes both commits. If the plan selects `web`, the required
+The plan checks out the pull request merge commit with both parents and
+compares it to its first parent, the target revision used for that merge.
+The event payload can name an older base after the target branch advances.
+Planning fails if either parent is unavailable. If the plan selects `web`, the required
 `Testing` job waits for all ten matrix jobs. A failed shard fails the matrix
 and leaves the other jobs running. Each runner checks out the same revision,
 runs `npm ci` and installs Chromium when needed. Reproduce one job with

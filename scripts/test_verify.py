@@ -3,6 +3,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -77,6 +78,31 @@ class VerificationPlan(unittest.TestCase):
         self.cmd("git", "rm", self.docs)
         self.commit()
         self.assert_plan("docs", baseline="false", web="false")
+
+    def test_plan_uses_checked_out_merge_when_event_base_is_stale(self):
+        stale = self.cmd("git", "rev-parse", "HEAD")[0]
+        self.cmd("git", "checkout", "-qb", "topic")
+        self.cmd("git", "rm", "-q", self.docs)
+        self.commit()
+        self.cmd("git", "checkout", "-qb", "integration", stale)
+        self.cmd("git", "rm", "-q", self.web)
+        self.commit()
+        self.cmd("git", "-c", "user.name=Tester", "-c", "user.email=test@example.org",
+                 "merge", "-q", "--no-edit", "topic")
+
+        workflow = (Path(__file__).parents[1] / ".github/workflows/ci.yml").read_text()
+        plan = workflow.split("\n  plan:\n")[1].split("\n  formatting:\n")[0]
+        depth = re.search(r"fetch-depth: (\d+)", plan).group(1)
+        script = textwrap.dedent(plan.split("id: plan\n")[1].split("run: |\n")[1])
+        with tempfile.TemporaryDirectory() as temp:
+            checkout = Path(temp) / "checkout"
+            self.cmd("git", "clone", "-q", "--depth", depth, "--no-tags",
+                     self.root.as_uri(), str(checkout))
+            output = Path(temp) / "outputs"
+            subprocess.run(["bash", "-e", "-c", script], cwd=checkout, check=True,
+                           env={**os.environ, "CI_BASE_SHA": stale, "GITHUB_OUTPUT": str(output)})
+            # Only the topic's docs deletion belongs to the PR, not the base's web deletion.
+            self.assertEqual(output.read_text().splitlines(), ["baseline=false", "web=false"])
 
     def web_stage(self, stage, fail=""):
         # Exercise the actual dispatch and wait logic without building in the audit job.

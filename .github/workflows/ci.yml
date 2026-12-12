@@ -26,7 +26,6 @@ jobs:
       - name: Check out pull request
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          # The pull_request merge commit and its parents include CI_BASE_SHA.
           fetch-depth: 2
 
       - name: Audit verification contract
@@ -34,7 +33,12 @@ jobs:
 
       - name: Select verification stages
         id: plan
-        run: ./scripts/verify.sh ci "$CI_BASE_SHA" plan >> "$GITHUB_OUTPUT"
+        run: |
+          # The event base can lag the checked-out merge. Require both parents
+          # and measure the PR against the target actually used for this run.
+          git rev-parse --verify HEAD^2 >/dev/null
+          CI_BASE_SHA=$(git rev-parse --verify HEAD^1)
+          ./scripts/verify.sh ci "$CI_BASE_SHA" plan >> "$GITHUB_OUTPUT"
 
   formatting:
     name: Formatting
