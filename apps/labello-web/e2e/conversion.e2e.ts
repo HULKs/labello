@@ -16,6 +16,15 @@ const canvas = (page: Page) => page.getByRole('application', { name: 'Annotation
 const blur = (page: Page) =>
 	page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
+async function openConversionPanel(page: Page) {
+	await page.goto(automation);
+	const panel = page.getByTestId('conversion-panel');
+	// A shard can start here with a cold Vite server. Wait for the route to
+	// mount before starting the preview and interaction assertions.
+	await expect(panel).toBeVisible({ timeout: 15_000 });
+	return panel;
+}
+
 async function open(page: Page, route: string, link: string) {
 	await page.goto(`/datasets/robots/${route}?scenario=workbench`);
 	await page.getByRole('link', { name: link }).click();
@@ -39,8 +48,7 @@ test.describe('conversion panel', () => {
 	test('fills in the workflows, names what blocks it, and starts into a new workflow', async ({
 		page
 	}) => {
-		await page.goto(automation);
-		const panel = page.getByTestId('conversion-panel');
+		const panel = await openConversionPanel(page);
 		await expect(panel.getByLabel('Boxes from')).toHaveValue('robot-boxes');
 		await expect(panel.getByLabel('Poses go to')).toHaveValue('robot-pose');
 		await expect(panel.getByTestId('conversion-blockers')).toContainText(
@@ -72,8 +80,7 @@ test.describe('conversion panel', () => {
 	});
 
 	test('shows the new count when the boxes changed', async ({ page }) => {
-		await page.goto(automation);
-		const panel = page.getByTestId('conversion-panel');
+		const panel = await openConversionPanel(page);
 		await panel.getByLabel('Poses go to').selectOption({ label: 'A new workflow' });
 		const start = panel.getByRole('button', { name: 'Start conversion' });
 		await expect(start).toHaveAttribute('aria-disabled', 'false');
@@ -87,8 +94,7 @@ test.describe('conversion panel', () => {
 	});
 
 	test('a start without an answer stays open until the server answers for it', async ({ page }) => {
-		await page.goto(automation);
-		const panel = page.getByTestId('conversion-panel');
+		const panel = await openConversionPanel(page);
 		await panel.getByLabel('Poses go to').selectOption({ label: 'A new workflow' });
 		const start = panel.getByRole('button', { name: 'Start conversion' });
 		const id = panel.getByLabel('New workflow ID');
@@ -222,8 +228,8 @@ for (const viewport of viewports) {
 			deviceScaleFactor: viewport.deviceScaleFactor
 		});
 		test('the conversion panel fits', async ({ page }, testInfo) => {
-			await page.goto(automation);
-			await expect(page.getByTestId('conversion-blockers')).toBeVisible();
+			const panel = await openConversionPanel(page);
+			await expect(panel.getByTestId('conversion-blockers')).toBeVisible();
 			expect(
 				await page.evaluate(contentOverflow, '[data-testid="conversion-panel"]')
 			).toBeLessThanOrEqual(0);
