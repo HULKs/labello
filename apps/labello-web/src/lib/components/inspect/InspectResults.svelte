@@ -62,7 +62,8 @@
 	const groups = $derived(
 		view === 'grid' && sort === 'status' ? (win.navigator?.groups ?? []) : []
 	);
-	const header = $derived(groups.length ? 44 : 0);
+	const wideTable = $derived(view === 'table' && !compactTable);
+	const header = $derived(groups.length || wideTable ? 44 : 0);
 	const layout = $derived(
 		timeline(
 			total,
@@ -71,8 +72,10 @@
 			view === 'grid' ? { groups, header, gap, ratios: win.navigator?.aspectRatios } : undefined
 		)
 	);
-	const inset = $derived(view === 'grid' && !header ? padding : 0);
-	const first = $derived(layout.at(scrollTop - inset));
+	// Grid headings are part of the virtual layout. Table rows start below
+	// the table margin and sticky column headers.
+	const inset = $derived(wideTable ? 16 + header : header ? 0 : padding);
+	const first = $derived(layout.at(scrollTop + header - inset));
 	const last = $derived(layout.at(scrollTop + height - inset, true));
 	const start = $derived(layout.at(scrollTop - inset - 2 * rowHeight));
 	const end = $derived(layout.at(scrollTop + height - inset + 2 * rowHeight, true));
@@ -80,7 +83,7 @@
 		Array.from({ length: Math.max(0, end - start + 1) }, (_, i) => start + i)
 	);
 	const headings = $derived(
-		header
+		groups.length
 			? layout.sections.filter(
 					(s) => s.bottom >= scrollTop - rowHeight && s.top <= scrollTop + height + rowHeight
 				)
@@ -149,7 +152,11 @@
 	export function seek(index: number) {
 		if (!scroller || index < 0 || index >= total) return;
 		scroller.scrollTop =
-			index === total - 1 ? layout.height + inset : layout.position(index).top - header;
+			index === total - 1
+				? layout.height + inset
+				: index === 0
+					? 0
+					: layout.position(index).top + inset - header;
 		scroll();
 		target = index + 1;
 	}
@@ -157,7 +164,14 @@
 	$effect(() => {
 		const index = focusIndex;
 		const next = layout;
-		if (!width || !height || !total) return;
+		// A reset clears the result count before the next query loads. Only
+		// carry a jump across reflows within the same result set.
+		if (!total) {
+			target = undefined;
+			previousLayout = undefined;
+			return;
+		}
+		if (!width || !height) return;
 		untrack(() => {
 			if (index >= 0) {
 				target = undefined;
@@ -292,7 +306,11 @@
 			>
 				<caption class="sr-only">{copy.tableCaption}</caption>
 				<thead class="sticky top-0 z-10 bg-lb-surface">
-					<tr aria-rowindex={1} class="h-11 border-b border-lb-edge text-sm text-lb-muted">
+					<tr
+						aria-rowindex={1}
+						style:height="{header}px"
+						class="border-b border-lb-edge text-sm text-lb-muted"
+					>
 						<th scope="col" class="w-[34%] px-2 font-semibold">{copy.columns.image}</th>
 						<th scope="col" class="px-2 font-semibold">{copy.columns.imageId}</th>
 						{#each adminHeaders as header (header)}

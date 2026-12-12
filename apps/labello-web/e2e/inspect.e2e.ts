@@ -64,6 +64,35 @@ test.describe('inspect', () => {
 		await expect(results(page).getByRole('link', { name: 'frame_0101.png' })).toBeInViewport();
 	});
 
+	test('resets the scrubber after a jump when filters shrink the result set', async ({ page }) => {
+		await page.setViewportSize({ width: 1288, height: 540 });
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
+		const slider = page.getByRole('slider', { name: 'Image position' });
+		await expect(count(page)).toHaveText('96 images');
+		await page.getByRole('button', { name: 'Jump to image' }).click();
+		const input = page.getByRole('spinbutton', { name: 'Image position' });
+		await input.fill('78');
+		await input.press('Enter');
+		await expect(slider).toHaveAttribute('aria-valuenow', '78');
+		await page.getByLabel('Status', { exact: true }).selectOption('pending');
+		await expect(count(page)).toHaveText('27 images');
+		await expect(slider).toHaveAttribute('aria-valuetext', '1 / 27');
+		await slider.press('ArrowDown');
+		await expect(slider).toHaveAttribute('aria-valuenow', '2');
+		await page.getByRole('button', { name: 'Clear filters' }).click();
+		await expect(slider).toHaveAttribute('aria-valuetext', '1 / 96');
+	});
+
+	test('restores visible table focus after closing a distant deep link', async ({ page }) => {
+		await page.goto('/datasets/ds/inspect?scenario=claimed&view=table&image=img-0210');
+		const viewer = detail(page);
+		await expect(viewer.getByRole('heading', { name: 'frame_0210.png' })).toBeVisible();
+		await viewer.getByRole('button', { name: 'Close image' }).click();
+		const restored = results(page).getByRole('link', { name: 'frame_0210.png' });
+		await expect(restored).toBeFocused();
+		await expect(restored).toBeInViewport({ ratio: 1 });
+	});
+
 	test('filters by status and shows data-admin columns only to data admins', async ({ page }) => {
 		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&view=table');
 		await expect(page.getByRole('columnheader', { name: 'Path' })).toBeVisible();
