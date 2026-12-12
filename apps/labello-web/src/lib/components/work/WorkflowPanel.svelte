@@ -55,7 +55,7 @@
 		/** A recheck is in flight. */
 		checking?: boolean;
 		oncheck?: () => void;
-		focus?: { taskId: string; percent: number };
+		focus?: { taskId: string; percent: number; pass?: WorkPass };
 		palette: RendererPalette;
 		onopen: (selection: WorkflowSelection, event: MouseEvent) => void;
 		class?: string;
@@ -79,8 +79,8 @@
 		return rest.length ? [...byClass, { classId: '', name: '', tasks: rest }] : byClass;
 	});
 
-	const opportunity = (taskId: string) =>
-		choices?.workflows.find((entry) => entry.taskId === taskId);
+	const opportunity = (taskId: string, pass: WorkPass) =>
+		choices?.workflows.find((entry) => entry.taskId === taskId && entry.leadingPass === pass);
 
 	function href(task: SchemaTask, pass: WorkPass) {
 		return `${resolve(route, { datasetId })}${workflowQuery({ taskId: task.taskId, variant: pass })}`;
@@ -117,12 +117,11 @@
 				</h3>
 			{/if}
 			{#each group.tasks as task (task.taskId)}
-				{@const counts = opportunity(task.taskId)}
 				{@const current = selection?.taskId === task.taskId}
 				{@const overviewOpen = !!stateOf(task.taskId, 'overview')?.available}
 				{@const boost = kind === 'annotation' && focus?.taskId === task.taskId ? focus : undefined}
 				{@const objectsClosed = closed(task.taskId, 'objects')}
-				<div class="flex flex-col gap-2 rounded-panel p-2" class:boosted={!!boost}>
+				<div class="flex flex-col gap-2 rounded-panel p-2" class:boosted={!!boost && !boost.pass}>
 					<div class="flex items-center gap-2">
 						{#if task.kindId === 'skeleton'}
 							<Bone class="size-4 shrink-0 text-lb-muted" aria-hidden="true" />
@@ -136,20 +135,12 @@
 							<span
 								id="focus-{task.taskId}"
 								role="img"
-								aria-label={copy.boost(boost.percent)}
-								class="shrink-0 text-lb-warning"
+								aria-label={copy.boost(boost.percent, boost.pass)}
+								title={copy.boost(boost.percent, boost.pass)}
+								class="flex shrink-0 items-center gap-1 text-sm font-medium text-lb-warning"
 							>
 								<Zap class="size-4 fill-current" aria-hidden="true" />
-							</span>
-						{/if}
-						{#if counts}
-							<span
-								class="ml-auto flex shrink-0 items-center gap-1.5 text-sm font-medium text-lb-muted tabular-nums"
-								role="img"
-								aria-label={copy.images(counts.availableImages)}
-							>
-								<Images class="size-4" aria-hidden="true" />
-								{formatCount(counts.availableImages)}
+								{#if boost.pass}{copy.title(boost.pass)}{/if}
 							</span>
 						{/if}
 					</div>
@@ -162,6 +153,8 @@
 							{@const here = current && selection?.variant === pass}
 							{@const shut = closed(task.taskId, pass)}
 							{@const history = stateOf(task.taskId, pass)}
+							{@const counts =
+								history?.available === false ? undefined : opportunity(task.taskId, pass)}
 							{@const recommended = pass === 'overview' && overviewOpen && !!objectsClosed}
 							{@const reason = shut
 								? (copy.passClosed[shut.reason ?? 'unavailable'] ?? copy.passClosed.unavailable)
@@ -169,7 +162,13 @@
 									? copy.passHistory(pass)
 									: undefined}
 							{@const reasonId = `why-${task.taskId}-${pass}`}
-							{@const described = [boost && `focus-${task.taskId}`, reason && reasonId]
+							{@const rewarded = boost && (!boost.pass || boost.pass === pass)}
+							{@const countId = `count-${task.taskId}-${pass}`}
+							{@const described = [
+								rewarded && `focus-${task.taskId}`,
+								reason && reasonId,
+								counts && countId
+							]
 								.filter(Boolean)
 								.join(' ')}
 							{#if reason}
@@ -181,6 +180,7 @@
 									role="link"
 									tabindex="0"
 									aria-disabled="true"
+									class:boosted={boost?.pass === pass}
 									aria-describedby={described || undefined}
 									aria-label={`${task.name}, ${copy.title(pass)}`}
 									class="flex min-h-11 cursor-not-allowed items-center justify-center gap-1 rounded-control border border-dashed border-lb-rule font-medium text-lb-muted"
@@ -193,6 +193,7 @@
 								<a
 									href={href(task, pass)}
 									aria-current={here ? 'page' : undefined}
+									class:boosted={boost?.pass === pass}
 									aria-describedby={described || undefined}
 									aria-label={`${task.name}, ${copy.title(pass)}`}
 									onclick={(event) => {
@@ -202,7 +203,7 @@
 										onopen({ datasetId, taskId: task.taskId, kind, variant: pass }, event);
 									}}
 									class={cn(
-										'flex min-h-11 items-center justify-center gap-1 rounded-control border font-semibold transition-colors',
+										'flex min-h-11 flex-wrap items-center justify-center gap-x-1 rounded-control border font-semibold transition-colors',
 										here
 											? 'border-transparent bg-lb-signal text-lb-signal-ink hover:bg-lb-signal-hover'
 											: recommended
@@ -214,6 +215,16 @@
 										<Check class="size-4 shrink-0" strokeWidth={2.5} aria-hidden="true" />
 									{/if}
 									{copy.title(pass)}
+									{#if counts}
+										<span
+											aria-hidden="true"
+											class="inline-flex items-center gap-0.5 text-sm font-medium tabular-nums"
+										>
+											<Images class="size-3.5" />
+											{formatCount(counts.availableImages)}
+										</span>
+										<span hidden id={countId}>{copy.images(counts.availableImages)}</span>
+									{/if}
 								</a>
 								<!-- eslint-enable svelte/no-navigation-without-resolve -->
 							{/if}
@@ -245,7 +256,7 @@
 	.boosted {
 		--gold: var(--lb-state-warning);
 		position: relative;
-		background: linear-gradient(
+		background-image: linear-gradient(
 			110deg,
 			color-mix(in srgb, var(--gold) 13%, transparent),
 			transparent

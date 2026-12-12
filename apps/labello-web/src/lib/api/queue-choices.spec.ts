@@ -1,19 +1,52 @@
 import { describe, expect, it } from 'vitest';
 import { decodeQueueChoices, decodeWorkAvailability } from './decode.js';
+import { workspace } from '../strings/en.js';
 import fixture from '../../../../../crates/labello-contract/fixtures/queue-choices.json';
 
-it('retains the recommendation reason separately from availability and review demand', () => {
-	const choices = decodeQueueChoices(fixture);
-	expect(choices.suggestionReason).toBe('lastWorkflow');
-	expect(choices.workflows.find((row) => row.taskId === choices.suggestedTaskId)).toMatchObject({
-		availableImages: 12,
-		lastWorkflowImages: 12,
-		needsReviewNext: 12
+it('identifies the exact pass and reports available, last-workflow and review counts separately', () => {
+	const choices = decodeQueueChoices({
+		...fixture,
+		workflows: [
+			{ ...fixture.workflows[0], leadingPass: 'objects' },
+			{ ...fixture.workflows[0], lastWorkflowImages: 3 }
+		]
 	});
+	const next = choices.workflows.find(
+		(row) => row.taskId === choices.suggestedTaskId && row.leadingPass === choices.suggestedPass
+	)!;
+	expect(workspace.switchSuggestion.switchTo(next.name, next.leadingPass)).toBe(
+		'Switch to Pose, Overview'
+	);
+	expect(choices.suggestionReason).toBe('lastWorkflow');
+	expect(next).toMatchObject({ availableImages: 12, lastWorkflowImages: 3, needsReviewNext: 12 });
 	expect(
 		decodeQueueChoices({ ...fixture, suggestionReason: undefined }).suggestionReason
 	).toBeUndefined();
 	expect(() => decodeQueueChoices({ ...fixture, suggestionReason: 'unknown' })).toThrow();
+});
+
+it('rejects partial, unknown or unmatched switch targets and impossible counts', () => {
+	for (const change of [
+		{ suggestedTaskId: null },
+		{ suggestedPass: null },
+		{ suggestedPass: 'later' },
+		{ suggestedPass: 'objects' },
+		{ suggestedTaskId: 'other' },
+		{ workflows: [{ ...fixture.workflows[0], lastWorkflowImages: 13 }] },
+		{ workflows: [{ ...fixture.workflows[0], availableImages: 0 }] }
+	]) {
+		expect(() => decodeQueueChoices({ ...fixture, ...change })).toThrow();
+	}
+	expect(
+		decodeQueueChoices({ ...fixture, suggestedTaskId: null, suggestedPass: null }).suggestedPass
+	).toBeNull();
+});
+
+it('keeps the active suggestion identity for retries, never for exhaustion', () => {
+	const active = { ...fixture, exhausted: false, suggestionId: 'offer-1' };
+	expect(decodeQueueChoices(active).suggestionId).toBe('offer-1');
+	expect(() => decodeQueueChoices({ ...active, exhausted: true })).toThrow();
+	expect(() => decodeQueueChoices({ ...active, suggestionId: 42 })).toThrow();
 });
 
 it('retains the exact previous review for an unavailable pass', () => {

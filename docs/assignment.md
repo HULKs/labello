@@ -11,6 +11,22 @@ Prepared queues default to two future assignments in addition to current work.
 Dataset administrators configure their target size. Availability is advisory;
 prefetch claims account for outstanding assignments before reserving more work.
 
+When a client supplies its next reservation with a confirmation, storage can
+display a different Overview if confirming it would finish an entire image.
+This applies within the selected task, role and pass to final annotation without
+review and to review approval. A reservation that already meets that condition
+or carries a pending draft keeps its place. Forward history takes precedence.
+
+The terminal Overview may already be reserved by this tab or newly available.
+Storage checks eligibility again, including review independence and live lease
+ownership. A fresh claim opens and displays together. Only the displayed lease
+leaves the prepared queue, so the remaining reservations keep their order and
+the queue stays bounded. A confirmation retry never advances twice.
+On the oldest-first turn the prepared head keeps its place. The next fresh
+lease still goes through normal oldest-first selection. A takeover received
+before the display response prevents the browser from installing that stale
+lease and triggers a new read of current ownership.
+
 For controls and the user sequence, see [annotation and review](annotation.md).
 
 ## Objects and Overview
@@ -101,37 +117,65 @@ fallback-exception metadata retroactively.
 
 ## Completion balance
 
-New and existing datasets use whole-image completion order. Within the selected
-queue, foreground and prepared claims prefer the image with the fewest enabled
-workflows left. Ties go to a terminal Overview, then fewer remaining Objects
-and Overview items in this workflow, then image ID. Images outside full coverage
-come last. A worker keeps their displayed item. A valid resume or retry takes
-precedence over choosing a new image.
+A valid resume or retry takes precedence over a fresh claim. A worker keeps
+their displayed item. New claims stay in the selected task, pass and role.
+All roles rank the same full-coverage images using enabled workflows and
+completion evidence. A lease is a sign of activity, never completion.
 
-Annotation and review have separate rankings. For each workflow, sample the
-first eight distinct available images across both passes in claim order.
-Each contributes `1 / 4^(d-1)` for `d` remaining workflows, divided by its
-remaining items in this workflow's current role. Annotation requiring approval
-contributes half as much. Outside-full-coverage images contribute zero.
-The sample excludes live leases on the same workflow and image. Object claims
-still allow different workers to hold independent objects.
+1. Prefer an Overview that can finish the entire image. Within full coverage,
+   leave blocked images and work that would use an indispensable Overview
+   reviewer for later when another choice exists.
+2. Prefer the leading 32 unblocked images. Order them by fewest remaining
+   workflows, estimated reviewer capacity, then lowest combined effort. Count
+   pending Objects and one Overview per remaining workflow. For annotation
+   requiring approval, estimate another pass over those items. Prefer active
+   images on ties, then the oldest outstanding task update (dataset creation
+   for untouched tasks), item priority and image ID.
+3. On every 32nd new lease, use the oldest outstanding update first within
+   full coverage. The cadence is process-local. Displays and retries do not
+   advance it. Claims outside the leading set remain available. Excluded
+   coverage comes last.
 
-At an item boundary, an alternative must exceed 1.5 times the current yield
-and the worker must have confirmed the configured number of items. **Items
-before suggesting a switch** defaults to 8 and accepts 1 through 32. Displaying
-work in another workflow or choosing **Stay here** starts another dwell.
-Confirmation retries count once. These counters live in the authenticated
-session separately for each workspace, dataset and role. Leaving the workflow,
-losing the displayed lease through release, takeover, expiry or revocation, or
-reaching the idle lease deadline clears that focus. Manual switches remain available.
-When the queue runs out, **Continue with other workflows** controls whether
-the client names and opens the next workflow or offers a one-click switch.
-The switch suggestion explains the ranking without showing queue counts.
-During active work the alternative has a higher expected yield. At exhaustion
-the suggestion highlights a workflow that is the only one left on at least
-one available image, otherwise explains completion priority for a positive
-score. If all scores are zero it only reports that work is available.
-The workflow panel still shows available image counts.
+Review capacity uses current grants and contributions. Each remaining approval
+workflow needs a different noncontributor for Overview. Reviewers who handle
+Objects become contributors, so they cannot also cover those Overviews.
+If only one reviewer can be spared, that person must be eligible for every
+pending Object. Capacity estimates whether work can finish. It does not
+reserve reviewers or decide access. The ordinary independence and fallback
+checks still apply.
+
+Annotation and review have separate rankings. Suggestions and the
+[focus score](scoring.md) sample the first eight distinct unreserved images
+in claim order **per pass**. Each contributes `1 / 4^(d-1)` for `d` remaining
+workflows, divided by its remaining items in the current role. Annotation
+requiring approval contributes half as much. A nonterminal image outside
+the leading set, or one that would use an indispensable Overview reviewer, has
+half weight. Blocked images and those outside full coverage have zero weight.
+The sample excludes live leases on the same workflow and image. Different
+workers can still hold independent objects.
+
+At a confirmation boundary, Labello compares alternatives with the selected
+pass once the worker has confirmed enough assignments in that pass. The other
+pass of the same workflow takes priority if its yield exceeds 1.25 times the
+selected pass's yield. Otherwise, a pass in a different workflow must exceed
+1.5 times that yield. Equality at either threshold does not qualify.
+
+**Confirmed assignments before suggesting a switch** defaults to 8 and accepts
+1 through 32. Each confirmed object or Overview counts once. Skips and retries
+add nothing. Switching passes or workflows, or choosing **Stay here**, starts
+a new count. A delayed or retried **Stay here** applies only to the original
+suggestion. Later confirmations still count toward the next one.
+The authenticated session keeps separate counts by workspace,
+dataset and role. Leaving, losing the displayed lease through release,
+takeover, expiry or revocation, or reaching the idle lease deadline clears
+that focus.
+
+When the selected pass runs out, Labello immediately offers the other pass
+of the same workflow if it has unreserved work, then considers other workflows.
+The suggestion names the pass and explains its priority. Counts stay in the
+workflow panel. **Continue with other workflows** opts into opening the suggestion
+automatically only when the pass is empty. A suggestion never interrupts a
+displayed assignment. Manual switching and eligible review history remain available.
 
 The legacy `imbalance` window is readable for rollback. Neither field gates
 foreground claims, prefetch, review independence or availability.

@@ -377,7 +377,8 @@ export function statsHandlers(options: StatsOptions): HttpHandler[] {
 					? {
 							taskId: 'robot-pose',
 							boostPercent: 25,
-							ruleVersion: 2,
+							ruleVersion: 3,
+							pass: 'overview' as const,
 							startsAt: '2026-06-02T09:40:00Z',
 							endsAt: '2026-06-02T10:00:00Z'
 						}

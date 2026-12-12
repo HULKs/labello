@@ -119,79 +119,92 @@ pub(super) async fn queue_choices(
     let tab = workspace(&headers, &req.selection.workspace_token)?;
     let dataset = req.selection.dataset_id.clone();
     let repo = state.repo(&dataset.as_str().into())?;
+    let pass = req.selection.variant;
     let selected = selection(req.selection)?;
     let mut queues = repo
         .role_queues(&actor.user_id, selected.kind.clone())
         .await?;
     let task = selected.task_id.as_str();
-    if !queues
+    let selected_pass = queues
         .passes
         .iter()
-        .any(|p| p.selection.task_id == selected.task_id)
-    {
-        return Err(ApiError::BadRequest("unknown workflow".into()));
-    }
+        .find(|p| p.selection == selected)
+        .ok_or_else(|| ApiError::BadRequest("unknown workflow".into()))?;
+    let exhausted = !selected_pass.available;
     queues.opportunities.sort_by(|(a_score, a), (b_score, b)| {
         b_score
             .cmp(a_score)
             .then_with(|| (b.task_id == task).cmp(&(a.task_id == task)))
             .then_with(|| a.task_id.cmp(&b.task_id))
     });
-    let ready = state.server_store.with_queue(
-        &session_token(&headers).ok_or(ApiError::SessionExpired)?,
-        &dataset,
-        selected.kind == AssignmentKind::Review,
-        &tab.0,
-        |q| q.consider(task, queues.switch_dwell, req.stay_here),
-    )?;
     let zero = labello_domain::QueueYield::default();
     let current = queues
         .opportunities
         .iter()
-        .find(|(_, q)| q.task_id == task)
+        .find(|(_, q)| q.task_id == task && q.leading_pass == pass)
         .map_or(&zero, |(score, _)| score);
-    let exhausted = !queues
-        .passes
-        .iter()
-        .any(|p| p.available && p.selection.task_id == selected.task_id);
     let continue_with_other_workflows = state
         .preferences
         .load(&actor.user_id)
         .await?
         .is_some_and(|p| p.continue_with_other_workflows);
-    let suggestion = queues
-        .opportunities
-        .first()
-        .filter(|(score, best)| {
-            best.task_id != task && (exhausted || (ready && current.warrants_switch_to(score)))
-        })
-        .map(|(score, best)| {
-            // Describe the same ranked sample that triggered the switch. An
-            // exhausted queue may suggest work even when every score is zero.
-            let reason = if !exhausted {
-                SuggestionReason::HigherYield
-            } else if best.last_workflow_images > 0 {
-                SuggestionReason::LastWorkflow
-            } else if score > &zero {
-                SuggestionReason::CompletionPriority
-            } else {
-                SuggestionReason::Available
-            };
-            (best.task_id.clone(), reason)
-        });
-    let (suggested_task_id, suggestion_reason) = suggestion.unzip();
+    // Keep the worker on the same task when the other pass is worthwhile,
+    // even if another task has a higher absolute yield.
+    let (suggestion, suggestion_id) = state.server_store.with_queue(
+        &session_token(&headers).ok_or(ApiError::SessionExpired)?,
+        &dataset,
+        selected.kind == AssignmentKind::Review,
+        &tab.0,
+        |q| {
+            if let Some(id) = req.dismissed_suggestion_id.as_deref()
+                && q.stay(task, selected.variant, id)
+            {
+                repo.record_suggestion_response(false);
+            }
+            if req.stay_here {
+                return (None, None);
+            }
+            let ready = q.consider(task, selected.variant, queues.switch_dwell);
+            let suggestion = queues
+                .opportunities
+                .iter()
+                .find(|(score, row)| {
+                    row.task_id == task
+                        && row.leading_pass != pass
+                        && (exhausted || (ready && current.warrants_pass_switch_to(score)))
+                })
+                .or_else(|| {
+                    queues.opportunities.iter().find(|(score, row)| {
+                        row.task_id != task
+                            && (exhausted || (ready && current.warrants_switch_to(score)))
+                    })
+                });
+            let id = (suggestion.is_some() && !exhausted).then(|| q.offered());
+            (suggestion, id)
+        },
+    )?;
+    let suggested_task_id = suggestion.map(|(_, q)| q.task_id.clone());
+    let suggested_pass = suggestion.map(|(_, q)| q.leading_pass);
+    let suggestion_reason = suggestion.map(|(score, best)| {
+        if !exhausted {
+            SuggestionReason::HigherYield
+        } else if best.last_workflow_images > 0 {
+            SuggestionReason::LastWorkflow
+        } else if score > &zero {
+            SuggestionReason::CompletionPriority
+        } else {
+            SuggestionReason::Available
+        }
+    });
     let previous_review = if selected.kind == AssignmentKind::Review
-        && queues.passes.iter().any(|pass| {
-            pass.selection == selected
-                && !pass.available
-                && !matches!(
-                    pass.reason,
-                    Some(
-                        labello_domain::WorkflowUnavailableReason::WorkflowDisabled
-                            | labello_domain::WorkflowUnavailableReason::ReviewDisabled
-                    )
-                )
-        }) {
+        && exhausted
+        && !matches!(
+            selected_pass.reason,
+            Some(
+                labello_domain::WorkflowUnavailableReason::WorkflowDisabled
+                    | labello_domain::WorkflowUnavailableReason::ReviewDisabled
+            )
+        ) {
         repo.workflow_history(&actor.user_id, &selected)
             .await?
             .into_iter()
@@ -207,7 +220,9 @@ pub(super) async fn queue_choices(
         previous_review,
         workflows: queues.opportunities.into_iter().map(|(_, q)| q).collect(),
         suggested_task_id,
+        suggestion_id,
         suggestion_reason,
+        suggested_pass,
         exhausted,
         continue_with_other_workflows,
     }))
@@ -431,7 +446,7 @@ pub(super) async fn display(
         .display_workspace_item(&c.actor.user_id, c.context(), &c.lease())
         .await?;
     c.update_dwell(&state, &headers, |q, task, id| {
-        q.display(task, id);
+        q.display(task, item.item.variant(), id);
         q.focus = item.display_focus.take();
     })?;
     Ok(Json(project(item)))
@@ -480,14 +495,32 @@ pub(super) async fn leave(
     let repo = state.repo(&s.dataset_id.as_str().into())?;
     let dataset = s.dataset_id.clone();
     let selected = selection(s)?;
+    // Leaving retires the displayed focus, which also evicts its dwell record.
+    let token = session_token(&headers).ok_or(ApiError::SessionExpired)?;
+    let followed = departure.followed_suggestion
+        && state.server_store.with_queue(
+            &token,
+            &dataset,
+            selected.kind == AssignmentKind::Review,
+            &w.0,
+            |q| q.matches_pass(selected.variant) && q.take_offer(selected.task_id.as_str()),
+        )?;
     repo.leave_workspace_selection(&actor.user_id, &selected, Some((&w, &transferred)))
         .await?;
+    if followed {
+        repo.record_suggestion_response(true);
+    }
     state.server_store.with_queue(
-        &session_token(&headers).ok_or(ApiError::SessionExpired)?,
+        &token,
         &dataset,
         selected.kind == AssignmentKind::Review,
         &w.0,
-        |q| q.release(selected.task_id.as_str(), None),
+        |q| {
+            // A late departure must not retire a new visit to the sibling pass.
+            if q.matches_pass(selected.variant) {
+                q.release(selected.task_id.as_str(), None);
+            }
+        },
     )?;
     Ok(Json(()))
 }
@@ -559,7 +592,12 @@ pub(super) async fn command(
         .await?;
     if let CommandResult::Advanced(_, _, next) = &mut result {
         c.update_dwell(&state, &headers, |q, task, id| {
-            q.advance(task, id, next.assignment.assignment_id.as_str());
+            q.advance(
+                task,
+                next.item.variant(),
+                id,
+                next.assignment.assignment_id.as_str(),
+            );
             q.focus = next.display_focus.take();
         })?;
     } else if matches!(

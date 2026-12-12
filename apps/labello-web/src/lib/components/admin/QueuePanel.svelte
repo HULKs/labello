@@ -4,6 +4,7 @@
 	import { Checkbox } from '#lib/components/ui/field/index.js';
 	import { admin } from '#lib/strings/en.js';
 	import NumberField from './NumberField.svelte';
+	import QueueDiagnostics from './QueueDiagnostics.svelte';
 
 	const copy = admin.queue;
 	const configuration = useConfiguration();
@@ -16,6 +17,7 @@
 		{#each plain as field (field)}
 			<NumberField
 				label={copy[field]}
+				help={copy.help[field]}
 				path={field}
 				min={ranges[field][0]}
 				max={ranges[field][1]}
@@ -54,4 +56,5 @@
 			{/if}
 		</div>
 	</div>
+	<QueueDiagnostics datasetId={configuration().datasetId} />
 {/if}

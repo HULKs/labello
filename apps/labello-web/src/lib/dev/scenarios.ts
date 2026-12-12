@@ -529,6 +529,7 @@ function readHandlers(): HttpHandler[] {
 			HttpResponse.json({
 				workflows: [],
 				suggestedTaskId: null,
+				suggestedPass: null,
 				exhausted: false,
 				continueWithOtherWorkflows: false
 			})

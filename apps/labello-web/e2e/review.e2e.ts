@@ -177,6 +177,19 @@ test.describe('desktop', () => {
 		await expect(submit).toHaveAttribute('aria-disabled', 'false');
 	});
 
+	test('an empty review pass suggests the same workflow’s other pass', async ({ page }) => {
+		await open(page, 'Robot pose, Overview');
+		const approve = primary(page, 'Approve');
+		await expect(approve).toHaveAttribute('aria-disabled', 'false');
+		await approve.click();
+		const strip = page.getByRole('region', { name: 'Workflow suggestion' });
+		await expect(strip.getByRole('status')).toContainText('Robot pose · Keypoints · Objects');
+		await expect(strip).not.toContainText(/\d|review after labeling/i);
+		await strip.getByRole('button', { name: 'Switch to Robot pose, Objects' }).click();
+		await expect(page).toHaveURL(/workflow=robot-pose$/);
+		await expect(page.getByTestId('work-item')).toHaveAttribute('data-image', 'frame-10');
+	});
+
 	test('the self-review exception is stated before the decision', async ({ page }) => {
 		await open(page, 'Robot pose, Overview');
 		const note = page.getByRole('note').filter({ hasText: 'You’re reviewing your own work' });

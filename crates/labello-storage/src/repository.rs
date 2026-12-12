@@ -80,6 +80,8 @@ pub struct DatasetRepository {
     pub(crate) presence_cache: Arc<AsyncMutex<Option<crate::assignment::presence::CachedPresence>>>,
     #[cfg(test)]
     pub(crate) last_claimed_images: Arc<Mutex<LastClaimedImages>>,
+    pub(crate) queue_activity: Arc<Mutex<QueueActivity>>,
+    pub(crate) scheduled_claims: Arc<AtomicU64>,
     pub(crate) assignment_claim_lock: Arc<AsyncMutex<()>>,
     pub(crate) stats_cache: Arc<StatsCache>,
     pub(crate) scoring: Arc<AsyncMutex<Option<crate::stats::focus::FocusHistory>>>,
@@ -108,7 +110,29 @@ pub(crate) struct CompletionCommitPause {
     pub(crate) resume: Notify,
 }
 
+/// Session-level measurements are advisory and deliberately absent from event history.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QueueActivity {
+    pub followed: u32,
+    pub stayed: u32,
+    pub displaced: u32,
+}
+
 impl DatasetRepository {
+    pub fn queue_activity(&self) -> QueueActivity {
+        *self.queue_activity.lock()
+    }
+
+    pub fn record_suggestion_response(&self, followed: bool) {
+        let mut activity = self.queue_activity.lock();
+        let count = if followed {
+            &mut activity.followed
+        } else {
+            &mut activity.stayed
+        };
+        *count = count.saturating_add(1);
+    }
+
     pub fn with_change_feed(
         mut self,
         feed: crate::changes::ChangeFeed,
@@ -178,6 +202,8 @@ impl DatasetRepository {
             polling_images: Arc::default(),
             #[cfg(test)]
             last_claimed_images: Default::default(),
+            queue_activity: Default::default(),
+            scheduled_claims: Default::default(),
             assignment_claim_lock: Arc::default(),
             stats_cache: Arc::new(StatsCache::default()),
             scoring: Arc::default(),

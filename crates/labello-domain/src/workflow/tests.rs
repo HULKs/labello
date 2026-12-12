@@ -373,6 +373,7 @@ fn sampled_yields_match_common_denominator_reference() {
     for (current, a) in &samples {
         for (alternative, b) in &samples {
             assert_eq!(current.warrants_switch_to(alternative), 2 * b > 3 * a);
+            assert_eq!(current.warrants_pass_switch_to(alternative), 4 * b > 5 * a);
         }
     }
 }

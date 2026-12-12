@@ -142,6 +142,22 @@ pub(super) struct Preview {
 contract_schema!(Configuration);
 contract_schema!(Preview);
 
+pub(super) async fn queue_diagnostics(
+    State(state): State<ApiState>,
+    Path(path): Path<DatasetPath>,
+    headers: HeaderMap,
+) -> ApiResult<Json<labello_contract::queue_diagnostics::QueueDiagnostics>> {
+    let actor = actor_from_headers(&state, &headers)?;
+    let id = DatasetId::from(path.dataset_id);
+    let repo = state.repo(&id)?;
+    let (_guard, metadata) = repo.config_reader().await?;
+    if metadata.dataset_id != id {
+        return Err(ApiError::NotFound("dataset".into()));
+    }
+    ensure_dataset_role(&metadata, &actor, DatasetRole::DataAdmin)?;
+    Ok(Json(repo.queue_diagnostics()))
+}
+
 pub(super) async fn get(
     State(state): State<ApiState>,
     Path(path): Path<DatasetPath>,

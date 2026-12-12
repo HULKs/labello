@@ -55,10 +55,21 @@ submission completes the task. The legacy `allowReviewerCorrections` setting
 remains readable but no longer disables corrections. Instructions show the title,
 text and example images.
 
-**Images before suggesting another workflow** sets the number of confirmed items before a
-worker can receive a switch suggestion. The revisioned configuration form accepts
+**Confirmed assignments before suggesting a switch** sets how many objects or
+Overview images a worker confirms in the selected pass before Labello can
+suggest a switch. An empty pass can offer other work immediately. The form accepts
 1 through 32 and defaults to 8. The legacy balance window stays readable for
 rollback. See [assignment](assignment.md#completion-balance).
+
+Under **Automation → Work queue**, **Queue diagnostics** reports the saved
+configuration and completed images. If independent reviewers are missing for
+the last workflow, check **People**. Assign reviewers who have not contributed
+to those images and keep a separate person available for Overview after Objects.
+The panel also reports the Overview backlog, independent review coverage
+across submitted workflows, estimated completions and switches per active
+person-hour, median completion time, the oldest eligible work and time to
+confirm the first assignment after a workflow switch. Explicit responses cover voluntary suggestions only. See
+[queue diagnostics](api.md#queue-diagnostics) for the sampling limits.
 
 ## Add images
 

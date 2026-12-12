@@ -339,11 +339,14 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
 - **Workflow suggestion (A1).** At each item boundary and when a queue runs
   out the workspace asks `/work/queue-choices`. A suggestion appears as a
   strip above the decision bar that announces politely and never takes
-  focus. Annotate and Review identify the workflow and its type and explain
-  the server’s recommendation. The workflow panel holds the available image
-  counts. **Switch** opens the suggested pass. **Stay here** tells the server
-  and keeps the strip quiet until the next item. With **Continue with other
-  workflows** on, an exhausted queue opens the suggested workflow.
+  focus. It names the workflow, type and pass and explains the recommendation.
+  Available image counts stay in the workflow panel.
+  **Stay here** starts a fresh count of confirmed assignments. An unanswered
+  dismissal uses the original suggestion ID on retry so later confirmations
+  still count. When the
+  selected pass runs out, the other pass in the same workflow takes priority.
+  **Continue with other workflows** opens the suggested pass automatically
+  only when the current pass is empty.
 - **Touchline.** Counts come from `GET /datasets/{id}/progress`, folding
   three or more workflows left together; a building read shows the previous
   sample as updating.
@@ -398,9 +401,10 @@ companion. Drawing replaces the selected box at its displayed version. In
 Overview **Next guide** focuses the next pending box after the server saves
 the current draft. The last box enables **Submit & next**. Predictions show
 the displayed suggestion’s confidence. During a scoring focus interval, a gold
-bolt and a pulsing outline mark the rewarded workflow. The outline stays
-steady with reduced motion. The pass links include the bonus in their
-accessible descriptions.
+bolt names the rewarded pass and a pulsing outline marks its link. The outline
+stays steady with reduced motion. Only the rewarded pass includes the bonus in
+its accessible description. A legacy task-wide interval still marks the whole
+workflow and describes the bonus on both links.
 
 The server accepts a pose only when every point has an answer and one is on the
 image. A scene adapter's `unfinished` says what is missing beside the decision.
@@ -414,6 +418,36 @@ reapply them on top of what someone else saved. Staged changes stay on the
 device, keyed by account and dataset, and are restored only after the server has
 authorized the person again. A section that doesn't edit the configuration
 (exports, snapshots) renders inside the shell and ignores the editor.
+
+Admin → Automation → Work queue shows **Queue diagnostics** for the saved
+configuration. The counts come from whole-image progress. The final-review
+count covers full-coverage images awaiting approval on their last workflow.
+Independent coverage requires a configured reviewer for each pending object
+and someone who can still review Overview independently after those decisions.
+The panel distinguishes missing Reviewer grants from cases that may need the
+existing review exception. It does not check who's online, reserve work or
+grant exceptions. Changes in People take effect after Save.
+
+The panel reports images awaiting Overview and all images awaiting review,
+including those that still need other workflows. The median time to completion
+starts at first assignment, including prefetch. The mean starts at first
+display. Both need completion times for all enabled workflows. Today's count
+uses UTC. Eligible age uses the oldest task update or dataset creation among
+currently open candidates with a grant and no conflicting lease. Open waits use the latest submitted state for review and the last
+Objects confirmation for Overview, or submission for an object-free review.
+They can include time spent working. A missing duration shows **No data**.
+The switch rate uses up to 4,096 recent first displays of assignments across
+full-coverage images and enabled workflows. It counts workflow changes
+between successive displays for the same account and role up to five minutes
+apart, divided by the sum of those intervals in hours. This estimates active
+time and cannot distinguish manual switches from accepted suggestions.
+Completions inside the same display window use those active person-hours.
+The first assignment after a workflow switch is timed from display to
+confirmation when both are recorded.
+Separate counters show how often workers chose **Switch** among explicit
+**Switch** and **Stay here** responses during active work. The server also
+counts final Overviews advanced ahead of the first reservation. These
+counters reset when the server reopens the dataset.
 
 Class and workflow IDs are generated and fixed. In Admin → Schema, open a pinned pose workflow to edit its template. Changing labels, descriptions or colors keeps the current pin. Changing point IDs, order, required flags, permitted states or connections creates a revision. The panel lists each old point’s destination and each addition. Confirm that mapping before saving. Existing poses and drafts keep their recorded layout. After saving other configuration changes, the panel rereads the template. If its pin and contents are unchanged, staged template edits are preserved and structural changes require fresh confirmation. A changed template or an unverified read requires explicit reload.
 

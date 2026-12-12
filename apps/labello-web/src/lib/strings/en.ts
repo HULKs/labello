@@ -7,7 +7,8 @@ import type {
 	ErrorCode,
 	ObjectSource,
 	ReviewBlock,
-	SuggestionReason
+	SuggestionReason,
+	WorkPass
 } from '#lib/api/contract.js';
 import type { WorkContent } from '#lib/work/content.js';
 
@@ -1273,7 +1274,10 @@ export const workspace = {
 	/** The context bar title: the pass, and the workflow under it. */
 	title: (pass: 'objects' | 'overview') => (pass === 'overview' ? 'Overview' : 'Objects'),
 	images: (count: number) => (count === 1 ? '1 image' : `${formatCount(count)} images`),
-	boost: (percent: number) => `+${formatCount(percent)}% labeling score`,
+	boost: (percent: number, pass?: 'objects' | 'overview') =>
+		pass === 'overview'
+			? `+${formatCount(percent)}% labeling score on the first Overview, or 2.5 points if it adds no labels`
+			: `+${formatCount(percent)}% labeling score`,
 	kinds: {
 		bounding_box: 'Bounding box',
 		skeleton: 'Pose'
@@ -1361,13 +1365,16 @@ export const workspace = {
 			available: 'Work is available here.'
 		} satisfies Record<SuggestionReason, string>,
 		switch: 'Switch',
-		switchTo: (name: string) => `Switch to ${name}`,
+		switchTo: (name: string, pass: WorkPass): string =>
+			`Switch to ${name}, ${workspace.title(pass)}`,
 		stay: 'Stay here'
 	},
 	exhausted: {
 		title: 'This workflow is done for now',
-		body: 'Nothing is left for you here. Pick another workflow, or turn on Continue with other workflows in Settings to move on automatically.',
-		switching: (name: string) => `This workflow is done for now. Opening ${name}.`
+		overview: 'No images need Overview for now',
+		body: 'Pick a pass, or turn on Continue with other workflows in Settings to move on automatically.',
+		switching: (name: string, pass: WorkPass): string =>
+			`Opening ${name}, ${workspace.title(pass)}.`
 	},
 	progressLink: 'Progress',
 	resetLabel: 'Reset',
@@ -1648,7 +1655,7 @@ export const admin = {
 		empty: 'None',
 		added: 'Added',
 		removed: 'Removed',
-		/** `Ball: Color`, `Kim Lee: Roles`, `Images kept ready`. */
+		/** `Ball: Color`, `Kim Lee: Roles`, `Assignments kept ready`. */
 		label: (area: string, subject: string, field: string) => {
 			const name = changeFields[field] ?? field;
 			const group = { class: 'Classes', workflow: 'Workflows', model: 'Models' }[area];
@@ -1769,14 +1776,77 @@ export const admin = {
 	},
 	queue: {
 		title: 'Work queue',
-		preloadQueueSize: 'Images kept ready per person',
-		historyDepth: 'Images people can go back to',
-		switchDwell: 'Images before suggesting another workflow',
+		preloadQueueSize: 'Assignments kept ready per person',
+		historyDepth: 'Assignments people can go back to',
+		switchDwell: 'Confirmed assignments before suggesting a switch',
+		help: {
+			preloadQueueSize:
+				'Reserve this many assignments ahead of the current one. Each assignment covers one object or one image in Overview.',
+			historyDepth:
+				'Previous can reopen this many earlier assignments in the same pass. Set to 0 to turn it off.',
+			switchDwell:
+				'Count 1 to 32 confirmations in this pass. Skips and retries don’t count. An empty pass can suggest a switch right away.'
+		},
 		limit: 'Limit images waiting for a full check',
 		maxPendingOverviews: 'Waiting images at most',
 		limitHelp: 'Over this number, people get images to check before new objects.',
 		iouThreshold: 'Hide overlapping boxes above',
 		iouHelp: 'From 0 to 1. At 1, every box is shown. Hidden boxes are kept.'
+	},
+	queueDiagnostics: {
+		title: 'Queue diagnostics',
+		updated: (time: string) => `Saved settings · ${formatUtc(time)}`,
+		loading: 'Checking the queue…',
+		refreshing: 'Updating the queue. Previous counts are shown.',
+		failed:
+			'Couldn’t update the queue. Any counts shown are from the last check. Retrying automatically.',
+		denied: 'Queue diagnostics require data admin access. Check your dataset roles.',
+		reviewers: 'Configured reviewers',
+		complete: 'Whole images complete',
+		reviewOnly: 'Review only',
+		remaining: 'One workflow left',
+		repair: 'Need repair',
+		independence: 'Final reviews lacking independent reviewers',
+		reviewCapacity: 'All reviews lacking independent reviewers',
+		awaitingOverview: 'Images waiting for Overview',
+		oldestEligible: 'Oldest eligible work',
+		throughput: 'Images finished per active person-hour',
+		postSwitch: 'First assignment after a switch, mean',
+		median: 'First assignment to completion, median',
+		of: (n: number, total: number) => `${formatCount(n)} of ${formatCount(total)}`,
+		noImages: 'Add images to see queue activity.',
+		noWorkflows: 'Enable a workflow to track completion.',
+		scope: (outside: number, unknown: number) =>
+			`Counts can overlap. Final reviews are images awaiting approval on their last workflow. ${formatCount(outside)} outside full coverage · ${formatCount(unknown)} unknown.`,
+		unassessed: (n: number) =>
+			`Couldn’t assess independent coverage for ${formatCount(n)} final reviews. Check the review targets in Inspect.`,
+		noGrants: 'Nobody has the Reviewer role. Grant it in People and save so approval can begin.',
+		fallback:
+			'Grant Reviewer to someone who hasn’t worked on these images. Keep a separate reviewer for Overview after Objects. A contributor may get a review exception only when they have no independent review work in this dataset.',
+		people: 'Manage roles in People',
+		timing: 'Observed activity',
+		oldestReview: 'Oldest review wait',
+		oldestOverview: 'Oldest Overview wait',
+		completion: 'First display to completion, mean',
+		today: 'Timed completions today (UTC)',
+		switches: 'Workflow switches per active hour',
+		accepted: 'Suggestions followed',
+		displaced: 'Reservations replaced',
+		recent: 'Since server start',
+		responses:
+			'Only explicit Switch and Stay here choices count. Replacements move a final Overview ahead of unseen work.',
+		elapsed: (seconds: number | null | undefined) => {
+			if (seconds == null) return 'No data';
+			if (seconds < 60) return `${seconds} s`;
+			if (seconds < 3600) return `${Math.floor(seconds / 60)} min`;
+			if (seconds < 86400)
+				return `${Math.floor(seconds / 3600)} h ${Math.floor((seconds % 3600) / 60)} min`;
+			return `${formatCount(Math.floor(seconds / 86400))} d ${Math.floor((seconds % 86400) / 3600)} h`;
+		},
+		rate: (count: number, millis: number) =>
+			millis ? ((count * 3_600_000) / millis).toFixed(1) : 'No data',
+		observations: (completions: number, displays: number) =>
+			`The mean covers ${formatCount(completions)} images with recorded displays. The median includes time reserved ahead. Eligible work uses the last task update or dataset creation. Rates cover ${formatCount(displays)} recent displays and estimate active time from gaps up to five minutes for the same person and role. After a workflow change, timing runs from display to confirmation.`
 	},
 	models: {
 		title: 'Suggestion models',
@@ -1866,10 +1936,10 @@ export const admin = {
 const changeFields: Record<string, string> = {
 	name: 'Name',
 	imageRoots: 'Folders',
-	preloadQueueSize: 'Images kept ready per person',
-	historyDepth: 'Images people can go back to',
+	preloadQueueSize: admin.queue.preloadQueueSize,
+	historyDepth: admin.queue.historyDepth,
 	maxPendingOverviews: 'Waiting images at most',
-	switchDwell: 'Images before suggesting another workflow',
+	switchDwell: admin.queue.switchDwell,
 	boundingBoxVisibility: 'Hide overlapping boxes above',
 	roles: 'Roles',
 	color: 'Color',
@@ -1937,7 +2007,8 @@ export const settings = {
 	retry: 'Try again',
 	work: 'Work',
 	continueLabel: 'Continue with other workflows',
-	continueHelp: 'When a workflow runs out, Labello opens the next one for you.',
+	continueHelp:
+		'When a pass runs out, Labello opens the other pass of this workflow if available, then looks for another workflow.',
 	pan: 'Hold to drag the image',
 	modifiers: { control: 'Ctrl', alt: 'Alt', shift: 'Shift', command: 'Command' } as const,
 	shortcuts: 'Keyboard shortcuts',

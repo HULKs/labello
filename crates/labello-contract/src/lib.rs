@@ -3,6 +3,7 @@
 pub mod capabilities;
 pub mod inspection;
 pub mod predictions;
+pub mod queue_diagnostics;
 pub mod session;
 
 use schemars::JsonSchema;
@@ -235,14 +236,15 @@ pub enum WorkKind {
     Review,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkPass {
     Objects,
     Overview,
 }
 
-/// Actor-specific opportunities across both passes of one workflow and role.
+/// One workflow pass in the selected role. Counts include all unreserved
+/// images in that pass, while the yield uses only the leading sample.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowOpportunity {
@@ -261,6 +263,9 @@ pub struct QueueBoundary {
     pub selection: WorkspaceSelection,
     #[serde(default)]
     pub stay_here: bool,
+    /// Dismiss exactly this active suggestion, including on a later boundary retry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dismissed_suggestion_id: Option<String>,
 }
 
 /// Why the selected alternative is being offered at this boundary.
@@ -279,9 +284,15 @@ pub struct QueueChoices {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_review: Option<ReviewHistoryTarget>,
     pub workflows: Vec<WorkflowOpportunity>,
+    /// Only present for a voluntary switch at a confirmation boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion_id: Option<String>,
     pub suggested_task_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggestion_reason: Option<SuggestionReason>,
+    /// Together with suggestedTaskId identifies one row of workflows.
+    pub suggested_pass: Option<WorkPass>,
+    /// Nothing available in the selected pass, even if its sibling has work.
     pub exhausted: bool,
     pub continue_with_other_workflows: bool,
 }
@@ -436,6 +447,9 @@ pub enum WorkspaceOutcome {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceDeparture {
+    /// Explicit choice by the worker, excluding automatic continuation.
+    #[serde(default)]
+    pub followed_suggestion: bool,
     #[serde(flatten)]
     pub selection: WorkspaceSelection,
     #[serde(default)]

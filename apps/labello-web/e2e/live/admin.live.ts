@@ -50,3 +50,25 @@ test('a refused color is fixed and saved, then images and settings', async ({ pa
 	await dialog.getByRole('button', { name: 'Save settings', exact: true }).click();
 	await expect(key).toHaveText('I');
 });
+
+test('a data admin can set the dwell in assignments and see queue coverage', async ({ page }) => {
+	const datasetId = `e2e-queue-${Date.now()}`;
+	await signInAndSeed(page, datasetId);
+	await page.goto(`/datasets/${datasetId}/admin/automation`);
+	const dwell = page.getByRole('spinbutton', {
+		name: 'Confirmed assignments before suggesting a switch'
+	});
+	await expect(dwell).toHaveValue('8');
+	await dwell.focus();
+	await page.keyboard.press('ArrowUp');
+	await expect(dwell).toHaveValue('9');
+	const save = page.getByTestId('save-bar').getByRole('button', { name: 'Save changes' });
+	await save.press('Enter');
+	await expect(page.getByTestId('save-bar')).toHaveCount(0);
+	await page.reload();
+	await expect(dwell).toHaveValue('9');
+	const panel = page.getByRole('region', { name: 'Queue diagnostics' });
+	await expect(panel.getByText('Configured reviewers')).toBeVisible({ timeout: 20000 });
+	await expect(panel.getByText('Whole images complete')).toBeVisible();
+	await expect(panel.getByText('Suggestions followed')).toBeVisible();
+});

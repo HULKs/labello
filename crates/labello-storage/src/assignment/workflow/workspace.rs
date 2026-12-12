@@ -83,6 +83,10 @@ impl Binding {
         }
     }
 
+    pub(super) fn prefetched_by(&self, workspace: &Workspace) -> bool {
+        self.owner == workspace.0 && self.prefetch_request.is_some()
+    }
+
     pub(super) fn matches_request(&self, request: &str) -> bool {
         self.prefetch_request.as_deref() == Some(request)
             || self.additional_requests.iter().any(|r| r == request)

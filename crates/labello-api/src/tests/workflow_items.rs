@@ -1043,6 +1043,182 @@ async fn queue_choices_reports_unreserved_opportunities_and_rechecks_grants() {
 }
 
 #[tokio::test]
+async fn queue_choices_require_strictly_more_than_one_and_a_half_for_a_different_workflow() {
+    // Keep the worker outside the reviewer pool so every image has the same weight.
+    check_cross_workflow_suggestions("other_annotator").await;
+}
+
+#[tokio::test]
+async fn queue_choices_account_for_a_dual_role_worker_needed_for_two_overviews() {
+    check_cross_workflow_suggestions("admin").await;
+}
+
+async fn check_cross_workflow_suggestions(worker: &str) {
+    let temp = tempfile::tempdir().unwrap();
+    let state = ApiState::new(temp.path());
+    let setup = router(state.clone());
+    create_dataset(&setup).await;
+    configure_pixel_task(&setup).await;
+    let repo = state.repo(&"ds".into()).unwrap();
+    let mut metadata = repo.load_dataset_config().await.unwrap();
+    metadata.workflow_queue.switch_dwell = 1;
+    let mut peer = metadata.tasks[0].clone();
+    peer.task_id = "peer".into();
+    metadata.tasks.push(peer);
+    repo.save_dataset(&metadata).await.unwrap();
+    for width in 1..=6 {
+        upload_test_image(&setup, &format!("image-{width}.png"), &png_bytes(width, 2)).await;
+    }
+    let session = test_session(&state, worker.into());
+    let app = production_router(state);
+    let post = async |path: &str, body: Value| {
+        let (status, response) = workspace_post(&app, &session, path, body).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        response
+    };
+    let (selection, mut item) = prefetch_overview_in_new_tab(&app, &session).await;
+    let mut first = Value::Null;
+    for remaining in [4, 3, 2] {
+        let target = annotation_target(&selection, &item);
+        let shown = post("/work/display", target.clone()).await;
+        let answer = post("/work/command", json!({
+            "target":target,"intent":{"kind":"confirm","changes":[]},
+            "expectedRevision":shown["revision"],"operationId":format!("submit-{remaining}")
+        })).await;
+        item = answer["next"]["item"].clone();
+        let choices = post("/work/queue-choices", json!({"selection":selection})).await;
+        // The next reservation is excluded.
+        assert_eq!(choices["workflows"][0]["availableImages"], 6);
+        assert_eq!(choices["workflows"][1]["availableImages"], remaining);
+        let peer = choices["workflows"][0]["estimatedYield"].as_f64().unwrap();
+        let current = choices["workflows"][1]["estimatedYield"].as_f64().unwrap();
+        if worker == "admin" {
+            // On the submitted image the admin already contributed. On the other
+            // five, both reviewers are still needed, halving each image's weight.
+            assert_eq!(peer, current * 1.75);
+            assert_eq!(choices["suggestedTaskId"], "peer");
+            return;
+        }
+        assert_eq!(peer * f64::from(remaining), current * 6.0);
+        assert_eq!(choices["suggestedTaskId"].as_str(), (remaining <= 3).then_some("peer"));
+        assert_eq!(choices["suggestedPass"].as_str(), (remaining <= 3).then_some("overview"));
+        if remaining == 3 {
+            first = choices["suggestionId"].clone();
+            assert!(first.is_string());
+            let dismissed = post("/work/queue-choices", json!({
+                "selection":selection, "stayHere":true, "dismissedSuggestionId":first
+            })).await;
+            assert!(dismissed["suggestionId"].is_null());
+        }
+        if remaining == 2 {
+            let second = &choices["suggestionId"];
+            assert!(second.is_string());
+            assert_ne!(second, &first);
+            let retry = post("/work/queue-choices", json!({
+                "selection":selection, "dismissedSuggestionId":first
+            })).await;
+            assert_eq!(retry["suggestionId"], *second);
+            post("/work/queue-choices", json!({
+                "selection":selection, "stayHere":true, "dismissedSuggestionId":first
+            })).await;
+        }
+    }
+    let mut departure = selection;
+    departure["followedSuggestion"] = true.into();
+    post("/work/leave", departure.clone()).await;
+    post("/work/leave", departure).await;
+    assert_eq!(repo.queue_activity().followed, 1);
+    assert_eq!(repo.queue_activity().stayed, 1);
+}
+
+#[tokio::test]
+async fn queue_choices_prefer_the_other_pass_after_dwell_and_immediately_on_exhaustion() {
+    for (kind, worker) in [("annotation", "admin"), ("review", "reviewer_2")] {
+        let temp = tempfile::tempdir().unwrap();
+        let state = ApiState::new(temp.path());
+        let setup = router(state.clone());
+        create_dataset(&setup).await;
+        configure_pixel_task(&setup).await;
+        let repo = state.repo(&"ds".into()).unwrap();
+        let mut metadata = repo.load_dataset_config().await.unwrap();
+        metadata.workflow_queue.switch_dwell = 2;
+        let mut peer = metadata.tasks[0].clone();
+        peer.task_id = "peer".into();
+        metadata.tasks.push(peer);
+        repo.save_dataset(&metadata).await.unwrap();
+        for width in 2..=4 {
+            seed_box_object(&setup, &repo, width).await;
+        }
+        for width in 5..=6 {
+            upload_test_image(&setup, &format!("image-{width}.png"), &png_bytes(width, 2)).await;
+        }
+        if kind == "review" {
+            let actor = Actor { user_id: "admin".into(), role: DatasetRole::Annotator };
+            for image in repo.load_dataset().await.unwrap().images.keys() {
+                for task in &metadata.tasks {
+                    repo.append_payload(image, &actor, EventPayload::TaskStateChanged {
+                        task_state: TaskState {
+                            task_id: task.task_id.clone(),
+                            status: TaskStatus::Submitted,
+                            outcome: None,
+                            assigned_to: None,
+                            completed_by: Some(actor.user_id.clone()),
+                            completed_at: Some(now()),
+                            updated_at: now(),
+                        },
+                    }).await.unwrap();
+                }
+            }
+        }
+        let session = test_session(&state, worker.into());
+        let app = production_router(state);
+        let post = async |path: &str, body: Value| {
+            let (status, value) = workspace_post(&app, &session, path, body).await;
+            assert_eq!(status, StatusCode::OK, "{kind} {path} {value}");
+            value
+        };
+        let tab = post("/workspaces", Value::Null).await;
+        let selection = json!({"datasetId":"ds","taskId":"bounding_box:pixel","kind":kind,
+            "variant":"objects","workspaceToken":tab["workspaceToken"]});
+        let choices = async |stay| post("/work/queue-choices", json!({
+            "selection":selection,"stayHere":stay
+        })).await;
+        for step in 0..=3 {
+            let claim = post("/work/acquire", json!({"selection":selection})).await;
+            let mut target = annotation_target(&tab, &claim["item"]);
+            target["kind"] = kind.into();
+            let shown = post("/work/display", target.clone()).await;
+            let intent = if step == 0 {
+                json!({"kind":"skip","draft":null})
+            } else if kind == "review" {
+                json!({"kind":"approveUnchanged"})
+            } else {
+                json!({"kind":"confirm","changes":[]})
+            };
+            let cmd = json!({"target":target,"intent":intent,"expectedRevision":shown["revision"],
+                "operationId":format!("decide-{step}")});
+            let receipt = post("/work/command", cmd.clone()).await;
+            assert_eq!(post("/work/command", cmd).await["receipt"], receipt["receipt"]);
+            let answer = choices(false).await;
+            assert_eq!(answer["exhausted"], step == 3, "{kind} step {step}: {answer}");
+            assert_eq!(answer["suggestedTaskId"].as_str(), (step >= 2).then_some("bounding_box:pixel"), "{kind} step {step}: {answer}");
+            assert_eq!(answer["suggestedPass"].as_str(), (step >= 2).then_some("overview"));
+            if step >= 2 {
+                let dismissal = post("/work/queue-choices", json!({
+                    "selection":selection,"stayHere":true,"dismissedSuggestionId":answer["suggestionId"]
+                })).await;
+                assert!(dismissal["suggestedTaskId"].is_null());
+            }
+            if step == 2 {
+                assert!(choices(false).await["suggestedPass"].is_null());
+            }
+        }
+        assert_eq!(repo.queue_activity().stayed, 1, "only an active offer counts");
+        assert_eq!(repo.queue_activity().followed, 0);
+    }
+}
+
+#[tokio::test]
 async fn workspace_dwell_restarts_after_losing_the_displayed_lease() {
     for loss in ["takeover", "expiry", "revocation"] {
         let temp = tempfile::tempdir().unwrap();
@@ -1129,9 +1305,10 @@ async fn workspace_dwell_restarts_after_losing_the_displayed_lease() {
             );
             assert_eq!(
                 choices["suggestedTaskId"].as_str(),
-                (step == 3).then_some("peer"),
+                (step == 3).then_some("bounding_box:pixel"),
                 "{loss} step {step}: {choices}"
             );
+            assert_eq!(choices["suggestedPass"].as_str(), (step == 3).then_some("overview"));
         }
     }
 }
@@ -1456,6 +1633,15 @@ async fn work_availability_reports_review_history_for_an_exhausted_pass() {
     assert!(!available);
     assert_eq!(reason, json!("noObjects"));
     assert!(history, "Previous stays reachable from an exhausted review pass");
+    let boundary = json!({"selection":{"datasetId":"ds","taskId":"bounding_box:pixel",
+        "kind":"review","variant":"objects","workspaceToken":target["workspaceToken"]}});
+    let (status, choices) = workspace_post(&app, &reviewer, "/work/queue-choices", boundary).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(choices["exhausted"], true);
+    assert_eq!(choices["suggestedTaskId"], "bounding_box:pixel");
+    assert_eq!(choices["suggestedPass"], "overview");
+    assert_eq!(choices["previousReview"]["assignmentId"], target["item"]["assignmentId"]);
+    assert_eq!(choices["workflows"][0]["needsReviewNext"], 0);
     // Another reviewer with no visits has no history to reopen.
     let (status, other) = availability_get(&app, "admin", "review").await;
     assert_eq!(status, StatusCode::OK);

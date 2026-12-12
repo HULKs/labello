@@ -12,6 +12,7 @@
   ],
   "suggestedTaskId": "pose",
   "suggestionReason": "lastWorkflow",
+  "suggestedPass": "overview",
   "exhausted": true,
   "continueWithOtherWorkflows": false
 }

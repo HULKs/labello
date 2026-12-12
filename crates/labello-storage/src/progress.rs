@@ -1,4 +1,6 @@
 //! Discardable whole-image progress. Each published batch replaces one contribution.
+mod diagnostics;
+
 use crate::{DatasetRepository, StorageError, StorageResult};
 use futures::{StreamExt, stream};
 use labello_contract::{DecimalU64, progress::*};
@@ -50,6 +52,7 @@ pub(crate) struct Cache {
     pending: Pending,
     model: Option<Model>,
     sample: Option<ProgressSample>,
+    last_diagnostics: Option<labello_contract::queue_diagnostics::QueueDiagnosticsSample>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -122,6 +125,7 @@ struct Model {
     workflows: Arc<[Workflow]>,
     rows: BTreeMap<ImageId, Option<Box<[Pair]>>>,
     counts: ProgressSample,
+    diagnostics: diagnostics::Projection,
 }
 
 impl Model {
@@ -149,6 +153,7 @@ impl Model {
             workflows: workflows.into(),
             rows: Default::default(),
             counts,
+            diagnostics: diagnostics::Projection::new(config),
         }
     }
 
@@ -208,11 +213,11 @@ impl Model {
     fn remove(&mut self, id: &ImageId) {
         if let Some(old) = self.rows.remove(id) {
             self.account(old.as_deref(), false);
+            self.diagnostics.remove(id);
         }
     }
 
-    fn replace(&mut self, id: ImageId, row: Option<Box<[Pair]>>) {
-        self.remove(&id);
+    fn insert(&mut self, id: ImageId, row: Option<Box<[Pair]>>) {
         self.account(row.as_deref(), true);
         self.rows.insert(id, row);
     }
@@ -438,6 +443,8 @@ impl DatasetRepository {
             {
                 *model = Some(next);
                 rebuild = true;
+            } else if let Some(previous) = model.as_mut() {
+                previous.refresh_diagnostics_policy(next.diagnostics, &mut pending);
             }
         }
         let model = model.as_mut().expect("initialized model");
@@ -478,16 +485,17 @@ impl DatasetRepository {
         let mut rows = stream::iter(pending.images)
             .map(|id| async {
                 let row = if workflows.is_empty() {
-                    Some(Box::default())
+                    Some((Box::default(), None))
                 } else {
                     self.load_events(&id)
                         .await
                         .and_then(|events| {
                             let state = rebuild_state(id.clone(), &events)?;
-                            Ok(workflows
+                            let pairs: Box<[Pair]> = workflows
                                 .iter()
                                 .map(|w| w.classify(&state, &events))
-                                .collect())
+                                .collect();
+                            Ok((pairs, Some((state, events))))
                         })
                         .ok()
                 };
@@ -495,8 +503,19 @@ impl DatasetRepository {
             })
             .buffer_unordered(8);
         while let Some((id, row)) = rows.next().await {
-            model.replace(id, row);
+            model.remove(&id);
+            if let Some((pairs, replay)) = row {
+                if let Some((mut state, events)) = replay {
+                    model
+                        .diagnostics
+                        .observe(&workflows, &pairs, &mut state, &events);
+                }
+                model.insert(id, Some(pairs));
+            } else {
+                model.insert(id, None);
+            }
         }
+        model.update_switches();
         Ok(())
     }
 }

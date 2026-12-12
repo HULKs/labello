@@ -16,6 +16,13 @@ mod tests;
 pub const DEFAULT_WORKFLOW_HISTORY_DEPTH: usize = 5;
 pub const MAX_WORKFLOW_HISTORY_DEPTH: usize = 100;
 
+/// Independent review feasibility across the remaining workflows on one image.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReviewCapacity {
+    pub can_finish: bool,
+    pub needs_every_independent_reviewer: bool,
+}
+
 /// Completion order within an already selected queue. Image ID breaks ties.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ClaimRank {
@@ -44,6 +51,10 @@ impl QueueYield {
 
     pub fn warrants_switch_to(&self, alternative: &Self) -> bool {
         &alternative.0 * num_bigint::BigUint::from(2u8) > &self.0 * num_bigint::BigUint::from(3u8)
+    }
+
+    pub fn warrants_pass_switch_to(&self, alternative: &Self) -> bool {
+        &alternative.0 * num_bigint::BigUint::from(4u8) > &self.0 * num_bigint::BigUint::from(5u8)
     }
 
     pub fn display_value(&self) -> f64 {
@@ -82,8 +93,10 @@ impl Default for WorkflowQueueConfig {
 }
 
 impl WorkflowQueueConfig {
+    pub const MAX_SWITCH_DWELL: u8 = 32;
+
     pub fn validate(&self) -> crate::DomainResult<()> {
-        if !(1..=32).contains(&self.switch_dwell)
+        if !(1..=Self::MAX_SWITCH_DWELL).contains(&self.switch_dwell)
             || self.history_depth > MAX_WORKFLOW_HISTORY_DEPTH
             || self.max_pending_overviews == Some(0)
         {

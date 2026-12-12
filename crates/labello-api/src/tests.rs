@@ -646,6 +646,7 @@ include!("tests/tutorial.rs");
 include!("tests/workflow_reasons.rs");
 
 mod polling_performance;
+mod queue_diagnostics;
 
 include!("tests/global.rs");
 

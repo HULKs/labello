@@ -1,3 +1,4 @@
+mod advance;
 pub(super) mod review;
 use super::*;
 use labello_contract::annotation_work::*;
@@ -441,6 +442,7 @@ impl DatasetRepository {
         user: &UserId,
         selection: &WorkflowSelection,
         workspace: &Workspace,
+        source: &ImageId,
         next: Option<&NextReservation>,
     ) -> Option<Box<ClaimedItem>> {
         let next = next?;
@@ -466,6 +468,16 @@ impl DatasetRepository {
         self.require_open_selection(selection, workspace)
             .await
             .ok()?;
+        if selection.variant == WorkflowVariant::Overview
+            && let Some(item) = self
+                .terminal_overview(metadata, user, selection, source, &target, &lease)
+                .await
+                .ok()?
+        {
+            let mut activity = self.queue_activity.lock();
+            activity.displaced = activity.displaced.saturating_add(1);
+            return Some(Box::new(item));
+        }
         self.refresh_item_locked(
             metadata,
             user,
@@ -830,12 +842,21 @@ impl DatasetRepository {
                     .await?;
                 drop(_image);
                 if let CommandResult::Reviewed(id, pass) = &receipt
+                    && next_reservation.is_some()
+                    && let Ok(history) = self.review_history_cache.workflow_history(
+                        user,
+                        &selection,
+                        metadata.workflow_queue.history_depth,
+                    )
+                    && projection::history_index(&history, &state, &a.assignment_id)
+                        .is_none_or(|index| index == 0)
                     && let Some(next) = self
                         .display_reserved(
                             &metadata,
                             user,
                             &selection,
                             lease.workspace,
+                            target.image_id,
                             next_reservation,
                         )
                         .await
@@ -1174,6 +1195,7 @@ impl DatasetRepository {
                         user,
                         &selection,
                         lease.workspace,
+                        target.image_id,
                         next_reservation,
                     )
                     .await

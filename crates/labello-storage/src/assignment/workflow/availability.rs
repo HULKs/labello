@@ -1,9 +1,51 @@
 use super::*;
 use labello_domain::{
-    WorkflowAvailability, WorkflowPreparationStatus, WorkflowUnavailableReason as Reason,
+    ImageId, QueueYield, WorkflowAvailability, WorkflowPreparationStatus,
+    WorkflowUnavailableReason as Reason,
 };
+use std::collections::BTreeSet;
 
 const QUEUE_TIMING: &str = "labello_storage::role_queue_timing";
+
+#[derive(Default)]
+struct OpportunitySample {
+    leading: BTreeSet<(scheduling::Priority, ImageId, WorkflowVariant)>,
+    available_images: u32,
+    last_workflow_images: u32,
+}
+
+impl OpportunitySample {
+    fn add(&mut self, rank: scheduling::Priority, image: &ImageId, variant: WorkflowVariant) {
+        self.available_images += 1;
+        self.last_workflow_images +=
+            u32::from(!rank.item.outside_full_coverage && rank.item.remaining_workflows == 1);
+        self.leading.insert((rank, image.clone(), variant));
+        if self.leading.len() > QueueYield::SAMPLE_IMAGES {
+            self.leading.pop_last();
+        }
+    }
+
+    fn opportunity(&self, task: &TaskDefinition, downstream: bool) -> Option<RankedOpportunity> {
+        let (_, _, variant) = self.leading.first()?;
+        let mut score = QueueYield::default();
+        for (rank, _, _) in self.leading.iter().take(QueueYield::SAMPLE_IMAGES) {
+            score.add_image(rank.yield_rank(), downstream);
+        }
+        let row = labello_contract::WorkflowOpportunity {
+            task_id: task.task_id.to_string(),
+            name: task.name.clone(),
+            leading_pass: match variant {
+                WorkflowVariant::Objects => labello_contract::WorkPass::Objects,
+                WorkflowVariant::Overview => labello_contract::WorkPass::Overview,
+            },
+            available_images: self.available_images,
+            last_workflow_images: self.last_workflow_images,
+            needs_review_next: if downstream { self.available_images } else { 0 },
+            estimated_yield: score.display_value(),
+        };
+        Some((score, row))
+    }
+}
 
 impl DatasetRepository {
     pub async fn workflow_availability(
@@ -133,6 +175,16 @@ impl DatasetRepository {
             switch_dwell: metadata.workflow_queue.switch_dwell,
             ..Default::default()
         };
+        let mut schedule = Schedule::new(
+            metadata,
+            user,
+            sampled_at,
+            user.is_some() && self.aging_turn(),
+        );
+        let mut work = Vec::with_capacity(states.len());
+        for state in states {
+            work.push(schedule.observe(self, state).await?);
+        }
         for task in &metadata.tasks {
             let enabled = Self::task_supports_assignment(task, &kind)?;
             let split = if kind == AssignmentKind::Annotation {
@@ -165,9 +217,6 @@ impl DatasetRepository {
             } else {
                 None
             };
-            let mut leading = std::collections::BTreeSet::new();
-            let mut available_images = 0;
-            let mut last_workflow_images = 0;
             let downstream = kind == AssignmentKind::Annotation
                 && task.review.workflow == ReviewWorkflow::Approval;
             for variant in [WorkflowVariant::Objects, WorkflowVariant::Overview] {
@@ -194,11 +243,12 @@ impl DatasetRepository {
                     continue;
                 }
                 let mut available = false;
+                let mut pass = OpportunitySample::default();
                 let mut claimed = false;
                 let mut capped = false;
                 let mut pending_objects = false;
                 let mut preparation = None;
-                for state in states {
+                for (state, work) in states.iter().zip(&work) {
                     let state = state.as_ref();
                     let mut prepared_state;
                     let state = if kind == AssignmentKind::Annotation
@@ -285,28 +335,20 @@ impl DatasetRepository {
                                         && !assignment_is_expired(a, sampled_at)
                                 })
                             {
-                                let (outside, remaining) = self
-                                    .scheduling_distance(
-                                        metadata,
-                                        state,
-                                        user.map(|_| &task.task_id),
-                                    )
-                                    .await?;
-                                let rank = Self::item_rank(state, task, &kind, outside, remaining)?;
-                                available_images += 1;
-                                last_workflow_images += u32::from(
-                                    !rank.outside_full_coverage && rank.remaining_workflows == 1,
-                                );
-                                leading.insert((rank, state.image_id.clone(), variant));
-                                if leading.len() > labello_domain::QueueYield::SAMPLE_IMAGES {
-                                    leading.pop_last();
-                                }
+                                let Some(work) = *work else { continue };
+                                let rank = work.item(state, task, &kind)?;
+                                let priority =
+                                    schedule.priority(&state.image_id, work, rank, &kind);
+                                pass.add(priority, &state.image_id, variant);
                             }
                             break;
                         }
                         claimed = true;
                     }
                 }
+                queues
+                    .opportunities
+                    .extend(pass.opportunity(task, downstream));
                 let reason = (!available).then(|| {
                     if capped {
                         Reason::OverviewLimit
@@ -330,28 +372,6 @@ impl DatasetRepository {
                     reason,
                     split,
                 });
-            }
-            if let Some((_, _, variant)) = leading.first() {
-                let mut score = labello_domain::QueueYield::default();
-                for (rank, _, _) in &leading {
-                    score.add_image(*rank, downstream);
-                }
-                let estimated_yield = score.display_value();
-                queues.opportunities.push((
-                    score,
-                    labello_contract::WorkflowOpportunity {
-                        task_id: task.task_id.to_string(),
-                        name: task.name.clone(),
-                        leading_pass: match variant {
-                            WorkflowVariant::Objects => labello_contract::WorkPass::Objects,
-                            WorkflowVariant::Overview => labello_contract::WorkPass::Overview,
-                        },
-                        available_images,
-                        last_workflow_images,
-                        needs_review_next: if downstream { available_images } else { 0 },
-                        estimated_yield,
-                    },
-                ));
             }
         }
         Ok(queues)

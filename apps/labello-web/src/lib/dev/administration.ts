@@ -10,6 +10,7 @@ import type {
 	ConvertTask,
 	ErrorEnvelope,
 	JobResource,
+	QueueDiagnostics,
 	StartConversion
 } from '#lib/api/contract.js';
 import { recorded } from './fixtures.js';
@@ -109,6 +110,52 @@ function configurationHandlers(datasetId: string, controls: AdministrationContro
 	const at = (path: string) => api(`/datasets/${datasetId}${path}`);
 	return [
 		http.get(at('/configuration'), () => HttpResponse.json(current)),
+		http.get(at('/queue-diagnostics'), () => {
+			const configuredReviewers = Object.values(current.members).filter((roles) =>
+				roles.includes('reviewer')
+			).length;
+			const enabled = current.tasks.filter((task) => task.enabled);
+			const approvalWorkflows = enabled.filter((task) => task.reviewWorkflow === 'approval').length;
+			const lastReviewImages = approvalWorkflows ? 6 : 0;
+			return HttpResponse.json({
+				status: 'ready',
+				sample: {
+					sampledAt: '2026-01-01T12:00:00Z',
+					configuredReviewers,
+					approvalWorkflows,
+					enabledWorkflows: enabled.length,
+					indexedImages: 96,
+					completeImages: 31,
+					reviewOnlyImages: approvalWorkflows ? 9 : 0,
+					oneWorkflowRemaining: 28,
+					repairImages: 0,
+					outsideFullCoverage: 6,
+					unknownImages: 0,
+					lastReviewImages,
+					noIndependentReviewerImages:
+						configuredReviewers < 2 ? lastReviewImages : Math.min(lastReviewImages, 2),
+					unassessedReviewImages: 0,
+					timedCompletions: 24,
+					meanCompletionSeconds: 4230,
+					medianAssignmentToCompletionSeconds: 2760,
+					awaitingReviewImages: approvalWorkflows ? 17 : 0,
+					reviewCapacityBlockedImages: approvalWorkflows ? (configuredReviewers < 2 ? 17 : 4) : 0,
+					awaitingOverviewImages: 13,
+					oldestEligibleSeconds: 12420,
+					observedCompletions: 9,
+					meanAfterSwitchSeconds: 38,
+					completedTodayUtc: 4,
+					oldestReviewSeconds: approvalWorkflows ? 3810 : null,
+					oldestOverviewSeconds: 240,
+					observedDisplays: 200,
+					observedSwitches: 3,
+					observedActiveMillis: 7200000,
+					suggestionsFollowed: 7,
+					suggestionsDeclined: 3,
+					displacedReservations: 4
+				}
+			} satisfies QueueDiagnostics);
+		}),
 		http.put(at('/configuration'), async ({ request }) => {
 			const body = (await request.json()) as Configuration;
 			if (controls.otherAdminSaves) {

@@ -289,6 +289,94 @@
         ]
       }
     },
+    "/datasets/{dataset_id}/queue-diagnostics": {
+      "get": {
+        "operationId": "queueDiagnostics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueDiagnostics"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "queueDiagnosticsHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Safe public error with the request ID from the response header",
+            "headers": {
+              "x-request-id": {
+                "style": "simple",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/datasets/{dataset_id}/progress/images": {
       "get": {
         "operationId": "datasetProgressImages",
@@ -2744,6 +2832,17 @@
                                         "type": "string",
                                         "format": "date-time"
                                       },
+                                      "pass": {
+                                        "description": "Rules 1 and 2 covered the entire task. Rule 3 pins the winning pass.",
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ],
+                                        "enum": [
+                                          "objects",
+                                          "overview"
+                                        ]
+                                      },
                                       "ruleVersion": {
                                         "type": "integer",
                                         "format": "uint32",
@@ -3473,6 +3572,17 @@
                                 "endsAt": {
                                   "type": "string",
                                   "format": "date-time"
+                                },
+                                "pass": {
+                                  "description": "Rules 1 and 2 covered the entire task. Rule 3 pins the winning pass.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "enum": [
+                                    "objects",
+                                    "overview"
+                                  ]
                                 },
                                 "ruleVersion": {
                                   "type": "integer",
@@ -4379,6 +4489,17 @@
                                   "type": "string",
                                   "format": "date-time"
                                 },
+                                "pass": {
+                                  "description": "Rules 1 and 2 covered the entire task. Rule 3 pins the winning pass.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "enum": [
+                                    "objects",
+                                    "overview"
+                                  ]
+                                },
                                 "ruleVersion": {
                                   "type": "integer",
                                   "format": "uint32",
@@ -5000,6 +5121,17 @@
                         "endsAt": {
                           "type": "string",
                           "format": "date-time"
+                        },
+                        "pass": {
+                          "description": "Rules 1 and 2 covered the entire task. Rule 3 pins the winning pass.",
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "objects",
+                            "overview"
+                          ]
                         },
                         "ruleVersion": {
                           "type": "integer",
@@ -20026,6 +20158,13 @@
       "QueueBoundary": {
         "type": "object",
         "properties": {
+          "dismissedSuggestionId": {
+            "description": "Dismiss exactly this active suggestion, including on a later boundary retry.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "selection": {
             "$ref": "#/components/schemas/WorkspaceSelection"
           },
@@ -20046,6 +20185,7 @@
             "type": "boolean"
           },
           "exhausted": {
+            "description": "Nothing available in the selected pass, even if its sibling has work.",
             "type": "boolean"
           },
           "previousReview": {
@@ -20058,7 +20198,25 @@
               }
             ]
           },
+          "suggestedPass": {
+            "description": "Together with suggestedTaskId identifies one row of workflows.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkPass"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "suggestedTaskId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suggestionId": {
+            "description": "Only present for a voluntary switch at a confirmation boundary.",
             "type": [
               "string",
               "null"
@@ -20085,6 +20243,287 @@
           "workflows",
           "exhausted",
           "continueWithOtherWorkflows"
+        ]
+      },
+      "QueueDiagnostics": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "previous": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/QueueDiagnosticsSample"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "const": "building"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "sample": {
+                "$ref": "#/components/schemas/QueueDiagnosticsSample"
+              },
+              "status": {
+                "type": "string",
+                "const": "ready"
+              }
+            },
+            "required": [
+              "status",
+              "sample"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "previous": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/QueueDiagnosticsSample"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "const": "unavailable"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          }
+        ]
+      },
+      "QueueDiagnosticsSample": {
+        "type": "object",
+        "properties": {
+          "approvalWorkflows": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "awaitingOverviewImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "awaitingReviewImages": {
+            "description": "Full-coverage images awaiting approval in any enabled workflow.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "completeImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "completedTodayUtc": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "configuredReviewers": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "displacedReservations": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "enabledWorkflows": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "indexedImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "lastReviewImages": {
+            "description": "Full-coverage images whose only remaining workflow has been submitted.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "meanAfterSwitchSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "meanCompletionSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "medianAssignmentToCompletionSeconds": {
+            "description": "From the earliest assignment, including reservations, to whole completion.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "noIndependentReviewerImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "observedActiveMillis": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "observedCompletions": {
+            "description": "Timed completions inside the same display window as observed_active_millis.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "observedDisplays": {
+            "description": "Consecutive first displays for one account and role, up to five minutes apart.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "observedSwitches": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "oldestEligibleSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "oldestOverviewSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "oldestReviewSeconds": {
+            "description": "Ages of still-open work with recorded start times.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "oneWorkflowRemaining": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "outsideFullCoverage": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "repairImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "reviewCapacityBlockedImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "reviewOnlyImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "sampledAt": {
+            "type": "string"
+          },
+          "suggestionsDeclined": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "suggestionsFollowed": {
+            "description": "Repository lifetime only. No account or per-suggestion history is retained.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "timedCompletions": {
+            "description": "Currently complete images timed from first display to last completion.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "unassessedReviewImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "unknownImages": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "sampledAt",
+          "configuredReviewers",
+          "approvalWorkflows",
+          "enabledWorkflows",
+          "indexedImages",
+          "completeImages",
+          "reviewOnlyImages",
+          "oneWorkflowRemaining",
+          "repairImages",
+          "outsideFullCoverage",
+          "unknownImages",
+          "lastReviewImages",
+          "awaitingReviewImages",
+          "reviewCapacityBlockedImages",
+          "awaitingOverviewImages",
+          "noIndependentReviewerImages",
+          "unassessedReviewImages",
+          "timedCompletions",
+          "completedTodayUtc",
+          "observedDisplays",
+          "observedSwitches",
+          "observedActiveMillis",
+          "observedCompletions",
+          "suggestionsFollowed",
+          "suggestionsDeclined",
+          "displacedReservations"
         ]
       },
       "RankQuery": {
@@ -21736,7 +22175,7 @@
         ]
       },
       "WorkflowOpportunity": {
-        "description": "Actor-specific opportunities across both passes of one workflow and role.",
+        "description": "One workflow pass in the selected role. Counts include all unreserved\n images in that pass, while the yield uses only the leading sample.",
         "type": "object",
         "properties": {
           "availableImages": {
@@ -21940,6 +22379,11 @@
         "properties": {
           "datasetId": {
             "type": "string"
+          },
+          "followedSuggestion": {
+            "description": "Explicit choice by the worker, excluding automatic continuation.",
+            "type": "boolean",
+            "default": false
           },
           "kind": {
             "$ref": "#/components/schemas/WorkKind"

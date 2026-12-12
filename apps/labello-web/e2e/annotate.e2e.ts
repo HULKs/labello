@@ -137,9 +137,19 @@ test.describe('desktop', () => {
 	}) => {
 		await open(page, 'Robot boxes, Objects');
 		const workflows = page.getByRole('navigation', { name: 'Workflow' });
-		await expect(workflows.getByRole('img', { name: '1 image', exact: true })).toBeVisible();
-		await expect(workflows.getByRole('img', { name: '3 images' })).toHaveCount(2);
+		await expect(
+			workflows.getByRole('link', { name: 'Robot boxes, Objects' })
+		).toHaveAccessibleDescription(/2 images/);
+		await expect(
+			workflows.getByRole('link', { name: 'Robot boxes, Overview' })
+		).toHaveAccessibleDescription(/1 image/);
 		await expect(workflows.getByRole('img', { name: '+25% labeling score' })).toBeVisible();
+		await expect(
+			workflows.getByRole('link', { name: 'Robot pose, Overview' })
+		).toHaveAccessibleDescription(/\+25% labeling score/);
+		await expect(
+			workflows.getByRole('link', { name: 'Robot pose, Objects' })
+		).not.toHaveAccessibleDescription(/labeling score/);
 		await expect(workflows.getByRole('link', { name: 'Ball boxes, Overview' })).toBeDisabled();
 		await expect(workflows).not.toContainText(
 			/labeling score until|Last workflow on|need review next|nothing left to annotate|no objects to confirm/i,
@@ -222,7 +232,7 @@ test.describe('desktop', () => {
 		});
 	}
 
-	test('a prediction: D discards it, and the queue’s end suggests the next workflow (A1)', async ({
+	test('a prediction: D discards it, and exhausting Objects offers Overview before another workflow (A1)', async ({
 		page
 	}) => {
 		await open(page, 'Robot boxes, Objects');
@@ -237,23 +247,22 @@ test.describe('desktop', () => {
 			'false'
 		);
 		await page.keyboard.press('d');
-		await expect(
-			page.getByRole('heading', { name: 'This workflow is done for now' })
-		).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'No objects need confirming' })).toBeVisible();
 		const kinds = (await commands(page)).map((command) => command.intent.kind);
 		expect(kinds).toEqual(['confirm', 'confirmSuggestionDeletion']);
 
 		const strip = page.getByRole('region', { name: 'Workflow suggestion' });
 		await expect(strip).toBeVisible();
-		await expect(strip.getByRole('status')).toContainText('Ball boxes · Bounding boxes');
+		await expect(strip.getByRole('status')).toContainText(
+			'Robot boxes · Bounding boxes · Overview'
+		);
 		await expect(strip).toContainText('last workflow needed to finish an image');
 		// The suggestion announces politely and never takes focus.
 		await expect(strip.getByRole('status')).toHaveAttribute('aria-live', 'polite');
 		expect(await strip.evaluate((node) => node.contains(document.activeElement))).toBe(false);
-		await strip.getByRole('button', { name: 'Switch to Ball boxes' }).click();
-		await expect(page).toHaveURL(/workflow=ball-boxes/);
-		await expect(page.getByText('Bounding box, Ball boxes.')).toBeVisible();
-		await expect(page.getByTestId('object-source')).toHaveText('Drawn by an annotator.');
+		await strip.getByRole('button', { name: 'Switch to Robot boxes, Overview' }).click();
+		await expect(page).toHaveURL(/workflow=robot-boxes&pass=overview/);
+		await expect(primary(page, 'Submit & next')).toHaveAttribute('aria-disabled', 'false');
 	});
 
 	test('Space submits an Overview image for review, not the disabled Confirm & next', async ({
@@ -294,6 +303,9 @@ test.describe('desktop', () => {
 		await expect(strip.getByRole('status')).toContainText(
 			'Switching now could help finish images sooner.'
 		);
+		await expect(
+			strip.getByRole('button', { name: 'Switch to Robot boxes, Overview' })
+		).toBeVisible();
 		await strip.getByRole('button', { name: 'Stay here' }).click();
 		await expect(strip).toHaveCount(0);
 		await expect(page.getByTestId('object-source')).toHaveText(
@@ -310,10 +322,27 @@ test.describe('desktop', () => {
 		// The queue's end is a new boundary: its suggestion shows.
 		await expect(primary(page, 'Confirm & next')).toHaveAttribute('aria-disabled', 'false');
 		await page.keyboard.press('Space');
-		await expect(
-			page.getByRole('heading', { name: 'This workflow is done for now' })
-		).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'No objects need confirming' })).toBeVisible();
 		await expect(strip).toBeVisible();
+	});
+
+	test('auto-continuation waits for the final object before opening Overview', async ({ page }) => {
+		await open(page, 'Robot boxes, Objects');
+		await page.evaluate(() => {
+			window.labelloScenario!.workbench.continueWithOtherWorkflows = true;
+		});
+		const confirm = primary(page, 'Confirm & next');
+		await expect(confirm).toHaveAttribute('aria-disabled', 'false');
+		await confirm.click();
+		await expect(page.getByTestId('work-item')).toHaveAttribute('data-image', 'frame-2');
+		await expect(
+			page.getByRole('button', { name: 'Switch to Robot boxes, Overview' })
+		).toBeVisible();
+		await expect(confirm).toHaveAttribute('aria-disabled', 'false');
+		await confirm.click();
+		await expect(page).toHaveURL(/workflow=robot-boxes&pass=overview/);
+		await expect(page.getByTestId('work-item')).toHaveAttribute('data-image', 'frame-3');
+		await expect(page.getByTestId('switch-suggestion')).toHaveCount(0);
 	});
 
 	test('Continue with other workflows opens the suggested workflow when the queue runs out', async ({
