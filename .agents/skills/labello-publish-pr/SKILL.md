@@ -28,7 +28,9 @@ explicit authorization.
 Fetch the target and record its SHA. For stacked work use the actual parent.
 Run `./scripts/verify.sh changed <base>` against that ref and complete the
 selected manual checks in [verification](../../../docs/verification.md).
-Recheck the comparison if the base or scoped diff changes. For a web-only
+Recheck the comparison if the base or scoped diff changes. After a clean
+canonical run, use the [correction rules](../../../docs/verification.md#rechecking-a-correction)
+for eligible follow-up commits. For a web-only
 change, `changed` leaves the broad browser suites to hosted `Testing`. Add
 the focused journeys and the production-route regression from
 [local browser runs](../../../docs/verification.md#local-browser-runs) with
@@ -47,7 +49,10 @@ Refresh captures after edits that change what they show.
 
 Inspect the staged diff and all commits that would reach the PR. Exclude
 secrets, runtime datasets, generated distributions and sensitive diagnostics.
-Commit only the verified scope, push it, and record the full pushed head SHA.
+Commit only the intended scope. Verify the clean commit before pushing and
+record the full pushed head SHA. Use the [local evidence record](../../../docs/verification.md#local-evidence-record)
+to assemble and check the PR body. Review the rendered result for redaction,
+accuracy and missing evidence before publication.
 
 ## Publish and check CI
 

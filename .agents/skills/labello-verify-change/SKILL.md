@@ -49,6 +49,9 @@ suites one at a time through `./scripts/verify.sh browser`.
 ## Re-check a revision
 
 Read the previous matrix, findings, reproduction steps and reviewed SHAs.
+When the handoff cites a [delta run](../../../docs/verification.md#rechecking-a-correction),
+check the original canonical revision, cumulative corrections and current
+target. Verify the claimed checks independently of any local JSON status.
 Check the full new diff against the original requirements. Compare old and
 new heads, including changes to the base and test fixtures. Reproduce each
 blocker, exercise adjacent risks and report each finding as open or resolved
