@@ -129,7 +129,7 @@
 
 <!-- One button whether or not the label shows, so a label collapsing under a
      focused button keeps its focus. Only the icon-only form shows the tooltip. -->
-<Tooltip text={tooltip} disabled={!iconOnly}>
+<Tooltip text={reason ?? tooltip} disabled={!iconOnly}>
 	{#snippet children(props)}
 		<button bind:this={ref} {...mergeProps(props, own, rest)}>{@render content()}</button>
 	{/snippet}

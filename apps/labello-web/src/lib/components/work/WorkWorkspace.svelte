@@ -275,6 +275,15 @@
 	let displayed = $state.raw<Displayed | undefined>();
 	let canvas = $state<{ reset(original: WorkContent): void; focusTarget(): Rect | undefined }>();
 	const poseEditor = $derived(editor instanceof PoseEditor ? editor : undefined);
+	$effect.pre(() => {
+		if (!poseEditor) return;
+		poseEditor.absenceDisabledReason =
+			schema?.datasetId !== datasetId
+				? poseCopy.absenceUnavailable
+				: schema.supportsNotPresent
+					? undefined
+					: poseCopy.absenceUpgrade;
+	});
 	let showSuppressed = $state(false);
 	let newClass = $state<string | undefined>();
 

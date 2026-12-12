@@ -38,6 +38,7 @@ export const workbenchDataset = 'robots';
 
 /** The dataset as the legacy `GET /datasets/{id}` route returns it to a member. */
 export const workbenchSchema = {
+	schemaVersion: 4,
 	datasetId: workbenchDataset,
 	name: 'Robot boxes',
 	labelClasses: [

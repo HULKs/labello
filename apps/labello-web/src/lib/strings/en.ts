@@ -1146,7 +1146,10 @@ export const pose = {
 	placeHelp:
 		'Click the image to place the point. Choosing a position here or pressing Enter on the canvas places it in the center of the view.',
 	armed: 'Next placement is occluded.',
-	help: 'On the canvas, comma and period select a point. H toggles occlusion. N marks an optional point Not present. Delete clears the active answer.',
+	help: 'On the canvas, comma and period select a point. H toggles occlusion. Delete clears the active answer.',
+	absenceHelp: 'N marks an optional point Not present.',
+	absenceUpgrade: 'Upgrade this dataset to v4 to use Not present.',
+	absenceUnavailable: 'Not present is unavailable until the dataset version is known.',
 	requiredReason: 'Required points need a position.',
 	templateUnavailable: 'This pose uses a template revision that is not available here.',
 	unreadable: (count: number) =>

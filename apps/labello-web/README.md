@@ -353,9 +353,12 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   three or more workflows left together; a building read shows the previous
   sample as updating.
 
-On a schema v3 dataset the server refuses a changed pose with an explicit
-Not present answer (`requiresUpgradedDataset`); the draft stays on the device
-and the decision bar says so.
+Not present requires schema v4. On v3 the work bar and Inspector explain the
+upgrade, the picker option is disabled and `N` leaves the draft unchanged.
+Existing answers remain readable and can be cleared or repositioned. If a
+changed pose still contains an explicit absence, the server can return
+`requiresUpgradedDataset`. The draft stays on the device and the decision bar
+says so.
 
 ## Converting boxes to poses
 

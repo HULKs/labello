@@ -196,7 +196,11 @@
 											<option value="unanswered" disabled>{copy.stateNames.unanswered}</option>
 										{/if}
 										{#each answers as answer (answer)}
-											<option value={answer} disabled={!canAnswer(template, index, answer)}>
+											<option
+												value={answer}
+												disabled={!canAnswer(template, index, answer) ||
+													(answer === 'absent' && !!editor.absenceDisabledReason)}
+											>
 												{copy.stateNames[answer]}
 											</option>
 										{/each}
@@ -222,6 +226,8 @@
 									{/if}
 									{#if spec.required && template.allowAbsent}
 										<p>{copy.requiredReason}</p>
+									{:else if template.allowAbsent && editor.absenceDisabledReason}
+										<p>{editor.absenceDisabledReason}</p>
 									{/if}
 								</div>
 							</div>
@@ -229,7 +235,10 @@
 					</li>
 				{/each}
 			</ol>
-			{#if editor.canEdit}<p class="text-xs text-lb-muted">{copy.help}</p>{/if}
+			{#if editor.canEdit}<p class="text-xs text-lb-muted">
+					{copy.help}
+					{#if template.allowAbsent && !editor.absenceDisabledReason}{copy.absenceHelp}{/if}
+				</p>{/if}
 		</div>
 	</section>
 {:else if selected && !template}

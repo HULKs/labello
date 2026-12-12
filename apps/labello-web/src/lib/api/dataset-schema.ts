@@ -49,6 +49,8 @@ export interface DatasetSchema {
 	 * storage versions that don't pin them.
 	 */
 	pinnedLayouts: string[] | null;
+	/** Explicit absence needs the v4 pose writer, even for an optional slot. */
+	supportsNotPresent: boolean;
 }
 
 type Json = Record<string, unknown>;
@@ -125,6 +127,7 @@ export function decodeDatasetSchema(value: unknown): DatasetSchema {
 			};
 		}),
 		tasks: list(dataset.tasks, 'dataset').map(decodeTask),
+		supportsNotPresent: dataset.schemaVersion === 4,
 		pinnedLayouts:
 			typeof dataset.schemaVersion === 'number' && dataset.schemaVersion >= 4
 				? Object.keys(record(dataset.poseTemplates ?? {}, 'dataset'))
