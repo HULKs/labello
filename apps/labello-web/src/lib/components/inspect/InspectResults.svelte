@@ -1,19 +1,15 @@
 <script lang="ts">
-	import { untrack, type Snippet } from 'svelte';
-	import type { InspectionTile } from '#lib/api/contract.js';
+	import { tick, untrack, type Snippet } from 'svelte';
+	import type { InspectionTile, InspectionSort } from '#lib/api/contract.js';
 	import type { ThumbnailLoader } from '#lib/inspect/thumbnails.svelte.js';
 	import type { InspectView } from '#lib/inspect/filters.js';
 	import type { InspectWindow } from '#lib/inspect/window.svelte.js';
-	import { inspect as copy } from '#lib/strings/en.js';
+	import { timeline } from '#lib/inspect/timeline.js';
+	import { createRendererPalette, type RendererPalette } from '#lib/design/palette.js';
+	import { inspect as copy, formatCount } from '#lib/strings/en.js';
 	import { cn } from '#lib/utils.js';
-
-	/**
-	 * The result list as a virtual window: only rows near the viewport render,
-	 * and the window keeps only their pages loaded. Every tile is a real link
-	 * (`?image=`), so it opens with Enter, a click or a new tab alike. The
-	 * scroll position is the parent's to keep across Back. Grid thumbnails
-	 * come from the parent's loader, visible rows first.
-	 */
+	import Scrubber from './Scrubber.svelte';
+	import Preview from './Preview.svelte';
 	let {
 		thumbnails,
 		win,
@@ -24,7 +20,13 @@
 		adminCells,
 		adminHeaders = [],
 		scrollTop = $bindable(0),
-		class: className
+		class: className,
+		sort = 'path',
+		palette = createRendererPalette([]),
+		showMarks = true,
+		focusIndex = -1,
+		restore,
+		onrestore
 	}: {
 		thumbnails: ThumbnailLoader;
 		win: InspectWindow;
@@ -32,94 +34,155 @@
 		selected: string | undefined;
 		hrefFor: (imageId: string) => string;
 		onopen: (imageId: string, event: MouseEvent) => void;
-		/** Data-admin columns for one table row. */
 		adminCells?: Snippet<[InspectionTile]>;
 		adminHeaders?: readonly string[];
 		scrollTop?: number;
 		class?: string;
+		sort?: InspectionSort;
+		palette?: RendererPalette;
+		showMarks?: boolean;
+		focusIndex?: number;
+		restore?: string;
+		onrestore?: () => void;
 	} = $props();
-
-	const gap = 12;
-	// A narrow navigator beside the image still shows two or three columns.
-	const narrow = 560;
-	const padding = 16;
-	let scroller = $state<HTMLElement | null>(null);
-	let width = $state(0);
-	let height = $state(0);
-
-	const inner = $derived(Math.max(0, width - padding * 2));
-	const compactTable = $derived(view === 'table' && inner < narrow);
-	const tileMin = $derived(inner < narrow ? 112 : 160);
-	const columns = $derived(
-		view === 'grid' ? Math.max(1, Math.floor((inner + gap) / (tileMin + gap))) : 1
-	);
-	const tileWidth = $derived(
-		view === 'grid' ? Math.max(0, (inner - gap * (columns - 1)) / columns) : inner
-	);
-	const rowHeight = $derived(
-		view === 'grid' ? Math.round(tileWidth * 0.75) + 36 + gap : compactTable ? 60 : 44
-	);
+	const gap = 5;
+	let scroller = $state<HTMLElement>();
+	let width = $state(0),
+		height = $state(0);
 	const total = $derived(win.total ?? 0);
-	const rowCount = $derived(Math.ceil(total / columns));
-	const firstRow = $derived(Math.max(0, Math.floor(scrollTop / rowHeight) - 2));
-	const lastRow = $derived(
-		Math.min(rowCount - 1, Math.ceil((scrollTop + Math.max(height, 1)) / rowHeight) + 2)
+	const rail = $derived(total > 24 && view === 'grid');
+	const padding = $derived(width < 600 ? 8 : 16);
+	const inner = $derived(Math.max(0, width - padding * 2 - (rail ? 44 : 0)));
+	const compactTable = $derived(view === 'table' && inner < 560);
+	const columns = $derived(
+		view === 'grid' ? Math.max(1, Math.floor((inner + gap) / (inner < 560 ? 104 : 192))) : 1
 	);
-	const indexes = $derived.by(() => {
-		const list: number[] = [];
-		for (let row = firstRow; row <= lastRow; row += 1) {
-			for (let column = 0; column < columns; column += 1) {
-				const index = row * columns + column;
-				if (index < total) list.push(index);
-			}
-		}
-		return list;
+	const tileWidth = $derived(Math.max(0, (inner - gap * (columns - 1)) / columns));
+	const rowHeight = $derived(
+		view === 'grid' ? Math.round(tileWidth * 0.75) + gap : compactTable ? 60 : 44
+	);
+	const header = $derived(
+		view === 'grid' && sort !== 'path' && win.navigator?.groups.length ? 44 : 0
+	);
+	const layout = $derived(
+		timeline(header ? (win.navigator?.groups ?? []) : [], total, columns, rowHeight, header)
+	);
+	const first = $derived(layout.at(scrollTop));
+	const last = $derived(Math.min(total - 1, layout.at(scrollTop + height) + columns - 1));
+	const start = $derived(Math.max(0, first - columns * 2));
+	const end = $derived(Math.min(total - 1, last + columns * 2));
+	const indexes = $derived(
+		Array.from({ length: Math.max(0, end - start + 1) }, (_, i) => start + i)
+	);
+	const headings = $derived(
+		header
+			? layout.sections.filter(
+					(s) => s.bottom >= scrollTop - rowHeight && s.top <= scrollTop + height + rowHeight
+				)
+			: []
+	);
+	const stops = $derived.by(() => {
+		const sections = layout.sections;
+		if (sections.length <= 1) return Array.from({ length: 11 }, (_, i) => i / 10);
+		return sections
+			.filter((_, i) => !(i % Math.ceil(sections.length / 28)))
+			.map((s) => s.start / total);
 	});
-
+	function label(text: string) {
+		if (sort === 'lastChange') return text ? copy.changeDate(text) : copy.noChange;
+		if (sort === 'status') return text ? copy.statusName(text) : copy.noStatus;
+		return copy.results;
+	}
+	let target = $state<number>();
+	const current = $derived(
+		target ?? (scrollTop > 0 && scrollTop + height >= layout.height - 1 ? total : first + 1)
+	);
+	let moving = $state(false);
+	let timer: ReturnType<typeof setTimeout>;
+	function scroll() {
+		if (!scroller) return;
+		const next = scroller.scrollTop;
+		if (Math.abs(scrollTop - next) > 1) target = undefined;
+		if (Math.abs(next - scrollTop) > rowHeight * 1.25) {
+			moving = true;
+			clearTimeout(timer);
+			timer = setTimeout(() => (moving = false), 65);
+		}
+		scrollTop = next;
+	}
+	$effect(() => () => clearTimeout(timer));
+	$effect(() => {
+		const from = start,
+			to = end;
+		if (!width || !total) return;
+		if (moving) {
+			untrack(() => win.ensure(0, -1));
+			return;
+		}
+		untrack(() => win.ensure(from, to));
+	});
 	$effect(() => {
 		if (!width) return;
-		win.ensure(firstRow * columns, (lastRow + 1) * columns - 1);
-	});
-
-	// Visible rows first, then the rows rendered above and below them.
-	const visibleFirst = $derived(Math.floor(scrollTop / rowHeight));
-	const wantedThumbnails = $derived.by(() => {
-		if (view !== 'grid') return [];
-		const visible: string[] = [];
-		const around: string[] = [];
-		for (const index of indexes) {
-			const tile = win.tile(index);
-			if (!tile) continue;
-			const row = Math.floor(index / columns);
-			const shown = row >= visibleFirst && row * rowHeight < scrollTop + Math.max(height, 1);
-			(shown ? visible : around).push(tile.imageId);
-		}
-		return [...visible, ...around];
+		const visible: string[] = [],
+			around: string[] = [];
+		if (view === 'grid' && !moving)
+			for (const i of indexes) {
+				const tile = win.tile(i);
+				if (tile) (i >= first && i <= last ? visible : around).push(tile.imageId);
+			}
+		untrack(() => thumbnails.want([...visible, ...around]));
 	});
 	$effect(() => {
-		const wanted = wantedThumbnails;
-		untrack(() => thumbnails.want(wanted));
+		if (scroller && width && total && Math.abs(scroller.scrollTop - scrollTop) > 1)
+			scroller.scrollTop = scrollTop;
 	});
-
-	// The parent restores a remembered position once the list has its height.
-	$effect(() => {
-		const element = scroller;
-		const wanted = scrollTop;
-		if (element && rowCount > 0 && Math.abs(element.scrollTop - wanted) > 1) {
-			element.scrollTop = wanted;
-		}
-	});
-
-	/** Scroll list position `index` into view, for Next and Previous image. */
-	export function reveal(index: number): void {
-		const element = scroller;
-		if (!element || index < 0) return;
-		const top = Math.floor(index / columns) * rowHeight;
-		if (top < element.scrollTop) element.scrollTop = top;
-		else if (top + rowHeight > element.scrollTop + element.clientHeight)
-			element.scrollTop = top + rowHeight - element.clientHeight;
+	export function reveal(index: number) {
+		if (!scroller || index < 0 || !width || !total) return;
+		const y = layout.position(index).top;
+		if (y < scroller.scrollTop + header) scroller.scrollTop = Math.max(0, y - header);
+		else if (y + rowHeight > scroller.scrollTop + height)
+			scroller.scrollTop = y + rowHeight - height;
+		scrollTop = scroller.scrollTop;
 	}
-
+	export function seek(index: number) {
+		if (!scroller) return;
+		const section = layout.group(index);
+		scroller.scrollTop =
+			index === total - 1
+				? layout.height
+				: section.start === index
+					? section.top
+					: layout.position(index).top - header;
+		scroll();
+		target = index + 1;
+	}
+	let previousColumns = 0;
+	let previousLayout: typeof layout | undefined;
+	$effect(() => {
+		const index = focusIndex;
+		const next = layout;
+		if (!width || !height || !total) return;
+		untrack(() => {
+			target = undefined;
+			if (index >= 0) reveal(index);
+			else if (previousLayout && previousColumns !== columns) seek(previousLayout.at(scrollTop));
+			previousLayout = next;
+			previousColumns = columns;
+		});
+	});
+	// A compact drawer or a full-width grid can mount at a different
+	// column count. Focus only after the actual destination row is rendered.
+	$effect(() => {
+		const id = restore;
+		if (!id || !width || !height || focusIndex < 0 || win.tile(focusIndex)?.imageId !== id) return;
+		untrack(() => reveal(focusIndex));
+		void tick().then(() => {
+			if (restore !== id) return;
+			const tile = scroller?.querySelector<HTMLElement>(`a[data-image-id="${CSS.escape(id)}"]`);
+			tile?.focus({ preventScroll: true });
+			if (tile) onrestore?.();
+		});
+	});
 	function open(event: MouseEvent, tile: InspectionTile) {
 		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
 			return;
@@ -128,158 +191,168 @@
 	}
 </script>
 
-<div
-	bind:this={scroller}
-	bind:clientWidth={width}
-	bind:clientHeight={height}
-	onscroll={(event) => (scrollTop = (event.currentTarget as HTMLElement).scrollTop)}
-	class={cn('min-h-0 overflow-y-auto overscroll-contain', className)}
-	data-testid="inspect-results"
->
-	{#if view === 'grid' || compactTable}
-		<ul
-			role="list"
-			aria-label={copy.results}
-			class="relative m-4"
-			style:height="{rowCount * rowHeight}px"
-			data-view={view}
-		>
-			{#each indexes as index (index)}
-				{@const tile = win.tile(index)}
-				{@const row = Math.floor(index / columns)}
-				{@const column = index % columns}
-				{@const thumbnail =
-					tile && view === 'grid' ? thumbnails.states.get(tile.imageId) : undefined}
-				<li
-					class="absolute"
-					style:top="{row * rowHeight}px"
-					style:left="{column * (tileWidth + gap)}px"
-					style:width="{tileWidth}px"
-					style:height="{rowHeight - (view === 'grid' ? gap : 0)}px"
-					aria-setsize={total}
-					aria-posinset={index + 1}
-				>
-					{#if tile}
-						<!-- eslint-disable svelte/no-navigation-without-resolve -- hrefFor() resolves the route -->
-						<a
-							href={hrefFor(tile.imageId)}
-							onclick={(event) => open(event, tile)}
-							aria-current={selected === tile.imageId ? 'true' : undefined}
-							data-image-id={tile.imageId}
-							class={cn(
-								'group flex h-full w-full rounded-control outline-offset-2',
-								view === 'grid'
-									? 'flex-col gap-1.5'
-									: 'flex-col justify-center gap-0.5 border-b border-lb-rule px-2',
-								selected === tile.imageId && view !== 'grid' && 'bg-lb-raised'
-							)}
-						>
-							<!-- eslint-enable svelte/no-navigation-without-resolve -->
-							{#if view === 'grid'}
-								<span
-									class={cn(
-										'relative block w-full overflow-hidden rounded-control border bg-lb-sunken',
-										selected === tile.imageId
-											? 'border-lb-signal ring-2 ring-lb-signal'
-											: 'border-lb-rule group-hover:border-lb-edge'
-									)}
-									style:height="{Math.round(tileWidth * 0.75)}px"
-								>
-									{#if thumbnail?.kind === 'ready'}
-										<img
-											src={thumbnail.url}
-											alt=""
-											decoding="async"
-											class="size-full object-contain"
-										/>
-									{:else if thumbnail?.kind === 'failed'}
-										<span
-											class="grid size-full place-content-center px-2 text-center text-xs text-lb-muted"
-										>
-											{copy.thumbnailFailed}
-										</span>
-									{:else}
-										<span
-											aria-hidden="true"
-											class="block size-full animate-pulse bg-lb-sunken motion-reduce:animate-none"
-										></span>
-									{/if}
-								</span>
-								<span class="truncate text-sm text-lb-ink">{tile.fileName}</span>
-							{:else}
-								<span class="truncate text-base font-semibold text-lb-ink">{tile.fileName}</span>
-								<span class="truncate font-mono text-xs text-lb-muted">{tile.imageId}</span>
-							{/if}
-						</a>
-					{:else}
-						<span
-							aria-hidden="true"
-							class={cn(
-								'block w-full animate-pulse rounded-control bg-lb-sunken motion-reduce:animate-none',
-								view === 'grid' ? '' : 'h-full'
-							)}
-							style:height={view === 'grid' ? `${Math.round(tileWidth * 0.75)}px` : undefined}
-						></span>
-					{/if}
-				</li>
-			{/each}
-		</ul>
-	{:else}
-		<table
-			class="m-4 w-[calc(100%-2rem)] table-fixed border-collapse text-left"
-			aria-rowcount={total + 1}
-		>
-			<caption class="sr-only">{copy.tableCaption}</caption>
-			<thead class="sticky top-0 z-10 bg-lb-surface">
-				<tr aria-rowindex={1} class="h-11 border-b border-lb-edge text-sm text-lb-muted">
-					<th scope="col" class="w-[34%] px-2 font-semibold">{copy.columns.image}</th>
-					<th scope="col" class="px-2 font-semibold">{copy.columns.imageId}</th>
-					{#each adminHeaders as header (header)}
-						<th scope="col" class="px-2 font-semibold">{header}</th>
-					{/each}
-				</tr>
-			</thead>
-			<tbody>
-				<tr aria-hidden="true" style:height="{firstRow * rowHeight}px"></tr>
+<div class={cn('relative min-h-0', className)}>
+	<div
+		bind:this={scroller}
+		bind:clientWidth={width}
+		bind:clientHeight={height}
+		onscroll={scroll}
+		style:scroll-padding-top="{header}px"
+		class={cn(
+			'h-full min-h-0 overflow-y-auto overscroll-contain [overflow-anchor:none]',
+			rail && '[scrollbar-width:none]'
+		)}
+		data-testid="inspect-results"
+	>
+		{#if view === 'grid' || compactTable}
+			<ul
+				role="list"
+				aria-label={copy.results}
+				class="relative"
+				style:margin-top={header ? undefined : padding + 'px'}
+				style:margin-left="{padding}px"
+				style:width="{inner}px"
+				style:height="{layout.height}px"
+				data-view={view}
+			>
+				{#each headings as group (group.start)}
+					<li
+						role="presentation"
+						class="absolute z-[1] flex h-11 w-full items-center gap-2 bg-lb-ground text-sm"
+						style:top="{Math.max(group.top, Math.min(scrollTop, group.bottom - header))}px"
+					>
+						<h2 class="truncate text-base font-bold">{label(group.label)}</h2>
+						<span class="text-lb-muted tabular-nums">{formatCount(group.count)}</span>
+					</li>
+				{/each}
 				{#each indexes as index (index)}
 					{@const tile = win.tile(index)}
-					<tr
-						aria-rowindex={index + 2}
-						class={cn(
-							'border-b border-lb-rule text-base',
-							tile && selected === tile.imageId && 'bg-lb-raised'
-						)}
-						style:height="{rowHeight}px"
+					{@const pos = layout.position(index)}
+					<li
+						class="absolute"
+						style:top="{pos.top}px"
+						style:left="{pos.column * (tileWidth + gap)}px"
+						style:width="{tileWidth}px"
+						style:height="{rowHeight - (view === 'grid' ? gap : 0)}px"
+						aria-setsize={total}
+						aria-posinset={index + 1}
 					>
 						{#if tile}
-							<td class="truncate px-2">
-								<!-- eslint-disable svelte/no-navigation-without-resolve -- hrefFor() resolves the route -->
-								<a
-									href={hrefFor(tile.imageId)}
-									onclick={(event) => open(event, tile)}
-									aria-current={selected === tile.imageId ? 'true' : undefined}
-									data-image-id={tile.imageId}
-									class="font-semibold text-lb-ink underline-offset-4 hover:underline"
-								>
-									{tile.fileName}
-								</a>
+							<!-- eslint-disable svelte/no-navigation-without-resolve -- hrefFor resolves the route -->
+							<a
+								href={hrefFor(tile.imageId)}
+								onclick={(event) => open(event, tile)}
+								aria-current={selected === tile.imageId ? 'true' : undefined}
+								data-image-id={tile.imageId}
+								class={cn(
+									'group relative flex size-full flex-col overflow-hidden rounded-[3px] outline-offset-2',
+									view === 'grid' ? 'bg-lb-sunken' : 'justify-center border-b border-lb-rule px-2',
+									selected === tile.imageId && 'ring-2 ring-lb-signal'
+								)}
+							>
 								<!-- eslint-enable svelte/no-navigation-without-resolve -->
-							</td>
-							<td class="truncate px-2 font-mono text-sm text-lb-muted">{tile.imageId}</td>
-							{#if adminCells}{@render adminCells(tile)}{/if}
-						{:else}
-							<td colspan={2 + adminHeaders.length} class="px-2">
-								<span
-									aria-hidden="true"
-									class="block h-4 w-2/3 animate-pulse rounded bg-lb-sunken motion-reduce:animate-none"
-								></span>
-							</td>
-						{/if}
-					</tr>
+								{#if view === 'grid'}
+									{#key tile.imageId}
+										<Preview
+											thumbnail={thumbnails.states.get(tile.imageId)}
+											preview={tile.preview}
+											{showMarks}
+											{palette}
+										/>
+									{/key}
+									<span
+										class={cn(
+											'absolute inset-x-0 bottom-0 flex items-center gap-1 bg-black/75 px-2 py-1 text-xs text-white group-hover:opacity-100 group-focus-visible:opacity-100',
+											selected !== tile.imageId && 'opacity-0'
+										)}
+									>
+										<span class="flex-1 truncate">{tile.fileName}</span>
+										{#if showMarks && tile.preview?.count}<span
+												aria-hidden="true"
+												class="font-bold tabular-nums"
+											>
+												{formatCount(tile.preview.count)}
+											</span>{/if}
+									</span>
+								{:else}
+									<span class="truncate text-base font-semibold">{tile.fileName}</span><span
+										class="truncate font-mono text-xs text-lb-muted"
+									>
+										{tile.imageId}
+									</span>
+								{/if}
+							</a>
+						{:else}<span aria-hidden="true" class="block size-full rounded-[3px] bg-lb-sunken"
+							></span>{/if}
+					</li>
 				{/each}
-				<tr aria-hidden="true" style:height="{Math.max(0, rowCount - lastRow - 1) * rowHeight}px"
-				></tr>
-			</tbody>
-		</table>
+			</ul>
+		{:else}
+			<table
+				class="m-4 w-[calc(100%-2rem)] table-fixed border-collapse text-left"
+				aria-rowcount={total + 1}
+			>
+				<caption class="sr-only">{copy.tableCaption}</caption>
+				<thead class="sticky top-0 z-10 bg-lb-surface">
+					<tr aria-rowindex={1} class="h-11 border-b border-lb-edge text-sm text-lb-muted">
+						<th scope="col" class="w-[34%] px-2 font-semibold">{copy.columns.image}</th>
+						<th scope="col" class="px-2 font-semibold">{copy.columns.imageId}</th>
+						{#each adminHeaders as header (header)}
+							<th scope="col" class="px-2 font-semibold">{header}</th>
+						{/each}
+					</tr>
+				</thead>
+				<tbody>
+					<tr aria-hidden="true" style:height="{start * rowHeight}px"></tr>
+					{#each indexes as index (index)}
+						{@const tile = win.tile(index)}
+						<tr
+							aria-rowindex={index + 2}
+							class={cn(
+								'border-b border-lb-rule text-base',
+								tile && selected === tile.imageId && 'bg-lb-raised'
+							)}
+							style:height="{rowHeight}px"
+						>
+							{#if tile}
+								<td class="truncate px-2">
+									<!-- eslint-disable svelte/no-navigation-without-resolve -- hrefFor() resolves the route -->
+									<a
+										href={hrefFor(tile.imageId)}
+										onclick={(event) => open(event, tile)}
+										aria-current={selected === tile.imageId ? 'true' : undefined}
+										data-image-id={tile.imageId}
+										class="font-semibold text-lb-ink underline-offset-4 hover:underline"
+									>
+										{tile.fileName}
+									</a>
+									<!-- eslint-enable svelte/no-navigation-without-resolve -->
+								</td>
+								<td class="truncate px-2 font-mono text-sm text-lb-muted">{tile.imageId}</td>
+								{#if adminCells}{@render adminCells(tile)}{/if}
+							{:else}
+								<td colspan={2 + adminHeaders.length} class="px-2">
+									<span
+										aria-hidden="true"
+										class="block h-4 w-2/3 animate-pulse rounded bg-lb-sunken motion-reduce:animate-none"
+									></span>
+								</td>
+							{/if}
+						</tr>
+					{/each}
+					<tr aria-hidden="true" style:height="{Math.max(0, total - end - 1) * rowHeight}px"></tr>
+				</tbody>
+			</table>
+		{/if}
+	</div>
+
+	{#if rail && layout.height > height}
+		<Scrubber
+			value={current}
+			max={total}
+			label={header ? label(layout.group(current - 1).label) : copy.results}
+			{stops}
+			onseek={seek}
+		/>
 	{/if}
 </div>

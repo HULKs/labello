@@ -6,8 +6,8 @@ import { InspectWindow } from './window.svelte.js';
 function server(total: number, options: { staleAt?: number; generationFrom?: number } = {}) {
 	const calls: (string | null)[] = [];
 	let staleServed = false;
-	const fetch = (cursor: string | null): Promise<ApiResult<InspectionPage>> =>
-		Promise.resolve(answer(cursor));
+	const fetch = (position: number): Promise<ApiResult<InspectionPage>> =>
+		Promise.resolve(answer(position ? String(position) : null));
 	const answer = (cursor: string | null): ApiResult<InspectionPage> => {
 		calls.push(cursor);
 		const offset = cursor ? Number(cursor) : 0;
@@ -59,18 +59,26 @@ describe('inspect result window', () => {
 		expect(calls).toEqual([null]);
 	});
 
-	it('walks forward by cursor to a deep position and keeps a bounded set of pages', async () => {
-		const { fetch } = server(200);
+	it('seeks directly to a deep position and keeps a bounded set of pages', async () => {
+		const { fetch, calls } = server(200);
 		const win = new InspectWindow(fetch, { pageSize: 10, retainPages: 3 });
 		win.reset();
 		await vi.waitFor(() => expect(win.total).toBe(200));
 		win.ensure(150, 159);
 		await vi.waitFor(() => expect(win.tile(150)?.imageId).toBe('img-150'));
 		expect(win.pages.size).toBeLessThanOrEqual(3);
+		expect(calls).toEqual([null, '150']);
+		win.pin(150);
+		for (const index of [70, 90, 120, 180]) {
+			win.ensure(index, index + 9);
+			await vi.waitFor(() => expect(win.tile(index)).toBeDefined());
+		}
 		expect(win.tile(0)).toBeUndefined();
+		expect(win.tile(150)).toBeDefined();
+		expect(win.pages.size).toBe(3);
 	});
 
-	it('reloads an evicted page from its remembered cursor without walking from the top', async () => {
+	it('reloads an evicted page by rank without walking from the top', async () => {
 		const { fetch, calls } = server(100);
 		const win = new InspectWindow(fetch, { pageSize: 10, retainPages: 2 });
 		win.reset();

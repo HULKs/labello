@@ -495,6 +495,26 @@ Refetch on the session stream's dataset change or reconciliation notice.
   workflows. An empty history sorts before dated changes. Image ID breaks
   ties. `descending=true` reverses the whole order.
 
+For direct navigation, send `navigator=true` on the first page. Its
+`navigator` contains an opaque `seek` token, the zero-based `position` of
+the optional `locate` image ID when it matches, and `groups` with zero-based
+`start` values and `label` strings. Labels use the UTC day of the latest
+event for last change, the sort status for status order, and an empty string
+for missing values or path order. More than 2,048 groups yields an empty
+group list. Pass `seek` and zero-based `offset` together with the same filters
+and order to read a window directly. Neither form combines with `cursor`.
+Stale tokens follow the same 409 contract as cursors.
+
+With `previews=true` each tile carries a `preview` of committed visible
+annotations. This applies whole-image overlap suppression before the workflow
+and class filters. Other filters select images. The preview includes a total
+matching `count` and at most 48 marks in annotation order, with a combined
+budget of 256 keypoints and edges. A pose that cannot fit is skipped whole.
+Boxes use normalized x, y, width and height. Poses include positioned x, y,
+visibility triples and zero-based edges between them using the same layouts
+as the detail read. Optional `thumbHash` bytes describe the unmarked image.
+A generation change during preview assembly also returns `staleInspectionCursor`.
+
 Each page also carries `workflowNames`, keyed by configured workflow ID.
 Data-admin tiles include `admin` with width, height, decimal-string byte size,
 canonical path and completed workflow count. The denominator is the number

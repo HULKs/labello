@@ -27,6 +27,11 @@ pub struct InspectionQuery {
     pub sort: InspectionSort,
     pub descending: bool,
     pub cursor: Option<String>,
+    pub navigator: bool,
+    pub locate: Option<String>,
+    pub offset: Option<u32>,
+    pub seek: Option<String>,
+    pub previews: bool,
     pub limit: Option<u16>,
 }
 
@@ -37,6 +42,49 @@ pub struct InspectionTile {
     pub file_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub admin: Option<InspectionAdminColumns>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<InspectionPreview>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectionPreview {
+    pub count: u32,
+    pub marks: Vec<PreviewMark>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumb_hash: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PreviewMark {
+    Box {
+        class_id: String,
+        bounds: [f32; 4],
+    },
+    Pose {
+        class_id: String,
+        points: Vec<(f32, f32, bool)>,
+        edges: Vec<[u16; 2]>,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectionNavigator {
+    pub seek: String,
+    pub position: Option<u32>,
+    pub groups: Vec<InspectionGroup>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct InspectionGroup {
+    pub start: u32,
+    pub label: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -57,6 +105,8 @@ pub struct InspectionPage {
     pub total: DecimalU64,
     pub items: Vec<InspectionTile>,
     pub next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub navigator: Option<InspectionNavigator>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

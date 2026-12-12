@@ -579,7 +579,10 @@ no geometry. An event commit or repair marks its image dirty before publication.
 Configuration and image-index writes invalidate the full order. A reader
 coalesces rebuilds, checks for intervening mutations, then publishes a fresh
 generation and discards the previous count cache. Each generation holds at
-most 128 exact query counts. The same publication sends a dataset change to
+most 128 exact query counts and sparse seek anchors at every 50th match for
+up to eight queries. The API separately retains up to 512 compact mark sets
+keyed by generation, dataset, workflow, class and image. Every request checks
+membership and the generation before returning these previews. The same publication sends a dataset change to
 authorized session-stream subscribers. A process restart invalidates cursors.
 
 The repository shares a process-local cache of per-image workflow statuses and

@@ -2838,6 +2838,11 @@ export interface components {
                 [key: string]: string;
             } | null;
         };
+        InspectionGroup: {
+            label: string;
+            /** Format: uint32 */
+            start: number;
+        };
         InspectionMetadata: {
             bytes: components["schemas"]["DecimalU64"];
             canonicalPath: string;
@@ -2851,14 +2856,27 @@ export interface components {
                 [key: string]: string;
             };
         };
+        InspectionNavigator: {
+            groups: components["schemas"]["InspectionGroup"][];
+            /** Format: uint32 */
+            position?: number | null;
+            seek: string;
+        };
         InspectionPage: {
             generation: string;
             items: components["schemas"]["InspectionTile"][];
+            navigator?: components["schemas"]["InspectionNavigator"] | null;
             nextCursor?: string | null;
             total: components["schemas"]["DecimalU64"];
             workflowNames: {
                 [key: string]: string;
             };
+        };
+        InspectionPreview: {
+            /** Format: uint32 */
+            count: number;
+            marks: components["schemas"]["PreviewMark"][];
+            thumbHash?: number[] | null;
         };
         InspectionQuery: {
             /** @default null */
@@ -2878,8 +2896,21 @@ export interface components {
              * @default null
              */
             limit?: number | null;
+            /** @default null */
+            locate?: string | null;
+            /** @default false */
+            navigator?: boolean;
+            /**
+             * Format: uint32
+             * @default null
+             */
+            offset?: number | null;
+            /** @default false */
+            previews?: boolean;
             /** @default  */
             search?: string;
+            /** @default null */
+            seek?: string | null;
             /** @default path */
             sort?: components["schemas"]["InspectionSort"];
             /** @default null */
@@ -2904,6 +2935,7 @@ export interface components {
             admin?: components["schemas"]["InspectionAdminColumns"] | null;
             fileName: string;
             imageId: string;
+            preview?: components["schemas"]["InspectionPreview"] | null;
         };
         /** @enum {string} */
         JobKind: "import" | "export" | "ingest" | "prelabel" | "snapshot" | "conversion";
@@ -3314,6 +3346,22 @@ export interface components {
                 } | null;
                 taskId: string;
             }[];
+        };
+        PreviewMark: {
+            bounds: number[];
+            classId: string;
+            /** @constant */
+            kind: "box";
+        } | {
+            classId: string;
+            edges: number[][];
+            /** @constant */
+            kind: "pose";
+            points: [
+                number,
+                number,
+                boolean
+            ][];
         };
         PreviewReference: {
             datasetId: string;
@@ -4307,7 +4355,12 @@ export interface operations {
                 descending?: boolean;
                 from?: string | null;
                 limit?: number | null;
+                locate?: string | null;
+                navigator?: boolean;
+                offset?: number | null;
+                previews?: boolean;
                 search?: string;
+                seek?: string | null;
                 sort?: components["schemas"]["InspectionSort"];
                 status?: string | null;
                 until?: string | null;
@@ -4359,7 +4412,12 @@ export interface operations {
                 descending?: boolean;
                 from?: string | null;
                 limit?: number | null;
+                locate?: string | null;
+                navigator?: boolean;
+                offset?: number | null;
+                previews?: boolean;
                 search?: string;
+                seek?: string | null;
                 sort?: components["schemas"]["InspectionSort"];
                 status?: string | null;
                 until?: string | null;

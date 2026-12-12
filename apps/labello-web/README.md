@@ -535,16 +535,23 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   (`inspect/filters.ts`). Return reasons never do. Back closes an open image
   and returns to the same list position; leaving the route and coming back
   restores it through a SvelteKit snapshot.
-- **Bounded window.** `inspect/window.svelte.ts` pages forward with the
-  server's opaque cursor and keeps tiles only near the viewport (eight pages
-  by default). Every page's cursor is remembered, so scrolling back reloads an
-  evicted page directly. A stale cursor or a changed index generation starts
-  the list again from the top and says so. A dataset change on the event
-  stream offers **Refresh** instead of moving the list.
+- **Timeline.** The grid opens with the latest recorded change first. Day
+  headings use UTC event times. Images without history have their own section.
+  Status order groups by the first status in lexical order across configured
+  workflows. Path order and results with more than 2,048 groups use a continuous
+  grid. Drag the right rail, focus it and use arrows, Page Up/Down, Home or End,
+  or open the count to jump to a one-based position.
+- **Bounded window.** `inspect/window.svelte.ts` requests positions in the
+  filtered order with a generation-bound seek token. It keeps eight pages of
+  50 tiles by default, protecting the visible range, selection and neighbours.
+  Rapid scrolling cancels obsolete reads. A stale continuation restarts the
+  query. A dataset change hides thumbnail marks, reloads the open image's
+  annotations and offers **Refresh** without moving the list.
 - **Image first.** Beside an open image on wide screens (from 1024 px) the
   list is a narrow navigator, by default 24% of the width within 280–416 px,
   and the image takes the rest of the width and the height of the detail
-  column; details and history follow below it. The separator between them
+  column. Overlays, history and details share a collapsible side panel or a
+  compact drawer. The separator between them
   resizes the list by pointer or with the arrow keys (Shift for larger steps,
   Home and End for 240 px and half the width, Enter or a double click for the
   default). The width is a browser-local share in `localStorage`
@@ -558,10 +565,17 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   of 240 or the unique rendered tile count. Rendered tiles stay pinned; shrinking
   the window immediately evicts older unshown tiles to that bound. A change of
   account or dataset aborts every request and revokes every URL. A Busy answer is retried at most three times; other failures show
-  **No preview** until the tile leaves and returns.
+  **No preview** until the tile leaves and returns. Where available, a
+  server-provided ThumbHash fills the tile while loading. After decode a
+  separate canvas draws committed boxes and poses in the class palette.
+  Workflow and class filters narrow these marks. Toggle them with **Show annotations on thumbnails**.
+  The count covers all matching marks even when the preview reaches its
+  [drawing budget](../../docs/api.md#dataset-inspection-and-return-to-review).
 - **Image detail.** The shared viewport shows the Data Saver preview with
   **Fit** and **Load original detail** (`L`). **Next image** (`J`) and
-  **Previous image** (`K`) step through the list. Data admins see dimensions,
+  **Previous image** (`K`) step through the list. After a short pause the
+  viewer preloads the adjacent Data Saver previews in the same account and
+  dataset. It never preloads originals. Data admins see dimensions,
   file size, all known paths and workflow status, and the table's admin
   columns returned with each list page. Every member sees the paged history. A linked
   image outside the current results is shown and marked; an absent or

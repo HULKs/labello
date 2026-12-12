@@ -30,7 +30,7 @@
 </script>
 
 <section aria-labelledby="{id}-title" class="flex flex-col gap-3" data-testid="inspect-history">
-	<div class="flex items-baseline gap-3">
+	<div class="sr-only">
 		<h3 id="{id}-title" class="text-base font-bold text-lb-ink">{copy.title}</h3>
 	</div>
 	{#if failed}
@@ -43,7 +43,7 @@
 		<ol class="flex flex-col" aria-label={copy.title}>
 			{#each rows as row (row.sequence)}
 				<li
-					class="grid grid-cols-[3.5rem_1fr] gap-x-3 border-b border-lb-rule py-2.5 last:border-b-0"
+					class="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-3 border-b border-lb-rule py-2.5 last:border-b-0"
 				>
 					<span class="font-mono text-xs text-lb-muted tabular-nums">
 						{copy.sequence(row.sequence)}

@@ -1,8 +1,10 @@
 <script lang="ts">
 	import type { InspectionAnnotations } from '#lib/api/contract.js';
 	import type { RendererPalette } from '#lib/design/palette.js';
-	import type { ImageFetch } from '#lib/canvas/image-source.svelte.js';
-	import { inspect } from '#lib/strings/en.js';
+	import type { Snippet } from 'svelte';
+	import { Layers, Info, History, X } from '@lucide/svelte';
+	import type { ImageFetch, ImageSource } from '#lib/canvas/image-source.svelte.js';
+	import { inspect, ui } from '#lib/strings/en.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Drawer } from '#lib/components/ui/drawer/index.js';
 	import ObjectImage from '#lib/components/work/ObjectImage.svelte';
@@ -13,6 +15,11 @@
 		datasetId,
 		imageId,
 		compact,
+		source,
+		placeholder,
+		details,
+		history,
+		panel = $bindable(),
 		fetch
 	}: {
 		sample?: InspectionAnnotations;
@@ -22,12 +29,27 @@
 		imageId: string;
 		compact: boolean;
 		fetch?: ImageFetch;
+		source?: ImageSource;
+		placeholder?: string;
+		details?: Snippet;
+		history?: Snippet;
+		panel?: 'layers' | 'details' | 'history';
 	} = $props();
 	let hiddenKinds = $state<string[]>([]),
 		hiddenStatuses = $state<string[]>([]),
 		hiddenWorkflows = $state<string[]>([]);
-	let expanded = $state(false),
-		trigger = $state<HTMLButtonElement | null>(null);
+	let trigger = $state<HTMLButtonElement | null>(null);
+	const title = $derived(
+		panel === 'details'
+			? inspect.details
+			: panel === 'history'
+				? inspect.history.title
+				: inspect.overlays.title
+	);
+	function togglePanel(event: MouseEvent, which: typeof panel) {
+		trigger = event.currentTarget as HTMLButtonElement;
+		panel = which === panel ? undefined : which;
+	}
 	const copy = inspect.overlays;
 	const marks = $derived(sample?.items ?? []);
 	const byWorkflow = $derived(Map.groupBy(marks, (mark) => mark.workflowId));
@@ -124,48 +146,101 @@
 			)} · {kindLabel(m.geometry.type)}
 		</p>{/each}
 {/snippet}
-<!-- The image fills the detail column, leaving the Overlays control in view. -->
-<div class="layers grid min-w-0 shrink-0 gap-3" class:beside={!compact && expanded}>
-	<ObjectImage
-		marks={selected}
-		{describe}
-		{datasetId}
-		{imageId}
-		{palette}
-		{fetch}
-		class="h-(--inspect-image-height) shrink-0"
-	/>
-	{#if sample}
-		{#if compact}<Button
-				variant="secondary"
-				bind:ref={trigger}
-				aria-haspopup="dialog"
-				aria-expanded={expanded}
-				onclick={() => (expanded = true)}
-			>
-				{copy.title}
-			</Button>
-			<Drawer bind:open={expanded} side="right" title={copy.title} returnFocus={() => trigger}>
-				<div class="grid gap-3 px-4 pb-4">{@render controls()}</div>
-			</Drawer>
-		{:else}<details class="min-w-0 rounded-panel border border-lb-rule px-3" bind:open={expanded}>
-				<summary class="min-h-11 cursor-pointer content-center font-semibold">{copy.title}</summary>
-				{#if expanded}<div class="grid gap-3 pb-3">{@render controls()}</div>{/if}
-			</details>{/if}
+
+{#snippet content()}
+	<div class="grid min-w-0 grid-cols-1 gap-4 px-4 pb-4 text-sm [overflow-wrap:anywhere]">
+		{#if panel === 'details'}{@render details?.()}
+		{:else if panel === 'history'}{@render history?.()}
+		{:else if sample}{@render controls()}{/if}
+	</div>
+{/snippet}
+<div class="flex min-h-0 flex-1">
+	<div class="flex min-h-0 min-w-0 flex-1 flex-col">
+		<ObjectImage
+			marks={selected}
+			{describe}
+			{datasetId}
+			{imageId}
+			{palette}
+			{fetch}
+			{source}
+			{placeholder}
+			class="min-h-0 flex-1"
+			{tools}
+		/>
+	</div>
+	{#if compact}
+		<Drawer
+			bind:open={
+				() => !!panel,
+				(open) => {
+					if (!open) panel = undefined;
+				}
+			}
+			side="right"
+			{title}
+			returnFocus={() => trigger}
+		>
+			{@render content()}
+		</Drawer>
+	{:else if panel}
+		<aside
+			aria-label={title}
+			class="w-[min(34%,21rem)] min-w-52 overflow-y-auto border-l border-lb-rule bg-lb-surface"
+		>
+			<div class="sticky top-0 z-10 mb-3 flex items-center justify-between bg-lb-surface pl-4">
+				<h3 class="font-bold">{title}</h3>
+				<Button
+					variant="quiet"
+					size="icon"
+					aria-label={ui.close}
+					onclick={() => {
+						panel = undefined;
+						trigger?.focus();
+					}}
+				>
+					<X />
+				</Button>
+			</div>
+			{@render content()}
+		</aside>
 	{/if}
 </div>
-
-<style>
-	.layers {
-		/* Never smaller than the former fixed preview; otherwise fill the column. */
-		--inspect-image-height: max(min(52vh, 30rem), calc(100cqh - 2.75rem));
-	}
-	.beside {
-		grid-template-columns: minmax(0, 1fr) minmax(10rem, min(36%, 18rem));
-		align-items: start;
-	}
-	.beside details {
-		max-height: var(--inspect-image-height);
-		overflow-y: auto;
-	}
-</style>
+{#snippet tools()}
+	<div class="flex shrink-0 items-center justify-center gap-1 bg-lb-surface px-1">
+		<Button
+			variant="quiet"
+			aria-label={copy.title}
+			aria-expanded={panel === 'layers'}
+			class="gap-1 px-2 text-sm aria-expanded:bg-lb-raised aria-expanded:text-lb-signal"
+			onclick={(e: MouseEvent) => togglePanel(e, 'layers')}
+		>
+			<Layers /><span>{copy.title}</span>
+			{#if sample}<span aria-hidden="true" class="ml-1 text-lb-muted tabular-nums">
+					{selected.length === marks.length ? marks.length : selected.length + '/' + marks.length}
+				</span>{/if}
+		</Button>
+		{#if history}
+			<Button
+				variant="quiet"
+				aria-label={inspect.history.title}
+				aria-expanded={panel === 'history'}
+				class="min-w-11 px-2 text-sm aria-expanded:bg-lb-raised aria-expanded:text-lb-signal"
+				onclick={(e: MouseEvent) => togglePanel(e, 'history')}
+			>
+				<History /><span class="@max-[665px]:sr-only">{inspect.history.title}</span>
+			</Button>
+		{/if}
+		{#if details}
+			<Button
+				variant="quiet"
+				aria-label={inspect.details}
+				aria-expanded={panel === 'details'}
+				class="min-w-11 px-2 text-sm aria-expanded:bg-lb-raised aria-expanded:text-lb-signal"
+				onclick={(e: MouseEvent) => togglePanel(e, 'details')}
+			>
+				<Info /><span class="@max-[665px]:sr-only">{inspect.details}</span>
+			</Button>
+		{/if}
+	</div>
+{/snippet}

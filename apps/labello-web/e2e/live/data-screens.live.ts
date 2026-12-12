@@ -16,14 +16,28 @@ test('Inspect lists real images, opens one with its history and flags a linked i
 	await page.goto(`/datasets/${datasetId}/inspect?view=grid`);
 	const results = page.getByTestId('inspect-results');
 	await expect(page.getByTestId('inspect-count')).toHaveText('3 images');
-	await results.locator(`[data-image-id="${ids[1]}"]`).click();
+	const marked = results.locator(`[data-image-id="${ids[1]}"]`);
+	await expect(marked.getByTestId('thumbnail-marks')).toBeVisible();
+	await expect(results.getByTestId('thumbnail-marks')).toHaveCount(1);
+	// A real edit invalidates cached marks, but the opening stream sync does not.
+	await seedBox(page, datasetId, ids[2]!, 'ann_later');
+	const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
+	await expect(refresh).toBeVisible();
+	await expect(results.getByTestId('thumbnail-marks')).toHaveCount(0);
+	await refresh.click();
+	await expect(results.getByTestId('thumbnail-marks')).toHaveCount(2);
+	await page.getByRole('button', { name: 'Show annotations on thumbnails' }).click();
+	await expect(marked.getByTestId('thumbnail-marks')).toHaveCount(0);
+	await marked.click();
 	const detail = page.getByTestId('inspect-detail');
 	await expect(detail.getByRole('heading', { level: 2 }).first()).toBeFocused();
+	await detail.getByRole('button', { name: 'Image details' }).click();
 	await expect(detail.getByRole('heading', { name: 'Workflow status' })).toBeVisible();
 	await expect(detail.getByLabel('Committed annotations').locator('[data-glyph]')).toBeVisible();
 	await expect(
 		detail.getByRole('region', { name: 'Workflow status' }).getByText('Ball boxes', { exact: true })
 	).toBeVisible();
+	await detail.getByRole('button', { name: 'History' }).click();
 	await expect(detail.getByRole('list', { name: 'History' }).getByRole('listitem')).not.toHaveCount(
 		0
 	);

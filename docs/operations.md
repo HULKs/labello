@@ -328,6 +328,13 @@ shrinking the window immediately evicts older unshown tiles to that bound. The s
 responses are not cached by the browser. Each thumbnail request still reads
 and verifies its source image on the server, even on a preview cache hit.
 
+Thumbnail generation or a verified disk hit also produces an in-memory
+ThumbHash, bounded by the preview entry limit. Inspect includes available
+hashes only when a background worker is free and the sources can be verified
+within a 16 MiB source budget per page. Cold or busy reads can show neutral
+tiles until the thumbnails arrive. The viewer can preload the previous and
+next Data Saver previews after the current image has loaded.
+
 ## Login and session recovery
 
 A 401 makes the client check the session again. An expired session keeps device drafts

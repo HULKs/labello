@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Grid2x2, Table2, Scan, ArrowDownWideNarrow, X, ChevronDown } from '@lucide/svelte';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import SlidersIcon from '@lucide/svelte/icons/sliders-horizontal';
 	import type { InspectionSort } from '#lib/api/contract.js';
@@ -23,6 +24,8 @@
 	 * sit under More filters and apply together.
 	 */
 	let {
+		showMarks = $bindable(true),
+		onjump,
 		filters,
 		view,
 		workflows,
@@ -30,6 +33,8 @@
 		onchange,
 		onview
 	}: {
+		showMarks?: boolean;
+		onjump: (index: number) => void;
 		filters: InspectFilters;
 		view: InspectView;
 		/** Configured workflows when the account may read them; otherwise IDs are typed. */
@@ -57,6 +62,9 @@
 	}
 	$effect(() => () => clearTimeout(timer));
 
+	let width = $state(0);
+	let jumpOpen = $state(false);
+	let position = $state<number>();
 	const workflow = $derived(workflows?.find((entry) => entry.id === filters.workflow));
 	const sortValue = $derived(`${filters.sort}:${filters.descending ? 'desc' : 'asc'}`);
 
@@ -85,91 +93,139 @@
 		moreOpen = false;
 	}
 
+	const count = $derived(
+		extraFilterCount(filters) +
+			(width < 1140 ? Number(!!filters.workflow) + Number(!!filters.status) : 0)
+	);
 	const active = $derived(
 		!!filters.search || !!filters.workflow || !!filters.status || extraFilterCount(filters) > 0
 	);
 </script>
 
-<div class="flex flex-col gap-3 border-b border-lb-rule px-4 py-3" data-testid="inspect-filters">
-	<div class="flex flex-wrap items-end gap-x-3 gap-y-2">
-		<label class="relative min-w-0 flex-[1_1_16rem]">
-			<span class="sr-only">{copy.search}</span>
-			<SearchIcon
-				class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-lb-muted"
-				aria-hidden="true"
-			/>
-			<Input
-				type="search"
-				class="pl-9"
-				placeholder={copy.searchPlaceholder}
-				value={shownSearch}
-				oninput={(event: Event) => typeSearch(valueOf(event))}
-				onkeydown={(event: KeyboardEvent) => {
-					if (event.key === 'Enter') {
-						clearTimeout(timer);
-						typed = undefined;
-						onchange({
-							...filters,
-							search: valueOf(event).trim()
-						});
-					}
-				}}
-			/>
-		</label>
-		<label class="flex min-w-0 flex-[1_1_9rem] flex-col gap-1 sm:flex-[0_1_13rem]">
-			<span class="text-xs font-semibold text-lb-muted" aria-hidden="true">{copy.workflow}</span>
-			{#if workflows}
-				<Select
-					aria-label={copy.workflow}
-					value={filters.workflow}
-					onchange={(event: Event) =>
-						onchange({
-							...filters,
-							workflow: valueOf(event),
-							className: ''
-						})}
-				>
-					<option value="">{copy.allWorkflows}</option>
-					{#each workflows as option (option.id)}
-						<option value={option.id}>{option.name}</option>
-					{/each}
-				</Select>
-			{:else}
-				<Input
-					aria-label={copy.workflow}
-					value={filters.workflow}
-					placeholder={copy.allWorkflows}
-					onchange={(event: Event) =>
-						onchange({
-							...filters,
-							workflow: valueOf(event).trim()
-						})}
-				/>
-			{/if}
-		</label>
-		<label class="flex min-w-0 flex-[1_1_9rem] flex-col gap-1 sm:flex-[0_1_11rem]">
-			<span class="text-xs font-semibold text-lb-muted" aria-hidden="true">{copy.status}</span>
+{#snippet common()}
+	<label class="flex min-w-0 flex-col gap-1">
+		<span class="sr-only" aria-hidden="true">{copy.workflow}</span>
+		{#if workflows}
 			<Select
-				aria-label={copy.status}
-				value={filters.status}
-				onchange={(event: Event) => onchange({ ...filters, status: valueOf(event) })}
+				aria-label={copy.workflow}
+				value={filters.workflow}
+				onchange={(event: Event) =>
+					onchange({
+						...filters,
+						workflow: valueOf(event),
+						className: ''
+					})}
 			>
-				<option value="">{copy.anyStatus}</option>
-				{#each statusValues as status (status)}
-					<option value={status}>{copy.statusName(status)}</option>
+				<option value="">{copy.allWorkflows}</option>
+				{#each workflows as option (option.id)}
+					<option value={option.id}>{option.name}</option>
 				{/each}
 			</Select>
-		</label>
+		{:else}
+			<Input
+				aria-label={copy.workflow}
+				value={filters.workflow}
+				placeholder={copy.allWorkflows}
+				onchange={(event: Event) =>
+					onchange({
+						...filters,
+						workflow: valueOf(event).trim()
+					})}
+			/>
+		{/if}
+	</label>
+	<label class="flex min-w-0 flex-col gap-1">
+		<span class="sr-only" aria-hidden="true">{copy.status}</span>
+		<Select
+			aria-label={copy.status}
+			value={filters.status}
+			onchange={(event: Event) => onchange({ ...filters, status: valueOf(event) })}
+		>
+			<option value="">{copy.anyStatus}</option>
+			{#each statusValues as status (status)}
+				<option value={status}>{copy.statusName(status)}</option>
+			{/each}
+		</Select>
+	</label>
+{/snippet}
+<div
+	bind:clientWidth={width}
+	class="relative flex shrink-0 flex-wrap items-center gap-2 border-b border-lb-rule px-3 py-1.5 sm:px-4"
+	data-testid="inspect-filters"
+>
+	<Popover.Root bind:open={jumpOpen}>
+		<Popover.Trigger
+			disabled={!total}
+			aria-label={copy.jump}
+			title={copy.jump}
+			class="flex h-11 items-center gap-1 rounded-control px-1 font-bold hover:bg-lb-raised"
+		>
+			<span role="status" data-testid="inspect-count" class="tabular-nums">
+				{total === undefined ? copy.counting : copy.count(total)}
+			</span>
+			<ChevronDown class="size-4 text-lb-muted" aria-hidden="true" />
+		</Popover.Trigger>
+		<Popover.Content align="start">
+			<form
+				class="flex items-end gap-2"
+				onsubmit={(event) => {
+					event.preventDefault();
+					if (!position || !total || position > total) return;
+					jumpOpen = false;
+					onjump(position - 1);
+				}}
+			>
+				<label class="grid flex-1 gap-2 text-sm font-semibold">
+					{copy.position}<Input type="number" min={1} max={total} required bind:value={position} />
+				</label>
+				<Button type="submit">{copy.jump}</Button>
+			</form>
+		</Popover.Content>
+	</Popover.Root>
+	<label class="relative min-w-0 flex-[1_1_8rem]">
+		<span class="sr-only">{copy.search}</span>
+		<SearchIcon
+			class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-lb-muted"
+			aria-hidden="true"
+		/>
+		<Input
+			type="search"
+			class="pl-9"
+			placeholder={copy.searchPlaceholder}
+			value={shownSearch}
+			oninput={(event: Event) => typeSearch(valueOf(event))}
+			onkeydown={(event: KeyboardEvent) => {
+				if (event.key === 'Enter') {
+					clearTimeout(timer);
+					typed = undefined;
+					onchange({
+						...filters,
+						search: valueOf(event).trim()
+					});
+				}
+			}}
+		/>
+	</label>
+
+	{#if width >= 1140}<div class="grid grid-cols-[11rem_10rem] gap-2">{@render common()}</div>{/if}
+	<div class="flex w-full items-center gap-1 sm:contents">
 		<Popover.Root bind:open={moreOpen}>
 			<Popover.Trigger>
 				{#snippet child({ props })}
-					<Button {...props} variant="quiet">
+					<Button {...props} variant="quiet" class="min-w-11 px-2" aria-label={copy.moreFilters}>
 						<SlidersIcon aria-hidden="true" />
-						{copy.moreFiltersCount(extraFilterCount(filters))}
+						<span class="max-[380px]:sr-only">{copy.filters}</span>
+
+						{#if count}<span class="text-lb-signal">
+								{count}
+							</span>{/if}
 					</Button>
 				{/snippet}
 			</Popover.Trigger>
-			<Popover.Content class="w-[min(24rem,calc(100vw-2rem))]">
+			<Popover.Content
+				class="max-h-[min(80dvh,var(--bits-popover-content-available-height))] w-[min(24rem,calc(100vw-2rem))] overflow-auto"
+			>
+				{#if width < 1140}<div class="mb-3 grid gap-2">{@render common()}</div>{/if}
 				<form class="flex flex-col gap-4" onsubmit={apply} aria-label={copy.moreFilters}>
 					<Field label={copy.className} help={workflow ? undefined : copy.classNeedsWorkflow}>
 						{#snippet control(attrs)}
@@ -213,6 +269,8 @@
 					<div class="flex justify-end gap-2">
 						<Button
 							variant="quiet"
+							class="px-3"
+							aria-label={copy.moreFilters}
 							onclick={() => {
 								onchange({
 									...filters,
@@ -232,21 +290,24 @@
 				</form>
 			</Popover.Content>
 		</Popover.Root>
-	</div>
-	<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-		<p class="min-w-0 flex-1 text-sm text-lb-muted" role="status" data-testid="inspect-count">
-			{total === undefined ? copy.counting : copy.count(total)}
-		</p>
-		{#if active}
-			<Button variant="quiet" size="sm" onclick={() => onchange({ ...emptyFilters })}>
-				{copy.clearFilters}
-			</Button>
-		{/if}
-		<label class="flex items-center gap-2">
-			<span class="text-sm font-semibold text-lb-ink" aria-hidden="true">{copy.sort}</span>
+		{#if active}<Button
+				variant="quiet"
+				size="icon"
+				aria-label={copy.clearFilters}
+				title={copy.clearFilters}
+				onclick={() =>
+					onchange({ ...emptyFilters, sort: filters.sort, descending: filters.descending })}
+			>
+				<X />
+			</Button>{/if}
+		<div class="relative ml-auto">
+			<ArrowDownWideNarrow
+				aria-hidden="true"
+				class="pointer-events-none absolute top-3.5 left-3.5 size-4 sm:hidden"
+			/>
 			<Select
 				aria-label={copy.sort}
-				class="w-48"
+				class="w-11 max-sm:focus-within:ring-2 max-sm:focus-within:ring-lb-signal sm:w-[13.5rem] max-sm:[&_select]:opacity-0 max-sm:[&_svg]:hidden"
 				value={sortValue}
 				onchange={(event: Event) => {
 					const [sort, order] = valueOf(event).split(':');
@@ -262,7 +323,18 @@
 					<option value="{sort}:desc">{copy.sorts[sort]}, {copy.descending.toLowerCase()}</option>
 				{/each}
 			</Select>
-		</label>
+		</div>
+		{#if view === 'grid'}<Button
+				size="icon"
+				variant="quiet"
+				aria-label={copy.showMarks}
+				title={copy.showMarks}
+				aria-pressed={showMarks}
+				class="aria-pressed:bg-lb-raised aria-pressed:text-lb-signal"
+				onclick={() => (showMarks = !showMarks)}
+			>
+				<Scan />
+			</Button>{/if}
 		<Segmented
 			label={copy.view}
 			hideLabel
@@ -272,6 +344,13 @@
 				{ value: 'grid', label: copy.grid },
 				{ value: 'table', label: copy.table }
 			]}
-		/>
+		>
+			{#snippet segment({ value, label })}
+				{#if value === 'grid'}<Grid2x2 aria-hidden="true" class="size-4" />{:else}<Table2
+						aria-hidden="true"
+						class="size-4"
+					/>{/if}<span class="sr-only">{label}</span>
+			{/snippet}
+		</Segmented>
 	</div>
 </div>

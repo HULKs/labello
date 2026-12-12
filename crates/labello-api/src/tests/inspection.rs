@@ -424,6 +424,35 @@ async fn annotation_pages_preserve_visibility_groups_and_configuration_revision(
         let status = response.status();
         (status, response_json(response).await)
     };
+    let grid = format!(
+        "/datasets/ds/inspect?navigator=true&previews=true&sort=lastChange&descending=true&locate={id}"
+    );
+    let (status, gallery) = read(&grid).await;
+    assert_eq!(status, StatusCode::OK);
+    let tile = &gallery["items"][0];
+    assert!(tile.get("admin").is_none());
+    assert_eq!(gallery["navigator"]["position"], 0);
+    assert_eq!(gallery["navigator"]["groups"][1]["label"], "");
+    assert_eq!(tile["preview"]["count"], 2);
+    assert_eq!(tile["preview"]["marks"][0]["kind"], "pose");
+    assert_eq!(
+        tile["preview"]["marks"][0]["points"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(tile["preview"]["marks"][1]["kind"], "box");
+    assert_eq!(
+        read(&format!("{grid}&workflow=skeleton%3Apixel")).await.1["items"][0]["preview"]["count"],
+        1
+    );
+    assert!(
+        !activity_response(&app, &grid, Some("outsider"))
+            .await
+            .status()
+            .is_success()
+    );
     let (status, first) = read(&url).await;
     assert_eq!(status, StatusCode::OK);
     let pose = &first["items"][0];
@@ -464,4 +493,8 @@ async fn annotation_pages_preserve_visibility_groups_and_configuration_revision(
     assert_eq!(fresh["sequence"], first["sequence"]);
     assert_ne!(fresh["revision"], first["revision"]);
     assert_eq!(fresh["items"][0]["annotationId"], "a-loser");
+    assert_eq!(
+        read(&format!("{grid}&search={id}")).await.1["items"][0]["preview"]["count"],
+        3
+    );
 }

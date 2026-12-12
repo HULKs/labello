@@ -223,12 +223,16 @@ export class DataWorld {
 								this.state(dataset, b).statuses[0] ?? ''
 							) || a - b
 					);
-				if (sort === 'lastChange')
-					indexes = indexes.toSorted(
-						(a, b) => this.state(dataset, a).sequence - this.state(dataset, b).sequence || a - b
-					);
+				if (sort === 'lastChange') indexes.sort((a, b) => lastChange(a) - lastChange(b));
 				if (query.get('descending') === 'true') indexes.reverse();
-				let offset = 0;
+				let offset = Number(query.get('offset') ?? 0);
+				const groups: { start: number; label: string }[] = [];
+				if (query.has('navigator') && sort === 'lastChange')
+					indexes.forEach((index, start) => {
+						const label = new Date(lastChange(index)).toISOString().slice(0, 10);
+						if (groups.at(-1)?.label !== label) groups.push({ start, label });
+					});
+				const position = indexes.findIndex((index) => imageId(index) === query.get('locate'));
 				const cursor = query.get('cursor');
 				if (cursor) {
 					const [cursorKey, cursorOffset] = JSON.parse(atob(cursor)) as [string, number];
@@ -267,6 +271,9 @@ export class DataWorld {
 				const next = offset + limit < indexes.length ? offset + limit : undefined;
 				return HttpResponse.json({
 					generation: 'generation-1',
+					navigator: query.has('navigator')
+						? { seek: 'scenario', position: position < 0 ? null : position, groups }
+						: undefined,
 					workflowNames: Object.fromEntries(
 						worldWorkflows.map((workflow) => [workflow.taskId, workflow.name])
 					),
@@ -457,6 +464,9 @@ export class DataWorld {
 	}
 }
 
+// Synthetic images are one minute apart, newest first.
+const lastChange = (index: number) => Date.UTC(2026, 10, 3, 18) - index * 60_000;
+
 function timelineRow(index: number, sequence: number, state: ImageState): TimelineRow {
 	const workflow = worldWorkflows[sequence % worldWorkflows.length]!;
 	const kinds = ['image_imported', 'assignment_created', 'task_submitted', 'review_recorded'];
@@ -465,9 +475,7 @@ function timelineRow(index: number, sequence: number, state: ImageState): Timeli
 	const returned = sequence > state.sequence - state.returns;
 	return {
 		sequence: String(sequence),
-		timestamp: new Date(
-			Date.UTC(2026, 10, 3, 8, 0) + sequence * 3_600_000 + index * 60_000
-		).toISOString(),
+		timestamp: new Date(lastChange(index) - (state.sequence - sequence) * 3_600_000).toISOString(),
 		actor: sequence % 2 ? 'scenario-annotator' : 'scenario-reviewer',
 		action: returned ? 'return_to_review' : action,
 		workflows: sequence === 1 ? [] : [workflow.taskId],

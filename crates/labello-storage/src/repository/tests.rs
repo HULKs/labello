@@ -1389,3 +1389,61 @@ pub(super) fn import_fixture_manifest(
         created_at: now(),
     }
 }
+
+#[tokio::test]
+async fn inspection_seek_is_filter_and_generation_bound_and_locates_across_pages() {
+    use labello_contract::inspection::InspectionQuery;
+    let temp = tempfile::tempdir().unwrap();
+    let repo = DatasetRepository::new(temp.path());
+    let metadata = DatasetMetadata::new("catalog".into(), "Catalog", now());
+    repo.initialize(metadata.clone()).await.unwrap();
+    let index = ImagesIndex {
+        images_by_hash: (0..251)
+            .map(|i| {
+                let hash = blake3::hash(i.to_string().as_bytes()).to_hex().to_string();
+                (hash.clone(), image_record(&format!("frame_{i:03}"), &hash))
+            })
+            .collect(),
+        ..Default::default()
+    };
+    repo.save_images_index(&index).await.unwrap();
+    let first = repo
+        .ordered_inspection(
+            &metadata,
+            InspectionQuery {
+                navigator: true,
+                locate: Some("frame_047".into()),
+                descending: true,
+                ..Default::default()
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    let nav = first.navigator.unwrap();
+    assert_eq!(nav.position, Some(203));
+    let mut query = InspectionQuery {
+        seek: Some(nav.seek),
+        offset: Some(203),
+        descending: true,
+        ..Default::default()
+    };
+    let page = repo
+        .ordered_inspection(&metadata, query.clone(), false)
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 48);
+    assert_eq!(page.items[0].image_id, "frame_047");
+    query.search = "different".into();
+    assert!(matches!(
+        repo.ordered_inspection(&metadata, query.clone(), false)
+            .await,
+        Err(StorageError::StaleInspectionCursor)
+    ));
+    query.search.clear();
+    repo.save_images_index(&index).await.unwrap();
+    assert!(matches!(
+        repo.ordered_inspection(&metadata, query, false).await,
+        Err(StorageError::StaleInspectionCursor)
+    ));
+}

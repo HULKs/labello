@@ -57,8 +57,8 @@ export const emptyFilters: InspectFilters = {
 	action: '',
 	from: '',
 	until: '',
-	sort: 'path',
-	descending: false
+	sort: 'lastChange',
+	descending: true
 };
 
 const params = {
@@ -95,8 +95,9 @@ export function readInspectUrl(url: URL): InspectLocation {
 			action: text(params.action),
 			from: validDay(query.get(params.from)),
 			until: validDay(query.get(params.until)),
-			sort: sortValues.includes(sort) ? sort : 'path',
-			descending: query.get('order') === 'desc'
+			sort: sortValues.includes(sort) ? sort : emptyFilters.sort,
+			descending:
+				query.has('order') || sortValues.includes(sort) ? query.get('order') === 'desc' : true
 		},
 		view: query.get('view') === 'table' ? 'table' : 'grid',
 		image: text('image') || undefined
@@ -112,9 +113,11 @@ export function writeInspectUrl(url: URL, location: InspectLocation): URL {
 		if (value) query.set(param, value);
 		else query.delete(param);
 	}
-	if (location.filters.sort !== 'path') query.set('sort', location.filters.sort);
+	if (location.filters.sort !== emptyFilters.sort || !location.filters.descending)
+		query.set('sort', location.filters.sort);
 	else query.delete('sort');
-	if (location.filters.descending) query.set('order', 'desc');
+	if (location.filters.descending && location.filters.sort !== emptyFilters.sort)
+		query.set('order', 'desc');
 	else query.delete('order');
 	if (location.view === 'table') query.set('view', 'table');
 	else query.delete('view');

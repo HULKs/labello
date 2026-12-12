@@ -47,14 +47,71 @@ pub(super) async fn list(
     let repo = state.repo(&dataset)?;
     let (_guard, metadata) = config_for_path(&repo, &dataset).await?;
     ensure_any_dataset_role(&metadata, &actor)?;
-    Ok(Json(
-        repo.ordered_inspection(
+    let previews = query.previews;
+    let query_workflow = query.workflow.clone();
+    let query_class = query.class.clone();
+    let mut page = repo
+        .ordered_inspection(
             &metadata,
             query,
             has_dataset_role(&metadata, &actor.user_id, &DatasetRole::DataAdmin),
         )
-        .await?,
-    ))
+        .await?;
+    if previews {
+        let filter = blake3::hash(&serde_json::to_vec(&(
+            &dataset,
+            &query_workflow,
+            &query_class,
+        ))?)
+        .to_hex()
+        .to_string();
+        let mut records = Vec::with_capacity(page.items.len());
+        for tiles in page.items.chunks_mut(6) {
+            let reads = tiles.iter_mut().map(|tile| async {
+                let id = ImageId::from(tile.image_id.clone());
+                let record = repo.load_image_record(&id).await?;
+                // The order generation changes on any event, configuration or
+                // membership write. Never cache pixels or admin columns here.
+                if tile.preview.is_none() {
+                    let key = (
+                        page.generation.clone(),
+                        filter.clone(),
+                        tile.image_id.clone(),
+                    );
+                    let cached = state.inspection_marks.lock().unwrap().get(&key).cloned();
+                    if let Some(marks) = cached {
+                        tile.preview = Some(marks);
+                        return Ok(record);
+                    }
+                    let mut sample = repo.inspection_state(&id).await?;
+                    sample.bounding_box_visibility = Some(metadata.bounding_box_visibility);
+                    let marks = preview_marks(
+                        &sample,
+                        &metadata,
+                        query_workflow.as_deref(),
+                        query_class.as_deref(),
+                    );
+                    let mut cache = state.inspection_marks.lock().unwrap();
+                    if cache.len() >= 512 {
+                        cache.pop_first();
+                    }
+                    cache.insert(key, marks.clone());
+                    tile.preview = Some(marks);
+                }
+                Ok::<_, ApiError>(record)
+            });
+            records.extend(futures::future::try_join_all(reads).await?);
+        }
+        let mut hashes = state.previews.cached_thumb_hashes(&repo, &records).await;
+        for tile in &mut page.items {
+            if let Some(preview) = tile.preview.as_mut() {
+                preview.thumb_hash = hashes.remove(&tile.image_id);
+            }
+        }
+        repo.check_inspection_generation(&page.generation).await?;
+        ensure_any_dataset_role(&metadata, &actor_from_headers(&state, &headers)?)?;
+    }
+    Ok(Json(page))
 }
 
 pub(super) async fn detail(
@@ -242,24 +299,7 @@ pub(super) async fn annotations(
             class_id: a.class_id.to_string(),
             object_group_id: a.object_group_id.as_ref().map(ToString::to_string),
             geometry: a.geometry.clone(),
-            edges: a.geometry.as_skeleton().and_then(|pose| {
-                let pinned = state
-                    .pose_history
-                    .as_ref()
-                    .and_then(|history| history.annotations.get(&a.annotation_id))
-                    .and_then(|versions| versions.get(&a.version));
-                pinned
-                    .map(|revision| &revision.layout)
-                    .or_else(|| metadata.task(&a.task_id)?.skeleton.as_ref())
-                    .filter(|layout| {
-                        layout
-                            .keypoints
-                            .iter()
-                            .map(|p| &p.name)
-                            .eq(pose.keypoints.iter().map(|p| &p.name))
-                    })
-                    .map(|layout| layout.edges.clone())
-            }),
+            edges: inspection_edges(&state, &metadata, a).map(|edges| edges.to_vec()),
         })
         .collect();
     let next_after = annotations
@@ -293,4 +333,83 @@ pub(super) async fn annotations(
         next_after,
         workflow_status,
     }))
+}
+
+fn inspection_edges<'a>(
+    state: &'a labello_domain::ImageState,
+    metadata: &'a DatasetMetadata,
+    a: &labello_domain::AnnotationVersion,
+) -> Option<&'a [labello_domain::SkeletonEdge]> {
+    a.geometry.as_skeleton().and_then(|pose| {
+        let pinned = state
+            .pose_history
+            .as_ref()
+            .and_then(|history| history.annotations.get(&a.annotation_id))
+            .and_then(|versions| versions.get(&a.version));
+        pinned
+            .map(|revision| &revision.layout)
+            .or_else(|| metadata.task(&a.task_id)?.skeleton.as_ref())
+            .filter(|layout| {
+                layout
+                    .keypoints
+                    .iter()
+                    .map(|p| &p.name)
+                    .eq(pose.keypoints.iter().map(|p| &p.name))
+            })
+            .map(|layout| layout.edges.as_slice())
+    })
+}
+
+fn preview_marks(
+    state: &labello_domain::ImageState,
+    metadata: &DatasetMetadata,
+    workflow: Option<&str>,
+    class: Option<&str>,
+) -> InspectionPreview {
+    use labello_domain::{AnnotationGeometry, KeypointState};
+    let mut preview = InspectionPreview::default();
+    let mut remaining = 256;
+    for a in state.visible_annotations().filter(|a| {
+        workflow.is_none_or(|id| id == a.task_id.as_str())
+            && class.is_none_or(|id| id == a.class_id.as_str())
+    }) {
+        preview.count += 1;
+        if preview.marks.len() >= 48 {
+            continue;
+        }
+        let class_id = a.class_id.to_string();
+        let mark = match &a.geometry {
+            AnnotationGeometry::BoundingBox(b) => PreviewMark::Box {
+                class_id,
+                bounds: [b.x, b.y, b.width, b.height],
+            },
+            AnnotationGeometry::Skeleton(pose) => {
+                let links = inspection_edges(state, metadata, a).unwrap_or_default();
+                let cost = pose.keypoints.len() + links.len();
+                if cost > remaining {
+                    continue;
+                }
+                remaining -= cost;
+                let mut slots = std::collections::BTreeMap::new();
+                let mut points = Vec::new();
+                for p in &pose.keypoints {
+                    if let Some(point) = p.point {
+                        slots.insert(&p.name, points.len() as u16);
+                        points.push((point.x, point.y, p.state == KeypointState::Visible));
+                    }
+                }
+                let edges = links
+                    .iter()
+                    .filter_map(|edge| Some([*slots.get(&edge.from)?, *slots.get(&edge.to)?]))
+                    .collect();
+                PreviewMark::Pose {
+                    class_id,
+                    points,
+                    edges,
+                }
+            }
+        };
+        preview.marks.push(mark);
+    }
+    preview
 }
