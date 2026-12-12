@@ -61,12 +61,11 @@
 	const rowHeight = $derived(
 		view === 'grid' ? Math.round(tileWidth * 0.75) + gap : compactTable ? 60 : 44
 	);
-	const header = $derived(
-		view === 'grid' && sort !== 'path' && win.navigator?.groups.length ? 44 : 0
+	const groups = $derived(
+		view === 'grid' && sort === 'status' ? (win.navigator?.groups ?? []) : []
 	);
-	const layout = $derived(
-		timeline(header ? (win.navigator?.groups ?? []) : [], total, columns, rowHeight, header)
-	);
+	const header = $derived(groups.length ? 44 : 0);
+	const layout = $derived(timeline(groups, total, columns, rowHeight, header));
 	const first = $derived(layout.at(scrollTop));
 	const last = $derived(Math.min(total - 1, layout.at(scrollTop + height) + columns - 1));
 	const start = $derived(Math.max(0, first - columns * 2));
@@ -81,17 +80,9 @@
 				)
 			: []
 	);
-	const stops = $derived.by(() => {
-		const sections = layout.sections;
-		if (sections.length <= 1) return Array.from({ length: 11 }, (_, i) => i / 10);
-		return sections
-			.filter((_, i) => !(i % Math.ceil(sections.length / 28)))
-			.map((s) => s.start / total);
-	});
-	function label(text: string) {
-		if (sort === 'lastChange') return text ? copy.changeDate(text) : copy.noChange;
-		if (sort === 'status') return text ? copy.statusName(text) : copy.noStatus;
-		return copy.results;
+	const stops = $derived(groups.length > 1 ? groups.map((group) => group.start / total) : []);
+	function statusLabel(text: string) {
+		return text ? copy.statusName(text) : copy.noStatus;
 	}
 	let target = $state<number>();
 	const current = $derived(
@@ -138,7 +129,7 @@
 	});
 	export function reveal(index: number) {
 		if (!scroller || index < 0 || !width || !total) return;
-		const y = layout.position(index).top;
+		const y = layout.position(index).top + (view === 'grid' && !header ? padding : 0);
 		if (y < scroller.scrollTop + header) scroller.scrollTop = Math.max(0, y - header);
 		else if (y + rowHeight > scroller.scrollTop + height)
 			scroller.scrollTop = y + rowHeight - height;
@@ -221,7 +212,7 @@
 						class="absolute z-[1] flex h-11 w-full items-center gap-2 bg-lb-ground text-sm"
 						style:top="{Math.max(group.top, Math.min(scrollTop, group.bottom - header))}px"
 					>
-						<h2 class="truncate text-base font-bold">{label(group.label)}</h2>
+						<h2 class="truncate text-base font-bold">{statusLabel(group.label)}</h2>
 						<span class="text-lb-muted tabular-nums">{formatCount(group.count)}</span>
 					</li>
 				{/each}
@@ -350,7 +341,7 @@
 		<Scrubber
 			value={current}
 			max={total}
-			label={header ? label(layout.group(current - 1).label) : copy.results}
+			label={header ? statusLabel(layout.group(current - 1).label) : undefined}
 			{stops}
 			onseek={seek}
 		/>

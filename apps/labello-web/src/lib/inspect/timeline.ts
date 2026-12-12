@@ -3,7 +3,7 @@ import type { InspectionPage } from '#lib/api/contract.js';
 type Groups = NonNullable<InspectionPage['navigator']>['groups'];
 
 /** Both directions use the same section boundaries. Incomplete rows never
- * swallow the next day's first image, even after the column count changes. */
+ * swallow the next status group's first image, even after the column count changes. */
 export function timeline(
 	groups: Groups,
 	total: number,

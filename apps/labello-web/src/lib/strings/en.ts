@@ -2034,7 +2034,6 @@ export const inspect = {
 	thumbnailFailed: 'No preview',
 	position: 'Image position',
 	jump: 'Jump to image',
-	noChange: 'No recorded changes',
 	noStatus: 'No workflow status',
 	details: 'Image details',
 	annotated: (count: number) =>
@@ -2042,13 +2041,6 @@ export const inspect = {
 	positionOf: (index: number, total: number) => formatCount(index) + ' / ' + formatCount(total),
 	filters: 'Filters',
 	showMarks: 'Show annotations on thumbnails',
-	changeDate: (day: string) =>
-		new Intl.DateTimeFormat('en', {
-			year: 'numeric',
-			month: 'short',
-			day: 'numeric',
-			timeZone: 'UTC'
-		}).format(new Date(day + 'T00:00:00Z')) + ' UTC',
 	overlays: {
 		title: 'Overlays',
 		geometry: 'Geometry',

@@ -417,7 +417,9 @@ test('Inspect seeks directly, keeps a linked selection pinned and returns focus 
 	const viewer = detail(page);
 	await expect(viewer.getByRole('heading', { name: 'frame_0210.png' })).toBeVisible();
 	const slider = page.getByRole('slider', { name: 'Image position' });
+	await expect(results(page).getByRole('heading')).toHaveCount(0);
 	await slider.press('Home');
+	await expect(slider).toHaveAttribute('aria-valuetext', '1 / 240');
 	await expect(results(page).getByRole('link', { name: 'frame_0001.png' })).toBeInViewport();
 	await viewer.getByRole('button', { name: 'Next image' }).click();
 	await expect(viewer.getByRole('heading', { name: 'frame_0211.png' })).toBeVisible();
@@ -425,7 +427,9 @@ test('Inspect seeks directly, keeps a linked selection pinned and returns focus 
 	const restored = results(page).getByRole('link', { name: 'frame_0211.png' });
 	await expect(restored).toBeInViewport();
 	await expect(restored).toBeFocused();
+	await expect(results(page).getByRole('heading')).toHaveCount(0);
 	await slider.press('End');
+	await expect(slider).toHaveAttribute('aria-valuetext', '240 / 240');
 	await expect(results(page).getByRole('link', { name: 'frame_0240.png' })).toBeInViewport();
 	await page.getByRole('button', { name: 'Jump to image' }).click();
 	await page.getByRole('spinbutton', { name: 'Image position' }).fill('105');

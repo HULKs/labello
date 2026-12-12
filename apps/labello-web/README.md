@@ -535,12 +535,12 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   (`inspect/filters.ts`). Return reasons never do. Back closes an open image
   and returns to the same list position; leaving the route and coming back
   restores it through a SvelteKit snapshot.
-- **Timeline.** The grid opens with the latest recorded change first. Day
-  headings use UTC event times. Images without history have their own section.
-  Status order groups by the first status in lexical order across configured
-  workflows. Path order and results with more than 2,048 groups use a continuous
-  grid. Drag the right rail, focus it and use arrows, Page Up/Down, Home or End,
-  or open the count to jump to a one-based position.
+- **Navigation.** The grid opens with the latest recorded change first and
+  flows continuously across dates, including images without history. The rail
+  shows the image position and total. Drag it, focus it and use arrows, Page
+  Up/Down, Home or End, or open the count to jump to a one-based position.
+  Status order groups images by the first status in lexical order across
+  configured workflows. Path order uses a continuous grid.
 - **Bounded window.** `inspect/window.svelte.ts` requests positions in the
   filtered order with a generation-bound seek token. It keeps eight pages of
   50 tiles by default, protecting the visible range, selection and neighbours.

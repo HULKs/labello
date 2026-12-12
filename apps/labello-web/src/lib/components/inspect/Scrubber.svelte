@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { inspect as copy, formatCount } from '#lib/strings/en.js';
+	import { inspect as copy } from '#lib/strings/en.js';
 	let {
 		value,
 		max,
@@ -9,7 +9,7 @@
 	}: {
 		value: number;
 		max: number;
-		label: string;
+		label?: string;
 		stops: number[];
 		onseek: (index: number) => void;
 	} = $props();
@@ -32,6 +32,7 @@
 		return () => controller.abort();
 	}
 	let dragging = $state(false);
+	const position = $derived(copy.positionOf(value, max));
 	const progress = $derived((value - 1) / Math.max(1, max - 1));
 	function move(event: PointerEvent) {
 		const track = event.currentTarget as HTMLElement;
@@ -70,7 +71,7 @@
 	aria-valuemin={1}
 	aria-valuemax={max}
 	aria-valuenow={value}
-	aria-valuetext={label + ' ' + copy.positionOf(value, max)}
+	aria-valuetext={label ? label + ' ' + position : position}
 	tabindex="0"
 	onkeydown={keys}
 	onpointerdown={(e) => {
@@ -98,7 +99,8 @@
 				class:hidden={!dragging}
 				aria-hidden="true"
 			>
-				{label} <span class="ml-1 text-lb-signal tabular-nums">{formatCount(value)}</span>
+				{#if label}<span class="mr-1">{label}</span>{/if}
+				<span class="text-lb-signal tabular-nums">{position}</span>
 			</span>
 		</div>
 	</div>
