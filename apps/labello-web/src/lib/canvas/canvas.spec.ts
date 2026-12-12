@@ -589,6 +589,16 @@ describe('image source', () => {
 });
 
 describe('viewport view changes', () => {
+	it('keeps a moving pinch anchored even when zooming out at a pan limit', () => {
+		const controller = new ViewportController();
+		controller.resize(container);
+		controller.setImage(image, 'one');
+		controller.zoomAround({ x: 0, y: 0 }, 2);
+		// Moving the centre towards the corner offsets the change of scale exactly.
+		controller.zoomAround({ x: 150, y: 100 }, 0.8, { x: 120, y: 80 });
+		expect(controller.view).toEqual({ zoom: 1.6, offsetX: 0, offsetY: 0 });
+	});
+
 	it('tells listeners on every navigation request and on a transform change', () => {
 		const controller = new ViewportController();
 		controller.resize(container);

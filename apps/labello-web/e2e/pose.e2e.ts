@@ -326,6 +326,27 @@ test.describe('pose tool', () => {
 		expect(slots?.[0]?.state).toBe('positioned');
 	});
 
+	test('wheel zoom during a keypoint drag discards the preview and leaves the pose unchanged', async ({
+		page
+	}) => {
+		await ready(page, '/dev/pose?scene=golden&size=800x600');
+		const before = (await state(page)).wire;
+		const at = await origin(page);
+		await page.mouse.move(at.x + 200, at.y + 200);
+		await page.mouse.down();
+		await page.mouse.move(at.x + 240, at.y + 220);
+		const point = page.locator('[data-active-point="0"] [data-mark="point"]');
+		await expect(point).toHaveAttribute('cx', '240');
+		await page.mouse.wheel(0, -200);
+		await expect(page.getByTestId('viewport')).not.toHaveAttribute('data-zoom', '1');
+		await page.mouse.up();
+		expect((await state(page)).wire).toEqual(before);
+		const image = (await page.getByTestId('viewport').locator('img').boundingBox())!;
+		const mark = (await point.boundingBox())!;
+		expect(mark.x + mark.width / 2).toBeCloseTo(image.x + image.width / 4, 1);
+		expect(mark.y + mark.height / 2).toBeCloseTo(image.y + image.height / 3, 1);
+	});
+
 	test('the nearest keypoint wins where marks overlap', async ({ page }) => {
 		await ready(page, '/dev/pose?scene=golden&size=800x600');
 		// a's nose is at 200,200 and b's at 210,200 on screen; 207 is nearer to b.

@@ -101,20 +101,22 @@ export function rectToScreen(rect: Rect, transform: Transform): Rect {
 	};
 }
 
-/** Scale by `factor` keeping the image point under `anchor` (screen pixels) fixed. */
+/** Keep the same image point under a fixed pointer or a moving pinch centre.
+ * Clamp once, after both scaling and translating, to avoid drift near edges. */
 export function zoomAt(
 	view: View,
 	anchor: Point,
 	factor: number,
 	container: Size,
-	image: Size
+	image: Size,
+	destination = anchor
 ): View {
 	const before = transformOf(view, container, image);
 	const zoom = clamp(view.zoom * factor, minZoom, maxZoom);
 	const scale = fitScale(container, image) * zoom;
 	const pinned = screenToImage(anchor, before);
 	return clampView(
-		{ zoom, offsetX: anchor.x - pinned.x * scale, offsetY: anchor.y - pinned.y * scale },
+		{ zoom, offsetX: destination.x - pinned.x * scale, offsetY: destination.y - pinned.y * scale },
 		container,
 		image
 	);

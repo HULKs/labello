@@ -56,6 +56,7 @@
 
 	type Navigation = { kind: 'pan'; pointerId: number; last: { x: number; y: number } } | undefined;
 	let navigation = $state.raw<Navigation>();
+	let mousePosition: { clientX: number; clientY: number } | undefined;
 	/** The pointer whose press the tool owns. */
 	let toolPointer: number | undefined;
 	/** Fingers on the canvas, for two-finger pan and pinch (CNV-20). */
@@ -93,8 +94,12 @@
 		})
 	);
 
-	/** The first pen hover or press turns finger drawing off until reload (CNV-23). */
-	function notePen(event: PointerEvent) {
+	function notePointer(event: PointerEvent) {
+		mousePosition =
+			event.pointerType === 'mouse'
+				? { clientX: event.clientX, clientY: event.clientY }
+				: undefined;
+		// The first pen hover or press turns finger drawing off until reload (CNV-23).
 		if (event.pointerType !== 'pen' || penSeen) return;
 		penSeen = true;
 		if (toolPointer !== undefined && toolPointer !== penPointer) cancelTool();
@@ -112,7 +117,15 @@
 		// Wheel zoom must cancel page scroll, which needs a non-passive listener.
 		const onwheel = (event: WheelEvent) => {
 			event.preventDefault();
-			const point = local(event);
+			// Chromium truncates wheel coordinates to whole CSS pixels. At 48×
+			// even half a pixel of lost pointer precision moves the target 24 px.
+			if (
+				mousePosition &&
+				(Math.floor(mousePosition.clientX) !== event.clientX ||
+					Math.floor(mousePosition.clientY) !== event.clientY)
+			)
+				mousePosition = undefined;
+			const point = local(mousePosition ?? event);
 			controller.wheel(point, event.deltaX, event.deltaY);
 		};
 		element.addEventListener('wheel', onwheel, { passive: false });
@@ -165,7 +178,7 @@
 	function onpointerdown(event: PointerEvent) {
 		if (!surface || !controller.frame) return;
 		lastPressType = event.pointerType;
-		notePen(event);
+		notePointer(event);
 		surface.focus({ preventScroll: true });
 
 		if (event.pointerType === 'touch') {
@@ -200,7 +213,7 @@
 	}
 
 	function onpointermove(event: PointerEvent) {
-		notePen(event);
+		notePointer(event);
 		if (!controller.frame) return;
 		if (event.pointerType === 'touch' && touches.has(event.pointerId)) {
 			touches.set(event.pointerId, local(event));
@@ -208,11 +221,10 @@
 				const previous = pinch;
 				startPinch();
 				const next = pinch;
-				if (previous.distance > 0)
-					controller.zoomAround(previous.centroid, next.distance / previous.distance);
-				controller.pan(
-					next.centroid.x - previous.centroid.x,
-					next.centroid.y - previous.centroid.y
+				controller.zoomAround(
+					previous.centroid,
+					previous.distance > 0 ? next.distance / previous.distance : 1,
+					next.centroid
 				);
 				return;
 			}
@@ -293,7 +305,8 @@
 	data-pan-mode={controller.panMode}
 	{onpointerdown}
 	{onpointermove}
-	onpointerover={notePen}
+	onpointerleave={() => (mousePosition = undefined)}
+	onpointerover={notePointer}
 	onpointerup={(event) => endPointer(event, true)}
 	onpointercancel={(event) => endPointer(event, false)}
 	onlostpointercapture={(event) => {

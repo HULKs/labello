@@ -91,6 +91,31 @@ test.describe('inspect', () => {
 		).toBeVisible();
 	});
 
+	test('wheel zoom keeps a keypoint under the pointer and on the same image pixel', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0003');
+		const view = detail(page).getByTestId('viewport');
+		const head = view.locator('[data-annotation-id="pose-1"] ellipse').first();
+		await expect(head).toBeVisible();
+		const center = () =>
+			head.evaluate((node) => {
+				const box = node.getBoundingClientRect();
+				return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+			});
+		const before = await center();
+		await page.mouse.move(before.x, before.y);
+		await page.mouse.wheel(0, -500);
+		await page.mouse.wheel(0, -500);
+		await expect(view).toHaveAttribute('data-zoom', '48');
+		const after = await center();
+		expect(after.x).toBeCloseTo(before.x, 1);
+		expect(after.y).toBeCloseTo(before.y, 1);
+		const image = (await view.locator('img').boundingBox())!;
+		expect(after.x).toBeCloseTo(image.x + 0.38 * image.width, 1);
+		expect(after.y).toBeCloseTo(image.y + 0.3 * image.height, 1);
+	});
+
 	test('detail overlays keep a group label and the projected edges as layers are hidden', async ({
 		page
 	}) => {

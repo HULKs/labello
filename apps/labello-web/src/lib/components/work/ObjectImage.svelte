@@ -109,9 +109,8 @@
 				<svg
 					role="group"
 					aria-label="Committed annotations"
-					class="absolute overflow-visible"
-					style:left="{frame.transform.offsetX}px"
-					style:top="{frame.transform.offsetY}px"
+					class="absolute top-0 left-0 overflow-visible"
+					style:transform="translate({frame.transform.offsetX}px, {frame.transform.offsetY}px)"
 					style:width="{width}px"
 					style:height="{height}px"
 				>

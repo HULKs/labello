@@ -333,6 +333,30 @@ test.describe('navigation and original detail', () => {
 		expect(state).toMatchObject({ zoom: 1, offsetX: 0, offsetY: 0 });
 	});
 
+	test('a wheel event without a matching mouse position uses its own anchor', async ({ page }) => {
+		await ready(page, '/dev/canvas?vector=0');
+		const at = await viewportOrigin(page);
+		const view = page.getByTestId('viewport');
+		const wheel = { clientX: at.x + 200, clientY: at.y + 150, deltaY: -200 };
+		for (const change of ['move', 'leave', 'touch', 'pen']) {
+			await page.mouse.move(wheel.clientX + 0.75, wheel.clientY + 0.5);
+			if (change === 'move')
+				await view.dispatchEvent('wheel', { ...wheel, clientX: at.x + 400, deltaY: 100 });
+			else if (change === 'leave') await page.mouse.move(0, 0);
+			else
+				await view.dispatchEvent('pointerover', {
+					pointerType: change,
+					clientX: wheel.clientX + 0.5,
+					clientY: wheel.clientY + 0.5
+				});
+			await view.dispatchEvent('wheel', wheel);
+			const state = await snapshot(page);
+			expect(state.offsetX).toBeCloseTo(200 * (1 - state.zoom), 6);
+			expect(state.offsetY).toBeCloseTo(150 * (1 - state.zoom), 6);
+			await page.keyboard.press('0');
+		}
+	});
+
 	test('pan mode drags the view instead of drawing, and Escape leaves it', async ({ page }) => {
 		await ready(page, '/dev/canvas?vector=0');
 		const canvas = page.getByRole('application', { name: 'Annotation canvas' });

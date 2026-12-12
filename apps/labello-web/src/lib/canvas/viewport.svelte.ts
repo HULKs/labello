@@ -4,7 +4,7 @@
  * change only the view. The workspace offers these as catalogue actions.
  */
 import { untrack } from 'svelte';
-import type { Rect, Size } from './geometry.js';
+import type { Point, Rect, Size } from './geometry.js';
 import {
 	clampView,
 	fitView,
@@ -129,14 +129,12 @@ export class ViewportController {
 		this.#update((image) => stepZoom(this.view, -1, this.container, image));
 	}
 
-	wheel(anchor: { x: number; y: number }, deltaX: number, deltaY: number): void {
-		this.#update((image) =>
-			zoomAt(this.view, anchor, wheelFactor(deltaX, deltaY), this.container, image)
-		);
+	wheel(anchor: Point, deltaX: number, deltaY: number): void {
+		this.zoomAround(anchor, wheelFactor(deltaX, deltaY));
 	}
 
-	zoomAround(anchor: { x: number; y: number }, factor: number): void {
-		this.#update((image) => zoomAt(this.view, anchor, factor, this.container, image));
+	zoomAround(anchor: Point, factor: number, destination = anchor): void {
+		this.#update((image) => zoomAt(this.view, anchor, factor, this.container, image, destination));
 	}
 
 	pan(dx: number, dy: number): void {

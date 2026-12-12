@@ -436,6 +436,9 @@ scale + offset`); the image, the overlay and hit testing all use it, so
   mouse and pen and 44 for touch, at any zoom and device pixel ratio. A held
   pen keeps its gesture while two fingers navigate; after the first pen hover
   or press, fingers never draw.
+  In Inspect, annotation and review, the wheel zooms around the pointer,
+  pinch follows the midpoint between the fingers, and `+` and `-` zoom
+  around the centre of the viewport. All respect the same pan and zoom limits.
 - **Box tool.** A pure begin/update/commit/cancel reducer with the CNV
   gesture contract, keyboard geometry on the focused canvas (arrows move 1
   original pixel, Shift 10, Alt resizes the right or bottom edge, Enter adds a
