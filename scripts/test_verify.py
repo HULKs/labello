@@ -1,3 +1,5 @@
+import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -75,3 +77,70 @@ class VerificationPlan(unittest.TestCase):
         self.cmd("git", "rm", self.docs)
         self.commit()
         self.assert_plan("docs", baseline="false", web="false")
+
+    def web_stage(self, stage, fail=""):
+        # Exercise the actual dispatch and wait logic without building in the audit job.
+        for tool in ("npm", "npx", "cargo", "frozen-reader.sh"):
+            stub = self.root / "scripts" / tool
+            stub.write_text("""#!/bin/bash
+echo "${0##*/} $*"
+if [[ "${0##*/} $*" == "$FAIL"* && -n "$FAIL" ]]; then exit 42; fi
+""")
+            stub.chmod(0o755)
+        return subprocess.run(
+            ["./scripts/verify.sh", "ci", "base", "web-" + stage],
+            cwd=self.root, text=True, capture_output=True,
+            env={**os.environ, "PATH": f"{self.root}/scripts:{os.environ['PATH']}", "FAIL": fail},
+        )
+
+    def test_web_matrix_runs_each_check_and_shard_once(self):
+        workflow = (Path(__file__).parents[1] / ".github/workflows/ci.yml").read_text()
+        web = workflow.split("\n  web:\n")[1].split("\n  testing:\n")[0]
+        self.assertIn("fail-fast: false", web)
+        self.assertIn("WEB_STAGE: ${{ matrix.stage }}", web)
+        self.assertNotIn("continue-on-error", web)
+        stages = re.search(r"stage: \[([^\]]+)\]", web).group(1).split(", ")
+        commands = []
+        for stage in stages:
+            result = self.web_stage(stage)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = result.stdout.splitlines()
+            self.assertIn("npm ci", lines)
+            if stage != "lint":
+                self.assertIn("npx playwright install chromium", lines)
+            self.assertEqual("frozen-reader.sh --ci" in lines, stage.startswith("live-"))
+            self.assertEqual(any(line.startswith("cargo build --locked ") for line in lines),
+                             stage.startswith("live-"))
+            commands.extend(line for line in lines if line.startswith("npm run "))
+        self.assertCountEqual(commands, [
+            "npm run check", "npm run lint", "npm run test:unit",
+            "npm run build", "npm run check:bundle",
+            *(f"npm run test:e2e -- --fully-parallel --shard={i}/5" for i in range(1, 6)),
+            *(f"npm run test:e2e:live -- --shard={i}/3" for i in range(1, 4)),
+        ])
+
+    def test_live_build_failure_blocks_browser_and_fails_stage(self):
+        for fail in ("frozen-reader.sh", "cargo build"):
+            result = self.web_stage("live-1", fail)
+            self.assertEqual(result.returncode, 42, result.stderr)
+            self.assertNotIn("npm run test:e2e:live", result.stdout)
+
+    def test_browser_failure_and_invalid_shard_fail_closed(self):
+        self.assertEqual(self.web_stage("live-1", "npm ci").returncode, 42)
+        self.assertEqual(self.web_stage("scenarios-1", "npm run test:e2e").returncode, 42)
+        self.assertEqual(self.web_stage("live-4").returncode, 2)
+
+    def test_testing_requires_success_from_the_whole_selected_matrix(self):
+        workflow = (Path(__file__).parents[1] / ".github/workflows/ci.yml").read_text()
+        gate = workflow.split("\n  testing:\n")[1]
+        self.assertIn("WEB_RESULT: ${{ needs.web.result }}", gate)
+        script = gate.split("run: |\n")[1]
+        env = dict(PLAN_RESULT="success", BASELINE_REQUIRED="false", FORMATTING_RESULT="skipped",
+                   CLIPPY_RESULT="skipped", WORKSPACE_TESTS_RESULT="skipped", DOCTESTS_RESULT="skipped")
+        for required in ("true", "false"):
+            for result in ("success", "failure", "skipped", "cancelled"):
+                with self.subTest(required=required, result=result):
+                    run = subprocess.run(["bash", "-e", "-c", script], capture_output=True,
+                                         env=dict(env, WEB_REQUIRED=required, WEB_RESULT=result))
+                    expected = "success" if required == "true" else "skipped"
+                    self.assertEqual(run.returncode == 0, result == expected)
