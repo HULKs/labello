@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { createQuery } from '@tanstack/svelte-query';
 	import { useApi, useShell } from '#lib/app-context.js';
 	import { unwrap } from '#lib/api/errors.js';
@@ -10,7 +12,7 @@
 	import ActivityCalendar from './ActivityCalendar.svelte';
 	import PeerHistory from './PeerHistory.svelte';
 	import { rolloverInterval, statsKey } from '#lib/stats/queries.js';
-	import { formatCount, stats as copy } from '#lib/strings/en.js';
+	import { stats as copy } from '#lib/strings/en.js';
 	import { Segmented } from '#lib/components/ui/segmented/index.js';
 	import { DataTable, type Column } from '#lib/components/ui/table/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -137,13 +139,7 @@
 			? (latestSeries?.days.at(-1)?.cumulative ?? latestSeries?.opening)
 			: undefined
 	);
-	const periodTotal = $derived(
-		period === 'overall'
-			? periodCount
-				? periodCount.labeled + periodCount.reviewed
-				: null
-			: current?.data.series?.totalActivity
-	);
+	const allTimeTotal = $derived(periodCount ? periodCount.labeled + periodCount.reviewed : null);
 	const entriesInRange = $derived(
 		current?.data.series ? calendarDays(current.data.series, span.start, span.end) : []
 	);
@@ -173,13 +169,6 @@
 			reviews: throughput.get(entry.daily.day)?.reviews ?? 0
 		}));
 	});
-	const totals = $derived(
-		days.reduce(
-			(sum, day) => ({ labeled: sum.labeled + day.labeled, reviewed: sum.reviewed + day.reviewed }),
-			{ labeled: 0, reviewed: 0 }
-		)
-	);
-	const peak = $derived(Math.max(1, ...days.map((day) => day.labeled + day.reviewed)));
 	const scored = $derived(current?.scoringStatus === 'supported');
 	const opening = $derived(current?.data.series?.openingDisplayedScore ?? null);
 
@@ -207,7 +196,7 @@
 		},
 		{
 			key: 'total',
-			label: 'Confirmed items',
+			label: copy.activity.confirmed,
 			value: (row: Day) => row.labeled + row.reviewed,
 			align: 'end',
 			sortable: true
@@ -255,14 +244,11 @@
 		key: 'day',
 		direction: 'descending'
 	});
-	// The position, so a new range or person never shows the previous one's day.
-	let hoveredAt = $state(-1);
-	const hovered = $derived(days[hoveredAt]);
 </script>
 
-<div class="flex flex-col gap-6" data-testid="activity-tab">
-	<div class="flex flex-wrap items-end gap-4">
-		<Field label={copy.leaderboard.period}>
+<div class="flex flex-col gap-4" data-testid="activity-tab">
+	<div class="flex flex-wrap items-end gap-3">
+		<Field label={copy.leaderboard.period} class="min-w-36 max-sm:grow">
 			{#snippet control(attrs)}<Select {...attrs} bind:value={period}>
 					{#each periods as option (option)}<option value={option}>
 							{copy.leaderboard.periods[option]}
@@ -270,34 +256,87 @@
 				</Select>{/snippet}
 		</Field>
 		<Segmented
-			label="Activity view"
+			label={copy.activity.view}
+			hideLabel
+			class="text-sm max-sm:grow max-sm:[&_[role=radio]]:grow"
 			options={[
-				{ value: 'calendar', label: 'Calendar' },
-				{ value: 'history', label: 'Contributor history' }
+				{ value: 'calendar', label: copy.activity.calendar },
+				{ value: 'history', label: copy.activity.history }
 			]}
 			bind:value={view}
 			onValueChange={() => {
 				year = '';
 			}}
 		/>
+		{#if view === 'calendar' && sample}
+			<Segmented
+				label={copy.activity.who}
+				hideLabel
+				class="text-sm max-sm:grow [&_[role=radio]]:grow [&_[role=radio]]:px-2"
+				options={[
+					{ value: 'mine', label: copy.activity.mine },
+					{ value: 'team', label: copy.activity.team },
+					{ value: 'person', label: copy.activity.contributor }
+				]}
+				bind:value={who}
+				onValueChange={() => {
+					year = '';
+				}}
+			/>
+			{#if who === 'person'}<Field label={copy.activity.contributor} class="w-56 max-sm:w-full">
+					{#snippet control(attrs)}<Select
+							{...attrs}
+							value={person}
+							onchange={(e: Event) => {
+								person = (e.currentTarget as HTMLSelectElement).value;
+								year = '';
+							}}
+						>
+							<option value="">
+								{copy.activity.choose}
+							</option>{#each roster.data ?? [] as row (row.userId)}<option value={row.userId}>
+									{row.displayName}
+								</option>{/each}
+						</Select>{/snippet}
+				</Field>{/if}
+		{/if}
 	</div>
-	{#if period === 'overall' && sample}
-		<div class="flex flex-wrap items-center gap-2" aria-label="UTC year">
-			<Button variant="secondary" disabled={visibleYear <= firstYear} onclick={() => moveYear(-1)}>
-				Previous year
+	{#if period === 'overall' && sample && subject !== ''}
+		<div
+			class="flex flex-wrap items-center gap-x-3 gap-y-1"
+			role="group"
+			aria-label={copy.activity.year}
+		>
+			<Button
+				size="icon"
+				aria-label={copy.activity.previousYear}
+				disabled={visibleYear <= firstYear}
+				onclick={() => moveYear(-1)}
+			>
+				<ChevronLeft />
 			</Button>
-			<strong>{visibleYear} UTC</strong><Button
-				variant="secondary"
+			<strong>{visibleYear} UTC</strong>
+			<Button
+				size="icon"
+				aria-label={copy.activity.nextYear}
 				disabled={visibleYear >= lastYear}
 				onclick={() => moveYear(1)}
 			>
-				Next year
+				<ChevronRight />
 			</Button>
-			<span class="text-sm text-lb-muted">
-				{earliestYear
-					? 'Earliest activity: ' + earliest + ' UTC.'
-					: 'Earliest activity date unavailable.'}
-			</span>
+			{#if view === 'calendar'}
+				{#if earliestYear}<span class="text-sm text-lb-muted">
+						{copy.activity.earliest(earliest ?? '')}
+					</span>{/if}
+				<span class="text-sm text-lb-muted sm:ml-auto">
+					{copy.leaderboard.periods.overall} · {allTimeTotal === null
+						? latest.isPending
+							? copy.loading
+							: copy.activity.noTotal
+						: copy.activity.confirmedItems(allTimeTotal)}
+				</span>
+				{#if latest.isError}<Button onclick={() => latest.refetch()}>{copy.retry}</Button>{/if}
+			{/if}
 		</div>{/if}
 	{#if summary.isError || (summary.isSuccess && !sample)}<p role="alert">Statistics unavailable.</p>
 		<Button variant="secondary" onclick={() => summary.refetch()}>Retry</Button>
@@ -314,38 +353,11 @@
 				serverDay={end}
 			/>{/key}
 	{:else}
-		<div class="flex flex-wrap items-end gap-3">
-			<Segmented
-				label={copy.activity.who}
-				options={[
-					{ value: 'mine', label: copy.activity.mine },
-					{ value: 'team', label: copy.activity.team },
-					{ value: 'person', label: 'Contributor' }
-				]}
-				bind:value={who}
-				onValueChange={() => {
-					year = '';
-				}}
-			/>
-			{#if who === 'person'}<Field label="Contributor">
-					{#snippet control(attrs)}<Select
-							{...attrs}
-							value={person}
-							onchange={(e: Event) => {
-								person = (e.currentTarget as HTMLSelectElement).value;
-								year = '';
-							}}
-						>
-							<option value="">
-								Choose a contributor
-							</option>{#each roster.data ?? [] as row (row.userId)}<option value={row.userId}>
-									{row.displayName}
-								</option>{/each}
-						</Select>{/snippet}
-				</Field>{/if}
-		</div>
-		{#if who === 'person' && roster.isError}<p role="alert">Contributor list unavailable.</p>
+		{#if who === 'person' && roster.isError}<p role="alert">{copy.activity.unavailableRoster}</p>
 			<Button variant="secondary" onclick={() => roster.refetch()}>Retry</Button>
+		{:else if who === 'person' && roster.isPending}<p role="status">{copy.loading}</p>
+		{:else if who === 'person' && roster.data === null}<p>{copy.activity.unavailableRoster}</p>
+		{:else if who === 'person' && !roster.data?.length}<p>{copy.activity.noContributors}</p>
 		{:else if subject === ''}<p>
 				Choose a contributor to see daily activity.
 			</p>{:else if chart.isError || (chart.isSuccess && !current)}
@@ -356,108 +368,44 @@
 			</Notice>
 		{:else if current && !current.data.series}<p>Contributor activity is unavailable.</p>
 		{:else if current}
-			<section class="flex flex-col gap-3" aria-labelledby="activity-chart">
-				<h3 id="activity-chart" class="text-lg font-bold">{copy.activity.chart}</h3>
-				<ul class="flex flex-wrap gap-4 text-sm" aria-label={copy.activity.chart}>
-					<li class="flex items-center gap-2">
-						<span class="block size-3 rounded-[2px] bg-lb-done-0" aria-hidden="true"></span>
-						{copy.activity.legendLabeled}: <b class="tabular-nums">{formatCount(totals.labeled)}</b>
-					</li>
-					<li class="flex items-center gap-2">
-						<span class="bg-lb-state-review block size-3 rounded-[2px]" aria-hidden="true"></span>
-						{copy.activity.legendReviewed}:
-						<b class="tabular-nums">{formatCount(totals.reviewed)}</b>
-					</li>
-				</ul>
-				{#if totals.labeled + totals.reviewed === 0}
-					<p class="text-sm text-lb-muted">{copy.activity.empty}</p>
-				{:else}
-					<div
-						class="relative"
-						role="presentation"
-						onpointermove={(event) => {
-							const box = event.currentTarget.getBoundingClientRect();
-							const index = Math.floor(((event.clientX - box.left) / box.width) * days.length);
-							hoveredAt = Math.min(days.length - 1, Math.max(0, index));
-						}}
-						onpointerleave={() => (hoveredAt = -1)}
-					>
-						<svg
-							role="img"
-							aria-label={copy.activity.chartLabel(totals.labeled, totals.reviewed, days.length)}
-							viewBox="0 0 {days.length * 10} 100"
-							preserveAspectRatio="none"
-							class="h-40 w-full"
-						>
-							<line
-								x1="0"
-								x2={days.length * 10}
-								y1="100"
-								y2="100"
-								stroke="var(--lb-rule)"
-								vector-effect="non-scaling-stroke"
-							/>
-							{#each days as day, index (day.day)}
-								{@const labeled = (day.labeled / peak) * 96}
-								{@const reviewed = (day.reviewed / peak) * 96}
-								<g>
-									{#if labeled > 0}
-										<rect
-											x={index * 10 + 2}
-											y={100 - labeled}
-											width="6"
-											height={labeled}
-											fill="var(--lb-done-0)"
-										/>
-									{/if}
-									{#if reviewed > 0}
-										<rect
-											x={index * 10 + 2}
-											y={100 - labeled - reviewed - (labeled > 0 ? 1 : 0)}
-											width="6"
-											height={reviewed}
-											fill="var(--lb-state-review)"
-										/>
-									{/if}
-								</g>
-							{/each}
-						</svg>
-						<p class="mt-1 flex justify-between font-mono text-xs text-lb-muted" aria-hidden="true">
-							<span>{span.start}</span><span>{span.end}</span>
-						</p>
-						{#if hovered}
-							<p class="mt-1 text-sm" aria-hidden="true" data-testid="activity-hover">
-								<b class="font-mono">{hovered.day}</b> · {copy.activity.columns.labeled}
-								{formatCount(hovered.labeled)} · {copy.activity.columns.reviewed}
-								{formatCount(hovered.reviewed)}
-							</p>
-						{/if}
-					</div>
-				{/if}
-				<p class="max-w-[60ch] text-sm text-lb-muted">
-					{copy.activity.units.items}
-					{#if scored}{copy.activity.units.score}{/if}
-					{#if datasetId}{copy.activity.units.throughput}{/if}
-					{#if scored && opening !== null}{copy.activity.opening(opening)}.{/if}
-					{copy.serverDay(current.serverDay)} · {copy.sampled(current.sampledAt)}
-				</p>
-			</section>
 			{#if days.length}
-				{#key JSON.stringify([subject, span.start, span.end])}<ActivityCalendar
-						entries={entriesInRange}
-						{period}
-						{periodTotal}
-						start={span.start}
-						end={span.end}
-					/>{/key}
-				<DataTable
-					caption={copy.activity.tableCaption}
-					{columns}
-					rows={days}
-					rowKey={(row: Day) => row.day}
-					bind:sort
-					dense
-				/>
+				{#key JSON.stringify([subject, span.start, span.end])}
+					<ActivityCalendar entries={entriesInRange} start={span.start} end={span.end} />
+				{/key}
+				<section class="grid min-w-0 grid-cols-1 gap-2">
+					<div class="flex flex-wrap items-center justify-between gap-x-2">
+						<h3 class="text-lg font-bold">{copy.activity.tableCaption}</h3>
+						<span class="text-xs text-lb-muted">
+							{copy.serverDay(current.serverDay)} · {copy.sampled(current.sampledAt)}
+						</span>
+					</div>
+					<details class="text-sm text-lb-muted">
+						<summary class="min-h-11 cursor-pointer content-center font-semibold">
+							{copy.activity.definitions}
+						</summary>
+						<p>{copy.activity.units.items}</p>
+						{#if scored}<p>
+								{copy.activity.units.score}
+								{#if opening !== null}{copy.activity.opening(opening)}.{/if}
+							</p>{/if}
+						{#if datasetId}<p>{copy.activity.units.throughput}</p>{/if}
+					</details>
+					<div
+						role="region"
+						aria-label={copy.activity.tableCaption}
+						class="min-w-0 overflow-x-auto [&_table]:text-[0.8125rem] [&_td]:px-2 [&_td]:whitespace-nowrap [&_th]:px-2 [&_th]:align-bottom"
+					>
+						<DataTable
+							hideCaption
+							caption={copy.activity.tableCaption}
+							{columns}
+							rows={days}
+							rowKey={(row: Day) => row.day}
+							bind:sort
+							dense
+						/>
+					</div>
+				</section>
 			{/if}
 		{:else}
 			<p class="text-sm text-lb-muted" role="status">{copy.loading}</p>

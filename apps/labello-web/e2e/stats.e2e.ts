@@ -37,6 +37,10 @@ test.describe('statistics', () => {
 			'/datasets/robots/inspect?workflow=bounding_box%3Aball'
 		);
 		await expect(dialog.getByTestId('blocker-totals')).toContainText('25 images');
+		const workflows = dialog.getByRole('table', { name: 'Completion by workflow' });
+		await expect(workflows.getByRole('row', { name: /Ball boxes 41 94 43\.61%/ })).toBeVisible();
+		await workflows.getByRole('button', { name: 'Share' }).click();
+		await expect(workflows.getByRole('row').nth(1)).toContainText('Robot boxes');
 	});
 
 	test('restarts stale image paging even when the first page was just cached', async ({ page }) => {
@@ -112,6 +116,11 @@ test.describe('statistics', () => {
 		await dialog.getByLabel('Ranked by').selectOption('acceptance');
 		await expect(dialog.getByText('1–25 of 37')).toBeVisible();
 		await expect(table.getByRole('row', { name: /Mara Roth 100\.0% 199 of 199/ })).toBeVisible();
+		await expect(podium).toContainText('199 of 199 accepted');
+		await expect(podium).not.toContainText('Exact points');
+		await dialog.getByLabel('Ranked by').selectOption('streak');
+		await expect(podium).toContainText('12 days');
+		await expect(table.getByRole('columnheader')).toHaveCount(3);
 	});
 
 	test('a score the server cannot read says so, and other rankings still work', async ({
@@ -143,6 +152,33 @@ test.describe('statistics', () => {
 		await dialog.getByLabel('Period').selectOption('week');
 		await expect(table.getByRole('row')).toHaveCount(8);
 		await expect(table.getByRole('row').nth(1)).toContainText('2026-06-02');
+	});
+
+	test('bars, calendar and day controls inspect the same UTC date', async ({ page }) => {
+		await page.goto('/datasets?scenario=dataAdmin&stats=robots');
+		const dialog = statistics(page);
+		await dialog.getByRole('tab', { name: 'Activity' }).click();
+		await dialog.getByLabel('Period').selectOption('week');
+		const day = dialog.getByLabel('Inspect UTC day');
+		const bars = dialog.getByRole('img', { name: /Daily confirmed items over 7 days/ });
+		await bars.hover({ position: { x: 1, y: 20 } });
+		await expect(day).toHaveValue('2026-05-27');
+		await expect(dialog.getByRole('button', { name: 'Previous day' })).toBeDisabled();
+		await dialog.getByRole('button', { name: 'Next day' }).press('Enter');
+		await expect(day).toHaveValue('2026-05-28');
+		await dialog
+			.getByRole('region', { name: 'UTC activity calendar' })
+			.getByText('Calendar', { exact: true })
+			.click();
+		await dialog.getByTitle(/^2026-05-31 ·/).click();
+		await expect(day).toHaveValue('2026-05-31');
+		await dialog.getByRole('radio', { name: 'Contributor history' }).click();
+		const date = dialog.getByLabel('History day (UTC)');
+		await date.fill('2026-05-27');
+		await dialog.getByRole('button', { name: 'Previous day' }).press('Enter');
+		await expect(date).toHaveValue('2026-05-26');
+		await expect(dialog.getByText('Opening balance before 2026-05-27 UTC')).toBeVisible();
+		await expect(dialog.getByRole('button', { name: 'Previous day' })).toBeDisabled();
 	});
 
 	test('a failed contributor read retires its siblings before retry, reselection and leaving Activity', async ({
@@ -271,6 +307,8 @@ for (const viewport of viewports) {
 			await page.goto('/datasets/robots/inspect?scenario=dataAdmin&stats=robots');
 			const dialog = statistics(page);
 			await expect(dialog.getByTestId('progress-headline')).toBeVisible();
+			const title = dialog.getByRole('heading', { name: 'Statistics', exact: true });
+			expect(await title.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
 			const overflow = () => page.evaluate(contentOverflow, '[role="dialog"]');
 			expect(await overflow()).toBeLessThanOrEqual(0);
 			await dialog.getByRole('tab', { name: 'Leaderboard' }).click();

@@ -44,6 +44,31 @@ describe('statistics', () => {
 			.toBeVisible();
 	});
 
+	it('distinguishes no eligible pairs from zero and nearly complete workflows', async () => {
+		await page.viewport(1024, 768);
+		const api = createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
+		const summary = api.stats.summary.bind(api.stats);
+		api.stats.summary = async (...args) => {
+			const result = await summary(...args);
+			if (result.ok)
+				result.value.data.datasets[0]!.workflows = {
+					none: { completed: 0, eligible: 0, percent: null },
+					empty: { completed: 0, eligible: 10, percent: 0 },
+					almost: { completed: 99999, eligible: 100000, percent: 99.999 }
+				};
+			return result;
+		};
+		await mount(ProgressTab, { datasetId: 'robots' }, 'dataAdmin', api);
+		const table = page.getByRole('table', { name: 'Completion by workflow' });
+		await expect
+			.element(table.getByRole('row', { name: /none 0 0 Nothing eligible/ }))
+			.toBeVisible();
+		await expect.element(table.getByRole('row', { name: /empty 0 10 0.00%/ })).toBeVisible();
+		await expect
+			.element(table.getByRole('row', { name: /almost 99,999 100,000 >99.99%/ }))
+			.toBeVisible();
+	});
+
 	it('names the podium tie and marks the signed-in person', async () => {
 		await mount(LeaderboardTab, { datasetId: 'robots' });
 		await expect.element(page.getByText('and 2 more tied')).toBeVisible();

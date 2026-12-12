@@ -30,23 +30,25 @@
 </script>
 
 <section class="flex flex-col gap-2">
-	<h4 class="font-bold">{copy.imageGrid}</h4>
+	<h3 class="text-lg font-bold">{copy.imageGrid}</h3>
 	{#if page.isError}<p role="alert">
 			{copy.gridFailed}
 			<Button onclick={() => page.refetch()}>Retry</Button>
 		</p>
 	{:else if page.data?.status === 'ready'}
-		<ul class="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-1">
+		<ul class="grid grid-cols-2 gap-1 sm:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))]">
 			{#each page.data.items as row (row.imageId)}
 				<li>
 					<!-- eslint-disable svelte/no-navigation-without-resolve -- resolve() supplies the route before the image query. -->
 					<a
-						class="flex flex-col border border-lb-rule p-2 text-sm"
+						class="group flex flex-col rounded-control border border-lb-rule p-2 text-sm hover:border-lb-edge hover:bg-lb-raised focus-visible:bg-lb-raised"
 						href={resolve('/datasets/[datasetId]/inspect', { datasetId: dataset.id }) +
 							'?image=' +
 							encodeURIComponent(row.imageId)}
 					>
-						<span class="truncate">{row.imageId}</span>
+						<span title={row.imageId} class="truncate text-lb-muted group-focus:whitespace-normal">
+							{row.imageId}
+						</span>
 						<b class="flex items-center gap-1">
 							<RampSwatch
 								level={row.unknown

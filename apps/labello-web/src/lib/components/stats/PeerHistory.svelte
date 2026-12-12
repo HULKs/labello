@@ -1,4 +1,5 @@
 <script lang="ts">
+	import DayPicker from './DayPicker.svelte';
 	import { createQuery } from '@tanstack/svelte-query';
 	import { useApi } from '#lib/app-context.js';
 	import { onDestroy } from 'svelte';
@@ -98,18 +99,34 @@
 		])
 	);
 	const bounds = $derived.by(() => {
-		let low = 0,
-			high = metric === 'acceptance' ? 100 : 1;
+		let low = Infinity,
+			high = -Infinity;
 		for (const line of lines)
 			for (const y of line)
 				if (y !== null) {
 					low = Math.min(low, y);
 					high = Math.max(high, y);
 				}
+		if (!Number.isFinite(low)) return { low: 0, high: metric === 'acceptance' ? 100 : 1 };
+		low = Math.floor(low);
+		high = Math.ceil(high);
+		if (low === high) {
+			if (low > 0) low--;
+			else high++;
+		}
 		return { low, high };
 	});
+	function dash(i: number) {
+		return i % 3 === 0 ? undefined : i % 3 === 1 ? '7 3' : '2 2';
+	}
 	const openingDay = $derived(addDays(start, -1));
 	const selectedDay = $derived(date >= openingDay && date <= end ? date : end);
+	const cursor = $derived.by(() => {
+		const days = series[0]?.days ?? [];
+		// The opening balance occupies the first interval, before the daily samples.
+		const step = days.findIndex((d) => d.daily.day === selectedDay) + 1;
+		return (step + 0.5) / (days.length + 1);
+	});
 	const queryText = $derived(search.trim().toLocaleLowerCase());
 	function exact(s: Series) {
 		const day = s.days.find((d) => d.daily.day === selectedDay);
@@ -121,9 +138,7 @@
 			return (
 				(acceptanceShare(counts.accepted, decisions) ?? 'Unrated') +
 				' (' +
-				counts.accepted +
-				' of ' +
-				decisions +
+				copy.leaderboard.decisions(counts.accepted, decisions) +
 				')'
 			);
 		const value = historyValue(
@@ -142,9 +157,9 @@
 	];
 </script>
 
-<section class="grid min-w-0 gap-4" aria-labelledby="peer-history">
-	<h3 id="peer-history" class="text-lg font-bold">Contributor history</h3>
-	<Field label="History metric" class="max-w-60">
+<section class="grid min-w-0 grid-cols-1 gap-4" aria-labelledby="peer-history">
+	<h3 id="peer-history" class="sr-only">{copy.activity.history}</h3>
+	<Field label="History metric" class="w-full sm:max-w-60">
 		{#snippet control(attrs)}<Select
 				{...attrs}
 				value={metric}
@@ -173,15 +188,15 @@
 		</p>
 	{:else if !people.length}<p>No contributors in this period.</p>
 	{:else}
-		<details class="rounded-panel border border-lb-rule p-3">
-			<summary class="cursor-pointer font-semibold">
+		<details class="min-w-0 rounded-control border border-lb-rule px-3">
+			<summary class="min-h-11 cursor-pointer content-center font-semibold">
 				Compare contributors ({selected.length} selected)
 			</summary>
 			<label class="mt-3 grid gap-1">
 				Find a contributor<input
 					type="search"
 					bind:value={search}
-					class="min-h-11 rounded-control border border-lb-rule bg-lb-raised px-3"
+					class="min-h-11 min-w-0 rounded-control border border-lb-edge bg-lb-raised px-3"
 				/>
 			</label>
 			<div class="flex flex-wrap gap-2 py-2">
@@ -207,10 +222,9 @@
 		{:else if !series.length}<p role="status">Loading contributor history…</p>
 		{:else}
 			<p class="text-sm text-lb-muted">
-				Cumulative {(copy.leaderboard.metrics[metric] ?? metric).toLowerCase()} · {start} through {end}
-				(UTC). Lines start at the balance before this range.
+				{copy.activity.cumulative(copy.leaderboard.metrics[metric] ?? metric)} · {start} – {end} UTC
 			</p>
-			<div class="grid grid-cols-[auto_1fr] gap-x-2">
+			<div class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2">
 				<div
 					class="flex flex-col justify-between pt-1 pb-3 font-mono text-xs text-lb-muted"
 					aria-hidden="true"
@@ -221,6 +235,7 @@
 				</div>
 				<div
 					role="presentation"
+					class="relative cursor-crosshair"
 					onpointermove={(e) => {
 						const box = e.currentTarget.getBoundingClientRect();
 						const days = series[0]?.days ?? [];
@@ -241,34 +256,41 @@
 								fill="none"
 								stroke-width="2"
 								vector-effect="non-scaling-stroke"
-								stroke-dasharray={i % 3 === 0 ? undefined : i % 3 === 1 ? '7 3' : '2 2'}
+								stroke-dasharray={dash(i)}
 							/>{/each}
 					</svg>
+					<span
+						aria-hidden="true"
+						class="pointer-events-none absolute inset-y-0 border-l border-dashed border-lb-ink"
+						style:left={cursor * 100 + '%'}
+					></span>
 				</div>
 				<div></div>
 				<div class="flex justify-between font-mono text-xs text-lb-muted">
 					<span>Opening</span><span>{end}</span>
 				</div>
 			</div>
-			<label class="flex flex-wrap items-center gap-2 font-semibold">
-				History day (UTC)<input
-					type="date"
-					min={openingDay}
-					max={end}
-					value={selectedDay}
-					onchange={(e) => (date = e.currentTarget.value)}
-					class="min-h-11 rounded-control border border-lb-rule bg-lb-raised px-2"
-				/>
-			</label>
+			<DayPicker
+				label={copy.activity.historyDay}
+				start={openingDay}
+				{end}
+				bind:day={() => selectedDay, (next) => (date = next)}
+			/>
 			{#if selectedDay === openingDay}<p class="text-sm text-lb-muted">
 					Opening balance before {start} UTC
 				</p>{/if}
-			<ol aria-label="Contributor values on selected day" class="grid gap-1">
-				{#each series as s, i (ids[i])}<li class="flex items-center gap-2">
-						<span class="border-l-4 px-2 font-mono" style:border-color={colors[i % colors.length]}>
-							{i + 1}
-						</span>
-						{selected[i]?.displayName} <strong class="ml-auto tabular-nums">{exact(s)}</strong>
+			<ol aria-label="Contributor values on selected day" class="grid divide-y divide-lb-rule">
+				{#each series as s, i (ids[i])}<li class="flex items-center gap-2 py-2">
+						<svg width="32" height="12" aria-hidden="true" class="shrink-0">
+							<path
+								d="M0 6H32"
+								stroke={colors[i % colors.length]}
+								stroke-width="3"
+								stroke-dasharray={dash(i)}
+							/>
+						</svg>
+						<span>{selected[i]?.displayName}</span>
+						<strong class="ml-auto text-right tabular-nums">{exact(s)}</strong>
 					</li>{/each}
 			</ol>
 		{/if}{/if}
