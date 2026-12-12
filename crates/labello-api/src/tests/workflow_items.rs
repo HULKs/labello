@@ -1044,6 +1044,16 @@ async fn queue_choices_reports_unreserved_opportunities_and_rechecks_grants() {
 
 #[tokio::test]
 async fn queue_choices_require_strictly_more_than_one_and_a_half_for_a_different_workflow() {
+    // Keep the worker outside the reviewer pool so every image has the same weight.
+    check_cross_workflow_suggestions("other_annotator").await;
+}
+
+#[tokio::test]
+async fn queue_choices_account_for_a_dual_role_worker_needed_for_two_overviews() {
+    check_cross_workflow_suggestions("admin").await;
+}
+
+async fn check_cross_workflow_suggestions(worker: &str) {
     let temp = tempfile::tempdir().unwrap();
     let state = ApiState::new(temp.path());
     let setup = router(state.clone());
@@ -1059,7 +1069,7 @@ async fn queue_choices_require_strictly_more_than_one_and_a_half_for_a_different
     for width in 1..=6 {
         upload_test_image(&setup, &format!("image-{width}.png"), &png_bytes(width, 2)).await;
     }
-    let session = state.create_session("admin".into()).unwrap();
+    let session = test_session(&state, worker.into());
     let app = production_router(state);
     let post = async |path: &str, body: Value| {
         let (status, response) = workspace_post(&app, &session, path, body).await;
@@ -1077,9 +1087,19 @@ async fn queue_choices_require_strictly_more_than_one_and_a_half_for_a_different
         })).await;
         item = answer["next"]["item"].clone();
         let choices = post("/work/queue-choices", json!({"selection":selection})).await;
-        // Each pass has the same weight per image. The next reservation is excluded.
+        // The next reservation is excluded.
         assert_eq!(choices["workflows"][0]["availableImages"], 6);
         assert_eq!(choices["workflows"][1]["availableImages"], remaining);
+        let peer = choices["workflows"][0]["estimatedYield"].as_f64().unwrap();
+        let current = choices["workflows"][1]["estimatedYield"].as_f64().unwrap();
+        if worker == "admin" {
+            // On the submitted image the admin already contributed. On the other
+            // five, both reviewers are still needed, halving each image's weight.
+            assert_eq!(peer, current * 1.75);
+            assert_eq!(choices["suggestedTaskId"], "peer");
+            return;
+        }
+        assert_eq!(peer * f64::from(remaining), current * 6.0);
         assert_eq!(choices["suggestedTaskId"].as_str(), (remaining <= 3).then_some("peer"));
         assert_eq!(choices["suggestedPass"].as_str(), (remaining <= 3).then_some("overview"));
         if remaining == 3 {
