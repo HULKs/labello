@@ -638,7 +638,8 @@ search and committed annotations intact. Existing marks stay visible during
 a background refresh until a complete revision arrives. A network or temporary
 server failure keeps the last complete marks with a warning and Retry.
 A new return to review needs a current read. Losing access hides the image
-and its marks. The viewport toolbar spans the image and Inspector so resizing
+and its marks until the denied read succeeds again. A later connection or server
+error keeps them hidden. The viewport toolbar spans the image and Inspector so resizing
 the list cannot force its controls onto a second row when the panel opens.
 
 Boxes and poses sharing an object group have one class label with its glyph.

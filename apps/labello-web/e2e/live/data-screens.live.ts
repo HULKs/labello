@@ -681,7 +681,7 @@ test('Inspect keeps the last complete marks after a transient refresh failure, b
 }) => {
 	await signIn(page);
 	const datasetId = 'inspect-retry';
-	const [first] = await seedDataset(page, datasetId, 2);
+	const [first, second] = await seedDataset(page, datasetId, 2);
 	await seedBox(page, datasetId, first!, 'box');
 	await page.goto(`/datasets/${datasetId}/inspect?image=${first}`);
 	const detail = page.getByTestId('inspect-detail');
@@ -711,6 +711,30 @@ test('Inspect keeps the last complete marks after a transient refresh failure, b
 	await expect(detail.getByText('You can’t open this image')).toBeVisible();
 	await expect(overlay).toHaveCount(0);
 	await expect(image).toHaveCount(0);
+
+	// Another dataset change can trigger a read while the server is down.
+	// An inconclusive response must not bring back the denied original.
+	await page.unroute(read);
+	await page.route(read, (route) => route.fulfill({ status: 503, json: {} }));
+	const failed = page.waitForResponse(read);
+	await seedBox(page, datasetId, second!, 'update');
+	const response = await failed;
+	expect(response.status()).toBe(503);
+	await response.finished();
+	await page.evaluate(
+		() =>
+			new Promise<void>((resolve) =>
+				requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+			)
+	);
+	await expect(detail.getByText('You can’t open this image')).toBeVisible();
+	await expect(image).toHaveCount(0);
+	await expect(overlay).toHaveCount(0);
+
+	await page.unroute(read);
+	await seedBox(page, datasetId, second!, 'recovered', { x: 0.02 });
+	await expect(overlay.getByRole('img')).toHaveCount(3);
+	await expect(image).toHaveAttribute('data-quality', 'original');
 });
 
 test('Inspect keeps the toolbar fixed with the image list at its maximum width', async ({

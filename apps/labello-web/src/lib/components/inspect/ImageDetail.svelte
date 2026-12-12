@@ -122,18 +122,22 @@
 
 	const rows = $derived(timeline.data?.pages.flatMap((page) => page.items) ?? []);
 	const annotationFailure = $derived(failureOf(annotations.error));
-	const unavailable = $derived.by(() => {
-		for (const failure of [
-			annotationFailure,
-			failureOf(timeline.error),
-			failureOf(metadata.error)
-		]) {
-			const status = statusOf(failure);
-			if (status === 401 || status === 403) return copy.forbidden;
-			if (status === 404) return copy.absent;
-		}
-		return undefined;
-	});
+	// Only a successful read of the resource that denied access can restore it.
+	// Keep each denial across retries, even if a different tab refreshes successfully.
+	function accessNotice(read: { isSuccess: boolean; error: unknown }) {
+		let notice = $state.raw<typeof copy.forbidden | typeof copy.absent>();
+		$effect.pre(() => {
+			const status = statusOf(failureOf(read.error));
+			if (read.isSuccess) notice = undefined;
+			else if (status === 401 || status === 403) notice = copy.forbidden;
+			else if (status === 404) notice = copy.absent;
+		});
+		return () => notice;
+	}
+	const annotationNotice = accessNotice(annotations);
+	const historyNotice = accessNotice(timeline);
+	const metadataNotice = accessNotice(metadata);
+	const unavailable = $derived(annotationNotice() ?? historyNotice() ?? metadataNotice());
 	const sample = $derived(!unavailable && annotations.isSuccess ? annotations.data : undefined);
 	const sequence = $derived(sample?.sequence);
 	// The component is keyed by account, dataset and image. Only the drawing
