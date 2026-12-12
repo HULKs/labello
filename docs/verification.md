@@ -393,6 +393,12 @@ or reviewer-accessible hosting is unavailable, report the blocker and leave
 publication incomplete. Use `Not applicable` only when there is no visual change,
 with a brief explanation; browser checks may still apply.
 
+For Inspect, Annotate and Review, use the [synthetic capture commands](../apps/labello-web/README.md#visual-evidence)
+when their scenarios cover the change. The local gallery pairs the same
+state on two revisions. Check the visible differences and review the media
+before publishing. Capture additional states separately. Scenario recordings
+cannot establish production behavior, actual browser zoom or device support.
+
 Use the inspection procedures and coverage limits in the UI and browser risk
 profiles above. Prepare captures using disposable, non-sensitive content and
 apply the artifact redaction requirements below before uploading. Keep evidence

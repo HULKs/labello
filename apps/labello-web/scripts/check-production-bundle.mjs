@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const root = new URL('../build/', import.meta.url).pathname;
 
-// Strings that exist only in MSW and the development scenario modules.
+// Markers unique to MSW, the development scenarios and opt-in visual evidence.
 const forbidden = [
 	'mockServiceWorker',
 	'setupWorker',
@@ -18,7 +18,9 @@ const forbidden = [
 	'Touchline components',
 	'Labello canvas harness',
 	'Labello pose harness',
-	'Labello comparison harness'
+	'Labello comparison harness',
+	'synthetic-evidence-only',
+	'Open the overlay controls with Enter'
 ];
 
 /**

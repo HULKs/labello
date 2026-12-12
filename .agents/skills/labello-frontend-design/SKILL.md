@@ -68,3 +68,8 @@ Check reachability and horizontal overflow with the relevant panels open.
 For visual changes capture the affected states in Chromium and follow the
 [PR evidence rules](../../../docs/verification.md#visual-evidence-in-pull-requests)
 for comparisons, captions, revision, redaction and reviewer-accessible links.
+
+For an existing Inspect, Annotate or Review scenario, use the
+[visual evidence runner](../../../apps/labello-web/README.md#visual-evidence)
+to compare clean revisions. Check that the captures show the changed state
+and add any missing views or interactions before publication.
