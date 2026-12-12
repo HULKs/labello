@@ -723,9 +723,12 @@ test('Inspect keeps the toolbar fixed with the image list at its maximum width',
 	const detail = page.getByTestId('inspect-detail');
 	const toolbar = detail.getByRole('toolbar', { name: 'Image view' });
 	const positions = () =>
-		toolbar
-			.getByRole('button')
-			.evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().toJSON()));
+		toolbar.getByRole('button').evaluateAll((buttons) =>
+			buttons.map((button) => {
+				const { x, y, width, height } = button.getBoundingClientRect();
+				return { x, y, width, height };
+			})
+		);
 	for (const width of [1024, 1080, 1152, 1288, 1440]) {
 		await page.setViewportSize({ width, height: 820 });
 		const handle = page.getByRole('separator', { name: 'Image list width' });
