@@ -254,6 +254,25 @@ export class DataWorld {
 				const items: InspectionTile[] = page.map((index) => ({
 					imageId: imageId(index),
 					fileName: fileName(index),
+					// Mirror the committed robot box and pose from the detail route.
+					preview:
+						query.get('previews') === 'true' && dataset.datasetId === 'robots'
+							? {
+									count: 2,
+									marks: [
+										{ kind: 'box', classId: 'robot', bounds: [0.2, 0.25, 0.38, 0.42] },
+										{
+											kind: 'pose',
+											classId: 'robot',
+											points: [
+												[0.38, 0.3, true],
+												[0.45, 0.6, false]
+											],
+											edges: [[0, 1]]
+										}
+									]
+								}
+							: undefined,
 					...(dataset.datasetId === 'robots'
 						? {
 								admin: {

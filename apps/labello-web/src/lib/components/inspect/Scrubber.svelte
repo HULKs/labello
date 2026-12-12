@@ -3,6 +3,7 @@
 	import { inspect as copy } from '#lib/strings/en.js';
 	let {
 		shared,
+		railWidth,
 		value,
 		max,
 		label,
@@ -10,6 +11,7 @@
 		onseek
 	}: {
 		shared: boolean;
+		railWidth: number;
 		value: number;
 		max: number;
 		label?: string;
@@ -69,6 +71,7 @@
 <div
 	{@attach captureTouch}
 	role="slider"
+	style:width="{railWidth}px"
 	aria-orientation="vertical"
 	aria-label={copy.position}
 	aria-valuemin={1}
@@ -88,13 +91,14 @@
 	}}
 	onlostpointercapture={() => (dragging = false)}
 	class={cn(
-		'group absolute bottom-0 z-10 w-11 cursor-ns-resize touch-none select-none focus-visible:outline-offset-[-3px]',
-		shared ? 'top-11 -right-11' : 'top-0 right-0'
+		'group absolute bottom-0 z-10 cursor-ns-resize touch-none select-none focus-visible:outline-offset-[-3px]',
+		shared ? 'top-11 left-full' : 'top-0 right-0'
 	)}
 >
-	<div class="absolute inset-y-[22px] left-1/2 w-px bg-lb-rule">
+	<div class="absolute inset-y-[22px] left-1/2 w-px -translate-x-1/2 bg-lb-rule">
 		{#each stops as stop (stop)}
-			<span style:top="{stop * 100}%" class="absolute -left-1 h-px w-2 bg-lb-edge"></span>
+			<span style:top="{stop * 100}%" class="absolute left-1/2 h-px w-2 -translate-x-1/2 bg-lb-edge"
+			></span>
 		{/each}
 		<div
 			style:top="{progress * 100}%"

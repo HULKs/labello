@@ -584,8 +584,11 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   column. Opening a grid tile anchors its center at the same screen height
   when the list narrows, within the available scroll range. Dragging the
   separator preserves a visible selection without pulling a scrolled-away
-  selection back into view. The resize grip sits above the position rail
-  when both are present. The separator
+  selection back into view. When the grid beside the image overflows, the
+  resize grip sits above the position rail. Otherwise the grip uses the
+  full divider height. They share a centered 24 px column with no extra
+  padding beside the thumbnails. Touch-capable devices keep a 44 px column.
+  The separator
   resizes the list by pointer or with the arrow keys (Shift for larger steps,
   Home and End for 240 px and half the width, Enter or a double click for the
   default). The width is a browser-local share in `localStorage`
@@ -605,8 +608,17 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   when the page or hash is missing. Visible hashes are decoded before nearby
   ones. Filenames remain accessible during loading. After decode a
   separate canvas draws committed boxes and poses in the class palette.
+  Its resolution follows the displayed tile size and device pixel ratio.
+  Visible points are filled circles and occluded points are hollow diamonds.
+  The thumbnail shows only geometry, including on hover and keyboard focus.
+  Class names and glyphs appear in the open image. A black rim separates
+  the colored strokes from busy backgrounds. All keypoints draw above the
+  boxes and bones. A solid frame marks selection. A dashed frame follows
+  keyboard focus, even when it moves to a different thumbnail. Both frames
+  sit outside the image so marks along the edges remain visible.
   Workflow and class filters narrow these marks. Toggle them with **Show annotations on thumbnails**.
-  The count covers all matching marks even when the preview reaches its
+  Each link keeps its filename and an accessible count of all matching marks
+  even when the preview reaches its
   [drawing budget](../../docs/api.md#dataset-inspection-and-return-to-review).
 - **Image detail.** The shared viewport shows the Data Saver preview with
   **Fit** and **Load original detail** (`L`). **Next image** (`J`) and

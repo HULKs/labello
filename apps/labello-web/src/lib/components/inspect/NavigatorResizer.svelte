@@ -7,10 +7,11 @@
 	 * The handle between the image list and the image: drag it, or focus it
 	 * and use the arrow keys. Enter or a double click returns to the default.
 	 * Collapsing stays with the explicit Hide images button. It has its own
-	 * 44 px target above the position rail when they share a column.
+	 * target above the position rail when they share a column.
 	 */
 	let {
 		shared = false,
+		railWidth,
 		value,
 		min,
 		max,
@@ -20,6 +21,7 @@
 		onreset
 	}: {
 		shared?: boolean;
+		railWidth: number;
 		value: number;
 		min: number;
 		max: number;
@@ -85,8 +87,9 @@
 	aria-valuemin={min}
 	aria-valuemax={max}
 	data-testid="inspect-resizer"
+	style:width="{railWidth}px"
 	class={cn(
-		'group relative flex w-11 shrink-0 cursor-col-resize touch-none items-center justify-center outline-none select-none',
+		'group relative flex shrink-0 cursor-col-resize touch-none items-center justify-center outline-none select-none',
 		shared && 'h-11 self-start'
 	)}
 	onpointerdown={down}
@@ -102,7 +105,7 @@
 	<span
 		aria-hidden="true"
 		data-testid="inspect-resizer-grip"
-		class="relative grid size-11 place-items-center rounded-control group-focus-visible:ring-2 group-focus-visible:ring-lb-signal group-focus-visible:ring-inset"
+		class="relative grid h-11 w-full place-items-center rounded-control group-focus-visible:ring-2 group-focus-visible:ring-lb-signal group-focus-visible:ring-inset"
 	>
 		<span
 			class="h-6 w-1.5 rounded-xs border-x-2 border-lb-muted group-hover:border-lb-signal group-focus-visible:border-lb-signal"

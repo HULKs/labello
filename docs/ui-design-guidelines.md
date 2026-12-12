@@ -19,7 +19,7 @@ code or this page, the code and this page apply.
   Keep annotation colors, glyphs and the black halo consistent across themes.
 - Show a state in the chrome with a shape and a word. On the image, state changes
   only the stroke form: solid, dashed, dotted or dash-dot. Draw class colors over
-  a black halo, always with their glyph.
+  a black halo. Pair class labels with their glyphs.
 - Configure each administrative operation in one panel with suggested values,
   live validation and one action button. Show counts, warnings and losses inline.
   Keep dry runs, plans and publication steps internal.
@@ -55,7 +55,10 @@ left, selection details on the right and the primary decision in the work bar.
   independently from 1024 px. Narrower screens use drawers.
 - A class glyph belongs with the class label in Inspect. Keep box corners
   clear so only keypoints look like points. Use the same point shapes and
-  halo as the work canvas.
+  halo as the work canvas. Timeline thumbnails show only geometry at display
+  resolution, with the filename and count accessible on the link. Keep
+  keyboard focus visually distinct from selection and center the position
+  rail between the thumbnails and the image.
 
 ## State and safety
 
@@ -76,7 +79,9 @@ The client targets WCAG 2.2 AA plus these rules:
   button, shortcut, menu or command search. Completion actions need a fresh press:
   holding a key completes at most one item.
 - Interactive targets are at least 44 by 44 px, except dense table and filter rows
-  inside a 44 px trigger.
+  inside a 44 px trigger. The Inspect position rail and resize grip can use a
+  24 px wide column on precise pointers. Keep separate targets at least 44 px
+  high and retain the full 44 px width when any coarse pointer is available.
 - Text contrast is at least 4.5:1, or 3:1 for large text. Control borders, focus
   rings and canvas handles have at least 3:1. Color is never the only cue.
 - Signing in, choosing work, editing geometry, deciding, administering, importing

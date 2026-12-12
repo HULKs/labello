@@ -1,28 +1,27 @@
 <script lang="ts">
-	import { cn } from '#lib/utils.js';
+	import { devicePixelRatio } from 'svelte/reactivity/window';
 	import { drawPlaceholder, placeholderColor, rasterize } from '#lib/inspect/preview.js';
 	import type { InspectionTile } from '#lib/api/contract.js';
 	import type { RendererPalette } from '#lib/design/palette.js';
 	import type { ThumbnailState } from '#lib/inspect/thumbnails.svelte.js';
-	import { inspect as copy, formatCount } from '#lib/strings/en.js';
+	import { inspect as copy } from '#lib/strings/en.js';
 	let {
 		thumbnail,
 		visible,
 		fileName,
-		selected,
 		showMarks,
 		preview,
 		palette
 	}: {
 		visible: boolean;
 		fileName: string;
-		selected: boolean;
 		showMarks: boolean;
 		thumbnail: ThumbnailState | undefined;
 		preview: InspectionTile['preview'];
 		palette: RendererPalette;
 	} = $props();
 	let image = $state<HTMLImageElement>();
+	let bounds = $state<DOMRectReadOnly>();
 	let overlay = $state<HTMLCanvasElement>();
 	let placeholder = $state<HTMLCanvasElement>();
 	let loadedUrl = $state<string>();
@@ -35,11 +34,12 @@
 		return drawPlaceholder(placeholder, hash, visible);
 	});
 	$effect(() => {
-		if (overlay && image && loaded && preview) rasterize(overlay, image, preview, palette);
+		if (overlay && image && loaded && preview && bounds)
+			rasterize(overlay, image, preview, palette, bounds, devicePixelRatio.current ?? 1);
 	});
 </script>
 
-{#if !loaded}<span class="sr-only">{fileName}</span>{/if}
+<span class="sr-only">{fileName}</span>
 {#if thumbnail?.kind === 'failed' || (url && failedUrl === url)}
 	<span class="grid size-full place-content-center text-sm text-lb-muted">
 		{copy.thumbnailFailed}
@@ -75,22 +75,9 @@
 				aria-hidden="true"
 				data-testid="thumbnail-marks"
 				bind:this={overlay}
-				class="pointer-events-none absolute inset-0 size-full object-contain"
+				bind:contentRect={bounds}
+				class="pointer-events-none absolute inset-0 size-full"
 			></canvas>
 		{/if}
 	{/if}
-{/if}
-
-{#if loaded}
-	<span
-		class={cn(
-			'absolute inset-x-0 bottom-0 flex items-center gap-1 bg-black/75 px-2 py-1 text-xs text-white group-hover:opacity-100 group-focus-visible:opacity-100',
-			!selected && 'opacity-0'
-		)}
-	>
-		<span class="flex-1 truncate">{fileName}</span>
-		{#if showMarks && preview?.count}<span aria-hidden="true" class="font-bold tabular-nums">
-				{formatCount(preview.count)}
-			</span>{/if}
-	</span>
 {/if}

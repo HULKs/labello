@@ -1,6 +1,7 @@
+import { diamondPath, poseForms } from '#lib/canvas/tools/pose/pose-forms.js';
 import { thumbHashToAverageRGBA, thumbHashToRGBA } from 'thumbhash';
 import type { InspectionTile } from '#lib/api/contract.js';
-import { glyphPaths, defaultClassColors, type RendererPalette } from '#lib/design/palette.js';
+import { defaultClassColors, type RendererPalette } from '#lib/design/palette.js';
 
 // Paint the average color without waiting for a frame or a full decode.
 export function placeholderColor(hash: number[]) {
@@ -55,67 +56,84 @@ export function drawPlaceholder(canvas: HTMLCanvasElement, hash: number[], prior
 }
 
 type Preview = NonNullable<InspectionTile['preview']>;
-/** Rasterize once at thumbnail resolution. Use the actual decoded aspect ratio
- * and the same contain box as the image, including portrait letterboxing. */
+/** Draw in CSS pixels over the contained image. Each tile has one surface
+ * even when a preview uses the full point and edge budget. */
 export function rasterize(
 	canvas: HTMLCanvasElement,
 	image: HTMLImageElement,
 	preview: Preview,
-	palette: RendererPalette
+	palette: RendererPalette,
+	{ width, height }: Pick<DOMRectReadOnly, 'width' | 'height'>,
+	dpr: number
 ) {
 	const ctx = canvas.getContext('2d');
-	if (!ctx || !image.naturalWidth) return;
-	const w = (canvas.width = image.naturalWidth),
-		h = (canvas.height = image.naturalHeight);
-	const unit = Math.max(w, h) / 180;
-	ctx.lineJoin = 'round';
-	for (const mark of preview.marks) {
-		const entry = palette.byId.get(mark.classId);
-		const color = entry?.color ?? defaultClassColors[0];
-		const outline = new Path2D();
-		let anchor: number[] | undefined;
-		if (mark.kind === 'box') {
-			const [x, y, width, height] = mark.bounds;
-			outline.rect(x! * w, y! * h, width! * w, height! * h);
-			anchor = [x! * w, y! * h];
-		} else {
-			for (const [a, b] of mark.edges) {
-				const from = mark.points[a!],
-					to = mark.points[b!];
-				if (!from || !to) continue;
-				outline.moveTo(from[0] * w, from[1] * h);
-				outline.lineTo(to[0] * w, to[1] * h);
-			}
-		}
+	if (!ctx || !image.naturalWidth || !width || !height) return;
+	canvas.width = Math.round(width * dpr);
+	canvas.height = Math.round(height * dpr);
+	ctx.scale(canvas.width / width, canvas.height / height);
+	const fit = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+	const w = image.naturalWidth * fit;
+	const h = image.naturalHeight * fit;
+	ctx.translate((width - w) / 2, (height - h) / 2);
+	ctx.beginPath();
+	ctx.rect(0, 0, w, h);
+	ctx.clip();
+
+	const stroke = (path: Path2D, color: string, line: number, halo: number) => {
 		ctx.strokeStyle = palette.halo;
-		ctx.lineWidth = 2.2 * unit;
-		ctx.stroke(outline);
+		ctx.lineWidth = halo;
+		ctx.stroke(path);
 		ctx.strokeStyle = color;
-		ctx.lineWidth = 1.1 * unit;
-		ctx.stroke(outline);
-		if (mark.kind === 'pose')
-			for (const [x, y, visible] of mark.points) {
-				anchor ??= [x * w, y * h - 5 * unit];
-				ctx.beginPath();
-				ctx.arc(x * w, y * h, 1.65 * unit, 0, Math.PI * 2);
-				ctx.fillStyle = visible ? color : palette.halo;
-				ctx.fill();
-				ctx.strokeStyle = visible ? palette.halo : color;
-				ctx.lineWidth = unit;
-				ctx.stroke();
+		ctx.lineWidth = line;
+		ctx.stroke(path);
+	};
+
+	// A full two-pixel color stroke over a black rim remains legible even
+	// when the background alternates between bright and dark details.
+	const outline = palette.strokes.saved;
+	const pose = poseForms.context;
+	// As in the open image, boxes stay behind keypoints regardless of wire order.
+	for (const mark of preview.marks) {
+		if (mark.kind !== 'box') continue;
+		const [x, y, width, height] = mark.bounds;
+		const path = new Path2D();
+		path.rect(x! * w, y! * h, width! * w, height! * h);
+		stroke(
+			path,
+			palette.byId.get(mark.classId)?.color ?? defaultClassColors[0],
+			outline.stroke,
+			outline.halo
+		);
+	}
+	for (const mark of preview.marks) {
+		if (mark.kind !== 'pose') continue;
+		const color = palette.byId.get(mark.classId)?.color ?? defaultClassColors[0];
+		const bones = new Path2D();
+		for (const [a, b] of mark.edges) {
+			const from = mark.points[a!],
+				to = mark.points[b!];
+			if (!from || !to) continue;
+			bones.moveTo(from[0] * w, from[1] * h);
+			bones.lineTo(to[0] * w, to[1] * h);
+		}
+		stroke(bones, color, outline.stroke, outline.halo);
+	}
+	// A second pose's bones must not cover an earlier pose's keypoints.
+	for (const mark of preview.marks) {
+		if (mark.kind !== 'pose') continue;
+		const color = palette.byId.get(mark.classId)?.color ?? defaultClassColors[0];
+		for (const [x, y, visible] of mark.points) {
+			if (!visible) {
+				stroke(new Path2D(diamondPath(x * w, y * h, pose.diamond)), color, 2, 4);
+				continue;
 			}
-		if (anchor) {
-			ctx.save();
-			ctx.translate(anchor[0]!, anchor[1]!);
-			ctx.scale(unit * 0.56, unit * 0.56);
-			ctx.translate(-7, -7);
-			const glyph = new Path2D(glyphPaths[entry?.glyph ?? 'circle']);
+			ctx.beginPath();
+			ctx.arc(x * w, y * h, pose.radius, 0, Math.PI * 2);
 			ctx.strokeStyle = palette.halo;
 			ctx.lineWidth = 3;
-			ctx.stroke(glyph);
+			ctx.stroke();
 			ctx.fillStyle = color;
-			ctx.fill(glyph);
-			ctx.restore();
+			ctx.fill();
 		}
 	}
 }

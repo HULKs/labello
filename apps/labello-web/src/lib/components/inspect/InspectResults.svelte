@@ -4,7 +4,7 @@
 	import type { ThumbnailLoader } from '#lib/inspect/thumbnails.svelte.js';
 	import type { InspectView } from '#lib/inspect/filters.js';
 	import type { InspectWindow } from '#lib/inspect/window.svelte.js';
-	import { anchoredScroll, hasScrubber, timeline } from '#lib/inspect/timeline.js';
+	import { anchoredScroll, timeline } from '#lib/inspect/timeline.js';
 	import { createRendererPalette, type RendererPalette } from '#lib/design/palette.js';
 	import { inspect as copy, formatCount } from '#lib/strings/en.js';
 	import { cn } from '#lib/utils.js';
@@ -27,6 +27,7 @@
 		focusIndex = -1,
 		openingCenter,
 		beside = false,
+		railWidth,
 		restore,
 		onrestore
 	}: {
@@ -46,19 +47,24 @@
 		focusIndex?: number;
 		openingCenter?: number;
 		beside?: boolean;
+		railWidth: number;
 		restore?: string;
 		onrestore?: () => void;
 	} = $props();
+	const listId = $props.id();
 	const gap = 5;
 	let scroller = $state<HTMLElement>();
 	let width = $state(0),
 		height = $state(0);
 	const total = $derived(win.total ?? 0);
-	const rail = $derived(hasScrubber(view, total));
+	// Split grids always have a divider to host the rail, even for short lists.
+	const rail = $derived(view === 'grid' && (beside || total > 24));
 	const padding = $derived(width < 600 ? 8 : 16);
-	// In split view the rail uses the resizer column. Otherwise its hit area
-	// includes the right gutter.
-	const inner = $derived(Math.max(0, width - padding - (rail && !beside ? 44 : padding)));
+	// Let outer focus rings paint into the shared rail's empty margin.
+	// Keep the tiles and the rail's pointer target strictly side by side.
+	const bleed = $derived(beside && rail ? gap : 0);
+	const trailing = $derived(beside ? bleed : rail ? railWidth : padding);
+	const inner = $derived(Math.max(0, width - padding - trailing));
 	const compactTable = $derived(view === 'table' && inner < 560);
 	// Use the original density as a target. The actual row breaks follow the images.
 	const density = $derived(Math.max(1, Math.floor((inner + gap) / (inner < 560 ? 104 : 192))));
@@ -121,6 +127,9 @@
 		if (scroller && width && total && Math.abs(scroller.scrollTop - scrollTop) > 1)
 			scroller.scrollTop = scrollTop;
 	});
+	export function showsScrubber() {
+		return rail && layout.height + inset > height;
+	}
 	export function reveal(index: number) {
 		if (!scroller || index < 0 || index >= total || !width) return;
 		const box = layout.position(index);
@@ -247,7 +256,9 @@
 		bind:clientWidth={width}
 		bind:clientHeight={height}
 		onscroll={scroll}
-		style:scroll-padding-top="{header}px"
+		style:scroll-padding-top="{header + gap}px"
+		style:margin-right="{-bleed}px"
+		style:padding-bottom={view === 'grid' ? gap + 'px' : undefined}
 		class={cn(
 			'h-full min-h-0 overflow-y-auto overscroll-contain [overflow-anchor:none]',
 			rail ? '[scrollbar-width:none]' : '[scrollbar-width:thin]'
@@ -288,16 +299,23 @@
 						aria-posinset={index + 1}
 					>
 						{#if tile}
+							{@const count = view === 'grid' && showMarks ? tile.preview?.count : undefined}
+							{#if count}<span id="{listId}-marks-{index}" hidden>
+									{copy.annotated(count)}
+								</span>{/if}
 							<!-- eslint-disable svelte/no-navigation-without-resolve -- hrefFor resolves the route -->
 							<a
 								href={hrefFor(tile.imageId)}
 								onclick={(event) => open(event, tile)}
 								aria-current={selected === tile.imageId ? 'true' : undefined}
+								aria-describedby={count ? listId + '-marks-' + index : undefined}
 								data-image-id={tile.imageId}
 								class={cn(
-									'group relative flex size-full flex-col overflow-hidden rounded-[3px] outline-offset-2',
-									view === 'grid' ? 'bg-lb-raised' : 'justify-center border-b border-lb-rule px-2',
-									selected === tile.imageId && 'ring-2 ring-lb-signal'
+									'group relative flex size-full flex-col overflow-hidden',
+									view === 'grid'
+										? 'grid-tile bg-lb-raised'
+										: 'justify-center rounded-[3px] border-b border-lb-rule px-2 focus-inset',
+									view !== 'grid' && selected === tile.imageId && 'ring-2 ring-lb-signal'
 								)}
 							>
 								<!-- eslint-enable svelte/no-navigation-without-resolve -->
@@ -305,7 +323,6 @@
 									{#key tile.imageId}
 										<Preview
 											fileName={tile.fileName}
-											selected={selected === tile.imageId}
 											visible={index >= first && index <= last}
 											thumbnail={thumbnails.states.get(tile.imageId)}
 											preview={tile.preview}
@@ -328,7 +345,9 @@
 			</ul>
 		{:else}
 			<table
-				class="m-4 w-[calc(100%-2rem)] table-fixed border-collapse text-left"
+				class="my-4 table-fixed border-collapse text-left"
+				style:margin-left="{padding}px"
+				style:width="{inner}px"
 				aria-rowcount={total + 1}
 			>
 				<caption class="sr-only">{copy.tableCaption}</caption>
@@ -389,9 +408,10 @@
 		{/if}
 	</div>
 
-	{#if rail && layout.height + inset > height}
+	{#if showsScrubber()}
 		<Scrubber
 			shared={beside}
+			{railWidth}
 			value={current}
 			max={total}
 			label={header
@@ -402,3 +422,20 @@
 		/>
 	{/if}
 </div>
+
+<style>
+	/* Both frames fit in the five-pixel gap, leaving every image pixel clear. */
+	.grid-tile:focus-visible {
+		outline: 2px dashed var(--lb-ink);
+		outline-offset: 1px;
+	}
+	.grid-tile[aria-current='true'] {
+		box-shadow: 0 0 0 2px var(--lb-signal);
+	}
+	.grid-tile[aria-current='true']:focus-visible {
+		box-shadow:
+			0 0 0 2px var(--lb-signal),
+			0 0 0 3px var(--lb-ground);
+		outline-offset: 3px;
+	}
+</style>

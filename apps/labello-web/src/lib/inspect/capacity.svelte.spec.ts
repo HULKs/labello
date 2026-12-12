@@ -49,6 +49,7 @@ it('retains the viewport pages after crossing a 100,000-image catalog in Chromiu
 	const started = performance.now();
 	win.reset();
 	const { container } = await render(InspectResults, {
+		railWidth: 24,
 		thumbnails,
 		win,
 		view: 'grid',

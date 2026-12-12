@@ -9,7 +9,10 @@ const notifications = (page: Page) => page.getByRole('list', { name: 'Notificati
 
 async function openExports(page: Page, scenario = 'dataAdmin') {
 	await page.goto(`/datasets/robots/admin/exports?scenario=${scenario}`);
-	await expect(page.getByRole('heading', { level: 1, name: 'Exports' })).toBeVisible();
+	// Both workers can open Exports on a cold Vite shard. Allow for route startup.
+	await expect(page.getByRole('heading', { level: 1, name: 'Exports' })).toBeVisible({
+		timeout: 15_000
+	});
 	await expect(previewState(page)).toHaveText('Matches the options above.');
 }
 
