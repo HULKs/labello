@@ -109,7 +109,13 @@ export class BoxEditor implements EditingTool<BoxDraft> {
 
 	get canDelete(): boolean {
 		const selected = this.selected;
-		return !this.readOnly && !!selected && isEditable(selected);
+		return (
+			!this.readOnly &&
+			!this.gesture &&
+			!!selected &&
+			selected.removable !== false &&
+			isEditable(selected)
+		);
 	}
 
 	/** Replace the draft from the host (a claim, a recovered draft). Clears undo. */

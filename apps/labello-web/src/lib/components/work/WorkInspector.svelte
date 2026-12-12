@@ -1,10 +1,12 @@
 <script lang="ts">
-	import { BoxEditor } from '#lib/canvas/tools/box/editor.svelte.js';
 	import type { Snippet } from 'svelte';
 	import type { AnnotationEditor, ObjectSource } from '#lib/api/contract.js';
 	import type { RegisteredEditor } from '#lib/canvas/editors/module.js';
 	import type { Size } from '#lib/canvas/geometry.js';
+	import { BoxEditor } from '#lib/canvas/tools/box/editor.svelte.js';
+	import { PoseEditor } from '#lib/canvas/tools/pose/editor.svelte.js';
 	import type { EditingTool } from '#lib/canvas/types.js';
+	import ActionButton from '#lib/components/actions/ActionButton.svelte';
 	import { Field, Select } from '#lib/components/ui/field/index.js';
 	import type { RendererPalette } from '#lib/design/palette.js';
 	import { workspace as copy } from '#lib/strings/en.js';
@@ -18,12 +20,13 @@
 		palette,
 		source,
 		confidence,
-		companions = [],
+		companion,
 		moved = false,
 		classIds,
 		newClass = $bindable(),
 		canCreate,
 		notices,
+		details,
 		footer,
 		class: className
 	}: {
@@ -35,11 +38,12 @@
 		/** The object differs from the prediction it came from. */
 		moved?: boolean;
 		confidence?: number;
-		companions?: AnnotationEditor['companionGuides'];
+		companion?: NonNullable<AnnotationEditor['companionGuides']>[number];
 		classIds: readonly string[];
 		newClass: string | undefined;
 		canCreate: boolean;
 		notices?: Snippet;
+		details?: Snippet;
 		footer?: Snippet;
 		class?: string;
 	} = $props();
@@ -62,7 +66,10 @@
 	);
 </script>
 
-<div class={cn('flex flex-col gap-4 py-4', className)} data-testid="work-inspector">
+<div
+	class={cn('flex min-w-0 flex-col gap-4 py-4 wrap-anywhere', className)}
+	data-testid="work-inspector"
+>
 	{#if sourceLine}
 		<p class="px-4 text-sm text-lb-muted" data-testid="object-source">
 			{sourceLine}{#if confidence !== undefined}
@@ -71,21 +78,32 @@
 				)} confidence{/if}
 		</p>
 	{/if}
-	{#each companions as companion (companion.boxAnnotationId)}
-		<p class="px-4 text-sm text-lb-muted">
-			Source pose <code>{companion.skeletonAnnotationId}</code> · version {companion.skeletonVersion}
-			<br />Box <code>{companion.boxAnnotationId}</code> · version {companion.boxVersion}
-		</p>
-	{/each}
-	{#if companions.length && editor instanceof BoxEditor && editor.redrawBox}
-		<p class="px-4 text-sm text-lb-muted">
-			Drag from blank image space to redraw this box around its source points.
-		</p>
-	{/if}
 	{@render notices?.()}
 	{#if editor && image && Inspector}
 		<Inspector {editor} {image} {palette} class="px-4" />
 	{/if}
+	{#if companion}
+		<p class="px-4 text-sm text-lb-muted">
+			Source pose <code>{companion.skeletonAnnotationId}</code> · version {companion.skeletonVersion}
+			<br />Box <code>{companion.boxAnnotationId}</code> · version {companion.boxVersion}
+		</p>
+	{/if}
+	{#if companion && editor instanceof BoxEditor && editor.redrawBox}
+		<p class="px-4 text-sm text-lb-muted">
+			{copy.redraw}
+		</p>
+	{/if}
+	{#if editor instanceof PoseEditor && editor.canDeletePose}
+		<ActionButton id="deletePose" class="ml-4 self-start" variant="danger" />
+	{:else if editor instanceof BoxEditor && editor.canDelete}
+		<ActionButton
+			id="deleteObject"
+			class="ml-4 self-start"
+			variant="danger"
+			label={copy.deleteBox}
+		/>
+	{/if}
+	{@render details?.()}
 	{#if canCreate && classOptions.length > 1}
 		<div class="px-4">
 			<Field label={copy.newClass}>

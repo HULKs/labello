@@ -366,6 +366,27 @@ describe('shortcut dispatch', () => {
 		});
 	});
 
+	it('only deletes a selected object once and respects native fields and drawers', () => {
+		const registry = new ActionRegistry({ apple: false, overrides: { delete_annotation: 'K' } });
+		let runs = 0;
+		registry.register('deleteObject', { run: () => runs++ });
+		const host = mount(
+			'<div role="listbox"><div role="option" aria-selected="true" data-object-id="a"></div>' +
+				'<div role="option" aria-selected="false" data-object-id="b"></div></div>' +
+				'<select></select><textarea></textarea>'
+		);
+		const selected = host.querySelector('[aria-selected="true"]')!;
+		press(registry, selected, 'k');
+		expect(runs).toBe(1);
+		press(registry, selected, 'k', { repeat: true });
+		press(registry, host.querySelector('[aria-selected="false"]')!, 'k');
+		press(registry, host.querySelector('select')!, 'k');
+		press(registry, host.querySelector('textarea')!, 'k');
+		host.setAttribute('data-shortcut-scope', 'toggleInspectorPanel');
+		press(registry, selected, 'k');
+		expect(runs).toBe(1);
+	});
+
 	it('leaves arrow keys to the composite widget that has focus', () => {
 		const registry = new ActionRegistry({ apple: false });
 		let runs = 0;

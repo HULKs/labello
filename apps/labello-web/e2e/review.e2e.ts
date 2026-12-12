@@ -204,6 +204,47 @@ test.describe('desktop', () => {
 		await expect(primary(page, 'Submit correction')).toBeVisible();
 	});
 
+	test('Delete respects the active point, the comment field and read-only comparison', async ({
+		page
+	}) => {
+		await open(page, 'Robot pose, Overview');
+		const pose = page.getByRole('option', { name: /Robot 1/ });
+		await pose.click();
+		const left = page.getByTestId('point-list').locator('[data-slot-index="0"]');
+		await left.getByRole('button').first().click();
+		await canvas(page).focus();
+		await page.keyboard.press('Delete');
+		await page.keyboard.press('Delete');
+		await expect(left).toHaveAttribute('data-slot-state', 'unanswered');
+		await expect(primary(page, 'Submit correction')).toHaveAttribute('aria-disabled', 'true');
+		await page.keyboard.press('Control+z');
+		await expect(left).toHaveAttribute('data-slot-state', 'absent');
+		await page.keyboard.press('.');
+		await page.keyboard.press('ArrowRight');
+		const comment = page.getByLabel('Comment for the annotator');
+		await comment.fill('Check');
+		await page.keyboard.press('Home');
+		await page.keyboard.press('Delete');
+		await expect(comment).toHaveValue('heck');
+		await canvas(page).focus();
+		await page.keyboard.press('o');
+		const comparison = page.getByRole('application', { name: 'Review comparison' });
+		await comparison.focus();
+		await page.keyboard.press('Delete');
+		await page.keyboard.press('h');
+		await expect(page.getByTestId('point-list')).toHaveCount(0);
+		await page.keyboard.press('o');
+		const head = page.getByTestId('point-list').locator('[data-slot-index="1"]');
+		await expect(head).toHaveAttribute('data-slot-state', 'positioned');
+		await page.getByRole('button', { name: 'Delete pose' }).click();
+		await expect(pose).toHaveCount(0);
+		await expect(page.getByTestId('change-list')).toContainText('Removed');
+		await canvas(page).focus();
+		await page.keyboard.press('Control+z');
+		await expect(pose).toBeVisible();
+		await expect(comment).toHaveValue('heck');
+	});
+
 	test('Reset drops the correction and Approve returns', async ({ page }) => {
 		await open(page, 'Robot boxes, Overview');
 		await correct(page);

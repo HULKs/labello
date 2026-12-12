@@ -322,6 +322,7 @@ const specs = {
 		overflow: 10,
 		destructive: true
 	},
+	deletePose: { context: 'workImage', group: 'editing', overflow: 16, destructive: true },
 	previousObject: {
 		shortcuts: ['ArrowUp'],
 		binding: 'select_previous_object',

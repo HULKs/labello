@@ -56,6 +56,7 @@ function objectsPass(input: SceneInput): Scene<BoxDraft> {
 				role: input.editable ? 'suggested' : 'locked'
 			};
 	}
+	if (focus) focus.removable = false;
 	const objects = [...context, ...suppressed(input), ...(focus ? [focus] : [])];
 	return {
 		draft: { objects },

@@ -56,6 +56,8 @@ export interface PoseObject {
 	id: string;
 	classId: string;
 	role: PoseRole;
+	/** Some passes accept point edits but require a separate decision to remove the pose. */
+	removable?: boolean;
 	/** The pinned template revision. Rendering and editing use this revision, never the current config. */
 	template: string;
 	/** One answer per template slot, in pinned order. */

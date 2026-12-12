@@ -9,6 +9,7 @@
 		BookOpen,
 		Check,
 		ChevronLeft,
+		Eraser,
 		Eye,
 		EyeOff,
 		Fullscreen,
@@ -62,6 +63,7 @@
 	import {
 		canvas as canvasCopy,
 		guide as guideCopy,
+		pose as poseCopy,
 		start,
 		work as copy,
 		workspace
@@ -385,8 +387,6 @@
 			confirmation?.kind !== 'conflict'
 	);
 	const canDecide = $derived(canPass && !!seen);
-	/** A reviewer's typed corrections, like drawn ones, are to what is on screen. */
-	const correctable = $derived(editable && !!seen);
 	const sending = $derived(confirmation?.kind === 'sending');
 
 	const objectCount = $derived.by(() => {
@@ -396,6 +396,10 @@
 	// --- review: corrections, blockers, comparison -------------------------------------
 
 	const review = $derived(kind === 'review' ? (editorProjection?.review ?? undefined) : undefined);
+	const comparison = new ComparisonState('proposed');
+	const comparing = $derived(!!review && comparison.mode !== 'proposed');
+	/** A reviewer's typed corrections, like drawn ones, are to the visible proposal. */
+	const correctable = $derived(editable && !!seen && !comparing);
 	const reviewChanged = $derived(hasCorrection(local));
 	const reviewComment = $derived(local?.kind === 'review' ? (local.comment ?? '') : '');
 	const commentTooLong = $derived(utf8Length(reviewComment) > commentLimit);
@@ -659,13 +663,11 @@
 	});
 	offerAction('reset', {
 		run: () => draft && canvas?.reset(draft.original),
-		enabled: () => editable && !!seen && !!draft && !drawsSame(draft.local, draft.original)
+		enabled: () => correctable && !!draft && !drawsSame(draft.local, draft.original)
 	});
 
 	// --- editing and view actions ------------------------------------------------
 
-	const comparison = new ComparisonState('proposed');
-	const comparing = $derived(!!review && comparison.mode !== 'proposed');
 	const templates = $derived.by(() => {
 		return templateCatalog(projectionTemplates(editorProjection, labels));
 	});
@@ -727,14 +729,14 @@
 		focusTarget: () => (comparing ? compareTool.focusTarget : canvas?.focusTarget()),
 		source: () => source
 	});
-	offerEditingActions(() => editor);
-	offerPoseActions(() => poseEditor);
-	// The Objects pass decides about one object: deleting a prediction is a
-	// decision (D), and its other objects are context.
-	const canDelete = $derived(pass !== 'objects' || kind === 'review');
-	offerAction('deleteObject', {
-		run: () => editor?.deleteSelected(),
-		enabled: () => canDelete && !!editor?.canDelete
+	// A comparison covers the proposal without unloading it or its undo history.
+	const inspected = $derived(seen && !comparing ? editor : undefined);
+	const editingPose = $derived(inspected instanceof PoseEditor ? inspected : undefined);
+	offerEditingActions(() => inspected);
+	offerPoseActions(() => editingPose);
+	offerAction('deletePose', {
+		run: () => editingPose?.deletePose(),
+		enabled: () => !!editingPose?.canDeletePose
 	});
 	offerAction('showSuppressed', {
 		run: () => (showSuppressed = !showSuppressed),
@@ -962,7 +964,9 @@
 	const progress = $derived(completionCounts(data.progress.data));
 	const moved = $derived(!!draft && isPrediction && !sameContent(draft.local, draft.original));
 	const canCreate = $derived(
-		editable && pass === 'overview' && (kind === 'annotation' || !!editorProjection?.review)
+		correctable &&
+			(inspected instanceof BoxEditor || inspected instanceof PoseEditor) &&
+			inspected.canCreate
 	);
 </script>
 
@@ -992,18 +996,21 @@
 	{#if shown && module && !held}
 		<WorkInspector
 			{module}
-			{editor}
+			editor={inspected}
 			image={source.original}
 			{palette}
 			source={seen && !guide ? shown.source : undefined}
 			confidence={seen ? predictionConfidence(shown) : undefined}
-			companions={seen && kind === 'annotation' ? pendingBoxes.map(({ guide }) => guide) : []}
+			companion={linked.find(({ box }) => box.annotationId === selectedBox)?.guide}
 			{moved}
 			classIds={task?.classIds ?? editorProjection?.classIds ?? []}
 			bind:newClass
 			{canCreate}
 		>
 			{#snippet notices()}
+				{#if comparing}
+					<p class="px-4 text-sm text-lb-muted">{workspace.review.comparingReadOnly}</p>
+				{/if}
 				{#if kind === 'review' && seen}
 					<ReviewSubmitter
 						{datasetId}
@@ -1057,6 +1064,8 @@
 							''}
 					/>
 				{/if}
+			{/snippet}
+			{#snippet details()}
 				{#if imageConversion && seen}{#key JSON.stringify( [seen.selection, seen.assignmentId, shown.generation, shown.revision, seen.baseline] )}<ImageConversion
 							image={imageConversion}
 							selectable={canPick}
@@ -1451,13 +1460,23 @@
 					<ActionButton id="redo" variant="quiet" iconOnly>
 						{#snippet icon()}<Redo2 aria-hidden="true" />{/snippet}
 					</ActionButton>
-					{#if canDelete}
+					{#if poseEditor?.activeSlot !== undefined}
+						<ActionButton id="deleteObject" label={poseCopy.clearPoint} variant="quiet" iconOnly>
+							{#snippet icon()}<Eraser aria-hidden="true" />{/snippet}
+						</ActionButton>
+					{:else if pass !== 'objects' || kind === 'review'}
 						<ActionButton id="deleteObject" variant="quiet" iconOnly>
 							{#snippet icon()}<Trash2 aria-hidden="true" />{/snippet}
 						</ActionButton>
 					{/if}
 					{#if poseEditor}
-						<ActionButton id="toggleOccluded" variant="quiet" iconOnly>
+						<ActionButton
+							id="toggleOccluded"
+							variant="quiet"
+							iconOnly
+							aria-pressed={!!editingPose?.occluded}
+							class="aria-pressed:bg-lb-raised aria-pressed:text-lb-signal aria-pressed:ring-2 aria-pressed:ring-lb-signal aria-pressed:ring-inset"
+						>
 							{#snippet icon()}<EyeOff aria-hidden="true" />{/snippet}
 						</ActionButton>
 						<ActionButton id="markNotPresent" variant="quiet" iconOnly>

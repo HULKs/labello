@@ -14,7 +14,7 @@ import {
 	type PoseTemplate
 } from '#lib/canvas/tools/pose/template.js';
 import type { EditorGeometry, ReviewChange } from '#lib/api/contract.js';
-import { hasPoint } from '#lib/canvas/tools/pose/model.js';
+import { isAnswered } from '#lib/canvas/tools/pose/model.js';
 import { guide as guideCopy, unfinishedPose as copy } from '#lib/strings/en.js';
 import { editSource, emptyPose, sameContent, type WorkContent } from '../content.js';
 import {
@@ -112,6 +112,7 @@ function objectsPass(input: SceneInput): Scene<PoseDraft> {
 		decoded && classId
 			? {
 					id: focusId,
+					removable: false,
 					classId,
 					role: source.kind === 'prelabel' && input.editable ? 'suggested' : role,
 					template: decoded.template.revision,
@@ -161,6 +162,7 @@ function replacementPose(
 	return (
 		decoded && {
 			id: guide.outputId,
+			removable: false,
 			classId: guide.annotation.classId,
 			role: input.editable ? 'editable' : 'locked',
 			template: decoded.template.revision,
@@ -229,6 +231,13 @@ function wholeImage(input: SceneInput): Scene<PoseDraft> {
 						.map((entry) => entry.annotationId)
 				)
 			: undefined;
+	// A source box needs a disposition (including a reason for exclusion).
+	// A discovery can be removed only when its own command is available.
+	const linked = new Set(
+		editor.review?.dispositions.flatMap(({ status }) =>
+			status.kind === 'annotated' ? [status.annotationId] : []
+		)
+	);
 	const roles = (objects: PoseObject[]) =>
 		objects.map((object) =>
 			(focusId === undefined || object.id === focusId) &&
@@ -244,9 +253,15 @@ function wholeImage(input: SceneInput): Scene<PoseDraft> {
 	return {
 		draft: {
 			objects: [
-				...roles(current.objects).map((object) =>
-					added.has(object.id) ? { ...object, version: undefined } : object
-				),
+				...roles(current.objects).map((object) => {
+					if (added.has(object.id)) return { ...object, version: undefined };
+					if (
+						linked.has(object.id) ||
+						(discoveryIds && !editor.capabilities.includes('removeDiscovery'))
+					)
+						return { ...object, removable: false };
+					return object;
+				}),
 				...context,
 				...(replacement ? [replacement] : [])
 			],
@@ -265,8 +280,16 @@ function wholeImage(input: SceneInput): Scene<PoseDraft> {
 function replaced(input: SceneInput, draft: PoseDraft, id: string): ReviewChange[] {
 	const disposition = (input.overviewGuide ?? input.item.editor!.guide!).disposition;
 	const pose = draft.objects.find((object) => object.id === id);
-	const geometry = pose?.slots.some(hasPoint) ? poseToWire(pose, input.original) : undefined;
-	const rest = dispositionChanges(input.local).filter(
+	const proposals = dispositionChanges(input.local);
+	// A cleared last position is still an incomplete correction. Only an untouched
+	// placeholder should leave the original exclusion or changed reason in force.
+	const started = proposals.some(
+		(change) =>
+			change.objectGroupId === disposition.objectGroupId && change.replacement.kind === 'skeleton'
+	);
+	const geometry =
+		pose && (started || pose.slots.some(isAnswered)) ? poseToWire(pose, input.original) : undefined;
+	const rest = proposals.filter(
 		(change) =>
 			change.objectGroupId !== disposition.objectGroupId ||
 			(!geometry && change.replacement.kind === 'exclude')

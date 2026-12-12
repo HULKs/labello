@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { EditorGeometry, WorkspaceItem } from '#lib/api/contract.js';
 import { decodeProgress } from '#lib/api/decode.js';
+import { BoxEditor } from '#lib/canvas/tools/box/editor.svelte.js';
+import { PoseEditor } from '#lib/canvas/tools/pose/editor.svelte.js';
 import type { BoxDraft } from '#lib/canvas/tools/box/model.js';
 import type { PoseDraft } from '#lib/canvas/tools/pose/model.js';
 import { poseTemplate } from '#lib/dev/workbench.js';
@@ -86,6 +88,9 @@ describe('scene adapters', () => {
 			['b', 'context'],
 			['a', 'editable']
 		]);
+		const editor = new BoxEditor({ draft: scene.draft });
+		editor.select(scene.focusId);
+		expect(editor.deleteSelected()).toBe(false);
 		const moved: BoxDraft = {
 			objects: scene.draft.objects.map((object) =>
 				object.id === 'a' ? { ...object, rect: { ...object.rect, x: 320 } } : object
@@ -204,6 +209,13 @@ describe('scene adapters', () => {
 		expect(boxScene.content(input(boxes, local, 'review'), scene, moved)).toMatchObject({
 			kind: 'review',
 			changes: [{ change: { kind: 'edit', annotationId: 'a', expectedVersion: 2 } }]
+		});
+
+		const boxEditor = new BoxEditor({ draft: scene.draft });
+		boxEditor.select(scene.focusId);
+		expect(boxEditor.deleteSelected()).toBe(true);
+		expect(boxScene.content(input(boxes, local, 'review'), scene, boxEditor.draft)).toMatchObject({
+			changes: [{ change: { kind: 'remove', annotationId: 'a', expectedVersion: 2 } }]
 		});
 
 		const geometry: EditorGeometry = {
@@ -364,6 +376,33 @@ describe('a pose placed on an excluded box in review', () => {
 		expectedVersion: 2,
 		replacement: { kind: 'exclude' as const, reason: 'invalidSourceBox' as const, note: null }
 	};
+
+	it('retains the incomplete correction after clearing the only placed point', () => {
+		const given = input(excluded, { kind: 'review', changes: [], comment: 'check' }, 'review');
+		const scene = poseScene.build(given);
+		const editor = new PoseEditor({ draft: scene.draft });
+		editor.image = original;
+		editor.select(scene.focusId);
+		expect(editor.deletePose()).toBe(false);
+		expect(editor.show(1)).toBe(true);
+		const proposal = poseScene.content(given, scene, editor.draft)!;
+		editor.selectSlot(1);
+		expect(editor.deleteSelected()).toBe(true);
+		const cleared = poseScene.content({ ...given, local: proposal }, scene, editor.draft)!;
+		expect(cleared).toMatchObject({
+			kind: 'review',
+			comment: 'check',
+			changes: [{ kind: 'disposition', replacement: { kind: 'skeleton' } }]
+		});
+		expect(poseScene.unfinished?.(cleared)).toBe('Place at least one point.');
+		expect(editor.markNotPresent()).toBe(false);
+		editor.selectSlot(0);
+		expect(editor.markNotPresent()).toBe(true);
+		const partial = poseScene.content(given, scene, editor.draft)!;
+		expect(poseScene.build({ ...given, local: partial }).draft.objects[0]?.slots[0]).toEqual({
+			state: 'absent'
+		});
+	});
 
 	it('replaces the box’s disposition instead of adding an annotation', () => {
 		const given = input(excluded, { kind: 'review', changes: [reason], comment: null }, 'review');

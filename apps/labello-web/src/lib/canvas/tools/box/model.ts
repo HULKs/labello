@@ -30,6 +30,8 @@ export interface BoxObject {
 	classId: string;
 	rect: Rect;
 	role: BoxRole;
+	/** Single-object drafts can change geometry only. */
+	removable?: boolean;
 	/** The persisted version this geometry was read at, if any. */
 	version?: number;
 	/** For a suppressed box: the object that replaced it, for its tag. */
