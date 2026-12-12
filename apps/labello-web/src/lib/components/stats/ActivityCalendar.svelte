@@ -125,7 +125,7 @@
 					role="img"
 					aria-label={'Daily confirmed items in ' +
 						y +
-						', Monday first. Exact values in the daily table.'}
+						', Monday first. Use the date picker for exact counts.'}
 				>
 					<p class="mb-1 text-sm font-semibold">{y} UTC</p>
 					<div class="flex w-max items-end gap-2">
@@ -150,6 +150,7 @@
 											? 'outline-2 outline-lb-ink'
 											: ''}"
 										role="presentation"
+										onpointerenter={() => (day = daily.day)}
 										onpointerdown={() => (day = daily.day)}
 										style:background="color-mix(in srgb,var(--lb-signal) {(opacity[activityLevel] ??
 											0) * 100}%, transparent)"
