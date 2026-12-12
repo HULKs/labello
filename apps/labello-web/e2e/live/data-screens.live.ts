@@ -693,10 +693,12 @@ test('Inspect keeps the last complete marks after a transient refresh failure, b
 	// Keep interception active across transitions. A background refetch can
 	// otherwise reach the server between unroute and the next route.
 	const read = `**/inspect/${first}/annotations?*`;
-	let failure: 403 | 503 | undefined = 503;
-	await page.route(read, (route) =>
-		failure ? route.fulfill({ status: failure, json: {} }) : route.continue()
-	);
+	let failure: { status: 403 | 503; requests?: WeakSet<Request> } | undefined = { status: 503 };
+	await page.route(read, (route) => {
+		if (!failure) return route.continue();
+		failure.requests?.add(route.request());
+		return route.fulfill({ status: failure.status, json: {} });
+	});
 	await seedBox(page, datasetId, first!, 'next', { x: 0.02 });
 	const alert = detail.getByRole('alert');
 	await expect(alert).toBeVisible();
@@ -711,21 +713,21 @@ test('Inspect keeps the last complete marks after a transient refresh failure, b
 	await alert.getByRole('button', { name: 'Retry' }).click();
 	await expect(overlay.getByRole('img')).toHaveCount(2);
 	await expect(alert).toHaveCount(0);
-	failure = 403;
+	failure = { status: 403 };
 	await seedBox(page, datasetId, first!, 'third', { x: 0.45 });
 	await expect(detail.getByText('You can’t open this image')).toBeVisible();
 	await expect(overlay).toHaveCount(0);
 	await expect(image).toHaveCount(0);
 
-	// Another dataset change can trigger a read while the server is down.
-	// An inconclusive response must not bring back the denied original.
-	failure = 503;
-	// A second 403 can still be in flight. Inspect the new request's own response.
-	const retry = page.waitForRequest(read);
+	// Refetches may supersede one another even after headers arrive. Wait for a
+	// completed read from this outage, excluding canceled reads and late 403s.
+	const outage = new WeakSet<Request>();
+	failure = { status: 503, requests: outage };
+	const retry = page.waitForEvent('requestfinished', (request) => outage.has(request));
 	await seedBox(page, datasetId, second!, 'update');
+	await seedBox(page, datasetId, second!, 'update-again', { x: 0.45 });
 	const response = await (await retry).response();
 	expect(response?.status()).toBe(503);
-	await response!.finished();
 	await page.evaluate(
 		() =>
 			new Promise<void>((resolve) =>
