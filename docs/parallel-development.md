@@ -1,9 +1,15 @@
 # Parallel issue development
 
-Use this guide when the user authorizes implementation of several issues,
+Use this guide when the user authorizes a batch of issues or issue-free changes,
 delegation into tracks, or combined testing of dependent PRs. Planning a batch
 does not authorize starting it. Preserve any pause for issue-body review until
 the user resumes implementation.
+
+The [coordinator](../.agents/skills/labello-orchestrate/SKILL.md) owns the
+batch plan, integration evidence and handoff. For an issue-free batch, use
+each independently deliverable part of the brief wherever this guide says
+issue. Keep a single PR for a coupled change that must land atomically.
+A standalone change needs no new issue, assignment or project transition.
 
 ## Plan groups and tracks
 
@@ -115,6 +121,26 @@ concern invalidates their evidence. A change to any included track invalidates
 the old combined result. Rebuild the group and rerun its canonical verification
 and affected combined workflows. Update the issue-to-evidence record so the
 user can identify exactly which combination is ready to test.
+
+## Merge order
+
+When merging is authorized, keep a dependency-ordered list of open PRs.
+Independent writers can prepare changes concurrently. Serialize merges into
+the same branch and prefer a ready prerequisite over a blocked sibling.
+Before each merge, read back the remote target, base, head, required checks,
+independent decision and unresolved discussions. Apply the
+[review gates](verification.md#artifact-safety-and-review-gates) and host
+requirements. Pin the merge to the verified head. A conflict or changed
+revision returns that PR to verification.
+
+After each merge, confirm the remote result. For a squash merge, check that
+the target contains the intended changes before retargeting any dependents.
+Rebuild unpublished dependents from the updated base with just their own
+commits. For published dependents, preserve history unless a rewrite is
+authorized. If necessary use a fresh branch with the scoped changes and
+record which PR it replaces. Recheck the new diff, combined behavior and
+evidence before merging the next dependent. Never transfer a verdict or
+check from a superseded head.
 
 ## Fix findings and hand off
 

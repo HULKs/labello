@@ -37,7 +37,9 @@ defines exact commands and additional risk-specific checks.
    screenshots or recordings when opening the draft.
 5. Publish a verified draft as Awaiting CI when publication is requested. Only
    exact-current-head success of the required `Testing` check permits an authorized
-   Ready for review handoff. Independent review decides acceptance.
+   Ready for review handoff. Independent review can proceed alongside CI.
+   [Review gates](docs/verification.md#artifact-safety-and-review-gates)
+   define when the verdict counts toward acceptance.
 
 The requested endpoint determines whether the task also owns CI fixes, assignments,
 and project transitions. Follow [workflow scope](docs/verification.md#workflow-scope).

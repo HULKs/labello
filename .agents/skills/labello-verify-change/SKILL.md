@@ -46,6 +46,20 @@ to diagnose a failure or to cover a combination that no hosted run tested.
 Spend the time on source review and focused regressions. Run local browser
 suites one at a time through `./scripts/verify.sh browser`.
 
+## Re-check a revision
+
+Read the previous matrix, findings, reproduction steps and reviewed SHAs.
+Check the full new diff against the original requirements. Compare old and
+new heads, including changes to the base and test fixtures. Reproduce each
+blocker, exercise adjacent risks and report each finding as open or resolved
+with evidence. Cite the source revision of observations that remain valid
+and explain why. Reopen any affected row. If the record is incomplete,
+review those criteria afresh.
+
+For changes involving cached state, exercise sequences such as denial then
+outage then authorized recovery, and a delayed response across navigation
+or account changes. Check the first rendered frame after each transition.
+
 ## Check the web client
 
 Exercise affected SvelteKit routes in Chromium with Playwright. Check keyboard
@@ -74,6 +88,11 @@ Lead with blocking findings, affected files and impact. Include the acceptance
 matrix, commands, run links, head and base SHAs, residual risks and omissions.
 Return one verdict:
 
+- `REVIEW PASSED — CI PENDING` when independent checks are complete and
+  only the running hosted checks remain. Pin both SHAs and explicitly say
+  whether the verdict becomes VERIFIED on their success under the
+  [review and CI rules](../../../docs/verification.md#combining-review-and-ci).
+  Report blockers immediately even while checks run.
 - `VERIFIED` when every criterion has evidence and exact-head CI passed.
 - `CHANGES REQUESTED` for incorrect, incomplete, regressive or out-of-scope
   behavior or a failed required check.

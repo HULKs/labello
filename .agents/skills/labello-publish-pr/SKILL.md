@@ -63,6 +63,13 @@ ready PR to draft without authorization. Wait for hosted `Testing` on the
 exact pushed head only for an end-to-end issue, a ready-for-review handoff,
 or a brief that requests the wait.
 
+When the request includes independent acceptance, start
+[independent review](../labello-verify-change/SKILL.md) on the published
+revision while CI runs. Include the original brief, reviewed base and head,
+evidence and prior findings. Follow the
+[review and CI rules](../../../docs/verification.md#combining-review-and-ci)
+for conditional decisions. Route blockers to implementation immediately.
+
 - An earlier success is stale. Pending is not green. On a head change inspect
   the new diff and verification evidence before following the new check.
 - On failure inspect the failing job. If you own implementation, fix the

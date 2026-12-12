@@ -38,6 +38,8 @@ publication and the CI loop. Own in-scope implementation fixes. The issue
 handoff moves authorized existing items to `In review` after exact-head
 Testing succeeds. Report the PR, head SHA, acceptance evidence and status.
 
+When independent acceptance is requested, start it alongside CI on the
+verified draft. Supply the original issue, evidence and pinned revisions.
 Independent acceptance requires a separate reviewer using
 [verify a Labello change](../labello-verify-change/SKILL.md). Leave merge,
 closure and the transition to Done to the authorized owner.
