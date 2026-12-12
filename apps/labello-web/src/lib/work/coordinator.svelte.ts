@@ -253,7 +253,7 @@ export function retryDelay(attempt: number): number {
 /** Pause after the last edit before it is sent to the server (CST-17). */
 export const serverSaveDelay = 750;
 
-/** How long the next item waits for the queue choices at a boundary. */
+/** How long a terminal outcome can wait for a workflow suggestion. */
 export const boundaryWait = 300;
 
 /** Assignments a prefetch may name as already held (the server's bound is higher). */
@@ -354,9 +354,6 @@ interface Pending {
 	geometry: WorkContent;
 }
 
-/** What releasing an item reserved ahead takes. */
-type Reserved = Pick<WorkspaceItem, 'assignmentId' | 'generation' | 'imageId' | 'taskId'>;
-
 /**
  * One visit to a workflow, from activation to departure: the document's
  * workspace handle for it, the leases it took over, and its command lane.
@@ -366,7 +363,7 @@ type Reserved = Pick<WorkspaceItem, 'assignmentId' | 'generation' | 'imageId' | 
 interface Visit {
 	token?: string;
 	/** Items reserved ahead and not yet displayed. Leaving releases them. */
-	reserved: Reserved[];
+	reserved: WorkspaceItem[];
 	/** The running refill. `again`: the queue was emptied since it last asked. */
 	refilling?: { again: boolean };
 	transferred: Map<string, string>;
@@ -1057,16 +1054,19 @@ export class WorkCoordinator {
 	}
 
 	/**
-	 * Ask at the boundary itself, after the receipt and before the next item is
-	 * displayed: displaying closes it for the server. The next item waits for
-	 * the answer, but never long.
+	 * Start ranking after the receipt. An available item never waits for it.
 	 */
-	async #boundary(selection: WorkflowSelection, token: string): Promise<void> {
+	async #boundary(
+		selection: WorkflowSelection,
+		token: string,
+		waitForSuggestion = false
+	): Promise<void> {
 		this.boundaries += 1;
 		const stay = sameSelection(this.#staying, selection);
 		this.#staying = undefined;
 		const answer = this.#askChoices(selection, token, stay);
 		this.#asked = { boundary: this.boundaries, answer };
+		if (!waitForSuggestion) return;
 		let timer: (() => void) | undefined;
 		const bound = new Promise<void>((done) => {
 			timer = this.#scheduler.after(boundaryWait, done);
@@ -1628,7 +1628,16 @@ export class WorkCoordinator {
 			this.#settle({ kind: 'failed', failure: result.failure }, announce);
 			return;
 		}
-		const item = result.value;
+		await this.#openDisplayed(selection, token, result.value, announce);
+	}
+
+	async #openDisplayed(
+		selection: WorkflowSelection,
+		token: string,
+		item: WorkspaceItem,
+		announce?: string,
+		checkedEmpty?: string
+	) {
 		const current: Current = {
 			session: this.#session,
 			token,
@@ -1648,6 +1657,8 @@ export class WorkCoordinator {
 		void this.#refill(this.#visit, selection, item);
 		const found = itemContent(item, kindOf(selection));
 		if (!found) return;
+		const slot = checkedEmpty && this.#slot(current);
+		const clean = slot && draftKey(slot.owner, slot.target) === checkedEmpty;
 		this.draft = {
 			assignmentId: item.assignmentId,
 			original: found.original,
@@ -1656,14 +1667,13 @@ export class WorkCoordinator {
 			sequence: 0,
 			deviceSequence: 0,
 			serverSequence: 0,
-			protection: 'reading',
+			protection: clean ? 'ready' : 'reading',
 			device: 'idle',
 			serverStatus: 'idle',
 			restored: 0,
-			recovery: 'scanning'
+			recovery: clean ? 'done' : 'scanning'
 		};
-		await this.#protect(current, this.draft);
-		await this.#recover(current);
+		if (!clean) await Promise.all([this.#protect(current, this.draft), this.#recover(current)]);
 	}
 
 	/**
@@ -1711,13 +1721,13 @@ export class WorkCoordinator {
 		}
 	}
 
-	#list(visit: Visit, reserved: Reserved[]): void {
+	#list(visit: Visit, reserved: WorkspaceItem[]): void {
 		visit.reserved = reserved;
 		if (visit === this.#visit) this.upcoming = reserved.map((entry) => entry.imageId);
 	}
 
 	/** Release items nobody has seen, with requests that outlive the page. */
-	#releaseAhead(token: string, selection: WorkflowSelection, items: Reserved[]): void {
+	#releaseAhead(token: string, selection: WorkflowSelection, items: WorkspaceItem[]): void {
 		this.#releases = Promise.all([
 			this.#releases,
 			...items.map(({ assignmentId, generation, imageId, taskId }) =>
@@ -1746,7 +1756,15 @@ export class WorkCoordinator {
 		const selection = this.#active;
 		const { reserved, token } = visit;
 		this.#list(visit, []);
-		if (selection && token) this.#releaseAhead(token, selection, reserved);
+		// The server may already have displayed the next lease even if the
+		// combined receipt has not reached this tab yet.
+		const opening = this.#current?.pendingConfirm?.nextReservation;
+		if (selection && token)
+			this.#releaseAhead(
+				token,
+				selection,
+				reserved.filter((item) => item.assignmentId !== opening?.assignmentId)
+			);
 	}
 
 	/** The page came back from the back/forward cache: fill the emptied queue again. */
@@ -2059,6 +2077,14 @@ export class WorkCoordinator {
 				// Newer edits wait on the device; rewrite their record against the new server content.
 				this.#persist();
 				this.#scheduleSave(serverSaveDelay);
+			} else if (
+				this.#visit.reserved.length &&
+				!this.#sending() &&
+				this.isActive(current.selection)
+			) {
+				// Autosave invalidates the revision. Refresh it in the command lane
+				// while the user is still editing, before they ask to advance.
+				await this.#redisplay(current);
 			}
 			return;
 		}
@@ -2342,10 +2368,7 @@ export class WorkCoordinator {
 		this.status = status;
 		const next = this.#beginAcquire();
 		this.view = { kind: 'acquiring' };
-		if (boundary) {
-			const passed = await this.#resume(next, this.#boundary(selection, current.token));
-			if (passed === obsolete) return;
-		}
+		if (boundary) void this.#boundary(selection, current.token);
 		await this.#acquire(next, 0, announce);
 	}
 
@@ -2434,6 +2457,20 @@ export class WorkCoordinator {
 			operationId,
 			intent
 		};
+		const reserved = this.#visit.reserved[0];
+		if (
+			reserved &&
+			(intent.kind === 'confirm' ||
+				intent.kind === 'confirmSuggestion' ||
+				intent.kind === 'confirmSuggestionDeletion' ||
+				(intent.kind === 'resolveGuide' && current.item.variant === 'objects') ||
+				intent.kind === 'approveUnchanged' ||
+				intent.kind === 'submitCorrection') &&
+			!current.item.editor?.history.forward
+		) {
+			const { imageId, assignmentId, generation } = reserved;
+			body.nextReservation = { imageId, assignmentId, generation };
+		}
 		if (draft && draft.recovery === 'failed') {
 			// The scan behind this confirmation failed: nothing was sent.
 			this.#setConfirmation({ kind: 'idle' });
@@ -2482,6 +2519,27 @@ export class WorkCoordinator {
 		return this.view.kind === 'claimed' && this.view.confirmation.kind === 'sending';
 	}
 
+	// Check the reserved slot while the decision is in flight. Only the empty
+	// case can skip the normal restore path, and only for the exact displayed
+	// lease and object. Errors and recoverable records use the full checks.
+	async #emptyReservation(
+		selection: WorkflowSelection,
+		next: AnnotationCommand['nextReservation']
+	) {
+		if (!next) return;
+		const item = this.#visit.reserved.find((r) => r.assignmentId === next.assignmentId);
+		if (!item) return;
+		const slot = this.#slotFor(selection, item);
+		if (!slot) return;
+		try {
+			const store = this.#store();
+			const [saved, others] = await Promise.all([store.read(slot), store.others(slot)]);
+			if (!saved && !others.length) return draftKey(slot.owner, slot.target);
+		} catch {
+			return;
+		}
+	}
+
 	/**
 	 * Send a decision, first time or again, and act on its answer. Unless
 	 * `last`, a conflict is left to the caller, with the decision still sending.
@@ -2499,6 +2557,12 @@ export class WorkCoordinator {
 		current.pendingSave = undefined;
 		this.#setConfirmation({ kind: 'sending', operationId: body.operationId, decision: kind });
 		this.#carrying += 1;
+		let checkedEmpty: string | undefined;
+		if (body.nextReservation) {
+			void this.#emptyReservation(current.selection, body.nextReservation).then((key) => {
+				checkedEmpty = key;
+			});
+		}
 		const result = await this.#api.workCommand(body).finally(() => (this.#carrying -= 1));
 		const outcome = result.ok ? result.value : undefined;
 		if (
@@ -2529,6 +2593,48 @@ export class WorkCoordinator {
 			current.pendingConfirm = undefined;
 			current.pendingDecision = undefined;
 		}
+		if (outcome?.outcome === 'confirmed' || outcome?.outcome === 'reviewed') {
+			const displayed =
+				outcome.outcome === 'reviewed'
+					? outcome.displayedNext
+					: outcome.displayed && outcome.next.outcome === 'claimed'
+						? outcome.next.item
+						: undefined;
+			const reserved = body.nextReservation;
+			if (
+				displayed &&
+				reserved &&
+				displayed.writable &&
+				displayed.taskId === current.item.taskId &&
+				displayed.variant === current.item.variant &&
+				displayed.assignmentId === reserved.assignmentId &&
+				displayed.generation === reserved.generation &&
+				displayed.imageId === reserved.imageId
+			) {
+				void this.#discardDeviceRecord(current, draft, current.confirmCovers);
+				if (this.#current !== current || epoch !== this.#epoch) return;
+				this.#beginAcquire();
+				this.#list(
+					this.#visit,
+					this.#visit.reserved.filter((entry) => entry.assignmentId !== displayed.assignmentId)
+				);
+				void this.#boundary(current.selection, current.token);
+				const announce =
+					outcome.outcome === 'confirmed'
+						? copy.confirmed
+						: outcome.requiredNextPass
+							? copy.decisions.corrected
+							: copy.decisions.approved;
+				await this.#openDisplayed(
+					current.selection,
+					current.token,
+					displayed,
+					announce,
+					checkedEmpty
+				);
+				return;
+			}
+		}
 		if (outcome?.outcome === 'confirmed') {
 			// The receipt is final. Acquiring the next item never undoes it. Only
 			// the device record the confirmation covers is deleted; a newer one stays.
@@ -2542,7 +2648,9 @@ export class WorkCoordinator {
 			this.status = copy.confirmedNext;
 			const next = this.#beginAcquire();
 			this.view = { kind: 'acquiring' };
-			if ((await this.#resume(next, this.#boundary(selection, current.token))) === obsolete) return;
+			const terminal = outcome.next.outcome !== 'claimed';
+			const ranking = this.#boundary(selection, current.token, terminal);
+			if (terminal && (await this.#resume(next, ranking)) === obsolete) return;
 			await this.#show(next, selection, current.token, outcome.next, 0, copy.confirmed);
 			return;
 		}

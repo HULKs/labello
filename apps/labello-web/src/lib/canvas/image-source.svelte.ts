@@ -29,6 +29,8 @@ export type ImagePhase = 'idle' | 'loading' | 'ready' | 'failed';
 export type DetailState = 'available' | 'loading' | 'loaded' | 'failed' | 'tooLarge';
 
 export interface Picture {
+	/** Keep the decoded element alive until the viewport can present it. */
+	element?: HTMLImageElement;
 	url: string;
 	quality: 'preview' | 'original';
 	/** Pixel size of the bytes on screen. */
@@ -69,14 +71,14 @@ async function boundedBlob(response: Response, limit: number): Promise<Blob> {
 }
 
 /** Decodes off the page, so the swap is instant and a broken file never reaches the canvas. */
-export type Decoder = (url: string) => Promise<Size>;
+export type Decoder = (url: string) => Promise<Size & { element?: HTMLImageElement }>;
 
 export const browserDecoder: Decoder = async (url) => {
 	const image = new Image();
 	image.decoding = 'async';
 	image.src = url;
 	await image.decode();
-	return { width: image.naturalWidth, height: image.naturalHeight };
+	return { width: image.naturalWidth, height: image.naturalHeight, element: image };
 };
 
 /**
@@ -92,8 +94,7 @@ export function decodedMatches(decoded: Size, expected: Size): boolean {
 }
 
 interface Preview {
-	blob: Blob;
-	pixels: Size;
+	picture: Picture;
 	original: Size;
 }
 
@@ -122,7 +123,7 @@ export class ImageSource {
 	#createUrl: (blob: Blob) => string;
 	#revokeUrl: (url: string) => void;
 	#base: string;
-	/** Previews fetched ahead, by image. Bytes only: nothing here is ever on screen. */
+	/** Bounded decoded previews. Only load() can promote one to the canvas. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
 	#ahead = new Map<string, { abort: AbortController; preview: Promise<Preview | undefined> }>();
 	/** Object URLs created and not yet revoked, for the heap check. */
@@ -159,24 +160,29 @@ export class ImageSource {
 		this.ref = ref;
 		this.phase = 'loading';
 		this.detail = 'available';
-		let url: string | undefined;
 		try {
-			const ahead = this.#ahead.get(keyOf(ref))?.preview;
-			this.#ahead.delete(keyOf(ref));
-			const { blob, pixels, original } =
-				(await ahead) ?? (await this.#preview(ref, controller.signal));
-			if (controller.signal.aborted) throw new Rejected('superseded');
-			url = this.#track(blob);
-			const decoded = await this.#decode(url);
-			if (controller.signal.aborted) throw new Rejected('superseded');
-			if (!decodedMatches(decoded, pixels)) throw new Rejected('dimension mismatch');
-			this.#show({ url, quality: 'preview', pixels });
+			const key = keyOf(ref);
+			const ahead = this.#ahead.get(key);
+			this.#ahead.delete(key);
+			const cancel = () => ahead?.abort.abort();
+			if (ahead) controller.signal.addEventListener('abort', cancel, { once: true });
+			const prepared = ahead && (await ahead.preview);
+			controller.signal.removeEventListener('abort', cancel);
+			if (controller.signal.aborted) {
+				if (prepared) this.#release(prepared.picture.url);
+				return;
+			}
+			const { picture, original } = prepared ?? (await this.#preview(ref, controller.signal));
+			if (controller.signal.aborted) {
+				this.#release(picture.url);
+				return;
+			}
+			this.#show(picture);
 			this.original = original;
 			this.shown = ref;
 			this.phase = 'ready';
 			this.detail = original.width * original.height > detailPixelLimit ? 'tooLarge' : 'available';
 		} catch {
-			if (url) this.#release(url);
 			if (controller.signal.aborted) return;
 			// Another image's picture never stands in for one that failed.
 			if (!this.shows(ref)) this.#clear();
@@ -196,9 +202,12 @@ export class ImageSource {
 				.slice(0, preloadLimit)
 				.map((ref) => [keyOf(ref), ref])
 		);
-		for (const [key, { abort }] of this.#ahead) {
+		for (const [key, { abort, preview }] of this.#ahead) {
 			if (wanted.has(key)) continue;
 			abort.abort();
+			void preview.then((ready) => {
+				if (ready) this.#release(ready.picture.url);
+			});
 			this.#ahead.delete(key);
 		}
 		for (const [key, ref] of wanted) {
@@ -216,7 +225,16 @@ export class ImageSource {
 		const original = headerSize(response, 'x-original-width', 'x-original-height');
 		const blob = await boundedBlob(response, previewByteLimit);
 		if (!pixels || !original) throw new Rejected('missing dimensions');
-		return { blob, pixels, original };
+		if (signal.aborted) throw new Rejected('superseded');
+		const url = this.#track(blob);
+		try {
+			const decoded = await this.#decode(url);
+			if (signal.aborted || !decodedMatches(decoded, pixels)) throw new Rejected('invalid preview');
+			return { picture: { url, quality: 'preview', pixels, element: decoded.element }, original };
+		} catch (error) {
+			this.#release(url);
+			throw error;
+		}
 	}
 
 	retry(): Promise<void> {
@@ -245,7 +263,7 @@ export class ImageSource {
 			const decoded = await this.#decode(url);
 			if (controller.signal.aborted || this.ref !== ref) throw new Rejected('superseded');
 			if (!decodedMatches(decoded, original)) throw new Rejected('dimension mismatch');
-			this.#show({ url, quality: 'original', pixels: original });
+			this.#show({ url, quality: 'original', pixels: original, element: decoded.element });
 			this.detail = 'loaded';
 		} catch (error) {
 			if (url) this.#release(url);
@@ -261,15 +279,16 @@ export class ImageSource {
 		this.#detailController?.abort();
 		this.preload([]);
 		this.#clear();
+		for (const url of [...this.#live]) this.#release(url);
 		this.phase = 'idle';
 		this.ref = undefined;
 	}
 
 	#clear(): void {
+		if (this.picture) this.#release(this.picture.url);
 		this.picture = undefined;
 		this.shown = undefined;
 		this.original = undefined;
-		for (const url of [...this.#live]) this.#release(url);
 	}
 
 	#track(blob: Blob): string {

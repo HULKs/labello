@@ -4,7 +4,6 @@
  * makes the kind read-only if they drift.
  */
 import { defineEditorModule } from '../../editors/module.js';
-import BoxGeometryFields from './BoxGeometryFields.svelte';
 import BoxObjectList from './BoxObjectList.svelte';
 import BoxOverlay from './BoxOverlay.svelte';
 import { BoxEditor } from './editor.svelte.js';
@@ -16,6 +15,5 @@ export const boxEditorModule = defineEditorModule<BoxDraft, BoxEditor>({
 	geometry: 'box',
 	create: (init) => new BoxEditor(init),
 	Overlay: BoxOverlay,
-	ObjectList: BoxObjectList,
-	Inspector: BoxGeometryFields
+	ObjectList: BoxObjectList
 });

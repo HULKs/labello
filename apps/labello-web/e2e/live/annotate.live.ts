@@ -1,3 +1,4 @@
+import { expectBoxLeft } from '../box';
 import { expect, test, type Page } from '@playwright/test';
 import { ok, openWorkflow, openWorkflowForm, seedOneObject, signIn, uniqueDataset } from './seed';
 
@@ -58,11 +59,11 @@ test('moves a real box with the keyboard, saves it as a draft and confirms it', 
 	await seedOneObject(page, datasetId);
 	await openWorkflowForm(page, datasetId);
 	await openWorkflow(page);
-	const left = page.getByLabel('Left', { exact: true });
-	await expect(left).toHaveValue('400');
+
+	await expectBoxLeft(page, 400);
 	await canvas(page).focus();
 	await page.keyboard.press('Shift+ArrowRight');
-	await expect(left).toHaveValue('410');
+	await expectBoxLeft(page, 410);
 	await expect(saveStatus(page)).toHaveText('Saved to server');
 
 	const confirmed = page.waitForResponse(

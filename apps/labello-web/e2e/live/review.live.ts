@@ -1,3 +1,4 @@
+import { expectBoxLeft } from '../box';
 import { expect, test, type Page } from '@playwright/test';
 import {
 	navigateInApp,
@@ -25,7 +26,7 @@ async function blur(page: Page) {
 async function confirmObject(page: Page, datasetId: string) {
 	await openWorkflowForm(page, datasetId);
 	await openWorkflow(page);
-	await expect(page.getByLabel('Left', { exact: true })).toHaveValue('400');
+	await expectBoxLeft(page, 400);
 	await expect(page.getByRole('button', { name: /Confirm & next/ })).toHaveAttribute(
 		'aria-disabled',
 		'false'
@@ -69,7 +70,7 @@ test('a confirmed box is reviewed under the self-review exception and corrected 
 	await page.getByRole('option', { name: /Ball 1/ }).click();
 	await canvas(page).focus();
 	await page.keyboard.press('Shift+ArrowRight');
-	await expect(page.getByLabel('Left', { exact: true })).toHaveValue('410');
+	await expectBoxLeft(page, 410);
 	await expect(page.getByTestId('change-list')).toContainText('Left 400 → 410 px');
 	await page.getByLabel('Comment for the annotator').fill('The ball is further right.');
 	await expect(page.getByTestId('save-status')).toHaveText('Saved to server');

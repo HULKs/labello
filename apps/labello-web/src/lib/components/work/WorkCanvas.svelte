@@ -2,6 +2,8 @@
 	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import type { WorkKind, WorkspaceItem } from '#lib/api/contract.js';
 	import CompanionPose from './CompanionPose.svelte';
+	import { slotFromWire } from '#lib/canvas/tools/pose/codec.js';
+	import { poseBounds, unansweredSlot } from '#lib/canvas/tools/pose/model.js';
 	import { PoseEditor } from '#lib/canvas/tools/pose/editor.svelte.js';
 	import { pendingCompanions } from '#lib/work/display-context.js';
 	import { useActions } from '#lib/actions/registry.svelte.js';
@@ -243,7 +245,7 @@
 			return;
 		}
 		if (item.variant === 'objects' && framedFor !== frameKey) {
-			untrack(() => controller.focus(tool.focusTarget));
+			untrack(() => controller.focus(focusTarget()));
 			framedFor = frameKey;
 		}
 		displayed = next;
@@ -282,13 +284,50 @@
 					first.geometry.slots.length === 1 &&
 					projection.template?.keypoints.length === 1));
 	});
-	const companions = $derived(
-		kind === 'annotation' &&
-			source.shows({ datasetId, imageId: item.imageId }) &&
-			displayed?.baseline === baselineOf(item)
-			? pendingCompanions(item, local)
-			: []
-	);
+	// The initial Objects frame is computed before we publish `displayed`.
+	const companions = $derived.by(() => {
+		const ready = prepared;
+		if (
+			kind !== 'annotation' ||
+			!ready ||
+			ready.assignmentId !== item.assignmentId ||
+			!source.shows({ datasetId, imageId: item.imageId }) ||
+			ready.baseline !== baselineOf(item)
+		)
+			return [];
+		return pendingCompanions(item, local).map(({ box, guide }) => ({
+			box,
+			guide,
+			slots: guide.keypoints.map(({ slot }) => slotFromWire(slot, ready.original) ?? unansweredSlot)
+		}));
+	});
+
+	/** Opening a lease, Next guide and Refocus all frame the visible source. */
+	export function focusTarget() {
+		const tool = current;
+		if (tool instanceof PoseEditor && item.variant === 'objects') {
+			const guides = guideEditor.draft.objects;
+			const sourceBox = guides.find((box) => !box.superseded) ?? guides[0];
+			if (sourceBox) return sourceBox.rect;
+		}
+		if (tool instanceof BoxEditor && prepared) {
+			const companion = companions.find(({ box }) => box.annotationId === tool.selectedId);
+			const bounds = companion && poseBounds(companion.slots);
+			if (bounds) {
+				// Leave room to draw around a single point without framing the generated box.
+				const width = Math.max(bounds.width, prepared.original.width * 0.08);
+				const height = Math.max(bounds.height, prepared.original.height * 0.08);
+				return {
+					x: bounds.x + (bounds.width - width) / 2,
+					y: bounds.y + (bounds.height - height) / 2,
+					width,
+					height
+				};
+			}
+		}
+		return tool?.focusTarget;
+	}
+
 	$effect(() => {
 		const tool = current;
 		if (!(tool instanceof BoxEditor)) return;
@@ -296,7 +335,7 @@
 		tool.pendingBoxes = pending.map((box) => box.annotationId);
 		if (!tool.selectedId && pending[0]) {
 			tool.select(pending[0].annotationId);
-			untrack(() => controller.focus(tool.selected?.rect));
+			untrack(() => controller.focus(focusTarget()));
 		}
 		const box = editable && pending.find((box) => box.annotationId === tool.selectedId);
 		tool.redrawBox = box ? { id: box.annotationId, version: box.version } : undefined;
@@ -307,7 +346,7 @@
 
 <Viewport
 	{controller}
-	picture={awaitingFocus ? undefined : source.picture}
+	picture={source.picture}
 	phase={source.phase}
 	tool={drawing}
 	interactive={!!drawing}
@@ -320,6 +359,7 @@
 		{#each drawing ? companions : [] as companion (companion.box.annotationId)}
 			<CompanionPose
 				guide={companion.guide}
+				slots={companion.slots}
 				{frame}
 				color={palette.byId.get(companion.box.classId)?.color ?? palette.strokes.guide.color}
 			/>

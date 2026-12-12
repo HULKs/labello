@@ -12,7 +12,7 @@
  * original-image pixels; the codec owns the normalized wire form. The model is
  * plain data: the host loads it and receives every committed edit back.
  */
-import type { Point } from '../../geometry.js';
+import type { Point, Rect } from '../../geometry.js';
 import type { PoseTemplate } from './template.js';
 
 export type SlotState = 'positioned' | 'occluded' | 'absent' | 'unanswered';
@@ -88,6 +88,16 @@ export function templateFor(draft: PoseDraft, revision: string | undefined) {
 
 export function hasPoint(slot: PoseSlot): slot is PlacedSlot {
 	return slot.state === 'positioned' || slot.state === 'occluded';
+}
+
+export function poseBounds(slots: readonly PoseSlot[]): Rect | undefined {
+	const points = slots.flatMap((slot) => (hasPoint(slot) ? [slot.point] : []));
+	if (!points.length) return undefined;
+	const xs = points.map((point) => point.x);
+	const ys = points.map((point) => point.y);
+	const x = Math.min(...xs);
+	const y = Math.min(...ys);
+	return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 }
 
 export function isAnswered(slot: PoseSlot): boolean {

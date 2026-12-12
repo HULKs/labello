@@ -6,7 +6,7 @@
  * coordinator take over (packages 29 and 32).
  */
 import { canvas as copy } from '#lib/strings/en.js';
-import { pixelSize, rectChanged, type Rect, type Size } from '../../geometry.js';
+import { pixelSize, rectChanged, type Rect } from '../../geometry.js';
 import { EditHistory } from '../../history.js';
 import type { DraftChange, EditCause, EditingTool, ToolFrame, ToolPointer } from '../../types.js';
 import { cursorFor, hitTest } from './hit-test.js';
@@ -141,14 +141,6 @@ export class BoxEditor implements EditingTool<BoxDraft> {
 		this.draft = draft;
 		if (!findObject(draft, this.selectedId)) this.selectedId = undefined;
 		this.#onChange?.({ draft, cause: 'edit' });
-	}
-
-	/** Set the selected box's geometry from the inspector fields. */
-	setRect(id: string, rect: Rect, image: Size): void {
-		const object = findObject(this.draft, id);
-		if (this.readOnly || !object || !isEditable(object) || !rectChanged(object.rect, rect, image))
-			return;
-		this.apply({ kind: 'change', id, rect, before: object.rect }, `fields:${id}`);
 	}
 
 	undo(): boolean {

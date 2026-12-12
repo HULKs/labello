@@ -145,9 +145,10 @@ from the original completion receipt, preserving its score ownership. Editing an
 object in Objects still requires confirmation. Empty saved edit proposals do not
 make their author an image contributor; actual proposals and decisions do.
 
-A converted box-to-skeleton Objects item uses its frozen guide identity and
-reserved output ID. The displayed lease can resolve it with a skeleton or an
-audited exclusion. A changed guide requires the current version for
+A box-to-skeleton Objects item uses the guide group captured by its lease
+and the reserved output ID. This applies both to imported migration targets
+and to conversion jobs. The displayed lease can resolve the group with a
+skeleton or an audited exclusion. A changed guide requires the current version for
 reconciliation. An adopted correction pass retains the original dispositions
 while its outstanding visits enter the current item queue. See
 [conversion selections](event-history.md#v4-conversion-selections).

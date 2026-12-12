@@ -191,7 +191,7 @@ describe('box editor', () => {
 		expect(editor.canUndo).toBe(false);
 		expect(editor.undo()).toBe(false);
 		expect(editor.redo()).toBe(false);
-		editor.setRect('a', { x: 0, y: 0, width: 50, height: 50 }, image);
+
 		expect(editor.draft).toBe(before);
 		expect(changes).toHaveLength(1);
 		editor.readOnly = false;
@@ -206,15 +206,6 @@ describe('box editor', () => {
 		editor.load(draft);
 		expect(editor.canUndo).toBe(false);
 		expect(editor.selectedId).toBeUndefined();
-	});
-
-	it('takes inspector field values as one grouped edit per box', () => {
-		const editor = new BoxEditor({ draft });
-		editor.select('a');
-		editor.setRect('a', { x: 120, y: 100, width: 400, height: 300 }, image);
-		editor.setRect('a', { x: 130, y: 100, width: 400, height: 300 }, image);
-		editor.undo();
-		expect(editor.selected?.rect.x).toBe(100);
 	});
 });
 
@@ -484,6 +475,30 @@ describe('image source', () => {
 		images.dispose();
 		expect(revoked).toEqual(['blob:1', 'blob:2']);
 		expect(images.liveUrls).toBe(0);
+	});
+
+	it('decodes the reserved picture before handoff and releases unused pictures', async () => {
+		const decode = vi.fn(() => Promise.resolve({ width: 1280, height: 960 }));
+		const revokeUrl = vi.fn();
+		let created = 0;
+		const images = new ImageSource({
+			fetch: () => Promise.resolve(png(1280, 960)),
+			decode,
+			createUrl: () => `blob:${++created}`,
+			revokeUrl
+		});
+		const ref = (imageId: string) => ({ datasetId: 'd', imageId });
+		await images.load(ref('a'));
+		images.preload([ref('b'), ref('c')]);
+		await vi.waitFor(() => expect(decode).toHaveBeenCalledTimes(3));
+		expect(images.shows(ref('a'))).toBe(true);
+		await images.load(ref('b'));
+		expect(images.shows(ref('b'))).toBe(true);
+		expect(decode).toHaveBeenCalledTimes(3);
+		images.preload([]);
+		await vi.waitFor(() => expect(images.liveUrls).toBe(1));
+		images.dispose();
+		expect(revokeUrl).toHaveBeenCalledTimes(3);
 	});
 
 	it('opens a preloaded image without another request, and drops what is no longer next', async () => {

@@ -1508,6 +1508,25 @@ impl DatasetRepository {
         let _config = self.review_config_lock.read().await;
         let _admission = self.assignment_claim_lock.lock().await;
         let metadata = self.load_dataset().await?;
+        self.refresh_item_locked(
+            &metadata, user, context, mark_seen, box_only, workspace, None,
+        )
+        .await
+    }
+
+    /// The caller holds configuration and claim admission. A confirmation can
+    /// display an existing reservation without reloading the dataset index.
+    #[allow(clippy::too_many_arguments)]
+    async fn refresh_item_locked(
+        &self,
+        metadata: &DatasetMetadata,
+        user: &UserId,
+        context: AssignmentContext<'_>,
+        mark_seen: bool,
+        box_only: bool,
+        workspace: Option<&WorkspaceLease<'_>>,
+        reserved: Option<WorkflowVariant>,
+    ) -> StorageResult<(ImageState, Option<ClaimedItem>)> {
         let role = role_for_kind(&context.kind);
         require_role(
             &metadata.role_assignments,
@@ -1515,12 +1534,10 @@ impl DatasetRepository {
             user,
             role.clone(),
         )?;
-        ensure_assignment_target_exists(&metadata, context.image_id, context.task_id)?;
+        ensure_assignment_target_exists(metadata, context.image_id, context.task_id)?;
         let task = metadata.task(context.task_id).expect("validated task");
         let independent_available = context.kind == AssignmentKind::Review
-            && self
-                .has_independent_workflow_review(&metadata, user)
-                .await?;
+            && self.has_independent_workflow_review(metadata, user).await?;
         let lock = self.image_lock(context.image_id);
         let _image = lock.lock().await;
         let state = self.load_image_state(context.image_id).await?;
@@ -1544,6 +1561,15 @@ impl DatasetRepository {
             .workflow_assignments
             .get(context.assignment_id)
             .ok_or_else(|| StorageError::AssignmentConflict("missing item context".into()))?;
+        if let Some(variant) = reserved
+            && (captured.item.variant() != variant
+                || captured.source_assignment_id.is_some()
+                || state.workflow_seen.contains_key(context.assignment_id))
+        {
+            return Err(StorageError::AssignmentConflict(
+                "not a pending reservation for this pass".into(),
+            ));
+        }
         if box_only {
             require_box_object(task, &state, context.assignment_id)?;
         }
@@ -1581,7 +1607,7 @@ impl DatasetRepository {
                 || (!state.workflow_seen.contains_key(context.assignment_id)
                     && state.workflow_preparation_needs_refresh(
                         context.task_id,
-                        labello_domain::workflow_prelabel_digest(&metadata, task).as_deref(),
+                        labello_domain::workflow_prelabel_digest(metadata, task).as_deref(),
                     ))
             {
                 return Err(StorageError::AssignmentConflict(
@@ -1697,7 +1723,7 @@ impl DatasetRepository {
                 .clone(),
         );
         self.release_workflow_reservations(
-            &metadata,
+            metadata,
             user,
             &selection,
             &keep,
@@ -1719,7 +1745,7 @@ impl DatasetRepository {
                 item.display_focus = display_focus;
                 item.generation = lease.generation;
                 item.writable = true;
-                self.project_workspace(&metadata, &state, &mut item, independent_available)
+                self.project_workspace(metadata, &state, &mut item, independent_available)
                     .await?;
                 Some(item)
             } else {

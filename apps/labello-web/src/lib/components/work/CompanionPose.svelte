@@ -2,22 +2,19 @@
 	import type { AnnotationEditor } from '#lib/api/contract.js';
 	import type { ToolFrame } from '#lib/canvas/types.js';
 	import PoseMarks from '#lib/canvas/tools/pose/PoseMarks.svelte';
-	import { slotFromWire } from '#lib/canvas/tools/pose/codec.js';
+	import type { PoseSlot } from '#lib/canvas/tools/pose/model.js';
 
 	let {
 		guide,
+		slots,
 		frame,
 		color
 	}: {
 		guide: NonNullable<AnnotationEditor['companionGuides']>[number];
+		slots: readonly PoseSlot[];
 		frame: ToolFrame;
 		color: string;
 	} = $props();
-	const slots = $derived(
-		guide.keypoints.map(
-			({ slot }) => slotFromWire(slot, frame.image) ?? { state: 'unanswered' as const }
-		)
-	);
 	const edges = $derived.by(() => {
 		const byName = new Map(guide.keypoints.map(({ name }, index) => [name, index]));
 		return guide.edges.flatMap(([a, b]) => {

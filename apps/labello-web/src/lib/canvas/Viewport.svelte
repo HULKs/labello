@@ -280,6 +280,28 @@
 		if (lastPressType !== 'pen') controller.fit();
 	}
 
+	// Assigning the same blob URL to a different img can trigger another
+	// asynchronous load. Move the decoded node into the viewport in one swap.
+	function present(host: HTMLDivElement) {
+		const next = picture;
+		if (!next) return;
+		// Comparison can show the same picture in a second viewport.
+		const img = next.element && !next.element.isConnected ? next.element : new Image();
+		if (img !== next.element) img.src = next.url;
+		img.alt = '';
+		img.draggable = false;
+		img.dataset.quality = next.quality;
+		img.className =
+			'pointer-events-none absolute top-0 left-0 max-w-none origin-top-left [image-orientation:none]';
+		$effect(() => {
+			if (!frame) return;
+			img.style.width = `${frame.image.width}px`;
+			img.style.height = `${frame.image.height}px`;
+			img.style.transform = transformCss ?? '';
+		});
+		host.replaceChildren(img);
+	}
+
 	const transformCss = $derived(
 		frame
 			? `translate(${frame.transform.offsetX}px, ${frame.transform.offsetY}px) scale(${frame.transform.scale})`
@@ -317,17 +339,7 @@
 	{onkeydown}
 >
 	{#if picture && frame}
-		<img
-			src={picture.url}
-			alt=""
-			aria-hidden="true"
-			draggable="false"
-			data-quality={picture.quality}
-			class="pointer-events-none absolute top-0 left-0 max-w-none origin-top-left [image-orientation:none]"
-			style:width="{frame.image.width}px"
-			style:height="{frame.image.height}px"
-			style:transform={transformCss}
-		/>
+		<div aria-hidden="true" class="contents" {@attach present}></div>
 	{/if}
 	{#if frame && overlay}
 		<div class="pointer-events-none absolute inset-0">

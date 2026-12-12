@@ -1,3 +1,4 @@
+import { expectBoxLeft } from '../box';
 import { expect, test, type Page } from '@playwright/test';
 import type { AnnotationCommand, ConversionPreview, JobResource } from '../../src/lib/api/contract';
 import { ok, seedOneObject, uniqueDataset } from '../live/seed';
@@ -39,10 +40,10 @@ test('keyboard annotation and approval use the object list, edit pixels and comm
 	await seedOneObject(page, dataset);
 	await page.goto(`/datasets/${dataset}/annotate`);
 	await activate(page, page.getByRole('link', { name: 'Ball boxes, Objects' }));
-	await expect(page.getByLabel('Left', { exact: true })).toBeEditable();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 	await tabTo(page, canvas(page));
 	await page.keyboard.press('Shift+ArrowRight');
-	await expect(page.getByLabel('Left', { exact: true })).toHaveValue('410');
+	await expectBoxLeft(page, 410);
 	expect(await decide(page, /Confirm & next/, 'confirm')).toBe('confirmed');
 	await expect(page.getByRole('heading', { name: 'No objects need confirming' })).toBeVisible();
 	await activate(page, page.getByRole('link', { name: 'Ball boxes, Overview' }));
@@ -51,14 +52,15 @@ test('keyboard annotation and approval use the object list, edit pixels and comm
 	await expect(option).toHaveAttribute('aria-selected', 'false');
 	await page.keyboard.press('Space');
 	await expect(option).toHaveAttribute('aria-selected', 'true');
-	await expect(page.getByLabel('Left', { exact: true })).toHaveValue('410');
+	await expectBoxLeft(page, 410);
 	expect(await decide(page, /Submit & next/, 'confirm')).toBe('confirmed');
 	await expect(page.getByRole('heading', { name: 'This workflow is done for now' })).toBeVisible();
 	await activate(
 		page,
 		page.getByRole('navigation', { name: 'Dataset' }).getByRole('link', { name: 'Review' })
 	);
-	await activate(page, page.getByRole('link', { name: 'Ball boxes, Objects' }));
+	const picker = page.getByRole('region', { name: 'Choose a workflow to review' });
+	await activate(page, picker.getByRole('link', { name: 'Ball boxes, Objects' }));
 	await expect(page.getByRole('note').filter({ hasText: 'reviewing your own work' })).toBeVisible();
 	expect(await decide(page, /^Approve/, 'approveUnchanged')).toBe('reviewed');
 });

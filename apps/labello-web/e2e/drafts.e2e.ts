@@ -1,3 +1,4 @@
+import { expectBoxLeft, nudgeBox } from './box';
 import { expect, test, type Page } from '@playwright/test';
 
 // Package 29 journeys against MSW scenarios: device drafts in real Chromium
@@ -10,14 +11,10 @@ const workspace = '/datasets/ds/annotate?workflow=bounding_box:pixel';
 async function open(page: Page, scenario: string) {
 	await page.goto(`${workspace}&scenario=${scenario}`);
 	await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
-	await expect(left(page)).toBeEnabled();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 }
 
 const saveStatus = (page: Page) => page.getByTestId('save-status');
-/** The selected box's Left field in the Inspector, in original pixels (1600 wide). */
-const left = (page: Page) => page.getByLabel('Left', { exact: true });
-
-// The Inspector sits beside the canvas from 1288 px wide.
 test.use({ viewport: { width: 1440, height: 900 } });
 
 /** Set a scenario network control in the page. */
@@ -87,13 +84,13 @@ for (const fail of [false, true]) {
 			const dialog = page.getByRole('dialog', { name: 'Cannot protect this draft' });
 			await expect(dialog).toBeVisible();
 			await expect(dialog).toContainText('rely on the server alone');
-			await expect(left(page)).toBeDisabled();
+			await expect(page.getByTestId('viewport')).toHaveAccessibleDescription(/View only/);
 			await dialog.getByRole('button', { name: 'Retry' }).click();
 			await expect.poll(probe.reads).toBeGreaterThanOrEqual(2);
 		}
-		await left(page).fill('592');
+		await nudgeBox(page);
 		await expect(saveStatus(page)).toHaveText('Saved on this device');
-		await expect.poll(probe.committed).toContain(0.37);
+		await expect.poll(probe.committed).toContain(170 / 1600);
 	});
 }
 
@@ -106,7 +103,7 @@ test('continuing without local protection is explicit, and the unload barrier gu
 	const dialog = page.getByRole('dialog', { name: 'Cannot protect this draft' });
 	await dialog.getByRole('button', { name: 'Continue without local protection' }).click();
 	await control(page, 'offline', true);
-	await left(page).fill('656');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Not saved on this device');
 	await expect(
 		page.getByRole('alert').filter({ hasText: 'isn’t saving your changes' })
@@ -128,7 +125,7 @@ test('offline edits stay on this device, no unload prompt, and are restored afte
 }) => {
 	await open(page, 'claimed');
 	await control(page, 'offline', true);
-	await left(page).fill('200');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Saved on this device');
 	await expect(
 		page.getByRole('alert').filter({ hasText: 'Your changes are saved on this device' })
@@ -144,19 +141,19 @@ test('offline edits stay on this device, no unload prompt, and are restored afte
 	expect(asked).toBe(0);
 	await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
 	await expect(page.getByText('Restored unsaved changes').first()).toBeVisible();
-	await expect(left(page)).toHaveValue('200');
+	await expectBoxLeft(page, 170);
 	await expect(saveStatus(page)).toHaveText('Saved to server');
 
 	// Discard returns to the version before the restore, and saves that too.
 	await page.getByRole('button', { name: 'Discard' }).click();
-	await expect(left(page)).toHaveValue('160');
+	await expectBoxLeft(page, 160);
 	await expect(saveStatus(page)).toHaveText('Saved to server');
 });
 
 test('a conflict dismissed with Escape still asks before leaving', async ({ page }) => {
 	await open(page, 'claimed');
 	await control(page, 'offline', true);
-	await left(page).fill('200');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Saved on this device');
 	// The server content moves on since this record was written.
 	await page.evaluate(
@@ -196,29 +193,30 @@ test('a conflict dismissed with Escape still asks before leaving', async ({ page
 });
 
 test('a late acknowledgement never replaces newer edits', async ({ page }) => {
-	const sent: string[] = [];
+	const sent: number[] = [];
 	page.on('request', (request) => {
 		if (request.url().endsWith('/api/work/command')) {
 			const body = request.postDataJSON() as {
 				intent: { kind: string; draft?: { geometry: { x: number } } };
 			};
-			if (body.intent.kind === 'saveDraft') sent.push(String(body.intent.draft?.geometry.x));
+			if (body.intent.kind === 'saveDraft' && body.intent.draft)
+				sent.push(body.intent.draft.geometry.x);
 		}
 	});
 	await open(page, 'claimed');
 	await control(page, 'holdSaves', true);
-	await left(page).fill('320');
+	await nudgeBox(page);
 	await expect.poll(() => page.evaluate(() => window.labelloScenario?.committedSaves())).toBe(1);
-	await left(page).fill('480');
+	await nudgeBox(page);
 	// On the device, and the first save still unanswered: never "Saved to server" yet.
 	await expect(saveStatus(page)).toHaveAttribute('data-save-state', 'device');
 	await expect(saveStatus(page)).toContainText('Saving to server');
 	await control(page, 'holdSaves', false);
 	await page.evaluate(() => window.labelloScenario?.releaseSaves());
-	await expect(left(page)).toHaveValue('480');
+	await expectBoxLeft(page, 180);
 	await expect(saveStatus(page)).toHaveText('Saved to server');
-	expect(sent).toEqual(['0.2', '0.3']);
-	await expect(left(page)).toHaveValue('480');
+	expect(sent).toEqual([170 / 1600, 180 / 1600]);
+	await expectBoxLeft(page, 180);
 });
 
 test('leaving waits for the save in flight, then continues to where the user was going', async ({
@@ -230,7 +228,7 @@ test('leaving waits for the save in flight, then continues to where the user was
 	});
 	await open(page, 'claimed');
 	await control(page, 'holdSaves', true);
-	await left(page).fill('400');
+	await nudgeBox(page);
 	await expect.poll(() => page.evaluate(() => window.labelloScenario?.committedSaves())).toBe(1);
 	await page.getByRole('link', { name: 'Labello' }).click();
 	await expect(page.getByTestId('leaving-status')).toHaveText(
@@ -254,7 +252,7 @@ test('input saved nowhere asks before leaving; Stay keeps it', async ({ page }) 
 	});
 	await open(page, 'claimed');
 	await control(page, 'offline', true);
-	await left(page).fill('528');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Couldn’t save on this device');
 	await expect(
 		page.getByRole('alert').filter({ hasText: 'Couldn’t save your changes on this device' })
@@ -265,7 +263,7 @@ test('input saved nowhere asks before leaving; Stay keeps it', async ({ page }) 
 	await expect(ask.getByRole('button', { name: 'Stay' })).toBeFocused();
 	await ask.getByRole('button', { name: 'Stay' }).click();
 	await expect(page).toHaveURL(/\/annotate\?/);
-	await expect(left(page)).toHaveValue('528');
+	await expectBoxLeft(page, 170);
 	await page.getByRole('link', { name: 'Labello' }).click();
 	await page
 		.getByRole('dialog', { name: 'Leave with unsaved changes?' })
@@ -278,14 +276,14 @@ test('an object open in another tab is read-only until Take over', async ({ page
 	await page.goto(`${workspace}&scenario=otherTab`);
 	await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
 	await expect(page.getByRole('heading', { name: 'Open in another tab' })).toBeVisible();
-	await expect(left(page)).toBeDisabled();
+	await expect(page.getByTestId('viewport')).toHaveAccessibleDescription(/View only/);
 	await expect(page.getByRole('button', { name: 'Confirm & next' })).toHaveAttribute(
 		'aria-disabled',
 		'true'
 	);
 	await page.getByRole('button', { name: 'Take over' }).click();
-	await expect(left(page)).toBeEnabled();
-	await left(page).fill('240');
+	await expect(page.getByTestId('box-handles')).toBeVisible();
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Saved on this device');
 });
 
@@ -293,13 +291,13 @@ test('an object open in another tab is read-only until Take over', async ({ page
 
 test('a lost confirmation reply locks the box until Retry learns the outcome', async ({ page }) => {
 	await open(page, 'duplicateReceipt');
-	await left(page).fill('320');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText(/Saved on this device|Saved to server/);
 	await page.getByRole('button', { name: 'Confirm & next' }).click();
 	const unknown = page.getByRole('alert').filter({ hasText: 'it may already be recorded' });
 	await expect(unknown).toBeVisible();
-	await expect(left(page)).toBeDisabled();
-	await expect(left(page)).toHaveValue('320');
+	await expect(page.getByTestId('viewport')).toHaveAccessibleDescription(/View only/);
+	await expectBoxLeft(page, 170);
 	await unknown.getByRole('button', { name: 'Retry' }).click();
 	await expect(page.getByRole('heading', { name: 'Objects are almost ready' })).toBeVisible();
 });
@@ -309,7 +307,7 @@ test('leaving while commands fail asks first: the server lacks the edit this dev
 }) => {
 	await open(page, 'claimed');
 	await control(page, 'commandsOffline', true);
-	await left(page).fill('608');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Saved on this device');
 	// Leaving gives the object up, and its device record is only restored for this assignment.
 	await page.getByRole('link', { name: 'Labello' }).click();
@@ -317,7 +315,7 @@ test('leaving while commands fail asks first: the server lacks the edit this dev
 	await expect(ask).toBeVisible({ timeout: 15_000 });
 	await expect(ask).toContainText('haven’t reached the server');
 	await ask.getByRole('button', { name: 'Stay' }).click();
-	await expect(left(page)).toHaveValue('608');
+	await expectBoxLeft(page, 170);
 	// Once the server is back, leaving sends the edit first and asks nothing.
 	await control(page, 'commandsOffline', false);
 	await page.getByRole('link', { name: 'Labello' }).click();
@@ -333,7 +331,7 @@ test('signing out with an edit the server lacks goes through the shell’s promp
 	});
 	await open(page, 'claimed');
 	await control(page, 'commandsOffline', true);
-	await left(page).fill('608');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Saved on this device');
 
 	const account = page.getByRole('banner').getByRole('button', { name: /Scenario annotator/ });
@@ -345,7 +343,7 @@ test('signing out with an edit the server lacks goes through the shell’s promp
 	await ask.getByRole('button', { name: 'Stay signed in' }).click();
 	await expect(ask).toHaveCount(0);
 	await expect(page).toHaveURL(/\/annotate\?/);
-	await expect(left(page)).toHaveValue('608');
+	await expectBoxLeft(page, 170);
 	expect(logouts).toEqual([]);
 
 	// Signing out anyway is the user's explicit choice; the device keeps the edit.

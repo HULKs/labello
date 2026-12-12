@@ -8,7 +8,7 @@ import type { EditorGeometry } from '#lib/api/contract.js';
 import { comparison as copy, pose as poseCopy } from '#lib/strings/en.js';
 import { fromWireBox, pixelSize, type Rect, type Size } from '../geometry.js';
 import { poseFromWire } from '../tools/pose/codec.js';
-import { hasPoint, type PoseSlot } from '../tools/pose/model.js';
+import { hasPoint, poseBounds, type PoseSlot } from '../tools/pose/model.js';
 import { poseProgress, type PoseTemplate, type TemplateLookup } from '../tools/pose/template.js';
 
 export interface DecodeContext {
@@ -132,14 +132,7 @@ export const poseComparison: ComparisonKind = {
 		};
 	},
 	bounds(geometry) {
-		if (geometry.kind !== 'pose') return undefined;
-		const points = geometry.slots.flatMap((slot) => (hasPoint(slot) ? [slot.point] : []));
-		if (!points.length) return undefined;
-		const xs = points.map((point) => point.x);
-		const ys = points.map((point) => point.y);
-		const x = Math.min(...xs);
-		const y = Math.min(...ys);
-		return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+		return geometry.kind === 'pose' ? poseBounds(geometry.slots) : undefined;
 	}
 };
 

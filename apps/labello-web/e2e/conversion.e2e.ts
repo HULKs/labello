@@ -139,6 +139,34 @@ test.describe('converting in the workspace', () => {
 		await expect(page.getByTestId('guide-panel')).toBeVisible();
 	}
 
+	test('a blank pose opens on its dashed source box and Refocus keeps the guide after placement', async ({
+		page
+	}) => {
+		await openGuide(page);
+		const view = canvas(page);
+		const guide = view.locator('[data-role="guide"] [data-mark="outline"]');
+		await expect(guide).toBeVisible();
+		await expect(guide).toHaveAttribute('stroke-dasharray', /\d/);
+		await expect(guide).toBeInViewport({ ratio: 1 });
+		const zoom = await view.getAttribute('data-zoom');
+		expect(Number(zoom)).toBeGreaterThan(1);
+		const bounds = await guide.boundingBox();
+		await view.focus();
+		await page.keyboard.press('0');
+		await expect(view).toHaveAttribute('data-zoom', '1');
+		await page.keyboard.press('r');
+		await expect(view).toHaveAttribute('data-zoom', zoom!);
+		await page.keyboard.press('-');
+		const manualZoom = await view.getAttribute('data-zoom');
+		expect(Number(manualZoom)).toBeLessThan(Number(zoom));
+		await page.keyboard.press('Enter');
+		await expect(view.locator('[data-mark="point"]').first()).toBeVisible();
+		await expect(guide).toBeVisible();
+		await expect(view).toHaveAttribute('data-zoom', manualZoom!);
+		await page.keyboard.press('r');
+		await expect.poll(() => guide.boundingBox()).toEqual(bounds);
+	});
+
 	test('Save object, Skip for now and Exclude object stay distinct', async ({ page }) => {
 		await openGuide(page);
 		await expect(page.getByTestId('guide-panel')).toContainText('From Robot boxes, box version 1.');

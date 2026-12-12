@@ -7,8 +7,10 @@ or from **Admin > Automation > Convert boxes to poses**.
 
 ## Resolve each guide
 
-The Objects pass shows one source box at a time, drawn as it was when the migration
-started. The decisions are distinct:
+The Objects pass zooms to the source box and shows it as a dashed, read-only
+guide while you place keypoints. Press `R` to frame the box again. If the box
+has changed, the dotted outline shows its shape at the start of migration.
+If it was deleted, only the original outline remains.
 
 - **Save object** stores the pose and opens the next box.
 - **Skip** keeps partial work and leaves the box in the queue.
@@ -43,9 +45,11 @@ transaction. The box uses its Visible and Occluded points and spans at least 15%
 image width and height, with a one-pixel minimum. It shifts inward at image edges.
 Existing and independently edited boxes keep their geometry.
 
-In the guide workflow, an untouched linked box appears as the pose points that created
-it. Draw the box to replace it. **Next guide** saves and opens the next one. The guide
-workflow enters Needs correction and follows ordinary box review.
+In the guide workflow, an untouched linked box appears as the pose points that
+created it. Objects frames those points closely so you can draw the replacement
+box. Press `R` to return to the points. **Next guide** saves and focuses the next
+set of points. The guide workflow enters Needs correction and follows ordinary
+box review.
 
 Derived boxes follow pose edits and removal. An independent box edit, review, changed
 configuration or competing assignment prevents an automatic overwrite. **Reconcile

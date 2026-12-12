@@ -789,7 +789,10 @@ export function decodeCommandOutcome(value: unknown): AnnotationCommandOutcome {
 			return {
 				outcome: 'confirmed',
 				receipt: decodeReceipt(outcome.receipt),
-				next: decodeWorkspaceOutcome(outcome.next)
+				next: decodeWorkspaceOutcome(outcome.next),
+				...(outcome.displayed === undefined
+					? {}
+					: { displayed: flag(outcome.displayed, 'displayed') })
 			};
 		case 'navigated':
 			return {
@@ -800,6 +803,9 @@ export function decodeCommandOutcome(value: unknown): AnnotationCommandOutcome {
 		case 'reviewed':
 			return {
 				outcome: 'reviewed',
+				...(outcome.displayedNext == null
+					? {}
+					: { displayedNext: decodeWorkspaceItem(outcome.displayedNext) }),
 				receipt: decodeReceipt(outcome.receipt),
 				requiredNextPass:
 					outcome.requiredNextPass === undefined || outcome.requiredNextPass === null

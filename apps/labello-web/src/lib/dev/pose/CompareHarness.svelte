@@ -57,7 +57,7 @@
 
 	let focusId = $state<string>();
 	const tool = comparisonTool(() => ({ scene, mode: comparison.mode, focusId }));
-	offerViewportActions(controller, { tool: () => tool });
+	offerViewportActions(controller, { focusTarget: () => tool.focusTarget });
 	offerComparisonActions(() => comparison);
 
 	function show(change: ChangeEntry) {

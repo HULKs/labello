@@ -23,7 +23,7 @@
 	import { CompletionGrid } from '#lib/components/ui/completion-grid/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/dialog/index.js';
 	import { Drawer } from '#lib/components/ui/drawer/index.js';
-	import { Field, Input, PixelInput, Select } from '#lib/components/ui/field/index.js';
+	import { Field, Input, Select } from '#lib/components/ui/field/index.js';
 	import { Segmented } from '#lib/components/ui/segmented/index.js';
 	import { StateLabel, type GlyphState } from '#lib/components/ui/state/index.js';
 	import { DataTable, type Column, type SortState } from '#lib/components/ui/table/index.js';
@@ -100,7 +100,6 @@
 			: 'Use lower-case letters, digits, hyphens and underscores.'
 	);
 	const colorError = $derived(color === '#34d399' ? 'Too close to field green.' : undefined);
-	let geometry = $state({ x: 412, y: 188, width: 106, height: 202 });
 	let coverage = $state('all');
 
 	const columns: Column<WorkflowRow>[] = [
@@ -583,29 +582,6 @@
 						{/snippet}
 					</Field>
 				</div>
-				<fieldset class="flex max-w-3xl flex-col gap-3">
-					<legend class="pb-2 text-lg font-semibold">Robot 1 geometry</legend>
-					<div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-						{#each ['x', 'y', 'width', 'height'] as const as key (key)}
-							<Field
-								label={key === 'x'
-									? 'Left'
-									: key === 'y'
-										? 'Top'
-										: key === 'width'
-											? 'Width'
-											: 'Height'}
-							>
-								{#snippet control(attrs)}
-									<PixelInput {...attrs} bind:value={geometry[key]} max={4096} />
-								{/snippet}
-							</Field>
-						{/each}
-					</div>
-					<p class="text-xs text-lb-muted">
-						Original-image pixels. Arrow keys step by 1, Shift by 10.
-					</p>
-				</fieldset>
 			</section>
 
 			<!-- Tables -->

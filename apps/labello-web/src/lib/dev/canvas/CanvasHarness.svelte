@@ -83,7 +83,7 @@
 		if (vector?.view && source.original) controller.view = vector.view;
 	});
 
-	offerViewportActions(controller, { tool: () => editor, source: () => source });
+	offerViewportActions(controller, { focusTarget: () => editor.focusTarget, source: () => source });
 	offerEditingActions(() => editor);
 
 	/** The next claim: another frame and a fresh draft, as a work queue would deliver. */

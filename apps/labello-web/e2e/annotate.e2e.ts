@@ -1,3 +1,4 @@
+import { boxLeft, expectBoxLeft } from './box';
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
 
 // Package 32 journeys on the production annotation route against the
@@ -28,6 +29,30 @@ async function open(page: Page, link: string) {
 const canvas = (page: Page) => page.getByRole('application', { name: 'Annotation canvas' });
 const saveStatus = (page: Page) => page.getByTestId('save-status');
 const primary = (page: Page, name: string) => page.getByRole('button', { name, exact: false });
+
+async function expectImageBar(page: Page) {
+	const bar = page.getByTestId('image-bar');
+	const buttons = bar.getByRole('button');
+	for (const [index, label] of [
+		'Workflow panel',
+		'Instructions',
+		'Load original detail'
+	].entries()) {
+		await expect(buttons.nth(index)).toHaveAccessibleName(label);
+		await expect(buttons.nth(index)).toBeInViewport();
+	}
+	await expect(
+		page
+			.getByTestId('work-workspace')
+			.getByRole('button', { name: /More actions|Zoom in|Zoom out/ })
+	).toHaveCount(0);
+	const offset = await bar.evaluate((node) => {
+		const bounds = node.getBoundingClientRect();
+		const name = node.querySelector('p')!.getBoundingClientRect();
+		return Math.abs(name.left + name.width / 2 - (bounds.left + bounds.width / 2));
+	});
+	expect(offset).toBeLessThan(1);
+}
 
 /** Leave the canvas so Space reaches the decision, as after clicking elsewhere. */
 async function blur(page: Page) {
@@ -115,14 +140,17 @@ test.describe('desktop', () => {
 		await expect(workflows.getByRole('img', { name: '1 image', exact: true })).toBeVisible();
 		await expect(workflows.getByRole('img', { name: '3 images' })).toHaveCount(2);
 		await expect(workflows.getByRole('img', { name: '+25% labeling score' })).toBeVisible();
+		await expect(workflows.getByRole('link', { name: 'Ball boxes, Overview' })).toBeDisabled();
 		await expect(workflows).not.toContainText(
-			/labeling score until|Last workflow on|need review next/
+			/labeling score until|Last workflow on|need review next|nothing left to annotate|no objects to confirm/i,
+			{ useInnerText: true }
 		);
 		await expect(page.getByRole('link', { name: 'Robot boxes, Objects' })).toHaveAttribute(
 			'aria-current',
 			'page'
 		);
 		await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
+		await expect(page.getByTestId('geometry-fields')).toHaveCount(0);
 		await expect(page.getByRole('toolbar', { name: 'Image view' })).toBeVisible();
 		await expect(page.getByRole('toolbar', { name: 'Decisions' })).toBeVisible();
 		await expect(canvas(page)).toBeVisible();
@@ -131,16 +159,38 @@ test.describe('desktop', () => {
 		await expect(page.getByText('Bounding box, Robot boxes.')).toBeVisible();
 	});
 
+	test('the image bar opens instructions and original detail, and zoom stays on the keyboard', async ({
+		page
+	}) => {
+		await open(page, 'Robot boxes, Objects');
+		await expectImageBar(page);
+		const bar = page.getByTestId('image-bar');
+		await bar.getByRole('button', { name: 'Instructions' }).click();
+		await expect(page.getByRole('dialog', { name: 'Robot boxes' })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await bar.getByRole('button', { name: 'Load original detail' }).click();
+		await expect(canvas(page).locator('img')).toHaveAttribute('data-quality', 'original');
+		await bar.getByRole('button', { name: 'Fit' }).click();
+		await canvas(page).focus();
+		await page.keyboard.press('+');
+		await expect
+			.poll(async () => Number(await canvas(page).getAttribute('data-zoom')))
+			.toBeGreaterThan(1);
+		await page.keyboard.press('-');
+		await expect(canvas(page)).toHaveAttribute('data-zoom', '1');
+	});
+
 	test('arrow keys move the box, the draft reaches the server and Space confirms it', async ({
 		page
 	}) => {
 		await open(page, 'Robot boxes, Objects');
-		const left = page.getByLabel('Left', { exact: true });
-		await expect(left).toHaveValue('240');
+
+		await expectBoxLeft(page, 240);
 		await canvas(page).focus();
 		for (let press = 0; press < 3; press += 1) await page.keyboard.press('ArrowRight');
-		await expect(left).toHaveValue('243');
+		await expectBoxLeft(page, 243);
 		await expect(saveStatus(page)).toHaveText('Saved to server');
+		await expectImageBar(page);
 		await blur(page);
 		await page.keyboard.press('Space');
 		await expect(page.getByTestId('object-source')).toHaveText(
@@ -157,17 +207,15 @@ test.describe('desktop', () => {
 		test(`a ${input} drag moves the box and saves it as a draft`, async ({ page }) => {
 			const cdp = await page.context().newCDPSession(page);
 			await open(page, 'Robot boxes, Objects');
-			const left = page.getByLabel('Left', { exact: true });
-			await expect(left).toHaveValue('240');
+
+			await expectBoxLeft(page, 240);
 			// The centre of robot-1: (0.15 + 0.06) × 1600, (0.2 + 0.15) × 1200.
 			const from = await toScreen(page, 336, 420);
 			const image = await canvas(page).locator('img').boundingBox();
 			await drag(page, cdp, input, from, { x: 60, y: 0 });
 			const moved = Math.round(240 + (60 * 1600) / image!.width);
-			await expect
-				.poll(async () => Number(await left.inputValue()))
-				.toBeGreaterThanOrEqual(moved - 2);
-			expect(Number(await left.inputValue())).toBeLessThanOrEqual(moved + 2);
+			await expect.poll(() => boxLeft(page)).toBeGreaterThanOrEqual(moved - 2);
+			expect(await boxLeft(page)).toBeLessThanOrEqual(moved + 2);
 			await expect(saveStatus(page)).toHaveText('Saved to server');
 			const saved = (await commands(page)).filter((command) => command.intent.kind === 'saveDraft');
 			expect(saved.length).toBeGreaterThan(0);
@@ -358,7 +406,8 @@ test.describe('medium', () => {
 
 		await page.keyboard.press('i');
 		const inspector = page.getByRole('dialog', { name: 'Inspector' });
-		await expect(inspector.getByLabel('Left', { exact: true })).toHaveValue('240');
+		await expect(inspector.getByRole('listbox', { name: 'Objects' })).toBeVisible();
+		await expect(inspector.getByTestId('geometry-fields')).toHaveCount(0);
 		await page.keyboard.press('Escape');
 		await expect(inspector).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Inspector panel' })).toBeFocused();
@@ -394,7 +443,7 @@ for (const viewport of matrix) {
 				const confirm = primary(page, 'Confirm & next');
 				await expect(confirm).toBeVisible();
 				await expect(confirm).toBeInViewport();
-				await expect(page.getByRole('button', { name: 'Workflow panel' })).toBeVisible();
+				await expectImageBar(page);
 				await expect(page.getByRole('button', { name: 'Inspector panel' })).toBeVisible();
 				// The workspace never widens the page. (At 644 px the shell's app bar
 				// itself overflows; that belongs to package 28.)

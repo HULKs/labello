@@ -89,7 +89,7 @@
 		controller.setImage(size, size ? source.shown?.imageId : undefined);
 	});
 
-	offerViewportActions(controller, { tool: () => editor, source: () => source });
+	offerViewportActions(controller, { focusTarget: () => editor.focusTarget, source: () => source });
 	offerEditingActions(() => editor);
 	offerPoseActions(() => editor);
 

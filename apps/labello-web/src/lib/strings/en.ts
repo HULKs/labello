@@ -1041,7 +1041,7 @@ export const queueChoices = {
 	downstream: 'These images will need review after labeling.'
 };
 
-/** The annotation canvas, its object list and geometry fields (decision 04). */
+/** The annotation canvas and its object list (decision 04). */
 export const canvas = {
 	label: 'Annotation canvas',
 	roleDescription: 'annotation canvas',
@@ -1090,14 +1090,6 @@ export const canvas = {
 	unknownClass: 'Unknown class',
 	objectList: 'Objects',
 	noObjects: 'No objects on this image yet.',
-	fields: {
-		legend: (name: string) => `Position and size of ${name}`,
-		x: 'Left',
-		y: 'Top',
-		width: 'Width',
-		height: 'Height',
-		none: 'Select an object to see its position and size.'
-	},
 	quality: {
 		preview: 'Data Saver preview',
 		original: 'Original pixels'
@@ -1313,8 +1305,6 @@ export const workspace = {
 		noObjects: 'No objects to confirm',
 		unavailable: 'Nothing to open now'
 	} as Record<string, string>,
-	passReason: (pass: 'objects' | 'overview', reason: string, overviewOpen: boolean) =>
-		`${pass === 'overview' ? 'Overview' : 'Objects'}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}.${overviewOpen ? ' Start with Overview.' : ''}`,
 	passHistory: (pass: 'objects' | 'overview') =>
 		`${pass === 'overview' ? 'Overview' : 'Objects'}: nothing awaits review. Open it to go back with Previous.`,
 	availabilityFailed: 'Couldn’t check which passes have work. Every pass stays open.',

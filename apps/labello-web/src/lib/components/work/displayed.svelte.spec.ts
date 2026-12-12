@@ -70,12 +70,20 @@ async function mount(
 const decide = () => page.getByRole('button', { name: actionCopy.confirmAndNext.label });
 const picture = () => page.getByRole('application', { name: canvasCopy.label });
 
+async function moveBox() {
+	await expect.element(picture()).toHaveAccessibleDescription(/Arrow keys move/);
+	(picture().element() as HTMLElement).focus();
+	await userEvent.keyboard('{ArrowRight}');
+}
+
 beforeEach(() => sessionStorage.clear());
 
 describe('decisions are made on what is displayed', () => {
 	it('keeps every decision closed while the previous image is still on screen', async () => {
 		const { work, sent, release } = await mount('robot-boxes', ['frame-2']);
 		await expect.element(decide()).toHaveAttribute('aria-disabled', 'false');
+		const image = picture().element().querySelector('img');
+		const first = image?.src;
 		await userEvent.keyboard(' ');
 		await vi.waitFor(() =>
 			expect(work.view.kind === 'claimed' && work.view.displayed && work.view.item.imageId).toBe(
@@ -84,7 +92,9 @@ describe('decisions are made on what is displayed', () => {
 		);
 		await vi.waitFor(() => expect(work.draft?.recovery).toBe('done'));
 		// frame-1 is still the picture: nothing of frame-2 may be drawn or decided.
-		expect(picture().element().querySelector('img')).not.toBeNull();
+		expect(image?.isConnected).toBe(true);
+		expect(image?.src).toBe(first);
+		await expect.element(page.getByText(canvasCopy.loading)).not.toBeInTheDocument();
 		await expect.element(decide()).toHaveAttribute('aria-disabled', 'true');
 		await expect
 			.element(decide())
@@ -103,6 +113,10 @@ describe('decisions are made on what is displayed', () => {
 		await expect.element(page.getByText('90% confidence', { exact: false })).toBeVisible();
 		await expect.element(decide()).toHaveAttribute('aria-disabled', 'false');
 		await expect.element(page.getByTestId('box-overlay')).toBeInTheDocument();
+		const next = picture().element().querySelector('img');
+		expect(next?.src).not.toBe(first);
+		expect(next?.complete).toBe(true);
+		expect(next?.naturalWidth).toBeGreaterThan(0);
 	});
 
 	it('draws the exact linked pose only after its box is visible and drops it on navigation', async () => {
@@ -147,12 +161,47 @@ describe('decisions are made on what is displayed', () => {
 		expect(
 			marks.parentElement?.querySelector('[data-object-id="robot-1"][data-active]')
 		).toBeNull();
-		const left = page.getByLabelText(canvasCopy.fields.x);
-		await left.fill('310');
-		await userEvent.keyboard('{Tab}');
+		await moveBox();
 		await page.getByRole('button', { name: actionCopy.submitAndNext.label }).click();
 		await expect.element(page.getByText('90% confidence', { exact: false })).toBeVisible();
 		await expect.element(overlay).not.toBeInTheDocument();
+	});
+
+	it('frames a single linked point more closely than the generated box and restores that view with R', async () => {
+		await mount('robot-boxes', [], (item) => {
+			if (!item.editor || item.imageId !== 'frame-1') return item;
+			const box = item.editor.annotations.find((entry) => entry.annotationId === 'robot-1')!;
+			return {
+				...item,
+				editor: {
+					...item.editor,
+					companionGuides: [
+						{
+							boxAnnotationId: box.annotationId,
+							boxVersion: box.version,
+							skeletonAnnotationId: 'linked-pose',
+							skeletonVersion: 1,
+							keypoints: [{ name: 'base', slot: { state: 'positioned', x: 0.31, y: 0.38 } }],
+							edges: []
+						}
+					]
+				}
+			};
+		});
+		const overlay = page.getByTestId('companion-pose');
+		await expect.element(overlay).toBeVisible();
+		const view = picture().element() as HTMLElement;
+		const zoom = Number(view.dataset.zoom);
+		expect(zoom).toBeGreaterThan(7);
+		const point = overlay.element().querySelector('[data-mark="point"]')!.getBoundingClientRect();
+		const frame = view.getBoundingClientRect();
+		expect(point.x + point.width / 2).toBeCloseTo(frame.x + frame.width / 2, 0);
+		expect(point.y + point.height / 2).toBeCloseTo(frame.y + frame.height / 2, 0);
+		view.focus();
+		await userEvent.keyboard('0');
+		await expect.element(picture()).toHaveAttribute('data-zoom', '1');
+		await userEvent.keyboard('r');
+		await expect.element(picture()).toHaveAttribute('data-zoom', String(zoom));
 	});
 
 	it('saves before focusing another pending guide and submits only the two displayed box IDs', async () => {
@@ -199,9 +248,7 @@ describe('decisions are made on what is displayed', () => {
 		const next = page.getByRole('button', { name: actionCopy.nextCompanionGuide.label });
 		await expect.element(next).toHaveAttribute('aria-disabled', 'true');
 		await expect.element(page.getByText('source-0', { exact: true })).toBeVisible();
-		const left = page.getByLabelText(canvasCopy.fields.x);
-		await left.fill('490');
-		await userEvent.keyboard('{Tab}');
+		await moveBox();
 		await expect.element(next).toHaveAttribute('aria-disabled', 'false');
 		expect(sent.map((c) => c.intent.kind)).toContain('saveDraft');
 		expect(sent.map((c) => c.intent.kind)).not.toContain('confirm');
@@ -210,8 +257,7 @@ describe('decisions are made on what is displayed', () => {
 			.element(page.getByRole('option', { name: /Robot 2/ }))
 			.toHaveAttribute('aria-selected', 'true');
 		await expect.element(next).toHaveAttribute('aria-disabled', 'true');
-		await left.fill('960');
-		await userEvent.keyboard('{Tab}');
+		await moveBox();
 		await page.getByRole('button', { name: actionCopy.submitAndNext.label }).click();
 		await vi.waitFor(() =>
 			expect(sent.find((c) => c.intent.kind === 'confirm')?.intent).toMatchObject({
@@ -266,18 +312,15 @@ describe('decisions are made on what is displayed', () => {
 		const { work, sent } = await mount('robot-boxes');
 		await expect.element(decide()).toHaveAttribute('aria-disabled', 'false');
 		await userEvent.keyboard(' ');
-		const left = page.getByLabelText(canvasCopy.fields.x);
-		await expect.element(left).toHaveValue('640');
-		await left.fill('700');
-		await userEvent.keyboard('{Tab}');
+		await expect.element(page.getByText('90% confidence', { exact: false })).toBeVisible();
+		await moveBox();
+		expect(work.draft?.local).not.toEqual(work.draft?.original);
 		const moved = work.draft?.local;
 		await page.getByRole('button', { name: actionCopy.reset.label }).click();
-		await expect.element(left).toHaveValue('640');
+		expect(work.draft?.local).toEqual(work.draft?.original);
 		await page.getByRole('button', { name: actionCopy.undo.label }).first().click();
-		await expect.element(left).toHaveValue('700');
 		expect(work.draft?.local).toEqual(moved);
 		await userEvent.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
-		await expect.element(left).toHaveValue('640');
 		expect(work.draft?.local).toEqual(work.draft?.original);
 
 		await decide().click();

@@ -105,7 +105,8 @@ describe('workflow availability in the picker', () => {
 		await expect.element(pass('Objects')).not.toHaveAttribute('href');
 		await expect
 			.element(pass('Objects'))
-			.toHaveAccessibleDescription('Objects: no objects to confirm. Start with Overview.');
+			.toHaveAccessibleDescription(workspace.passClosed.noObjects);
+		await expect.element(page.getByText(/no objects to confirm/i).first()).not.toBeVisible();
 		await expect.element(pass('Overview')).toHaveAttribute('href');
 		await pass('Objects').click({ force: true });
 		expect(calls.claims).toBe(0);
@@ -152,7 +153,7 @@ describe('workflow availability in the picker', () => {
 		await expect.element(pass('Objects')).not.toHaveAttribute('aria-disabled');
 		await expect
 			.element(pass('Objects'))
-			.not.toHaveAccessibleDescription('Objects: no objects to confirm. Start with Overview.');
+			.not.toHaveAccessibleDescription(workspace.passClosed.noObjects);
 		fail = false;
 		await page.getByRole('button', { name: workspace.checkAvailability }).click();
 		await expect.element(pass('Objects')).toHaveAttribute('aria-disabled', 'true');
@@ -176,7 +177,7 @@ describe('workflow availability in the picker', () => {
 		await expect.element(pass('Objects')).not.toHaveAttribute('aria-disabled');
 	});
 
-	it('shows a shared reason once and describes both closed passes', async () => {
+	it('describes closed passes without displaying an explanation', async () => {
 		const passes = raw.passes.map((entry) => ({
 			...entry,
 			available: false,
@@ -184,7 +185,7 @@ describe('workflow availability in the picker', () => {
 		}));
 		await mount(() => Promise.resolve({ ok: true, value: { passes } }));
 		const reason = 'Nothing left to annotate';
-		await expect.element(page.getByText(reason, { exact: true })).toBeVisible();
+		await expect.element(page.getByText(reason).first()).not.toBeVisible();
 		for (const name of ['Objects', 'Overview']) {
 			await expect.element(pass(name)).toHaveAccessibleDescription(reason);
 			await expect.element(pass(name)).not.toHaveAttribute('href');
@@ -213,6 +214,7 @@ describe('workflow availability in the picker', () => {
 		await mount(() => Promise.resolve({ ok: true, value: exhausted }), 'review');
 		await expect.element(pass('Overview')).toHaveAttribute('aria-disabled', 'true');
 		await expect.element(pass('Objects')).toHaveAttribute('href');
+		await expect.element(page.getByText(/nothing awaits review/i).first()).not.toBeVisible();
 		await expect
 			.element(pass('Objects'))
 			.toHaveAccessibleDescription(workspace.passHistory('objects'));

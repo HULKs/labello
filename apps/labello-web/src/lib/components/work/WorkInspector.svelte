@@ -10,12 +10,7 @@
 	import { workspace as copy } from '#lib/strings/en.js';
 	import { cn } from '#lib/utils.js';
 
-	/**
-	 * The Inspector: what the Objects pass is about, the kind's exact fields
-	 * (box position, named points), the object list mirrored with the canvas,
-	 * the class for new objects and view switches. The module supplies the
-	 * kind-specific parts; nothing here names a kind.
-	 */
+	/** The Inspector mirrors the canvas selection and hosts any kind-specific controls. */
 	let {
 		module,
 		editor,
@@ -84,8 +79,7 @@
 	{/each}
 	{#if companions.length && editor instanceof BoxEditor && editor.redrawBox}
 		<p class="px-4 text-sm text-lb-muted">
-			Drag from blank image space to redraw this box around its source points, or edit its position
-			and size below.
+			Drag from blank image space to redraw this box around its source points.
 		</p>
 	{/if}
 	{@render notices?.()}

@@ -7,6 +7,11 @@ use labello_domain::{
 };
 
 pub enum CommandResult {
+    Advanced(
+        labello_domain::EventId,
+        Option<labello_contract::WorkPass>,
+        Box<ClaimedItem>,
+    ),
     Confirmed(labello_domain::EventId, ItemClaim),
     Committed(labello_domain::EventId),
     DiscoveryChanged(labello_domain::EventId, labello_domain::AnnotationId),
@@ -414,6 +419,80 @@ impl DatasetRepository {
         operation: &str,
         intent: &AnnotationIntent,
     ) -> StorageResult<CommandResult> {
+        // Keep the command future off callers' stacks in long replay journeys.
+        Box::pin(self.annotation_command_with_next(
+            proof_guard,
+            user,
+            target,
+            lease,
+            revision,
+            operation,
+            intent,
+            None,
+        ))
+        .await
+    }
+
+    // Only the first successful decision may consume an unseen reservation.
+    // Once the receipt is durable, a stale reservation must never fail the save.
+    async fn display_reserved(
+        &self,
+        metadata: &DatasetMetadata,
+        user: &UserId,
+        selection: &WorkflowSelection,
+        workspace: &Workspace,
+        next: Option<&NextReservation>,
+    ) -> Option<Box<ClaimedItem>> {
+        let next = next?;
+        if selection.variant == WorkflowVariant::Objects
+            && metadata.workflow_queue.max_pending_overviews.is_some()
+        {
+            return None;
+        }
+        let image = ImageId::from(next.image_id.as_str());
+        let assignment = AssignmentId::from(next.assignment_id.as_str());
+        image.validate_path_segment().ok()?;
+        assignment.validate_path_segment().ok()?;
+        let target = AssignmentContext {
+            image_id: &image,
+            assignment_id: &assignment,
+            task_id: &selection.task_id,
+            kind: selection.kind.clone(),
+        };
+        let lease = WorkspaceLease {
+            workspace,
+            generation: next.generation.0,
+        };
+        self.require_open_selection(selection, workspace)
+            .await
+            .ok()?;
+        self.refresh_item_locked(
+            metadata,
+            user,
+            target,
+            true,
+            false,
+            Some(&lease),
+            Some(selection.variant),
+        )
+        .await
+        .ok()?
+        .1
+        .map(Box::new)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn annotation_command_with_next(
+        &self,
+        proof_guard: Option<&crate::prelabel::AcceptanceGuard>,
+        user: &UserId,
+        target: AssignmentContext<'_>,
+        lease: &WorkspaceLease<'_>,
+        revision: &str,
+        operation: &str,
+        intent: &AnnotationIntent,
+        next_reservation: Option<&NextReservation>,
+    ) -> StorageResult<CommandResult> {
         self.ensure_artifact_migration().await?;
         let _config = self.review_config_lock.read().await;
         let _admission = self.assignment_claim_lock.lock().await;
@@ -746,9 +825,24 @@ impl DatasetRepository {
                 intent,
                 AnnotationIntent::ApproveUnchanged | AnnotationIntent::SubmitCorrection { .. }
             ) {
-                return self
+                let receipt = self
                     .review_receipt(target.image_id, task, &selection, event_id)
-                    .await;
+                    .await?;
+                drop(_image);
+                if let CommandResult::Reviewed(id, pass) = &receipt
+                    && let Some(next) = self
+                        .display_reserved(
+                            &metadata,
+                            user,
+                            &selection,
+                            lease.workspace,
+                            next_reservation,
+                        )
+                        .await
+                {
+                    return Ok(CommandResult::Advanced(id.clone(), *pass, next));
+                }
+                return Ok(receipt);
             }
             return Ok(CommandResult::Committed(event_id));
         }
@@ -1074,6 +1168,18 @@ impl DatasetRepository {
                 )
                 .await
             } else {
+                if let Some(next) = self
+                    .display_reserved(
+                        &metadata,
+                        user,
+                        &selection,
+                        lease.workspace,
+                        next_reservation,
+                    )
+                    .await
+                {
+                    return Ok(CommandResult::Advanced(event_id, None, next));
+                }
                 drop(_admission);
                 drop(_config);
                 self.acquire_workspace_item(

@@ -1,7 +1,9 @@
 use super::*;
 use labello_contract::annotation_work::*;
 use labello_contract::review_work::*;
-use labello_domain::{KeypointState, ReviewCorrectionChange as Change, TemplateRevision};
+use labello_domain::{
+    KeypointState, MigrationTarget, ReviewCorrectionChange as Change, TemplateRevision,
+};
 
 // Stored poses allow floating-point tolerance at the image boundary. The
 // editor's normalized coordinates use the closed unit interval.
@@ -40,19 +42,18 @@ pub(super) fn displayed_guide_group(
     task: &TaskId,
     item: &WorkflowItem,
 ) -> StorageResult<Option<labello_domain::ObjectGroupId>> {
-    if !state.conversions.contains_key(task) {
-        return Ok(None);
-    }
     Ok(match item {
         WorkflowItem::Object {
             object: WorkflowObject::Migration { object_group_id },
         } => Some(object_group_id.clone()),
-        WorkflowItem::Overview => match state.migration_cursor(task, None)? {
-            labello_domain::MigrationCursor::Object {
-                object_group_id, ..
-            } => Some(object_group_id),
-            labello_domain::MigrationCursor::FullImage => None,
-        },
+        WorkflowItem::Overview if state.conversions.contains_key(task) => {
+            match state.migration_cursor(task, None)? {
+                labello_domain::MigrationCursor::Object {
+                    object_group_id, ..
+                } => Some(object_group_id),
+                labello_domain::MigrationCursor::FullImage => None,
+            }
+        }
         _ => None,
     })
 }
@@ -339,20 +340,29 @@ impl DatasetRepository {
                                 .current_migration_state_hash(&task.task_id)
                                 .is_ok_and(|hash| hash == confirmation.state_hash)
                         })));
-        let conversion_guide = |selection: &labello_domain::ConversionSelection,
-                                target: &labello_domain::MigrationTarget|
-         -> StorageResult<ConversionGuide> {
+        let selection = state.conversions.get(&a.task_id);
+        let conversion_guide = |target: &MigrationTarget| -> StorageResult<ConversionGuide> {
             let object_group_id = &target.object_group_id;
             let source = state
                 .current_annotation(&target.guide_annotation_id)
                 .ok_or_else(|| StorageError::InvalidAssignment("Guide is missing".into()))?;
-            let frozen_version = selection.versions[&source.annotation_id].version;
+            // ImportInitialized binds each guide at version 1. Later conversion
+            // jobs capture the source version explicitly, including on adoption.
+            let missing_version =
+                || StorageError::InvalidAssignment("Frozen guide version is missing".into());
+            let frozen_version = match selection {
+                Some(s) => {
+                    s.versions
+                        .get(&source.annotation_id)
+                        .ok_or_else(missing_version)?
+                        .version
+                }
+                None => 1,
+            };
             let frozen = state.annotations[&source.annotation_id]
                 .iter()
                 .find(|version| version.version == frozen_version)
-                .ok_or_else(|| {
-                    StorageError::InvalidAssignment("Frozen guide version is missing".into())
-                })?;
+                .ok_or_else(missing_version)?;
             Ok(ConversionGuide {
                 annotation: EditorAnnotation {
                     annotation_id: source.annotation_id.to_string(),
@@ -377,14 +387,9 @@ impl DatasetRepository {
                     }),
             })
         };
-        let selection = state.conversions.get(&a.task_id);
-        let guide = if let Some(selection) = selection
-            && (a.kind == AssignmentKind::Annotation || item != &WorkflowItem::Overview)
-        {
+        let guide = if a.kind == AssignmentKind::Annotation || item != &WorkflowItem::Overview {
             displayed_guide_group(state, &a.task_id, item)?
-                .map(|group| {
-                    conversion_guide(selection, state.migration_target(&a.task_id, &group)?)
-                })
+                .map(|group| conversion_guide(state.migration_target(&a.task_id, &group)?))
                 .transpose()?
         } else {
             None
@@ -397,7 +402,7 @@ impl DatasetRepository {
                     .targets
                     .iter()
                     .filter(|target| !skipped.contains(&target.object_group_id))
-                    .map(|target| conversion_guide(selection, target))
+                    .map(conversion_guide)
                     .collect::<StorageResult<_>>()?;
                 let discoveries: Vec<_> = state
                     .migration_discovered_skeletons(&a.task_id)

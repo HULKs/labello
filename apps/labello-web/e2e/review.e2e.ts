@@ -1,3 +1,4 @@
+import { expectBoxLeft } from './box';
 import { expect, test, type Page } from '@playwright/test';
 
 // Package 33 against the workbench scenario on the production review route:
@@ -38,7 +39,8 @@ async function correct(page: Page) {
 	await canvas(page).focus();
 	await page.keyboard.press('Shift+ArrowRight');
 	await page.keyboard.press('Shift+ArrowRight');
-	await expect(page.getByLabel('Left', { exact: true })).toHaveValue('420');
+	await expectBoxLeft(page, 420);
+	await expect(page.getByTestId('geometry-fields')).toHaveCount(0);
 }
 
 test.describe('desktop', () => {
@@ -122,9 +124,9 @@ test.describe('desktop', () => {
 		// The editor survived the comparison: its undo history (one grouped nudge) is intact.
 		await canvas(page).focus();
 		await page.keyboard.press('Control+z');
-		await expect(page.getByLabel('Left', { exact: true })).toHaveValue('400');
+		await expectBoxLeft(page, 400);
 		await page.keyboard.press('Control+Shift+z');
-		await expect(page.getByLabel('Left', { exact: true })).toHaveValue('420');
+		await expectBoxLeft(page, 420);
 
 		const comment = page.getByLabel('Comment for the annotator');
 		await expect(comment).toBeEnabled();
@@ -207,7 +209,7 @@ test.describe('desktop', () => {
 		await correct(page);
 		await expect(primary(page, 'Submit correction')).toBeVisible();
 		await page.getByRole('button', { name: 'Reset' }).click();
-		await expect(page.getByLabel('Left', { exact: true })).toHaveValue('400');
+		await expectBoxLeft(page, 400);
 		await expect(primary(page, 'Approve')).toBeVisible();
 		await expect(page.getByLabel('Comment for the annotator')).toBeDisabled();
 	});
@@ -228,7 +230,7 @@ for (const viewport of matrix) {
 			deviceScaleFactor: viewport.deviceScaleFactor
 		});
 
-		test('review fits, and the comparison is one key or one menu away', async ({
+		test('review fits, and the comparison is one key or one button away', async ({
 			page
 		}, testInfo) => {
 			await open(page, 'Robot boxes, Overview');
@@ -241,7 +243,7 @@ for (const viewport of matrix) {
 				)
 			).toBeLessThanOrEqual(0);
 			expect(await workspace.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
-			// Below the wide layout the toggle leaves the context bar for O and the bar.
+			// Small screens use one toggle in place of the comparison modes.
 			await expect(page.getByRole('radiogroup', { name: /Compare/ })).toHaveCount(0);
 			await blur(page);
 			await page.keyboard.press('o');
@@ -250,7 +252,9 @@ for (const viewport of matrix) {
 				body: await page.screenshot(),
 				contentType: 'image/png'
 			});
-			await page.keyboard.press('o');
+			const toggle = page.getByRole('button', { name: 'Show original' });
+			await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+			await toggle.click();
 			await expect(page.getByTestId('comparison')).toHaveCount(0);
 		});
 	});

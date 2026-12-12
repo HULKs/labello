@@ -1378,15 +1378,18 @@ export interface components {
         AnnotationCommand: {
             expectedRevision: string;
             intent: components["schemas"]["AnnotationIntent"];
+            nextReservation?: components["schemas"]["NextReservation"] | null;
             operationId: string;
             target: components["schemas"]["WorkspaceTarget"];
         };
         AnnotationCommandOutcome: {
+            displayedNext?: components["schemas"]["WorkspaceItem"] | null;
             /** @constant */
             outcome: "reviewed";
             receipt: components["schemas"]["ConfirmationReceipt"];
             requiredNextPass?: components["schemas"]["WorkPass"] | null;
         } | {
+            displayed?: boolean;
             next: components["schemas"]["WorkspaceOutcome"];
             /** @constant */
             outcome: "confirmed";
@@ -3027,6 +3030,11 @@ export interface components {
                 };
             }[];
             problem?: string | null;
+        };
+        NextReservation: {
+            assignmentId: string;
+            generation: components["schemas"]["DecimalU64"];
+            imageId: string;
         };
         OAuthCallback: {
             code: string;

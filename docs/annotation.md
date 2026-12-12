@@ -16,7 +16,7 @@ same pass opens directly.
 
 Draw a box by dragging, then move it or resize it from its handles. With the canvas
 focused, the arrow keys move a box by one original pixel, or ten with Shift. Alt
-with an arrow key resizes it. The Inspector has numeric fields for the same values.
+with an arrow key resizes it.
 
 Answer each point of a pose as placed, Occluded or Not present, where the workflow
 allows it. A pose needs an answer for every point and at least one point on the
@@ -40,13 +40,14 @@ defines eligibility and completion.
 
 ## Canvas and shortcuts
 
-Scroll, use a trackpad or pinch to zoom. Press `0` or double-click to fit the image,
+Use `+` and `-`, scroll or pinch to zoom. Press `0` or double-click to fit the image,
 and `R` to return to the current object. Hold the pan modifier (Ctrl by default) and drag,
 drag with the middle button, or press `P` for Pan mode. See
 [stylus input](stylus-input.md) for pen and finger behavior.
 
-The image opens as a compressed preview with a maximum edge of 1280 pixels. Press
-`L` to load the original. Geometry always uses original pixels, so switching changes
+Next to the Workflow panel toggle above the image, choose **Instructions** (`?`)
+to read the workflow guide or **Load original detail** (`L`) to replace the
+compressed preview (maximum edge of 1280 pixels) with the original. Geometry always uses original pixels, so switching changes
 neither the view nor the annotation.
 
 Press Ctrl+K, or Command+K on macOS, to search every available action and its
@@ -88,9 +89,9 @@ eligible review. Its decision stays in force until you submit another.
 
 ## Saved work, tabs and recovery
 
-The context bar says **Saved on this device** after the browser stores a draft and
-**Saved to server** after the server accepts it. If the browser cannot protect a
-draft, Labello says so and asks how to continue.
+Routine saves happen silently. The current picture stays in place until the
+next image is ready. If Labello cannot protect a draft or confirm a save, the
+decision bar explains how to continue.
 
 Only one tab can edit an item. Another tab shows it read-only with **Take over**.
 After a takeover, reload or reassignment, unsynced input appears under **Changes from

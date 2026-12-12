@@ -11489,6 +11489,16 @@
           "intent": {
             "$ref": "#/components/schemas/AnnotationIntent"
           },
+          "nextReservation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NextReservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "operationId": {
             "type": "string"
           },
@@ -11509,6 +11519,16 @@
           {
             "type": "object",
             "properties": {
+              "displayedNext": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WorkspaceItem"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "outcome": {
                 "type": "string",
                 "const": "reviewed"
@@ -11535,6 +11555,9 @@
           {
             "type": "object",
             "properties": {
+              "displayed": {
+                "type": "boolean"
+              },
               "next": {
                 "$ref": "#/components/schemas/WorkspaceOutcome"
               },
@@ -18099,6 +18122,26 @@
           "inputs",
           "modelDigest",
           "outputs"
+        ]
+      },
+      "NextReservation": {
+        "type": "object",
+        "properties": {
+          "assignmentId": {
+            "type": "string"
+          },
+          "generation": {
+            "$ref": "#/components/schemas/DecimalU64"
+          },
+          "imageId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "imageId",
+          "assignmentId",
+          "generation"
         ]
       },
       "OAuthCallback": {

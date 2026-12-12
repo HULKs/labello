@@ -6,14 +6,23 @@
 	import { resolve } from '$app/paths';
 	import {
 		Ban,
+		BookOpen,
+		Check,
 		ChevronLeft,
+		Eye,
+		EyeOff,
 		Fullscreen,
 		Hand,
 		LocateFixed,
+		MapPinOff,
 		PanelLeft,
 		PanelRight,
+		Redo2,
+		ScanSearch,
 		SkipForward,
-		ZoomIn
+		Trash2,
+		Undo2,
+		X
 	} from '@lucide/svelte';
 	import type {
 		ExclusionCategory,
@@ -36,14 +45,13 @@
 	import { ComparisonState, offerComparisonActions } from '#lib/canvas/compare/state.svelte.js';
 	import { comparisonTool } from '#lib/canvas/compare/tool.js';
 	import { bundledEditors, editingFor } from '#lib/canvas/editors/registry.js';
+	import type { Rect } from '#lib/canvas/geometry.js';
 	import { ImageSource, type ImageFetch } from '#lib/canvas/image-source.svelte.js';
 	import { offerPoseActions } from '#lib/canvas/tools/pose/actions.svelte.js';
 	import { PoseEditor } from '#lib/canvas/tools/pose/editor.svelte.js';
 	import { templateCatalog, projectionTemplates } from '#lib/canvas/tools/pose/template.js';
 	import type { EditingTool } from '#lib/canvas/types.js';
 	import { ViewportController } from '#lib/canvas/viewport.svelte.js';
-	import ActionBar from '#lib/components/actions/ActionBar.svelte';
-	import type { BarItem } from '#lib/components/actions/types.js';
 	import ActionButton from '#lib/components/actions/ActionButton.svelte';
 	import OfferedActionButton from '#lib/components/actions/OfferedActionButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -263,7 +271,7 @@
 	const controller = new ViewportController();
 	let editor = $state.raw<EditingTool | undefined>();
 	let displayed = $state.raw<Displayed | undefined>();
-	let canvas = $state<{ reset(original: WorkContent): void }>();
+	let canvas = $state<{ reset(original: WorkContent): void; focusTarget(): Rect | undefined }>();
 	const poseEditor = $derived(editor instanceof PoseEditor ? editor : undefined);
 	let showSuppressed = $state(false);
 	let newClass = $state<string | undefined>();
@@ -314,8 +322,12 @@
 	// The pictures of the items reserved next, once this one is on screen.
 	$effect(() => {
 		const next = started && source.phase === 'ready' ? work.upcoming : undefined;
+		const opening = claimed && !claimed.displayed ? claimed.item.imageId : undefined;
 		untrack(() => {
-			if (next) source.preload(next.map((imageId) => ({ datasetId, imageId })));
+			if (next)
+				source.preload(
+					(opening ? [opening, ...next] : next).map((imageId) => ({ datasetId, imageId }))
+				);
 		});
 	});
 	$effect(() => () => source.dispose());
@@ -527,7 +539,7 @@
 		run: () => {
 			if (!(editor instanceof BoxEditor) || !nextBox) return;
 			editor.select(nextBox.annotationId);
-			controller.focus(editor.selected?.rect);
+			controller.focus(canvas?.focusTarget());
 		}
 	});
 	const primary = $derived<ActionId>(
@@ -705,7 +717,7 @@
 	}
 
 	offerViewportActions(controller, {
-		tool: () => (comparing ? compareTool : editor),
+		focusTarget: () => (comparing ? compareTool.focusTarget : canvas?.focusTarget()),
 		source: () => source
 	});
 	offerEditingActions(() => editor);
@@ -914,21 +926,6 @@
 
 	// --- copy ------------------------------------------------------------------------
 
-	// The bar lists what this item can use; everything stays in command search.
-	const barItems = $derived<BarItem[]>([
-		...(review ? [{ id: 'toggleOriginal' as const }] : []),
-		...(poseEditor ? [{ id: 'toggleOccluded' as const }, { id: 'markNotPresent' as const }] : []),
-		...(isPrediction
-			? [{ id: 'acceptSuggestion' as const }, { id: 'discardSuggestion' as const }]
-			: []),
-		{ id: 'undo' },
-		{ id: 'redo' },
-		...(canDelete ? [{ id: 'deleteObject' as const }] : []),
-		{ id: 'loadOriginalDetail' },
-		{ id: 'openTutorial' },
-		{ id: 'zoomOut' }
-	]);
-
 	const unavailable = $derived(
 		selectedPending
 			? 'Draw or delete the selected companion box before continuing.'
@@ -951,8 +948,7 @@
 											: workspace.unavailable.notStarted
 	);
 	/**
-	 * The next image is opening on the canvas, which already says so. Its reason
-	 * stays the decision's description but is not drawn: on narrow screens the
+	 * Opening stays in the decision's accessible description. On narrow screens the
 	 * line would wrap the decision bar and shrink the canvas for a frame.
 	 */
 	const nextOpening = $derived(!!surface && unavailable === workspace.unavailable.opening);
@@ -1135,71 +1131,65 @@
 		{/if}
 
 		<div class="flex min-w-0 flex-1 flex-col">
-			<!-- Context bar: pass, kind and workflow, save state, view tools. The
-			     touchline's hit area overlaps its top; its buttons stay on top. -->
+			<!-- Equal side tracks keep the heading on the image axis even when the tool counts differ. -->
 			<div
-				class="flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 border-b border-lb-rule bg-lb-surface px-2 py-1 sm:flex-nowrap sm:py-0 [&_button]:relative [&_button]:z-10"
+				class="flex min-h-14 shrink-0 flex-wrap items-center justify-between border-b border-lb-rule bg-lb-surface px-1 py-1 sm:grid sm:grid-cols-[11rem_minmax(0,1fr)_11rem] sm:px-2 sm:py-0 [&_button]:relative [&_button]:z-10"
+				data-testid="image-bar"
 			>
 				{#if selection}
-					<ActionButton
-						id="toggleWorkflowPanel"
-						variant="quiet"
-						iconOnly
-						bind:ref={workflowToggle}
-						aria-expanded={wide.current ? !workflowCollapsed : workflowOpen}
-					>
-						{#snippet icon()}<PanelLeft aria-hidden="true" />{/snippet}
-					</ActionButton>
+					<div class="flex items-center">
+						<ActionButton
+							id="toggleWorkflowPanel"
+							variant="quiet"
+							iconOnly
+							bind:ref={workflowToggle}
+							aria-expanded={wide.current ? !workflowCollapsed : workflowOpen}
+						>
+							{#snippet icon()}<PanelLeft aria-hidden="true" />{/snippet}
+						</ActionButton>
+						<ActionButton id="openTutorial" variant="quiet" iconOnly>
+							{#snippet icon()}<BookOpen aria-hidden="true" />{/snippet}
+						</ActionButton>
+						{#if visible || held}
+							<ActionButton id="loadOriginalDetail" variant="quiet" iconOnly>
+								{#snippet icon()}<ScanSearch aria-hidden="true" />{/snippet}
+							</ActionButton>
+						{/if}
+					</div>
 				{/if}
-				<div
-					class="order-first flex min-w-0 basis-full flex-col items-center px-2 text-center sm:order-none sm:flex-1 sm:basis-auto"
-				>
+				<div class="order-first min-w-0 basis-full px-2 text-center sm:order-none sm:col-start-2">
 					<h1 class="text-lg leading-tight font-semibold text-lb-ink">
 						{selection ? workspace.title(pass) : workspace.destination[kind]}
 					</h1>
 					{#if selection}
-						<p class="flex max-w-full min-w-0 items-center gap-2 text-sm text-lb-muted">
-							<span class="truncate" title={selection.taskId}>
-								{workspace.contextLine(
-									kindId ? workspace.kindName(kindId) : task ? workspace.kindName(task.kindId) : '',
-									task?.name ?? selection.taskId
-								)}
-							</span>
-							<span class="shrink-0"><SaveStatus {draft} /></span>
-						</p>
+						{@const context = workspace.contextLine(
+							kindId ? workspace.kindName(kindId) : task ? workspace.kindName(task.kindId) : '',
+							task?.name ?? selection.taskId
+						)}
+						<p class="truncate text-sm text-lb-muted" title={context}>{context}</p>
 					{/if}
 				</div>
-				{#if visible && review && wide.current}
-					<ComparisonToggle state={comparison} class="shrink-0" />
-				{/if}
 				{#if visible || held}
-					<div
-						role="toolbar"
-						aria-label={workspace.viewTools}
-						class="mx-auto flex items-center sm:mx-0"
-					>
-						<ActionButton id="togglePan" variant="quiet" iconOnly>
+					<div role="toolbar" aria-label={workspace.viewTools} class="ml-auto flex items-center">
+						<ActionButton id="togglePan" variant="quiet" iconOnly aria-pressed={controller.panMode}>
 							{#snippet icon()}<Hand aria-hidden="true" />{/snippet}
 						</ActionButton>
 						<ActionButton id="fit" variant="quiet" iconOnly>
 							{#snippet icon()}<Fullscreen aria-hidden="true" />{/snippet}
 						</ActionButton>
-						<ActionButton id="zoomIn" variant="quiet" iconOnly>
-							{#snippet icon()}<ZoomIn aria-hidden="true" />{/snippet}
-						</ActionButton>
 						<ActionButton id="refocus" variant="quiet" iconOnly>
 							{#snippet icon()}<LocateFixed aria-hidden="true" />{/snippet}
 						</ActionButton>
+						<ActionButton
+							id="toggleInspectorPanel"
+							variant="quiet"
+							iconOnly
+							bind:ref={inspectorToggle}
+							aria-expanded={wide.current ? !inspectorCollapsed : inspectorOpen}
+						>
+							{#snippet icon()}<PanelRight aria-hidden="true" />{/snippet}
+						</ActionButton>
 					</div>
-					<ActionButton
-						id="toggleInspectorPanel"
-						variant="quiet"
-						iconOnly
-						bind:ref={inspectorToggle}
-						aria-expanded={wide.current ? !inspectorCollapsed : inspectorOpen}
-					>
-						{#snippet icon()}<PanelRight aria-hidden="true" />{/snippet}
-					</ActionButton>
 				{/if}
 			</div>
 
@@ -1331,20 +1321,8 @@
 									{/snippet}
 								</OutcomeNotice>
 							</div>
-						{:else if held || (claimed && !claimed.displayed) || draft?.protection === 'reading'}
-							<!-- Over a canvas the status floats, so the picture never moves or refits. -->
-							<p
-								role="status"
-								class={surface
-									? 'pointer-events-none absolute top-3 left-1/2 z-10 max-w-[calc(100%-2rem)] -translate-x-1/2 truncate rounded-control border border-lb-rule bg-lb-surface px-3 py-1 text-sm text-lb-muted'
-									: 'px-4 py-3 text-lb-muted'}
-							>
-								{held && !claimed
-									? copy.acquiring
-									: claimed && !claimed.displayed
-										? copy.opening
-										: copy.protection.reading}
-							</p>
+						{:else if !surface && claimed && !claimed.displayed}
+							<p role="status" class="px-4 py-3 text-lb-muted">{copy.opening}</p>
 						{/if}
 						{#if surface}
 							<!-- Comparing covers the editor, which keeps its undo history but takes no input. -->
@@ -1382,7 +1360,7 @@
 															{canvasCopy.retry}
 														</Button>
 													</div>
-												{:else}
+												{:else if !source.picture}
 													<p class="text-lb-muted" role="status">{canvasCopy.loading}</p>
 												{/if}
 											</div>
@@ -1434,10 +1412,10 @@
 
 	<!-- Decision bar: one primary decision, always bottom right -->
 	<div
-		class="flex min-h-16 shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 border-t border-lb-rule bg-lb-surface px-2 py-2 sm:px-4"
+		class="flex min-h-16 shrink-0 flex-wrap items-center gap-1 border-t border-lb-rule bg-lb-surface px-2 py-1 sm:gap-x-2 sm:px-4 sm:py-2"
 	>
 		{#if selection}
-			<div role="toolbar" aria-label={workspace.decisions} class="flex items-center gap-2">
+			<div role="toolbar" aria-label={workspace.decisions} class="flex items-center gap-1 sm:gap-2">
 				<ActionButton id="previous" iconOnly={!wide.current}>
 					{#snippet icon()}<ChevronLeft aria-hidden="true" />{/snippet}
 				</ActionButton>
@@ -1455,22 +1433,70 @@
 				{/if}
 			</div>
 			{#if visible || held}
-				<!-- The bar measures labels in an invisible row; keep that row from widening the page. -->
-				<div class="relative max-w-[40%] min-w-11 flex-1 overflow-x-clip px-0.5 py-1">
-					<ActionBar label={workspace.editTools} items={barItems} />
+				<div
+					role="toolbar"
+					aria-label={workspace.editTools}
+					class="contents sm:flex sm:flex-wrap sm:items-center sm:gap-1"
+				>
+					<ActionButton id="undo" variant="quiet" iconOnly>
+						{#snippet icon()}<Undo2 aria-hidden="true" />{/snippet}
+					</ActionButton>
+					<ActionButton id="redo" variant="quiet" iconOnly>
+						{#snippet icon()}<Redo2 aria-hidden="true" />{/snippet}
+					</ActionButton>
+					{#if canDelete}
+						<ActionButton id="deleteObject" variant="quiet" iconOnly>
+							{#snippet icon()}<Trash2 aria-hidden="true" />{/snippet}
+						</ActionButton>
+					{/if}
+					{#if poseEditor}
+						<ActionButton id="toggleOccluded" variant="quiet" iconOnly>
+							{#snippet icon()}<EyeOff aria-hidden="true" />{/snippet}
+						</ActionButton>
+						<ActionButton id="markNotPresent" variant="quiet" iconOnly>
+							{#snippet icon()}<MapPinOff aria-hidden="true" />{/snippet}
+						</ActionButton>
+					{/if}
+					{#if isPrediction}
+						<ActionButton id="acceptSuggestion" variant="quiet" iconOnly>
+							{#snippet icon()}<Check aria-hidden="true" />{/snippet}
+						</ActionButton>
+						<ActionButton id="discardSuggestion" variant="quiet" iconOnly>
+							{#snippet icon()}<X aria-hidden="true" />{/snippet}
+						</ActionButton>
+					{/if}
+					{#if review}
+						{#if wide.current}
+							<ComparisonToggle state={comparison} />
+						{:else}
+							<ActionButton
+								id="toggleOriginal"
+								variant="quiet"
+								iconOnly
+								aria-pressed={comparison.mode === 'original'}
+							>
+								{#snippet icon()}<Eye aria-hidden="true" />{/snippet}
+							</ActionButton>
+						{/if}
+					{/if}
 				</div>
 			{/if}
 		{/if}
-		<WorkFeedback
-			{work}
-			{selection}
-			{draft}
-			{target}
-			{confirmation}
-			{unavailable}
-			quiet={nextOpening}
-			unavailableId="decision-unavailable"
-		/>
+		<div
+			class="order-first flex min-w-0 basis-full flex-wrap items-center gap-x-2 lg:order-none lg:flex-auto lg:basis-48"
+		>
+			<WorkFeedback
+				{work}
+				{selection}
+				{draft}
+				{target}
+				{confirmation}
+				{unavailable}
+				quiet={nextOpening}
+				unavailableId="decision-unavailable"
+			/>
+			<SaveStatus {draft} />
+		</div>
 		<!-- Announce only for the workflow this route shows and the coordinator holds. -->
 		<p class="sr-only" role="status" data-testid="work-status">{started ? work.status : ''}</p>
 		<ActionButton

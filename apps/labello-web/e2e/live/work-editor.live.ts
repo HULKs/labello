@@ -197,11 +197,12 @@ test('reacquires the selected guide and creates, edits and removes individual di
 	await openWorkflow(page, 'Robot boxes');
 	const linked = page.getByTestId('companion-pose');
 	await expect(linked.locator('[data-pose-id]').first()).toHaveAttribute('data-pose-id', poseId);
-	await expect(linked.locator('[data-mark="point"]')).toHaveCount(1);
+	await expect(linked.locator('[data-mark="point"]')).toBeInViewport({ ratio: 1 });
+	await expect
+		.poll(async () => Number(await canvas(page).getAttribute('data-zoom')))
+		.toBeGreaterThan(7);
 	await page.screenshot({ path: test.info().outputPath('linked.png'), animations: 'disabled' });
-	const left = page.getByLabel('Left', { exact: true });
-	await left.fill('17');
-	await left.press('Tab');
+	await canvas(page).press('ArrowRight');
 	let next = await confirmBox(page, /Submit & next/);
 	// The source task can also reopen its two original boxes. Finish those
 	// items before asking migration to regenerate the edited companion.

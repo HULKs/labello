@@ -36,8 +36,8 @@ Heights below 480 px are short.
 
 - On Wide, the Workflow panel and Inspector sit beside the canvas. Below that they
   open as drawers that return focus to the control that opened them.
-- Keep the decision bar in view and the canvas usable at short heights. Move
-  secondary actions into More.
+- Keep the decision bar in view and the canvas usable at short heights. Use
+  labeled icon buttons and wrap the controls to keep editing actions visible.
 - The page never scrolls horizontally, except inside a labeled data region.
 - Truncate or wrap long names deliberately and keep the full value accessible.
 

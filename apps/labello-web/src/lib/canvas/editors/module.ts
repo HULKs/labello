@@ -54,7 +54,7 @@ export interface EditorModule<Draft, Editor extends EditingTool<Draft>> {
 	Overlay: Component<OverlayProps<Editor>>;
 	/** The accessible list mirrored with the canvas. */
 	ObjectList: Component<ObjectListProps<Editor>>;
-	/** Exact geometry fields for the selected object, when the kind has them. */
+	/** Kind-specific controls, such as the named points of a pose. */
 	Inspector?: Component<InspectorProps<Editor>>;
 }
 

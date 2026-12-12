@@ -529,9 +529,9 @@ pub(super) async fn command(
     } else {
         None
     };
-    let result = c
+    let mut result = c
         .repo
-        .annotation_command(
+        .annotation_command_with_next(
             guard.as_ref(),
             &c.actor.user_id,
             c.context(),
@@ -539,9 +539,15 @@ pub(super) async fn command(
             &request.expected_revision,
             &request.operation_id,
             &request.intent,
+            request.next_reservation.as_ref(),
         )
         .await?;
-    if matches!(
+    if let CommandResult::Advanced(_, _, next) = &mut result {
+        c.update_dwell(&state, &headers, |q, task, id| {
+            q.advance(task, id, next.assignment.assignment_id.as_str());
+            q.focus = next.display_focus.take();
+        })?;
+    } else if matches!(
         &result,
         CommandResult::Confirmed(..) | CommandResult::Reviewed(..)
     ) {
@@ -569,7 +575,29 @@ pub(super) async fn command(
         })?;
     }
     Ok(Json(match result {
+        CommandResult::Advanced(id, required_next_pass, next) => {
+            let receipt = ConfirmationReceipt {
+                operation_id: request.operation_id,
+                event_id: id.to_string(),
+            };
+            if c.kind == AssignmentKind::Review {
+                Outcome::Reviewed {
+                    receipt,
+                    required_next_pass,
+                    displayed_next: Some(Box::new(project(*next))),
+                }
+            } else {
+                Outcome::Confirmed {
+                    receipt,
+                    next: Box::new(WorkspaceOutcome::Claimed {
+                        item: project(*next),
+                    }),
+                    displayed: true,
+                }
+            }
+        }
         CommandResult::Confirmed(id, next) => Outcome::Confirmed {
+            displayed: false,
             receipt: ConfirmationReceipt {
                 operation_id: request.operation_id,
                 event_id: id.to_string(),
@@ -577,6 +605,7 @@ pub(super) async fn command(
             next: Box::new(claim_outcome(next)),
         },
         CommandResult::Reviewed(id, required_next_pass) => Outcome::Reviewed {
+            displayed_next: None,
             receipt: ConfirmationReceipt {
                 operation_id: request.operation_id,
                 event_id: id.to_string(),

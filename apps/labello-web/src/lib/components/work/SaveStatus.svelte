@@ -27,14 +27,16 @@
 
 {#if state !== 'clean'}
 	<span
-		class="inline-flex items-center gap-1.5 text-sm whitespace-nowrap text-lb-muted"
+		class={state === 'deviceFailed' || state === 'unprotected'
+			? 'inline-flex items-center gap-1.5 text-sm whitespace-nowrap text-lb-muted'
+			: 'sr-only'}
 		data-testid="save-status"
 		data-save-state={state}
 	>
 		<StateGlyph state={glyphs[state]} class="size-4" />
 		<span>{copy.save[state]}</span>
 		{#if sending}
-			<span class="sr-only">, </span><span class="hidden text-lb-faint sm:inline">
+			<span class="sr-only">, </span><span class="sr-only">
 				{copy.save.serverSaving}
 			</span>
 		{/if}

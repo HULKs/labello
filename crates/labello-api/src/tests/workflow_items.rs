@@ -892,6 +892,68 @@ async fn sibling_display_preserves_skip_after_previous() {
 }
 
 #[tokio::test]
+async fn imported_migration_object_displays_its_guide_and_resolves_a_saved_draft() {
+    let f = migration_fixture_with_targets(1).await;
+    let session = test_session(&f.state, "annotator".into());
+    let app = production_router(f.state.clone());
+    let (target, shown) = display_test_work(
+        &app,
+        &session,
+        "ds",
+        f.task_id.as_str(),
+        "annotation",
+        "objects",
+    )
+    .await;
+    let post = async |path: &str, body: Value| {
+        let (status, response) = workspace_post(&app, &session, path, body).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        response
+    };
+    let geometry = json!({
+        "kind": "pose", "templateRevision": shown["editor"]["template"]["revision"],
+        "slots": [{"state": "positioned", "x": 0.2, "y": 0.2}]
+    });
+    let draft = json!({"kind": "object", "geometry": geometry});
+    let save = json!({
+        "target": target, "expectedRevision": shown["revision"], "operationId": "save",
+        "intent": {"kind": "saveDraft", "draft": draft}
+    });
+    assert_eq!(post("/work/command", save).await["outcome"], "committed");
+    let resumed = post("/work/display", target.clone()).await;
+    assert_eq!(resumed["editor"]["draft"], draft);
+    let resolve = json!({
+        "target": target, "expectedRevision": resumed["revision"], "operationId": "resolve",
+        "intent": {"kind": "resolveGuide", "reconcileVersion": null,
+            "disposition": {"kind": "skeleton", "geometry": resumed["editor"]["draft"]["geometry"]}}
+    });
+    let result = post("/work/command", resolve.clone()).await;
+    assert_eq!(result["outcome"], "confirmed");
+    assert_eq!(
+        post("/work/command", resolve).await["receipt"],
+        result["receipt"]
+    );
+    for editor in [&shown["editor"], &resumed["editor"]] {
+        assert!(editor["conversion"].is_null());
+        let guide = &editor["guide"];
+        assert_eq!(guide["annotation"]["annotationId"], "box_0");
+        assert_eq!(guide["frozenVersion"], 1);
+        assert_eq!(guide["frozenGeometry"], guide["annotation"]["geometry"]);
+        assert_eq!(guide["outputId"], "skeleton_0");
+        assert!(
+            editor["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("resolveGuide"))
+        );
+    }
+    let replayed = f.repository.rebuild_image_state(&f.image_id).await.unwrap();
+    let saved = replayed.current_annotation(&"skeleton_0".into()).unwrap();
+    assert_eq!(saved.version, 1);
+    assert_eq!(saved.object_group_id.as_ref().unwrap().as_str(), "group_0");
+}
+
+#[tokio::test]
 async fn fresh_migration_overview_commits_a_replayable_submission() {
     let f = migration_fixture_with_targets(0).await;
     assert_eq!(
@@ -1394,4 +1456,48 @@ async fn work_availability_reports_review_history_for_an_exhausted_pass() {
     let (status, other) = availability_get(&app, "admin", "review").await;
     assert_eq!(status, StatusCode::OK);
     assert!(!pass_state(&other, "objects").2);
+}
+
+#[tokio::test]
+async fn confirmation_displays_only_an_exact_unseen_reservation_and_retry_does_not_advance() {
+    for stale in [false,true] {
+        let f = migration_fixture_with_targets(2).await;
+        let session = test_session(&f.state, "annotator".into());
+        let app = production_router(f.state.clone());
+        let task = f.task_id.as_str();
+        let (target, _) = display_test_work(&app, &session, "ds", task, "annotation", "objects").await;
+        let post = async |path: &str, body: Value| {
+            let (status,response) = workspace_post(&app,&session,path,body).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            response
+        };
+        let selection = json!({"workspaceToken":target["workspaceToken"], "datasetId":"ds", "taskId":task, "kind":"annotation", "variant":"objects"});
+        let ahead = post("/work/acquire", json!({"selection":selection, "prefetch":true, "excludedAssignmentIds":[target["item"]["assignmentId"]]})).await;
+        assert_eq!(ahead["outcome"],"claimed");
+        let next = &ahead["item"];
+        let shown = post("/work/display",target.clone()).await;
+        let command = json!({
+            "target":target, "expectedRevision":shown["revision"], "operationId":"confirm",
+            "nextReservation":{"imageId":next["imageId"],"assignmentId":next["assignmentId"],
+                "generation":if stale {json!("999")} else {next["generation"].clone()}},
+            "intent":{"kind":"resolveGuide","reconcileVersion":null,
+                "disposition":{"kind":"skeleton","geometry":{"kind":"pose",
+                "templateRevision":shown["editor"]["template"]["revision"],
+                "slots":[{"state":"positioned","x":0.2,"y":0.2}]}}}
+        });
+        let result=post("/work/command",command.clone()).await;
+        assert_eq!(result["outcome"],"confirmed");
+        assert_eq!(result["displayed"].as_bool().unwrap_or(false),!stale);
+        if !stale {
+            assert_eq!(result["next"]["item"]["assignmentId"],next["assignmentId"]);
+            assert!(result["next"]["item"]["editor"]["guide"].is_object());
+        }
+        let before = f.repository.load_events(&f.image_id).await.unwrap().len();
+        let retry = post("/work/command",command).await;
+        assert_eq!(retry["receipt"],result["receipt"]);
+        assert_eq!(retry["next"]["outcome"],"retryLater");
+        let state=f.repository.rebuild_image_state(&f.image_id).await.unwrap();
+        assert_eq!(state.workflow_seen.contains_key(&next["assignmentId"].as_str().unwrap().into()),!stale);
+        assert_eq!(f.repository.load_events(&f.image_id).await.unwrap().len(),before);
+    }
 }

@@ -24,8 +24,8 @@
 	 * switching keeps the user working without a second press.
 	 *
 	 * `availability` is the server's answer for this account: a pass with
-	 * nothing to open is shown closed with its reason, unless it is the one on
-	 * screen or a review pass with a visit to go back to. Until it answers, or
+	 * nothing to open is disabled unless it is on screen or a review pass
+	 * with a visit to go back to. Until the server answers, or
 	 * when it fails, every pass stays open; opening still checks on the server.
 	 */
 	let {
@@ -122,9 +122,6 @@
 				{@const overviewOpen = !!stateOf(task.taskId, 'overview')?.available}
 				{@const boost = kind === 'annotation' && focus?.taskId === task.taskId ? focus : undefined}
 				{@const objectsClosed = closed(task.taskId, 'objects')}
-				{@const overviewClosed = closed(task.taskId, 'overview')}
-				{@const sharedReason =
-					objectsClosed && overviewClosed && objectsClosed.reason === overviewClosed.reason}
 				<div class="flex flex-col gap-2 rounded-panel p-2" class:boosted={!!boost}>
 					<div class="flex items-center gap-2">
 						{#if task.kindId === 'skeleton'}
@@ -166,14 +163,18 @@
 							{@const shut = closed(task.taskId, pass)}
 							{@const history = stateOf(task.taskId, pass)}
 							{@const recommended = pass === 'overview' && overviewOpen && !!objectsClosed}
-							{@const described = [
-								boost ? `focus-${task.taskId}` : undefined,
-								shut || (history && !history.available && history.history)
-									? `why-${task.taskId}-${sharedReason ? 'objects' : pass}`
-									: undefined
-							]
+							{@const reason = shut
+								? (copy.passClosed[shut.reason ?? 'unavailable'] ?? copy.passClosed.unavailable)
+								: history && !history.available && history.history
+									? copy.passHistory(pass)
+									: undefined}
+							{@const reasonId = `why-${task.taskId}-${pass}`}
+							{@const described = [boost && `focus-${task.taskId}`, reason && reasonId]
 								.filter(Boolean)
 								.join(' ')}
+							{#if reason}
+								<span hidden id={reasonId}>{reason}</span>
+							{/if}
 							{#if shut}
 								<!-- Closed: focusable so its reason can be read, but it opens nothing. -->
 								<a
@@ -218,23 +219,6 @@
 							{/if}
 						{/each}
 					</div>
-					{#each passes as pass (pass)}
-						{@const shut = closed(task.taskId, pass)}
-						{@const state = stateOf(task.taskId, pass)}
-						{#if shut && (!sharedReason || pass === 'objects')}
-							{@const reason =
-								copy.passClosed[shut.reason ?? 'unavailable'] ?? copy.passClosed.unavailable!}
-							<p id="why-{task.taskId}-{pass}" class="text-xs text-lb-muted">
-								{sharedReason
-									? reason
-									: copy.passReason(pass, reason, pass === 'objects' && overviewOpen)}
-							</p>
-						{:else if state && !state.available && state.history}
-							<p id="why-{task.taskId}-{pass}" class="text-xs text-lb-muted">
-								{copy.passHistory(pass)}
-							</p>
-						{/if}
-					{/each}
 				</div>
 			{/each}
 		</section>

@@ -176,7 +176,8 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
 - **Operation IDs.** A command whose answer was lost is resent unchanged,
   with the same operation ID and expected revision, before anything newer, so
   its outcome is learned rather than guessed. Revisions change with every
-  display and commit; the next command displays again first. While a
+  display and commit. When another item is reserved, autosave refreshes the
+  revision in advance. A stale revision still needs a fresh display. While a
   confirmation's outcome is unknown the box is locked, so **Retry** never
   sends anything other than what is shown. Its receipt deletes only the
   device record it covers; a newer record is kept and offered when the
@@ -221,9 +222,9 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   again** or **Continue without them**; until one succeeds or is chosen,
   confirming is unavailable and leaving asks first, also while a scan
   runs.
-- **Save state.** The context bar says **Saved on this device** only after the
+- **Save state.** The accessible save status says **Saved on this device** only after the
   IndexedDB commit and **Saved to server** only after the server acknowledged
-  the latest edit. Leaving the workflow waits for a save or confirmation in
+  the latest edit. Only problems need visible messages. Leaving the workflow waits for a save or confirmation in
   flight, then continues. Leaving gives the assignment up, so it asks first
   while the server lacks an edit (even one this device holds), a draft
   conflict is open (also after Escape), or any entry is still listed.
@@ -262,29 +263,31 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
 
 - **Layout.** The Workflow panel (workflows grouped by class, with Objects
   and Overview links, available image counts and a checkmark on the selected
-  pass), the context bar (pass title, kind and workflow, save state, image
-  view tools), the canvas well, the Inspector (object source, the editor's
-  inspector and object list, class, Reset) and the decision bar. At 1288 px
-  and wider the panels sit beside the canvas and `W`/`I` collapse them;
+  pass) and the Inspector (object source, editor, list, class and Reset) flank
+  the canvas on wide screens. The image bar centers the pass, kind and workflow
+  across the full canvas width. Instructions and Load original detail sit beside
+  the Workflow toggle. The decision bar shows editing tools, review comparison,
+  save warnings and the primary decision directly. At 1288 px
+  and wider `W`/`I` collapse the panels;
   narrower, they open as drawers that return focus to their toggle. Below
   600 px the decision bar drops shortcut hints. The workspace fills the
   viewport below the app bar, so the decision bar never scrolls away.
 - **Pass availability.** The Workflow panel reads
   `GET /datasets/{id}/work-availability?kind=` for the signed-in account
-  under the dataset's query key. A pass with nothing to open is drawn closed
-  (`aria-disabled`, no link) with the server's reason, and Objects points to
-  Overview when Overview is open. When both passes are closed for the same
-  reason, they share one explanation. The pass on screen and a review pass with a
+  under the dataset's query key. A closed pass is muted and locked
+  (`aria-disabled`, no link). Its reason is available to assistive technology
+  without adding text below the controls. The current pass and a review pass with a
   visit to go back to stay open. Until the read answers, and after it fails,
   every pass stays open and opening it still asks the server. The read is
   refreshed on entry, by `datasetChanged`, by **Check again**, and every 30 s
   while no item is on screen. It never claims and never resets the queue
   dwell.
 - **Continuation.** After a decision the canvas stays mounted through
-  acquisition and opening: the last picture keeps its fit with no objects and
-  no tool, the status floats over it, and the panels and bars keep their
-  size. The next item's objects and decisions appear once its own image has
-  decoded. An empty, blocked or failed queue, another workflow or another
+  acquisition and opening. The last picture keeps its fit without progress
+  messages. The client decodes up to four reserved previews ahead and can
+  send the nearest reservation with the decision. A matching server display
+  opens that editor directly. Ranking runs independently of the next item.
+  The new tools require the correct lease and decoded image. An empty, blocked or failed queue, another workflow or another
   account drops the retained picture.
 - **Editors.** The canvas editor comes from the capability manifest through
   the editor registry, falling back to the bundled box and pose editors.
@@ -292,11 +295,12 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   and every committed edit back into coordinator content (`WorkContent`):
   the focus object's geometry in Objects, additions and removals in
   Overview, annotation changes plus dispositions and comment in review. The
-  coordinator saves it on the device and the server exactly as before; a
-  conversion's frozen source box is drawn under the pose as a guide. Objects
-  opens each displayed lease with the same framing as **Refocus** once its image
-  and editor are ready. Draft edits and original-detail loading preserve later
-  manual zoom and pan.
+  coordinator saves it on the device and the server. Objects opens each
+  displayed lease with the same framing as **Refocus** once its image and editor
+  are ready. A conversion frames the dashed source box under the pose, even
+  before the first point is placed. Untouched companion boxes frame the linked
+  points with at least 8% of each image dimension before the usual focus margin.
+  Draft edits and original-detail loading preserve manual zoom and pan.
 - **Decisions.** Every decision is a catalog action (`Space` confirms,
   `X` skips, `A`/`D` accept or discard a prediction, `N` marks an optional
   keypoint Not present). They open once the server records the item as
@@ -445,8 +449,7 @@ scale + offset`); the image, the overlay and hit testing all use it, so
   box where drawing is allowed), and grouped, bounded undo (`history.ts`: edits
   to one box within 600 ms are one step). `BoxOverlay` draws the Touchline
   stroke forms in screen pixels; `BoxObjectList` is the accessible listbox
-  that mirrors selection and shows list focus as a dotted ring on the image;
-  `BoxGeometryFields` edits x, y, width and height in original pixels.
+  that mirrors selection and shows list focus as a dotted ring on the image.
 - **Image loading.** `image-source.svelte.ts` fetches the Data Saver preview
   (`encoded-preview?profile=data_saver_v1`) and, on the explicit Load original
   detail action (`L`), the original (`detail`). Both routes are

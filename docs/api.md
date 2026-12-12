@@ -881,6 +881,13 @@ commands preserve image submission for the separate Overview confirmation.
 Redisplay the same target to read the new revision. A stale version, stale
 editor revision or independent companion conflict rejects the mutation.
 
+An Objects lease for a migration group includes `editor.guide` even when
+the group was created at import and there is no `editor.conversion`. The
+guide pairs the current source box with its imported version (version 1)
+or the version captured by a later conversion job. The annotator can use
+`resolveGuide` to save a pose or exclude that group after display. The
+lease determines the group and the reserved output ID.
+
 On an assigned converted workflow, annotators and reviewers receive `editor.conversion` for the assignment’s image and task. Its guides exclude skipped groups and include the source geometry, frozen revision, disposition and reserved output ID, including excluded guides at Overview. Count annotated and excluded dispositions toward resolved guides. Discoveries are separate. Each discovery identifies the current pose and linked box versions, the pose revision used for derivation, and whether the box is derived, independent (edited or reviewed), or missing. The `companionReviews` list gives effective review receipts for the current linked box versions, with the pass, reviewer, timestamp and decision. Overview confirmation is reported separately. In review Overview, an excluded guide with a live source and no outstanding dependency can be posed through `submitCorrection` with its object group ID and expected disposition version. The server applies the captured template and reserved output ID in the review transaction.
 
 On a displayed annotation Overview, `revisitGuide` takes `objectGroupId` and
@@ -992,6 +999,17 @@ outcome. Advance follows retained forward history before trying a fresh claim.
 If acquisition fails, the outcome is `retryLater` and the completion stands.
 Replaying the confirmation returns the original receipt with `retryLater` so a
 lost response cannot allocate a second lease. Reconcile via `/work/acquire`.
+
+To advance directly, a client can include `nextReservation` with the image ID,
+assignment ID and decimal-string generation of its next prefetched lease.
+After a successful decision the server can display this unseen reservation
+under the same workspace, actor, task, role and pass. It runs the normal
+display checks and returns the fresh editor in `next.item` with
+`displayed: true` for annotation, or in `displayedNext` for review.
+Only these responses replace a separate display request. A stale reservation
+falls back to normal acquisition. A repeated operation never displays another
+reservation. Queue choices remain advisory and can be requested after the
+combined response.
 
 Acquire and display include the annotation editor, source versions, preview
 reference, capabilities, blocked reasons and Previous/forward availability.

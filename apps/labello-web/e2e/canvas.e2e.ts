@@ -191,7 +191,7 @@ test.describe('keyboard geometry', () => {
 		let state = await snapshot(page);
 		expectRect(state.objects[0]?.rect, { x: 103, y: 110, width: 401, height: 290 });
 		await expect(page.getByTestId('active-size')).toHaveText('401 × 290');
-		await expect(page.getByLabel('Width', { exact: true })).toHaveValue('401');
+		await expect(page.getByTestId('geometry-fields')).toHaveCount(0);
 		await page.keyboard.press('Control+Z');
 		state = await snapshot(page);
 		expectRect(state.objects[0]?.rect, { x: 100, y: 100, width: 400, height: 300 });
@@ -227,27 +227,6 @@ test.describe('keyboard geometry', () => {
 		state = await snapshot(page);
 		expect(state.selected).toBe('new-1');
 		expect(state.changes).toBe(3);
-	});
-
-	test('types exact geometry into labelled fields', async ({ page }) => {
-		const index = gestures.findIndex((vector) => vector.name === 'a move keeps both extents');
-		await ready(page, `/dev/canvas?vector=${index}`);
-		await expect(page.getByRole('group', { name: 'Position and size of Robot 1' })).toBeVisible();
-		const left = page.getByLabel('Left', { exact: true });
-		await left.fill('250');
-		await left.press('Tab');
-		await page.getByLabel('Height', { exact: true }).fill('120');
-		await page.getByLabel('Height', { exact: true }).press('Tab');
-		const state = await snapshot(page);
-		expectRect(state.objects[0]?.rect, { x: 250, y: 100, width: 400, height: 120 });
-		// Arrow keys in a field step the field, not the box on the canvas.
-		await page.getByLabel('Top', { exact: true }).press('ArrowUp');
-		expectRect((await snapshot(page)).objects[0]?.rect, {
-			x: 250,
-			y: 101,
-			width: 400,
-			height: 120
-		});
 	});
 });
 
@@ -302,7 +281,7 @@ test.describe('accessible object list', () => {
 		await expect(
 			page.getByRole('application', { name: 'Annotation canvas' })
 		).toHaveAccessibleDescription(/View only\./);
-		await expect(page.getByLabel('Left', { exact: true })).toBeDisabled();
+		await expect(page.getByTestId('geometry-fields')).toHaveCount(0);
 	});
 });
 

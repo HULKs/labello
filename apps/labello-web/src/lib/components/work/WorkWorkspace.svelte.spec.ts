@@ -43,6 +43,14 @@ const reads = {
 	progress: { data: undefined }
 };
 
+const boxHandles = () => page.getByTestId('box-handles');
+
+async function moveBox() {
+	await expect.element(boxHandles()).toBeVisible();
+	(page.getByRole('application', { name: canvasCopy.label }).element() as HTMLElement).focus();
+	await userEvent.keyboard('{ArrowRight}');
+}
+
 async function mount(
 	scenario: ScenarioName,
 	options: {
@@ -187,7 +195,7 @@ describe('work workspace', () => {
 			expect(framing()).toBe(initial);
 			await page.getByRole('button', { name: 'Fit', exact: true }).click();
 			await expect.element(canvas).toHaveAttribute('data-zoom', '1');
-			await page.getByLabelText(canvasCopy.fields.x).fill('320');
+			await moveBox();
 			await expect.element(canvas).toHaveAttribute('data-zoom', '1');
 			(canvas.element() as HTMLElement).focus();
 			await userEvent.keyboard('l');
@@ -257,15 +265,15 @@ describe('work workspace', () => {
 	});
 
 	it('locks the box while a lost confirmation’s outcome is unknown', async () => {
-		await mount('duplicateReceipt');
-		const left = page.getByLabelText(canvasCopy.fields.x);
-		await left.fill('320');
+		const { work } = await mount('duplicateReceipt');
+		await moveBox();
+		const moved = work.draft?.local;
 		await confirmButton().click();
 		await expect
 			.element(page.getByRole('alert').filter({ hasText: copy.unknownOutcome(copy.confirm) }))
 			.toBeVisible();
-		await expect.element(left).toBeDisabled();
-		await expect.element(left).toHaveValue('320');
+		await expect.element(boxHandles()).not.toBeInTheDocument();
+		expect(work.draft?.local).toEqual(moved);
 	});
 
 	it('lists every unsettled entry, oldest first, until it is copied or discarded', async () => {
@@ -517,9 +525,7 @@ describe('work workspace', () => {
 
 			const item = page.getByTestId('work-item');
 			await expect.element(item).toHaveAttribute('aria-busy', 'true');
-			await expect
-				.element(item.getByRole('status').filter({ hasText: copy.acquiring }))
-				.toBeVisible();
+			await expect.element(item.getByRole('status')).not.toBeInTheDocument();
 			// The same canvas and picture, at the same size: nothing unmounts or refits.
 			expect(canvas.element()).toBe(surface);
 			expect(surface.querySelector('img')).toBe(picture);
@@ -547,22 +553,21 @@ describe('work workspace', () => {
 			.getByRole('status')
 			.filter({ has: page.getByRole('heading', { name: copy.takeover.title }) });
 		await expect.element(notice).toBeVisible();
-		await expect.element(page.getByLabelText(canvasCopy.fields.x)).toBeDisabled();
+		await expect.element(page.getByTestId('viewport')).toHaveAccessibleDescription(/View only/);
 		await expect
 			.element(confirmButton())
 			.toHaveAccessibleDescription(`${workspace.unavailable.readOnly} ${copy.confirmShortcutHint}`);
 		await notice.getByRole('button', { name: 'Take over' }).click();
-		await expect.element(page.getByLabelText(canvasCopy.fields.x)).toBeEnabled();
+		await expect.element(boxHandles()).toBeVisible();
 		await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'false');
 	});
 
 	it('says "Saved on this device" only after the device commit', async () => {
 		const drafts = new MemoryDrafts();
 		await mount('claimed', { drafts });
-		const left = page.getByLabelText(canvasCopy.fields.x);
-		await expect.element(left).toBeEnabled();
+		await expect.element(boxHandles()).toBeVisible();
 		drafts.hold();
-		await left.fill('320');
+		await moveBox();
 		const status = page.getByTestId('save-status');
 		await expect.element(status).toHaveTextContent(copy.save.deviceSaving);
 		drafts.release();
@@ -575,14 +580,14 @@ describe('work workspace', () => {
 		await mount('claimed', { drafts });
 		const dialog = page.getByRole('dialog', { name: copy.protection.title });
 		await expect.element(dialog).toBeVisible();
-		await expect.element(page.getByLabelText(canvasCopy.fields.x)).toBeDisabled();
+		await expect.element(page.getByTestId('viewport')).toHaveAccessibleDescription(/View only/);
 		await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'true');
 		// Retry is the primary, least destructive choice and takes focus.
 		const retry = dialog.getByRole('button', { name: copy.retry });
 		await expect.element(retry).toHaveFocus();
 		await retry.click();
 		await expect.element(dialog).not.toBeInTheDocument();
-		await expect.element(page.getByLabelText(canvasCopy.fields.x)).toBeEnabled();
+		await expect.element(boxHandles()).toBeVisible();
 		expect(drafts.calls.filter((call) => call === 'read')).toHaveLength(2);
 	});
 
@@ -594,11 +599,11 @@ describe('work workspace', () => {
 		await expect.element(dialog).toBeVisible();
 		await userEvent.keyboard('{Escape}');
 		await expect.element(dialog).not.toBeInTheDocument();
-		await expect.element(page.getByLabelText(canvasCopy.fields.x)).toBeDisabled();
+		await expect.element(page.getByTestId('viewport')).toHaveAccessibleDescription(/View only/);
 		const inline = page.getByRole('alert').filter({ hasText: copy.protection.title });
 		await inline.getByRole('button', { name: 'Continue without local protection' }).click();
-		await expect.element(page.getByLabelText(canvasCopy.fields.x)).toBeEnabled();
-		await page.getByLabelText(canvasCopy.fields.x).fill('320');
+		await expect.element(boxHandles()).toBeVisible();
+		await moveBox();
 		await expect.element(page.getByTestId('save-status')).toHaveTextContent(copy.save.unprotected);
 	});
 });

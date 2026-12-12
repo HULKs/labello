@@ -129,7 +129,17 @@ pub enum AnnotationIntent {
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NextReservation {
+    pub image_id: String,
+    pub assignment_id: String,
+    pub generation: DecimalU64,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AnnotationCommand {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_reservation: Option<NextReservation>,
     pub target: WorkspaceTarget,
     pub expected_revision: String,
     pub operation_id: String,
@@ -143,10 +153,14 @@ pub enum AnnotationCommandOutcome {
     Reviewed {
         receipt: ConfirmationReceipt,
         required_next_pass: Option<WorkPass>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        displayed_next: Option<Box<WorkspaceItem>>,
     },
     Confirmed {
         receipt: ConfirmationReceipt,
         next: Box<WorkspaceOutcome>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        displayed: bool,
     },
     Navigated {
         receipt: ConfirmationReceipt,

@@ -1,3 +1,4 @@
+import { boxLeft, expectBoxLeft } from '../box';
 import { expect, test } from '@playwright/test';
 import type { AnnotationCommand } from '../../src/lib/api/contract';
 import { openWorkflow, openWorkflowForm, signInAndSeed, uniqueDataset } from '../live/seed';
@@ -15,8 +16,8 @@ test('losing pointer capture cancels the box drag and the next contact saves nor
 	const canvas = page.getByRole('application', { name: 'Annotation canvas' });
 	const image = canvas.locator('img');
 	await expect(image).toBeVisible();
-	const left = page.getByLabel('Left', { exact: true });
-	await expect(left).toHaveValue('400');
+
+	await expectBoxLeft(page, 400);
 	const box = (await image.boundingBox())!;
 	const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 	const cdp = browserName === 'chromium' ? await page.context().newCDPSession(page) : null;
@@ -62,13 +63,13 @@ test('losing pointer capture cancels the box drag and the next contact saves nor
 	await contact('mousePressed');
 	await contact('mouseMoved', 25);
 	await expect(canvas).toHaveAttribute('data-probe-captured', /^\d+$/);
-	await expect.poll(async () => Number(await left.inputValue())).toBeGreaterThan(400);
+	await expect.poll(() => boxLeft(page)).toBeGreaterThan(400);
 	const captured = (await canvas.getAttribute('data-probe-captured'))!;
 	await canvas.evaluate((element, id) => element.releasePointerCapture(Number(id)), captured);
 	await contact('mouseMoved', 40);
 	await expect(canvas).toHaveAttribute('data-probe-lost', captured);
 	await contact('mouseReleased', 40);
-	await expect(left).toHaveValue('400');
+	await expectBoxLeft(page, 400);
 	expect(writes).toEqual([]);
 
 	const saved = page.waitForResponse(
@@ -81,7 +82,7 @@ test('losing pointer capture cancels the box drag and the next contact saves nor
 	await contact('mouseReleased', 40);
 	expect(await (await saved).json()).toMatchObject({ outcome: 'committed' });
 	await expect(page.getByTestId('save-status')).toHaveText('Saved to server');
-	expect(Number(await left.inputValue())).toBeGreaterThan(400);
+	expect(await boxLeft(page)).toBeGreaterThan(400);
 	expect(writes).toEqual(['saveDraft']);
 });
 
@@ -100,8 +101,8 @@ test.describe('a pen edit during a two-finger pinch', () => {
 			const canvas = page.getByRole('application', { name: 'Annotation canvas' });
 			const image = canvas.locator('img');
 			await expect(image).toBeVisible();
-			const left = page.getByLabel('Left', { exact: true });
-			await expect(left).toHaveValue('400');
+
+			await expectBoxLeft(page, 400);
 			const box = (await image.boundingBox())!;
 			const x = box.x + box.width / 2;
 			const y = box.y + box.height / 2;
@@ -148,7 +149,7 @@ test.describe('a pen edit during a two-finger pinch', () => {
 			await pen('mouseReleased', 55);
 			expect(await (await saved).json()).toMatchObject({ outcome: 'committed' });
 			await expect(page.getByTestId('save-status')).toHaveText('Saved to server');
-			expect(Number(await left.inputValue())).toBeGreaterThan(400);
+			expect(await boxLeft(page)).toBeGreaterThan(400);
 		});
 	}
 });

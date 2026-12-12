@@ -355,19 +355,6 @@ describe('forms', () => {
 			.element(input)
 			.toHaveAccessibleDescription('Shown to annotators. This looks like a typo of Robot.');
 	});
-
-	it('steps pixel geometry by 1 and 10 within its range', async () => {
-		await render(FieldHarness, {});
-		const width = page.getByRole('textbox', { name: 'Width' });
-		await expect.element(width).toHaveAttribute('inputmode', 'numeric');
-		await width.click();
-		await userEvent.keyboard('{ArrowUp}');
-		await expect.element(width).toHaveValue('11');
-		await userEvent.keyboard('{Shift>}{ArrowUp}{/Shift}');
-		await expect.element(width).toHaveValue('20');
-		await userEvent.keyboard('{Shift>}{ArrowDown}{ArrowDown}{ArrowDown}{/Shift}');
-		await expect.element(width).toHaveValue('0');
-	});
 });
 
 describe('table', () => {

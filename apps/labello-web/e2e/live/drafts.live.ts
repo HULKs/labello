@@ -1,3 +1,4 @@
+import { expectBoxLeft, nudgeBox } from '../box';
 import { takeoverDataset } from './upgraded';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { signIn, signInAndSeed, taskId, uniqueDataset } from './seed';
@@ -15,10 +16,6 @@ async function startLabeling(page: Page, datasetId: string) {
 }
 
 const saveStatus = (page: Page) => page.getByTestId('save-status');
-/** The selected box's Left field in the Inspector, in original pixels (1600 wide). */
-const left = (page: Page) => page.getByLabel('Left', { exact: true });
-
-// The Inspector sits beside the canvas from 1288 px wide.
 test.use({ viewport: { width: 1440, height: 900 } });
 
 /** The intent kind of a `/work/command` request, if it is one. */
@@ -57,36 +54,36 @@ test('two tabs: the second takes over explicitly and offers the first tab’s un
 	const datasetId = uniqueDataset('e2e-tabs');
 	await signInAndSeed(page, datasetId);
 	await startLabeling(page, datasetId);
-	await expect(left(page)).toBeEnabled();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 	// The edit never reaches the server: only this device has it.
 	await loseSaves(page);
-	await left(page).fill('320');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveAttribute('data-save-state', 'device');
 
 	const second = await context.newPage();
 	await startLabeling(second, datasetId);
 	await expect(second.getByRole('heading', { name: 'Open in another tab' })).toBeVisible();
-	await expect(left(second)).toBeDisabled();
+	await expect(second.getByTestId('viewport')).toHaveAccessibleDescription(/View only/);
 	await expect(second.getByRole('button', { name: 'Confirm & next' })).toHaveAttribute(
 		'aria-disabled',
 		'true'
 	);
 	await second.getByRole('button', { name: 'Take over' }).click();
 	// The new lease opens at the server value; the first tab's edit is offered for recovery.
-	await expect(left(second)).toBeEnabled();
-	await expect(left(second)).toHaveValue('400');
+	await expect(second.getByTestId('box-handles')).toBeVisible();
+	await expectBoxLeft(second, 400);
 	await expect(second.getByText('Restored unsaved changes')).toHaveCount(0);
 	const offered = stranded(second);
 	await expect(
 		offered.getByRole('heading', { name: 'Changes from an earlier session' })
 	).toBeVisible();
 	await expect(offered.getByTestId('stranded-values')).toHaveText(
-		'Left 20.0%, Top 25.0%, Width 50.0%, Height 50.0%'
+		'Left 25.6%, Top 25.0%, Width 50.0%, Height 50.0%'
 	);
 
 	// The first tab hears about the takeover and stops editing.
 	await expect(page.getByRole('heading', { name: 'Open in another tab' })).toBeVisible();
-	await expect(left(page)).toBeDisabled();
+	await expect(page.getByTestId('viewport')).toHaveAccessibleDescription(/View only/);
 
 	// Discarding deletes exactly that record from the device.
 	await offered.getByRole('button', { name: 'Discard my changes' }).click();
@@ -101,9 +98,9 @@ test('offline edits stay on this device, reload without a prompt, and are offere
 	const datasetId = uniqueDataset('e2e-offline');
 	await signInAndSeed(page, datasetId);
 	await startLabeling(page, datasetId);
-	await expect(left(page)).toBeEnabled();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 	const online = await loseSaves(page);
-	await left(page).fill('200');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Saved on this device');
 	await expect(
 		page.getByRole('alert').filter({ hasText: 'Your changes are saved on this device' })
@@ -121,13 +118,13 @@ test('offline edits stay on this device, reload without a prompt, and are offere
 	await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
 	await page.getByRole('button', { name: 'Take over' }).click();
 	// Taking over starts a new lease: the edit is offered, never applied on its own.
-	await expect(left(page)).toBeEnabled();
-	await expect(left(page)).toHaveValue('400');
+	await expect(page.getByTestId('box-handles')).toBeVisible();
+	await expectBoxLeft(page, 400);
 	await expect(stranded(page).getByTestId('stranded-values')).toHaveText(
-		'Left 12.5%, Top 25.0%, Width 50.0%, Height 50.0%'
+		'Left 25.6%, Top 25.0%, Width 50.0%, Height 50.0%'
 	);
 	await expect(page.getByText('Restored unsaved changes')).toHaveCount(0);
-	expect(await deviceBoxes(page)).toEqual([12.5]);
+	expect(await deviceBoxes(page)).toEqual([25.6]);
 });
 
 test('a late acknowledgement records the older save without replacing newer edits', async ({
@@ -145,17 +142,17 @@ test('a late acknowledgement records the older save without replacing newer edit
 			saves.push(body.intent.draft.geometry.x);
 	});
 	await startLabeling(page, datasetId);
-	await expect(left(page)).toBeEnabled();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 	const held = await holdSaves(page);
-	await left(page).fill('320');
+	await nudgeBox(page);
 	await expect.poll(held.committed).toBe(1);
-	await left(page).fill('480');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveAttribute('data-save-state', 'device');
 	await expect(saveStatus(page)).toContainText('Saving to server');
 	held.release();
 	await expect(saveStatus(page)).toHaveText('Saved to server');
-	await expect(left(page)).toHaveValue('480');
-	expect(saves.map((x) => Math.round(x * 100))).toEqual([20, 30]);
+	await expectBoxLeft(page, 420);
+	expect(saves.map((x) => Math.round(x * 1600))).toEqual([410, 420]);
 });
 
 test('leaving waits for the save in flight, then continues and leaves the work', async ({
@@ -164,14 +161,14 @@ test('leaving waits for the save in flight, then continues and leaves the work',
 	const datasetId = uniqueDataset('e2e-pending');
 	await signInAndSeed(page, datasetId);
 	await startLabeling(page, datasetId);
-	await expect(left(page)).toBeEnabled();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 	const order: string[] = [];
 	page.on('requestfinished', (request) => {
 		const path = new URL(request.url()).pathname;
 		if (path === '/api/work/command' || path === '/api/work/leave') order.push(path);
 	});
 	const held = await holdSaves(page);
-	await left(page).fill('560');
+	await nudgeBox(page);
 	await expect.poll(held.committed).toBe(1);
 	await page.getByRole('link', { name: 'Labello' }).click();
 	await expect(page.getByTestId('leaving-status')).toBeVisible();
@@ -182,7 +179,7 @@ test('leaving waits for the save in flight, then continues and leaves the work',
 
 	// The departure released the lease: a fresh visit gets it writable at once.
 	await startLabeling(page, datasetId);
-	await expect(left(page)).toHaveValue('560');
+	await expectBoxLeft(page, 410);
 	await expect(page.getByRole('heading', { name: 'Open in another tab' })).toHaveCount(0);
 });
 
@@ -233,12 +230,12 @@ test('d12: a failed draft read asks first, and Retry restores protection for the
 	await startLabeling(page, datasetId);
 	const dialog = page.getByRole('dialog', { name: 'Cannot protect this draft' });
 	await expect(dialog).toBeVisible();
-	await expect(left(page)).toBeDisabled();
+	await expect(page.getByTestId('viewport')).toHaveAccessibleDescription(/View only/);
 	await dialog.getByRole('button', { name: 'Retry' }).click();
 	await expect.poll(probe.reads).toBeGreaterThanOrEqual(2);
-	await left(page).fill('592');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText(/Saved on this device|Saved to server/);
-	await expect.poll(probe.committed).toContain(0.37);
+	await expect.poll(probe.committed).toContain(410 / 1600);
 });
 
 test('continuing without local protection is explicit, and closing with unsaved input asks first', async ({
@@ -251,7 +248,7 @@ test('continuing without local protection is explicit, and closing with unsaved 
 	const dialog = page.getByRole('dialog', { name: 'Cannot protect this draft' });
 	await dialog.getByRole('button', { name: 'Continue without local protection' }).click();
 	await loseSaves(page);
-	await left(page).fill('656');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Not saved on this device');
 	expect(await probe.committed()).toEqual([]);
 
@@ -272,12 +269,14 @@ test('the unload barrier follows actual commits: warn before the device commit, 
 	// `oncomplete`: the browser commits, the app learns of it only on release.
 	await page.addInitScript(() => {
 		const scope = window as unknown as { holdCommits: boolean; releaseCommits: () => void };
-		const held: (() => void)[] = [];
 		scope.holdCommits = false;
-		scope.releaseCommits = () => {
-			scope.holdCommits = false;
-			for (const run of held.splice(0)) run();
-		};
+		// IndexedDB may finish after the test has already released the barrier.
+		const released = new Promise<void>((resolve) => {
+			scope.releaseCommits = () => {
+				scope.holdCommits = false;
+				resolve();
+			};
+		});
 		const descriptor = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
 		if (!descriptor?.set) return;
 		// eslint-disable-next-line @typescript-eslint/unbound-method -- called with its own receiver
@@ -292,7 +291,7 @@ test('the unload barrier follows actual commits: warn before the device commit, 
 				set.call(
 					this,
 					callback && hold
-						? (event: Event) => held.push(() => callback.call(this, event))
+						? (event: Event) => void released.then(() => callback.call(this, event))
 						: callback
 				);
 			}
@@ -308,11 +307,11 @@ test('the unload barrier follows actual commits: warn before the device commit, 
 
 	await signInAndSeed(page, datasetId);
 	await startLabeling(page, datasetId);
-	await expect(left(page)).toBeEnabled();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 	expect(await wouldWarn()).toBe(false);
 	const ack = await holdSaves(page);
 	await page.evaluate(() => ((window as unknown as { holdCommits: boolean }).holdCommits = true));
-	await left(page).fill('704');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Saving on this device');
 	expect(await wouldWarn()).toBe(true);
 
@@ -395,7 +394,7 @@ test('a lost confirmation reply locks the box; Retry replays it and deletes only
 	const datasetId = uniqueDataset('e2e-lost-confirm');
 	await signInAndSeed(page, datasetId);
 	await startLabeling(page, datasetId);
-	await expect(left(page)).toBeEnabled();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 	let dropped = 0;
 	await page.route('**/api/work/command', async (route) => {
 		if (commandKind(route) !== 'confirm' || dropped > 0) return route.continue();
@@ -404,14 +403,14 @@ test('a lost confirmation reply locks the box; Retry replays it and deletes only
 		dropped += 1;
 		await route.abort('internetdisconnected');
 	});
-	await left(page).fill('320');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText(/Saved on this device|Saved to server/);
 	await page.getByRole('button', { name: 'Confirm & next' }).click();
 	const unknown = page.getByRole('alert').filter({ hasText: 'it may already be recorded' });
 	await expect(unknown).toBeVisible();
 	// The outcome may already be final: no new edit is accepted meanwhile.
-	await expect(left(page)).toBeDisabled();
-	await expect(left(page)).toHaveValue('320');
+	await expect(page.getByTestId('viewport')).toHaveAccessibleDescription(/View only/);
+	await expectBoxLeft(page, 410);
 	await unknown.getByRole('button', { name: 'Retry' }).click();
 	await expect(page.getByRole('heading', { name: 'No objects need confirming' })).toBeVisible();
 	await expect.poll(() => deviceBoxes(page)).toEqual([]);
@@ -423,9 +422,9 @@ test('leaving while commands fail asks first, and a released assignment’s reco
 	const datasetId = uniqueDataset('e2e-leave-device');
 	await signInAndSeed(page, datasetId);
 	await startLabeling(page, datasetId);
-	await expect(left(page)).toBeEnabled();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 	await page.route('**/api/work/command', (route) => route.abort('internetdisconnected'));
-	await left(page).fill('608');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Saved on this device');
 	await page.getByRole('link', { name: 'Labello' }).click();
 	const ask = page.getByRole('dialog', { name: 'Leave with unsaved changes?' });
@@ -435,18 +434,18 @@ test('leaving while commands fail asks first, and a released assignment’s reco
 	await ask.getByRole('button', { name: 'Leave anyway' }).click();
 	await expect(page.getByRole('heading', { name: 'Datasets', level: 1 })).toBeVisible();
 	expect((await departure).ok()).toBe(true);
-	expect(await deviceBoxes(page)).toEqual([38]);
+	expect(await deviceBoxes(page)).toEqual([25.6]);
 	await page.unroute('**/api/work/command');
 
 	// The server hands the object out under a new assignment: it opens at the
 	// server's value, and the released assignment's record is offered for recovery.
 	await startLabeling(page, datasetId);
-	await expect(left(page)).toBeEnabled();
-	await expect(left(page)).toHaveValue('400');
+	await expect(page.getByTestId('box-handles')).toBeVisible();
+	await expectBoxLeft(page, 400);
 	await expect(page.getByRole('dialog', { name: 'Keep your unsaved changes?' })).toHaveCount(0);
 	await expect(page.getByText('Restored unsaved changes')).toHaveCount(0);
 	await expect(stranded(page).getByTestId('stranded-values')).toHaveText(
-		'Left 38.0%, Top 25.0%, Width 50.0%, Height 50.0%'
+		'Left 25.6%, Top 25.0%, Width 50.0%, Height 50.0%'
 	);
 });
 
@@ -458,32 +457,32 @@ test('a tab that missed the takeover (no BroadcastChannel) writes only its own l
 	await suppressBroadcast(page);
 	await signInAndSeed(page, datasetId);
 	await startLabeling(page, datasetId);
-	await expect(left(page)).toBeEnabled();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 	expect(await deviceBoxes(page)).toEqual([]);
 
 	const second = await context.newPage();
 	await suppressBroadcast(second);
 	await startLabeling(second, datasetId);
 	await second.getByRole('button', { name: 'Take over' }).click();
-	await expect(left(second)).toBeEnabled();
+	await expect(second.getByTestId('box-handles')).toBeVisible();
 	// The first tab heard nothing and still shows its editor.
-	await expect(left(page)).toBeEnabled();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 
 	// Its edit lands under its own, now stale, lease; the server refuses its save.
-	await left(page).fill('656');
+	await nudgeBox(page);
 	await expect(page.getByRole('heading', { name: 'Open in another tab' })).toBeVisible();
-	expect(await deviceBoxes(page)).toEqual([41]);
-	await expect(left(second)).toHaveValue('400');
+	expect(await deviceBoxes(page)).toEqual([25.6]);
+	await expectBoxLeft(second, 400);
 
 	const third = await context.newPage();
 	await suppressBroadcast(third);
 	await startLabeling(third, datasetId);
 	await third.getByRole('button', { name: 'Take over' }).click();
-	await expect(left(third)).toBeEnabled();
-	await expect(left(third)).toHaveValue('400');
+	await expect(third.getByTestId('box-handles')).toBeVisible();
+	await expectBoxLeft(third, 400);
 	await expect(third.getByText('Restored unsaved changes')).toHaveCount(0);
 	await expect(stranded(third).getByTestId('stranded-values')).toHaveText(
-		'Left 41.0%, Top 25.0%, Width 50.0%, Height 50.0%'
+		'Left 25.6%, Top 25.0%, Width 50.0%, Height 50.0%'
 	);
 });
 
@@ -495,22 +494,22 @@ test('a takeover never silently drops input saved nowhere (QuotaExceededError, s
 	await failDraftWrites(page);
 	await signInAndSeed(page, datasetId);
 	await startLabeling(page, datasetId);
-	await expect(left(page)).toBeEnabled();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 	await loseSaves(page);
-	await left(page).fill('624');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Couldn’t save on this device');
 
 	const second = await context.newPage();
 	await startLabeling(second, datasetId);
 	await second.getByRole('button', { name: 'Take over' }).click();
-	await expect(left(second)).toBeEnabled();
-	await expect(left(second)).toHaveValue('400');
+	await expect(second.getByTestId('box-handles')).toBeVisible();
+	await expectBoxLeft(second, 400);
 
 	await expect(page.getByRole('heading', { name: 'Open in another tab' })).toBeVisible();
 	const kept = stranded(page);
 	await expect(kept).toBeVisible();
 	await expect(kept.getByTestId('stranded-values')).toHaveText(
-		'Left 39.0%, Top 25.0%, Width 50.0%, Height 50.0%'
+		'Left 25.6%, Top 25.0%, Width 50.0%, Height 50.0%'
 	);
 	expect(await wouldWarn(page)).toBe(true);
 	await kept.getByRole('button', { name: 'Discard my changes' }).click();
@@ -551,10 +550,10 @@ test('taking over a legacy claim uses the replacement assignment and generation 
 		generation: string;
 	};
 	expect(replacement.assignmentId).not.toBe(legacy);
-	await expect(left(page)).toBeEnabled();
+	await expect(page.getByTestId('box-handles')).toBeVisible();
 	expect(displays).toEqual([
 		{ status: 200, assignmentId: replacement.assignmentId, generation: replacement.generation }
 	]);
-	await left(page).fill('480');
+	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Saved to server');
 });

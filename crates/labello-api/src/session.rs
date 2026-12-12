@@ -83,12 +83,22 @@ impl QueueDwell {
         }
     }
 
+    // A combined save and display still earns one opportunity to consider
+    // switching. The asynchronous ranking must not detach the new display.
+    pub(crate) fn advance(&mut self, task: &str, previous: &str, next: &str) {
+        self.confirm(task, previous);
+        let boundary = self.boundary;
+        self.display(task, next);
+        self.boundary = boundary;
+    }
+
     pub(crate) fn consider(&mut self, task: &str, dwell: u8, stay: bool) -> bool {
         if self.task != task || !self.boundary {
             return false;
         }
         if stay {
-            *self = Self::default();
+            self.confirmed = 0;
+            self.boundary = false;
             return false;
         }
         self.confirmed >= dwell
@@ -504,6 +514,18 @@ fn secure_attribute(secure: bool) -> &'static str {
 #[cfg(test)]
 mod queue_tests {
     use super::*;
+
+    #[test]
+    fn staying_after_a_combined_display_keeps_the_next_visit() {
+        let mut queue = QueueDwell::default();
+        queue.display("pose", "a");
+        queue.advance("pose", "a", "b");
+        assert!(queue.consider("pose", 1, false));
+        assert!(!queue.consider("pose", 1, true));
+        queue.advance("pose", "b", "c");
+        assert!(queue.consider("pose", 1, false));
+        assert!(!queue.consider("pose", 2, false));
+    }
 
     #[test]
     fn dwell_counts_distinct_confirmations_only_at_boundaries() {

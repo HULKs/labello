@@ -6,13 +6,14 @@
  */
 import { offerAction } from '#lib/actions/registry.svelte.js';
 import type { ImageSource } from './image-source.svelte.js';
-import type { CanvasTool, EditingTool } from './types.js';
+import type { Rect } from './geometry.js';
+import type { EditingTool } from './types.js';
 import type { ViewportController } from './viewport.svelte.js';
 
 /** Fit, zoom, pan, refocus and original detail. Call during component initialisation. */
 export function offerViewportActions(
 	controller: ViewportController,
-	options: { tool?: () => CanvasTool | undefined; source?: () => ImageSource | undefined } = {}
+	options: { focusTarget?: () => Rect | undefined; source?: () => ImageSource | undefined } = {}
 ): void {
 	const ready = () => !!controller.frame;
 	offerAction('fit', { run: () => controller.fit(), enabled: ready });
@@ -23,8 +24,8 @@ export function offerViewportActions(
 		enabled: () => ready() && controller.zoomed
 	});
 	offerAction('refocus', {
-		run: () => controller.focus(options.tool?.()?.focusTarget),
-		enabled: () => ready() && !!options.tool?.()?.focusTarget
+		run: () => controller.focus(options.focusTarget?.()),
+		enabled: () => ready() && !!options.focusTarget?.()
 	});
 	if (options.source)
 		offerAction('loadOriginalDetail', {

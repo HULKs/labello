@@ -35,7 +35,7 @@
 		/** Why the primary decision is unavailable, when it is. */
 		unavailable: string | undefined;
 		unavailableId: string;
-		/** Keep the reason for assistive technology only: the canvas shows the same state. */
+		/** Keep the opening reason in the accessible description without moving the canvas. */
 		quiet?: boolean;
 	} = $props();
 
@@ -55,10 +55,7 @@
 	});
 </script>
 
-<div
-	class="order-first flex min-w-0 basis-full flex-col gap-2 lg:order-none lg:mr-auto lg:flex-1 lg:basis-64"
-	aria-live="assertive"
->
+<div class="flex min-w-0 grow basis-40 flex-col gap-2 empty:basis-0" aria-live="assertive">
 	<WorkGuard {work} {selection} />
 	<DraftDecisions {work} {draft} {target} />
 	{#if draft?.device === 'failed' && draft.sequence > draft.deviceSequence}
