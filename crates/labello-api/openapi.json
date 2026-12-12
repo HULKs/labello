@@ -20064,6 +20064,16 @@
               "null"
             ]
           },
+          "suggestionReason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestionReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "workflows": {
             "type": "array",
             "items": {
@@ -21128,6 +21138,16 @@
           "datasetId",
           "options",
           "revision"
+        ]
+      },
+      "SuggestionReason": {
+        "description": "Why the selected alternative is being offered at this boundary.",
+        "type": "string",
+        "enum": [
+          "higherYield",
+          "lastWorkflow",
+          "completionPriority",
+          "available"
         ]
       },
       "SuppressedAnnotation": {

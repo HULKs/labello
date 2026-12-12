@@ -69,6 +69,10 @@ test.describe('desktop', () => {
 		await expect(
 			page.getByRole('heading', { name: 'This workflow is done for now' })
 		).toBeVisible();
+		const strip = page.getByRole('region', { name: 'Workflow suggestion' });
+		await expect(strip.getByRole('status')).toContainText('Robot pose · Keypoints');
+		await expect(strip).toContainText('last workflow needed to finish an image');
+		await expect(strip).not.toContainText(/\d|review after labeling/i);
 		expect((await commands(page)).map((command) => command.intent.kind)).toEqual([
 			'approveUnchanged'
 		]);

@@ -29,6 +29,7 @@ import type {
 	ErrorEnvelope,
 	ObjectSource,
 	QueueChoices,
+	SuggestionReason,
 	PassUnavailableReason,
 	WorkAvailability,
 	PreviousReviewOutcome,
@@ -645,6 +646,13 @@ export function decodeWorkAvailability(value: unknown): WorkAvailability {
 	};
 }
 
+const suggestionReasons: Record<SuggestionReason, true> = {
+	higherYield: true,
+	lastWorkflow: true,
+	completionPriority: true,
+	available: true
+};
+
 export function decodeQueueChoices(value: unknown): QueueChoices {
 	const choices = record(value, 'queue choices');
 	const suggested = choices.suggestedTaskId;
@@ -659,6 +667,9 @@ export function decodeQueueChoices(value: unknown): QueueChoices {
 		}),
 		continueWithOtherWorkflows: flag(choices.continueWithOtherWorkflows, 'queue choices'),
 		exhausted: flag(choices.exhausted, 'queue choices'),
+		...(choices.suggestionReason != null && {
+			suggestionReason: member(choices.suggestionReason, suggestionReasons, 'suggestion reason')
+		}),
 		suggestedTaskId:
 			suggested === undefined || suggested === null ? null : text(suggested, 'queue choices'),
 		workflows: list(choices.workflows, 'queue choices', (entry) => {

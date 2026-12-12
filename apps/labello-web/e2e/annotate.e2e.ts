@@ -245,7 +245,8 @@ test.describe('desktop', () => {
 
 		const strip = page.getByRole('region', { name: 'Workflow suggestion' });
 		await expect(strip).toBeVisible();
-		await expect(strip).toContainText('Ball boxes is the last workflow on 1 image.');
+		await expect(strip.getByRole('status')).toContainText('Ball boxes · Bounding boxes');
+		await expect(strip).toContainText('last workflow needed to finish an image');
 		// The suggestion announces politely and never takes focus.
 		await expect(strip.getByRole('status')).toHaveAttribute('aria-live', 'polite');
 		expect(await strip.evaluate((node) => node.contains(document.activeElement))).toBe(false);
@@ -290,6 +291,9 @@ test.describe('desktop', () => {
 		await page.keyboard.press('Space');
 		const strip = page.getByRole('region', { name: 'Workflow suggestion' });
 		await expect(strip).toBeVisible();
+		await expect(strip.getByRole('status')).toContainText(
+			'Switching now could help finish images sooner.'
+		);
 		await strip.getByRole('button', { name: 'Stay here' }).click();
 		await expect(strip).toHaveCount(0);
 		await expect(page.getByTestId('object-source')).toHaveText(

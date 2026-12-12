@@ -1124,6 +1124,10 @@ async fn workspace_dwell_restarts_after_losing_the_displayed_lease() {
             let choices = post("/work/queue-choices", selection.clone()).await;
             assert_eq!(choices["exhausted"], false);
             assert_eq!(
+                choices["suggestionReason"].as_str(),
+                (step == 3).then_some("higherYield")
+            );
+            assert_eq!(
                 choices["suggestedTaskId"].as_str(),
                 (step == 3).then_some("peer"),
                 "{loss} step {step}: {choices}"

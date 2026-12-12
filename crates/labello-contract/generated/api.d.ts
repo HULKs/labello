@@ -3463,6 +3463,7 @@ export interface components {
             exhausted: boolean;
             previousReview?: components["schemas"]["ReviewHistoryTarget"] | null;
             suggestedTaskId?: string | null;
+            suggestionReason?: components["schemas"]["SuggestionReason"] | null;
             workflows: components["schemas"]["WorkflowOpportunity"][];
         };
         RankQuery: {
@@ -3740,6 +3741,11 @@ export interface components {
             };
             revision: string;
         };
+        /**
+         * @description Why the selected alternative is being offered at this boundary.
+         * @enum {string}
+         */
+        SuggestionReason: "higherYield" | "lastWorkflow" | "completionPriority" | "available";
         SuppressedAnnotation: {
             annotation: components["schemas"]["EditorAnnotation"];
             retainedAnnotationId: string;

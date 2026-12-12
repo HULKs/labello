@@ -82,6 +82,25 @@ test('moves a real box with the keyboard, saves it as a draft and confirms it', 
 	await expect(page.getByRole('heading', { name: 'No objects need confirming' })).toBeVisible();
 });
 
+test('an exhausted workflow suggests keypoints while boxes still need review', async ({ page }) => {
+	await signIn(page);
+	const datasetId = uniqueDataset('e2e-suggestion');
+	await seedOneObject(page, datasetId);
+	await addPoseWorkflow(page, datasetId);
+	await openWorkflowForm(page, datasetId);
+	await openWorkflow(page);
+	await page.getByRole('button', { name: 'Confirm & next' }).click();
+	await expect(page.getByRole('heading', { name: 'No objects need confirming' })).toBeVisible();
+	await openWorkflow(page, 'Ball boxes', 'Overview');
+	await page.getByRole('button', { name: 'Submit & next' }).click();
+	const strip = page.getByRole('region', { name: 'Workflow suggestion' });
+	await expect(strip.getByRole('status')).toContainText('Ball pose · Keypoints');
+	await expect(strip.getByRole('status')).toContainText('closest to completion');
+	await expect(strip).not.toContainText(/\d|review after labeling/i);
+	await strip.getByRole('button', { name: 'Switch to Ball pose' }).press('Enter');
+	await expect(canvas(page).locator('img')).toBeVisible();
+});
+
 test('D10 on a schema v3 dataset: Not present is kept on this device and the upgrade need is said inline', async ({
 	page
 }) => {

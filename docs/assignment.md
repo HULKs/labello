@@ -126,7 +126,12 @@ losing the displayed lease through release, takeover, expiry or revocation, or
 reaching the idle lease deadline clears that focus. Manual switches remain available.
 When the queue runs out, **Continue with other workflows** controls whether
 the client names and opens the next workflow or offers a one-click switch.
-Annotators can see **Needs review next** alongside the last-workflow count.
+The switch suggestion explains the ranking without showing queue counts.
+During active work the alternative has a higher expected yield. At exhaustion
+the suggestion highlights a workflow that is the only one left on at least
+one available image, otherwise explains completion priority for a positive
+score. If all scores are zero it only reports that work is available.
+The workflow panel still shows available image counts.
 
 The legacy `imbalance` window is readable for rollback. Neither field gates
 foreground claims, prefetch, review independence or availability.

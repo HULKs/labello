@@ -159,13 +159,27 @@ pub(super) async fn queue_choices(
         .load(&actor.user_id)
         .await?
         .is_some_and(|p| p.continue_with_other_workflows);
-    let suggested_task_id = queues
+    let suggestion = queues
         .opportunities
         .first()
         .filter(|(score, best)| {
             best.task_id != task && (exhausted || (ready && current.warrants_switch_to(score)))
         })
-        .map(|(_, q)| q.task_id.clone());
+        .map(|(score, best)| {
+            // Describe the same ranked sample that triggered the switch. An
+            // exhausted queue may suggest work even when every score is zero.
+            let reason = if !exhausted {
+                SuggestionReason::HigherYield
+            } else if best.last_workflow_images > 0 {
+                SuggestionReason::LastWorkflow
+            } else if score > &zero {
+                SuggestionReason::CompletionPriority
+            } else {
+                SuggestionReason::Available
+            };
+            (best.task_id.clone(), reason)
+        });
+    let (suggested_task_id, suggestion_reason) = suggestion.unzip();
     let previous_review = if selected.kind == AssignmentKind::Review
         && queues.passes.iter().any(|pass| {
             pass.selection == selected
@@ -193,6 +207,7 @@ pub(super) async fn queue_choices(
         previous_review,
         workflows: queues.opportunities.into_iter().map(|(_, q)| q).collect(),
         suggested_task_id,
+        suggestion_reason,
         exhausted,
         continue_with_other_workflows,
     }))
