@@ -488,7 +488,7 @@ describe('work workspace', () => {
 		// The decision bar wraps here: no reason line may take height from the canvas.
 		[390, 844]
 	] as const)(
-		'keeps the canvas and its picture in place at %ix%i, without objects or decisions, while the next object opens',
+		'keeps the picture and its objects in place at %ix%i, without edits or decisions, while the next object opens',
 		async (width, height) => {
 			// The confirmation's next item waits for the boundary read, so the workspace stays in acquisition.
 			let answer: (value: ApiResult<QueueChoices>) => void = () => {};
@@ -515,6 +515,11 @@ describe('work workspace', () => {
 				.toBeGreaterThan(0);
 			const surface = canvas.element();
 			const picture = surface.querySelector('img');
+			const objects = () =>
+				Array.from(surface.querySelectorAll('[data-object-id]'), (node) =>
+					node.getAttribute('data-object-id')
+				);
+			const original = objects();
 			const box = () => {
 				const { x, y, width, height } = surface.getBoundingClientRect();
 				return { x, y, width, height };
@@ -530,7 +535,8 @@ describe('work workspace', () => {
 			expect(canvas.element()).toBe(surface);
 			expect(surface.querySelector('img')).toBe(picture);
 			expect(box()).toEqual(before);
-			expect(surface.querySelectorAll('[data-object-id]')).toHaveLength(0);
+			expect(objects()).toEqual(original);
+			await expect.element(boxHandles()).not.toBeInTheDocument();
 			await expect.element(confirmButton()).toHaveAttribute('aria-disabled', 'true');
 			// The reason stays the decision's description without being drawn.
 			await expect

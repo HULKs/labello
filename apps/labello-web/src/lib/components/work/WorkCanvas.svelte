@@ -68,10 +68,7 @@
 		/** Class for new objects. */
 		classId: string | undefined;
 		showSuppressed?: boolean;
-		/**
-		 * The workspace keeps this canvas while the next item opens: the
-		 * picture stays, nothing is drawn on it and nothing can be edited.
-		 */
+		/** Keep the last scene visible without publishing its editor or decision identity. */
 		retained?: boolean;
 		className: (classId: string) => string | undefined;
 		editor?: EditingTool | undefined;
@@ -95,14 +92,23 @@
 	let current = $state.raw<EditingTool | undefined>();
 	let prepared = $state.raw<Displayed | undefined>();
 	let framedFor = $state<string>();
-	const frameKey = $derived(`${datasetId}/${item.assignmentId}/${item.imageId}`);
-	const awaitingFocus = $derived(
-		!retained &&
-			item.variant === 'objects' &&
-			source.shows({ datasetId, imageId: item.imageId }) &&
-			framedFor !== frameKey
+	const frameKey = $derived(`${datasetId}/${item.assignmentId}/${item.generation}/${item.imageId}`);
+	const picture = $derived(
+		source.shows({ datasetId, imageId: item.imageId }) ? source.picture : undefined
 	);
-	const drawing = $derived(awaitingFocus ? undefined : current);
+	const awaitingFocus = $derived(
+		!retained && item.variant === 'objects' && picture && framedFor !== frameKey
+	);
+	const drawing = $derived(
+		picture &&
+			!awaitingFocus &&
+			prepared?.assignmentId === item.assignmentId &&
+			prepared.imageId === item.imageId &&
+			prepared.original === source.original
+			? current
+			: undefined
+	);
+	const tool = $derived(retained ? undefined : drawing);
 	/**
 	 * The content behind each draft in the editor's history. Undo returns the
 	 * exact draft object, so it also returns the exact content: an untouched
@@ -118,7 +124,7 @@
 	}
 
 	function commit(draft: unknown) {
-		if (!scene || !input) return;
+		if (!scene || !input || !editable || retained) return;
 		const known = contents.get(draft as object);
 		const content = known ? keepComment(known, input.local) : adapter.content(input, scene, draft);
 		if (!content) return;
@@ -152,9 +158,17 @@
 	// Build or reload the editor whenever the item, its editability or a
 	// draft decision changes what the user should see.
 	$effect(() => {
-		// The previous image stays on screen while this one loads: nothing is drawn on it.
-		const original =
-			!retained && source.shows({ datasetId, imageId: item.imageId }) ? source.original : undefined;
+		if (retained) {
+			// Freeze the rendered scene, including the selected conversion guide.
+			// Rebuild on resumption even if the server returns the same assignment.
+			untrack(() => {
+				if (current) current.readOnly = true;
+				editor = undefined;
+				loadedFor = undefined;
+			});
+			return;
+		}
+		const original = picture && source.original;
 		const next: SceneInput | undefined = original && {
 			item,
 			overviewGuide,
@@ -165,7 +179,7 @@
 			labels,
 			showSuppressed
 		};
-		const key = `${item.assignmentId}/${item.imageId}/${editable}/${showSuppressed}/${overviewGuide?.outputId ?? ''}`;
+		const key = `${frameKey}/${editable}/${showSuppressed}/${overviewGuide?.outputId ?? ''}`;
 		untrack(() => {
 			if (!next) {
 				clear();
@@ -186,7 +200,7 @@
 				input = next;
 				return;
 			}
-			const fresh = !loadedFor?.startsWith(`${item.assignmentId}/${item.imageId}/`);
+			const fresh = !loadedFor?.startsWith(`${frameKey}/`);
 			const guideId = next.item.editor?.guide?.disposition.objectGroupId;
 			const changedGuide = loadedGuide !== guideId;
 			loadedGuide = guideId;
@@ -195,15 +209,18 @@
 			scene = built;
 			shown = next.local;
 			contents.set(built.draft as object, next.local);
-			if (!current || loadedModule !== module) {
-				current = module.create({
+			if (fresh || !current || loadedModule !== module) {
+				const nextEditor = module.create({
 					draft: built.draft,
 					classId,
 					canCreate: built.canCreate,
 					readOnly: !editable,
 					className,
-					onChange: (change) => commit(change.draft)
+					onChange: (change) => {
+						if (current === nextEditor) commit(change.draft);
+					}
 				});
+				current = nextEditor;
 				loadedModule = module;
 			} else {
 				current.readOnly = !editable;
@@ -212,7 +229,7 @@
 					canCreate: boolean;
 				};
 				tool.canCreate = built.canCreate;
-				tool.load(built.draft, { keepSelection: !fresh && !changedGuide });
+				tool.load(built.draft, { keepSelection: !changedGuide });
 			}
 			loadedFor = key;
 			loadedBaseline = baseline;
@@ -291,7 +308,7 @@
 			kind !== 'annotation' ||
 			!ready ||
 			ready.assignmentId !== item.assignmentId ||
-			!source.shows({ datasetId, imageId: item.imageId }) ||
+			!picture ||
 			ready.baseline !== baselineOf(item)
 		)
 			return [];
@@ -346,10 +363,10 @@
 
 <Viewport
 	{controller}
-	picture={source.picture}
+	{picture}
 	phase={source.phase}
-	tool={drawing}
-	interactive={!!drawing}
+	{tool}
+	interactive={!!tool}
 	panModifier={actions.panModifier}
 	label={canvasCopy.label}
 	{status}

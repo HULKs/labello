@@ -277,10 +277,9 @@
 	let newClass = $state<string | undefined>();
 
 	/**
-	 * Submit & next keeps one canvas through the continuation (acquiring, then
-	 * opening the claimed item): the picture last on screen stays at its fit,
-	 * with no objects and no tool, until the next item's own image is decoded.
-	 * Terminal states, another workflow or another account drop it.
+	 * The server can display the next assignment before its preview decodes.
+	 * Keep the last decoded picture and its geometry together, without input,
+	 * through acquisition, display and loading within this workflow.
 	 */
 	interface Surface {
 		selection: WorkflowSelection;
@@ -288,29 +287,30 @@
 		local: WorkContent;
 		module: NonNullable<typeof module>;
 		adapter: NonNullable<typeof adapter>;
+		comparison: typeof activeComparison;
 	}
 	let lastSurface = $state.raw<Surface | undefined>();
+	const live = $derived.by((): Surface | undefined => {
+		if (!visible || !selection || !shown || !module || !adapter || !local) return undefined;
+		return { selection, item: shown, local, module, adapter, comparison: activeComparison };
+	});
+	const decoded = $derived(visible && shown && source.shows({ datasetId, imageId: shown.imageId }));
 	const transitioning = $derived(
-		view.kind === 'acquiring' || (view.kind === 'claimed' && !view.displayed)
-	);
-	const live = $derived<Surface | undefined>(
-		visible && selection && shown && module && adapter && local
-			? { selection, item: shown, local, module, adapter }
-			: undefined
+		view.kind === 'acquiring' || (claimed && !claimed.displayed) || (live && !decoded)
 	);
 	const held = $derived(
-		!live && transitioning && started && sameSelection(lastSurface?.selection, selection)
+		transitioning &&
+			started &&
+			lastSurface &&
+			sameSelection(lastSurface.selection, selection) &&
+			source.shows({ datasetId, imageId: lastSurface.item.imageId })
 			? lastSurface
 			: undefined
 	);
-	const surface = $derived(live ?? held);
+	const surface = $derived(held ?? live);
 	$effect(() => {
-		const next = live;
-		const keep = transitioning;
-		untrack(() => {
-			if (next) lastSurface = next;
-			else if (!keep) lastSurface = undefined;
-		});
+		if (live && decoded) lastSurface = live;
+		else if (!held) lastSurface = undefined;
 	});
 
 	$effect(() => {
@@ -355,14 +355,14 @@
 	 * version on its own decoded image. Every decision is made on this.
 	 */
 	const seen = $derived<DisplayedItem | undefined>(
-		target &&
+		decoded &&
+			target &&
 			shown &&
 			displayed &&
 			displayed.datasetId === datasetId &&
 			displayed.imageId === shown.imageId &&
 			displayed.assignmentId === shown.assignmentId &&
-			displayed.baseline === baselineOf(shown) &&
-			source.shows({ datasetId, imageId: shown.imageId })
+			displayed.baseline === baselineOf(shown)
 			? { ...target, baseline: displayed.baseline }
 			: undefined
 	);
@@ -515,6 +515,7 @@
 	);
 	let rapidPlacement: ReturnType<typeof rapidDiscovery>;
 	function editCanvas(content: WorkContent) {
+		if (!correctable) return;
 		const rapid = discoveryOverview && seen && shown && rapidDiscovery(shown, local, content);
 		work.edit(target, content);
 		if (rapid && canDecide) {
@@ -670,7 +671,7 @@
 	});
 	const reviewScene = $derived.by((): ComparisonScene | undefined => {
 		const original = source.original;
-		if (!review || !editorProjection || !original) return undefined;
+		if (!decoded || !review || !editorProjection || !original) return undefined;
 		return comparisonScene(
 			{
 				originals: editorProjection.annotations,
@@ -687,15 +688,21 @@
 		);
 	});
 	let compareFocus = $state<string>();
+	const activeComparison = $derived(
+		comparing && reviewScene
+			? { scene: reviewScene, mode: comparison.mode, focusId: compareFocus }
+			: undefined
+	);
+
 	const compareTool = comparisonTool(() => ({
 		scene: reviewScene ?? { objects: [], changes: [] },
 		mode: comparison.mode,
 		focusId: compareFocus
 	}));
-	offerComparisonActions(() => (review && visible ? comparison : undefined));
-	// Every image opens on the editable proposal.
+	offerComparisonActions(() => (review && seen ? comparison : undefined));
+	// Each assignment opens on its own proposal, even on the same image.
 	$effect(() => {
-		void shown?.imageId;
+		void shown?.assignmentId;
 		untrack(() => {
 			comparison.set('proposed');
 			compareFocus = undefined;
@@ -982,7 +989,7 @@
 {/snippet}
 
 {#snippet inspector()}
-	{#if shown && module}
+	{#if shown && module && !held}
 		<WorkInspector
 			{module}
 			{editor}
@@ -1327,7 +1334,7 @@
 						{#if surface}
 							<!-- Comparing covers the editor, which keeps its undo history but takes no input. -->
 							<div class="relative flex min-h-0 flex-1 flex-col">
-								<div class="flex min-h-0 flex-1 flex-col" inert={comparing}>
+								<div class="flex min-h-0 flex-1 flex-col" inert={!!surface.comparison}>
 									<WorkCanvas
 										bind:this={canvas}
 										{datasetId}
@@ -1367,14 +1374,14 @@
 										{/snippet}
 									</WorkCanvas>
 								</div>
-								{#if comparing && reviewScene}
+								{#if surface.comparison}
 									<div class="absolute inset-0 flex flex-col bg-lb-ground" data-testid="comparison">
 										<ComparisonCanvas
-											scene={reviewScene}
-											mode={comparison.mode}
+											scene={surface.comparison.scene}
+											mode={surface.comparison.mode}
 											{controller}
 											{palette}
-											focusId={compareFocus}
+											focusId={surface.comparison.focusId}
 											picture={source.picture}
 											phase={source.phase}
 											class="min-h-0 flex-1"
@@ -1465,7 +1472,7 @@
 							{#snippet icon()}<X aria-hidden="true" />{/snippet}
 						</ActionButton>
 					{/if}
-					{#if review}
+					{#if review && seen}
 						{#if wide.current}
 							<ComparisonToggle state={comparison} />
 						{:else}
