@@ -505,7 +505,7 @@ for (const viewport of matrix) {
 					const point = drawer.getByRole('combobox', { name: 'left hand answer' });
 					await expect(point).toBeVisible();
 					await point.selectOption('absent');
-					await expect(drawer.getByRole('button', { name: /head/ })).toBeFocused();
+					await expect(drawer.getByRole('button', { name: /right hand/ })).toBeFocused();
 					await drawer.getByRole('button', { name: /left hand/ }).click();
 					await expect(point).toHaveValue('absent');
 					await expect(drawer.getByRole('button', { name: 'Clear answer' })).toBeVisible();
