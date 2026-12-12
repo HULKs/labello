@@ -144,7 +144,7 @@ test.describe('inspect', () => {
 	}) => {
 		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0003');
 		const view = detail(page).getByTestId('viewport');
-		const head = view.locator('[data-annotation-id="pose-1"] ellipse').first();
+		const head = view.locator('[data-annotation-id="pose-1"] circle[data-slot="0"]');
 		await expect(head).toBeVisible();
 		const center = () =>
 			head.evaluate((node) => {
@@ -152,16 +152,29 @@ test.describe('inspect', () => {
 				return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 			});
 		const before = await center();
+		expect((await head.boundingBox())!.width).toBeCloseTo(10, 1);
 		await page.mouse.move(before.x, before.y);
 		await page.mouse.wheel(0, -500);
 		await page.mouse.wheel(0, -500);
 		await expect(view).toHaveAttribute('data-zoom', '48');
 		const after = await center();
+		expect((await head.boundingBox())!.width).toBeCloseTo(10, 1);
 		expect(after.x).toBeCloseTo(before.x, 1);
 		expect(after.y).toBeCloseTo(before.y, 1);
 		const image = (await view.locator('img').boundingBox())!;
 		expect(after.x).toBeCloseTo(image.x + 0.38 * image.width, 1);
 		expect(after.y).toBeCloseTo(image.y + 0.3 * image.height, 1);
+
+		// With the box edges out of view, the label follows the head and flips inside the viewport.
+		const bounds = (await view.boundingBox())!;
+		const corner = { x: bounds.x + bounds.width - 12, y: bounds.y + 12 };
+		await page.mouse.down({ button: 'middle' });
+		await page.mouse.move(corner.x, corner.y);
+		await page.mouse.up({ button: 'middle' });
+		expect((await center()).x).toBeCloseTo(corner.x, 1);
+		const label = view.locator('[data-class-id="robot"]');
+		await expect(label).toBeInViewport({ ratio: 1 });
+		expect((await label.boundingBox())!.y).toBeGreaterThan(corner.y + 5);
 	});
 
 	test('detail overlays keep a group label and the projected edges as layers are hidden', async ({
@@ -175,10 +188,13 @@ test.describe('inspect', () => {
 		await expect(pose).toHaveAccessibleDescription(
 			/Skeletons · Robot pose · .+ · pose-1 · robot-1/
 		);
-		await expect(pose.locator('line')).toHaveCount(1);
-		await expect(pose.locator('ellipse')).toHaveCount(2);
-		await expect(marks.locator('text')).toHaveText('Robot · robot-1');
-		const glyph = marks.locator('[data-class-id="robot"] [data-glyph]');
+		await expect(pose.locator('[data-mark="edge"]')).toHaveCount(1);
+		await expect(pose.locator('circle[data-state="positioned"]')).toHaveCount(1);
+		await expect(pose.locator('path[data-state="occluded"]')).toHaveAttribute('fill', 'none');
+		const label = marks.locator('[data-class-id="robot"]');
+		await expect(label).toHaveText('Robot');
+		await expect(marks.locator('[data-glyph]')).toHaveCount(1);
+		const glyph = label.locator('[data-glyph]');
 		await expect(glyph).toHaveCount(1);
 		const boxShape = await glyph.getAttribute('data-glyph');
 		expect(boxShape).toBeTruthy();
@@ -186,14 +202,14 @@ test.describe('inspect', () => {
 		await panel.getByRole('checkbox', { name: 'Bounding boxes', exact: true }).uncheck();
 		await expect(marks.locator('[data-annotation-id="box-1"]')).toHaveCount(0);
 		await expect(marks).toBeInViewport();
-		await expect(marks.locator('text')).toHaveText('Robot · robot-1');
+		await expect(label).toHaveText('Robot');
 		await expect(glyph).toHaveCount(1);
 		await expect(glyph).toHaveAttribute('data-glyph', boxShape!);
 		await expect(glyph.locator('path')).toHaveAttribute('stroke', '#000000');
 		const symbol = await glyph.boundingBox();
-		const label = await marks.locator('text').boundingBox();
-		expect(symbol!.x + symbol!.width).toBeLessThan(label!.x);
-		await expect(pose.locator('ellipse')).toHaveCount(2);
+		const name = await label.locator('span').boundingBox();
+		expect(symbol!.x + symbol!.width).toBeLessThan(name!.x);
+		await expect(pose.locator('[data-mark="point"]')).toHaveCount(2);
 		await panel.getByRole('checkbox', { name: /Robot pose/ }).uncheck();
 		await expect(marks).toHaveCount(0);
 		await page.getByRole('button', { name: 'Hide images' }).click();
@@ -214,7 +230,9 @@ test.describe('inspect', () => {
 		await browse.click();
 		await images.getByRole('link', { name: 'frame_0001.png' }).click();
 		await expect(panel.getByRole('heading', { name: 'frame_0001.png' })).toBeFocused();
-		await expect(panel.getByLabel('Committed annotations').locator('line')).toHaveCount(1);
+		await expect(
+			panel.getByLabel('Committed annotations').locator('[data-mark="edge"]')
+		).toHaveCount(1);
 	});
 	test('overlay selection stays accurate while the image loads, fails and recovers', async ({
 		page

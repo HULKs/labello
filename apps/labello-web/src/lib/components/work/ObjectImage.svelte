@@ -1,6 +1,14 @@
 <script lang="ts">
 	import { ClassGlyph } from '#lib/components/ui/class-chip/index.js';
-	import { defaultClassColors, type RendererPalette } from '#lib/design/palette.js';
+	import {
+		defaultClassColors,
+		halo,
+		strokeStyles,
+		type RendererPalette
+	} from '#lib/design/palette.js';
+	import PoseMarks from '#lib/canvas/tools/pose/PoseMarks.svelte';
+	import { rectToScreen } from '#lib/canvas/transform.js';
+	import { inspectionLabels, inspectionMarks, tagHeight } from './inspection-marks.js';
 	import type { ToolFrame } from '#lib/canvas/types.js';
 	import type { InspectionAnnotations } from '#lib/api/contract.js';
 	import { untrack } from 'svelte';
@@ -63,21 +71,8 @@
 
 	offerViewportActions(controller, { source: () => source });
 
-	const labels = $derived.by(() => {
-		const groups = Map.groupBy(marks, (mark) =>
-			mark.objectGroupId ? 'group/' + mark.objectGroupId : 'mark/' + mark.annotationId
-		);
-		return [...groups.values()].flatMap((group) => {
-			const anchor =
-				group.find((mark) => mark.geometry.type === 'bounding_box') ??
-				group.find(
-					(mark) =>
-						mark.geometry.type === 'skeleton' &&
-						mark.geometry.geometry.keypoints.some((p) => p.point)
-				);
-			return anchor ? [anchor] : [];
-		});
-	});
+	const items = $derived(matches && source.original ? inspectionMarks(marks, source.original) : []);
+	const saved = $derived(palette?.strokes.saved ?? strokeStyles.saved);
 	const detailText = $derived(
 		source.detail === 'loading'
 			? copy.detail.loading
@@ -91,17 +86,6 @@
 	);
 </script>
 
-{#snippet classGlyph(mark: Mark, x: number, y: number)}
-	{@const entry = palette?.byId.get(mark.classId)}
-	<g aria-hidden="true" data-class-id={mark.classId} transform="translate({x} {y})">
-		<ClassGlyph
-			shape={entry?.glyph ?? 'circle'}
-			color={entry?.color ?? defaultClassColors[0]}
-			size={10}
-		/>
-	</g>
-{/snippet}
-
 <div class={cn('flex min-h-0 flex-col', className)} data-testid="object-image">
 	<Viewport
 		{controller}
@@ -111,117 +95,64 @@
 		class="min-h-0 flex-1"
 	>
 		{#snippet overlay(frame: ToolFrame)}
-			{#if source.phase === 'ready' && source.shows({ datasetId, imageId }) && marks.length}
-				{@const width = frame.image.width * frame.transform.scale}
-				{@const height = frame.image.height * frame.transform.scale}
-				<svg
-					role="group"
-					aria-label="Committed annotations"
-					class="absolute top-0 left-0 overflow-visible"
-					style:transform="translate({frame.transform.offsetX}px, {frame.transform.offsetY}px)"
-					style:width="{width}px"
-					style:height="{height}px"
-				>
-					{#each marks as mark, index (mark.annotationId)}
-						{@const entry = palette?.byId.get(mark.classId)}
-						{@const color = entry?.color ?? defaultClassColors[0]}
-						<g
-							role="img"
-							transform="scale({width} {height})"
-							data-annotation-id={mark.annotationId}
-							aria-label={entry?.name ?? mark.classId}
-							aria-describedby={id + '-mark-' + index}
-							stroke={color}
-							fill="none"
-							style:filter={mark.geometry.type === 'skeleton'
-								? 'drop-shadow(0 1px 1px black)'
-								: undefined}
-						>
-							<desc id={id + '-mark-' + index}>
-								{describe(mark)}
-							</desc>
-							<title>{entry?.name ?? mark.classId} · {mark.workflowId}</title>
-							{#if mark.geometry.type === 'bounding_box'}
-								{@const box = mark.geometry.geometry}
-								<rect
-									x={box.x}
-									y={box.y}
-									width={box.width}
-									height={box.height}
-									stroke="black"
-									stroke-width="4"
-									vector-effect="non-scaling-stroke"
-									aria-hidden="true"
-								/>
-								<rect
-									x={box.x}
-									y={box.y}
-									width={box.width}
-									height={box.height}
-									vector-effect="non-scaling-stroke"
-									stroke-width="2"
-								/>
-							{:else if mark.geometry.type === 'skeleton'}
-								{@const points = mark.geometry.geometry.keypoints}
-								{#each mark.edges ?? [] as edge (edge.from + ' ' + edge.to)}
-									{@const from = points.find((p) => p.name === edge.from)?.point}
-									{@const to = points.find((p) => p.name === edge.to)?.point}
-									{#if from && to}<line
-											x1={from.x}
-											y1={from.y}
-											x2={to.x}
-											y2={to.y}
-											vector-effect="non-scaling-stroke"
-											stroke-width="2"
-										/>{/if}
-								{/each}
-								{#each points as p (p.name)}
-									{#if p.point}<ellipse
-											cx={p.point.x}
-											cy={p.point.y}
-											rx={3 / width}
-											ry={3 / height}
-											fill={p.state === 'visible' ? color : 'none'}
-											vector-effect="non-scaling-stroke"
-											stroke-width="2"
-										/>{/if}
-								{/each}
-							{/if}
-						</g>
-					{/each}
-					{#each labels as mark (mark.annotationId)}
-						{@const point =
-							mark.geometry.type === 'bounding_box'
-								? mark.geometry.geometry
-								: mark.geometry.geometry.keypoints.find((p) => p.point)?.point}
-						{#if point}
-							{@const pose = mark.geometry.type === 'skeleton'}
-							{@const left = point.x * width + 6}
-							{@const baseline = Math.max(14, point.y * height - 5)}
-							{#if pose}{@render classGlyph(mark, left, baseline - 9)}{/if}
-							<text
-								aria-hidden="true"
-								x={left + (pose ? 14 : 0)}
-								y={baseline}
-								fill="white"
-								stroke="black"
-								stroke-width="3"
-								paint-order="stroke"
-								font-size="12"
+			{#if source.phase === 'ready' && matches && items.length}
+				<div role="group" aria-label="Committed annotations" class="absolute inset-0">
+					<svg class="absolute inset-0 size-full overflow-visible" focusable="false">
+						{#each items as item, index (item.mark.annotationId)}
+							{@const mark = item.mark}
+							{@const entry = palette?.byId.get(mark.classId)}
+							{@const color = entry?.color ?? defaultClassColors[0]}
+							<g
+								role="img"
+								data-annotation-id={mark.annotationId}
+								aria-label={entry?.name ?? mark.classId}
+								aria-describedby={id + '-mark-' + index}
 							>
-								{palette?.byId.get(mark.classId)?.name ?? mark.classId}{mark.objectGroupId
-									? ' · ' + mark.objectGroupId
-									: ''}
-							</text>{/if}
+								<desc id={id + '-mark-' + index}>{describe(mark)}</desc>
+								{#if 'rect' in item}
+									{@const rect = rectToScreen(item.rect, frame.transform)}
+									<rect {...rect} fill="none" stroke={halo} stroke-width={saved.halo} />
+									<rect
+										{...rect}
+										data-mark="outline"
+										fill={color}
+										fill-opacity={saved.fillOpacity}
+										stroke={color}
+										stroke-width={saved.stroke}
+									/>
+								{:else}
+									<PoseMarks
+										id={mark.annotationId}
+										slots={item.pose.slots}
+										template={item.pose}
+										transform={frame.transform}
+										{color}
+									/>
+								{/if}
+							</g>
+						{/each}
+					</svg>
+					{#each inspectionLabels(items, frame) as label (label.mark.annotationId)}
+						{@const entry = palette?.byId.get(label.mark.classId)}
+						<!-- The spacer shrinks first to keep the entire tag inside the right edge. -->
+						<div class="absolute inset-x-0 flex" style:top="{label.top}px" aria-hidden="true">
+							<div style:width="{label.left}px"></div>
+							<div
+								data-class-id={label.mark.classId}
+								class="flex max-w-[min(10rem,100%)] shrink-0 items-center gap-1 rounded-mark bg-black px-1.5 text-xs leading-none font-bold text-white"
+								style:height="{tagHeight}px"
+							>
+								<ClassGlyph
+									shape={entry?.glyph ?? 'circle'}
+									color={entry?.color ?? defaultClassColors[0]}
+									size={10}
+								/>
+								<span class="truncate">{entry?.name ?? copy.unknownClass}</span>
+							</div>
+						</div>
 					{/each}
-					<!-- Draw class marks last so an overlapping outline cannot hide a glyph. -->
-					{#each marks as mark (mark.annotationId)}
-						{#if mark.geometry.type === 'bounding_box'}
-							{@const box = mark.geometry.geometry}
-							{@render classGlyph(mark, box.x * width - 5, box.y * height - 5)}
-						{/if}
-					{/each}
-				</svg>{/if}
+				</div>
+			{/if}
 		{/snippet}
 		{#snippet status({ phase })}
 			<div class="absolute inset-0 grid place-items-center p-6 text-center">
