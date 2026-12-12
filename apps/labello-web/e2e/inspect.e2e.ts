@@ -538,7 +538,7 @@ test.describe('inspect', () => {
 		await tile.click();
 		await expect(tile).toHaveAttribute('aria-current', 'true');
 		await expect(tile.getByTestId('thumbnail-marks')).toHaveCount(0);
-		const frame = () => tile.evaluate((node) => getComputedStyle(node, '::after').boxShadow);
+		const frame = () => tile.evaluate((node) => getComputedStyle(node).boxShadow);
 		const selected = await frame();
 		expect(selected).not.toBe('none');
 		await results(page).getByRole('link', { name: 'frame_0002.png' }).press('Tab');
@@ -549,6 +549,64 @@ test.describe('inspect', () => {
 		expect(await frame()).toBe(selected);
 	});
 
+	test('selection and keyboard focus leave edge annotations visible on the last tile in a row', async ({
+		page
+	}) => {
+		await page.addInitScript(() => {
+			const send = window.fetch.bind(window);
+			window.fetch = async (input, init) => {
+				const response = await send(input, init);
+				if (
+					!(input instanceof Request) ||
+					!new URL(input.url).pathname.endsWith('/robots/inspect') ||
+					!response.ok
+				)
+					return response;
+				const data = (await response.json()) as InspectionPage;
+				data.items[2]!.preview = {
+					count: 3,
+					marks: [
+						{ kind: 'box', classId: 'robot', bounds: [0.03, 0.03, 0.94, 0.94] },
+						{ kind: 'box', classId: 'ball', bounds: [0, 0.25, 1, 0.5] },
+						{ kind: 'pose', classId: 'ball', points: [[0.5, 0.02, true]], edges: [] }
+					]
+				};
+				return Response.json(data);
+			};
+		});
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0002');
+		const tile = results(page).getByRole('link', { name: 'frame_0003.png' });
+		const canvas = tile.getByTestId('thumbnail-marks');
+		await expect(canvas).toBeVisible();
+		await expect
+			.poll(() =>
+				canvas.evaluate(
+					(c: HTMLCanvasElement) =>
+						c.getContext('2d')!.getImageData(Math.floor(c.width / 2), 1, 1, 1).data[3]
+				)
+			)
+			.toBe(255);
+		// Compare only complete image pixels. Fractional boundaries include the outer frame.
+		const rect = (await tile.boundingBox())!;
+		const x = Math.ceil(rect.x),
+			y = Math.ceil(rect.y);
+		const clip = {
+			x,
+			y,
+			width: Math.floor(rect.x + rect.width) - x,
+			height: Math.floor(rect.y + rect.height) - y
+		};
+		const pixels = () => page.screenshot({ clip, animations: 'disabled' });
+		const plain = await pixels();
+		await tile.click();
+		await expect(tile).toHaveAttribute('aria-current', 'true');
+		await expect(detail(page).getByRole('heading', { name: 'frame_0003.png' })).toBeVisible();
+		expect((await pixels()).equals(plain)).toBe(true);
+		await results(page).getByRole('link', { name: 'frame_0002.png' }).press('Tab');
+		await expect(tile).toBeFocused();
+		expect((await pixels()).equals(plain)).toBe(true);
+	});
+
 	test('gives the open image most of the space and remembers a resized list', async ({ page }) => {
 		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0003');
 		const panel = detail(page);
@@ -556,10 +614,11 @@ test.describe('inspect', () => {
 		const width = async (target: ReturnType<typeof results>) => (await target.boundingBox())!.width;
 		const handle = page.getByRole('separator', { name: 'Image list width' });
 		await expect(handle).toHaveAttribute('aria-valuenow', '346');
-		expect(await width(results(page))).toBe(346);
-		expect(await width(panel)).toBeGreaterThan(2.5 * (await width(results(page))));
+		const navigator = page.locator('#' + (await handle.getAttribute('aria-controls')));
+		expect(await width(navigator)).toBe(346);
+		expect(await width(panel)).toBeGreaterThan(2.5 * (await width(navigator)));
 		// The grip and rail share a column outside the list and image.
-		const list = (await results(page).boundingBox())!;
+		const list = (await navigator.boundingBox())!;
 		const bar = (await handle.boundingBox())!;
 		const image = (await panel.boundingBox())!;
 		expect(bar.width).toBe(24);

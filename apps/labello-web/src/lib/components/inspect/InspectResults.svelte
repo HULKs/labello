@@ -59,8 +59,10 @@
 	const total = $derived(win.total ?? 0);
 	const rail = $derived(hasScrubber(view, total));
 	const padding = $derived(width < 600 ? 8 : 16);
-	// Beside the image, the shared column supplies both halves of the gutter.
-	const trailing = $derived(beside ? 0 : rail ? railWidth : padding);
+	// Let outer focus rings paint into the shared rail's empty margin.
+	// Keep the tiles and the rail's pointer target strictly side by side.
+	const bleed = $derived(beside && rail ? gap : 0);
+	const trailing = $derived(beside ? bleed : rail ? railWidth : padding);
 	const inner = $derived(Math.max(0, width - padding - trailing));
 	const compactTable = $derived(view === 'table' && inner < 560);
 	// Use the original density as a target. The actual row breaks follow the images.
@@ -250,7 +252,9 @@
 		bind:clientWidth={width}
 		bind:clientHeight={height}
 		onscroll={scroll}
-		style:scroll-padding-top="{header}px"
+		style:scroll-padding-top="{header + gap}px"
+		style:margin-right="{-bleed}px"
+		style:padding-bottom={view === 'grid' ? gap + 'px' : undefined}
 		class={cn(
 			'h-full min-h-0 overflow-y-auto overscroll-contain [overflow-anchor:none]',
 			rail ? '[scrollbar-width:none]' : '[scrollbar-width:thin]'
@@ -303,10 +307,11 @@
 								aria-describedby={count ? listId + '-marks-' + index : undefined}
 								data-image-id={tile.imageId}
 								class={cn(
-									'group relative flex size-full flex-col overflow-hidden rounded-[3px]',
-									beside ? 'outline-offset-[-2px]' : 'outline-offset-2',
+									'group relative flex size-full flex-col overflow-hidden',
+									view === 'grid' ? 'outline-offset-0' : 'rounded-[3px] focus-inset',
 									view === 'grid' ? 'bg-lb-raised' : 'justify-center border-b border-lb-rule px-2',
-									selected === tile.imageId && (beside ? 'selected-tile' : 'ring-2 ring-lb-signal')
+									selected === tile.imageId &&
+										(view === 'grid' ? 'selected-tile' : 'ring-2 ring-lb-signal')
 								)}
 							>
 								<!-- eslint-enable svelte/no-navigation-without-resolve -->
@@ -415,20 +420,15 @@
 </div>
 
 <style>
-	/* Keep selection inside the clipped scroller. Keyboard focus adds a
-	   separate light frame with a dark gap, even on a matching class color. */
-	.selected-tile::after {
-		content: '';
-		position: absolute;
-		inset: 0;
-		border-radius: inherit;
-		pointer-events: none;
-		box-shadow: inset 0 0 0 2px var(--lb-signal);
+	/* Both frames fit in the five-pixel gap, leaving every image pixel clear. */
+	.selected-tile {
+		box-shadow: 0 0 0 2px var(--lb-signal);
 	}
-	.selected-tile:focus-visible::after {
+	.selected-tile:focus-visible {
 		box-shadow:
-			inset 0 0 0 2px var(--lb-signal),
-			inset 0 0 0 4px black,
-			inset 0 0 0 6px white;
+			0 0 0 2px var(--lb-signal),
+			0 0 0 3px var(--lb-ground);
+		outline: 2px solid var(--lb-ink);
+		outline-offset: 3px;
 	}
 </style>
