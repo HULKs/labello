@@ -95,17 +95,39 @@ function caption(data: Report, frame: Report['captures'][number]) {
 
 function gallery(data: Report) {
 	const columns = data.captures[0]?.side === 'before' ? 2 : 1;
-	const items = data.captures.map((frame) => {
-		const label = caption(data, frame);
-		const media = frame.file.endsWith('.png')
-			? `<a href="${frame.file}"><img src="${frame.file}" alt="${label}"></a>`
-			: `<video controls muted src="${frame.file}" aria-label="${label}"></video>`;
-		return `<figure><figcaption>${label}</figcaption>${media}</figure>`;
-	});
+	const title = data.area[0]!.toUpperCase() + data.area.slice(1);
+	const revisions = data.captures
+		.slice(0, columns)
+		.map(({ side, revision }) => `<p>${side} <code>${revision}</code></p>`);
+	const sections = [];
+	for (let i = 0; i < data.captures.length; i += columns) {
+		const { description, viewport, dpr, zoom } = data.captures[i]!;
+		const items = data.captures.slice(i, i + columns).map((frame) => {
+			const side = frame.side === 'before' ? 'Before' : 'After';
+			const label = `${side} — ${description}`;
+			const media = frame.file.endsWith('.png')
+				? `<a href="${frame.file}"><img src="${frame.file}" alt="${label}"></a>`
+				: `<video controls muted preload="metadata" src="${frame.file}" aria-label="${label}"></video>`;
+			return `<figure><figcaption>${side} <code>${frame.revision.slice(0, 8)}</code></figcaption>${media}</figure>`;
+		});
+		sections.push(`<section><h2>${description}</h2>
+<p>${viewport.width}×${viewport.height} at DPR ${dpr}, ${zoom}% zoom</p>
+<div class="${viewport.name}">${items.join('\n')}</div></section>`);
+	}
 	return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Labello · ${data.area}</title>
-<style>body{background:#121216;color:#fafafa;font:16px/1.5 system-ui;margin:2vw}main{display:grid;grid-template-columns:repeat(${columns},minmax(0,1fr));gap:2vw}figure{margin:0;overflow-wrap:anywhere}figcaption{margin-bottom:1em}img,video{width:100%;max-height:85vh;object-fit:contain}@media(max-width:700px){main{display:block}figure{margin-bottom:2em}}</style>
-<h1>Labello · ${data.area} · synthetic scenarios</h1><main>${items.join('\n')}</main></html>\n`;
+<title>Labello · ${title}</title>
+<style>
+body{background:#141517;color:#ececee;font:16px/1.5 "Atkinson Hyperlegible Next",system-ui,sans-serif;margin:clamp(16px,3vw,48px)}
+h1,h2,p,figure{margin:0}h2{font-size:1.2rem}p,code{color:#a6a9b0;overflow-wrap:anywhere}
+summary{cursor:pointer;color:#8cb6ff;padding-block:10px}:focus-visible{outline:3px solid #8cb6ff;outline-offset:3px}
+section{margin-block:2rem}div{display:grid;grid-template-columns:repeat(${columns},minmax(0,1fr));gap:1.5rem;margin-top:1rem}
+.phone{max-width:${columns * 414}px;margin-inline:auto}figcaption{padding:0.5rem 0.75rem;background:#27282c}
+a,img,video{display:block;width:100%}img,video{outline:1px solid #35373c;outline-offset:-1px}
+@media(max-width:700px){div{grid-template-columns:minmax(0,1fr)}.phone{max-width:390px}}
+</style>
+<h1>${title}</h1><p>Labello synthetic scenario ${data.scenario} in Chromium ${data.browserVersion}</p>
+<details><summary>Full revisions</summary>${revisions.join('')}</details>
+<main>${sections.join('\n')}</main></html>\n`;
 }
 
 // Derive every pair and filename from the journey, never from input JSON.
@@ -127,16 +149,24 @@ export function finish(
 	]);
 	if (base) {
 		const prefix = hostedBase(base);
-		const links = data.captures.map(
-			(frame) => `- [${caption(data, frame)}](${prefix}/${frame.file})`
-		);
+		const visualEvidence = data.captures.map((frame) => ({
+			file: frame.file,
+			revision: frame.revision,
+			caption: caption(data, frame),
+			url: `${prefix}/${frame.file}`,
+			sha256: frame.sha256
+		}));
+		const links = visualEvidence.map(({ caption, url }) => `- [${caption}](${url})`);
 		outputs.set('PR.md', links.join('\n') + '\n');
+		outputs.set('visualEvidence.json', JSON.stringify(visualEvidence, null, 2) + '\n');
 	}
 	const files = readdirSync(directory);
+	// Hosted metadata may be added once, as a pair, after reviewing the media.
+	assert(files.includes('PR.md') === files.includes('visualEvidence.json'));
 	const expected = new Set([...outputs.keys(), ...data.captures.map((frame) => frame.file)]);
 	assert(files.every((file) => expected.has(file)));
 	for (const [file, content] of outputs) {
-		if (verify && (file !== 'PR.md' || files.includes(file))) {
+		if (verify && (file === 'index.html' || file === 'evidence.json' || files.includes(file))) {
 			assert(read(directory, file).toString() === content);
 		} else {
 			writeFileSync(join(directory, file), content, { flag: 'wx' });

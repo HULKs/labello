@@ -23,6 +23,7 @@
 		"check:bundle": "node scripts/check-production-bundle.mjs",
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",
+		"pretest:unit": "node --experimental-strip-types --test e2e/visual/report.test.ts",
 		"test:unit": "python3 scripts/test-ports.py LABELLO_VITEST_API_PORT -- vitest run",
 		"test:e2e": "python3 scripts/test-ports.py LABELLO_E2E_SCENARIO_PORT -- playwright test",
 		"test:e2e:live": "python3 scripts/test-ports.py LABELLO_E2E_WEB_PORT LABELLO_E2E_API_PORT -- playwright test --config playwright.live.config.ts"

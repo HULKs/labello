@@ -882,8 +882,14 @@ npm run evidence -- verify inspect --before "$BEFORE" --dir "$BUNDLE" --base-url
 ```
 
 Supply a reviewer-accessible HTTPS directory as `PUBLIC_BASE` to write
-`PR.md` with direct links. Use a DNS hostname and simple path segments without
-credentials, queries or fragments. The option also works during capture.
+`PR.md` with direct links and `visualEvidence.json` with the corresponding
+[PR evidence rows](../../docs/verification.md#local-evidence-record). For
+a verified PR head, copy only the reviewed media to `visual/` beside the
+private PR draft and use those rows in its `visualEvidence` array. The PR
+record requires the exact comparison base and head. Keep the capture manifest
+separate from the draft even though both files are named `evidence.json`.
+Use a DNS hostname and simple path segments without credentials, queries or
+fragments. The option also works during capture.
 Repeat it with the same value when verifying a bundle with Markdown.
 Verification rejects stale commits, missing or extra files, changed hashes,
 mismatched pair metadata and inconsistent gallery or link text. The hashes
@@ -894,8 +900,8 @@ for [sensitive content](../../docs/operations.md#redaction), host only approved
 synthetic media under the generated filenames, describe the change alongside
 the links and check each published link as required by the
 [PR evidence rules](../../docs/verification.md#visual-evidence-in-pull-requests).
-The runner is opt-in. Test report generation without a browser with
-`node --experimental-strip-types --test e2e/visual/report.test.ts`.
+Capturing is opt-in. The report tests run before `npm run test:unit`.
+Run them alone without a browser with `npm run pretest:unit`.
 
 ## Scenarios
 

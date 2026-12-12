@@ -43,8 +43,27 @@ await test('rechecks the pair before generating hosted links for the gallery fil
 	assert(markdown.includes(host + '/after-inspect-desktop-motion.webm'));
 	assert(markdown.includes('390×844 · DPR 3 · 100% zoom'));
 	assert(!markdown.includes(directory));
-	assert(!readFileSync(join(directory, 'index.html'), 'utf8').includes(host));
+	const gallery = readFileSync(join(directory, 'index.html'), 'utf8');
+	assert(!gallery.includes(host));
+	assert.equal(gallery.match(/<section>/g)?.length, 5);
+	assert.equal(gallery.match(/<figure>/g)?.length, 10);
+	const rows = JSON.parse(readFileSync(join(directory, 'visualEvidence.json'), 'utf8')) as {
+		file: string;
+		caption: string;
+		sha256: string;
+		url: string;
+		revision: string;
+	}[];
+	assert.equal(rows.length, 10);
+	for (const item of rows) {
+		assert(markdown.includes(`[${item.caption}](${item.url})`));
+		assert.equal(item.url, host + '/' + item.file);
+		assert.equal(item.revision, pair[item.file.startsWith('before-') ? 0 : 1]!.revision);
+		assert.match(item.sha256, /^[0-9a-f]{64}$/);
+	}
 	assert.throws(() => finish(directory, 'inspect', pair, host + '/other'));
+	rmSync(join(directory, 'visualEvidence.json'));
+	assert.throws(() => finish(directory, 'inspect', pair, host));
 });
 
 await test('rejects stale commits, wrong scenarios, duplicate revisions and missing sides', (t) => {
