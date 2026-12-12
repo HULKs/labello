@@ -123,7 +123,7 @@ All roles rank the same full-coverage images using enabled workflows and
 completion evidence. A lease is a sign of activity, never completion.
 
 1. Prefer an Overview that can finish the entire image. Within full coverage,
-   leave blocked images and work that would use the only independent Overview
+   leave blocked images and work that would use an indispensable Overview
    reviewer for later when another choice exists.
 2. Prefer the leading 32 unblocked images. Order them by fewest remaining
    workflows, estimated reviewer capacity, then lowest combined effort. Count
@@ -136,17 +136,20 @@ completion evidence. A lease is a sign of activity, never completion.
    advance it. Claims outside the leading set remain available. Excluded
    coverage comes last.
 
-Review capacity uses current grants and contributions. An independent reviewer
-needed for a specific Object cannot also be counted on for Overview. Capacity
-is an estimate of whether work can finish, not a reservation or an access
-decision. The ordinary independence and fallback checks still apply.
+Review capacity uses current grants and contributions. Each remaining approval
+workflow needs a different noncontributor for Overview. Reviewers who handle
+Objects become contributors, so they cannot also cover those Overviews.
+If only one reviewer can be spared, that person must be eligible for every
+pending Object. Capacity estimates whether work can finish. It does not
+reserve reviewers or decide access. The ordinary independence and fallback
+checks still apply.
 
 Annotation and review have separate rankings. Suggestions and the
 [focus score](scoring.md) sample the first eight distinct unreserved images
 in claim order **per pass**. Each contributes `1 / 4^(d-1)` for `d` remaining
 workflows, divided by its remaining items in the current role. Annotation
 requiring approval contributes half as much. A nonterminal image outside
-the leading set, or one that would use the last independent reviewer, has
+the leading set, or one that would use an indispensable Overview reviewer, has
 half weight. Blocked images and those outside full coverage have zero weight.
 The sample excludes live leases on the same workflow and image. Different
 workers can still hold independent objects.

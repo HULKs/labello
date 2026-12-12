@@ -311,25 +311,39 @@ impl ImageState {
             })
     }
 
-    /// A reviewer needed for an Object will become an image contributor and
-    /// cannot be saved for Overview. None means some object has no reviewer.
-    pub fn required_object_reviewers<'a>(
+    /// Reserve distinct noncontributors for all Overviews on this image.
+    /// Each known Object excludes only its author, so any two remaining
+    /// reviewers can cover all Objects between them. With only one slot,
+    /// the same person must be eligible for every Object and leave enough
+    /// noncontributors for Overview. No exceptions are assumed.
+    pub fn review_capacity(
         &self,
         pending: &[ReviewTarget],
-        reviewers: impl Iterator<Item = &'a UserId> + Clone,
-    ) -> Option<std::collections::BTreeSet<&'a UserId>> {
-        let mut required = std::collections::BTreeSet::new();
-        for target in pending {
-            let item = WorkflowItem::from_review_target(target);
-            let mut eligible = reviewers
-                .clone()
-                .filter(|user| self.workflow_independent_reviewer(&item, target, user));
-            let first = eligible.next()?;
-            if eligible.next().is_none() {
-                required.insert(first);
-            }
+        overviews: usize,
+        reviewers: &std::collections::BTreeSet<UserId>,
+    ) -> ReviewCapacity {
+        let independent = reviewers.difference(&self.workflow_contributors).count();
+        let needs_every_independent_reviewer = overviews > 0 && independent <= overviews;
+        let can_finish = independent >= overviews
+            && (pending.is_empty()
+                || match reviewers.len() - overviews {
+                    0 => false,
+                    1 => reviewers.iter().any(|user| {
+                        (!needs_every_independent_reviewer
+                            || self.workflow_contributors.contains(user))
+                            && pending.iter().all(|target| {
+                                self.object_review_author(target)
+                                    .is_some_and(|author| author != user)
+                            })
+                    }),
+                    _ => pending
+                        .iter()
+                        .all(|target| self.object_review_author(target).is_some()),
+                });
+        ReviewCapacity {
+            can_finish,
+            needs_every_independent_reviewer,
         }
-        Some(required)
     }
 
     pub fn workflow_independent_reviewer(
@@ -341,9 +355,14 @@ impl ImageState {
         if *item == WorkflowItem::Overview {
             return !self.workflow_contributors.contains(user);
         }
+        self.object_review_author(target)
+            .is_some_and(|author| author != user)
+    }
+
+    fn object_review_author(&self, target: &ReviewTarget) -> Option<&UserId> {
         match target {
             ReviewTarget::AnnotationVersion { annotation_id, .. } => {
-                self.current_annotation(annotation_id).is_some_and(|a| {
+                self.current_annotation(annotation_id).map(|a| {
                     // A partial contributor is eligible; confirmation owns final authorship.
                     self.assignments
                         .iter()
@@ -360,7 +379,6 @@ impl ImageState {
                                 })
                         })
                         .map_or(&a.author_user_id, |assignment| &assignment.assigned_to)
-                        != user
                 })
             }
             ReviewTarget::MigrationDisposition {
@@ -370,9 +388,8 @@ impl ImageState {
             } => self
                 .migration_authors
                 .get(task_id)
-                .and_then(|items| items.get(object_group_id))
-                .is_some_and(|author| author != user),
-            _ => false,
+                .and_then(|items| items.get(object_group_id)),
+            _ => None,
         }
     }
 

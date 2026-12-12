@@ -16,6 +16,13 @@ mod tests;
 pub const DEFAULT_WORKFLOW_HISTORY_DEPTH: usize = 5;
 pub const MAX_WORKFLOW_HISTORY_DEPTH: usize = 100;
 
+/// Independent review feasibility across the remaining workflows on one image.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReviewCapacity {
+    pub can_finish: bool,
+    pub needs_every_independent_reviewer: bool,
+}
+
 /// Completion order within an already selected queue. Image ID breaks ties.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ClaimRank {

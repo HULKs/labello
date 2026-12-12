@@ -127,3 +127,77 @@ async fn queue_diagnostics_reserve_an_independent_overview_and_preserve_fallback
     assert_eq!(counts.mean_completion_seconds, None);
     assert_eq!(counts.median_assignment_to_completion_seconds, None);
 }
+
+#[tokio::test]
+async fn queue_diagnostics_and_claims_share_capacity_across_submitted_workflows() {
+    let (_temp, repo, task, users) =
+        crate::assignment::tests::annotation_repo(2, &["a", "b", "c", "d"]).await;
+    let mut metadata = repo.load_dataset().await.unwrap();
+    let mut peer = metadata.tasks[0].clone();
+    peer.task_id = "second".into();
+    metadata.tasks.push(peer.clone());
+    repo.save_dataset(&metadata).await.unwrap();
+    for (image, other, author) in [("img_0", "img_1", &users[0]), ("img_1", "img_0", &users[3])] {
+        seed(&repo, &task, author, image, "box").await;
+        for (task_id, variant) in [
+            (task.clone(), WorkflowVariant::Objects),
+            (task.clone(), WorkflowVariant::Overview),
+            (peer.task_id.clone(), WorkflowVariant::Overview),
+        ] {
+            let item = repo
+                .claim_workflow_item(
+                    author,
+                    &WorkflowSelection {
+                        task_id,
+                        variant,
+                        kind: AssignmentKind::Annotation,
+                    },
+                    &[WorkflowItemRef {
+                        image_id: other.into(),
+                        item: WorkflowItem::Overview,
+                    }],
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(item.image_id.as_str(), image);
+            repo.display_workflow_item(author, context(&item))
+                .await
+                .unwrap();
+            repo.apply_annotation_batch(author, context(&item), vec![], true)
+                .await
+                .unwrap();
+        }
+    }
+
+    // A cannot review their own Object. B and C are both needed for
+    // img_0's Overviews, while A can review D's Object on img_1.
+    for (count, blocked) in [(2, 2), (3, 1), (4, 0), (3, 1)] {
+        for (i, grant) in metadata.role_assignments.iter_mut().enumerate() {
+            if i < count {
+                grant.roles.insert(DatasetRole::Reviewer);
+            } else {
+                grant.roles.remove(&DatasetRole::Reviewer);
+            }
+        }
+        repo.save_dataset(&metadata).await.unwrap();
+        let counts = sample(&repo).await;
+        assert_eq!(counts.awaiting_review_images, 2);
+        assert_eq!(counts.last_review_images, 0);
+        assert_eq!(counts.review_capacity_blocked_images, blocked);
+    }
+    let item = repo
+        .claim_workflow_item(
+            &users[1],
+            &WorkflowSelection {
+                task_id: task,
+                variant: WorkflowVariant::Objects,
+                kind: AssignmentKind::Review,
+            },
+            &[],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(item.image_id.as_str(), "img_1");
+}

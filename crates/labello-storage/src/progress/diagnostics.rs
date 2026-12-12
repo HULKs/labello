@@ -136,9 +136,8 @@ impl Projection {
                 .min()
                 .and_then(|start| seconds(start, end));
         }
-        let mut required = BTreeSet::new();
+        let mut pending_objects = Vec::new();
         let mut reviews = 0;
-        let mut needs_objects = false;
         for (index, (workflow, pair)) in workflows.iter().zip(pairs).enumerate() {
             let task = &workflow.task;
             let id = &task.task_id;
@@ -155,14 +154,6 @@ impl Projection {
                         continue;
                     };
                     reviews += 1;
-                    needs_objects |= !pending.is_empty();
-                    if let Some(users) =
-                        state.required_object_reviewers(&pending, self.reviewers.iter())
-                    {
-                        required.extend(users);
-                    } else {
-                        facts.capacity_blocked = true;
-                    }
                     if pending.is_empty() && targets.len() == 1 {
                         earliest(&mut facts.overview_since, submitted);
                     }
@@ -171,7 +162,7 @@ impl Projection {
                 Pair::Label => None,
                 _ => continue,
             };
-            let Some(wait) = QueueWait::for_task(
+            let wait = QueueWait::for_task(
                 state,
                 index,
                 task,
@@ -179,14 +170,19 @@ impl Projection {
                 &self.reviewers,
                 self.has_annotator,
                 self.created,
-            ) else {
+            );
+            let review = pending.is_some();
+            if let Some(objects) = pending {
+                pending_objects.extend(objects);
+            }
+            let Some(wait) = wait else {
                 continue;
             };
             facts.waits.push(wait);
             if wait.overview
-                && let Some(at) = last_object_confirmation(state, events, id, pending.is_some())
+                && let Some(at) = last_object_confirmation(state, events, id, review)
             {
-                let since = if pending.is_some() {
+                let since = if review {
                     at.max(state.task_states[id].updated_at)
                 } else {
                     at
@@ -195,8 +191,9 @@ impl Projection {
             }
         }
         if reviews > 0 {
-            facts.capacity_blocked |= (needs_objects && self.reviewers.len() <= reviews)
-                || !independent_path(state, &required, reviews, &self.reviewers);
+            facts.capacity_blocked = !state
+                .review_capacity(&pending_objects, reviews, &self.reviewers)
+                .can_finish;
             facts.blocked = remaining == 1 && facts.capacity_blocked;
         }
         if facts != ImageFacts::default() {
@@ -395,23 +392,6 @@ fn last_object_confirmation(
         .map(|e| e.timestamp)
 }
 
-/// Every still-pending object can be handled by any independent reviewer, but
-/// a reviewer who handles even one becomes a contributor to this entire image.
-/// A sole eligible reviewer for any object therefore cannot be held for Overview.
-fn independent_path(
-    state: &ImageState,
-    required: &BTreeSet<&UserId>,
-    overviews: usize,
-    reviewers: &BTreeSet<UserId>,
-) -> bool {
-    reviewers
-        .iter()
-        .filter(|user| !required.contains(user) && !state.workflow_contributors.contains(*user))
-        .take(overviews)
-        .count()
-        == overviews
-}
-
 // Keep a bounded, chronological suffix across images. A repeated replay of the
 // same append-only history replaces identical keys and cannot count a visit twice.
 const DISPLAY_LIMIT: usize = 4096;
@@ -588,11 +568,6 @@ mod tests {
     fn queue_diagnostics_keep_overview_free_for_all_pending_objects() {
         let mut state = ImageState::new("image".into());
         let task = TaskId::from("task");
-        let path = |state: &ImageState, pending: &[ReviewTarget], reviewers: &BTreeSet<UserId>| {
-            state
-                .required_object_reviewers(pending, reviewers.iter())
-                .is_some_and(|required| independent_path(state, &required, 1, reviewers))
-        };
         let reviewers = BTreeSet::from([UserId::from("a"), UserId::from("b")]);
         let mut pending = Vec::new();
         for author in ["a", "b"] {
@@ -608,10 +583,18 @@ mod tests {
                 disposition_version: 1,
             });
         }
-        assert!(!path(&state, &pending, &reviewers));
+        assert!(!state.review_capacity(&pending, 1, &reviewers).can_finish);
         state.workflow_contributors.insert("a".into());
-        assert!(!path(&state, &pending[..1], &reviewers));
-        assert!(path(&state, &pending[1..], &reviewers));
-        assert!(path(&state, &[], &reviewers));
+        assert!(
+            !state
+                .review_capacity(&pending[..1], 1, &reviewers)
+                .can_finish
+        );
+        assert!(
+            state
+                .review_capacity(&pending[1..], 1, &reviewers)
+                .can_finish
+        );
+        assert!(state.review_capacity(&[], 1, &reviewers).can_finish);
     }
 }

@@ -22,20 +22,20 @@ struct TeamKey {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ImageWork {
     key: TeamKey,
-    only_overview_reviewer: bool,
+    needed_for_overview: bool,
 }
 
 #[derive(Debug)]
 pub(in crate::assignment) struct CachedWork {
     config: blake3::Hash,
-    facts: Option<(TeamKey, Option<UserId>)>,
+    facts: Option<(TeamKey, bool)>,
 }
 
 pub(super) struct Schedule<'a> {
     metadata: &'a DatasetMetadata,
     config: blake3::Hash,
     tasks: Vec<(&'a TaskDefinition, Option<String>)>,
-    reviewers: Vec<&'a UserId>,
+    reviewers: BTreeSet<UserId>,
     leading: BTreeSet<(TeamKey, ImageId)>,
     at: Timestamp,
     user: Option<&'a UserId>,
@@ -48,7 +48,7 @@ pub(super) struct Priority {
     aging: Option<i64>,
     cannot_finish_now: bool,
     blocked: bool,
-    consumes_last_reviewer: bool,
+    consumes_needed_reviewer: bool,
     trailing: bool,
     team: TeamKey,
     pub item: ClaimRank,
@@ -61,7 +61,7 @@ impl Priority {
         // ordinary queue access, including fallback when no independent work exists.
         if self.blocked {
             rank.outside_full_coverage = true;
-        } else if self.consumes_last_reviewer || (self.trailing && self.cannot_finish_now) {
+        } else if self.consumes_needed_reviewer || (self.trailing && self.cannot_finish_now) {
             rank.remaining_items = rank.remaining_items.saturating_mul(2);
         }
         rank
@@ -108,7 +108,7 @@ impl<'a> Schedule<'a> {
                 .filter(|a| {
                     a.dataset_id == metadata.dataset_id && a.has_role(&DatasetRole::Reviewer)
                 })
-                .map(|a| &a.user_id)
+                .map(|a| a.user_id.clone())
                 .collect(),
             leading: BTreeSet::new(),
             at,
@@ -138,7 +138,7 @@ impl<'a> Schedule<'a> {
                 .lock()
                 .as_ref()
                 .filter(|entry| entry.config == self.config)
-                .map(|entry| entry.facts.clone())
+                .map(|entry| entry.facts)
         });
         let facts = if let Some(facts) = cached {
             facts
@@ -147,12 +147,12 @@ impl<'a> Schedule<'a> {
             if let Some(projection) = projection {
                 *projection.schedule.lock() = Some(CachedWork {
                     config: self.config,
-                    facts: facts.clone(),
+                    facts,
                 });
             }
             facts
         };
-        let Some((mut key, sole)) = facts else {
+        let Some((mut key, reserve_all)) = facts else {
             return Ok(None);
         };
         key.unclaimed = !state
@@ -167,7 +167,10 @@ impl<'a> Schedule<'a> {
         }
         Ok(Some(ImageWork {
             key,
-            only_overview_reviewer: sole.is_some() && sole.as_ref() == self.user,
+            needed_for_overview: reserve_all
+                && self.user.is_some_and(|u| {
+                    self.reviewers.contains(u) && !state.workflow_contributors.contains(u)
+                }),
         }))
     }
 
@@ -175,14 +178,13 @@ impl<'a> Schedule<'a> {
         &self,
         repo: &DatasetRepository,
         state: &ImageState,
-    ) -> StorageResult<Option<(TeamKey, Option<UserId>)>> {
+    ) -> StorageResult<Option<(TeamKey, bool)>> {
         let mut actionable = 0;
         let mut effort = 0;
         let mut blocked = false;
         let mut overviews = 0;
         let mut needs_object_review = false;
-        let mut missing_object_reviewer = false;
-        let mut required = BTreeSet::new();
+        let mut pending_objects = Vec::new();
         let mut waiting = Timestamp::MAX_UTC;
         for (task, digest) in &self.tasks {
             let id = &task.task_id;
@@ -206,14 +208,7 @@ impl<'a> Schedule<'a> {
                     continue;
                 };
                 effort += pending.len() + 1;
-                needs_object_review |= !pending.is_empty();
-                if let Some(needed) =
-                    state.required_object_reviewers(&pending, self.reviewers.iter().copied())
-                {
-                    required.extend(needed);
-                } else {
-                    missing_object_reviewer = true;
-                }
+                pending_objects.extend(pending);
             } else {
                 continue;
             }
@@ -236,34 +231,18 @@ impl<'a> Schedule<'a> {
                 self.user.map(|_| &self.tasks[0].0.task_id),
             )
             .await?;
-        let mut independent = self
-            .reviewers
-            .iter()
-            .copied()
-            .filter(|u| !state.workflow_contributors.contains(*u));
-        let first = independent.next();
-        let available = usize::from(first.is_some()) + independent.count();
-        let reserved = required
-            .iter()
-            .filter(|u| !state.workflow_contributors.contains(**u))
-            .count();
-        let sole = if overviews > 0 && available == 1 {
-            first.cloned()
-        } else {
-            None
-        };
+        let capacity = state.review_capacity(&pending_objects, overviews, &self.reviewers);
         let key = TeamKey {
             outside,
             blocked: blocked || remaining > actionable,
-            missing_review_capacity: available < overviews + reserved
-                || missing_object_reviewer
+            missing_review_capacity: !capacity.can_finish
                 || (needs_object_review && self.reviewers.len() <= overviews),
             effort,
             remaining,
             unclaimed: true,
             waiting_since: waiting.timestamp_millis(),
         };
-        Ok(Some((key, sole)))
+        Ok(Some((key, capacity.needs_every_independent_reviewer)))
     }
 
     pub fn priority(
@@ -280,7 +259,7 @@ impl<'a> Schedule<'a> {
             cannot_finish_now: !terminal,
             aging: self.oldest_first.then_some(key.waiting_since),
             blocked: key.blocked,
-            consumes_last_reviewer: work.only_overview_reviewer
+            consumes_needed_reviewer: work.needed_for_overview
                 && (*kind == AssignmentKind::Annotation || item.nonterminal_item),
             trailing: self
                 .leading

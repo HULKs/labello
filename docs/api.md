@@ -1014,9 +1014,10 @@ does not simulate live availability or grant a self-review exception.
 
 Across full-coverage images, `awaitingReviewImages` includes any submitted
 workflow. `reviewCapacityBlockedImages` estimates how many of those images
-lack independent capacity across the submitted workflows. It allows for
-reviewers needed by particular Objects and a distinct independent reviewer
-per pending Overview. Invalid targets cannot prove a shortage.
+lack independent capacity across the submitted workflows. It counts a distinct
+noncontributor per pending Overview and checks whether the remaining
+reviewers can cover every pending Object. Invalid targets cannot prove a
+shortage.
 `awaitingOverviewImages` counts images with one or more annotation or review
 Overviews open after Objects, including passes with no Objects and held work.
 
