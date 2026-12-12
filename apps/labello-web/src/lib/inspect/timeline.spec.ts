@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { timeline } from './timeline.js';
+import { anchoredScroll, timeline } from './timeline.js';
 
 const grid = { groups: [], header: 0, gap: 5 };
 
@@ -51,4 +51,25 @@ it('bounds extreme proportions and keeps all touch targets inside compact rows',
 			expect(layout.at(top, true)).toBeGreaterThanOrEqual(i);
 		}
 	}
+});
+
+it('keeps the selected tile center in the viewport as the filter bar disappears and the list narrows', () => {
+	const full = timeline(500, 1300, 160, grid);
+	const tile = full.position(137);
+	const center = 142 + 16 + tile.top + tile.height / 2 - 3200;
+	expect(center).toBeGreaterThan(200);
+	expect(center).toBeLessThan(800);
+	for (const width of [250, 330, 480]) {
+		const next = timeline(500, width, 105, grid).position(137);
+		const scroll = anchoredScroll(next, center - 56, 8, 0, 900);
+		expect(56 + 8 + next.top + next.height / 2 - scroll).toBeCloseTo(center);
+	}
+});
+
+it('keeps a reflowed tile below sticky headings and within the available height', () => {
+	const box = { top: 500, height: 100 };
+	expect(anchoredScroll(box, 10, 0, 44, 500)).toBe(456);
+	expect(anchoredScroll(box, 498, 0, 44, 500)).toBe(100);
+	expect(anchoredScroll(box, 40, 0, 44, 90)).toBe(456);
+	expect(anchoredScroll({ ...box, top: 0 }, 250, 8, 0, 500)).toBe(0);
 });

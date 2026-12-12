@@ -58,6 +58,25 @@ describe('ThumbnailLoader', () => {
 		expect(loader.states.get('a')?.kind).toBe('ready');
 	});
 
+	it('fetches visible tiles during a fling and retains ready neighbours without fetching new ones', async () => {
+		const { loader, calls, revoked } = harness({ concurrency: 2, cacheLimit: 1 });
+		loader.want(['a', 'b']);
+		calls[0]!.resolve(ok());
+		await settle();
+		loader.want(['b', 'c'], ['a', 'd']);
+		expect(calls[1]!.signal.aborted).toBe(false);
+		expect(calls.map(idOf)).toEqual(['a', 'b', 'c']);
+		calls[1]!.resolve(ok());
+		calls[2]!.resolve(ok());
+		await settle();
+		expect(loader.cached).toBe(3);
+		expect(revoked).toEqual([]);
+		expect(calls).toHaveLength(3);
+		loader.want(['c', 'd']);
+		expect(calls.map(idOf)).toEqual(['a', 'b', 'c', 'd']);
+		expect(loader.cached).toBe(1);
+	});
+
 	it('holds new thumbnails while the selected image is on its way', async () => {
 		const { loader, calls } = harness({ concurrency: 2 });
 		const main = loader.foregroundFetch('/api/main', { signal: new AbortController().signal });

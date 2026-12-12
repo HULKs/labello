@@ -21,6 +21,7 @@
 	} from '#lib/inspect/filters.js';
 	import { ImageSource } from '#lib/canvas/image-source.svelte.js';
 	import { PanelLeftClose, PanelLeftOpen, Images } from '@lucide/svelte';
+	import { hasScrubber } from '#lib/inspect/timeline.js';
 	import { InspectWindow } from '#lib/inspect/window.svelte.js';
 	import {
 		clampNavigator,
@@ -377,13 +378,16 @@
 	}
 	let choosing = false;
 	let imageTrigger = $state<HTMLButtonElement | null>(null);
-	function chooseImage(imageId: string) {
+	let openingCenter = $state<number>();
+	function chooseImage(imageId: string, center: number) {
+		openingCenter = !selected && split && location.view === 'grid' ? center : undefined;
 		choosing = imagesOpen;
 		setImagesOpen(false);
 		void openImage(imageId, !!selected);
 	}
 	$effect(() => {
 		if (drawerOwner && !imagesOpen) drawerOwner = undefined;
+		if (!beside) openingCenter = undefined;
 	});
 	const adminHeaders = $derived(
 		dataset.isAdmin
@@ -433,6 +437,8 @@
 					}
 				}
 				focusIndex={selected ? selectedIndex : restore ? returnIndex : -1}
+				openingCenter={beside ? openingCenter : undefined}
+				{beside}
 				{restore}
 				onrestore={() => (restore = undefined)}
 				{palette}
@@ -515,6 +521,7 @@
 		{/if}
 		{#if beside}
 			<NavigatorResizer
+				shared={hasScrubber(location.view, win.total)}
 				value={listWidth}
 				min={listBounds.min}
 				max={listBounds.max}

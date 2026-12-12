@@ -4,7 +4,7 @@
 	import type { ThumbnailLoader } from '#lib/inspect/thumbnails.svelte.js';
 	import type { InspectView } from '#lib/inspect/filters.js';
 	import type { InspectWindow } from '#lib/inspect/window.svelte.js';
-	import { timeline } from '#lib/inspect/timeline.js';
+	import { anchoredScroll, hasScrubber, timeline } from '#lib/inspect/timeline.js';
 	import { createRendererPalette, type RendererPalette } from '#lib/design/palette.js';
 	import { inspect as copy, formatCount } from '#lib/strings/en.js';
 	import { cn } from '#lib/utils.js';
@@ -25,6 +25,8 @@
 		palette = createRendererPalette([]),
 		showMarks = true,
 		focusIndex = -1,
+		openingCenter,
+		beside = false,
 		restore,
 		onrestore
 	}: {
@@ -33,7 +35,7 @@
 		view: InspectView;
 		selected: string | undefined;
 		hrefFor: (imageId: string) => string;
-		onopen: (imageId: string, event: MouseEvent) => void;
+		onopen: (imageId: string, center: number) => void;
 		adminCells?: Snippet<[InspectionTile]>;
 		adminHeaders?: readonly string[];
 		scrollTop?: number;
@@ -42,6 +44,8 @@
 		palette?: RendererPalette;
 		showMarks?: boolean;
 		focusIndex?: number;
+		openingCenter?: number;
+		beside?: boolean;
 		restore?: string;
 		onrestore?: () => void;
 	} = $props();
@@ -50,9 +54,11 @@
 	let width = $state(0),
 		height = $state(0);
 	const total = $derived(win.total ?? 0);
-	const rail = $derived(total > 24 && view === 'grid');
+	const rail = $derived(hasScrubber(view, total));
 	const padding = $derived(width < 600 ? 8 : 16);
-	const inner = $derived(Math.max(0, width - padding * 2 - (rail ? 44 : 0)));
+	// In split view the rail uses the resizer column. Otherwise its hit area
+	// includes the right gutter.
+	const inner = $derived(Math.max(0, width - padding - (rail && !beside ? 44 : padding)));
 	const compactTable = $derived(view === 'table' && inner < 560);
 	// Use the original density as a target. The actual row breaks follow the images.
 	const density = $derived(Math.max(1, Math.floor((inner + gap) / (inner < 560 ? 104 : 192))));
@@ -112,30 +118,6 @@
 	}
 	$effect(() => () => clearTimeout(timer));
 	$effect(() => {
-		const from = start,
-			to = end;
-		if (!width || !total) return;
-		if (moving) {
-			untrack(() => win.ensure(0, -1));
-			return;
-		}
-		const priority = current - 1;
-		untrack(() => win.ensure(from, to, priority));
-	});
-	$effect(() => {
-		if (!width) return;
-		const visible: string[] = [],
-			around: string[] = [];
-		if (view === 'grid' && !moving)
-			for (const i of indexes) {
-				const tile = win.tile(i);
-				if (!tile) continue;
-				if (i === current - 1) visible.unshift(tile.imageId);
-				else (i >= first && i <= last ? visible : around).push(tile.imageId);
-			}
-		untrack(() => thumbnails.want([...visible, ...around]));
-	});
-	$effect(() => {
 		if (scroller && width && total && Math.abs(scroller.scrollTop - scrollTop) > 1)
 			scroller.scrollTop = scrollTop;
 	});
@@ -160,7 +142,19 @@
 		scroll();
 		target = index + 1;
 	}
-	let previousLayout: typeof layout | undefined;
+	// Only the first layout of this keyed list inherits the click. A later
+	// catalog refresh or keyboard step has its own destination.
+	let initialCenter = untrack(() => openingCenter);
+	let previous:
+		| {
+				layout: typeof layout;
+				index: number;
+				inset: number;
+				top: number;
+				height: number;
+				header: number;
+		  }
+		| undefined;
 	$effect(() => {
 		const index = focusIndex;
 		const next = layout;
@@ -168,19 +162,62 @@
 		// carry a jump across reflows within the same result set.
 		if (!total) {
 			target = undefined;
-			previousLayout = undefined;
+			previous = undefined;
 			return;
 		}
-		if (!width || !height) return;
+		if (!width || !height || !scroller) return;
+		const node = scroller;
+		const top = node.getBoundingClientRect().top;
 		untrack(() => {
-			if (index >= 0) {
-				target = undefined;
-				reveal(index);
-			} else if (previousLayout && previousLayout !== next) {
-				seek(target === undefined ? previousLayout.at(scrollTop - inset) : target - 1);
+			// Keep the clicked row at its screen coordinate even as the filter bar
+			// disappears. On resize, follow the selection only while it is in view.
+			const sameSelection = previous?.index === index ? previous : undefined;
+			let center = initialCenter;
+			initialCenter = undefined;
+			if (sameSelection && index >= 0) {
+				const box = sameSelection.layout.position(index);
+				const y = sameSelection.inset + box.top - scrollTop;
+				if (y < sameSelection.height && y + box.height > sameSelection.header)
+					center = sameSelection.top + y + box.height / 2;
 			}
-			previousLayout = next;
+			if (index >= 0 && (!sameSelection || center !== undefined)) {
+				target = undefined;
+				if (center !== undefined) {
+					const box = next.position(index);
+					node.scrollTop = anchoredScroll(box, center - top, inset, header, height);
+					scrollTop = node.scrollTop;
+				} else reveal(index);
+			} else if (previous && previous.layout !== next) {
+				seek(
+					target === undefined
+						? previous.layout.at(scrollTop + previous.header - previous.inset)
+						: target - 1
+				);
+			}
+			previous = { layout: next, index, inset, top, height, header };
 		});
+	});
+	$effect(() => {
+		const from = start,
+			to = end;
+		if (!width || !total) return;
+		// The catalog page supplies ThumbHashes. Keep seeking even during a fling.
+		const priority = current - 1;
+		untrack(() => win.ensure(from, to, priority));
+	});
+	$effect(() => {
+		if (!width) return;
+		const visible: string[] = [],
+			around: string[] = [];
+		if (view === 'grid')
+			for (const i of indexes) {
+				const tile = win.tile(i);
+				if (!tile) continue;
+				if (i === current - 1) visible.unshift(tile.imageId);
+				else (i >= first && i <= last ? visible : around).push(tile.imageId);
+			}
+		if (moving) untrack(() => thumbnails.want(visible, around));
+		else untrack(() => thumbnails.want([...visible, ...around]));
 	});
 	// A compact drawer or a full-width grid can mount at a different
 	// row width. Focus only after the actual destination row is rendered.
@@ -199,7 +236,8 @@
 		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
 			return;
 		event.preventDefault();
-		onopen(tile.imageId, event);
+		const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		onopen(tile.imageId, box.top + box.height / 2);
 	}
 </script>
 
@@ -212,7 +250,7 @@
 		style:scroll-padding-top="{header}px"
 		class={cn(
 			'h-full min-h-0 overflow-y-auto overscroll-contain [overflow-anchor:none]',
-			rail && '[scrollbar-width:none]'
+			rail ? '[scrollbar-width:none]' : '[scrollbar-width:thin]'
 		)}
 		data-testid="inspect-results"
 	>
@@ -258,7 +296,7 @@
 								data-image-id={tile.imageId}
 								class={cn(
 									'group relative flex size-full flex-col overflow-hidden rounded-[3px] outline-offset-2',
-									view === 'grid' ? 'bg-lb-sunken' : 'justify-center border-b border-lb-rule px-2',
+									view === 'grid' ? 'bg-lb-raised' : 'justify-center border-b border-lb-rule px-2',
 									selected === tile.imageId && 'ring-2 ring-lb-signal'
 								)}
 							>
@@ -266,26 +304,15 @@
 								{#if view === 'grid'}
 									{#key tile.imageId}
 										<Preview
+											fileName={tile.fileName}
+											selected={selected === tile.imageId}
+											visible={index >= first && index <= last}
 											thumbnail={thumbnails.states.get(tile.imageId)}
 											preview={tile.preview}
 											{showMarks}
 											{palette}
 										/>
 									{/key}
-									<span
-										class={cn(
-											'absolute inset-x-0 bottom-0 flex items-center gap-1 bg-black/75 px-2 py-1 text-xs text-white group-hover:opacity-100 group-focus-visible:opacity-100',
-											selected !== tile.imageId && 'opacity-0'
-										)}
-									>
-										<span class="flex-1 truncate">{tile.fileName}</span>
-										{#if showMarks && tile.preview?.count}<span
-												aria-hidden="true"
-												class="font-bold tabular-nums"
-											>
-												{formatCount(tile.preview.count)}
-											</span>{/if}
-									</span>
 								{:else}
 									<span class="truncate text-base font-semibold">{tile.fileName}</span><span
 										class="truncate font-mono text-xs text-lb-muted"
@@ -294,7 +321,7 @@
 									</span>
 								{/if}
 							</a>
-						{:else}<span aria-hidden="true" class="block size-full rounded-[3px] bg-lb-sunken"
+						{:else}<span aria-hidden="true" class="block size-full rounded-[3px] bg-lb-edge/40"
 							></span>{/if}
 					</li>
 				{/each}
@@ -362,8 +389,9 @@
 		{/if}
 	</div>
 
-	{#if rail && layout.height > height}
+	{#if rail && layout.height + inset > height}
 		<Scrubber
+			shared={beside}
 			value={current}
 			max={total}
 			label={header

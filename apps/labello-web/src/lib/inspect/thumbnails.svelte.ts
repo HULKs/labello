@@ -63,6 +63,8 @@ export class ThumbnailLoader {
 	#scope: { userId: string; datasetId: string } | undefined;
 	/** Wanted image IDs, most important first. */
 	#wanted: string[] = [];
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- cache bookkeeping, never rendered
+	#rendered = new Set<string>();
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
 	#inFlight = new Map<string, AbortController>();
 	/** Ready URLs, oldest use first. */
@@ -100,9 +102,10 @@ export class ThumbnailLoader {
 
 	/**
 	 * The tiles the list shows, visible first. Requests for anything else are
-	 * aborted; a failed tile that left and came back is tried again.
+	 * aborted. During a fling keep rendered neighbours in memory without
+	 * starting new requests for them until the viewport settles.
 	 */
-	want(imageIds: readonly string[]): void {
+	want(imageIds: readonly string[], retainOnly: readonly string[] = []): void {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a local lookup, never rendered
 		const wanted = new Set(imageIds);
 		this.#wanted = [...wanted];
@@ -112,6 +115,8 @@ export class ThumbnailLoader {
 			this.#inFlight.delete(id);
 			this.states.delete(id);
 		}
+		for (const id of retainOnly) wanted.add(id);
+		this.#rendered = wanted;
 		for (const [id, state] of this.states) {
 			if (state.kind === 'failed' && !wanted.has(id)) this.states.delete(id);
 		}
@@ -152,6 +157,7 @@ export class ThumbnailLoader {
 		this.#ready.clear();
 		this.states.clear();
 		this.#wanted = [];
+		this.#rendered.clear();
 	}
 
 	#pump(): void {
@@ -207,14 +213,12 @@ export class ThumbnailLoader {
 		}
 	}
 
-	/** Keep at most max(cacheLimit, unique wanted count), without evicting rendered tiles. */
+	/** Keep at most max(cacheLimit, unique rendered count), without evicting rendered tiles. */
 	#evict(): void {
 		if (this.#ready.size <= this.#cacheLimit) return;
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a local lookup, never rendered
-		const shown = new Set(this.#wanted);
 		for (const [id, url] of this.#ready) {
 			if (this.#ready.size <= this.#cacheLimit) return;
-			if (shown.has(id)) continue;
+			if (this.#rendered.has(id)) continue;
 			this.#ready.delete(id);
 			this.states.delete(id);
 			this.#revokeUrl(url);
