@@ -17,20 +17,37 @@ test.describe('inspect', () => {
 		await expect(page).toHaveURL(/image=img-0003/);
 		const heading = detail(page).getByRole('heading', { name: 'frame_0003.png' });
 		await expect(heading).toBeFocused();
-		await detail(page).getByRole('button', { name: 'Image details' }).click();
+		const inspector = detail(page).getByRole('complementary', { name: 'Inspector' });
+		await expect(inspector).toHaveCount(0);
+		const zoom = detail(page).getByRole('button', { name: 'Zoom in' });
+		const before = await zoom.boundingBox();
+		await detail(page).getByRole('button', { name: 'Show inspector' }).press('Enter');
+		await expect(inspector).toBeVisible();
+		expect(await zoom.boundingBox()).toEqual(before);
+		await expect(inspector.getByRole('checkbox', { name: /Ball/ })).toHaveCount(0);
+		const overlays = inspector.getByRole('tab', { name: 'Overlays' });
+		await expect(overlays).toHaveAttribute('aria-selected', 'true');
+		await overlays.press('End');
+		await expect(inspector.getByRole('tab', { name: 'Image details' })).toBeFocused();
 		await expect(detail(page).getByRole('heading', { name: 'Workflow status' })).toBeVisible();
 		await expect(
 			detail(page)
 				.getByRole('region', { name: 'Workflow status' })
 				.getByText('Robot pose', { exact: true })
 		).toBeVisible();
-		await detail(page).getByRole('button', { name: 'History' }).click();
+		await detail(page).getByRole('tab', { name: 'History' }).click();
 		await expect(
 			detail(page).getByRole('list', { name: 'History' }).getByRole('listitem').first()
 		).toBeVisible();
 
 		await page.keyboard.press('j');
 		await expect(detail(page).getByRole('heading', { name: 'frame_0004.png' })).toBeVisible();
+		await expect(inspector.getByRole('tab', { name: 'History' })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
+		await detail(page).getByRole('button', { name: 'Hide inspector' }).click();
+		await expect(inspector).toHaveCount(0);
 		await page.keyboard.press('k');
 		await page.keyboard.press('k');
 		await expect(detail(page).getByRole('heading', { name: 'frame_0002.png' })).toBeVisible();
@@ -38,6 +55,42 @@ test.describe('inspect', () => {
 		await detail(page).getByRole('button', { name: 'Close image' }).click();
 		await expect(detail(page)).toHaveCount(0);
 		await expect(results(page).getByRole('link', { name: 'frame_0002.png' })).toBeFocused();
+	});
+
+	test('anchors the clicked tile across split and resize, then allows independent scrolling', async ({
+		page
+	}) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
+		const tile = results(page).getByRole('link', { name: 'frame_0018.png' });
+		await expect(tile).toBeInViewport({ ratio: 1 });
+		const center = () =>
+			tile.evaluate((node) => {
+				const box = node.getBoundingClientRect();
+				return box.top + box.height / 2;
+			});
+		const y = await center();
+		await tile.click();
+		const viewer = detail(page);
+		const overlay = viewer.getByRole('group', { name: 'Committed annotations' });
+		await expect(overlay).toBeVisible();
+		await expect.poll(async () => Math.abs((await center()) - y)).toBeLessThan(1);
+		const handle = page.getByRole('separator', { name: 'Image list width' });
+		await handle.press('Shift+ArrowRight');
+		await expect(handle).toHaveAttribute('aria-valuenow', '410');
+		await expect.poll(async () => Math.abs((await center()) - y)).toBeLessThan(1);
+		const slider = page.getByRole('slider', { name: 'Image position' });
+		const grip = (await handle.boundingBox())!,
+			track = (await slider.boundingBox())!;
+		expect(track.x).toBe(grip.x);
+		expect(track.y).toBeGreaterThanOrEqual(grip.y + grip.height);
+		await viewer.getByRole('button', { name: 'Load original detail' }).click();
+		const image = viewer.getByTestId('viewport').locator('img');
+		await expect(image).toHaveAttribute('data-quality', 'original');
+		await slider.press('End');
+		await expect(results(page).getByRole('link', { name: 'frame_0096.png' })).toBeInViewport();
+		await expect(tile).not.toBeInViewport();
+		await expect(image).toHaveAttribute('data-quality', 'original');
+		await expect(overlay.getByRole('img')).toHaveCount(2);
 	});
 
 	test('keeps the list position when Back closes the image and after leaving the route', async ({
@@ -127,7 +180,7 @@ test.describe('inspect', () => {
 	}) => {
 		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&image=img-0003');
 		const view = detail(page).getByTestId('viewport');
-		const head = view.locator('[data-annotation-id="pose-1"] ellipse').first();
+		const head = view.locator('[data-annotation-id="pose-1"] circle[data-slot="0"]');
 		await expect(head).toBeVisible();
 		const center = () =>
 			head.evaluate((node) => {
@@ -135,16 +188,29 @@ test.describe('inspect', () => {
 				return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 			});
 		const before = await center();
+		expect((await head.boundingBox())!.width).toBeCloseTo(13, 1);
 		await page.mouse.move(before.x, before.y);
 		await page.mouse.wheel(0, -500);
 		await page.mouse.wheel(0, -500);
 		await expect(view).toHaveAttribute('data-zoom', '48');
 		const after = await center();
+		expect((await head.boundingBox())!.width).toBeCloseTo(13, 1);
 		expect(after.x).toBeCloseTo(before.x, 1);
 		expect(after.y).toBeCloseTo(before.y, 1);
 		const image = (await view.locator('img').boundingBox())!;
 		expect(after.x).toBeCloseTo(image.x + 0.38 * image.width, 1);
 		expect(after.y).toBeCloseTo(image.y + 0.3 * image.height, 1);
+
+		// With the box edges out of view, the label follows the head and flips inside the viewport.
+		const bounds = (await view.boundingBox())!;
+		const corner = { x: bounds.x + bounds.width - 12, y: bounds.y + 12 };
+		await page.mouse.down({ button: 'middle' });
+		await page.mouse.move(corner.x, corner.y);
+		await page.mouse.up({ button: 'middle' });
+		expect((await center()).x).toBeCloseTo(corner.x, 1);
+		const label = view.locator('[data-class-id="robot"]');
+		await expect(label).toBeInViewport({ ratio: 1 });
+		expect((await label.boundingBox())!.y).toBeGreaterThan(corner.y + 5);
 	});
 
 	test('detail overlays keep a group label and the projected edges as layers are hidden', async ({
@@ -158,25 +224,28 @@ test.describe('inspect', () => {
 		await expect(pose).toHaveAccessibleDescription(
 			/Skeletons · Robot pose · .+ · pose-1 · robot-1/
 		);
-		await expect(pose.locator('line')).toHaveCount(1);
-		await expect(pose.locator('ellipse')).toHaveCount(2);
-		await expect(marks.locator('text')).toHaveText('Robot · robot-1');
-		const glyph = marks.locator('[data-class-id="robot"] [data-glyph]');
+		await expect(pose.locator('[data-mark="edge"]')).toHaveCount(1);
+		await expect(pose.locator('circle[data-state="positioned"]')).toHaveCount(1);
+		await expect(pose.locator('path[data-state="occluded"]')).toHaveAttribute('fill', 'none');
+		const label = marks.locator('[data-class-id="robot"]');
+		await expect(label).toHaveText('Robot');
+		await expect(marks.locator('[data-glyph]')).toHaveCount(1);
+		const glyph = label.locator('[data-glyph]');
 		await expect(glyph).toHaveCount(1);
 		const boxShape = await glyph.getAttribute('data-glyph');
 		expect(boxShape).toBeTruthy();
-		await panel.getByText('Overlays', { exact: true }).click();
+		await panel.getByRole('button', { name: 'Show inspector' }).click();
 		await panel.getByRole('checkbox', { name: 'Bounding boxes', exact: true }).uncheck();
 		await expect(marks.locator('[data-annotation-id="box-1"]')).toHaveCount(0);
 		await expect(marks).toBeInViewport();
-		await expect(marks.locator('text')).toHaveText('Robot · robot-1');
+		await expect(label).toHaveText('Robot');
 		await expect(glyph).toHaveCount(1);
 		await expect(glyph).toHaveAttribute('data-glyph', boxShape!);
 		await expect(glyph.locator('path')).toHaveAttribute('stroke', '#000000');
 		const symbol = await glyph.boundingBox();
-		const label = await marks.locator('text').boundingBox();
-		expect(symbol!.x + symbol!.width).toBeLessThan(label!.x);
-		await expect(pose.locator('ellipse')).toHaveCount(2);
+		const name = await label.locator('span').boundingBox();
+		expect(symbol!.x + symbol!.width).toBeLessThan(name!.x);
+		await expect(pose.locator('[data-mark="point"]')).toHaveCount(2);
 		await panel.getByRole('checkbox', { name: /Robot pose/ }).uncheck();
 		await expect(marks).toHaveCount(0);
 		await page.getByRole('button', { name: 'Hide images' }).click();
@@ -184,10 +253,10 @@ test.describe('inspect', () => {
 		await page.getByRole('button', { name: 'Show images' }).click();
 		await expect(results(page)).toBeVisible();
 		await page.setViewportSize({ width: 390, height: 844 });
-		const modal = page.getByRole('dialog', { name: 'Overlays' });
+		const modal = page.getByRole('dialog', { name: 'Inspector' });
 		await expect(modal).toBeVisible();
 		await page.keyboard.press('Escape');
-		await expect(panel.getByRole('button', { name: 'Overlays' })).toBeFocused();
+		await expect(panel.getByRole('button', { name: 'Show inspector' })).toBeFocused();
 		const browse = page.getByRole('button', { name: 'Browse images' });
 		await browse.click();
 		const images = page.getByRole('dialog', { name: 'Images' });
@@ -197,7 +266,9 @@ test.describe('inspect', () => {
 		await browse.click();
 		await images.getByRole('link', { name: 'frame_0001.png' }).click();
 		await expect(panel.getByRole('heading', { name: 'frame_0001.png' })).toBeFocused();
-		await expect(panel.getByLabel('Committed annotations').locator('line')).toHaveCount(1);
+		await expect(
+			panel.getByLabel('Committed annotations').locator('[data-mark="edge"]')
+		).toHaveCount(1);
 	});
 	test('overlay selection stays accurate while the image loads, fails and recovers', async ({
 		page
@@ -228,7 +299,7 @@ test.describe('inspect', () => {
 		});
 		await results(page).getByRole('link', { name: 'frame_0003.png' }).click();
 		await expect.poll(() => preview.evaluate((control) => control.pending())).toBe(true);
-		await panel.getByText('Overlays', { exact: true }).click();
+		await panel.getByRole('button', { name: 'Show inspector' }).click();
 		const count = panel.getByText('2 of 2 annotations selected for display', { exact: true });
 		const marks = panel.getByRole('group', { name: 'Committed annotations' });
 		await expect(count).toBeVisible();
@@ -292,7 +363,8 @@ test.describe('inspect', () => {
 
 	test('returns to review after the image changed, keeping the reason', async ({ page }) => {
 		await page.goto('/datasets/robots/inspect?scenario=inspectStale&image=img-0002');
-		await detail(page).getByRole('button', { name: 'Image details' }).click();
+		await detail(page).getByRole('button', { name: 'Show inspector' }).click();
+		await detail(page).getByRole('tab', { name: 'Image details' }).click();
 		await expect(detail(page).getByRole('heading', { name: 'Workflow status' })).toBeVisible();
 		await page.getByRole('button', { name: 'Return to review' }).click();
 		const dialog = page.getByRole('dialog', { name: 'Return to review' });
@@ -392,7 +464,7 @@ test.describe('inspect', () => {
 		await expect(handle).toHaveAttribute('aria-valuenow', '346');
 		expect(await width(results(page))).toBe(346);
 		expect(await width(panel)).toBeGreaterThan(2.5 * (await width(results(page))));
-		// The handle has its own 44 px column beside, not over, the list and the image.
+		// The grip and rail share a column outside the list and image.
 		const list = (await results(page).boundingBox())!;
 		const bar = (await handle.boundingBox())!;
 		const image = (await panel.boundingBox())!;
@@ -444,9 +516,9 @@ for (const viewport of viewports) {
 			await expect(close).toBeVisible();
 			await expect(detail(page).getByRole('button', { name: 'Next image' })).toBeVisible();
 			expect(await page.evaluate(contentOverflow)).toBeLessThanOrEqual(0);
-			await detail(page).getByText('Overlays', { exact: true }).click();
+			await detail(page).getByRole('button', { name: 'Show inspector' }).click();
 			const controls =
-				viewport.width >= 1024 ? detail(page) : page.getByRole('dialog', { name: 'Overlays' });
+				viewport.width >= 1024 ? detail(page) : page.getByRole('dialog', { name: 'Inspector' });
 			await expect(controls.getByRole('checkbox', { name: /Robot pose/ })).toBeVisible();
 			await expect
 				.poll(() =>

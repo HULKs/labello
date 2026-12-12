@@ -78,7 +78,8 @@ const navigationKeys = new Set([
 	'PageUp',
 	'PageDown'
 ]);
-const overlayRoles = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+const menuOrDialog = '[role="dialog"], [role="alertdialog"], [role="menu"]';
+const overlayRoles = `${menuOrDialog}, [role="listbox"]`;
 const openModal = '[aria-modal="true"]:not([data-state="closed"])';
 
 /**
@@ -100,7 +101,12 @@ export function shortcutSuppression(
 		: undefined;
 	if (scopeAllows === false) return 'overlay';
 	if (scopeAllows === undefined) {
-		if (target?.closest(overlayRoles)) return 'overlay';
+		// The inline object list can delete its selection. Arrowing to a different
+		// option only focuses it, and drawers still own their shortcut scope.
+		const selection =
+			action.id === 'deleteObject' &&
+			target?.matches('[role="option"][aria-selected="true"][data-object-id]');
+		if (target?.closest(selection ? menuOrDialog : overlayRoles)) return 'overlay';
 		// Focus outside an open modal surface (it was lost to the body) still blocks.
 		if (typeof document !== 'undefined' && document.querySelector(openModal)) return 'overlay';
 	}
@@ -284,7 +290,8 @@ export class ActionRegistry {
 		const action = this.#match(chord);
 		if (!action || shortcutSuppression(event, action)) return false;
 		event.preventDefault();
-		this.activate(action.id);
+		// An edit can expose another selection before a held shortcut is released.
+		if (!event.repeat || action.id !== 'deleteObject') this.activate(action.id);
 		return true;
 	}
 

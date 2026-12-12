@@ -1,28 +1,52 @@
-import { thumbHashToRGBA } from 'thumbhash';
+import { thumbHashToAverageRGBA, thumbHashToRGBA } from 'thumbhash';
 import type { InspectionTile } from '#lib/api/contract.js';
 import { glyphPaths, defaultClassColors, type RendererPalette } from '#lib/design/palette.js';
 
-// Limit placeholder decoding to a small part of each frame. Fast thumbnails
-// and offscreen tiles cancel their queued work before it runs.
-const pending = new Set<() => void>();
-let frame: number | undefined;
-function paint() {
-	const until = performance.now() + 2;
-	for (const draw of pending) {
-		pending.delete(draw);
-		draw();
-		if (performance.now() >= until) break;
-	}
-	frame = pending.size ? requestAnimationFrame(paint) : undefined;
+// Paint the average color without waiting for a frame or a full decode.
+export function placeholderColor(hash: number[]) {
+	const { r, g, b, a } = thumbHashToAverageRGBA(hash);
+	return `rgb(${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)} / ${a})`;
 }
 
-export function drawPlaceholder(canvas: HTMLCanvasElement, hash: number[]) {
+// Spend a bounded part of each frame on visible tiles before overscan. Retain
+// decoded pixels only as long as their catalog page owns the hash.
+const decoded = new WeakMap<number[], ImageData>();
+const visible = new Set<() => void>();
+const around = new Set<() => void>();
+let frame: number | undefined;
+function paint() {
+	const until = performance.now() + 3;
+	for (const pending of [visible, around]) {
+		for (const draw of pending) {
+			pending.delete(draw);
+			draw();
+			if (performance.now() >= until) {
+				frame = requestAnimationFrame(paint);
+				return;
+			}
+		}
+	}
+	frame = undefined;
+}
+
+export function drawPlaceholder(canvas: HTMLCanvasElement, hash: number[], priority: boolean) {
 	const draw = () => {
-		const { w, h, rgba } = thumbHashToRGBA(hash);
-		canvas.width = w;
-		canvas.height = h;
-		canvas.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
+		let pixels = decoded.get(hash);
+		if (!pixels) {
+			const { w, h, rgba } = thumbHashToRGBA(hash);
+			if (!w || !h) return;
+			pixels = new ImageData(new Uint8ClampedArray(rgba), w, h);
+			decoded.set(hash, pixels);
+		}
+		canvas.width = pixels.width;
+		canvas.height = pixels.height;
+		canvas.getContext('2d')?.putImageData(pixels, 0, 0);
 	};
+	if (decoded.has(hash)) {
+		draw();
+		return;
+	}
+	const pending = priority ? visible : around;
 	pending.add(draw);
 	frame ??= requestAnimationFrame(paint);
 	return () => {

@@ -41,6 +41,22 @@ Heights below 480 px are short.
 - The page never scrolls horizontally, except inside a labeled data region.
 - Truncate or wrap long names deliberately and keep the full value accessible.
 
+## Inspector
+
+The Inspector follows what is selected on the canvas. Keep navigation on the
+left, selection details on the right and the primary decision in the work bar.
+
+- Annotate and Review show the selected object, its source, relevant fields
+  and the object list. Include conversion guides, review changes and reasons
+  when applicable. Read-only views keep context and suppress edits.
+- Inspect describes the open image. Its Inspector starts closed and groups
+  overlay filters, history and image details in tabs. Keep the viewport tools
+  in place when the panel opens. The image list and Inspector can collapse
+  independently from 1024 px. Narrower screens use drawers.
+- A class glyph belongs with the class label in Inspect. Keep box corners
+  clear so only keypoints look like points. Use the same point shapes and
+  halo as the work canvas.
+
 ## State and safety
 
 - Distinguish loading, empty, failed, stale and refreshing. Keep loaded data on

@@ -723,6 +723,65 @@ describe('pose editor slot entry', () => {
 		expect(editor.draft.objects).toHaveLength(1);
 	});
 
+	it.each([0, 1, 2])(
+		'Delete clears only answer %i, stays there and undoes in one step',
+		(index) => {
+			const { editor, changes } = editorFor({ objects: structuredClone(poseVectors.poses) });
+			editor.select('b', index);
+			const before = editor.draft;
+			expect(editor.canDelete).toBe(true);
+			expect(editor.deleteSelected()).toBe(true);
+			expect(editor.selectedId).toBe('b');
+			expect(editor.activeSlot).toBe(index);
+			expect(editor.selected?.slots).toEqual(
+				before.objects
+					.find((pose) => pose.id === 'b')!
+					.slots.map((slot, i) => (i === index ? { state: 'unanswered' } : slot))
+			);
+			expect(editor.canDelete).toBe(false);
+			expect(editor.deleteSelected()).toBe(false);
+			expect(changes).toHaveLength(1);
+			expect(changes[0]?.edit).toMatchObject({ kind: 'slot', index });
+			expect(editor.undo()).toBe(true);
+			expect(editor.draft).toBe(before);
+			expect(editor.redo()).toBe(true);
+			expect(editor.activeSlots[index]).toEqual({ state: 'unanswered' });
+		}
+	);
+
+	it('requires an explicit whole-pose action while a point is active', () => {
+		const { editor } = editorFor({ objects: structuredClone(poseVectors.poses) });
+		editor.select('b');
+		expect(editor.activeSlot).toBe(3);
+		expect(editor.deleteSelected()).toBe(false);
+		expect(editor.deletePose()).toBe(true);
+		expect(editor.selectedId).toBeUndefined();
+		expect(editor.objectCount).toBe(1);
+		expect(editor.undo()).toBe(true);
+		expect(editor.objectCount).toBe(2);
+		editor.select('b', 0);
+		editor.readOnly = true;
+		expect(editor.deleteSelected()).toBe(false);
+		expect(editor.deletePose()).toBe(false);
+	});
+
+	it('can still delete a complete pose selected as a whole, unless the pass protects it', () => {
+		const { editor } = editorFor();
+		for (let index = 0; index < template.slots.length; index++) editor.show(index);
+		const pose = editor.selected!;
+		editor.select(pose.id);
+		expect(editor.activeSlot).toBeUndefined();
+		expect(editor.deleteSelected()).toBe(true);
+		expect(editor.objectCount).toBe(0);
+		editor.load({ ...editor.draft, objects: [{ ...pose, removable: false }] });
+		editor.select(pose.id);
+		expect(editor.deleteSelected()).toBe(false);
+		expect(editor.deletePose()).toBe(false);
+		editor.selectSlot(0);
+		expect(editor.deleteSelected()).toBe(true);
+		expect(editor.objectCount).toBe(1);
+	});
+
 	it('switches a placed point between Visible and Occluded with H', () => {
 		const { editor } = editorFor({ objects: structuredClone(poseVectors.poses) });
 		editor.select('a', 0);

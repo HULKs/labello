@@ -179,7 +179,7 @@ test.describe('Not present survives save, reopen, skip and save (D09)', () => {
 			where: 'first slot',
 			create: async (page: Page) => {
 				// Not present on the optional first point of an empty pose, then the neck.
-				await page.getByRole('radio', { name: 'Not present' }).click();
+				await page.getByRole('combobox').selectOption('absent');
 				await placeAt(page, 300, 300);
 			},
 			saved: ['absent', 'positioned', 'unanswered', 'unanswered'],
@@ -270,8 +270,10 @@ test.describe('pose tool', () => {
 		// The left hand through the point list and its answers, by keyboard.
 		await row(page, 2).focus();
 		await page.keyboard.press('Enter');
-		await page.getByRole('radio', { name: 'Visible' }).focus();
-		await page.keyboard.press('Space');
+		await page.keyboard.press('Tab');
+		await expect(page.getByRole('combobox', { name: 'Left hand answer' })).toBeFocused();
+		await page.keyboard.press('ArrowDown');
+		await expect(row(page, 2)).toBeFocused();
 		const result = await state(page);
 		expectSlots(result.wire[0]?.geometry?.slots, [
 			{ state: 'absent' },
@@ -298,7 +300,7 @@ test.describe('pose tool', () => {
 			page
 		}) => {
 			await ready(page, '/dev/pose?scene=empty&size=800x600');
-			if (via === 'point list') await page.getByRole('radio', { name: 'Not present' }).click();
+			if (via === 'point list') await page.getByRole('combobox').selectOption('absent');
 			else {
 				await page.getByTestId('viewport').focus();
 				await page.keyboard.press('n');
@@ -321,7 +323,7 @@ test.describe('pose tool', () => {
 		await page.getByTestId('viewport').focus();
 		await page.keyboard.press('h');
 		await expect(page.getByTestId('point-tag')).toContainText('occluded');
-		await page.getByRole('radio', { name: 'Visible' }).click();
+		await page.getByRole('combobox').selectOption('positioned');
 		const slots = (await state(page)).wire[0]?.geometry?.slots;
 		expect(slots?.[0]?.state).toBe('positioned');
 	});
@@ -407,7 +409,7 @@ test.describe('pose tool', () => {
 			'aria-expanded',
 			'true'
 		);
-		await expect(page.getByRole('radiogroup', { name: 'Right hand answer' })).toBeVisible();
+		await expect(page.getByRole('combobox', { name: 'Right hand answer' })).toBeVisible();
 	});
 });
 

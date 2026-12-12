@@ -1,12 +1,15 @@
 <script lang="ts">
+	import { cn } from '#lib/utils.js';
 	import { inspect as copy } from '#lib/strings/en.js';
 	let {
+		shared,
 		value,
 		max,
 		label,
 		stops,
 		onseek
 	}: {
+		shared: boolean;
 		value: number;
 		max: number;
 		label?: string;
@@ -84,7 +87,10 @@
 		if (dragging && e.currentTarget.hasPointerCapture(e.pointerId)) move(e);
 	}}
 	onlostpointercapture={() => (dragging = false)}
-	class="group absolute inset-y-0 right-0 z-10 w-11 cursor-ns-resize touch-none select-none focus-visible:outline-offset-[-3px]"
+	class={cn(
+		'group absolute bottom-0 z-10 w-11 cursor-ns-resize touch-none select-none focus-visible:outline-offset-[-3px]',
+		shared ? 'top-11 -right-11' : 'top-0 right-0'
+	)}
 >
 	<div class="absolute inset-y-[22px] left-1/2 w-px bg-lb-rule">
 		{#each stops as stop (stop)}
@@ -92,7 +98,7 @@
 		{/each}
 		<div
 			style:top="{progress * 100}%"
-			class="absolute -left-0.5 h-9 w-[5px] -translate-y-1/2 rounded-full bg-lb-signal group-hover:ring-1 group-hover:ring-lb-signal"
+			class="absolute -left-px h-8 w-[3px] -translate-y-1/2 rounded-full bg-lb-signal group-hover:ring-1 group-hover:ring-lb-signal"
 		>
 			<span
 				class="pointer-events-none absolute top-1/2 right-6 -translate-y-1/2 rounded-control border border-lb-edge bg-lb-surface px-3 py-1 text-sm font-semibold whitespace-nowrap text-lb-ink shadow-float group-hover:block group-focus-visible:block"

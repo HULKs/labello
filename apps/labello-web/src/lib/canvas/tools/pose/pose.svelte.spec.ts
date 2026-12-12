@@ -124,9 +124,9 @@ describe('named point list', () => {
 		await expect
 			.element(screen.getByRole('button', { name: /Right hand/ }))
 			.toHaveAttribute('aria-expanded', 'true');
-		const group = screen.getByRole('radiogroup', { name: 'Right hand answer' });
-		await expect.element(group).toBeVisible();
-		await screen.getByRole('radio', { name: 'Not present' }).click();
+		const answer = screen.getByRole('combobox', { name: 'Right hand answer' });
+		await expect.element(answer).toHaveValue('unanswered');
+		await answer.selectOptions('absent');
 		expect(e.selected?.slots[3]).toEqual({ state: 'absent' });
 	});
 
@@ -134,7 +134,7 @@ describe('named point list', () => {
 		const e = editor('golden');
 		e.select('a', 1);
 		const screen = await render(PosePointList, { editor: e, image, palette });
-		await expect.element(screen.getByRole('radio', { name: 'Not present' })).toBeDisabled();
+		await expect.element(screen.getByRole('option', { name: 'Not present' })).toBeDisabled();
 		await screen.getByRole('button', { name: 'Clear answer' }).click();
 		expect(e.selected?.slots[1]).toEqual({ state: 'unanswered' });
 	});
@@ -143,14 +143,29 @@ describe('named point list', () => {
 		const e = editor('empty');
 		const screen = await render(PosePointList, { editor: e, image, palette });
 		await expect.element(screen.getByRole('heading', { name: 'New pose' })).toBeVisible();
-		await screen.getByRole('radio', { name: 'Not present' }).click();
+		await screen.getByRole('combobox').selectOptions('absent');
 		expect(e.draft.objects[0]?.slots[0]).toEqual({ state: 'absent' });
 		expect(e.activeSlot).toBe(1);
-		await screen.getByRole('radio', { name: 'Visible' }).click();
+		await screen.getByRole('combobox').selectOptions('positioned');
 		expect(e.draft.objects[0]?.slots[1]).toEqual({
 			state: 'positioned',
 			point: { x: 800, y: 600 }
 		});
+	});
+
+	it('keeps the existing coordinates when changing visibility and hides edits in read-only mode', async () => {
+		const e = editor('golden');
+		e.select('b', 0);
+		const screen = await render(PosePointList, { editor: e, image, palette });
+		const answer = screen.getByRole('combobox', { name: 'Nose answer' });
+		await answer.selectOptions('occluded');
+		expect(e.selected?.slots[0]).toEqual({ state: 'occluded', point: { x: 420, y: 400 } });
+		e.readOnly = true;
+		await expect.element(answer).not.toBeInTheDocument();
+		await expect
+			.element(screen.getByRole('button', { name: 'Clear answer' }))
+			.not.toBeInTheDocument();
+		await expect.element(screen.getByRole('meter')).toHaveAttribute('aria-valuenow', '3');
 	});
 
 	it('shows an explicit link for a pose with provenance', async () => {

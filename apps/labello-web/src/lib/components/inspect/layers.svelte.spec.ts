@@ -17,13 +17,13 @@ async function activate(control: ReturnType<typeof page.getByRole>) {
 	await tick();
 }
 
-it('intersects all three visibility controls and keeps an unknown geometry identifiable', async () => {
+it('intersects only present overlay filters and keeps an unknown geometry identifiable', async () => {
 	// The controls depend on the committed annotation projection, including when a preview is unavailable.
 	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 503 })));
 	const sample = {
 		revision: 'r',
 		sequence: '2',
-		workflowStatus: { boxes: 'completed', poses: 'pending' },
+		workflowStatus: { boxes: 'completed', poses: 'pending', empty: 'submitted' },
 		items: [
 			{
 				annotationId: 'a',
@@ -56,14 +56,21 @@ it('intersects all three visibility controls and keeps an unknown geometry ident
 			imageId: 'image',
 			palette: createRendererPalette([]),
 			workflowName: (id: string) => id,
-			compact: true
+			compact: true,
+			panel: 'layers'
 		}
 	});
 	await expect.element(page.getByText('Image preview unavailable')).toBeVisible();
 	expect(page.getByRole('group', { name: 'Committed annotations' }).query()).toBeNull();
-	const opener = page.getByRole('button', { name: 'Overlays' });
-	await activate(opener);
-	const dialog = page.getByRole('dialog', { name: 'Overlays' });
+	const dialog = page.getByRole('dialog', { name: 'Inspector' });
+	await expect
+		.element(dialog.getByRole('tab', { name: 'Overlays' }))
+		.toHaveAttribute('aria-selected', 'true');
+	expect(dialog.getByRole('checkbox', { name: /empty|Awaiting review/ }).query()).toBeNull();
+	const classFilter = dialog.getByRole('checkbox', { name: /ball/ });
+	await activate(classFilter);
+	await expect.element(dialog.getByText('0 of 3 annotations selected for display')).toBeVisible();
+	await activate(classFilter);
 	await expect.element(dialog.getByText('2 of 3 annotations selected for display')).toBeVisible();
 	await expect.element(dialog.getByText(/future-mark.*future_shape \(unsupported\)/)).toBeVisible();
 	await activate(dialog.getByRole('checkbox', { name: 'Skeletons' }));
@@ -73,5 +80,5 @@ it('intersects all three visibility controls and keeps an unknown geometry ident
 	await activate(dialog.getByRole('checkbox', { name: 'Pending', exact: true }));
 	await expect.element(dialog.getByText('0 of 3 annotations selected for display')).toBeVisible();
 	await activate(dialog.getByRole('button', { name: 'Close', exact: true }));
-	await expect.element(opener).toHaveFocus();
+	await expect.element(dialog).not.toBeInTheDocument();
 });

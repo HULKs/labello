@@ -167,6 +167,23 @@ test.describe('converting in the workspace', () => {
 		await expect.poll(() => guide.boundingBox()).toEqual(bounds);
 	});
 
+	test('Delete clears the active conversion point and leaves its source box intact', async ({
+		page
+	}) => {
+		await openGuide(page);
+		await place(page, 'head');
+		const head = page.getByTestId('point-list').locator('[data-slot-index="1"]');
+		await head.getByRole('button').first().click();
+		await canvas(page).focus();
+		await page.keyboard.press('Delete');
+		await expect(head).toHaveAttribute('data-slot-state', 'unanswered');
+		await expect(canvas(page).locator('[data-role="guide"] [data-mark="outline"]')).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Delete pose' })).toHaveCount(0);
+		await expect(page.locator('#decision-unavailable')).toHaveText('Place at least one point.');
+		await page.keyboard.press('Control+z');
+		await expect(head).toHaveAttribute('data-slot-state', 'positioned');
+	});
+
 	test('Save object, Skip for now and Exclude object stay distinct', async ({ page }) => {
 		await openGuide(page);
 		await expect(page.getByTestId('guide-panel')).toContainText('From Robot boxes, box version 1.');

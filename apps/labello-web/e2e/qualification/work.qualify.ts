@@ -102,7 +102,7 @@ test('keyboard conversion answers frozen guides and submits the completed image'
 		await activate(page, left.getByRole('button', { name: /left hand/i }));
 		await expect(left).toHaveAttribute('data-slot-state', 'unanswered');
 		await expect(left).toHaveAttribute('aria-current', 'true');
-		await expect(left.getByRole('radio', { name: 'Not present' })).toBeEnabled();
+		await expect(left.getByRole('option', { name: 'Not present' })).toBeEnabled();
 		await tabTo(page, canvas(page));
 		await expect(canvas(page)).toBeFocused();
 		await page.keyboard.press('n');

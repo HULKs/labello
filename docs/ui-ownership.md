@@ -16,6 +16,9 @@ Paths are relative to `apps/labello-web/src/lib`. The
 | Build mismatch and managed reload | `build/` |
 | Leases, work commands, save and leave order | `work/coordinator.svelte.ts` |
 | Canvas continuity between items, picker pass availability | `components/work/WorkWorkspace.svelte`, `work/workspace-data.svelte.ts` |
+| Selection, point answers, source and review context | `components/work/WorkInspector.svelte`, registered editor inspectors and `components/work/WorkWorkspace.svelte` |
+| Inspect navigation, previews and image details | `inspect/`, `components/inspect/` |
+| Committed annotation display in Inspect | `components/work/ObjectImage.svelte`, `components/work/inspection-marks.ts` and the shared pose renderer |
 | Drafts on this device and their recovery | `drafts/` |
 | Viewport, pointer gestures, image loading | `canvas/` |
 | Geometry editors by annotation kind | `canvas/editors/`, `canvas/tools/` |

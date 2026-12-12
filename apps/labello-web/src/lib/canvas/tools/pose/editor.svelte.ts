@@ -21,6 +21,7 @@ import {
 	emptyPoseDraft,
 	findPose,
 	hasPoint,
+	isAnswered,
 	isEditable,
 	isSelectable,
 	selectablePoses,
@@ -168,9 +169,21 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 		return selectablePoses(this.draft).length;
 	}
 
+	get canDeletePose(): boolean {
+		return !!this.selected && this.selected.removable !== false && this.canEdit && !this.gesture;
+	}
+
 	get canDelete(): boolean {
-		const selected = this.selected;
-		return !this.readOnly && !!selected && isEditable(selected);
+		if (this.activeSlot === undefined) return this.canDeletePose;
+		if (!this.canEdit || this.gesture) return false;
+		const slot = this.activeSlots[this.activeSlot];
+		return !!slot && isAnswered(slot);
+	}
+
+	get occluded(): boolean {
+		if (this.activeSlot === undefined) return false;
+		const slot = this.activeSlots[this.activeSlot];
+		return slot && hasPoint(slot) ? slot.state === 'occluded' : this.placeOccluded;
 	}
 
 	get canToggleOccluded(): boolean {
@@ -243,6 +256,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 		if (!next) return false;
 		this.#revision += 1;
 		this.draft = next;
+		this.placeOccluded = false;
 		const selected = findPose(next, this.selectedId);
 		if (!selected) this.select(undefined);
 		else if (this.activeSlot === undefined || this.activeSlot >= selected.slots.length)
@@ -252,8 +266,14 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 	}
 
 	deleteSelected(): boolean {
+		// An unanswered point still owns Delete, including after clearing it.
+		if (!this.canDelete) return false;
+		return this.activeSlot === undefined ? this.deletePose() : this.clearSlot(this.activeSlot);
+	}
+
+	deletePose(): boolean {
 		const selected = this.selected;
-		if (!selected || !this.canDelete) return false;
+		if (!selected || !this.canDeletePose) return false;
 		this.#history.seal();
 		this.apply({ kind: 'remove', id: selected.id, before: selected });
 		return true;

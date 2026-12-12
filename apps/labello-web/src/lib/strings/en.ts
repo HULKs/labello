@@ -217,7 +217,14 @@ export const actionCopy = {
 	undo: { label: 'Undo', description: 'Undo your last edit on this image.' },
 	redo: { label: 'Redo', description: 'Redo the edit you just undid.' },
 	save: { label: 'Save', description: 'Save your work on this image without leaving it.' },
-	deleteObject: { label: 'Delete', description: 'Delete the selected object.' },
+	deleteObject: {
+		label: 'Delete',
+		description: 'Clear the active point answer or delete the selected object.'
+	},
+	deletePose: {
+		label: 'Delete pose',
+		description: 'Delete the entire selected pose and all its answers.'
+	},
 	previousObject: { label: 'Previous object', description: 'Select the previous object.' },
 	nextObject: { label: 'Next object', description: 'Select the next object.' },
 	addMissingObject: {
@@ -1146,8 +1153,11 @@ export const pose = {
 	pointsOf: (name: string) => `Points of ${name}`,
 	answerGroup: (label: string) => `${label} answer`,
 	clear: 'Clear answer',
-	placeHelp: 'Click the point on the image, press Enter on the image, or choose an answer.',
-	help: 'Comma and period choose a point on the image. H switches Visible and Occluded. N marks an optional point Not present. Points on top of each other: the nearest one is picked.',
+	clearPoint: 'Clear point',
+	placeHelp:
+		'Click the image to place the point. Choosing a position here or pressing Enter on the canvas places it in the center of the view.',
+	armed: 'Next placement is occluded.',
+	help: 'On the canvas, comma and period select a point. H toggles occlusion. N marks an optional point Not present. Delete clears the active answer.',
 	requiredReason: 'Required points need a position.',
 	templateUnavailable: 'This pose uses a template revision that is not available here.',
 	unreadable: (count: number) =>
@@ -1329,6 +1339,8 @@ export const workspace = {
 		migration: 'Converted from a box.'
 	},
 	newClass: 'Class for new objects',
+	deleteBox: 'Delete box',
+	redraw: 'Drag from blank image space to redraw this box around its source points.',
 	showSuppressed: 'Show suppressed',
 	readOnlyKind: 'This workflow’s objects can be viewed but not edited in this version of Labello.',
 	unreadable: (count: number) =>
@@ -2018,6 +2030,9 @@ export const inspect = {
 	browseImages: 'Browse images',
 	showImages: 'Show images',
 	hideImages: 'Hide images',
+	showInspector: 'Show inspector',
+	hideInspector: 'Hide inspector',
+	detailsTab: 'Details',
 	resizeImages: 'Image list width',
 	resizeImagesHint: 'Left and Right arrows resize, Home and End go to the limits, Enter resets.',
 	thumbnailFailed: 'No preview',
@@ -2032,6 +2047,7 @@ export const inspect = {
 	showMarks: 'Show annotations on thumbnails',
 	overlays: {
 		title: 'Overlays',
+		classes: 'Classes',
 		geometry: 'Geometry',
 		boxes: 'Bounding boxes',
 		skeletons: 'Skeletons',
@@ -2136,7 +2152,8 @@ export const inspect = {
 			body: 'The server didn’t answer. Try again.'
 		} satisfies Notice,
 		overlaysLoading: 'Loading annotations…',
-		overlaysFailed: 'Annotations could not be loaded.'
+		overlaysFailed: 'Annotations could not be loaded.',
+		overlaysStale: 'Refresh failed. Showing the last loaded annotations.'
 	},
 	history: {
 		title: 'History',

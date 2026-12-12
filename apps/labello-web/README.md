@@ -278,6 +278,18 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   narrower, they open as drawers that return focus to their toggle. Below
   600 px the decision bar drops shortcut hints. The workspace fills the
   viewport below the app bar, so the decision bar never scrolls away.
+- **Selection.** The Inspector shows the selected box and its dimensions or
+  the pose and its point list. The active point has one answer picker.
+  Visible and Occluded keep the position or place an unpositioned point in
+  the center of the view. Not present answers an eligible optional point
+  without a position. The work bar's Occluded shortcut (`H`) toggles a
+  placed point or arms the next placement. Its pressed state reflects both.
+  `Delete` clears the active answer and keeps that slot selected. Repeating
+  it on an empty slot leaves the pose intact. Without an active point,
+  `Delete` removes the selected object where permitted. Explicit box and
+  pose removal actions appear in the Inspector, and edits support Undo.
+  Context objects, required conversion outputs and prediction decisions
+  keep their own restrictions. Review comparisons suppress editing.
 - **Pass availability.** The Workflow panel reads
   `GET /datasets/{id}/work-availability?kind=` for the signed-in account
   under the dataset's query key. A closed pass is muted and locked
@@ -289,8 +301,9 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   while no item is on screen. It never claims and never resets the queue
   dwell.
 - **Continuation.** After a decision the canvas stays mounted through
-  acquisition and opening. The last picture keeps its fit without progress
-  messages. The client decodes up to four reserved previews ahead and can
+  acquisition and opening. The last picture keeps its framing and marks, including conversion
+  guides and review comparisons, until the next image decodes. This retained
+  view accepts no edits or decisions. The client decodes up to four reserved previews ahead and can
   send the nearest reservation with the decision. A matching server display
   opens that editor directly. Ranking runs independently of the next item.
   The new tools require the correct lease and decoded image. An empty, blocked or failed queue, another workflow or another
@@ -568,8 +581,11 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
 - **Image first.** Beside an open image on wide screens (from 1024 px) the
   list is a narrow navigator, by default 24% of the width within 280–416 px,
   and the image takes the rest of the width and the height of the detail
-  column. Overlays, history and details share a collapsible side panel or a
-  compact drawer. The separator between them
+  column. Opening a grid tile anchors its center at the same screen height
+  when the list narrows, within the available scroll range. Dragging the
+  separator preserves a visible selection without pulling a scrolled-away
+  selection back into view. The resize grip sits above the position rail
+  when both are present. The separator
   resizes the list by pointer or with the arrow keys (Shift for larger steps,
   Home and End for 240 px and half the width, Enter or a double click for the
   default). The width is a browser-local share in `localStorage`
@@ -583,8 +599,11 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   of 240 or the unique rendered tile count. Rendered tiles stay pinned; shrinking
   the window immediately evicts older unshown tiles to that bound. A change of
   account or dataset aborts every request and revokes every URL. A Busy answer is retried at most three times; other failures show
-  **No preview** until the tile leaves and returns. Where available, a
-  server-provided ThumbHash fills the tile while loading. After decode a
+  **No preview** until the tile leaves and returns. During fast scrolls the
+  client requests visible thumbnails and defers nearby ones. A tile starts
+  with the average color of its server-provided ThumbHash or a neutral fill
+  when the page or hash is missing. Visible hashes are decoded before nearby
+  ones. Filenames remain accessible during loading. After decode a
   separate canvas draws committed boxes and poses in the class palette.
   Workflow and class filters narrow these marks. Toggle them with **Show annotations on thumbnails**.
   The count covers all matching marks even when the preview reaches its
@@ -593,7 +612,9 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   **Fit** and **Load original detail** (`L`). **Next image** (`J`) and
   **Previous image** (`K`) step through the list. After a short pause the
   viewer preloads the adjacent Data Saver previews in the same account and
-  dataset. It never preloads originals. Data admins see dimensions,
+  dataset. It never preloads originals. Scrolling the list and refreshing
+  the same account preserve the open image, including loaded original detail.
+  Data admins see dimensions,
   file size, all known paths and workflow status, and the table's admin
   columns returned with each list page. Every member sees the paged history. A linked
   image outside the current results is shown and marked; an absent or
@@ -607,14 +628,26 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   the identical request even after a reload.
 - Inspect draws committed boxes and skeletons when all annotation pages for the selected image have arrived at the same revision. A stale continuation restarts the read.
 
-Image detail’s Overlays panel intersects geometry, workflow and workflow-status
-selections on the complete annotation revision. Each workflow lists its source
-count and status, including workflows with no marks. Boxes and poses sharing
-an object group have one class/group label. An unrecognized geometry kind is
-listed as unsupported. These display controls leave the image search and the
-committed annotations intact. On wide screens the image list and overlay controls
-collapse independently. On compact screens, Browse images and Overlays open modal drawers.
-Escape returns to the opener. Selecting an image focuses its detail heading.
+The Inspector starts closed. **Show inspector** opens **Overlays**, **History**
+and **Details** as tabs. The tab stays open while stepping through images.
+Overlay selections apply to one image. They intersect class, geometry, workflow
+and workflow status, offering only options with drawable marks. **Details**
+lists all workflow statuses, including workflows without marks. An unrecognized
+geometry kind is listed as unsupported. These display controls leave the image
+search and committed annotations intact. Existing marks stay visible during
+a background refresh until a complete revision arrives. A network or temporary
+server failure keeps the last complete marks with a warning and Retry.
+A new return to review needs a current read. Losing access hides the image
+and its marks until the denied read succeeds again. A later connection or server
+error keeps them hidden. The viewport toolbar spans the image and Inspector so resizing
+the list cannot force its controls onto a second row when the panel opens.
+
+Boxes and poses sharing an object group have one class label with its glyph.
+Labels and points keep their screen size at any zoom. Visible points are circles
+and occluded points are hollow diamonds. On wide screens the image list and
+Inspector collapse independently. On compact screens **Browse images** and
+**Show inspector** open modal drawers. Escape returns to the opener.
+Selecting an image focuses its detail heading.
 The count reports the marks selected for display while the image is loading,
 unavailable or ready. A visible pose group whose box is hidden keeps the
 class glyph and name beside its first positioned keypoint.

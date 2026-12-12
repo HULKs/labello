@@ -2,10 +2,11 @@
 	import type { InspectionAnnotations } from '#lib/api/contract.js';
 	import type { RendererPalette } from '#lib/design/palette.js';
 	import type { Snippet } from 'svelte';
-	import { Layers, Info, History, X } from '@lucide/svelte';
+	import { Tabs } from 'bits-ui';
+	import { ClassGlyph } from '#lib/components/ui/class-chip/index.js';
 	import type { ImageFetch, ImageSource } from '#lib/canvas/image-source.svelte.js';
-	import { inspect, ui } from '#lib/strings/en.js';
-	import { Button } from '#lib/components/ui/button/index.js';
+	import { inspect, workspace } from '#lib/strings/en.js';
+
 	import { Drawer } from '#lib/components/ui/drawer/index.js';
 	import ObjectImage from '#lib/components/work/ObjectImage.svelte';
 	let {
@@ -20,6 +21,7 @@
 		details,
 		history,
 		panel = $bindable(),
+		inspectorToggle,
 		fetch
 	}: {
 		sample?: InspectionAnnotations;
@@ -33,32 +35,28 @@
 		placeholder?: string;
 		details?: Snippet;
 		history?: Snippet;
+		inspectorToggle?: HTMLButtonElement | null;
 		panel?: 'layers' | 'details' | 'history';
 	} = $props();
 	let hiddenKinds = $state<string[]>([]),
 		hiddenStatuses = $state<string[]>([]),
 		hiddenWorkflows = $state<string[]>([]);
-	let trigger = $state<HTMLButtonElement | null>(null);
-	const title = $derived(
-		panel === 'details'
-			? inspect.details
-			: panel === 'history'
-				? inspect.history.title
-				: inspect.overlays.title
-	);
-	function togglePanel(event: MouseEvent, which: typeof panel) {
-		trigger = event.currentTarget as HTMLButtonElement;
-		panel = which === panel ? undefined : which;
-	}
+	let hiddenClasses = $state<string[]>([]);
+	const tabClass =
+		'min-h-11 min-w-11 flex-1 border-b-2 border-transparent px-1 text-sm font-semibold text-lb-muted hover:text-lb-ink data-[state=active]:border-lb-signal data-[state=active]:text-lb-ink focus-inset';
 	const copy = inspect.overlays;
 	const marks = $derived(sample?.items ?? []);
-	const byWorkflow = $derived(Map.groupBy(marks, (mark) => mark.workflowId));
-	const workflows = $derived([
-		...new Set([...Object.keys(sample?.workflowStatus ?? {}), ...byWorkflow.keys()])
-	]);
+	const drawable = $derived(
+		marks.filter(
+			(mark) => mark.geometry.type === 'bounding_box' || mark.geometry.type === 'skeleton'
+		)
+	);
+	const byWorkflow = $derived(Map.groupBy(drawable, (mark) => mark.workflowId));
+	const workflows = $derived([...byWorkflow.keys()]);
+	const byClass = $derived(Map.groupBy(drawable, (mark) => mark.classId));
 	const status = (id: string) => sample?.workflowStatus?.[id] ?? 'unknown';
 	const statuses = $derived([...new Set(workflows.map(status))]);
-	const kinds = $derived([...new Set(marks.map((m) => String(m.geometry.type)))]);
+	const kinds = $derived([...new Set(drawable.map((m) => String(m.geometry.type)))]);
 	function kindLabel(kind: string) {
 		if (kind === 'bounding_box') return copy.boxes;
 		if (kind === 'skeleton') return copy.skeletons;
@@ -79,9 +77,9 @@
 		return values.includes(value) ? values.filter((v) => v !== value) : [...values, value];
 	}
 	const selected = $derived(
-		marks.filter(
+		drawable.filter(
 			(m) =>
-				(m.geometry.type === 'bounding_box' || m.geometry.type === 'skeleton') &&
+				!hiddenClasses.includes(m.classId) &&
 				!hiddenKinds.includes(m.geometry.type) &&
 				!hiddenStatuses.includes(status(m.workflowId)) &&
 				!hiddenWorkflows.includes(m.workflowId)
@@ -93,19 +91,33 @@
 	<p role="status" class="text-sm text-lb-muted">
 		{copy.count(selected.length, marks.length)}
 	</p>
-	{#if marks.length}
+	{#if drawable.length}
+		<fieldset>
+			<legend class="font-semibold">{copy.classes}</legend>
+			{#each byClass as [id, items] (id)}
+				{@const entry = palette.byId.get(id)}
+				<label class="flex min-h-11 items-center gap-2">
+					<input
+						type="checkbox"
+						checked={!hiddenClasses.includes(id)}
+						onchange={() => (hiddenClasses = toggle(hiddenClasses, id))}
+					/>
+					{#if entry}<ClassGlyph shape={entry.glyph} color={entry.color} />{/if}
+					<span class="min-w-0 flex-1">{entry?.name ?? id}</span>
+					<span class="text-lb-muted tabular-nums">{items.length}</span>
+				</label>
+			{/each}
+		</fieldset>
 		<fieldset>
 			<legend class="font-semibold">{copy.geometry}</legend>
 			<div class="flex flex-wrap gap-x-4">
-				{#each kinds as k (k)}{#if k === 'skeleton' || k === 'bounding_box'}<label
-							class="flex min-h-11 items-center gap-2"
-						>
-							<input
-								type="checkbox"
-								checked={!hiddenKinds.includes(k)}
-								onchange={() => (hiddenKinds = toggle(hiddenKinds, k))}
-							/>{kindLabel(k)}
-						</label>{:else}<span class="min-h-11 content-center">{kindLabel(k)}</span>{/if}{/each}
+				{#each kinds as k (k)}<label class="flex min-h-11 items-center gap-2">
+						<input
+							type="checkbox"
+							checked={!hiddenKinds.includes(k)}
+							onchange={() => (hiddenKinds = toggle(hiddenKinds, k))}
+						/>{kindLabel(k)}
+					</label>{/each}
 			</div>
 		</fieldset>
 	{/if}
@@ -148,99 +160,71 @@
 {/snippet}
 
 {#snippet content()}
-	<div class="grid min-w-0 grid-cols-1 gap-4 px-4 pb-4 text-sm [overflow-wrap:anywhere]">
-		{#if panel === 'details'}{@render details?.()}
-		{:else if panel === 'history'}{@render history?.()}
-		{:else if sample}{@render controls()}{/if}
-	</div>
-{/snippet}
-<div class="flex min-h-0 flex-1">
-	<div class="flex min-h-0 min-w-0 flex-1 flex-col">
-		<ObjectImage
-			marks={selected}
-			{describe}
-			{datasetId}
-			{imageId}
-			{palette}
-			{fetch}
-			{source}
-			{placeholder}
-			class="min-h-0 flex-1"
-			{tools}
-		/>
-	</div>
-	{#if compact}
-		<Drawer
-			bind:open={
-				() => !!panel,
-				(open) => {
-					if (!open) panel = undefined;
-				}
-			}
-			side="right"
-			{title}
-			returnFocus={() => trigger}
-		>
-			{@render content()}
-		</Drawer>
-	{:else if panel}
-		<aside
-			aria-label={title}
-			class="w-[min(34%,21rem)] min-w-52 overflow-y-auto border-l border-lb-rule bg-lb-surface"
-		>
-			<div class="sticky top-0 z-10 mb-3 flex items-center justify-between bg-lb-surface pl-4">
-				<h3 class="font-bold">{title}</h3>
-				<Button
-					variant="quiet"
-					size="icon"
-					aria-label={ui.close}
-					onclick={() => {
-						panel = undefined;
-						trigger?.focus();
-					}}
-				>
-					<X />
-				</Button>
+	<Tabs.Root
+		value={panel ?? 'layers'}
+		onValueChange={(value) => {
+			if (value === 'layers' || value === 'history' || value === 'details') panel = value;
+		}}
+		class="flex h-full min-w-0 flex-col text-sm [overflow-wrap:anywhere]"
+	>
+		<Tabs.List aria-label={workspace.inspector} class="flex shrink-0 border-b border-lb-rule px-2">
+			<Tabs.Trigger value="layers" class={tabClass}>{copy.title}</Tabs.Trigger>
+			{#if history}<Tabs.Trigger value="history" class={tabClass}>
+					{inspect.history.title}
+				</Tabs.Trigger>{/if}
+			{#if details}<Tabs.Trigger value="details" aria-label={inspect.details} class={tabClass}>
+					{inspect.detailsTab}
+				</Tabs.Trigger>{/if}
+		</Tabs.List>
+		<Tabs.Content value="layers" class="min-h-0 overflow-y-auto p-4">
+			<div
+				class="grid min-w-0 grid-cols-1 gap-4 [&_input]:size-4 [&_input]:accent-lb-signal [&_label]:cursor-pointer"
+			>
+				{#if sample}{@render controls()}{/if}
 			</div>
-			{@render content()}
-		</aside>
-	{/if}
-</div>
-{#snippet tools()}
-	<div class="flex shrink-0 items-center justify-center gap-1 bg-lb-surface px-1">
-		<Button
-			variant="quiet"
-			aria-label={copy.title}
-			aria-expanded={panel === 'layers'}
-			class="gap-1 px-2 text-sm aria-expanded:bg-lb-raised aria-expanded:text-lb-signal"
-			onclick={(e: MouseEvent) => togglePanel(e, 'layers')}
-		>
-			<Layers /><span>{copy.title}</span>
-			{#if sample}<span aria-hidden="true" class="ml-1 text-lb-muted tabular-nums">
-					{selected.length === marks.length ? marks.length : selected.length + '/' + marks.length}
-				</span>{/if}
-		</Button>
-		{#if history}
-			<Button
-				variant="quiet"
-				aria-label={inspect.history.title}
-				aria-expanded={panel === 'history'}
-				class="min-w-11 px-2 text-sm aria-expanded:bg-lb-raised aria-expanded:text-lb-signal"
-				onclick={(e: MouseEvent) => togglePanel(e, 'history')}
-			>
-				<History /><span class="@max-[665px]:sr-only">{inspect.history.title}</span>
-			</Button>
-		{/if}
-		{#if details}
-			<Button
-				variant="quiet"
-				aria-label={inspect.details}
-				aria-expanded={panel === 'details'}
-				class="min-w-11 px-2 text-sm aria-expanded:bg-lb-raised aria-expanded:text-lb-signal"
-				onclick={(e: MouseEvent) => togglePanel(e, 'details')}
-			>
-				<Info /><span class="@max-[665px]:sr-only">{inspect.details}</span>
-			</Button>
-		{/if}
-	</div>
+		</Tabs.Content>
+		<Tabs.Content value="details" class="min-h-0 overflow-y-auto p-4">
+			<div class="grid min-w-0 grid-cols-1 gap-4">{@render details?.()}</div>
+		</Tabs.Content>
+		<Tabs.Content value="history" class="min-h-0 overflow-y-auto p-4">
+			{@render history?.()}
+		</Tabs.Content>
+	</Tabs.Root>
 {/snippet}
+<ObjectImage
+	marks={selected}
+	{describe}
+	{datasetId}
+	{imageId}
+	{palette}
+	{fetch}
+	{source}
+	{placeholder}
+	class="min-h-0 min-w-0 flex-1"
+>
+	{#snippet sidebar()}
+		{#if !compact && panel}
+			<aside
+				aria-label={workspace.inspector}
+				class="w-[clamp(16rem,32%,20rem)] shrink-0 border-l border-lb-rule bg-lb-surface"
+			>
+				{@render content()}
+			</aside>
+		{/if}
+	{/snippet}
+</ObjectImage>
+{#if compact}
+	<Drawer
+		bind:open={
+			() => !!panel,
+			(open) => {
+				if (!open) panel = undefined;
+			}
+		}
+		side="right"
+		title={workspace.inspector}
+		returnFocus={() => inspectorToggle}
+	>
+		{@render content()}
+	</Drawer>
+{/if}

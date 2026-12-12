@@ -1,5 +1,8 @@
 <script lang="ts">
-	import { Segmented } from '#lib/components/ui/segmented/index.js';
+	import { tick } from 'svelte';
+	import { Eraser } from '@lucide/svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Select } from '#lib/components/ui/field/index.js';
 	import ClassGlyph from '#lib/components/ui/class-chip/ClassGlyph.svelte';
 	import type { RendererPalette } from '#lib/design/palette.js';
 	import { pose as copy } from '#lib/strings/en.js';
@@ -35,25 +38,31 @@
 	const entry = $derived(palette?.byId.get(selected?.classId ?? editor.classId));
 	const heading = $derived(selected ? editor.name(selected) : copy.newPose);
 
-	type Answer = Exclude<SlotState, 'unanswered'>;
-	const answers: readonly Answer[] = ['positioned', 'occluded', 'absent'];
+	const answers: readonly SlotState[] = ['positioned', 'occluded', 'absent'];
 
 	function stateText(index: number, state: SlotState): string {
 		if (state === 'unanswered' && index === editor.activeSlot && editor.canEdit)
-			return editor.placeOccluded ? copy.placingOccluded : copy.placingNext;
+			return copy.placingNext;
 		return copy.stateNames[state];
 	}
 
-	function choose(index: number, answer: Answer) {
+	async function choose(index: number, answer: string) {
+		if (editor.activeSlot !== index || !editor.canEdit) return;
 		if (answer === 'positioned') editor.show(index);
 		else if (answer === 'occluded') editor.occlude(index);
-		else editor.answer(index, { state: 'absent' });
+		else if (answer === 'absent') editor.markNotPresent();
+		else if (answer === 'unanswered') editor.clearSlot(index);
+		// Completing a point unmounts its picker. Keep keyboard focus in the list.
+		if (editor.activeSlot !== index || answer === 'unanswered') {
+			await tick();
+			document.getElementById(`${id}-point-${editor.activeSlot ?? index}`)?.focus();
+		}
 	}
 </script>
 
 {#if template && (selected || editor.creating)}
 	<section
-		class={cn('flex flex-col gap-4', className)}
+		class={cn('flex min-w-0 flex-col gap-4 wrap-anywhere', className)}
 		aria-labelledby="{id}-heading"
 		data-testid="point-list"
 	>
@@ -112,10 +121,11 @@
 						data-slot-state={slot.state}
 					>
 						<button
+							id="{id}-point-{index}"
 							type="button"
 							class="focus-visible:outline-lb-focus flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left outline-none hover:bg-lb-raised focus-visible:outline-2 focus-visible:-outline-offset-2"
-							aria-expanded={active}
-							aria-controls={active ? `${id}-answers` : undefined}
+							aria-expanded={editor.canEdit ? active : undefined}
+							aria-controls={active && editor.canEdit ? `${id}-answers` : undefined}
 							onclick={() => editor.selectSlot(index)}
 						>
 							<svg class="size-3 shrink-0" viewBox="0 0 12 12" aria-hidden="true">
@@ -156,14 +166,15 @@
 									/>
 								{/if}
 							</svg>
-							<span class="min-w-0 flex-1 truncate text-sm font-semibold text-lb-ink">
+							<span class="min-w-0 flex-1 text-sm font-semibold text-lb-ink">
 								{spec.label}
 								{#if !spec.required}<small class="ml-1 text-xs font-normal text-lb-muted">
 										{copy.optional}
 									</small>{/if}
 							</span>
 							<span
-								class="shrink-0 text-xs {slot.state === 'unanswered'
+								class:sr-only={active && editor.canEdit && slot.state !== 'unanswered'}
+								class="max-w-1/2 text-right text-xs {slot.state === 'unanswered'
 									? 'text-lb-muted'
 									: 'text-lb-ink'}"
 							>
@@ -172,38 +183,53 @@
 						</button>
 						{#if active && editor.canEdit}
 							<div id="{id}-answers" class="flex flex-col gap-2 px-3 pb-3">
-								{#if slot.state === 'unanswered'}
-									<p class="text-xs text-lb-muted">{copy.placeHelp}</p>
-								{/if}
-								<Segmented
-									label={copy.answerGroup(spec.label)}
-									hideLabel
-									options={answers.map((answer) => ({
-										value: answer,
-										label: copy.stateNames[answer],
-										disabled: !canAnswer(template, index, answer)
-									}))}
-									value={(slot.state === 'unanswered' ? '' : slot.state) as Answer}
-									onValueChange={(answer: Answer) => choose(index, answer)}
-								/>
-								{#if spec.required && template.allowAbsent}
-									<p class="text-xs text-lb-muted">{copy.requiredReason}</p>
-								{/if}
-								{#if slot.state !== 'unanswered'}
-									<button
-										type="button"
-										class="focus-visible:outline-lb-focus self-start rounded-control px-2 py-1.5 text-sm font-semibold text-lb-ink underline-offset-4 outline-none hover:underline focus-visible:outline-2"
-										onclick={() => editor.clearSlot(index)}
+								<div class="flex items-center gap-1">
+									<Select
+										class="flex-1"
+										aria-label={copy.answerGroup(spec.label)}
+										aria-describedby="{id}-help"
+										value={slot.state}
+										onchange={(event: Event & { currentTarget: HTMLSelectElement }) =>
+											choose(index, event.currentTarget.value)}
 									>
-										{copy.clear}
-									</button>
-								{/if}
+										{#if slot.state === 'unanswered'}
+											<option value="unanswered" disabled>{copy.stateNames.unanswered}</option>
+										{/if}
+										{#each answers as answer (answer)}
+											<option value={answer} disabled={!canAnswer(template, index, answer)}>
+												{copy.stateNames[answer]}
+											</option>
+										{/each}
+									</Select>
+									{#if slot.state !== 'unanswered'}
+										<Button
+											variant="quiet"
+											size="icon"
+											aria-label={copy.clear}
+											title={copy.clear}
+											onclick={() => choose(index, 'unanswered')}
+										>
+											<Eraser aria-hidden="true" />
+										</Button>
+									{/if}
+								</div>
+								<div id="{id}-help" class="space-y-1 text-xs text-lb-muted empty:hidden">
+									{#if editor.placeOccluded}
+										<p class="font-semibold text-lb-ink">{copy.armed}</p>
+									{/if}
+									{#if slot.state === 'unanswered' || slot.state === 'absent'}
+										<p>{copy.placeHelp}</p>
+									{/if}
+									{#if spec.required && template.allowAbsent}
+										<p>{copy.requiredReason}</p>
+									{/if}
+								</div>
 							</div>
 						{/if}
 					</li>
 				{/each}
 			</ol>
-			<p class="text-xs text-lb-muted">{copy.help}</p>
+			{#if editor.canEdit}<p class="text-xs text-lb-muted">{copy.help}</p>{/if}
 		</div>
 	</section>
 {:else if selected && !template}

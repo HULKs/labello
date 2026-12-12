@@ -6,6 +6,7 @@ import {
 	recordedCapabilities,
 	type AnnotationCommand,
 	type CapabilityManifest,
+	type WorkKind,
 	type WorkspaceItem
 } from '#lib/api/contract.js';
 import { decodeDatasetSchema } from '#lib/api/dataset-schema.js';
@@ -31,14 +32,19 @@ async function mount(
 	held: string[] = [],
 	project?: (item: WorkspaceItem) => WorkspaceItem,
 	data: WorkspaceReads = reads,
-	variant: WorkspaceItem['variant'] = 'objects'
+	variant: WorkspaceItem['variant'] = 'objects',
+	kind: WorkKind = 'annotation'
 ) {
 	const fetch = scenarioFetch('workbench');
 	const sent: AnnotationCommand[] = [];
+	let release!: () => void;
+	const gate = new Promise<void>((open) => (release = open));
+	let paused = false;
 	const api = createLabelloApi({
 		fetch: async (request) => {
 			if (request.url.endsWith('/work/command'))
 				sent.push((await request.clone().json()) as AnnotationCommand);
+			if (paused && request.url.endsWith('/work/display')) await gate;
 			const response = await fetch(request);
 			if (project && request.url.endsWith('/work/display') && response.ok) {
 				return Response.json(project((await response.json()) as WorkspaceItem));
@@ -47,24 +53,22 @@ async function mount(
 		},
 		csrfToken: () => scenarioCsrfToken
 	});
-	let release = () => {};
-	const gate = new Promise<void>((open) => (release = open));
 	const imageFetch = async (url: string, init: { signal: AbortSignal }) => {
 		if (held.some((id) => url.includes(`/${id}/`))) await gate;
 		return fetch(new Request(new URL(url, location.origin), init));
 	};
 	const drafts = new MemoryDrafts();
 	const work = new WorkCoordinator(api, { drafts: () => drafts, channel: () => undefined });
-	const selection = { datasetId: 'robots', taskId, variant };
+	const selection = { datasetId: 'robots', taskId, variant, kind };
 	work.follow(selection, 'annotator');
 	work.start(selection);
-	await page.viewport(1440, 900);
+	await page.viewport(kind === 'review' ? 1024 : 1440, 900);
 	await render(WithActions, {
 		component: WorkWorkspace,
-		inner: { work, kind: 'annotation', datasetId: 'robots', reads: data, selection, imageFetch },
+		inner: { work, kind, datasetId: 'robots', reads: data, selection, imageFetch },
 		search: false
 	});
-	return { work, sent, release: () => release() };
+	return { work, sent, release, pauseDisplay: () => (paused = true) };
 }
 
 const decide = () => page.getByRole('button', { name: actionCopy.confirmAndNext.label });
@@ -79,7 +83,7 @@ async function moveBox() {
 beforeEach(() => sessionStorage.clear());
 
 describe('decisions are made on what is displayed', () => {
-	it('keeps every decision closed while the previous image is still on screen', async () => {
+	it('keeps the previous boxes with their image and blocks edits and decisions until decode', async () => {
 		const { work, sent, release } = await mount('robot-boxes', ['frame-2']);
 		await expect.element(decide()).toHaveAttribute('aria-disabled', 'false');
 		const image = picture().element().querySelector('img');
@@ -99,7 +103,16 @@ describe('decisions are made on what is displayed', () => {
 		await expect
 			.element(decide())
 			.toHaveAccessibleDescription(new RegExp(workspace.unavailable.opening));
-		await expect.element(page.getByTestId('box-overlay')).not.toBeInTheDocument();
+		const item = page.getByTestId('work-item');
+		await expect.element(item).toHaveAttribute('data-image', 'frame-1');
+		const box = (id: string) => picture().element().querySelector(`[data-object-id="${id}"]`);
+		expect(box('robot-1')).not.toBeNull();
+		expect(box('robot-2')).not.toBeNull();
+		expect(box('prediction-1')).toBeNull();
+		await expect.element(page.getByTestId('box-handles')).not.toBeInTheDocument();
+		(picture().element() as HTMLElement).focus();
+		await userEvent.keyboard('{ArrowRight}');
+		expect(work.draft?.local).toEqual(work.draft?.original);
 		await expect
 			.element(page.getByText('90% confidence', { exact: false }))
 			.not.toBeInTheDocument();
@@ -112,7 +125,10 @@ describe('decisions are made on what is displayed', () => {
 		release();
 		await expect.element(page.getByText('90% confidence', { exact: false })).toBeVisible();
 		await expect.element(decide()).toHaveAttribute('aria-disabled', 'false');
-		await expect.element(page.getByTestId('box-overlay')).toBeInTheDocument();
+		await expect.element(item).toHaveAttribute('data-image', 'frame-2');
+		expect(box('robot-1')).toBeNull();
+		expect(box('robot-2')).toBeNull();
+		expect(box('prediction-1')).not.toBeNull();
 		const next = picture().element().querySelector('img');
 		expect(next?.src).not.toBe(first);
 		expect(next?.complete).toBe(true);
@@ -329,8 +345,36 @@ describe('decisions are made on what is displayed', () => {
 		);
 	});
 
-	it('draws and names the current source box beside the one the conversion started with', async () => {
-		const { work } = await mount('robot-pose');
+	it('keeps the review comparison with its image while the next display is pending', async () => {
+		const { pauseDisplay, release } = await mount(
+			'robot-boxes',
+			[],
+			undefined,
+			reads,
+			'overview',
+			'review'
+		);
+		const skip = page.getByRole('button', { name: actionCopy.skip.label }).first();
+		await expect.element(skip).toHaveAttribute('aria-disabled', 'false');
+		await userEvent.keyboard('o');
+		const comparison = page.getByTestId('comparison-overlay');
+		await expect.element(comparison).toHaveAttribute('data-mode', 'original');
+		const image = page.getByTestId('comparison').element().querySelector('img');
+		pauseDisplay();
+		await skip.click();
+		await expect.element(page.getByTestId('work-item')).toHaveAttribute('aria-busy', 'true');
+		await userEvent.keyboard('o');
+		await expect.element(comparison).toHaveAttribute('data-mode', 'original');
+		expect(comparison.element().querySelector('[data-compare-id="robot-8"]')).not.toBeNull();
+		expect(image?.isConnected).toBe(true);
+		await expect.element(skip).toHaveAttribute('aria-disabled', 'true');
+		release();
+		await expect.element(skip).toHaveAttribute('aria-disabled', 'false');
+		await expect.element(comparison).not.toBeInTheDocument();
+	});
+
+	it('keeps the previous guide until the next guide on the same image is displayed', async () => {
+		const { work, pauseDisplay, release } = await mount('robot-pose');
 		const next = () => page.getByRole('button', { name: /^Skip/ });
 		// The pose comes first, then the unchanged box, then the changed one.
 		for (const at of ['frame-7', 'group-1']) {
@@ -342,9 +386,28 @@ describe('decisions are made on what is displayed', () => {
 			});
 			await expect.element(page.getByTestId('guide-tag')).not.toBeInTheDocument();
 			await expect.element(next().first()).toHaveAttribute('aria-disabled', 'false');
+			if (at === 'group-1') {
+				await picture().click();
+				pauseDisplay();
+			}
 			await next().first().click();
 		}
+		await vi.waitFor(() => expect(work.view.kind === 'claimed' && !work.view.displayed).toBe(true));
+		const surface = picture().element();
+		const image = surface.querySelector('img');
+		const sourceBox = (id: number) => surface.querySelector(`[data-object-id="guide:guide-${id}"]`);
+		expect(sourceBox(1)).not.toBeNull();
+		expect(sourceBox(2)).toBeNull();
+		expect(
+			surface.querySelector('[data-pose-id="converted-1"] [data-mark="point"]')
+		).not.toBeNull();
+		await expect.element(next().first()).toHaveAttribute('aria-disabled', 'true');
+		release();
 		await expect.element(page.getByText(guide.currentTag(2))).toBeVisible();
+		expect(surface.querySelector('img')).toBe(image);
+		expect(sourceBox(1)).toBeNull();
+		expect(sourceBox(2)).not.toBeNull();
+		expect(surface.querySelector('[data-pose-id="converted-1"]')).toBeNull();
 		await expect.element(page.getByText(guide.frozenTag(1))).toBeVisible();
 	});
 });

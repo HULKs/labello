@@ -2,7 +2,7 @@
 	import { tick, untrack } from 'svelte';
 	import { goto, snapshot } from '$app/navigation';
 	import { page } from '$app/state';
-	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
+	import { createQuery } from '@tanstack/svelte-query';
 	import { useApi, useShell } from '#lib/app-context.js';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
 	import type { InspectionTile } from '#lib/api/contract.js';
@@ -21,6 +21,7 @@
 	} from '#lib/inspect/filters.js';
 	import { ImageSource } from '#lib/canvas/image-source.svelte.js';
 	import { PanelLeftClose, PanelLeftOpen, Images } from '@lucide/svelte';
+	import { hasScrubber } from '#lib/inspect/timeline.js';
 	import { InspectWindow } from '#lib/inspect/window.svelte.js';
 	import {
 		clampNavigator,
@@ -58,7 +59,6 @@
 	let showMarks = $state(true);
 	let returnIndex = $state(-1);
 	let restore = $state<string>();
-	const queryClient = useQueryClient();
 	snapshot<number>({
 		id: 'inspect-scroll',
 		capture: () => scrollTop,
@@ -126,9 +126,11 @@
 		thumbnails.dispose();
 		win.dispose();
 	});
+	// Heartbeats replace session objects even when the owner stays the same.
+	const userId = $derived(dataset.userId);
 	const source = $derived.by(() => {
 		// A source can carry preloaded Data Saver bytes across image changes only in this scope.
-		if (!dataset.userId || !datasetId) return undefined;
+		if (!userId || !datasetId) return undefined;
 		return new ImageSource({ fetch: thumbnails.foregroundFetch });
 	});
 	$effect(() => {
@@ -192,8 +194,9 @@
 				event.type === 'resync' ||
 				(event.type === 'datasetChanged' && event.datasetId === datasetId)
 			) {
+				// Shell already invalidated the account-scoped detail queries.
+				// Keep the last complete annotation revision during that refresh.
 				checking += 1;
-				resetDetail();
 			}
 		})
 	);
@@ -213,13 +216,6 @@
 
 	function markChanged() {
 		changed = true;
-		resetDetail();
-	}
-	function resetDetail() {
-		if (selected) {
-			for (const part of ['annotations', 'timeline', 'metadata'])
-				void queryClient.resetQueries({ queryKey: dataset.key('inspect', part, selected) });
-		}
 	}
 	function refresh() {
 		checking = 0;
@@ -355,6 +351,10 @@
 
 	let width = $state(0);
 	let listCollapsed = $state(false);
+	let panel = $state<'layers' | 'details' | 'history'>();
+	$effect(() => {
+		if (!selected) panel = undefined;
+	});
 	const split = $derived(width >= 1024);
 
 	// Beside an open image the list is a narrow navigator and the image takes
@@ -378,13 +378,16 @@
 	}
 	let choosing = false;
 	let imageTrigger = $state<HTMLButtonElement | null>(null);
-	function chooseImage(imageId: string) {
+	let openingCenter = $state<number>();
+	function chooseImage(imageId: string, center: number) {
+		openingCenter = !selected && split && location.view === 'grid' ? center : undefined;
 		choosing = imagesOpen;
 		setImagesOpen(false);
 		void openImage(imageId, !!selected);
 	}
 	$effect(() => {
 		if (drawerOwner && !imagesOpen) drawerOwner = undefined;
+		if (!beside) openingCenter = undefined;
 	});
 	const adminHeaders = $derived(
 		dataset.isAdmin
@@ -434,6 +437,8 @@
 					}
 				}
 				focusIndex={selected ? selectedIndex : restore ? returnIndex : -1}
+				openingCenter={beside ? openingCenter : undefined}
+				{beside}
 				{restore}
 				onrestore={() => (restore = undefined)}
 				{palette}
@@ -516,6 +521,7 @@
 		{/if}
 		{#if beside}
 			<NavigatorResizer
+				shared={hasScrubber(location.view, win.total)}
 				value={listWidth}
 				min={listBounds.min}
 				max={listBounds.max}
@@ -564,6 +570,7 @@
 				{/snippet}
 				{#key detailKey}
 					<ImageDetail
+						bind:panel
 						compact={!split}
 						{dataset}
 						imageId={selected}

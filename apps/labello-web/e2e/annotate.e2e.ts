@@ -327,6 +327,51 @@ test.describe('desktop', () => {
 		await expect(page.getByTestId('object-source')).toHaveText('Drawn by an annotator.');
 	});
 
+	test('Delete clears an Objects answer, H reflects placement and Undo restores the point', async ({
+		page
+	}) => {
+		await open(page, 'Robot pose, Objects');
+		const points = page.getByTestId('point-list');
+		const head = points.locator('[data-slot-index="1"]');
+		const toggle = page.getByRole('button', { name: 'Occluded', exact: true });
+		await head.getByRole('button').first().click();
+		await canvas(page).focus();
+		await page.keyboard.press('h');
+		await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+		await expect(head).toHaveAttribute('data-slot-state', 'occluded');
+		await page.keyboard.press('Delete');
+		await page.keyboard.press('Delete');
+		await expect(head).toHaveAttribute('data-slot-state', 'unanswered');
+		await expect(points.getByRole('meter')).toHaveAttribute('aria-valuenow', '0');
+		await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+		await expect(page.getByRole('button', { name: 'Delete pose' })).toHaveCount(0);
+		await page.keyboard.press('h');
+		await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+		await expect(head).toContainText('Next placement is occluded.');
+		await page.keyboard.press('Control+z');
+		await expect(head).toHaveAttribute('data-slot-state', 'occluded');
+		await expect(points.getByRole('meter')).toHaveAttribute('aria-valuenow', '1');
+		await head.getByRole('combobox').focus();
+		await page.keyboard.press('Delete');
+		await expect(head).toHaveAttribute('data-slot-state', 'occluded');
+	});
+
+	test('Delete removes the selected Overview box from the object list and Undo restores it', async ({
+		page
+	}) => {
+		await open(page, 'Robot boxes, Overview');
+		const box = page.getByRole('option', { name: /Robot 1/ });
+		await box.click();
+		await expect(
+			page.getByTestId('work-inspector').getByRole('heading', { name: 'Robot 1' })
+		).toBeVisible();
+		await page.keyboard.press('Delete');
+		await expect(box).toHaveCount(0);
+		await canvas(page).focus();
+		await page.keyboard.press('Control+z');
+		await expect(box).toBeVisible();
+	});
+
 	test('D09: two Not present answers survive a reload of the production route', async ({
 		page
 	}) => {
@@ -454,6 +499,24 @@ for (const viewport of matrix) {
 					)
 				).toBeLessThanOrEqual(0);
 				expect(await workspace.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+				if (label === 'pose Objects' && viewport.width < 1288) {
+					await page.getByRole('button', { name: 'Inspector panel' }).click();
+					const drawer = page.getByRole('dialog', { name: 'Inspector' });
+					const point = drawer.getByRole('combobox', { name: 'left hand answer' });
+					await expect(point).toBeVisible();
+					await point.selectOption('absent');
+					await expect(drawer.getByRole('button', { name: /right hand/ })).toBeFocused();
+					await drawer.getByRole('button', { name: /left hand/ }).click();
+					await expect(point).toHaveValue('absent');
+					await expect(drawer.getByRole('button', { name: 'Clear answer' })).toBeVisible();
+					expect(
+						await drawer
+							.getByTestId('work-inspector')
+							.evaluate((node) => node.scrollWidth - node.clientWidth)
+					).toBe(0);
+					await page.keyboard.press('Escape');
+					await expect(page.getByRole('button', { name: 'Inspector panel' })).toBeFocused();
+				}
 				await testInfo.attach(`${viewport.name}-${label}`, {
 					body: await page.screenshot(),
 					contentType: 'image/png'

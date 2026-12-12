@@ -89,7 +89,9 @@
 				id="{id}-{index}"
 				role="option"
 				aria-selected={selected}
-				tabindex={index === (editor.selectedId ? current : focusIndex) ? 0 : -1}
+				tabindex={index === (editor.selectedId ? current : Math.min(focusIndex, objects.length - 1))
+					? 0
+					: -1}
 				class="focus-visible:outline-lb-focus flex min-h-11 cursor-pointer items-center gap-3 px-4 py-2 outline-none hover:bg-lb-raised focus-visible:outline-2 focus-visible:-outline-offset-2 aria-selected:bg-lb-raised"
 				data-object-id={object.id}
 				onclick={() => {

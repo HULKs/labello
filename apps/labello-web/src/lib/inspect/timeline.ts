@@ -1,3 +1,4 @@
+import type { InspectView } from './filters.js';
 import type { InspectionPage } from '#lib/api/contract.js';
 
 type Groups = NonNullable<InspectionPage['navigator']>['groups'];
@@ -8,6 +9,23 @@ type Grid = {
 	gap: number;
 };
 const minimum = 44;
+
+export function hasScrubber(view: InspectView, total: number | undefined) {
+	return view === 'grid' && (total ?? 0) > 24;
+}
+
+/** Keep the tile center under its old screen position, constrained by the
+ * sticky heading and viewport. The scroll container clamps the list ends. */
+export function anchoredScroll(
+	box: { top: number; height: number },
+	center: number,
+	inset: number,
+	header: number,
+	height: number
+) {
+	const y = Math.max(header, Math.min(center - box.height / 2, height - box.height));
+	return Math.max(0, box.top + inset - y);
+}
 
 // Last row whose first index (or top edge) is at or before the requested value.
 function find(values: Uint32Array | Float64Array, count: number, value: number) {
