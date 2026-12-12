@@ -59,6 +59,11 @@ test('Statistics counts real images, ranks and lists activity from the server re
 	);
 	await expect(dialog.getByRole('link', { name: /1 remaining/ })).toHaveCount(3);
 	await expect(dialog.getByText('3 images have one workflow left.')).toBeVisible();
+	await expect(
+		dialog
+			.getByRole('table', { name: 'Completion by workflow' })
+			.getByRole('row', { name: /Ball boxes 0 3 0.00%/ })
+	).toBeVisible();
 	await expect(dialog.getByTestId('progress-pairs')).toContainText(
 		'0 of 3 eligible image–workflow pairs complete'
 	);
@@ -111,6 +116,12 @@ test('a named contributor’s chart and calendar match the scoped server history
 	await dialog.getByLabel('Ranked by').selectOption('reviewed');
 	await dialog.getByLabel('Period').selectOption('week');
 	await expect(dialog.getByTestId('podium')).toContainText('fixture-reviewer');
+	await expect(dialog.getByTestId('podium')).not.toContainText('Exact points');
+	await expect(
+		dialog
+			.getByRole('table', { name: 'Ranking' })
+			.getByRole('row', { name: /fixture-reviewer 1 confirmed item$/ })
+	).toBeVisible();
 	await dialog.getByRole('tab', { name: 'Activity' }).click();
 	await dialog.getByRole('radio', { name: 'Contributor history' }).click();
 	await expect(dialog.getByLabel('History metric')).toHaveValue('reviewed');

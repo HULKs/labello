@@ -138,7 +138,7 @@ test('keyboard recovers an administration read and closes Statistics back to its
 	await crossScrollArea('Shift+Tab');
 	await expect(close).toBeFocused();
 	await page.keyboard.press('Shift+Tab');
-	await expect(workflowLink).toBeFocused();
+	await expect(dialog.getByRole('link', { name: /1 remaining/ })).toBeFocused();
 	await page.keyboard.press('Tab');
 	await expect(close).toBeFocused();
 	await page.keyboard.press('Escape');

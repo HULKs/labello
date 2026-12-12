@@ -626,7 +626,6 @@ export const access = {
 
 export const overlays = {
 	statistics: 'Statistics',
-	statisticsScope: (scope: string) => (scope === 'all' ? 'All datasets' : scope),
 	statisticsDescription:
 		'Image completeness, the leaderboard and daily activity, sampled by the server.',
 	settings: 'Settings',
@@ -2203,7 +2202,7 @@ export const stats = {
 	serverDay: (day: string) => `Server day ${day} (UTC)`,
 	failed: {
 		title: 'Statistics couldn’t be loaded',
-		body: 'The server didn’t answer. Check your connection and try again.'
+		body: 'Check your connection and try again.'
 	} satisfies Notice,
 	retry: 'Retry',
 	loading: 'Loading statistics…',
@@ -2256,13 +2255,17 @@ export const stats = {
 		imagesUnit: (count: number) => plural(count, 'image', 'images'),
 		pairs: (completed: number, eligible: number) =>
 			`${formatCount(completed)} of ${formatCount(eligible)} eligible image–workflow pairs complete`,
-		pairsPercent: (percent: number) => `${percent.toFixed(2)}% of workflow assignments complete`,
+		share: (percent: number) =>
+			percent > 0 && percent < 0.005
+				? '<0.01%'
+				: percent < 100 && percent >= 99.995
+					? '>99.99%'
+					: percent.toFixed(2) + '%',
+		datasetCount: (count: number) => plural(count, 'dataset', 'datasets'),
+		pairsFailed: 'Workflow completion is unavailable.',
 		pairsNone: 'No image–workflow pair is eligible yet.',
 		enabled: (count: number) => plural(count, 'workflow enabled', 'workflows enabled'),
-		repair: (count: number) => plural(count, 'image needs repair', 'images need repair'),
 		lastBlockers: 'Last workflow on an image',
-		lastBlockersBody:
-			'Images where this is the only workflow left. Finishing these completes whole images.',
 		lastBlockersCaption: 'Last workflow left, by workflow and next action',
 		noLastBlockers: 'No image is one workflow away from done.',
 		columns: {
@@ -2275,13 +2278,12 @@ export const stats = {
 		},
 		allWorkflows: 'All workflows',
 		outside: (count: number) => `${plural(count, 'image is', 'images are')} outside full coverage.`,
-		outsideBody:
-			'A workflow was excluded on them, with a reason. They count toward the total but can’t become fully labeled until that changes.',
+		outsideBody: 'Excluded workflows keep them in the total but prevent completion.',
 		showInInspect: 'Show in Inspect',
 		unknown: (count: number) =>
 			`${plural(count, 'image has', 'images have')} a history the server couldn’t read.`,
 		unknownBody: 'A data admin can repair them. They count toward the total.',
-		nextAction: 'What unfinished images need next',
+		nextAction: 'Next action by image',
 		nextActions: {
 			labelingOnly: 'Labeling only',
 			reviewOnly: 'Review only',
@@ -2301,7 +2303,7 @@ export const stats = {
 		eligibleColumn: 'Eligible pairs',
 		shareColumn: 'Share',
 		openDataset: (name: string) => `Show ${name}`,
-		perWorkflowCaption: 'Workflow assignment completion by workflow',
+		perWorkflowCaption: 'Completion by workflow',
 		notEligible: 'Nothing eligible'
 	},
 	leaderboard: {
@@ -2313,19 +2315,14 @@ export const stats = {
 			acceptance: 'Acceptance',
 			streak: 'Streak'
 		} as Record<string, string>,
-		units: {
-			score: 'points',
-			labeled: 'confirmed items',
-			reviewed: 'confirmed items',
-			acceptance: 'of decisions received accepted',
-			streak: 'UTC days in a row'
-		} as Record<string, string>,
+		points: 'points',
 		unitNote: {
-			score: 'Points are shown compressed (square root). Exact points are in each row.',
-			labeled: 'Confirmed items: labeled items that passed review or needed none.',
-			reviewed: 'Confirmed items: review decisions that stand.',
+			score: 'Rank uses exact points. Score uses a square-root scale.',
+			labeled: 'Labeled items that passed review or needed none.',
+			reviewed: 'Confirmed review decisions that still stand.',
 			acceptance: 'Accepted share of the review decisions each person received.',
-			streak: 'Consecutive UTC days with confirmed labeling, across accessible datasets.'
+			streak:
+				'Current streak in UTC days meeting the labeling or review goal. The period filters contributors.'
 		} as Record<string, string>,
 		period: 'Period',
 		periods: {
@@ -2342,8 +2339,11 @@ export const stats = {
 		tiedLabel: (count: number) =>
 			`${plural(count, 'more person shares', 'more people share')} the last podium place`,
 		exact: 'Exact points',
+		accepted: 'Accepted',
+		streakDays: (n: number) => plural(n, 'day', 'days'),
+		decisions: (n: number, total: number) => formatCount(n) + ' of ' + formatCount(total),
 		caption: 'Ranking',
-		columns: { rank: 'Rank', name: 'Name', value: 'Value', exact: 'Exact' },
+		columns: { rank: 'Rank', name: 'Name' },
 		unranked: '—',
 		unrankedNote: 'People with no decisions received have no acceptance rank.',
 		empty: {
@@ -2375,8 +2375,27 @@ export const stats = {
 		chart: 'Daily activity',
 		chartLabel: (labeled: number, reviewed: number, days: number) =>
 			`Daily confirmed items over ${plural(days, 'day', 'days')}: ${formatCount(labeled)} labeled and ${formatCount(reviewed)} reviewed in total. The table below lists every day.`,
-		legendLabeled: 'Labeled (confirmed items)',
-		legendReviewed: 'Reviewed (confirmed items)',
+		confirmed: 'Confirmed items',
+		view: 'Activity view',
+		calendar: 'Calendar',
+		history: 'Contributor history',
+		contributor: 'Contributor',
+		choose: 'Choose a contributor',
+		noContributors: 'No contributors yet.',
+		unavailableRoster: 'Contributor list unavailable.',
+		year: 'UTC year',
+		earliest: (date: string) => 'Earliest activity: ' + date + ' UTC.',
+		noTotal: 'Total unavailable',
+		previousYear: 'Previous year',
+		nextYear: 'Next year',
+		previousDay: 'Previous day',
+		nextDay: 'Next day',
+		inspectDay: 'Inspect UTC day',
+		historyDay: 'History day (UTC)',
+		definitions: 'How counts are defined',
+		cumulative: (metric: string) => 'Cumulative ' + metric.toLowerCase(),
+		legendLabeled: 'Labeled',
+		legendReviewed: 'Reviewed',
 		tableCaption: 'Activity by UTC day',
 		columns: {
 			day: 'Day (UTC)',
@@ -2385,14 +2404,15 @@ export const stats = {
 			accepted: 'Accepted',
 			rejected: 'Rejected',
 			score: 'Score',
-			annotations: 'Revisions',
-			reviews: 'Reviews'
+			annotations: 'Revisions (dataset)',
+			reviews: 'Reviews (dataset)'
 		},
 		units: {
-			items: 'Labeled, reviewed, accepted and rejected count confirmed items.',
+			items:
+				'Confirmed items combine labeling and review. Accepted and rejected count decisions received.',
 			score: 'Score is the compressed cumulative score at the end of each day.',
 			throughput:
-				'Revisions and reviews count active human-revision annotations and recorded reviews, by anyone.'
+				'Revisions and reviews cover the entire dataset, including everyone’s active human-revision annotations and recorded reviews.'
 		},
 		streak: (days: number) =>
 			`${plural(days, 'day', 'days')} labeling streak, across accessible datasets`,

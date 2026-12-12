@@ -4,8 +4,8 @@
 	import { unwrap } from '#lib/api/errors.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
 	import { rolloverInterval, statsKey } from '#lib/stats/queries.js';
-	import { formatCount, stats as copy } from '#lib/strings/en.js';
-	import { DataTable, type Column } from '#lib/components/ui/table/index.js';
+	import { stats as copy } from '#lib/strings/en.js';
+	import PairProgress from './PairProgress.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Notice from '#lib/components/data/Notice.svelte';
 
@@ -27,76 +27,34 @@
 		refetchInterval: rolloverInterval()
 	}));
 
-	interface Row {
-		datasetId: string;
-		name: string;
-		completed: number;
-		eligible: number;
-		percent: number | null;
-	}
-	const rows = $derived<Row[]>(
+	const rows = $derived(
 		(summary.data?.data.datasets ?? []).map((entry) => ({
-			datasetId: entry.datasetId,
+			id: entry.datasetId,
 			name: entry.name,
-			completed: entry.progress.completed,
-			eligible: entry.progress.eligible,
-			percent: entry.progress.percent ?? null
+			...entry.progress
 		}))
 	);
-	const columns: Column<Row>[] = [
-		{
-			key: 'name',
-			label: copy.progress.datasetColumn,
-			value: (row: Row) => row.name,
-			sortable: true
-		},
-		{
-			key: 'completed',
-			label: copy.progress.completeColumn,
-			value: (row: Row) => row.completed,
-			align: 'end',
-			sortable: true
-		},
-		{
-			key: 'eligible',
-			label: copy.progress.eligibleColumn,
-			value: (row: Row) => row.eligible,
-			align: 'end',
-			sortable: true
-		},
-		{
-			key: 'percent',
-			label: copy.progress.shareColumn,
-			value: (row: Row) =>
-				row.percent === null ? copy.progress.notEligible : `${row.percent.toFixed(2)}%`,
-			align: 'end'
-		}
-	];
 </script>
 
-{#if summary.data}
+{#if summary.data && !summary.isError}
 	{@const total = summary.data.data.progress}
 	<div class="flex flex-col gap-6" data-testid="all-progress">
-		<p class="flex flex-col gap-1">
-			<span class="text-xl font-bold">
-				{total.percent != null
-					? copy.progress.pairsPercent(total.percent)
-					: copy.progress.pairsNone}
-			</span>
-			<span class="text-sm text-lb-muted">
-				{copy.progress.pairs(total.completed, total.eligible)} · {copy.sampled(
-					summary.data.sampledAt
-				)}
-			</span>
-		</p>
-		<DataTable
-			caption={copy.progress.datasetsCaption}
-			{columns}
-			{rows}
-			rowKey={(row: Row) => row.datasetId}
-			rowHref={(row: Row) => scopeHref(row.datasetId)}
-		/>
-		<p class="text-sm text-lb-muted">{formatCount(rows.length)} · {copy.allDatasets}</p>
+		<div class="grid gap-2">
+			{#if total.percent != null}
+				<p class="flex flex-wrap items-baseline gap-x-3">
+					<strong class="text-3xl">
+						{copy.progress.share(total.percent)}
+					</strong>{copy.progress.pairs(total.completed, total.eligible)}
+				</p>
+				<div aria-hidden="true" class="h-2 overflow-hidden rounded-sm bg-lb-sunken">
+					<div class="h-full bg-lb-signal" style:width={total.percent + '%'}></div>
+				</div>
+			{:else}<p class="font-semibold">{copy.progress.pairsNone}</p>{/if}
+			<p class="flex flex-wrap justify-between gap-x-4 text-sm text-lb-muted">
+				<span>{copy.progress.datasetCount(rows.length)}</span>{copy.sampled(summary.data.sampledAt)}
+			</p>
+		</div>
+		{#if rows.length}<PairProgress {rows} {scopeHref} />{/if}
 	</div>
 {:else if summary.isError}
 	<Notice state="danger" level={3} urgent {...copy.failed}>

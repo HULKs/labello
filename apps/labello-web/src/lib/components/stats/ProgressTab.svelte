@@ -18,6 +18,7 @@
 	import { DataTable, type Column } from '#lib/components/ui/table/index.js';
 	import { RampSwatch } from '#lib/components/ui/touchline/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import PairProgress from './PairProgress.svelte';
 	import ProgressImages from './ProgressImages.svelte';
 	import Notice from '#lib/components/data/Notice.svelte';
 
@@ -148,7 +149,7 @@
 		<Notice state="progress" level={3} {...copy.progress.updatingFirst} />
 	{/if}
 {:else}
-	<div class="flex flex-col gap-8" data-testid="progress-tab">
+	<div class="flex flex-col gap-5" data-testid="progress-tab">
 		<section class="flex flex-col gap-3" aria-labelledby="progress-headline">
 			<h3 id="progress-headline" class="sr-only">{copy.progress.headlineLabel}</h3>
 			<p class="flex flex-wrap items-baseline gap-x-3 gap-y-1" data-testid="progress-headline">
@@ -157,32 +158,31 @@
 					{copy.progress.headlineRest(sample.indexedImages)}
 				</span>
 				{#if completePercent(sample) !== null}
-					<span class="text-base text-lb-muted">
+					<span class="ml-auto text-base font-semibold text-lb-muted">
 						{copy.progress.percent(completePercent(sample) ?? 0)}
 					</span>
 				{/if}
 			</p>
-			{#if sample.indexedImages > 0 && sample.enabledWorkflows > 0}
-				<p class="text-base">{copy.progress.oneLeft(sample.remainingHistogram[1] ?? 0)}</p>
+			{#if sample.indexedImages && sample.enabledWorkflows}
+				<div class="flex h-3 gap-0.5 overflow-hidden rounded-sm" aria-hidden="true">
+					{#each buckets as bucket (bucket.key)}
+						{#if bucket.images}<span class={fills[bucket.key]} style:flex-grow={bucket.images}
+							></span>{/if}
+					{/each}
+				</div>
 			{/if}
-			<div class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-lb-muted">
-				{#if entry}
-					<span data-testid="progress-pairs">
-						{#if entry.progress.percent != null}
-							{copy.progress.pairsPercent(entry.progress.percent)} ({copy.progress.pairs(
-								entry.progress.completed,
-								entry.progress.eligible
-							)})
-						{:else}
-							{copy.progress.pairsNone}
-						{/if}
-					</span>
-				{/if}
+			<div
+				class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm text-lb-muted"
+			>
 				<span>{copy.progress.enabled(sample.enabledWorkflows)}</span>
-				<span>{copy.progress.repair(sample.nextActionBreakdown.needsRepair)}</span>
 				<span>{copy.sampled(sample.sampledAt)}</span>
 			</div>
-			{#if view.updating}
+			{#if progress.isError}
+				<p role="alert">
+					{copy.progress.unavailable.title}
+					<Button onclick={() => progress.refetch()}>{copy.retry}</Button>
+				</p>
+			{:else if view.updating}
 				<p class="text-sm font-semibold text-lb-muted" role="status">{copy.progress.updating}</p>
 			{:else if view.unavailable}
 				<Notice state="warning" level={3} {...copy.progress.unavailable} />
@@ -199,59 +199,74 @@
 		{:else if sample.enabledWorkflows === 0}
 			<Notice state="pending" level={3} {...copy.progress.noWorkflows} />
 		{:else}
-			<section class="flex flex-col gap-3" aria-labelledby="progress-histogram">
-				<h3 id="progress-histogram" class="text-lg font-bold">{copy.progress.histogram}</h3>
-				<table class="w-full max-w-[40rem] border-collapse text-sm">
-					<caption class="sr-only">{copy.progress.histogramCaption}</caption>
-					<tbody>
-						{#each buckets as bucket (bucket.key)}
-							{#if bucket.key !== 'unknown' || bucket.images > 0}
-								<tr class="h-9" data-bucket={bucket.key}>
-									<th scope="row" class="w-44 pr-3 text-left font-normal">
-										<span class="flex items-center gap-2">
-											<RampSwatch level={bucket.key} />{bucket.label}
-										</span>
-									</th>
-									<td class="pr-3">
-										<span class="block h-2 rounded-r-[2px] bg-lb-sunken">
-											<span
-												class="block h-2 rounded-r-[2px] {fills[bucket.key]}"
-												style:width="{(bucket.images / largest) * 100}%"
-											></span>
-										</span>
-									</td>
-									<td class="w-20 text-right font-bold tabular-nums">
-										{formatCount(bucket.images)}
-									</td>
-								</tr>
-							{/if}
-						{/each}
-					</tbody>
-				</table>
-				{#if sample.outsideFullCoverage > 0}
-					<div class="flex max-w-[60ch] flex-col gap-1 text-sm">
-						<p class="font-semibold">{copy.progress.outside(sample.outsideFullCoverage)}</p>
-						<p class="text-lb-muted">{copy.progress.outsideBody}</p>
-					</div>
+			<div class="grid gap-x-8 gap-y-3 min-[48rem]:grid-cols-[1.4fr_1fr]">
+				<section class="min-w-0" aria-labelledby="progress-histogram">
+					<h3 id="progress-histogram" class="text-lg font-bold">{copy.progress.histogram}</h3>
+					<table class="w-full max-w-[40rem] border-collapse text-sm">
+						<caption class="sr-only">{copy.progress.histogramCaption}</caption>
+						<tbody>
+							{#each buckets as bucket (bucket.key)}
+								{#if bucket.key !== 'unknown' || bucket.images > 0}
+									<tr class="h-8" data-bucket={bucket.key}>
+										<th scope="row" class="w-40 pr-2 text-left font-normal">
+											<span class="flex items-center gap-2">
+												<RampSwatch level={bucket.key} />{bucket.label}
+											</span>
+										</th>
+										<td class="pr-3">
+											<span class="block h-2 rounded-r-[2px] bg-lb-sunken">
+												<span
+													class="block h-2 rounded-r-[2px] {fills[bucket.key]}"
+													style:width="{(bucket.images / largest) * 100}%"
+												></span>
+											</span>
+										</td>
+										<td class="w-12 text-right font-bold tabular-nums">
+											{formatCount(bucket.images)}
+										</td>
+									</tr>
+								{/if}
+							{/each}
+						</tbody>
+					</table>
+				</section>
+				{#if unfinished.length}
+					<section class="flex flex-col gap-0" aria-labelledby="progress-next">
+						<h3 id="progress-next" class="text-lg font-bold">{copy.progress.nextAction}</h3>
+						<dl class="grid max-w-[28rem] grid-cols-[1fr_auto] gap-x-4 text-sm leading-8">
+							{#each unfinished as [action, count] (action)}
+								<dt>{copy.progress.nextActions[action] ?? action}</dt>
+								<dd class="text-right font-bold tabular-nums">{formatCount(count)}</dd>
+							{/each}
+						</dl>
+					</section>
 				{/if}
-				{#if sample.unknownImages > 0}
-					<div class="flex max-w-[60ch] flex-col gap-1 text-sm">
-						<p class="font-semibold">{copy.progress.unknown(sample.unknownImages)}</p>
-						<p class="text-lb-muted">{copy.progress.unknownBody}</p>
-					</div>
-				{/if}
-			</section>
-		{/if}
-
-		{#if sample.indexedImages > 0}
-			{#key dataset.userId + '/' + datasetId}<ProgressImages {dataset} />{/key}
+			</div>
+			{#if sample.outsideFullCoverage > 0}
+				<div class="flex flex-wrap gap-x-1 text-sm">
+					<p class="font-semibold">{copy.progress.outside(sample.outsideFullCoverage)}</p>
+					<p class="text-lb-muted">{copy.progress.outsideBody}</p>
+				</div>
+			{/if}
+			{#if sample.unknownImages > 0}
+				<div class="flex flex-wrap gap-x-1 text-sm">
+					<p class="font-semibold">{copy.progress.unknown(sample.unknownImages)}</p>
+					<p class="text-lb-muted">{copy.progress.unknownBody}</p>
+				</div>
+			{/if}
 		{/if}
 
 		{#if sample.indexedImages > 0 && sample.enabledWorkflows > 0}
-			<section class="flex flex-col gap-3" aria-labelledby="progress-blockers">
+			<section
+				class="flex flex-col gap-1 border-t border-lb-rule pt-4"
+				aria-labelledby="progress-blockers"
+			>
 				<h3 id="progress-blockers" class="text-lg font-bold">{copy.progress.lastBlockers}</h3>
-				<p class="max-w-[60ch] text-sm text-lb-muted">{copy.progress.lastBlockersBody}</p>
+
 				{#if rows.length}
+					<p class="text-sm text-lb-muted">
+						{copy.progress.oneLeft(sample.remainingHistogram[1] ?? 0)}
+					</p>
 					<DataTable
 						caption={copy.progress.lastBlockersCaption}
 						hideCaption
@@ -272,18 +287,34 @@
 					<p class="text-sm text-lb-muted">{copy.progress.noLastBlockers}</p>
 				{/if}
 			</section>
-
-			{#if unfinished.length}
-				<section class="flex flex-col gap-2" aria-labelledby="progress-next">
-					<h3 id="progress-next" class="text-lg font-bold">{copy.progress.nextAction}</h3>
-					<dl class="grid max-w-[28rem] grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm">
-						{#each unfinished as [action, count] (action)}
-							<dt>{copy.progress.nextActions[action] ?? action}</dt>
-							<dd class="text-right font-bold tabular-nums">{formatCount(count)}</dd>
-						{/each}
-					</dl>
-				</section>
-			{/if}
+		{/if}
+		{#if summary.isError}
+			<p role="alert">
+				{copy.progress.pairsFailed}<Button onclick={() => summary.refetch()}>{copy.retry}</Button>
+			</p>
+		{:else if entry}
+			<section class="grid min-w-0 gap-3 border-t border-lb-rule pt-4">
+				<p data-testid="progress-pairs" class="flex flex-wrap items-baseline gap-x-3">
+					{#if entry.progress.percent != null}
+						<strong class="text-xl">{copy.progress.share(entry.progress.percent)}</strong>
+						{copy.progress.pairs(entry.progress.completed, entry.progress.eligible)}
+					{:else}{copy.progress.pairsNone}{/if}
+				</p>
+				{#if Object.keys(entry.workflows).length}
+					<PairProgress
+						rows={Object.entries(entry.workflows).map(([id, progress]) => ({
+							id,
+							name: nameOf(id),
+							...progress
+						}))}
+					/>
+				{/if}
+			</section>
+		{:else if summary.isPending}
+			<p role="status">{copy.loading}</p>
+		{/if}
+		{#if sample.indexedImages > 0}
+			{#key dataset.userId + '/' + datasetId}<ProgressImages {dataset} />{/key}
 		{/if}
 	</div>
 {/if}

@@ -590,33 +590,40 @@ class glyph and name beside its first positioned keypoint.
 ## Statistics
 
 `?stats=<datasetId|all>` opens Statistics over any route
-(`src/lib/components/stats/`, decisions A1 and 11). The scope select replaces
-the overlay's URL state.
+(`src/lib/components/stats/`, decisions A1 and 11). The scope select in the
+dialog header replaces the overlay's URL state.
 
 - **Progress** leads with whole images: “N of M images fully labeled” from
   `GET /datasets/:id/progress`, the workflows-left histogram, images outside
   full coverage or with unreadable history, and the last workflow per image
-  split by next action, each row linking to Inspect. The eligible
-  image–workflow pair percentage from the summary is secondary. A running scan
+  split by next action, each row linking to Inspect. A separate sortable table
+  shows completed and eligible image–workflow pairs and the server's share for
+  each workflow. A missing share means nothing is eligible. Individual
+  image links and paging follow the breakdowns. A running scan
   keeps the previous sample and says “Updating image counts”; the view polls
   until ready and explains a changed image count. Across all datasets there
   is no image count, so the view lists pair completion per dataset.
 - **Leaderboard** shows the server's podium with “and N tied”, exact points on
-  demand, and paged rows with exact rank, value and unit. An unreadable
-  scoring version hides scores only.
+  demand for scores, accepted decisions and sample sizes for acceptance,
+  and paged rows with exact rank, value and unit. Streak is the current
+  run of UTC days meeting either goal among contributors active in the period.
+  An unreadable scoring version hides scores only.
 - Leaderboard and Activity share the selected UTC period, initially All time.
   The calendar shows confirmed labeling and review activity for the signed-in
-  user, everyone in scope or a named contributor. Each cell has the day's
-  counts in the date selector and daily table. All time pages by calendar
-  year, starting with the first recorded activity for the selected dataset scope
+  user, everyone in scope or a named contributor. The daily bars, calendar and
+  UTC day controls share one selection. Its breakdown and the sortable daily table
+  give exact counts. The calendar grid starts collapsed for up to 31 days.
+  All-time totals stay separate from the displayed year's counts. All time
+  pages by calendar year, starting with the first recorded activity for the selected dataset scope
   and contributor. Choosing a year keeps it selected as the chart refreshes.
   When the server omits the earliest date, browsing starts in the
   current year and earlier years remain available.
 - Contributor history starts with three people ranked for the chosen metric
   and period. Search by name or select the whole ranking. Each line uses the
-  server's cumulative totals and opening balance. Choose a day to read the
-  values, including the sample size for acceptance. Dataset throughput counts
-  remain separate from per-person history.
+  server's cumulative totals and opening balance. Use the date or adjacent-day
+  controls to read the values, including the sample size for acceptance and
+  the balance before the range. Line patterns match the selected-day list.
+  Dataset throughput counts remain separate from per-person history.
 - The **touchline** on Inspect shares the progress read and opens Progress.
 - Reads sit under the dataset's (or the account's dataset list) query key, so
   `datasetChanged` and `resync` revalidate them, and they refresh after UTC
