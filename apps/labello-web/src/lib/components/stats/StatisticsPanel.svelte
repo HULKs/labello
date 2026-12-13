@@ -2,7 +2,6 @@
 	import type { RankingMetric, StatisticsPeriod } from '#lib/api/contract.js';
 	import { Tabs } from 'bits-ui';
 	import { useShell } from '#lib/app-context.js';
-	import { allDatasets } from '#lib/navigation/overlays.js';
 	import { stats as copy } from '#lib/strings/en.js';
 	import ActivityTab from './ActivityTab.svelte';
 	import AllProgress from './AllProgress.svelte';
@@ -14,14 +13,16 @@
 	 * one dataset or across every accessible dataset. The scope is the overlay's
 	 * URL state, so changing it replaces the history entry.
 	 */
-	let { scope, scopeHref }: { scope: string; scopeHref: (next: string) => string } = $props();
+	let { datasetId, scopeHref }: { datasetId: string | null; scopeHref: (next: string) => string } =
+		$props();
 
 	const shell = useShell();
-	const datasetId = $derived(scope === allDatasets ? null : scope);
 	let metric = $state<RankingMetric>('score');
 	const grants = $derived(shell.catalog?.map((d) => d.datasetId).sort());
 	const access = $derived(
-		shell.catalogState === 'success' && !!grants && (!datasetId || grants.includes(datasetId))
+		shell.catalogState === 'success' &&
+			!!grants &&
+			(datasetId === null || grants.includes(datasetId))
 	);
 	const grantKey = $derived(datasetId ?? JSON.stringify(grants));
 	let period = $state<StatisticsPeriod>('overall');
@@ -43,7 +44,7 @@
 		</Tabs.List>
 		<Tabs.Content value="progress">
 			{#key datasetId}
-				{#if datasetId}
+				{#if datasetId !== null}
 					<ProgressTab {datasetId} />
 				{:else}
 					<AllProgress {scopeHref} />

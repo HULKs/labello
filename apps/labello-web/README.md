@@ -70,7 +70,7 @@ screens. A dataset event, reconnect or UTC rollover refreshes the sample.
   local administrator sign-in appears only when the server offers it, which
   it does on loopback development servers only.
 - **Statistics and Settings** are overlays held in the address bar
-  (`?stats=<datasetId|all>`, `?settings`) through SvelteKit shallow routing.
+  ([Statistics scope](#statistics), `?settings`) through SvelteKit shallow routing.
   The route underneath never remounts: Back, Escape and Close all close the
   overlay, return focus to the control that opened it and restore the page's
   scroll position.
@@ -733,9 +733,13 @@ class glyph and name beside its first positioned keypoint.
 
 ## Statistics
 
-`?stats=<datasetId|all>` opens Statistics over any route
+`?stats=<datasetId>` opens Statistics over any route
 (`src/lib/components/stats/`, decisions A1 and 11). The scope select in the
-dialog header replaces the overlay's URL state.
+dialog header replaces the overlay's URL state. `?stats=all` and an empty
+`?stats` show all accessible datasets. For the dataset named `all`, the query
+uses `?stats=%2Fall` (decoded as `/all`, since IDs cannot contain a slash).
+Every other ID is the exact query value, including spaces and literal percent
+signs, encoded once.
 
 - **Progress** leads with whole images: “N of M images fully labeled” from
   `GET /datasets/:id/progress`, the workflows-left histogram, images outside
@@ -768,7 +772,9 @@ dialog header replaces the overlay's URL state.
   server's cumulative totals and opening balance. Use the date or adjacent-day
   controls to read the values, including the sample size for acceptance and
   the balance before the range. Line patterns match the selected-day list.
-- The **touchline** on Inspect shares the progress read and opens Progress.
+- The **touchline** on Inspect shares the progress read. On Inspect, Annotate
+  and Review, **Open progress** opens Statistics for the current dataset and
+  keeps the underlying route, workflow and active item in place.
 - Reads sit under the dataset's (or the account's dataset list) query key, so
   `datasetChanged` and `resync` revalidate them, and they refresh after UTC
   midnight. The browser computes no score.

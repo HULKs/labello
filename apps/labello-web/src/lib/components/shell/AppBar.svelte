@@ -6,7 +6,6 @@
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import { useShell } from '#lib/app-context.js';
 	import { openableDestinations, routeNeed, type Destination } from '#lib/navigation/access.js';
-	import { allDatasets } from '#lib/navigation/overlays.js';
 	import { destinationPath } from '#lib/navigation/paths.js';
 	import { shell as copy } from '#lib/strings/en.js';
 	import { cn } from '#lib/utils.js';
@@ -42,7 +41,7 @@
 
 	function openStatistics(event: MouseEvent) {
 		shell.openOverlay(
-			{ kind: 'stats', scope: datasetId ?? allDatasets },
+			{ kind: 'stats', scope: datasetId ?? null },
 			event.currentTarget as HTMLElement
 		);
 	}
@@ -159,7 +158,6 @@
 		{current}
 		{href}
 		returnFocus={() => menuButton}
-		onstatistics={() =>
-			shell.openOverlay({ kind: 'stats', scope: datasetId ?? allDatasets }, menuButton)}
+		onstatistics={() => shell.openOverlay({ kind: 'stats', scope: datasetId ?? null }, menuButton)}
 	/>
 {/if}

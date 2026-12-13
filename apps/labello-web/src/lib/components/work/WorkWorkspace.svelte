@@ -4,7 +4,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { datasetHomePath, destinationPath } from '#lib/navigation/paths.js';
+	import { destinationPath } from '#lib/navigation/paths.js';
 	import {
 		Ban,
 		BookOpen,
@@ -58,7 +58,7 @@
 	import OfferedActionButton from '#lib/components/actions/OfferedActionButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Drawer } from '#lib/components/ui/drawer/index.js';
-	import { Touchline } from '#lib/components/ui/touchline/index.js';
+	import ProgressTouchline from '#lib/components/stats/ProgressTouchline.svelte';
 	import { createRendererPalette } from '#lib/design/palette.js';
 	import { findFeedback } from '#lib/feedback/feedback.svelte.js';
 	import {
@@ -1174,11 +1174,7 @@
 	data-kind={kind}
 >
 	{#if progress}
-		<Touchline
-			counts={progress.counts}
-			updating={progress.updating}
-			progressHref={datasetHomePath(datasetId)}
-		/>
+		<ProgressTouchline {datasetId} counts={progress.counts} updating={progress.updating} />
 	{/if}
 	<div class="flex min-h-0 flex-1">
 		{#if wide.current && !workflowCollapsed && selection}

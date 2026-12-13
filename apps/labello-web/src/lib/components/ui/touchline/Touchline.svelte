@@ -15,21 +15,40 @@
 		counts,
 		updating = false,
 		progressHref,
+		onprogress,
 		class: className
 	}: {
 		counts: CompletionCounts;
 		/** The read model is rebuilding: keep the last widths, say so in the popover. */
 		updating?: boolean;
 		progressHref: string;
+		onprogress?: (trigger: HTMLElement | null) => void;
 		class?: string;
 	} = $props();
 
 	const total = $derived(rampOrder.reduce((sum, key) => sum + counts[key], 0));
 	let open = $state(false);
+	let trigger = $state<HTMLButtonElement | null>(null);
+
+	function openProgress(event: MouseEvent) {
+		if (
+			!onprogress ||
+			event.button !== 0 ||
+			event.metaKey ||
+			event.ctrlKey ||
+			event.shiftKey ||
+			event.altKey
+		)
+			return;
+		event.preventDefault();
+		open = false;
+		onprogress(trigger);
+	}
 </script>
 
 <Popover.Root bind:open>
 	<Popover.Trigger
+		bind:ref={trigger}
 		aria-label={ui.progress.label(counts.done0, total)}
 		class={cn(
 			'group relative block h-1 w-full shrink-0 cursor-pointer bg-lb-ground focus-visible:outline-offset-3',
@@ -75,6 +94,7 @@
 		</ul>
 		<a
 			href={progressHref}
+			onclick={openProgress}
 			class="inline-flex h-11 items-center self-start font-semibold text-lb-signal underline underline-offset-4 hover:text-lb-signal-hover"
 		>
 			{ui.progress.open}

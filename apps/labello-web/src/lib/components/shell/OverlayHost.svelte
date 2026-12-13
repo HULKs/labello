@@ -3,7 +3,7 @@
 	import { Dialog } from 'bits-ui';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { useShell } from '#lib/app-context.js';
-	import { allDatasets, withOverlay, type Overlay } from '#lib/navigation/overlays.js';
+	import { statsHref, statsScope, statsValue, type Overlay } from '#lib/navigation/overlays.js';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Select } from '#lib/components/ui/field/index.js';
@@ -30,13 +30,12 @@
 
 	const shell = useShell();
 	const title = $derived(overlay?.kind === 'settings' ? copy.settings : copy.statistics);
-	function scopeHref(next: string): string {
-		const url = withOverlay(new URL(page.url.href), { kind: 'stats', scope: next });
-		return `${url.pathname}${url.search}`;
+	function scopeHref(next: string | null): string {
+		return statsHref(page.shallow?.url ?? page.url, next);
 	}
-	function changeScope(next: string) {
+	function changeScope(next: string | null) {
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- same route, overlay query only
-		void goto(scopeHref(next), { replace: true, reset: false });
+		void goto(scopeHref(next), { shallow: true, replace: true, reset: false, state: page.state });
 	}
 </script>
 
@@ -80,17 +79,17 @@
 					<Select
 						aria-label={stats.scope}
 						class="w-[min(22rem,49%)]"
-						title={scope === allDatasets ? stats.allDatasets : (selected?.name ?? scope)}
-						value={scope}
+						title={scope === null ? stats.allDatasets : (selected?.name ?? scope)}
+						value={statsValue(scope)}
 						onchange={(event: Event) =>
-							changeScope((event.currentTarget as HTMLSelectElement).value)}
+							changeScope(statsScope((event.currentTarget as HTMLSelectElement).value))}
 					>
-						<option value={allDatasets}>{stats.allDatasets}</option>
+						<option value={statsValue(null)}>{stats.allDatasets}</option>
 						{#each shell.catalog ?? [] as dataset (dataset.datasetId)}
-							<option value={dataset.datasetId}>{dataset.name}</option>
+							<option value={statsValue(dataset.datasetId)}>{dataset.name}</option>
 						{/each}
-						{#if scope !== allDatasets && !selected}
-							<option value={scope}>{scope}</option>
+						{#if scope !== null && !selected}
+							<option value={statsValue(scope)}>{scope}</option>
 						{/if}
 					</Select>{/if}
 			</div>
@@ -107,7 +106,7 @@
 					{@render settings()}
 				{:else if overlay?.kind === 'stats'}
 					<Dialog.Description class="sr-only">{copy.statisticsDescription}</Dialog.Description>
-					<StatisticsPanel scope={overlay.scope} {scopeHref} />
+					<StatisticsPanel datasetId={overlay.scope} {scopeHref} />
 				{/if}
 			</div>
 		</Dialog.Content>

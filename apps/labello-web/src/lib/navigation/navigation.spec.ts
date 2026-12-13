@@ -151,6 +151,18 @@ describe('deep links through sign-in', () => {
 });
 
 describe('overlay query state', () => {
+	it.each(['all', 'other', ' other', ' ', 'all ', 'dataset:all', '%2Fall', '%2F', 'a+%?#Ω'])(
+		'preserves the exact Statistics dataset ID %j without shadowing the aggregate',
+		(scope) => {
+			const url = new URL('http://app.test/datasets?stats=all');
+			expect(overlayFrom(url)).toEqual({ kind: 'stats', scope: null });
+			const dataset = withOverlay(url, { kind: 'stats', scope });
+			expect(dataset.searchParams.get('stats')).toBe(scope === 'all' ? '/all' : scope);
+			expect(overlayFrom(dataset)).toEqual({ kind: 'stats', scope });
+			expect(withOverlay(dataset, { kind: 'stats', scope: null })).toEqual(url);
+		}
+	);
+
 	it('reads and writes Statistics and Settings without touching other state', () => {
 		const url = new URL('http://app.test/datasets/ds/annotate?workflow=w');
 		const stats = withOverlay(url, { kind: 'stats', scope: 'ds' });
@@ -161,7 +173,7 @@ describe('overlay query state', () => {
 		expect(withOverlay(settings, undefined).search).toBe('?workflow=w');
 		expect(overlayFrom(new URL('http://app.test/?stats='))).toEqual({
 			kind: 'stats',
-			scope: 'all'
+			scope: null
 		});
 		expect(overlayFrom(url)).toBeUndefined();
 	});
