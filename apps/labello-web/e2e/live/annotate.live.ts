@@ -1,11 +1,11 @@
+import { openWorkInspector } from '../work';
 import { expectBoxLeft } from '../box';
 import { expect, test, type Page } from '@playwright/test';
 import { ok, openWorkflow, openWorkflowForm, seedOneObject, signIn, uniqueDataset } from './seed';
 
 // Package 32 journeys against a disposable real server: the box editor on the
 // production annotation route saves its draft and confirms through the work
-// coordinator; a pose's Not present answer on a schema v3 dataset stays on the
-// device with an inline upgrade notice (D10).
+// coordinator. Schema v3 must prevent new Not present answers before editing.
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -111,11 +111,9 @@ test('an exhausted workflow suggests keypoints while boxes still need review', a
 	await expect(canvas(page).locator('img')).toBeVisible();
 });
 
-test('D10 on a schema v3 dataset: Not present is kept on this device and the upgrade need is said inline', async ({
+test('Schema v3 disables Not present without changing the pose or blocking ordinary saves', async ({
 	page
 }) => {
-	// The server stores explicit absences only on upgraded (v4) datasets; the
-	// D09 reload journey with server persistence runs against MSW in annotate.e2e.ts.
 	await signIn(page);
 	const datasetId = uniqueDataset('e2e-pose');
 	await seedOneObject(page, datasetId);
@@ -125,25 +123,19 @@ test('D10 on a schema v3 dataset: Not present is kept on this device and the upg
 	await expect(page.getByRole('button', { name: 'Confirm no objects' })).toBeVisible();
 	await expect(canvas(page).locator('img')).toBeVisible();
 	await canvas(page).focus();
-	const blocked = page.waitForResponse(
-		(response) =>
-			response.url().endsWith('/api/work/command') &&
-			(response.request().postDataJSON() as { intent: { kind: string } }).intent.kind ===
-				'saveDraft'
-	);
+	const absent = page.getByRole('button', { name: 'Not present', exact: true });
+	const reason = 'Upgrade this dataset to v4 to use Not present.';
+	await expect(absent).toHaveAttribute('aria-disabled', 'true');
+	await expect(absent).toHaveAccessibleDescription(/Upgrade this dataset to v4/);
+	await absent.hover();
+	await expect(page.getByRole('tooltip')).toContainText(reason);
 	await page.keyboard.press('n');
-	const points = page.getByTestId('point-list');
-	const row = (name: string) => points.locator('li').filter({ hasText: name });
-	await expect(row('left edge')).toContainText('Not present');
-	expect(await (await blocked).json()).toEqual({
-		outcome: 'blocked',
-		reason: 'requiresUpgradedDataset'
-	});
-	await expect(saveStatus(page)).toHaveText('Saved on this device');
-	await expect(
-		page.getByText('The server can’t store this change until the dataset is upgraded.', {
-			exact: false
-		})
-	).toBeVisible();
-	await expect(row('left edge')).toContainText('Not present');
+	await openWorkInspector(page);
+	const answer = page.getByRole('combobox', { name: 'left edge answer' });
+	await expect(answer).toHaveValue('unanswered');
+	await expect(answer.getByRole('option', { name: 'Not present' })).toBeDisabled();
+	await expect(answer).toHaveAccessibleDescription(/Upgrade this dataset to v4/);
+	await expect(page.getByRole('button', { name: 'Confirm no objects' })).toBeVisible();
+	await answer.selectOption('positioned');
+	await expect(saveStatus(page)).toHaveText('Saved to server');
 });

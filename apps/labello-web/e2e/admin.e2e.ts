@@ -181,6 +181,8 @@ test.describe('settings', () => {
 		const canvas = page.getByRole('application', { name: 'Annotation canvas' });
 		await expect(canvas.locator('img')).toBeVisible();
 		const panel = page.getByRole('complementary', { name: 'Inspector' });
+		await expect(panel).toHaveCount(0);
+		await canvas.click({ button: 'right' });
 		await expect(panel).toBeVisible();
 		await canvas.click({ button: 'right' });
 		await expect(panel).toHaveCount(0);

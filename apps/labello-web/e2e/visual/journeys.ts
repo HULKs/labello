@@ -72,8 +72,9 @@ export const journeys = {
 			{
 				state: 'point',
 				description: 'Select the head in the Inspector and show its answer',
-				async reach(page, compact) {
-					if (compact) await page.getByRole('button', { name: 'Inspector panel' }).click();
+				async reach(page) {
+					const toggle = page.getByRole('button', { name: 'Inspector panel' });
+					if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
 					const list = page.getByTestId('point-list');
 					const head = list.getByRole('button', { name: /head/ });
 					await head.click();

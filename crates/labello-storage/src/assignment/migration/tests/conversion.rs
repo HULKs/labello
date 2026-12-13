@@ -1015,6 +1015,79 @@ async fn consecutive_conversions_on_one_image_replay_every_prefix() {
 }
 
 #[tokio::test]
+async fn cutover_checks_review_for_submitted_pass_with_a_lingering_annotation_lease() {
+    let f = submitted_review_fixture(false).await;
+    let repo = &f.repository;
+    let state = repo.load_image_state(&f.image_id).await.unwrap();
+    // Legacy logs can retain a whole-image annotation lease after submission.
+    let mut assignment = state
+        .assignments
+        .iter()
+        .find(|a| a.task_id == f.task_id)
+        .unwrap()
+        .clone();
+    assignment.assignment_id = "legacy-held".into();
+    assignment.status = AssignmentStatus::Active;
+    repo.append_payload(
+        &f.image_id,
+        &Actor {
+            user_id: f.annotator.clone(),
+            role: DatasetRole::Annotator,
+        },
+        EventPayload::AssignmentUpdated { assignment },
+    )
+    .await
+    .unwrap();
+
+    let cold = upgrade(&f).await;
+    let migrated = cold.load_image_state(&f.image_id).await.unwrap();
+    assert_eq!(
+        migrated.migration_confirmations,
+        state.migration_confirmations
+    );
+    assert!(!migrated.assignment_eligible(&f.task_id));
+    let mut config: labello_domain::DatasetConfig = crate::fstoml::read_toml(&cold.dataset_path())
+        .await
+        .unwrap();
+    config
+        .role_assignments
+        .retain(|a| !a.has_role(&DatasetRole::Reviewer));
+    assert!(crate::assignment::verify_cutover_queue(&migrated, &config).is_err());
+
+    let selection = labello_domain::WorkflowSelection {
+        task_id: f.task_id.clone(),
+        kind: AssignmentKind::Review,
+        variant: labello_domain::WorkflowVariant::Objects,
+    };
+    let ItemClaim::Claimed(item) = cold
+        .acquire_workspace_item(
+            &f.reviewers[0],
+            &selection,
+            &Workspace("review".into()),
+            false,
+            &[],
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("missing migrated review")
+    };
+    assert_eq!(
+        item.item,
+        labello_domain::WorkflowItem::Object {
+            object: labello_domain::WorkflowObject::Annotation {
+                annotation_id: state
+                    .active_annotations()
+                    .find(|a| a.task_id == f.task_id)
+                    .unwrap()
+                    .annotation_id
+                    .clone(),
+            }
+        }
+    );
+}
+
+#[tokio::test]
 async fn cutover_transfers_only_unvisited_objects_of_partial_migration_pass() {
     for version in [2, 3] {
         let mut f = fixture(ReviewWorkflow::Approval, 2).await;

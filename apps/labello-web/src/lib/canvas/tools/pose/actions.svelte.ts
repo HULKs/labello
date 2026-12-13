@@ -14,6 +14,7 @@ export function offerPoseActions(editor: () => PoseEditor | undefined): void {
 	});
 	offerAction('markNotPresent', {
 		run: () => editor()?.markNotPresent(),
-		enabled: () => !!editor()?.canMarkNotPresent
+		enabled: () => !!editor()?.canMarkNotPresent,
+		disabledReason: () => editor()?.absenceDisabledReason
 	});
 }

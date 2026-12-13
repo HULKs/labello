@@ -277,6 +277,12 @@ including its final newline convention. Replay rebuilds each affected cache
 before the writer publishes `work.complete`. A restart reuses the recorded
 suffixes. A completed root keeps the original checkpoint after subsequent work.
 
+The verifier checks that the next migrated work item can be claimed. A legacy
+annotation lease may remain after submission. When its migration pass has no
+unvisited objects, retains its confirmation and is still submitted, the verifier
+checks the Review queue and reviewer role. Unfinished passes still require a
+claimable annotation item.
+
 Rehearsal pins the normalized source generation. For an active v4 dataset
 without a work checkpoint, the verifier uses the recorded configuration, index,
 pre-checkpoint schema and current replay report. If the upgrade also replaces

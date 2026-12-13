@@ -1,3 +1,4 @@
+import { openWorkInspector } from '../work';
 import { expect, test } from '@playwright/test';
 import {
 	navigateInApp,
@@ -26,6 +27,7 @@ test('acquires, displays and confirms a real box object across a stale revision'
 	await openWorkflowForm(page, datasetId);
 	const displayed = page.waitForResponse('**/api/work/display');
 	await openWorkflow(page);
+	await openWorkInspector(page);
 	await expect(page.getByTestId('object-source')).toHaveText('Drawn by an annotator.');
 	const target = (await displayed).request().postDataJSON() as unknown;
 	const confirm = page.getByRole('button', { name: 'Confirm & next' });
@@ -75,7 +77,10 @@ test('shows the real Data Saver preview and swaps in original detail without mov
 		state.frame = requestAnimationFrame(capture);
 	});
 	await openWorkflow(page);
-	await expect(page.getByTestId('object-source')).toHaveText('Drawn by an annotator.');
+	await expect(page.getByRole('button', { name: 'Inspector panel' })).toHaveAttribute(
+		'aria-expanded',
+		'false'
+	);
 
 	// The server's Data Saver preview (1280 wide), laid out in original pixels.
 	const canvas = page.getByRole('application', { name: 'Annotation canvas' });

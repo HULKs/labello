@@ -75,6 +75,8 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 	focusedId = $state<string | undefined>();
 	/** The next placement is Occluded (H on an unplaced slot). */
 	placeOccluded = $state(false);
+	/** Restrict new answers without changing how saved or recovered slots are decoded. */
+	absenceDisabledReason = $state<string>();
 	gesture = $state.raw<PoseGesture | undefined>();
 	classId = $state('');
 	canCreate = $state(false);
@@ -199,6 +201,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 			this.canEdit &&
 			!!template &&
 			index !== undefined &&
+			!this.absenceDisabledReason &&
 			canAnswer(template, index, 'absent') &&
 			this.activeSlots[index]?.state !== 'absent'
 		);
@@ -344,7 +347,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 	 * an edit was committed.
 	 */
 	answer(index: number, answer: SlotAnswer, group?: string): boolean {
-		if (this.readOnly) return false;
+		if (this.readOnly || (answer.state === 'absent' && this.absenceDisabledReason)) return false;
 		const image = this.image;
 		const selected = this.selected;
 		let edit: PoseEdit | undefined;

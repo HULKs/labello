@@ -139,6 +139,22 @@ describe('named point list', () => {
 		expect(e.selected?.slots[1]).toEqual({ state: 'unanswered' });
 	});
 
+	it('keeps recovered absences readable and clearable when new absences are blocked', async () => {
+		const e = editor('golden');
+		e.select('b', 2);
+		e.absenceDisabledReason = 'Upgrade required';
+		const screen = await render(PosePointList, { editor: e, image, palette });
+		await expect.element(screen.getByRole('combobox')).toHaveValue('absent');
+		await expect.element(screen.getByText('Upgrade required')).toBeVisible();
+		await screen.getByRole('button', { name: 'Clear answer' }).click();
+		expect(e.canMarkNotPresent).toBe(false);
+		expect(e.answer(2, { state: 'absent' })).toBe(false);
+		expect(e.selected?.slots[2]).toEqual({ state: 'unanswered' });
+		e.absenceDisabledReason = undefined;
+		await expect.element(screen.getByRole('option', { name: 'Not present' })).toBeEnabled();
+		expect(e.markNotPresent()).toBe(true);
+	});
+
 	it('starts a new pose from the list: optional first point Not present (D10)', async () => {
 		const e = editor('empty');
 		const screen = await render(PosePointList, { editor: e, image, palette });

@@ -1,3 +1,4 @@
+import { openWorkInspector } from '../work';
 import { expect, test, type Page } from '@playwright/test';
 import type { AnnotationCommand } from '../../src/lib/api/contract';
 import { navigateInApp, openWorkflow, openWorkflowForm, signIn, ok, send } from './seed';
@@ -62,6 +63,7 @@ test('D09/D10: Not present on the first keypoint is stored and survives a reload
 	await expect(canvas(page).locator('img')).toBeVisible();
 	await blur(page);
 	await page.keyboard.press('n');
+	await openWorkInspector(page);
 	await expect(row(page, 'left hand')).toContainText('Not present');
 	await saveCompletedPose(page);
 
@@ -69,6 +71,7 @@ test('D09/D10: Not present on the first keypoint is stored and survives a reload
 	await page.getByRole('button', { name: /^Start/ }).click();
 	// The reloaded tab is a new workspace; the old one still holds the image.
 	await page.getByRole('button', { name: 'Take over' }).click();
+	await openWorkInspector(page);
 	await page.getByRole('option', { name: /Robot 1/ }).click();
 	await expect(row(page, 'left hand')).toContainText('Not present');
 	await decide(page, /Confirm & next|Submit & next/);
@@ -112,6 +115,7 @@ test('converted boxes are reviewed, corrected in Overview and round-trip through
 	});
 	await openWorkflow(page, 'posed-robots');
 	await secondLease;
+	await openWorkInspector(page);
 	const progress = page.getByRole('region', { name: 'Image conversion' });
 	await expect(progress).toContainText('0 of 2 guides resolved');
 	await expect(page.getByTestId('guide-panel')).toContainText('From Robot boxes, box version 1.');
@@ -163,6 +167,7 @@ test('converted boxes are reviewed, corrected in Overview and round-trip through
 		await decide(page, /^Approve/);
 	}
 	await openWorkflow(page, 'posed-robots', 'Overview');
+	await openWorkInspector(page);
 	await progress.getByRole('button', { name: 'Pose source box 2' }).click();
 	await placeHead(page);
 	const corrected = page
@@ -219,6 +224,7 @@ test('v4 pins a newly configured pose workflow and rejects changes to its saved 
 	const saved = (await ok(page, 'PUT', path, { json: config })) as typeof config;
 	await openWorkflowForm(page, upgradedDataset);
 	await openWorkflow(page, 'Configured pose', 'Overview');
+	await openWorkInspector(page);
 	await expect(canvas(page).locator('img')).toBeVisible();
 	await blur(page);
 	await page.keyboard.press('n');

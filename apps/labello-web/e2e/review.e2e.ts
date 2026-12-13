@@ -1,3 +1,4 @@
+import { openWorkInspector } from './work';
 import { expectBoxLeft } from './box';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -50,6 +51,7 @@ test.describe('desktop', () => {
 		page
 	}) => {
 		await open(page, 'Robot boxes, Overview');
+		await openWorkInspector(page);
 		const panel = page.getByTestId('review-panel');
 		await expect(panel.getByTestId('effective-decision')).toHaveText(
 			'The last review approved this submission. That stays in force until you approve or submit a correction.'
@@ -82,6 +84,7 @@ test.describe('desktop', () => {
 		page
 	}) => {
 		await open(page, 'Robot boxes, Overview');
+		await openWorkInspector(page);
 		await correct(page);
 		const changes = page.getByTestId('change-list');
 		await expect(changes).toContainText('Edited');
@@ -160,6 +163,7 @@ test.describe('desktop', () => {
 		page
 	}) => {
 		await open(page, 'Robot boxes, Overview');
+		await openWorkInspector(page);
 		await correct(page);
 		const comment = page.getByLabel('Comment for the annotator');
 		// 667 × 3 bytes: under 2,000 characters, over 2,000 bytes.
@@ -192,6 +196,7 @@ test.describe('desktop', () => {
 
 	test('the self-review exception is stated before the decision', async ({ page }) => {
 		await open(page, 'Robot pose, Overview');
+		await openWorkInspector(page);
 		const note = page.getByRole('note').filter({ hasText: 'You’re reviewing your own work' });
 		await expect(note).toContainText('your decision counts as its review');
 		await expect(page.getByTestId('point-list')).toBeVisible();
@@ -202,6 +207,7 @@ test.describe('desktop', () => {
 		page
 	}) => {
 		await open(page, 'Robot pose, Overview');
+		await openWorkInspector(page);
 		await expect(primary(page, 'Approve')).toHaveAttribute('aria-disabled', 'false');
 		await page.getByRole('option', { name: /Robot 1/ }).click();
 		const row = (name: string) =>
@@ -225,6 +231,7 @@ test.describe('desktop', () => {
 		page
 	}) => {
 		await open(page, 'Robot pose, Overview');
+		await openWorkInspector(page);
 		const pose = page.getByRole('option', { name: /Robot 1/ });
 		await pose.click();
 		const left = page.getByTestId('point-list').locator('[data-slot-index="0"]');
@@ -264,6 +271,7 @@ test.describe('desktop', () => {
 
 	test('Reset drops the correction and Approve returns', async ({ page }) => {
 		await open(page, 'Robot boxes, Overview');
+		await openWorkInspector(page);
 		await correct(page);
 		await expect(primary(page, 'Submit correction')).toBeVisible();
 		await page.getByRole('button', { name: 'Reset' }).click();

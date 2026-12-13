@@ -1,3 +1,4 @@
+import { openWorkInspector } from './work';
 import { boxLeft, expectBoxLeft } from './box';
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
 
@@ -159,7 +160,7 @@ test.describe('desktop', () => {
 			'aria-current',
 			'page'
 		);
-		await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
+		await openWorkInspector(page);
 		await expect(page.getByTestId('geometry-fields')).toHaveCount(0);
 		await expect(page.getByRole('toolbar', { name: 'Image view' })).toBeVisible();
 		await expect(page.getByRole('toolbar', { name: 'Decisions' })).toBeVisible();
@@ -167,6 +168,12 @@ test.describe('desktop', () => {
 		await expect(page.getByTestId('object-source')).toHaveText('Drawn by an annotator.');
 		await expect(page.getByRole('heading', { name: 'Objects', level: 1 })).toBeVisible();
 		await expect(page.getByText('Bounding box, Robot boxes.')).toBeVisible();
+		await canvas(page).press('i');
+		await expect(page.getByTestId('work-inspector')).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Inspector panel' })).toHaveAttribute(
+			'aria-expanded',
+			'false'
+		);
 	});
 
 	test('the image bar opens instructions and original detail, and zoom stays on the keyboard', async ({
@@ -194,6 +201,7 @@ test.describe('desktop', () => {
 		page
 	}) => {
 		await open(page, 'Robot boxes, Objects');
+		await openWorkInspector(page);
 
 		await expectBoxLeft(page, 240);
 		await canvas(page).focus();
@@ -236,6 +244,7 @@ test.describe('desktop', () => {
 		page
 	}) => {
 		await open(page, 'Robot boxes, Objects');
+		await openWorkInspector(page);
 		await blur(page);
 		await page.keyboard.press('Space');
 		await expect(page.getByTestId('object-source')).toHaveText(
@@ -282,11 +291,13 @@ test.describe('desktop', () => {
 		page
 	}) => {
 		await open(page, 'Robot boxes, Objects');
+		await openWorkInspector(page);
 		const heard = page.getByRole('region', { name: 'From review' });
 		await expect(heard).toContainText('The box leaves out the raised arm.');
 		await expect(heard).toContainText('@rae, 2026-01-02 09:30 UTC');
 
 		await open(page, 'Ball boxes, Objects');
+		await openWorkInspector(page);
 		await expect(page.getByText('Review feedback didn’t load.')).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Confirm & next' })).toHaveAttribute(
 			'aria-disabled',
@@ -296,6 +307,7 @@ test.describe('desktop', () => {
 
 	test('Stay here dismisses the suggestion at this boundary, not a later one', async ({ page }) => {
 		await open(page, 'Robot boxes, Objects');
+		await openWorkInspector(page);
 		await blur(page);
 		await page.keyboard.press('Space');
 		const strip = page.getByRole('region', { name: 'Workflow suggestion' });
@@ -349,6 +361,7 @@ test.describe('desktop', () => {
 		page
 	}) => {
 		await open(page, 'Ball boxes, Objects');
+		await openWorkInspector(page);
 		await page.evaluate(() => {
 			if (window.labelloScenario)
 				window.labelloScenario.workbench.continueWithOtherWorkflows = true;
@@ -364,6 +377,7 @@ test.describe('desktop', () => {
 		page
 	}) => {
 		await open(page, 'Robot pose, Objects');
+		await openWorkInspector(page);
 		const points = page.getByTestId('point-list');
 		const head = points.locator('[data-slot-index="1"]');
 		const toggle = page.getByRole('button', { name: 'Occluded', exact: true });
@@ -393,6 +407,7 @@ test.describe('desktop', () => {
 		page
 	}) => {
 		await open(page, 'Robot boxes, Overview');
+		await openWorkInspector(page);
 		const box = page.getByRole('option', { name: /Robot 1/ });
 		await box.click();
 		await expect(
@@ -409,6 +424,7 @@ test.describe('desktop', () => {
 		page
 	}) => {
 		await open(page, 'Robot pose, Objects');
+		await openWorkInspector(page);
 		const points = page.getByTestId('point-list');
 		const row = (name: string) => points.locator('li').filter({ hasText: name });
 		await expect(row('left hand')).toContainText('Placing next');
@@ -418,6 +434,7 @@ test.describe('desktop', () => {
 
 		await page.reload();
 		await resume(page);
+		await openWorkInspector(page);
 		await expect(row('left hand')).toContainText('Not present');
 		await row('right hand').getByRole('button').first().click();
 		await page.keyboard.press('n');
@@ -426,6 +443,7 @@ test.describe('desktop', () => {
 
 		await page.reload();
 		await resume(page);
+		await openWorkInspector(page);
 		await expect(row('left hand')).toContainText('Not present');
 		await expect(row('right hand')).toContainText('Not present');
 		const drafts = (await commands(page)).filter((command) => command.intent.kind === 'saveDraft');
@@ -443,6 +461,7 @@ test.describe('desktop', () => {
 		page
 	}) => {
 		await open(page, 'Robot pose, Overview');
+		await openWorkInspector(page);
 		await expect(page.getByRole('button', { name: /Submit image/ })).toBeVisible();
 		await page.keyboard.press('n');
 		const points = page.getByTestId('point-list');
@@ -461,6 +480,7 @@ test.describe('desktop', () => {
 
 		await page.reload();
 		await resume(page);
+		await openWorkInspector(page);
 		await expect(points.locator('li').filter({ hasText: 'left hand' })).toContainText(
 			'Not present'
 		);
