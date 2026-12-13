@@ -9,6 +9,7 @@ import type {
 	EffectiveDecision,
 	ErrorCode,
 	ObjectSource,
+	PassUnavailableReason,
 	ReviewBlock,
 	SuggestionReason,
 	WorkPass
@@ -1336,7 +1337,7 @@ export const workspace = {
 		overviewLimit: 'Finish the open Overviews first',
 		noObjects: 'No objects to confirm',
 		unavailable: 'Nothing to open now'
-	} as Record<string, string>,
+	} satisfies Record<PassUnavailableReason, string>,
 	passHistory: (pass: 'objects' | 'overview') =>
 		`${pass === 'overview' ? 'Overview' : 'Objects'}: nothing awaits review. Open it to go back with Previous.`,
 	availabilityFailed: 'Couldn’t check which passes have work. Every pass stays open.',
@@ -1348,7 +1349,7 @@ export const workspace = {
 		},
 		review: {
 			title: 'Choose a workflow to review',
-			body: 'Pick a workflow to review submitted images. Opening a workflow reserves nothing until you start.'
+			body: 'Only workflows configured for approval are shown here. Opening a workflow reserves nothing until you start.'
 		}
 	},
 	startReview: 'Start reviewing',

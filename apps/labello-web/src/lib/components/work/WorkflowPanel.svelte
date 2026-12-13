@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Tooltip as TooltipPrimitive } from 'bits-ui';
 	import { resolve } from '$app/paths';
 	import { Bone, Check, Images, LockKeyhole, RefreshCw, Square, Zap } from '@lucide/svelte';
 	import type {
@@ -9,6 +10,7 @@
 		WorkPass
 	} from '#lib/api/contract.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Tooltip } from '#lib/components/ui/tooltip/index.js';
 	import type { DatasetSchema, SchemaTask } from '#lib/api/dataset-schema.js';
 	import type { RendererPalette } from '#lib/design/palette.js';
 	import ClassGlyph from '#lib/components/ui/class-chip/ClassGlyph.svelte';
@@ -105,7 +107,7 @@
 	);
 </script>
 
-<nav aria-label={copy.workflowPanel} class={cn('flex flex-col', className)}>
+{#snippet workflows()}
 	{#each groups as group (group.classId)}
 		{@const entry = palette.byId.get(group.classId)}
 		<section class="flex flex-col gap-1 px-2 pt-3 pb-1">
@@ -157,7 +159,7 @@
 								history?.available === false ? undefined : opportunity(task.taskId, pass)}
 							{@const recommended = pass === 'overview' && overviewOpen && !!objectsClosed}
 							{@const reason = shut
-								? (copy.passClosed[shut.reason ?? 'unavailable'] ?? copy.passClosed.unavailable)
+								? copy.passClosed[shut.reason ?? 'unavailable']
 								: history && !history.available && history.history
 									? copy.passHistory(pass)
 									: undefined}
@@ -176,18 +178,23 @@
 							{/if}
 							{#if shut}
 								<!-- Closed: focusable so its reason can be read, but it opens nothing. -->
-								<a
-									role="link"
-									tabindex="0"
-									aria-disabled="true"
-									class:boosted={boost?.pass === pass}
-									aria-describedby={described || undefined}
-									aria-label={`${task.name}, ${copy.title(pass)}`}
-									class="flex min-h-11 cursor-not-allowed items-center justify-center gap-1 rounded-control border border-dashed border-lb-rule font-medium text-lb-muted"
-								>
-									<LockKeyhole class="size-3.5 shrink-0" aria-hidden="true" />
-									{copy.title(pass)}
-								</a>
+								<Tooltip text={reason ?? copy.passClosed.unavailable} grouped toggleOnClick>
+									{#snippet children(props)}
+										<a
+											{...props}
+											role="link"
+											tabindex="0"
+											aria-disabled="true"
+											class:boosted={boost?.pass === pass}
+											aria-describedby={described || undefined}
+											aria-label={`${task.name}, ${copy.title(pass)}`}
+											class="flex min-h-11 cursor-not-allowed items-center justify-center gap-1 rounded-control border border-dashed border-lb-rule font-medium text-lb-muted"
+										>
+											<LockKeyhole class="size-3.5 shrink-0" aria-hidden="true" />
+											{copy.title(pass)}
+										</a>
+									{/snippet}
+								</Tooltip>
 							{:else}
 								<!-- eslint-disable svelte/no-navigation-without-resolve -- href() resolves the route -->
 								<a
@@ -250,6 +257,10 @@
 			{/if}
 		</div>
 	{/if}
+{/snippet}
+
+<nav aria-label={copy.workflowPanel} class={cn('flex flex-col', className)}>
+	<TooltipPrimitive.Provider children={workflows} />
 </nav>
 
 <style>
