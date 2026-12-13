@@ -736,8 +736,10 @@ class glyph and name beside its first positioned keypoint.
 ## Statistics
 
 `?stats=<datasetId>` opens Statistics over any route
-(`src/lib/components/stats/`, decisions A1 and 11). The scope select in the
-dialog header replaces the overlay's URL state. `?stats=all` and an empty
+(`src/lib/components/stats/`, decisions A1 and 11). Changing scope from the selector or a
+dataset row replaces the current overlay entry. Back closes an overlay opened
+from the page. Escape and Close also remove the query from a direct link, so
+changing the Inspect view keeps the overlay closed. `?stats=all` and an empty
 `?stats` show all accessible datasets. For the dataset named `all`, the query
 uses `?stats=%2Fall` (decoded as `/all`, since IDs cannot contain a slash).
 Every other ID is the exact query value, including spaces and literal percent
@@ -753,6 +755,10 @@ signs, encoded once.
   keeps the previous sample and says “Updating image counts”; the view polls
   until ready and explains a changed image count. Across all datasets there
   is no image count, so the view lists pair completion per dataset.
+  A denied progress read clears the cached sample for both the dialog and
+  the progress rail. A later connection failure cannot restore those counts.
+  The dialog requires current dataset access and a successful retry of the
+  denied read. Aggregate summaries are scoped to the current dataset list.
 - **Leaderboard** shows the server's podium with “and N tied”, exact points on
   demand for scores, accepted decisions and sample sizes for acceptance,
   and paged rows with exact rank, value and unit. Streak is the current

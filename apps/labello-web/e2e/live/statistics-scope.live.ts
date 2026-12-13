@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { ok, openWorkflow, signIn, signInAndSeed } from './seed';
+import { ok, openWorkflow, signIn, signInAndSeed, uniqueDataset } from './seed';
 
 test.use({ viewport: { width: 1440, height: 1000 } });
 
@@ -87,7 +87,7 @@ test('Open progress keeps the active workflow and item through Back and Escape',
 
 	const rail = page.getByTestId('touchline');
 	const dialog = page.getByRole('dialog', { name: 'Statistics' });
-	for (const close of ['Back', 'Escape']) {
+	for (const close of ['Back', 'Escape', 'Row']) {
 		await rail.press('Enter');
 		const link = page.getByRole('link', { name: 'Open progress' });
 		const target = new URL(workflow);
@@ -102,9 +102,16 @@ test('Open progress keeps the active workflow and item through Back and Escape',
 		else {
 			await scope.selectOption('all');
 			await expect(dialog.getByTestId('all-progress')).toBeVisible();
-			await scope.selectOption(datasetId);
-			await expect(page).toHaveURL(target.href);
-			await page.keyboard.press('Escape');
+			if (close === 'Row') {
+				await dialog.getByRole('link', { name: 'Upgraded', exact: true }).press('Enter');
+				await expect(scope).toHaveValue('e2e-upgraded');
+				await expect(dialog.getByTestId('progress-headline')).toBeVisible({ timeout: 15000 });
+				await page.goBack();
+			} else {
+				await scope.selectOption(datasetId);
+				await expect(page).toHaveURL(target.href);
+				await page.keyboard.press('Escape');
+			}
 		}
 		await expect(dialog).toHaveCount(0);
 		await expect(rail).toBeFocused();
@@ -113,4 +120,70 @@ test('Open progress keeps the active workflow and item through Back and Escape',
 		await expect(page.getByTestId('box-handles')).toBeVisible();
 		expect(changes).toEqual([]);
 	}
+});
+
+test('dismissing a direct Statistics link keeps it closed on the next Inspect view', async ({
+	page
+}) => {
+	await signIn(page);
+	const path = '/datasets/e2e-upgraded/inspect';
+	await page.goto(path + '?stats=e2e-upgraded');
+	const dialog = page.getByRole('dialog', { name: 'Statistics' });
+	await expect(dialog.getByTestId('progress-headline')).toBeVisible({ timeout: 15_000 });
+	await page.keyboard.press('Escape');
+	await expect(page).toHaveURL(path);
+	await page.getByRole('radio', { name: 'Table', exact: true }).click();
+	await expect(page).toHaveURL(path + '?view=table');
+	await expect(dialog).toHaveCount(0);
+});
+
+test('Progress clears a denied sample through outages, tab switches and catalog removal', async ({
+	page
+}) => {
+	const id = uniqueDataset('progress-denial');
+	await signInAndSeed(page, id);
+	await page.goto('/datasets/' + id + '/inspect?stats=' + id);
+	const rail = page.getByTestId('touchline');
+	const dialog = page.getByRole('dialog', { name: 'Statistics' });
+	const headline = dialog.getByTestId('progress-headline');
+	await expect(headline).toBeVisible({ timeout: 15_000 });
+	await expect(dialog.getByRole('link', { name: /img_/ }).first()).toBeVisible();
+	let status = 403;
+	const progress = '**/api/datasets/' + id + '/progress';
+	await page.route(progress, (route) => route.fulfill({ status, json: {} }));
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	await expect(page).toHaveURL('/datasets/' + id + '/inspect');
+	await rail.press('Enter');
+	await page.getByRole('link', { name: 'Open progress' }).press('Enter');
+	await expect(dialog.getByRole('alert')).toContainText('Statistics unavailable.');
+	await expect(headline).toHaveCount(0);
+	await expect(rail).toHaveCount(0);
+	status = 503;
+	const retry = page.waitForResponse((r) => r.status() === 503 && r.url().endsWith('/progress'));
+	await dialog.getByRole('button', { name: 'Retry' }).click();
+	await retry;
+	await expect(headline).toHaveCount(0);
+	await dialog.getByRole('tab', { name: 'Activity' }).click();
+	await dialog.getByRole('tab', { name: 'Progress' }).click();
+	await expect(dialog.getByRole('alert')).toContainText('Statistics unavailable.');
+	await expect(headline).toHaveCount(0);
+	await page.unroute(progress);
+	await dialog.getByRole('button', { name: 'Retry' }).click();
+	await expect(headline).toBeVisible();
+
+	const refresh = () =>
+		ok(page, 'PUT', '/datasets/' + id + '/roles', {
+			json: { userId: 'admin', roles: ['annotator', 'reviewer', 'data_admin'] }
+		});
+	const datasets = (await ok(page, 'GET', '/datasets')) as { datasetId: string }[];
+	const removed = datasets.filter((d) => d.datasetId !== id);
+	let visible = removed;
+	await page.route('**/api/datasets', (route) => route.fulfill({ json: visible }));
+	await refresh();
+	await expect(dialog.getByText('Statistics unavailable.')).toBeVisible();
+	await expect(headline).toHaveCount(0);
+	visible = datasets;
+	await refresh();
+	await expect(headline).toBeVisible();
 });

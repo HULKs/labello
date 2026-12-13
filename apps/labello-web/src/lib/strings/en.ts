@@ -2321,6 +2321,7 @@ export const stats = {
 	} satisfies Notice,
 	retry: 'Retry',
 	loading: 'Loading statistics…',
+	unavailable: 'Statistics unavailable.',
 	progress: {
 		headline: (complete: number, total: number) =>
 			`${formatCount(complete)} of ${plural(total, 'image', 'images')} fully labeled`,

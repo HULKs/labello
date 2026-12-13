@@ -19,7 +19,7 @@ import type {
 import type { DatasetSchema } from '#lib/api/dataset-schema.js';
 import type { WorkflowReason } from '#lib/api/reasons.js';
 import type { CompletionCounts } from '#lib/design/completion.js';
-import { statsKey } from '#lib/stats/queries.js';
+import { progressQuery, statsKey } from '#lib/stats/queries.js';
 import { queryKeys } from '#lib/query.js';
 
 async function value<T>(pending: Promise<ApiResult<T>>): Promise<T> {
@@ -32,7 +32,7 @@ async function value<T>(pending: Promise<ApiResult<T>>): Promise<T> {
 export interface WorkspaceReads {
 	schema: { readonly data: DatasetSchema | undefined; readonly isError: boolean };
 	capabilities: { readonly data: CapabilityManifest | undefined };
-	progress: { readonly data: DatasetProgress | undefined };
+	progress: { readonly data: DatasetProgress | null | undefined };
 	/** Server-sampled focus for this account and dataset. */
 	focus?: {
 		readonly data: StatisticsSummary | undefined;
@@ -81,11 +81,7 @@ export function datasetQueries(
 		queryFn: (): Promise<CapabilityManifest> => value(api.capabilities()),
 		staleTime: Infinity
 	}));
-	const progress = createQuery(() => ({
-		queryKey: [...queryKeys.dataset(owner(), datasetId()), 'progress'],
-		queryFn: (): Promise<DatasetProgress> => value(api.stats.progress(datasetId())),
-		enabled: !!owner() && !!datasetId()
-	}));
+	const progress = createQuery(() => progressQuery(api, owner(), datasetId()));
 	const reasons = createQuery(() => ({
 		queryKey: [...queryKeys.dataset(owner(), datasetId()), 'reasons', imageId()],
 		queryFn: (): Promise<WorkflowReason[]> =>
@@ -114,7 +110,7 @@ export function datasetQueries(
 }
 
 /** Touchline counts from a progress sample: images by enabled workflows left. */
-export function completionCounts(progress: DatasetProgress | undefined):
+export function completionCounts(progress: DatasetProgress | null | undefined):
 	| {
 			counts: CompletionCounts;
 			updating: boolean;

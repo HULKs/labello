@@ -512,8 +512,10 @@
 	function closeOverlay(): void {
 		if (!overlayFrom(shownUrl)) return;
 		if (page.state.overlay) history.back();
+		// A direct link contains the overlay in page.url itself. Replace that
+		// route too so later navigation cannot restore a dismissed query.
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
-		else void goto(withOverlay(shownUrl, undefined), { shallow: true, replace: true });
+		else void goto(withOverlay(shownUrl, undefined), { replace: true, reset: false });
 	}
 
 	// Closing returns to the work as it was, scrolled where the user left it,

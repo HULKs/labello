@@ -21,6 +21,7 @@
 		rows,
 		rowKey,
 		rowHref,
+		onrowopen,
 		sort = $bindable(),
 		dense = false,
 		class: className
@@ -32,6 +33,8 @@
 		rows: readonly Row[];
 		rowKey: (row: Row) => string;
 		rowHref?: (row: Row) => string;
+		/** Handle an ordinary link activation in place. Modified clicks keep the native href. */
+		onrowopen?: (row: Row) => void;
 		sort?: SortState;
 		/** Inspect's dense table: 40 px rows. */
 		dense?: boolean;
@@ -60,6 +63,20 @@
 			sort?.key === key
 				? { key, direction: sort.direction === 'ascending' ? 'descending' : 'ascending' }
 				: { key, direction: 'ascending' };
+	}
+
+	function follow(event: MouseEvent, row: Row) {
+		if (
+			!onrowopen ||
+			event.button !== 0 ||
+			event.ctrlKey ||
+			event.metaKey ||
+			event.shiftKey ||
+			event.altKey
+		)
+			return;
+		event.preventDefault();
+		onrowopen(row);
 	}
 
 	function openRow(event: MouseEvent) {
@@ -98,6 +115,7 @@
 			<a
 				data-row-link
 				href={rowHref(row)}
+				onclick={(event) => follow(event, row)}
 				class="font-semibold text-lb-ink underline-offset-4 hover:underline"
 			>
 				{@render value(first, row)}

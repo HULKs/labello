@@ -1,15 +1,16 @@
 <script lang="ts">
+	import type { StatisticsLinks } from '#lib/navigation/overlays.js';
 	import type { StatisticsSummary } from '#lib/api/contract.js';
 	import { DataTable, type Column } from '#lib/components/ui/table/index.js';
 	import { formatCount, stats } from '#lib/strings/en.js';
 
 	const copy = stats.progress;
 	type Row = StatisticsSummary['data']['progress'] & { id: string; name: string };
-	let { rows, scopeHref }: { rows: Row[]; scopeHref?: (id: string) => string } = $props();
+	let { rows, links }: { rows: Row[]; links?: StatisticsLinks } = $props();
 	const columns = $derived<Column<Row>[]>([
 		{
 			key: 'name',
-			label: scopeHref ? copy.datasetColumn : copy.columns.workflow,
+			label: links ? copy.datasetColumn : copy.columns.workflow,
 			value: (row: Row) => row.name,
 			sortable: true
 		},
@@ -57,9 +58,10 @@
 	{/if}
 {/snippet}
 <DataTable
-	caption={scopeHref ? copy.datasetsCaption : copy.perWorkflowCaption}
+	caption={links ? copy.datasetsCaption : copy.perWorkflowCaption}
 	{columns}
 	{rows}
 	rowKey={(row: Row) => row.id}
-	rowHref={scopeHref ? (row: Row) => scopeHref(row.id) : undefined}
+	rowHref={links ? (row: Row) => links.href(row.id) : undefined}
+	onrowopen={links ? (row: Row) => links.open(row.id) : undefined}
 />

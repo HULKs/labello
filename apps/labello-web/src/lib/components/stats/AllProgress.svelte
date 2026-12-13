@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { StatisticsLinks } from '#lib/navigation/overlays.js';
 	import { createQuery } from '@tanstack/svelte-query';
 	import { useApi, useShell } from '#lib/app-context.js';
 	import { unwrap } from '#lib/api/errors.js';
@@ -14,15 +15,16 @@
 	 * images. This view lists eligible pair completion per dataset and links
 	 * each to its own Progress, where the image headline lives.
 	 */
-	let { scopeHref }: { scopeHref: (scope: string) => string } = $props();
+	let { links, grantKey }: { links: StatisticsLinks; grantKey: string } = $props();
 
 	const api = useApi();
 	const shell = useShell();
 	const account = new DatasetView(shell, () => '');
 
 	const summary = createQuery(() => ({
-		queryKey: statsKey(account.userId, null, 'summary'),
-		queryFn: async () => unwrap(await api.stats.summary(null)),
+		queryKey: statsKey(account.userId, null, 'progress-summary', grantKey),
+		queryFn: async ({ signal }) => unwrap(await api.stats.summary(null, signal)),
+		gcTime: 0,
 		enabled: !!account.userId,
 		refetchInterval: rolloverInterval()
 	}));
@@ -54,7 +56,7 @@
 				<span>{copy.progress.datasetCount(rows.length)}</span>{copy.sampled(summary.data.sampledAt)}
 			</p>
 		</div>
-		{#if rows.length}<PairProgress {rows} {scopeHref} />{/if}
+		{#if rows.length}<PairProgress {rows} {links} />{/if}
 	</div>
 {:else if summary.isError}
 	<Notice state="danger" level={3} urgent {...copy.failed}>

@@ -6,6 +6,11 @@
  */
 export type Overlay = { kind: 'stats'; scope: string | null } | { kind: 'settings' };
 
+export interface StatisticsLinks {
+	href: (datasetId: string) => string;
+	open: (datasetId: string) => void;
+}
+
 // The legacy 'all' (or empty query) means every accessible dataset. A slash
 // cannot occur in a dataset ID, so '/all' unambiguously names the dataset 'all'.
 // URLSearchParams handles escaping. Select values use the same decoded strings.

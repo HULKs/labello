@@ -2,7 +2,6 @@
 	import { createQuery } from '@tanstack/svelte-query';
 	import { useApi, useShell } from '#lib/app-context.js';
 	import type { ProgressSample } from '#lib/api/contract.js';
-	import { unwrap } from '#lib/api/errors.js';
 	import { destinationPath } from '#lib/navigation/paths.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
 	import {
@@ -14,7 +13,13 @@
 		remainingBuckets,
 		type BlockerRow
 	} from '#lib/stats/progress.js';
-	import { progressInterval, rolloverInterval, statsKey } from '#lib/stats/queries.js';
+	import {
+		progressInterval,
+		progressQuery,
+		progressResult,
+		rolloverInterval,
+		statsKey
+	} from '#lib/stats/queries.js';
 	import { formatCount, stats as copy } from '#lib/strings/en.js';
 	import { DataTable, type Column } from '#lib/components/ui/table/index.js';
 	import { RampSwatch } from '#lib/components/ui/touchline/index.js';
@@ -35,21 +40,20 @@
 	const dataset = new DatasetView(shell, () => datasetId);
 
 	const progress = createQuery(() => ({
-		queryKey: statsKey(dataset.userId, datasetId, 'progress'),
-		queryFn: async () => unwrap(await api.stats.progress(datasetId)),
-		enabled: !!dataset.userId,
-		staleTime: 0,
+		...progressQuery(api, dataset.userId, datasetId),
 		refetchInterval: (query) => progressInterval(query.state.data)
 	}));
 	const summary = createQuery(() => ({
 		queryKey: statsKey(dataset.userId, datasetId, 'summary'),
-		queryFn: async () => unwrap(await api.stats.summary(datasetId)),
+		queryFn: async ({ signal }) => progressResult(await api.stats.summary(datasetId, signal)),
+		staleTime: 0,
 		enabled: !!dataset.userId,
 		refetchInterval: rolloverInterval()
 	}));
 
-	const view = $derived(progressView(progress.data));
-	const sample = $derived(view.sample);
+	const view = $derived(progressView(progress.data ?? undefined));
+	const denied = $derived(progress.data === null || summary.data === null);
+	const sample = $derived(denied ? null : view.sample);
 	const entry = $derived(summary.data?.data.datasets.find((row) => row.datasetId === datasetId));
 	const nameOf = (id: string) => entry?.workflowNames[id] ?? id;
 
@@ -57,7 +61,8 @@
 	// explains why the share moved.
 	let firstSeen = $state<ProgressSample | null>(null);
 	$effect(() => {
-		if (sample && !firstSeen) firstSeen = sample;
+		if (denied) firstSeen = null;
+		else if (sample && !firstSeen) firstSeen = sample;
 	});
 	const moved = $derived(denominatorChange(firstSeen, sample));
 
@@ -136,7 +141,19 @@
 	const inspectHref = (query: string) => `${destinationPath(datasetId, 'inspect')}?${query}`;
 </script>
 
-{#if !sample}
+{#if denied}
+	<p role="alert">
+		{copy.unavailable}
+		<Button
+			onclick={() => {
+				void progress.refetch();
+				void summary.refetch();
+			}}
+		>
+			{copy.retry}
+		</Button>
+	</p>
+{:else if !sample}
 	{#if view.unavailable}
 		<Notice state="warning" level={3} {...copy.progress.unavailableFirst} />
 	{:else if progress.isError}

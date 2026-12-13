@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { StatisticsLinks } from '#lib/navigation/overlays.js';
 	import type { RankingMetric, StatisticsPeriod } from '#lib/api/contract.js';
 	import { Tabs } from 'bits-ui';
 	import { useShell } from '#lib/app-context.js';
@@ -13,8 +14,7 @@
 	 * one dataset or across every accessible dataset. The scope is the overlay's
 	 * URL state, so changing it replaces the history entry.
 	 */
-	let { datasetId, scopeHref }: { datasetId: string | null; scopeHref: (next: string) => string } =
-		$props();
+	let { datasetId, links }: { datasetId: string | null; links: StatisticsLinks } = $props();
 
 	const shell = useShell();
 	let metric = $state<RankingMetric>('score');
@@ -43,13 +43,17 @@
 			<Tabs.Trigger value="activity" class={tabClass}>{copy.tabs.activity}</Tabs.Trigger>
 		</Tabs.List>
 		<Tabs.Content value="progress">
-			{#key datasetId}
-				{#if datasetId !== null}
-					<ProgressTab {datasetId} />
-				{:else}
-					<AllProgress {scopeHref} />
-				{/if}
-			{/key}
+			{#if tab === 'progress' && access}
+				{#key JSON.stringify([owner, datasetId, grantKey])}
+					{#if datasetId !== null}
+						<ProgressTab {datasetId} />
+					{:else}
+						<AllProgress {links} {grantKey} />
+					{/if}
+				{/key}
+			{:else if tab === 'progress'}
+				<p role="status">{shell.catalogState === 'pending' ? copy.loading : copy.unavailable}</p>
+			{/if}
 		</Tabs.Content>
 		<Tabs.Content value="leaderboard">
 			{#if tab === 'leaderboard' && access}
@@ -60,7 +64,7 @@
 						bind:period
 					/>{/key}
 			{:else if tab === 'leaderboard'}<p role="status">
-					{shell.catalogState === 'pending' ? copy.loading : 'Statistics unavailable.'}
+					{shell.catalogState === 'pending' ? copy.loading : copy.unavailable}
 				</p>{/if}
 		</Tabs.Content>
 		<Tabs.Content value="activity">
@@ -72,7 +76,7 @@
 						bind:period
 					/>{/key}
 			{:else if tab === 'activity'}<p role="status">
-					{shell.catalogState === 'pending' ? copy.loading : 'Statistics unavailable.'}
+					{shell.catalogState === 'pending' ? copy.loading : copy.unavailable}
 				</p>{/if}
 		</Tabs.Content>
 	</Tabs.Root>

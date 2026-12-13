@@ -106,7 +106,10 @@
 					{@render settings()}
 				{:else if overlay?.kind === 'stats'}
 					<Dialog.Description class="sr-only">{copy.statisticsDescription}</Dialog.Description>
-					<StatisticsPanel datasetId={overlay.scope} {scopeHref} />
+					<StatisticsPanel
+						datasetId={overlay.scope}
+						links={{ href: scopeHref, open: changeScope }}
+					/>
 				{/if}
 			</div>
 		</Dialog.Content>
