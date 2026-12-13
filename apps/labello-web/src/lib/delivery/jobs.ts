@@ -49,7 +49,18 @@ const readPage = async (jobs: Reads, before?: string) =>
 	unwrap(await jobs.list({ limit: pageSize, ...(before && { before }) }));
 
 /** Every job the account may see, page by page. */
-async function scan(jobs: Reads, previous: readonly JobResource[]): Promise<JobResource[]> {
+async function scan(
+	jobs: Reads,
+	previous: readonly JobResource[],
+	invalidated: boolean
+): Promise<JobResource[]> {
+	// A conversion can resume at its old position while new jobs push it onto a later page.
+	// Only reuse the cached tail once the cursor has passed every resumable conversion.
+	const lastResumable = invalidated
+		? previous.findLastIndex(
+				(job) => job.kind === 'conversion' && !running(job) && job.outcome !== 'completed'
+			)
+		: -1;
 	const result: JobResource[] = [];
 	let anchor: number;
 	for (;;) {
@@ -58,7 +69,7 @@ async function scan(jobs: Reads, previous: readonly JobResource[]): Promise<JobR
 		if (page.length < pageSize) return result;
 		// A random import ID is a cursor, never a creation-time comparison.
 		anchor = previous.findIndex((job) => job.id === result.at(-1)!.id);
-		if (anchor !== -1) break;
+		if (anchor !== -1 && anchor >= lastResumable) break;
 	}
 	const older = previous.slice(anchor + 1);
 	const read = await Promise.all(
@@ -88,19 +99,7 @@ export function jobsQuery(jobs: Reads, userId: string) {
 		queryKey: listKey(userId),
 		queryFn: ({ client }: { client: QueryClient }) => {
 			const state = client.getQueryState<JobResource[]>(listKey(userId));
-			const previous = state?.data ?? [];
-			// A conversion can resume on another tab without changing its ID or list position.
-			// On stream invalidation follow the cursor past any such cached terminal record.
-			const resumed =
-				state?.isInvalidated &&
-				previous.some(
-					(job, index) =>
-						index >= pageSize &&
-						job.kind === 'conversion' &&
-						!running(job) &&
-						job.outcome !== 'completed'
-				);
-			return scan(jobs, resumed ? [] : previous);
+			return scan(jobs, state?.data ?? [], state?.isInvalidated ?? false);
 		},
 		enabled: !!userId
 	};
