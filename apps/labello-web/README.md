@@ -218,7 +218,10 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   object under any other lease, including schema 1 records, are listed under
   **Changes from an earlier session**: after a takeover, a reload that took
   the object over, or a reassignment. They are never applied on their own.
-  **Copy my changes** copies them and keeps the records; **Discard my
+  **Copy my changes** copies the listed values and keeps the records.
+  Overview and Review entries include individual additions, edits, removals,
+  source-box decisions and any review comment. If clipboard access fails,
+  the values stay selectable for manual copying. **Discard my
   changes**, from the panel or command search, first opens a confirmation
   listing every entry it covers with its values, as they were when it
   opened; confirming deletes exactly those revisions. Entries that arrive
@@ -330,7 +333,8 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   reviewed object is editable. `O` or the Compare control shows the
   submission read-only over the editor, whose undo history survives. The
   Inspector lists changes, return reasons, the decision still in force and
-  the self-review exception. It looks up the current round’s submission author for
+  the self-review exception. With the Inspector closed, the image heading
+  flags self-review before the decision. The Inspector looks up the current round’s submission author for
   the displayed image and workflow. Missing or unavailable attribution leaves
   the review controls available. When the selected pass has no work,
   **Previous** reopens the last eligible review offered by the server. Its
@@ -624,7 +628,8 @@ horizontally; set `LABELLO_GALLERY_SHOTS` to a directory to keep the captures.
   filtered order with a generation-bound seek token. It keeps eight pages of
   50 tiles by default, protecting the visible range, selection and neighbours.
   Rapid scrolling cancels obsolete reads. A stale continuation restarts the
-  query. A dataset change hides thumbnail marks, reloads the open image's
+  query. On stream resync, a sequence gap, a restart or a fallback poll, Inspect
+  rechecks the list generation. A dataset change hides thumbnail marks, reloads the open image's
   annotations and offers **Refresh** without moving the list.
 - **Image first.** Beside an open image on wide screens (from 1024 px) the
   list is a narrow navigator, by default 24% of the width within 280–416 px,
@@ -774,7 +779,9 @@ dialog header replaces the overlay's URL state.
 
 The import panel uploads while the user fills in the form: files are hashed
 with BLAKE3 in a worker, registered 256 at a time and sent in chunks of at
-most 8 MiB, each with its own digest and idempotency key. A chunk answered
+most 8 MiB, each with its own digest and idempotency key. Before registering
+or resuming, the client reads the server’s current `uploadChunkBytes` and
+uses that smaller limit when configured. A chunk answered
 without progress stops the upload with a message instead of looping. One
 `ImportSession` (`src/lib/import/session.svelte.ts`) owns an import from the
 chosen folder to its end: job, manifest, hashing worker, upload and form.
@@ -853,7 +860,10 @@ the entire dataset can still have unused results or matching runs to reset.
 The app bar's **Activity** indicator (`ActivityIndicator.svelte`) appears for
 accounts that can start jobs (dataset creators and data admins). It reads
 every page of `GET /jobs` once, then only the first page and the running jobs
-beyond it, in one query shared with the panels (`src/lib/delivery/jobs.ts`). It
+beyond it, in one query shared with the panels (`src/lib/delivery/jobs.ts`).
+Changes in access reset the cached pages. Invalidation also rechecks older
+conversions that could have resumed. Active conversions stay visible beside
+the five most recent runs, regardless of creation time. Activity
 shows how many run and opens a list linking each job to its screen, on phones
 too. Stream job events revalidate it, and it polls only while something runs.
 
@@ -970,7 +980,10 @@ Run them alone without a browser with `npm run pretest:unit`.
 
 In development, `?scenario=<name>` replaces the server with a named MSW
 scenario for that tab, and `?scenario=live` returns to the proxy. The switcher
-below the page lists them. Scenario code, MSW and its worker never reach
+below the page lists them. Unhandled scenario API requests return HTTP 501.
+The Playwright scenario server and component tests disable the live API proxy.
+Scenario runs use half the available CPUs, with one to six workers sharing Vite.
+Scenario code, MSW and its worker never reach
 production builds, which `npm run check:bundle` enforces.
 
 | Scenario           | Behavior                                                                                                                 |

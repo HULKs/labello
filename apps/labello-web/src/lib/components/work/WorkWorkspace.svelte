@@ -1230,6 +1230,11 @@
 							task?.name ?? selection.taskId
 						)}
 						<p class="truncate text-sm text-lb-muted" title={context}>{context}</p>
+						{#if review?.selfReviewException && (wide.current ? inspectorCollapsed : !inspectorOpen)}
+							<p class="text-sm font-semibold text-lb-ink" role="note">
+								{workspace.review.selfReview.title}
+							</p>
+						{/if}
 					{/if}
 				</div>
 				{#if visible || held}

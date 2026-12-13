@@ -645,7 +645,8 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 						() => client.GET('/jobs/import/capabilities'),
 						shaped<ImportSourceCapabilities>('import capabilities', {
 							available: 'boolean',
-							serverRoots: 'array'
+							serverRoots: 'array',
+							uploadChunkBytes: 'string'
 						})
 					)
 				),

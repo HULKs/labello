@@ -196,9 +196,11 @@ test.describe('desktop', () => {
 
 	test('the self-review exception is stated before the decision', async ({ page }) => {
 		await open(page, 'Robot pose, Overview');
-		await openWorkInspector(page);
 		const note = page.getByRole('note').filter({ hasText: 'You’re reviewing your own work' });
+		await expect(note).toBeInViewport();
+		await openWorkInspector(page);
 		await expect(note).toContainText('your decision counts as its review');
+		await expect(page.getByTestId('review-submitter')).toContainText('Submitted by scenario-admin');
 		await expect(page.getByTestId('point-list')).toBeVisible();
 		await expect(primary(page, 'Approve')).toHaveAttribute('aria-disabled', 'false');
 	});

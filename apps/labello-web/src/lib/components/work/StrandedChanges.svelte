@@ -70,7 +70,7 @@
 		asking = true;
 	}
 
-	function writeClipboard(text: string): Promise<void> {
+	async function writeClipboard(text: string): Promise<void> {
 		return navigator.clipboard.writeText(text);
 	}
 
@@ -84,7 +84,7 @@
 
 {#if entries.length > 0}
 	<section
-		class="flex max-w-[60ch] flex-col gap-4 border-l-4 border-lb-warning pl-4"
+		class="flex max-h-[50dvh] max-w-[60ch] flex-col gap-4 overflow-y-auto border-l-4 border-lb-warning pl-4 wrap-anywhere"
 		role="alert"
 		aria-labelledby="stranded-title"
 		aria-describedby="stranded-body"
@@ -134,12 +134,18 @@
 												{copy.discovery.select(change.annotationId === entry.discoveryAttempt.next)}
 											</label>
 										{/if}
+									{:else}
+										<p>{copy.discovery.deleted(change.annotationId, change.expectedVersion)}</p>
 									{/if}
 								{/each}
+							{:else}
+								<span
+									class="font-mono text-sm whitespace-pre-wrap text-lb-ink select-all"
+									data-testid="stranded-values"
+								>
+									{copy.stranded.values(entry.geometry)}
+								</span>
 							{/if}
-							<span class="font-mono text-sm text-lb-ink select-all" data-testid="stranded-values">
-								{copy.stranded.values(entry.geometry)}
-							</span>
 						</li>
 					{/each}
 				</ul>
@@ -184,7 +190,9 @@
 						? copy.discovery.entry(entry.imageId)
 						: copy.stranded.entry(entry.imageId, entry.origin)}
 				</span>
-				<span class="font-mono text-sm text-lb-ink">{copy.stranded.values(entry.geometry)}</span>
+				<span class="font-mono text-sm wrap-anywhere whitespace-pre-wrap text-lb-ink">
+					{copy.stranded.values(entry.geometry)}
+				</span>
 			</li>
 		{/each}
 	</ul>

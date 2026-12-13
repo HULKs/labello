@@ -124,8 +124,10 @@ The normal lifecycle is `capturing -> ready -> building -> succeeded`.
 Preflight can instead become `blocked` or `failed`. Cancellation requests
 transition active work through `cancelling` and remove private payloads after
 the worker releases them. Retry creates a new preflight and a new capture.
-GET and HEAD accept `If-None-Match` against the verified archive ETag and
-return 304 on a match. HEAD opens the artifact and checks its length and size limit. GET also verifies its BLAKE3 digest once before streaming the same descriptor.
+Use `GET` for downloads. The server checks the archive length, configured size
+limit and BLAKE3 digest, then rechecks access before streaming the same open
+file. A matching `If-None-Match` returns 304 after these checks. The download
+route rejects `HEAD` with 405.
 Only succeeded jobs are downloadable. Cancellation or restart after the archive
 link but before durable success removes that still-unavailable artifact.
 

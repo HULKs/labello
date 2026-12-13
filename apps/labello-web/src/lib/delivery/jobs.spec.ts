@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/svelte-query';
 import { describe, expect, it } from 'vitest';
 import { recordedDeliveryActivity, type JobResource } from '#lib/api/contract.js';
-import { jobsQuery, running } from './jobs.js';
+import { jobAccess, jobsQuery, recentRuns, running } from './jobs.js';
 
 const job = (id: number, phase: JobResource['phase'] = 'finished'): JobResource => ({
 	...(recordedDeliveryActivity.job as JobResource),
@@ -10,6 +10,35 @@ const job = (id: number, phase: JobResource['phase'] = 'finished'): JobResource 
 });
 
 describe('jobsQuery', () => {
+	it('distinguishes changing grants from ordinary catalog refreshes', () => {
+		const entry = { datasetId: 'ds', name: 'Dataset', totalImages: 1, roles: [] };
+		const scope = jobAccess([entry], false);
+		expect(jobAccess([{ ...entry, totalImages: 2 }], false)).toBe(scope);
+		expect(jobAccess([{ ...entry, roles: ['data_admin'] }], false)).not.toBe(scope);
+		expect(jobAccess([], false)).not.toBe(scope);
+		expect(jobAccess([entry], true)).not.toBe(scope);
+	});
+
+	it('finds a resumed conversion beyond page one and keeps its controls available', async () => {
+		const older: JobResource = { ...job(0), kind: 'conversion', outcome: 'cancelled' };
+		const recent = Array.from({ length: 100 }, (_, i) => job(100 - i));
+		let last = older;
+		const options = jobsQuery(
+			{
+				list: ({ before }) => Promise.resolve({ ok: true, value: before ? [last] : recent }),
+				get: () => {
+					throw new Error('No running jobs were cached');
+				}
+			},
+			'someone'
+		);
+		const client = new QueryClient();
+		expect(await client.fetchQuery(options)).toEqual([...recent, older]);
+		last = { ...older, phase: 'publishing', outcome: null };
+		await client.invalidateQueries({ queryKey: options.queryKey });
+		const updated = await client.fetchQuery(options);
+		expect(recentRuns(updated)).toEqual([...recent.slice(0, 5), last]);
+	});
 	it('scans every page once, then reads the first page and the running jobs beyond it', async () => {
 		let stored = Array.from({ length: 230 }, (_, index) =>
 			job(999 - index, index === 210 ? 'scanning' : 'finished')

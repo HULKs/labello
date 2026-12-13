@@ -1,32 +1,14 @@
-import type { ApiResult } from '#lib/api/client.js';
-import type {
-	ChunkProgress,
-	ImportFileRegistration,
-	RegisteredImportFile,
-	RegisterImportFilesResult
-} from '#lib/api/contract.js';
+import type { LabelloApi } from '#lib/api/client.js';
+import type { ImportFileRegistration, RegisteredImportFile } from '#lib/api/contract.js';
 import { decimal } from '#lib/api/shape.js';
 import { isDescriptor, isImage, type FolderEntry } from './folder.js';
 import type { HashBlob } from './hashing.js';
 import type { SourceFile } from './record.js';
 
-/** The import routes the upload uses, as in `LabelloApi['imports']`. */
-export interface UploadRoutes {
-	register(
-		jobId: string,
-		files: ImportFileRegistration[],
-		key: string
-	): Promise<ApiResult<RegisterImportFilesResult>>;
-	resume(
-		jobId: string,
-		files: ImportFileRegistration[]
-	): Promise<ApiResult<(RegisteredImportFile | null)[]>>;
-	chunk(
-		jobId: string,
-		fileId: string,
-		chunk: { body: Blob; offset: number; digest: string; key: string }
-	): Promise<ApiResult<ChunkProgress>>;
-}
+export type UploadRoutes = Pick<
+	LabelloApi['imports'],
+	'capabilities' | 'register' | 'resume' | 'chunk'
+>;
 
 export type UploadPhase = 'idle' | 'hashing' | 'registering' | 'uploading' | 'done' | 'failed';
 export type UploadProblem =
@@ -98,14 +80,15 @@ export class FolderUpload {
 
 	/** Descriptors and one image per folder, which the import's settings refer to. */
 	get sources(): SourceFile[] {
-		const folders: Record<string, true> = {};
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- temporary lookup for this pass only
+		const folders = new Set<string>();
 		return this.#entries.flatMap((entry): SourceFile[] => {
 			if (!entry.fileId) return [];
 			const source = { fileId: entry.fileId, path: entry.relativePath };
 			if (isDescriptor(entry.relativePath)) return [{ ...source, image: false }];
 			const folder = entry.relativePath.split('/').slice(0, -1).join('/');
-			if (!isImage(entry.relativePath) || folders[folder]) return [];
-			folders[folder] = true;
+			if (!isImage(entry.relativePath) || folders.has(folder)) return [];
+			folders.add(folder);
 			return [{ ...source, image: true }];
 		});
 	}
@@ -138,10 +121,23 @@ export class FolderUpload {
 				this.#fail('changed');
 				return;
 			}
+			// A resumed upload can reach a server with a different configured limit.
+			const caps = await this.routes.capabilities();
+			if (!live()) return;
+			if (!caps.ok) {
+				this.#fail(caps.failure.kind === 'unreachable' ? 'unreachable' : 'rejected');
+				return;
+			}
+			const limit = caps.value.uploadChunkBytes;
+			if (!caps.value.available || !/^[1-9][0-9]*$/.test(limit)) {
+				this.#fail('rejected');
+				return;
+			}
+			const size = Math.min(chunkBytes, Number(limit));
 			this.memory.remember(manifest);
 			if (!(await this.#register(known !== null, live))) return;
 			this.phase = 'uploading';
-			if (!(await this.#upload(live))) return;
+			if (!(await this.#upload(live, size))) return;
 			if (live()) this.phase = 'done';
 		} catch {
 			if (live()) this.#fail('unreadable');
@@ -237,13 +233,13 @@ export class FolderUpload {
 		return true;
 	}
 
-	async #upload(live: () => boolean): Promise<boolean> {
+	async #upload(live: () => boolean, size: number): Promise<boolean> {
 		for (const entry of this.#entries) {
 			// An empty file takes one empty chunk, which finishes it.
 			while (!entry.complete) {
 				if (!live()) return false;
 				const offset = entry.accepted;
-				const body = entry.file.slice(offset, Math.min(entry.file.size, offset + chunkBytes));
+				const body = entry.file.slice(offset, Math.min(entry.file.size, offset + size));
 				const digest = await this.hash(body);
 				const chunk = { body, offset, digest, key: this.newKey() };
 				if (!live()) return false;

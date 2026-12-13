@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/svelte-query';
 import type { LabelloApi } from '#lib/api/client.js';
-import type { JobResource } from '#lib/api/contract.js';
+import type { DatasetSummary, JobResource } from '#lib/api/contract.js';
 import { statusOf, unwrap } from '#lib/api/errors.js';
 import { queryKeys } from '#lib/query.js';
 import type { GlyphState } from '#lib/components/ui/state/index.js';
@@ -27,6 +27,19 @@ export function datasetJobs(
 	kind: JobResource['kind']
 ): JobResource[] {
 	return (jobs ?? []).filter((job) => job.kind === kind && job.dataset === datasetId);
+}
+
+/** Resumed conversions keep their original creation time, even after newer runs finish. */
+export function recentRuns(jobs: readonly JobResource[]): JobResource[] {
+	return jobs.filter((job, index) => index < 5 || running(job));
+}
+
+/** Only membership, data-admin grants and import ownership affect job visibility. */
+export function jobAccess(catalog: readonly DatasetSummary[], canCreateDatasets: boolean): string {
+	return JSON.stringify([
+		canCreateDatasets,
+		catalog.map(({ datasetId, roles }) => [datasetId, roles.includes('data_admin')]).sort()
+	]);
 }
 
 const pageSize = 100;
@@ -74,7 +87,20 @@ export function jobsQuery(jobs: Reads, userId: string) {
 	return {
 		queryKey: listKey(userId),
 		queryFn: ({ client }: { client: QueryClient }) => {
-			return scan(jobs, client.getQueryData<JobResource[]>(listKey(userId)) ?? []);
+			const state = client.getQueryState<JobResource[]>(listKey(userId));
+			const previous = state?.data ?? [];
+			// A conversion can resume on another tab without changing its ID or list position.
+			// On stream invalidation follow the cursor past any such cached terminal record.
+			const resumed =
+				state?.isInvalidated &&
+				previous.some(
+					(job, index) =>
+						index >= pageSize &&
+						job.kind === 'conversion' &&
+						!running(job) &&
+						job.outcome !== 'completed'
+				);
+			return scan(jobs, resumed ? [] : previous);
 		},
 		enabled: !!userId
 	};

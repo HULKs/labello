@@ -641,6 +641,23 @@ export function workbenchHandlers(controls: WorkbenchControls): HttpHandler[] {
 				)
 			)
 		),
+		http.get(api(`/datasets/${workbenchDataset}/images/:imageId/review-submitters`), ({ params }) =>
+			HttpResponse.json(
+				all.flatMap(({ item }) => {
+					const review = item.editor?.review;
+					if (!review || item.imageId !== params.imageId) return [];
+					return [
+						{
+							imageId: item.imageId,
+							taskId: item.taskId,
+							userId: review.selfReviewException ? 'scenario-admin' : 'scenario-annotator',
+							githubLogin: null,
+							githubUserId: null
+						}
+					];
+				})
+			)
+		),
 		http.get(api(`/datasets/${workbenchDataset}/images/:imageId/reasons`), ({ params }) =>
 			params.imageId === 'frame-4'
 				? new HttpResponse(null, { status: 500 })

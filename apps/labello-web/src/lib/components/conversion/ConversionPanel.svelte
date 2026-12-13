@@ -13,7 +13,14 @@
 	import { StateLabel } from '#lib/components/ui/state/index.js';
 	import { ConversionForm, newWorkflow } from '#lib/conversion/conversion-form.svelte.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
-	import { datasetJobs, jobsQuery, jobState, rememberJob, running } from '#lib/delivery/jobs.js';
+	import {
+		datasetJobs,
+		jobsQuery,
+		jobState,
+		recentRuns,
+		rememberJob,
+		running
+	} from '#lib/delivery/jobs.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
 	import { queryKeys } from '#lib/query.js';
 	import { conversion as copy, formatUtc, formatCount } from '#lib/strings/en.js';
@@ -70,7 +77,7 @@
 	});
 
 	const conversions = $derived(datasetJobs(jobs.data, datasetId, 'conversion'));
-	const runs = $derived(conversions.slice(0, 5));
+	const runs = $derived(recentRuns(conversions));
 	const active = $derived(runs.find((job) => running(job) && job.cancelable));
 
 	offerAction('startConversion', {

@@ -14,12 +14,22 @@ function file(path: string, size: number) {
 const ok = <T>(value: T): ApiResult<T> => ({ ok: true, value });
 
 /** A server stand-in that checks every chunk's offset, length and digest. */
-function server(options: { stallAt?: number; known?: Record<string, number> } = {}) {
+function server(
+	options: { limit?: string; stallAt?: number; known?: Record<string, number> } = {}
+) {
 	const files = new Map<string, { registration: ImportFileRegistration; accepted: number }>();
 	const keys: string[] = [];
 	const batches: number[] = [];
 	const sizes: number[] = [];
 	const routes: UploadRoutes = {
+		capabilities: () =>
+			Promise.resolve(
+				ok({
+					available: true,
+					serverRoots: [],
+					uploadChunkBytes: options.limit ?? String(chunkBytes)
+				})
+			),
 		register: (_job, registrations, key) => {
 			keys.push(key);
 			batches.push(registrations.length);
@@ -113,6 +123,42 @@ describe('readFolder', () => {
 });
 
 describe('FolderUpload', () => {
+	it('uses the current server limit even on a resumed file', async () => {
+		const entries = [{ clientFileId: 'a', relativePath: 'a.png', file: file('x/a.png', 10) }];
+		const fake = server({ limit: '3', known: { 'a.png': 2 } });
+		const upload = new FolderUpload('job', entries, fake.routes, inlineHasher);
+		await upload.start();
+		expect(upload.phase).toBe('done');
+		expect(fake.sizes).toEqual([3, 3, 2]);
+	});
+
+	it('rejects unusable chunk limits before registering files', async () => {
+		const fake = server({ limit: '0' });
+		const upload = new FolderUpload(
+			'job',
+			[{ clientFileId: 'a', relativePath: 'a.png', file: file('x/a.png', 10) }],
+			fake.routes,
+			inlineHasher
+		);
+		await upload.start();
+		expect(upload.problem).toBe('rejected');
+		expect(fake.batches).toEqual([]);
+	});
+
+	it('offers one representative per image folder including names inherited by plain objects', async () => {
+		const folder = readFolder([
+			file('set/constructor/a.png', 1),
+			file('set/constructor/b.png', 1),
+			file('set/toString/a.png', 1)
+		])!;
+		const upload = new FolderUpload('job', folder.entries, server().routes, inlineHasher);
+		await upload.start();
+		expect(upload.sources.map((source) => source.path)).toEqual([
+			'constructor/a.png',
+			'toString/a.png'
+		]);
+	});
+
 	it('registers in batches of 256 with full-file digests and uploads bounded chunks', async () => {
 		const entries = Array.from({ length: 300 }, (_, index) => ({
 			clientFileId: `c${index}`,

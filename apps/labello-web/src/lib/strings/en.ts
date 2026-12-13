@@ -3,6 +3,9 @@ import type {
 	AnnotationIntent,
 	ClaimBlockReason,
 	DatasetRole,
+	EditorChange,
+	EditorGeometry,
+	ReviewChange,
 	EffectiveDecision,
 	ErrorCode,
 	ObjectSource,
@@ -172,13 +175,11 @@ export const actionCopy = {
 	},
 	copyMyChanges: {
 		label: 'Copy my changes',
-		description:
-			'Copy the box values waiting here, unsaved or from an earlier session, to enter them again.'
+		description: 'Copy the changes waiting here so you can enter them again.'
 	},
 	discardMyChanges: {
 		label: 'Discard my changes',
-		description:
-			'Let go of the box values waiting here; an earlier session’s copy is deleted from this device.'
+		description: 'Discard the listed changes and delete their earlier copies from this device.'
 	},
 	confirmDiscard: {
 		label: 'Discard them',
@@ -682,6 +683,54 @@ export const start = {
 	choose: 'Choose a workflow'
 };
 
+function geometryValues(content: EditorGeometry): string {
+	const percent = (value: number) => `${(Math.round(value * 1000) / 10).toFixed(1)}%`;
+	if (content.kind === 'box') {
+		return `Left ${percent(content.x)}, Top ${percent(content.y)}, Width ${percent(content.width)}, Height ${percent(content.height)}`;
+	}
+	return content.slots
+		.map((slot, index) => {
+			const point = `Point ${index + 1}`;
+			if (slot.state === 'absent') return `${point} not present`;
+			if (slot.state === 'unanswered') return `${point} unanswered`;
+			return `${point} ${slot.state === 'occluded' ? 'occluded ' : ''}at ${percent(slot.x)}, ${percent(slot.y)}`;
+		})
+		.join('; ');
+}
+
+function changeValues(entry: EditorChange | ReviewChange): string {
+	if (entry.kind === 'disposition') {
+		const { replacement, objectGroupId, expectedVersion } = entry;
+		const value =
+			replacement.kind === 'skeleton'
+				? geometryValues(replacement.geometry)
+				: [
+						comparison.disposition.exclude(comparison.disposition.reasons[replacement.reason]),
+						replacement.note
+					]
+						.filter(Boolean)
+						.join(' · ');
+		return `Source box ${objectGroupId} version ${expectedVersion} · ${value}`;
+	}
+	const change = entry.kind === 'annotation' ? entry.change : entry;
+	switch (change.kind) {
+		case 'remove':
+			return work.discovery.deleted(change.annotationId, change.expectedVersion);
+		case 'edit':
+			return `Edit ${change.annotationId} version ${change.expectedVersion} · ${geometryValues(change.geometry)}`;
+		case 'add':
+			return `Add ${change.annotationId} (${change.classId}) · ${geometryValues(change.geometry)}`;
+	}
+}
+
+/** The recovery panel, clipboard and discard confirmation must include the same edits. */
+function recoveryValues(content: WorkContent): string {
+	if (content.kind === 'box' || content.kind === 'pose') return geometryValues(content);
+	const values = content.changes.map(changeValues);
+	if (content.kind === 'review' && content.comment) values.push(`Comment · ${content.comment}`);
+	return values.join('\n') || 'No changes.';
+}
+
 export const work = {
 	pass: 'Objects',
 	workflowLabel: (taskId: string) => `Workflow ${taskId}`,
@@ -968,45 +1017,23 @@ export const work = {
 		/** Names one entry; the image ID is what the annotator can find again. */
 		entry: (imageId: string, origin: 'takeover' | 'earlierSession') =>
 			origin === 'takeover'
-				? `Box on image ${imageId}, not saved`
-				: `Box on image ${imageId}, from an earlier session`,
+				? `Changes on image ${imageId}, not saved`
+				: `Changes on image ${imageId}, from an earlier session`,
 		status: 'Another tab took this object over. Your last change wasn’t saved.',
 		/** Discarding asks first and names exactly what goes. */
 		discard: {
 			title: (count: number) =>
 				count === 1 ? 'Discard this change?' : `Discard these ${count} changes?`,
-			body: 'These box values are removed from this page, and copies from earlier sessions are deleted from this device. You can’t undo this.',
+			body: 'This removes the listed changes from this page and deletes their earlier copies from this device. You can’t undo this.',
 			cancel: 'Keep them',
 			arrived: (count: number) =>
 				count === 1
 					? '1 more change arrived since you opened this. It isn’t discarded and stays in the list.'
 					: `${count} more changes arrived since you opened this. They aren’t discarded and stay in the list.`
 		},
-		copied: 'Copied the box values',
+		copied: 'Copied your changes',
 		copyFailed: 'Couldn’t copy. Select the values and copy them yourself.',
-		values: (content: WorkContent): string => {
-			const percent = (value: number) => `${(Math.round(value * 1000) / 10).toFixed(1)}%`;
-			switch (content.kind) {
-				case 'box':
-					return `Left ${percent(content.x)}, Top ${percent(content.y)}, Width ${percent(content.width)}, Height ${percent(content.height)}`;
-				case 'pose':
-					return content.slots
-						.map((slot, index) =>
-							slot.state === 'positioned' || slot.state === 'occluded'
-								? `Point ${index + 1} ${slot.state === 'occluded' ? 'occluded ' : ''}at ${percent(slot.x)}, ${percent(slot.y)}`
-								: `Point ${index + 1} ${slot.state === 'absent' ? 'not present' : 'unanswered'}`
-						)
-						.join('; ');
-				case 'overview':
-				case 'review': {
-					const count = content.changes.length;
-					const changes = count === 1 ? '1 change' : `${formatCount(count)} changes`;
-					return content.kind === 'review' && content.comment
-						? `${changes}, comment: ${content.comment}`
-						: changes;
-				}
-			}
-		}
+		values: recoveryValues
 	},
 	takeover: {
 		title: 'Open in another tab',

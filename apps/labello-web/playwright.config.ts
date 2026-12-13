@@ -10,8 +10,8 @@ export default defineConfig({
 	testMatch: '*.e2e.ts',
 	forbidOnly: !!process.env.CI,
 	retries: 0,
-	// Respect the CPUs allocated to this run when several worktrees share a host.
-	workers: Math.max(1, Math.floor(availableParallelism() / 2)),
+	// A single cold Vite server handles every worker's module graph.
+	workers: Math.min(6, Math.max(1, Math.floor(availableParallelism() / 2))),
 	reporter: process.env.CI ? 'line' : 'list',
 	use: {
 		baseURL: `http://127.0.0.1:${port}`,
@@ -25,6 +25,6 @@ export default defineConfig({
 		timeout: 120_000,
 		// A release identity for the bundle, so the build-update scenarios can
 		// report a newer server build. Other scenarios report a development build.
-		env: { LABELLO_RELEASE_TAG: 'scenario-web' }
+		env: { LABELLO_RELEASE_TAG: 'scenario-web', LABELLO_SCENARIO_ONLY: '1' }
 	}
 });
