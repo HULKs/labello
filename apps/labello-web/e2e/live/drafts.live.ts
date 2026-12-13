@@ -1,7 +1,7 @@
 import { expectBoxLeft, nudgeBox } from '../box';
 import { takeoverDataset } from './upgraded';
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { signIn, signInAndSeed, taskId, uniqueDataset } from './seed';
+import { ok, signIn, signInAndSeed, taskId, uniqueDataset } from './seed';
 
 // Package 29 journeys against a disposable real server: tab leases and
 // takeover, device drafts in real IndexedDB across tabs and reloads, a lost
@@ -572,6 +572,62 @@ test('taking over a legacy claim uses the replacement assignment and generation 
 	await expect(saveStatus(page)).toHaveText('Saved to server');
 });
 
+async function editWithoutSaving(page: Page) {
+	await loseSaves(page);
+	const offline = page.waitForEvent('requestfailed', (request) =>
+		request.url().endsWith('/api/work/command')
+	);
+	await nudgeBox(page);
+	await expect(saveStatus(page)).toHaveText('Couldn’t save on this device');
+	await offline;
+	expect(await wouldWarn(page)).toBe(true);
+}
+
+async function revokeAndRestore(page: Page, sibling: Page, datasetId: string) {
+	const setRoles = (roles: string[]) =>
+		ok(sibling, 'PUT', `/datasets/${datasetId}/roles`, { json: { userId: 'admin', roles } });
+	let writes = 0;
+	page.on('request', (request) => {
+		if (/\/api\/work\/(command|leave)$/.test(request.url())) writes += 1;
+	});
+	await setRoles(['reviewer', 'data_admin']);
+	await expect(page.getByRole('heading', { name: /Annotate isn’t open to you/ })).toBeVisible();
+	await expect(page.getByTestId('box-handles')).toHaveCount(0);
+	await expect(stranded(page)).toHaveCount(0);
+	expect(await wouldWarn(page)).toBe(true);
+
+	await setRoles(['annotator', 'reviewer', 'data_admin']);
+	await expect(
+		page.getByRole('main').getByRole('button', { name: 'Start labeling' })
+	).toBeVisible();
+	await expect(stranded(page).getByTestId('stranded-values')).toHaveText(
+		'Left 25.6%, Top 25.0%, Width 50.0%, Height 50.0%'
+	);
+	expect(await wouldWarn(page)).toBe(true);
+	expect(writes).toBe(0);
+}
+
+test('revoking access during a volatile edit suspends work without saving or leaving', async ({
+	page,
+	context
+}) => {
+	const datasetId = uniqueDataset('e2e-revoked');
+	await failDraftWrites(page);
+	await signInAndSeed(page, datasetId);
+	await startLabeling(page, datasetId);
+	await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
+	const sibling = await context.newPage();
+	await sibling.goto('/datasets');
+	await editWithoutSaving(page);
+	await page.setViewportSize({ width: 320, height: 320 });
+	await revokeAndRestore(page, sibling, datasetId);
+	await stranded(page).getByRole('button', { name: 'Copy my changes' }).focus();
+	await page.keyboard.press('Tab');
+	const discard = stranded(page).getByRole('button', { name: 'Discard my changes' });
+	await expect(discard).toBeFocused();
+	await expect(discard).toBeInViewport();
+});
+
 test('a failed sibling sign-out hides a volatile edit and restores recovery only after the session check', async ({
 	page,
 	context
@@ -585,14 +641,7 @@ test('a failed sibling sign-out hides a volatile edit and restores recovery only
 	await sibling.goto('/datasets');
 	await sibling.route('**/api/logout', (route) => route.abort('internetdisconnected'));
 	await sibling.getByRole('button', { name: /^Account: / }).click();
-	await loseSaves(page);
-	const offline = page.waitForEvent('requestfailed', (request) =>
-		request.url().endsWith('/api/work/command')
-	);
-	await nudgeBox(page);
-	await expect(saveStatus(page)).toHaveText('Couldn’t save on this device');
-	await offline;
-	expect(await wouldWarn(page)).toBe(true);
+	await editWithoutSaving(page);
 
 	let release!: () => void;
 	const held = new Promise<void>((done) => (release = done));
@@ -610,6 +659,7 @@ test('a failed sibling sign-out hides a volatile edit and restores recovery only
 
 	const values = stranded(page).getByTestId('stranded-values');
 	await expect(values).toHaveText('Left 25.6%, Top 25.0%, Width 50.0%, Height 50.0%');
+	await revokeAndRestore(page, sibling, datasetId);
 	await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
 	await page.getByRole('button', { name: 'Take over' }).click();
 	await expectBoxLeft(page, 400);
@@ -620,3 +670,50 @@ test('a failed sibling sign-out hides a volatile edit and restores recovery only
 	await expect(stranded(page)).toHaveCount(0);
 	expect(await wouldWarn(page)).toBe(false);
 });
+
+for (const state of ['unsaved', 'stalled'] as const) {
+	test(`signing out elsewhere dismisses an open ${state} work question`, async ({
+		page,
+		context
+	}) => {
+		const datasetId = uniqueDataset('e2e-sign-out');
+		if (state === 'stalled') await page.clock.install();
+		await failDraftWrites(page);
+		await signInAndSeed(page, datasetId);
+		await startLabeling(page, datasetId);
+		const sibling = await context.newPage();
+		await sibling.goto('/datasets');
+		const held = state === 'stalled' ? await holdSaves(page) : undefined;
+		if (!held) await loseSaves(page);
+		await nudgeBox(page);
+		await expect(saveStatus(page)).toHaveText('Couldn’t save on this device');
+		const signOut = async (tab: Page) => {
+			await tab.getByRole('button', { name: /^Account: / }).click();
+			await tab.getByRole('menuitem', { name: 'Sign out' }).click();
+		};
+		let logouts = 0;
+		page.on('request', (request) => {
+			if (request.url().endsWith('/api/logout')) logouts += 1;
+		});
+		await signOut(page);
+		if (held) {
+			await expect.poll(held.committed).toBe(1);
+			await page.clock.fastForward(16_000);
+		}
+		const question = page.getByRole('dialog', { name: 'Sign out before your work is saved?' });
+		await expect(question).toBeVisible();
+		await signOut(sibling);
+		await expect(sibling).toHaveURL(/\/login$/);
+		await expect(page).toHaveURL(/\/login\?next=/);
+		await expect(question).toHaveCount(0);
+		if (held) {
+			const reply = page.waitForResponse('**/api/work/command');
+			held.release();
+			await reply;
+			await page.clock.fastForward(16_000);
+			await expect(question).toHaveCount(0);
+		}
+		expect(await wouldWarn(page)).toBe(false);
+		expect(logouts).toBe(0);
+	});
+}

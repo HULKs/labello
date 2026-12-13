@@ -83,8 +83,11 @@
 </script>
 
 {#if entries.length > 0}
+	<!-- Before a visit starts, the page can scroll. Keep recovery from
+	     collapsing to zero height beside the start prompt on short screens. -->
 	<section
 		class="flex max-h-[50dvh] max-w-[60ch] flex-col gap-4 overflow-y-auto border-l-4 border-lb-warning pl-4 wrap-anywhere"
+		class:shrink-0={!work.isActive(selection)}
 		role="alert"
 		aria-labelledby="stranded-title"
 		aria-describedby="stranded-body"

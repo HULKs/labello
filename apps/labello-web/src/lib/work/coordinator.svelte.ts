@@ -628,8 +628,8 @@ export class WorkCoordinator {
 	}
 
 	/**
-	 * A session announcement invalidates the visit immediately, including its
-	 * timers and queued commands. It does not prove that the owner changed.
+	 * A session check or loss of access invalidates the visit immediately,
+	 * including its timers and queued commands. Neither proves the owner changed.
 	 */
 	suspend(): void {
 		if (this.#suspended) return;
@@ -644,14 +644,17 @@ export class WorkCoordinator {
 	 * `undefined` for either. Never claims by itself. A different user ends
 	 * the previous account's work without touching its device drafts.
 	 */
-	follow(route: WorkflowSelection | undefined, owner?: string): void {
-		this.#suspended = false;
+	follow(route: WorkflowSelection | undefined, owner?: string, allowed = true): void {
 		if (owner !== this.#owner) {
 			this.#interrupted = [];
 			this.#endSession();
 			this.#owner = owner;
 		}
-		const next = owner && route ? { ...route } : undefined;
+		// A gate closing on the same workflow bypasses WorkGuard. The user
+		// never agreed to lose input and we can no longer flush or leave.
+		if (!allowed && (this.#suspended || sameSelection(route, this.#route))) return this.suspend();
+		this.#suspended = false;
+		const next = owner && allowed && route ? { ...route } : undefined;
 		if (!sameSelection(next, this.#route)) {
 			// The user can also leave after recovery, before starting another visit.
 			if (this.#route && !this.#active) this.stranded = [];

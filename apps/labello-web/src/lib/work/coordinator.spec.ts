@@ -950,6 +950,38 @@ describe('work coordinator: draft protection (D12) and recovery', () => {
 		expect(sent(seen, '/work/leave')).toEqual([]);
 	});
 
+	it('keeps revoked work private until the same selection is allowed, then honors a confirmed leave', async () => {
+		const seen: Request[] = [];
+		const time = manualTime();
+		const { work, store } = coordinator(scenarioApi('claimed', seen), {
+			scheduler: time.scheduler
+		});
+		begin(work);
+		await ready(work);
+		store.fail('write', 'quota');
+		work.edit(shown(work), moved);
+		await vi.waitFor(() => expect(work.draft?.device).toBe('failed'));
+		work.follow(scenarioSelection, owner, false);
+		work.follow(scenarioSelection, owner, false);
+		work.start(scenarioSelection);
+		expect(work.draft).toBeUndefined();
+		expect(work.strandedText()).toBeUndefined();
+		expect(time.fire()).toBe(0);
+		work.follow({ ...scenarioSelection, variant: 'overview' }, owner);
+		expect(work.strandedText()).toBeUndefined();
+		expect(await work.saveBarrier()).toEqual({ ok: false, reason: 'unsaved' });
+		work.follow(scenarioSelection, owner);
+		expect(work.view.kind).toBe('idle');
+		expect(work.stranded.map((entry) => entry.geometry)).toEqual([moved]);
+		expect(sent(seen, '/work/acquire')).toHaveLength(1);
+		expect(sent(seen, '/work/command')).toEqual([]);
+		expect(sent(seen, '/work/leave')).toEqual([]);
+		work.follow(undefined, owner);
+		work.follow(scenarioSelection, owner);
+		expect(work.stranded).toEqual([]);
+		expect(work.hasUnsavedInput).toBe(false);
+	});
+
 	it('never broadcasts a late takeover as the next account or displays its item', async () => {
 		const seen: Request[] = [];
 		const api = scenarioApi('otherTab', seen);

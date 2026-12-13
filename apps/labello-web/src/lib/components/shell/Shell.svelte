@@ -269,8 +269,10 @@
 	// claims. Before a logout request, call `work.prepareSessionChange()`.
 	$effect(() => {
 		if (identity.uncertain) return;
-		const route = signedIn && access.kind === 'allowed' ? routeWorkflow : undefined;
-		untrack(() => work.follow(route, owner));
+		const route = routeWorkflow;
+		const userId = owner;
+		const allowed = access.kind === 'allowed';
+		untrack(() => work.follow(route, userId, allowed));
 	});
 
 	// The workspace and its navigation guard unmount during a session check.
@@ -414,16 +416,18 @@
 	/** A question sign-out is waiting on, while it is. */
 	type SignOutQuestion = { reason: HoldReason } | { reason: 'accountChanged'; name: string };
 	let signOutQuestion = $state<SignOutQuestion | undefined>();
-	let answerQuestion: ((proceed: boolean) => void) | undefined;
+	let answerQuestion: ((proceed?: boolean) => void) | undefined;
 
 	function clearSessionFeedback() {
 		feedback.reset();
-		// A confirmation naming the previous account no longer applies.
-		if (signOutQuestion?.reason === 'accountChanged') answerQuestion?.(false);
+		// Retire the old session's question. A user choosing "Keep waiting"
+		// answers false, which would start another wait for the old work.
+		answerQuestion?.();
 	}
 
-	function askSignOut(question: SignOutQuestion): Promise<boolean> {
-		answerQuestion?.(false);
+	function askSignOut(question: SignOutQuestion): Promise<boolean | undefined> {
+		answerQuestion?.();
+		if (!currentTarget()) return Promise.resolve(undefined);
 		return new Promise((settle) => {
 			signOutQuestion = question;
 			answerQuestion = (proceed) => {
@@ -449,6 +453,7 @@
 				break;
 			}
 			const choice = await Promise.race([askSignOut({ reason: 'stalled' }), prepared]);
+			if (choice === undefined) return false;
 			if (choice === true) return true;
 			if (choice !== false) {
 				// The work settled while the question was open: it no longer applies.
@@ -456,7 +461,7 @@
 				result = choice;
 			}
 		}
-		return result.ok || (await askSignOut({ reason: result.reason }));
+		return result.ok || (await askSignOut({ reason: result.reason })) === true;
 	}
 
 	const questionCopy = $derived.by(() => {

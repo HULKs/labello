@@ -113,7 +113,8 @@ screens. A dataset event, reconnect or UTC rollover refreshes the sample.
   work while the session exists (`SessionGuard.prepareSessionChange`). If that
   takes longer than 15 seconds, or the coordinator reports unsaved or unknown
   work, a dialog lets the user keep waiting (or stay signed in) or sign out
-  anyway; nothing is dropped without that choice. The sign-out stays bound
+  anyway. A session check or account change dismisses an open question
+  without authorizing sign-out or starting another wait. The sign-out stays bound
   to the account it was asked for: `POST /logout` carries that session's
   CSRF token, and if another tab switched the browser to another account
   meanwhile, nothing is sent and the user is asked whether to sign out the
@@ -252,16 +253,17 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   or **Discard** removes them. The panel acts on every entry it shows, since
   one action ID has one handler. The unload warning stays until the user
   chooses.
-- **Interrupted work.** A session announcement stops the visit without
-  sending more commands. While identity is uncertain, the shell hides the
-  workspace and keeps the unload warning for edits saved nowhere. If the
+- **Interrupted work.** A session announcement or loss of access on the
+  current workflow stops the visit without sending a final save or leave.
+  Until access is confirmed, the shell hides the workspace and recovery
+  entries and keeps the unload warning for edits saved nowhere. If the
   same owner regains access to that workflow, those edits and earlier
   recovery entries return as read-only values to copy or discard. Starting
   work again requires an explicit action. Sign-out or a different account
   clears the in-memory entries and leaves device drafts with their owner.
-- **Seams for the shell.** `follow(route, userId)` reports the route and
-  account; a different account drops the view and keeps the previous owner's
-  drafts. Call `prepareSessionChange()` before a logout request so the tab
+- **Seams for the shell.** `follow(route, userId, allowed)` reports the route,
+  account and access decision. A different account drops the view and keeps
+  the previous owner's drafts. Call `prepareSessionChange()` before logout so the tab
   leaves its work while the session exists, and `saveBarrier()` before a
   managed build reload. The shell registers `workSessionGuard(work)`
   (`src/lib/work/session-barrier.ts`) with `barrier.guard`; it implements
