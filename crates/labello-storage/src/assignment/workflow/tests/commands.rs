@@ -1518,3 +1518,203 @@ async fn v3_draft_revert_clears_edit_with_original_absent_slot() {
 }
 
 mod prefetch;
+
+#[tokio::test]
+async fn independent_overview_reviewer_can_finish_own_saved_correction() {
+    use labello_contract::review_work::{ReviewAction, ReviewChange};
+    let (_tmp, repo, task, users) =
+        crate::assignment::tests::annotation_repo(1, &["author", "reviewer"]).await;
+    let mut metadata = repo.load_dataset().await.unwrap();
+    metadata.role_assignments[1]
+        .roles
+        .insert(DatasetRole::Reviewer);
+    repo.save_dataset(&metadata).await.unwrap();
+    let mut selection = WorkflowSelection {
+        task_id: task,
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    submit_annotation_item(&repo, &users[0], &selection).await;
+    selection.kind = AssignmentKind::Review;
+    let tab = Workspace("review-tab".into());
+    let user = &users[1];
+    let item = acquire(&repo, user, &selection, &tab, &[]).await;
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: item.generation,
+    };
+    let changes = vec![ReviewChange::Annotation {
+        change: EditorChange::Add {
+            annotation_id: "missing".into(),
+            class_id: "person".into(),
+            geometry: EditorGeometry::Box {
+                x: 0.1,
+                y: 0.2,
+                width: 0.3,
+                height: 0.4,
+            },
+        },
+    }];
+    let command = async |revision: &str, id: &str, intent: AnnotationIntent| {
+        repo.annotation_command(
+            None,
+            user,
+            context(&item.assignment),
+            &lease,
+            revision,
+            id,
+            &intent,
+        )
+        .await
+        .unwrap()
+    };
+    let display = || repo.display_workspace_item(user, context(&item.assignment), &lease);
+    let mut revision = item.revision;
+    for (id, intent) in [
+        (
+            "save",
+            AnnotationIntent::SaveReviewDraft {
+                changes: changes.clone(),
+                comment: None,
+            },
+        ),
+        ("reset", AnnotationIntent::ResetItem),
+        (
+            "save-again",
+            AnnotationIntent::SaveReviewDraft {
+                changes: changes.clone(),
+                comment: None,
+            },
+        ),
+    ] {
+        command(&revision, id, intent).await;
+        let state = repo
+            .rebuild_image_state(&item.assignment.image_id)
+            .await
+            .unwrap();
+        if id == "save" {
+            // A sequence-current v4 projection has the contributor but no draft attribution.
+            let mut cache = serde_json::to_value(&state).unwrap();
+            cache["reviewProjectionVersion"] = 4.into();
+            assert!(
+                cache
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("overviewDraftContributors")
+                    .is_some()
+            );
+            crate::fsjson::write_json_atomic(&repo.state_path(&item.assignment.image_id), &cache)
+                .await
+                .unwrap();
+            let reloaded = repo
+                .load_image_state(&item.assignment.image_id)
+                .await
+                .unwrap();
+            assert_eq!(
+                reloaded.review_projection_version,
+                labello_domain::REVIEW_PROJECTION_VERSION
+            );
+            assert!(reloaded.workflow_held_review_allowed(
+                &item.assignment.assignment_id,
+                user,
+                true
+            ));
+        }
+        let captured = &state.workflow_assignments[&item.assignment.assignment_id];
+        assert!(!captured.review_exception);
+        assert!(state.workflow_contributors.contains(user));
+        assert!(!state.workflow_independent_reviewer(
+            &captured.item,
+            captured.review_target.as_ref().unwrap(),
+            user
+        ));
+        assert!(
+            repo.has_independent_workflow_review(&metadata, user)
+                .await
+                .unwrap()
+        );
+        assert!(
+            repo.workflow_availability(user, AssignmentKind::Review)
+                .await
+                .unwrap()
+                .iter()
+                .any(|entry| entry.selection == selection && entry.available)
+        );
+        let resumed = acquire(&repo, user, &selection, &tab, &[]).await;
+        assert_eq!(
+            resumed.assignment.assignment_id,
+            item.assignment.assignment_id
+        );
+        let refreshed = display().await.unwrap();
+        let review = refreshed.editor.unwrap().review.unwrap();
+        assert!(!review.self_review_exception);
+        if id != "reset" {
+            assert!(
+                review
+                    .operations
+                    .iter()
+                    .any(|op| matches!(op.action, ReviewAction::SubmitCorrection)
+                        && op.blocked.is_none())
+            );
+        }
+        revision = refreshed.revision;
+    }
+    assert!(matches!(
+        command(
+            &revision,
+            "submit",
+            AnnotationIntent::SubmitCorrection {
+                changes,
+                comment: None
+            }
+        )
+        .await,
+        CommandResult::Reviewed(..) | CommandResult::Advanced(..)
+    ));
+}
+
+#[tokio::test]
+async fn reacquire_skips_held_fallback_when_independent_work_arrives() {
+    let (_tmp, repo, task, users) =
+        crate::assignment::tests::annotation_repo(2, &["reviewer", "peer"]).await;
+    let mut metadata = repo.load_dataset().await.unwrap();
+    metadata.role_assignments[0]
+        .roles
+        .insert(DatasetRole::Reviewer);
+    repo.save_dataset(&metadata).await.unwrap();
+    let annotation = WorkflowSelection {
+        task_id: task,
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    let review = WorkflowSelection {
+        kind: AssignmentKind::Review,
+        ..annotation.clone()
+    };
+    let tab = Workspace("review-tab".into());
+    let user = &users[0];
+    submit_annotation_item(&repo, user, &annotation).await;
+    let fallback = acquire(&repo, user, &review, &tab, &[]).await;
+    assert!(
+        fallback
+            .editor
+            .unwrap()
+            .review
+            .unwrap()
+            .self_review_exception
+    );
+    submit_annotation_item(&repo, &users[1], &annotation).await;
+    let independent = acquire(&repo, user, &review, &tab, &[]).await;
+    assert_ne!(
+        independent.assignment.image_id,
+        fallback.assignment.image_id
+    );
+    assert!(
+        !independent
+            .editor
+            .unwrap()
+            .review
+            .unwrap()
+            .self_review_exception
+    );
+}

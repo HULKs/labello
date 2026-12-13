@@ -125,9 +125,7 @@ impl DatasetRepository {
                 return Err(conflict("Overview targets or prerequisites changed"));
             }
         }
-        if !state.workflow_assignment_independent_reviewer(captured, user)
-            && (!captured.review_exception || independent_available)
-        {
+        if !state.workflow_held_review_allowed(context.assignment_id, user, independent_available) {
             return Err(conflict("independent review work is available"));
         }
         let primary = receipt.cloned().unwrap_or_else(|| {

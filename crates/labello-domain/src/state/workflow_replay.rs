@@ -129,8 +129,25 @@ impl ImageState {
             _ => false,
         };
         if contributed {
-            self.workflow_contributors
-                .insert(event.actor_user_id.clone());
+            let actor = &event.actor_user_id;
+            let first = self.workflow_contributors.insert(actor.clone());
+            if let EventPayload::Workflow { event } = &event.payload
+                && let WorkflowEvent::EditsSaved { assignment_id, .. } = event.as_ref()
+                && self
+                    .workflow_assignments
+                    .get(assignment_id)
+                    .is_some_and(|c| {
+                        c.item == WorkflowItem::Overview
+                            && c.review_target.is_some()
+                            && !c.review_exception
+                    })
+                && (first || self.overview_draft_contributors.get(actor) == Some(assignment_id))
+            {
+                self.overview_draft_contributors
+                    .insert(actor.clone(), assignment_id.clone());
+            } else {
+                self.overview_draft_contributors.remove(actor);
+            }
         }
     }
 

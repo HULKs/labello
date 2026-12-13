@@ -295,15 +295,32 @@ impl DatasetRepository {
                         pending_objects |= !state.workflow_pending_reviews(task)?.is_empty();
                     }
                     for context in candidates(state, task, &selection, user)? {
-                        if context.review_target.as_ref().is_some_and(|target| {
-                            !state.workflow_independent_reviewer(
+                        let owned = user.and_then(|user| {
+                            held_item(
+                                state,
+                                &selection,
                                 &context.item,
-                                target,
-                                user.expect("review queues require a user"),
+                                user,
+                                &context.task_fingerprint,
+                                false,
+                                sampled_at,
                             )
-                        }) && !exception
-                        {
-                            continue;
+                        });
+                        if let Some(target) = &context.review_target {
+                            let allowed = match owned {
+                                Some(a) => resumable_review(state, a, &context, !exception),
+                                None => {
+                                    exception
+                                        || state.workflow_independent_reviewer(
+                                            &context.item,
+                                            target,
+                                            user.expect("review queues require a user"),
+                                        )
+                                }
+                            };
+                            if !allowed {
+                                continue;
+                            }
                         }
                         if variant == WorkflowVariant::Objects
                             && restricted
@@ -313,19 +330,8 @@ impl DatasetRepository {
                             capped = true;
                             continue;
                         }
-                        let owned = state.assignments.iter().any(|a| {
-                            a.task_id == task.task_id
-                                && a.kind == kind
-                                && Some(&a.assigned_to) == user
-                                && a.status == AssignmentStatus::Active
-                                && !assignment_is_expired(a, sampled_at)
-                                && state
-                                    .workflow_assignments
-                                    .get(&a.assignment_id)
-                                    .is_some_and(|c| c.item == context.item)
-                        });
                         let open = claimable(state, &selection, &context, sampled_at);
-                        if open || owned {
+                        if open || owned.is_some() {
                             available = true;
                             if open
                                 && !state.assignments.iter().any(|a| {

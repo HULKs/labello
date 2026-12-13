@@ -141,23 +141,20 @@ impl DatasetRepository {
         let now = labello_domain::now();
         let mut payloads = Vec::new();
         captured.source_assignment_id = Some(root.clone());
-        if requested.kind == AssignmentKind::Review
-            && independent_available
-            && !state.workflow_assignment_independent_reviewer(&captured, user)
-        {
-            return Ok(Reopened::IndependentReviewerRequired);
-        }
-        for existing in state.assignments.iter_mut().filter(|a| {
-            a.assigned_to == *user
-                && a.task_id == task.task_id
-                && a.kind == selection.kind
-                && a.status == AssignmentStatus::Active
-                && !assignment_is_expired(a, now)
+        for index in 0..state.assignments.len() {
+            let existing = &state.assignments[index];
+            if !(existing.assigned_to == *user
+                && existing.task_id == task.task_id
+                && existing.kind == selection.kind
+                && existing.status == AssignmentStatus::Active
+                && !assignment_is_expired(existing, now)
                 && state
                     .workflow_assignments
-                    .get(&a.assignment_id)
-                    .is_some_and(|c| c.item == captured.item)
-        }) {
+                    .get(&existing.assignment_id)
+                    .is_some_and(|c| c.item == captured.item))
+            {
+                continue;
+            }
             let binding = if let Some((w, _, _)) = &navigation {
                 Some(
                     self.binding(requested.image_id, &existing.assignment_id)
@@ -180,6 +177,16 @@ impl DatasetRepository {
                 .unwrap_or(&existing.assignment_id)
                 == &root
             {
+                if requested.kind == AssignmentKind::Review
+                    && !state.workflow_held_review_allowed(
+                        &existing.assignment_id,
+                        user,
+                        independent_available,
+                    )
+                {
+                    return Ok(Reopened::IndependentReviewerRequired);
+                }
+                let existing = &mut state.assignments[index];
                 if let Some((_, intent, path)) = &mut navigation {
                     intent
                         .record(path, binding.expect("verified workspace").generation)
@@ -203,11 +210,18 @@ impl DatasetRepository {
             }
             // A fresh prefetch is not the historical visit being requested.
             // Replace its lease atomically so display retains the visit's order.
+            let existing = &mut state.assignments[index];
             existing.status = AssignmentStatus::Cancelled;
             existing.updated_at = now;
             payloads.push(EventPayload::AssignmentUpdated {
                 assignment: existing.clone(),
             });
+        }
+        if requested.kind == AssignmentKind::Review
+            && independent_available
+            && !state.workflow_assignment_independent_reviewer(&captured, user)
+        {
+            return Ok(Reopened::IndependentReviewerRequired);
         }
         if !claimable(&state, &selection, &captured, now) {
             return Err(StorageError::AssignmentConflict(

@@ -55,7 +55,10 @@ the task. Existing completed tasks are not reopened to impose new passes.
 Objects review excludes the object's final author. Earlier partial contributors
 may review it. Overview review excludes anyone who annotated, corrected, or
 recorded a review decision anywhere on the image, across tasks. Merely displaying
-or prefetching work does not count as a contribution.
+or prefetching work does not count as a contribution. A reviewer who saves a
+substantive correction draft can finish the same independent Overview assignment
+while that draft is their only contribution to the image. Resetting the draft
+does not restore eligibility for new assignments.
 
 History can revisit the same reviewer's independently approved Overview despite
 that approval adding them as a contributor. The original displayed visit, approved
@@ -68,6 +71,7 @@ history visit originally admitted through the self-review fallback.
 A reviewer may receive otherwise excluded work only when no independent review
 item is available in any accessible dataset review queue. Storage checks this
 under dataset admission at claim, display, mutation and history reacquisition.
+If independent work becomes available, acquisition skips held fallback items.
 The assignment records the exception durably. Its decision is final and satisfies
 completion; it does not create a later independent-review obligation.
 

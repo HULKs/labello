@@ -4899,6 +4899,42 @@ async fn cutover_releases_whole_pass_and_reopened_revision_to_review_queue() {
                 .find(|r| matches!(r.target, ReviewTarget::AnnotationVersion { .. }))
                 .unwrap();
             assert!(after.superseded_review_ids.contains(&prior.review_id));
+            if !correct {
+                // The old approval still says Completed while the migrated Overview is open.
+                assert!(after.pending_cutover_review(&task).is_some());
+                let request = labello_domain::ReturnToReviewRequest {
+                    request_id: labello_domain::EventId::generate(),
+                    expected_sequence: after.current_sequence,
+                    task_ids: vec![task.clone()],
+                    reason: "Recheck the entire image".into(),
+                };
+                cold.return_to_review(&reviewers[0], &image, request)
+                    .await
+                    .unwrap();
+                let returned = cold.rebuild_image_state(&image).await.unwrap();
+                assert!(returned.pending_cutover_review(&task).is_none());
+                assert_eq!(returned.superseded_review_ids, after.superseded_review_ids);
+                assert_eq!(
+                    returned.workflow_pending_reviews(definition).unwrap().len(),
+                    1
+                );
+                let overview = labello_domain::WorkflowSelection {
+                    variant: labello_domain::WorkflowVariant::Overview,
+                    ..selection.clone()
+                };
+                assert!(
+                    cold.claim_workflow_item(&reviewers[0], &overview, &[])
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(
+                    cold.claim_workflow_item(&reviewers[0], &selection, &[])
+                        .await
+                        .unwrap()
+                        .is_some()
+                );
+            }
         }
     }
 }

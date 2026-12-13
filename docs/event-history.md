@@ -195,8 +195,10 @@ notification.
 One image transaction validates the complete selection and appends one event.
 Replay checks the exact prior sequence, completed states, approval configuration,
 lease boundary and authorized actor role, then starts fresh review rounds for
-all selected tasks. Existing annotations, decisions and assignment history are
-preserved. The transaction follows the configuration guard, image lock,
+all selected tasks. On v4 this retires any outstanding migrated review for
+those tasks without superseding more decisions. All current objects require
+review before Overview. Existing annotations, decisions and assignment
+history are preserved. The transaction follows the configuration guard, image lock,
 reload/validate/simulate/append/replay/cache-invalidation order. Retries compare
 the persisted request and actor before checking current eligibility.
 
@@ -272,8 +274,11 @@ changed-work and history-window checks still apply before publication.
 For a history Overview, replay can derive independent eligibility from the same
 user's original displayed visit and an approved confirmation in that visit's
 lineage. Captured target and task/Overview fingerprints must agree, and the
-original visit must not have used fallback. Contributor history is preserved;
-no event fields, schema version or cache projection change is required.
+original visit must not have used fallback. Contributor history is preserved.
+For a first independent Overview, replay tracks the exact assignment where
+the reviewer first contributed a substantive draft. Further saves and resets
+on that assignment preserve eligibility. Any other contribution by that
+reviewer to the image ends this allowance. The event format is unchanged.
 An unchanged migration annotation Overview revisit appends only its
 `ItemConfirmed` receipt. It retains the original `MigrationFullImageConfirmed`
 and task submission events, so review identity and completion credit do not reset.

@@ -637,10 +637,12 @@ entries without that field default to server CPU. Neither change rewrites events
 
 Schema-3 workflow events preserve source preparation, seen markers, item contexts,
 partial object geometry, provisional Overview/reviewer edits, exact confirmations
-and review exceptions. All are derived into `state.json` with projection version 4,
-including completed Objects preserved through Overview edits and contribution
-tracking that excludes empty edit proposals.
-A cache using an earlier projection is replayed even if its event sequence matches. Version 4 rechecks correction batches against the reviewed task and its derived companions.
+and review exceptions. All are derived into `state.json` with projection version 5.
+The projection preserves completed Objects through Overview edits, excludes
+empty proposals from contributions and checks correction batches against the
+reviewed task and its derived companions. It tracks independent draft authors
+by assignment and retires outstanding cutover reviews on an explicit return
+to review. Earlier caches rebuild even if their event sequence matches.
 Snapshots and offline bundles retain these fields. See
 [workflow events](event-history.md#objects-and-overview-events) for replay semantics.
 

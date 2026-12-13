@@ -45,8 +45,11 @@ impl DatasetRepository {
         validate_definition(context, task)?;
         if let Some(target) = &context.review_target
             && (!state.review_targets(task)?.contains(target)
-                || (!state.workflow_assignment_independent_reviewer(context, user)
-                    && (!context.review_exception || independent_available)))
+                || !state.workflow_held_review_allowed(
+                    assignment.assignment_id,
+                    user,
+                    independent_available,
+                ))
         {
             return Err(StorageError::AssignmentConflict(
                 "review item eligibility changed".into(),

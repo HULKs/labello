@@ -256,6 +256,21 @@ impl ImageState {
         }
     }
 
+    /// Use only for an existing lease. Saving a proposal makes the reviewer a
+    /// contributor for every other assignment, even after resetting the draft.
+    pub fn workflow_held_review_allowed(
+        &self,
+        id: &AssignmentId,
+        user: &UserId,
+        independent_available: bool,
+    ) -> bool {
+        self.workflow_assignments.get(id).is_some_and(|captured| {
+            self.overview_draft_contributors.get(user) == Some(id)
+                || self.workflow_assignment_independent_reviewer(captured, user)
+                || (captured.review_exception && !independent_available)
+        })
+    }
+
     /// An independent Overview approval does not disqualify its author from
     /// revisiting that same captured review. New claims still use contributor
     /// exclusion; storage separately validates current targets and ownership.

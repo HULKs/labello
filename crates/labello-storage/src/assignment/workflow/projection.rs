@@ -657,9 +657,11 @@ impl DatasetRepository {
                     changes.push(projected);
                 }
             }
-            let review_blocked = !state
-                .workflow_assignment_independent_reviewer(captured, &a.assigned_to)
-                && (!captured.review_exception || independent_available);
+            let review_blocked = !state.workflow_held_review_allowed(
+                &a.assignment_id,
+                &a.assigned_to,
+                independent_available,
+            );
             use ReviewAction::*;
             let operations = [
                 ApproveUnchanged,

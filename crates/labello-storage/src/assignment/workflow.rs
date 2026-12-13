@@ -221,6 +221,23 @@ fn held_item<'a>(
     })
 }
 
+// Resuming must satisfy the same target and independence checks as display.
+fn resumable_review(
+    state: &ImageState,
+    assignment: &Assignment,
+    candidate: &WorkflowAssignmentContext,
+    independent_available: bool,
+) -> bool {
+    let captured = &state.workflow_assignments[&assignment.assignment_id];
+    captured.review_target == candidate.review_target
+        && captured.overview_fingerprint == candidate.overview_fingerprint
+        && state.workflow_held_review_allowed(
+            &assignment.assignment_id,
+            &assignment.assigned_to,
+            independent_available,
+        )
+}
+
 fn candidates(
     state: &ImageState,
     task: &TaskDefinition,
@@ -592,8 +609,11 @@ impl DatasetRepository {
                 "review target changed or needs a correction transaction".into(),
             ));
         }
-        let independent = state.workflow_assignment_independent_reviewer(context, user);
-        if !independent && (!context.review_exception || independent_available) {
+        if !state.workflow_held_review_allowed(
+            assignment.assignment_id,
+            user,
+            independent_available,
+        ) {
             return Err(StorageError::AssignmentConflict(
                 "independent review work is available".into(),
             ));
@@ -1062,7 +1082,14 @@ impl DatasetRepository {
                         item: context.item.clone(),
                     });
                 }
-                if !owned(&state, assignment) {
+                if !owned(&state, assignment)
+                    || (selection.kind == AssignmentKind::Review
+                        && !state.workflow_held_review_allowed(
+                            &assignment.assignment_id,
+                            user,
+                            !exception,
+                        ))
+                {
                     continue;
                 }
                 owned_images.insert(image.clone());
@@ -1313,6 +1340,11 @@ impl DatasetRepository {
                         now,
                     );
                     let (item, binding, newly_bound) = if let Some(existing) = existing {
+                        if selection.kind == AssignmentKind::Review
+                            && !resumable_review(&state, existing, &context, !exception)
+                        {
+                            continue;
+                        }
                         let mut item = claimed_item(&state, existing.clone());
                         let binding = if let Some(workspace) = workspace {
                             let binding = self.binding(image_id, &existing.assignment_id).await?;
@@ -1439,20 +1471,20 @@ impl DatasetRepository {
                         variant,
                     };
                     for context in candidates(&state, task, &selection, None)? {
-                        if context.review_target.as_ref().is_some_and(|target| {
-                            state.workflow_independent_reviewer(&context.item, target, user)
-                        }) && (claimable(&state, &selection, &context, labello_domain::now())
-                            || state.assignments.iter().any(|a| {
-                                a.task_id == task.task_id
-                                    && a.assigned_to == *user
-                                    && a.kind == AssignmentKind::Review
-                                    && a.status == AssignmentStatus::Active
-                                    && !assignment_is_expired(a, labello_domain::now())
-                                    && state
-                                        .workflow_assignments
-                                        .get(&a.assignment_id)
-                                        .is_some_and(|c| c.item == context.item)
-                            }))
+                        let now = labello_domain::now();
+                        let held = held_item(
+                            &state,
+                            &selection,
+                            &context.item,
+                            user,
+                            &context.task_fingerprint,
+                            false,
+                            now,
+                        );
+                        if held.is_some_and(|a| resumable_review(&state, a, &context, true))
+                            || (context.review_target.as_ref().is_some_and(|target| {
+                                state.workflow_independent_reviewer(&context.item, target, user)
+                            }) && claimable(&state, &selection, &context, now))
                         {
                             return Ok(true);
                         }
@@ -1710,8 +1742,11 @@ impl DatasetRepository {
             }
         }
         if captured.review_target.is_some()
-            && !state.workflow_assignment_independent_reviewer(captured, user)
-            && (!captured.review_exception || independent_available)
+            && !state.workflow_held_review_allowed(
+                context.assignment_id,
+                user,
+                independent_available,
+            )
         {
             return Err(StorageError::AssignmentConflict(
                 "independent review work is available".into(),

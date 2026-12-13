@@ -72,6 +72,11 @@ impl ImageState {
             EventPayload::WorkReturnedToReview { request, tasks } => {
                 self.apply_return_to_review(request, tasks, event)?;
                 for task in &request.task_ids {
+                    // This starts a full round. A partial cutover pass can no longer
+                    // exempt its already visited objects from the new review barrier.
+                    if let Some(work) = &mut self.cutover_work {
+                        work.reviews.remove(task);
+                    }
                     self.workflow_review_barriers
                         .insert(task.clone(), event.event_sequence);
                 }

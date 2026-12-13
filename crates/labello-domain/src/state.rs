@@ -15,7 +15,7 @@ use crate::{
     migration_target_set_hash,
 };
 
-pub const REVIEW_PROJECTION_VERSION: u32 = 4;
+pub const REVIEW_PROJECTION_VERSION: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(remote = "Self", rename_all = "camelCase")]
@@ -83,6 +83,10 @@ pub struct ImageState {
     pub workflow_edit_drafts: BTreeMap<crate::AssignmentId, crate::WorkflowEditDraft>,
     #[serde(default)]
     pub workflow_contributors: BTreeSet<crate::UserId>,
+    /// Reviewers whose only contribution is a draft on this exact Overview assignment.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(skip)]
+    pub(crate) overview_draft_contributors: BTreeMap<crate::UserId, crate::AssignmentId>,
     #[serde(default)]
     pub migration_authors: BTreeMap<TaskId, BTreeMap<ObjectGroupId, crate::UserId>>,
     #[serde(default)]
@@ -178,6 +182,7 @@ impl ImageState {
             workflow_drafts: BTreeMap::new(),
             workflow_edit_drafts: BTreeMap::new(),
             workflow_contributors: BTreeSet::new(),
+            overview_draft_contributors: BTreeMap::new(),
             migration_authors: BTreeMap::new(),
             import_ids: BTreeSet::new(),
             import_coverage: BTreeMap::new(),
