@@ -706,6 +706,7 @@ for (const state of ['unsaved', 'stalled'] as const) {
 		await expect(sibling).toHaveURL(/\/login$/);
 		await expect(page).toHaveURL(/\/login\?next=/);
 		await expect(question).toHaveCount(0);
+		await expect(page.getByText(/Unsaved changes may be lost/)).toBeVisible();
 		if (held) {
 			const reply = page.waitForResponse('**/api/work/command');
 			held.release();

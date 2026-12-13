@@ -519,14 +519,17 @@ export const connection = {
 	} satisfies Record<string, Notice>
 };
 
+const signInForDrafts =
+	'Sign in with the same account to access drafts saved on this device. Unsaved changes may be lost.';
+
 export const account = {
 	expired: {
 		title: 'Your session ended',
-		body: 'Sign in again to continue where you left off. Unsaved changes stay on this device for your account.'
+		body: signInForDrafts
 	} satisfies Notice,
 	signedOutElsewhere: {
 		title: 'You signed out in another tab',
-		body: 'Sign in again to continue. Unsaved changes stay on this device for your account.'
+		body: signInForDrafts
 	} satisfies Notice,
 	switched: (next: string): Notice => ({
 		title: `You’re now signed in as ${next}`,
