@@ -198,3 +198,73 @@ async fn legacy_draft_preserves_sealed_upgrade_report_and_read_only_cache() {
     let updated: ImageState = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(updated, cold.rebuild_image_state(image).await.unwrap());
 }
+
+#[tokio::test]
+async fn legacy_draft_sealed_with_attribution_rehearses_and_activates() {
+    let (_tmp, baseline, _, old) = legacy_overview_draft().await;
+    let image = &old.image_id;
+    // This assignment fixture has no original image bytes. Rehearsal covers
+    // detached history without trying to export a synthetic source path.
+    let mut index = baseline.load_images_index().await.unwrap();
+    index.detached_by_hash = std::mem::take(&mut index.images_by_hash);
+    index.image_count = 0;
+    baseline.save_images_index(&index).await.unwrap();
+    // The short-lived writer kept draft attribution even though it marked the
+    // digest as generation 3. Reproduce its serializer independently.
+    let mut hash = blake3::Hasher::new();
+    let log = std::fs::read(baseline.events_path(image)).unwrap();
+    hash.update(blake3::hash(&log).as_bytes());
+    let mut state = ImageState::new(image.clone());
+    for event in baseline.load_events(image).await.unwrap() {
+        state.apply_event(&event).unwrap();
+        let mut historical = state.clone();
+        historical.review_projection_version = 3;
+        historical.correction_batch = None;
+        hash.update(blake3::hash(&serde_json::to_vec(&historical).unwrap()).as_bytes());
+    }
+    hash.update(blake3::hash(image.as_str().as_bytes()).as_bytes());
+    let digest = hash.finalize().to_hex().to_string();
+    let canonical = baseline.v4_report().await.unwrap();
+    assert_ne!(canonical.replay_digest, digest);
+    for resume in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        for entry in walkdir::WalkDir::new(baseline.root()) {
+            let entry = entry.unwrap();
+            let dest = root
+                .path()
+                .join(entry.path().strip_prefix(baseline.root()).unwrap());
+            if entry.file_type().is_dir() {
+                std::fs::create_dir_all(dest).unwrap();
+            } else {
+                std::fs::copy(entry.path(), dest).unwrap();
+            }
+        }
+        let candidate = DatasetRepository::new(root.path());
+        assert_eq!(candidate.upgrade_v4().await.unwrap(), canonical);
+        let path = root
+            .path()
+            .join(".labello/migrations/schema-v3-to-v4/journal.json");
+        let mut journal: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        journal["report"]["replay_digest"] = digest.clone().into();
+        let seal = serde_json::to_vec(&journal).unwrap();
+        std::fs::write(&path, &seal).unwrap();
+        let cold = DatasetRepository::new(root.path());
+        assert_eq!(cold.v4_report().await.unwrap().replay_digest, digest);
+        baseline.verify_v4_copy(&cold, &[]).await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), seal);
+        // Even a byte-only change to the authoritative log invalidates the seal.
+        std::fs::write(cold.events_path(image), [b" ".as_slice(), &log].concat()).unwrap();
+        assert!(cold.activate_v4().await.is_err());
+        assert!(cold.upgrade_v4().await.is_err());
+        assert!(baseline.verify_v4_copy(&cold, &[]).await.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), seal);
+        std::fs::write(cold.events_path(image), &log).unwrap();
+        if resume {
+            assert_eq!(cold.upgrade_v4().await.unwrap().replay_digest, digest);
+        }
+        cold.activate_v4().await.unwrap();
+        assert_eq!(cold.v4_report().await.unwrap().replay_digest, digest);
+        assert_eq!(baseline.v4_report().await.unwrap(), canonical);
+    }
+}

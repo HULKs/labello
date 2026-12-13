@@ -150,15 +150,30 @@ impl ImageState {
     /// Read an earlier cache representation without cloning the entire image at
     /// every event boundary. Never discard newer replay evidence from live state.
     pub fn with_review_projection<T>(&mut self, version: u32, read: impl FnOnce(&Self) -> T) -> T {
+        let authors = (version < 5).then(|| std::mem::take(&mut self.overview_draft_contributors));
+        let result = self.with_review_version(version, read);
+        if let Some(authors) = authors {
+            self.overview_draft_contributors = authors;
+        }
+        result
+    }
+
+    /// One earlier v4 upgrade writer retained draft attribution while hashing
+    /// generation 3. Its bytes differ only at prefixes with an attributed draft.
+    pub fn legacy_draft_projection_hash(&mut self) -> serde_json::Result<Option<blake3::Hash>> {
+        if self.overview_draft_contributors.is_empty() {
+            return Ok(None);
+        }
+        let bytes = self.with_review_version(3, serde_json::to_vec)?;
+        Ok(Some(blake3::hash(&bytes)))
+    }
+
+    fn with_review_version<T>(&mut self, version: u32, read: impl FnOnce(&Self) -> T) -> T {
         let current = std::mem::replace(&mut self.review_projection_version, version);
         let batch = (version < 4).then(|| self.correction_batch.take());
-        let authors = (version < 5).then(|| std::mem::take(&mut self.overview_draft_contributors));
         let result = read(self);
         if let Some(batch) = batch {
             self.correction_batch = batch;
-        }
-        if let Some(authors) = authors {
-            self.overview_draft_contributors = authors;
         }
         self.review_projection_version = current;
         result

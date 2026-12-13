@@ -148,7 +148,10 @@ impl DatasetRepository {
         if journal.work.is_none() {
             let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
             if journal.phase != Phase::Active
-                && self.replay_report(CacheMode::RefreshOlder).await? != journal.report
+                && self
+                    .replay_report(CacheMode::RefreshOlder, Some(&journal.report))
+                    .await?
+                    != journal.report
             {
                 return Err(invalid("source history changed before work migration"));
             }
@@ -156,7 +159,7 @@ impl DatasetRepository {
             if journal.phase == Phase::Active {
                 let index: ImagesIndex = read_json(&self.images_index_path()).await?;
                 let (report, _) = self
-                    .scan_upgrade(&config, &index, CacheMode::Rebuild)
+                    .scan_upgrade(&config, &index, CacheMode::Rebuild, None)
                     .await?;
                 if report.ambiguous_images != journal.report.ambiguous_images {
                     return Err(invalid(

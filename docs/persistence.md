@@ -294,9 +294,15 @@ A cache written at an event boundary inside a review correction retains the
 target inputs observed so far in `correctionBatch`. For new item-queue batches
 this includes the target fingerprint computed before the first change. The
 receipt consumes these inputs.
-The v4 rehearsal digest uses the generation-3 encoding of each event prefix.
-It omits both the generation-4 correction inputs and generation-5 independent
-draft attribution. Read-only inventory compares older caches against replay
+New v4 rehearsal digests use the generation-3 encoding of each event prefix.
+They omit the generation-4 correction inputs and generation-5 independent
+draft attribution. One earlier candidate included draft attribution in its
+digest. For an existing journal only, replay also checks that encoding against
+the original seal. The entire digest must match one encoding, including every
+event prefix and the exact log bytes. Rehearsal checks the source copy against
+the same seal. Neither operation rewrites the recorded digest.
+
+Read-only inventory compares older caches against replay
 in the corresponding encoding without modifying them. Offline recovery and
 activation rebuild older caches from authoritative events, reread them for
 equality, and verify the original report before advancing the journal.

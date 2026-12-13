@@ -163,6 +163,37 @@ pub struct ReplayReport {
     pub ambiguous_images: BTreeMap<TaskId, BTreeSet<ImageId>>,
 }
 
+/// Keep one hash stream per historical encoding, never a mixture of the two.
+/// Fork only at the first event prefix where the encodings actually differ.
+#[derive(Default)]
+struct ReplayDigest {
+    canonical: blake3::Hasher,
+    with_drafts: Option<blake3::Hasher>,
+}
+
+impl ReplayDigest {
+    fn record(&mut self, hash: blake3::Hash, draft_hash: Option<blake3::Hash>) {
+        if let Some(alternate) = draft_hash {
+            self.with_drafts
+                .get_or_insert_with(|| self.canonical.clone())
+                .update(alternate.as_bytes());
+        } else if let Some(other) = &mut self.with_drafts {
+            other.update(hash.as_bytes());
+        }
+        self.canonical.update(hash.as_bytes());
+    }
+
+    fn finish(self, seal: Option<&ReplayReport>) -> String {
+        if let (Some(other), Some(expected)) = (self.with_drafts, seal) {
+            let digest = other.finalize().to_hex();
+            if digest.as_str() == expected.replay_digest {
+                return digest.to_string();
+            }
+        }
+        self.canonical.finalize().to_hex().to_string()
+    }
+}
+
 fn change_pose(
     change: &labello_domain::ReviewCorrectionChange,
 ) -> Option<&labello_domain::SkeletonGeometry> {
@@ -360,6 +391,7 @@ impl DatasetRepository {
         config: &DatasetConfig,
         index: &ImagesIndex,
         caches: CacheMode,
+        seal: Option<&ReplayReport>,
     ) -> StorageResult<(ReplayReport, BTreeMap<TaskId, TemplateHistory>)> {
         let mut ids: BTreeSet<_> = index
             .images_by_hash
@@ -393,7 +425,7 @@ impl DatasetRepository {
         let mut historical_slots = BTreeMap::<TaskId, BTreeMap<ImageId, BTreeSet<String>>>::new();
         let mut histories = BTreeMap::new();
         let mut ambiguous_images: BTreeMap<TaskId, BTreeSet<ImageId>> = BTreeMap::new();
-        let mut digest = blake3::Hasher::new();
+        let mut digest = ReplayDigest::default();
         let journal = self.v4_journal().await?;
         let work = journal.as_ref().and_then(|journal| journal.work.as_ref());
         let mut events = 0;
@@ -418,7 +450,7 @@ impl DatasetRepository {
             } else {
                 &text
             };
-            digest.update(blake3::hash(prefix.as_bytes()).as_bytes());
+            digest.record(blake3::hash(prefix.as_bytes()), None);
             let source_events = events::parse_event_log(&path, prefix)?;
             for event in &source_events {
                 if event.schema_version == 4 && config.schema_version != 4 {
@@ -441,15 +473,19 @@ impl DatasetRepository {
                         }
                     };
                 observe_pose_geometry(&event.payload, config, &state, &mut observe);
-                // Every sealed journal hashes generation 3, including intermediate drafts.
+                let draft_hash = if seal.is_some() {
+                    state.legacy_draft_projection_hash().with_json_path(&path)?
+                } else {
+                    None
+                };
                 let bytes = state
                     .with_review_projection(3, serde_json::to_vec)
                     .with_json_path(&path)?;
-                digest.update(blake3::hash(&bytes).as_bytes());
+                digest.record(blake3::hash(&bytes), draft_hash);
                 events += 1;
             }
             conversion_images += usize::from(!state.conversions.is_empty());
-            digest.update(blake3::hash(id.as_str().as_bytes()).as_bytes());
+            digest.record(blake3::hash(id.as_str().as_bytes()), None);
             for task in config
                 .tasks
                 .iter()
@@ -558,7 +594,7 @@ impl DatasetRepository {
                 conversion_images,
                 images: ids.len(),
                 events,
-                replay_digest: digest.finalize().to_hex().to_string(),
+                replay_digest: digest.finish(seal),
                 target_revisions: histories
                     .iter()
                     .filter(|(task, _)| ambiguous_images.contains_key(*task))
@@ -573,10 +609,19 @@ impl DatasetRepository {
 
     /// Read-only inventory. Never opens the automatic legacy migration path.
     pub async fn v4_report(&self) -> StorageResult<ReplayReport> {
-        self.replay_report(CacheMode::Verify).await
+        let journal = self.v4_journal().await?;
+        self.replay_report(
+            CacheMode::Verify,
+            journal.as_ref().map(Journal::sealed_report),
+        )
+        .await
     }
 
-    async fn replay_report(&self, caches: CacheMode) -> StorageResult<ReplayReport> {
+    async fn replay_report(
+        &self,
+        caches: CacheMode,
+        seal: Option<&ReplayReport>,
+    ) -> StorageResult<ReplayReport> {
         let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
         labello_domain::validate_event_schema_version(config.schema_version)?;
         let path = self.images_index_path();
@@ -586,7 +631,7 @@ impl DatasetRepository {
             ImagesIndex::default()
         };
         labello_domain::validate_event_schema_version(index.schema_version)?;
-        Ok(self.scan_upgrade(&config, &index, caches).await?.0)
+        Ok(self.scan_upgrade(&config, &index, caches, seal).await?.0)
     }
 
     /// Offline only. The supervising operator holds exclusive access to the root.
@@ -603,7 +648,7 @@ impl DatasetRepository {
                 return Err(invalid("expected a v3 source dataset"));
             }
             let (report, templates) = self
-                .scan_upgrade(&config, &index, CacheMode::Verify)
+                .scan_upgrade(&config, &index, CacheMode::Verify, None)
                 .await?;
             config.pose_templates = templates;
             config.schema_version = 4;
@@ -661,7 +706,10 @@ impl DatasetRepository {
             self.upgrade_colours(&mut journal).await?;
             self.migrate_work(&mut journal).await?;
             if journal.phase == Phase::Verified
-                && self.replay_report(CacheMode::RefreshOlder).await? != *journal.sealed_report()
+                && self
+                    .replay_report(CacheMode::RefreshOlder, Some(journal.sealed_report()))
+                    .await?
+                    != *journal.sealed_report()
             {
                 return Err(invalid("v4 replay verification failed"));
             }
@@ -725,6 +773,7 @@ impl DatasetRepository {
                 } else {
                     CacheMode::RefreshOlder
                 },
+                Some(&journal.report),
             )
             .await?;
         if report != journal.report {
@@ -914,7 +963,10 @@ impl DatasetRepository {
     async fn validate_activation(&self, journal: &Journal, caches: CacheMode) -> StorageResult<()> {
         let active = journal.work.as_ref().and_then(|w| w.active_source.as_ref());
         if journal.phase < Phase::Verified
-            || &self.replay_report(caches).await? != journal.sealed_report()
+            || &self
+                .replay_report(caches, Some(journal.sealed_report()))
+                .await?
+                != journal.sealed_report()
         {
             return Err(invalid("verified v4 generation required"));
         }
@@ -1201,7 +1253,12 @@ impl DatasetRepository {
             return Err(invalid("dataset configuration changed across upgrade"));
         }
         let cut = now();
-        if baseline.v4_report().await? != *active.map_or(&journal.report, |g| &g.report)
+        // The source copy has no record of the candidate's digest encoding.
+        let seal = journal.sealed_report();
+        if baseline
+            .replay_report(CacheMode::Verify, Some(seal))
+            .await?
+            != *seal
             || baseline.compute_dataset_stats_at(cut).await?
                 != upgraded.compute_dataset_stats_at(cut).await?
             || baseline.task_completion_counts().await? != upgraded.task_completion_counts().await?
