@@ -7,6 +7,7 @@
 		side = 'top',
 		disabled = false,
 		toggleOnClick = false,
+		grouped = false,
 		children
 	}: {
 		text: string;
@@ -15,6 +16,8 @@
 		disabled?: boolean;
 		/** A tap can explain an unavailable control that has no activation of its own. */
 		toggleOnClick?: boolean;
+		/** Share the enclosing Bits UI Tooltip.Provider so opening one hint closes the last. */
+		grouped?: boolean;
 		/** Render the trigger and spread `props` onto it (Bits UI child snippet). */
 		children: Snippet<[Record<string, unknown>]>;
 	} = $props();
@@ -24,8 +27,14 @@
 
 <!-- Keep the name or description available even while the tooltip is closed. -->
 <!-- Touch leaves the trigger before the click. Keep a tappable hint open until that click. -->
-<Tooltip.Provider delayDuration={500} disableHoverableContent={!toggleOnClick}>
-	<Tooltip.Root {disabled} bind:open disableCloseOnTriggerClick={toggleOnClick}>
+{#snippet hint()}
+	<Tooltip.Root
+		delayDuration={500}
+		disableHoverableContent={!toggleOnClick}
+		{disabled}
+		bind:open
+		disableCloseOnTriggerClick={toggleOnClick}
+	>
 		<Tooltip.Trigger onclick={toggleOnClick && !disabled ? () => (open = !open) : undefined}>
 			{#snippet child({ props })}{@render children(props)}{/snippet}
 		</Tooltip.Trigger>
@@ -41,4 +50,10 @@
 			</Tooltip.Content>
 		</Tooltip.Portal>
 	</Tooltip.Root>
-</Tooltip.Provider>
+{/snippet}
+
+{#if grouped}
+	{@render hint()}
+{:else}
+	<Tooltip.Provider children={hint} />
+{/if}

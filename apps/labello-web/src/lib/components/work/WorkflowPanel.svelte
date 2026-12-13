@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Tooltip as TooltipPrimitive } from 'bits-ui';
 	import { resolve } from '$app/paths';
 	import { Bone, Check, Images, LockKeyhole, RefreshCw, Square, Zap } from '@lucide/svelte';
 	import type {
@@ -106,7 +107,7 @@
 	);
 </script>
 
-<nav aria-label={copy.workflowPanel} class={cn('flex flex-col', className)}>
+{#snippet workflows()}
 	{#each groups as group (group.classId)}
 		{@const entry = palette.byId.get(group.classId)}
 		<section class="flex flex-col gap-1 px-2 pt-3 pb-1">
@@ -177,7 +178,7 @@
 							{/if}
 							{#if shut}
 								<!-- Closed: focusable so its reason can be read, but it opens nothing. -->
-								<Tooltip text={reason ?? copy.passClosed.unavailable} toggleOnClick>
+								<Tooltip text={reason ?? copy.passClosed.unavailable} grouped toggleOnClick>
 									{#snippet children(props)}
 										<a
 											{...props}
@@ -256,6 +257,10 @@
 			{/if}
 		</div>
 	{/if}
+{/snippet}
+
+<nav aria-label={copy.workflowPanel} class={cn('flex flex-col', className)}>
+	<TooltipPrimitive.Provider children={workflows} />
 </nav>
 
 <style>

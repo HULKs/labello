@@ -206,6 +206,56 @@ describe('workflow availability in the picker', () => {
 		expect(calls.claims).toBe(0);
 	});
 
+	it.each([
+		['Overview', 'Objects'],
+		['Objects', 'Overview']
+	] as const)(
+		'replaces the %s hint when hovering %s on compact screens',
+		async (focused, hovered) => {
+			const passes: WorkAvailability['passes'] = [
+				{
+					taskId: 'ball-boxes',
+					pass: 'objects',
+					available: false,
+					reason: 'claimedByOthers',
+					history: false
+				},
+				{
+					taskId: 'ball-boxes',
+					pass: 'overview',
+					available: false,
+					reason: 'objectsPending',
+					history: false
+				}
+			];
+			const { calls } = await mount(
+				() => Promise.resolve({ ok: true, value: { passes } }),
+				'review'
+			);
+			await page.viewport(320, 568);
+			const reasons = {
+				Objects: workspace.passClosed.claimedByOthers,
+				Overview: workspace.passClosed.objectsPending
+			};
+			const check = page.getByRole('button', { name: workspace.checkAvailability });
+			await check.hover();
+			(check.element() as HTMLElement).focus();
+			await userEvent.tab({ shift: true });
+			if (focused === 'Objects') await userEvent.tab({ shift: true });
+			await expect.element(pass(focused)).toHaveFocus();
+			await expect.element(page.getByRole('tooltip', { name: reasons[focused] })).toBeVisible();
+			await pass(hovered).hover();
+			await expect.element(page.getByRole('tooltip', { name: reasons[hovered] })).toBeVisible();
+			await expect
+				.element(page.getByRole('tooltip', { name: reasons[focused] }))
+				.not.toBeInTheDocument();
+			await userEvent.keyboard('{Escape}');
+			await expect.element(page.getByRole('tooltip')).not.toBeInTheDocument();
+			await expect.element(pass(focused)).toHaveFocus();
+			expect(calls.claims).toBe(0);
+		}
+	);
+
 	it('keeps an exhausted review pass with history open for Previous', async () => {
 		const exhausted: WorkAvailability = {
 			passes: [
