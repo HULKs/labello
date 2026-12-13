@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
 	import { useApi, useShell } from '#lib/app-context.js';
@@ -61,6 +62,11 @@
 		} else createFailed = true;
 	}
 
+	let closed = false;
+	onDestroy(() => {
+		closed = true;
+	});
+
 	// One key per intended snapshot: a retry after a lost answer gets the same job.
 	let key = newOperationId();
 	let submitting = $state(false);
@@ -72,9 +78,12 @@
 	});
 
 	async function create() {
+		const owner = dataset.userId;
+		const source = datasetId;
 		submitting = true;
 		createFailed = false;
-		const answer = await api.snapshots.create(datasetId, key);
+		const answer = await api.snapshots.create(source, key);
+		if (closed || owner !== dataset.userId || source !== datasetId || !dataset.isAdmin) return;
 		submitting = false;
 		if (!answer.ok) {
 			createFailed = true;
@@ -83,8 +92,8 @@
 		key = newOperationId();
 		// The retry of a lost answer may name a job that is over already.
 		if (!running(answer.value)) ended(answer.value);
-		rememberJob(queries, dataset.userId, answer.value);
-		void queries.invalidateQueries({ queryKey: queryKeys.jobs(dataset.userId) });
+		rememberJob(queries, owner, answer.value);
+		void queries.invalidateQueries({ queryKey: queryKeys.jobs(owner) });
 	}
 
 	let open = $state<string | null>(null);

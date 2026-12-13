@@ -9,6 +9,7 @@ import {
 } from '#lib/api/contract.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import { scenarioCsrfToken } from '#lib/dev/scenarios.js';
+import { createQueryClient } from '#lib/query.js';
 import DataHarness from '#lib/test/DataHarness.svelte';
 import ExportPanel from './ExportPanel.svelte';
 import SnapshotsPanel from './SnapshotsPanel.svelte';
@@ -201,6 +202,44 @@ it('Activity keeps a newer completed job above an older running job', async () =
 });
 
 describe('snapshots', () => {
+	it.each(['unmount', 'switch', 'revocation'])(
+		'ignores a late snapshot after %s',
+		async (change) => {
+			const api = apiFor();
+			const client = createQueryClient();
+			const reply = Promise.withResolvers<Awaited<ReturnType<typeof api.snapshots.create>>>();
+			const create = vi.fn(() => reply.promise);
+			api.snapshots.create = create;
+			const view = await render(DataHarness<{ datasetId: string }>, {
+				component: SnapshotsPanel,
+				inner: { datasetId: 'robots' },
+				api,
+				client,
+				userId: 'first',
+				catalog
+			});
+			await page.getByRole('button', { name: 'Create snapshot' }).click();
+			expect(create).toHaveBeenCalledOnce();
+			if (change === 'unmount') await view.unmount();
+			else if (change === 'switch') await view.rerender({ userId: 'second' });
+			else await view.rerender({ catalog: [] });
+
+			const remember = vi.spyOn(client, 'setQueryData');
+			const refresh = vi.spyOn(client, 'invalidateQueries');
+			reply.resolve({
+				ok: true,
+				value: exportJob('snapshot-1', {
+					kind: 'snapshot',
+					phase: 'finished',
+					outcome: 'completed'
+				})
+			});
+			await reply.promise;
+			expect(remember).not.toHaveBeenCalled();
+			expect(refresh).not.toHaveBeenCalled();
+		}
+	);
+
 	it('offers each file of a snapshot as a download', async () => {
 		await mount(SnapshotsPanel, { datasetId: 'robots' });
 		await page.getByRole('button', { name: /Files of the snapshot from 2 Nov 2026/ }).click();

@@ -39,6 +39,7 @@ Paths are relative to `apps/labello-web/src/lib`. The
 - Editors change a draft model. They neither save nor send commands. A new
   annotation kind adds an editor module to the registry.
 - Reads that depend on the account use account-scoped query keys. A session change
-  cancels and drops them.
+  cancels and drops them. A late snapshot response can update Activity and
+  feedback only while the initiating panel, account and admin access remain current.
 - Hiding a control is a convenience. The API authorizes every request.
 - Development scenarios and the component gallery stay out of production builds.
