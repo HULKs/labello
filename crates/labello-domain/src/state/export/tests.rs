@@ -143,10 +143,8 @@ fn completed_import_still_requires_complete_or_verified_empty_coverage() {
     }
 }
 
-#[test]
-fn edits_after_completion_and_prelabels_are_not_ground_truth() {
-    let task = task();
-    let annotation = AnnotationVersion::native(
+fn box_annotation(task: &TaskDefinition) -> AnnotationVersion {
+    AnnotationVersion::native(
         AnnotationId::from("annotation"),
         task.task_id.clone(),
         ClassId::from("class"),
@@ -159,7 +157,13 @@ fn edits_after_completion_and_prelabels_are_not_ground_truth() {
         }),
         UserId::from("author"),
         now(),
-    );
+    )
+}
+
+#[test]
+fn edits_after_completion_and_prelabels_are_not_ground_truth() {
+    let task = task();
+    let annotation = box_annotation(&task);
     let complete = event(
         1,
         EventPayload::TaskStateChanged {
@@ -261,4 +265,71 @@ fn approval_uses_current_effective_reviews_and_current_required_count() {
         image.export_task_omission(&task, &events),
         Some(ExportOmissionReason::ChangedReviewPolicy)
     );
+}
+
+#[test]
+fn an_overview_approval_cannot_export_objects_from_before_the_review_return() {
+    let mut task = task();
+    task.review.workflow = ReviewWorkflow::Approval;
+    let annotation = box_annotation(&task);
+    let mut submitted = state(&task, TaskOutcome::Approved);
+    submitted.status = TaskStatus::Submitted;
+    submitted.outcome = None;
+    let review = ReviewRecord {
+        review_id: ReviewId::from("overview"),
+        target: ReviewTarget::Task {
+            task_id: task.task_id.clone(),
+        },
+        reviewer_user_id: "reviewer".into(),
+        decision: ReviewDecision::Approved,
+        timestamp: now(),
+        comment: None,
+    };
+    let object = ReviewRecord {
+        review_id: "object".into(),
+        target: ReviewTarget::AnnotationVersion {
+            annotation_id: annotation.annotation_id.clone(),
+            version: 1,
+        },
+        ..review.clone()
+    };
+    let events = [
+        event(
+            1,
+            EventPayload::AnnotationVersionCreated {
+                annotation,
+                previous_version: None,
+                reason: None,
+            },
+        ),
+        event(
+            2,
+            EventPayload::TaskStateChanged {
+                task_state: submitted,
+            },
+        ),
+        event(3, EventPayload::ReviewRecorded { review: object }),
+        event(4, EventPayload::ReviewRecorded { review }),
+        event(
+            5,
+            EventPayload::TaskStateChanged {
+                task_state: state(&task, TaskOutcome::Approved),
+            },
+        ),
+    ];
+    let mut image = rebuild_state("image".into(), &events).unwrap();
+    // Model an older completion that counted an Objects approval from a previous round.
+    image
+        .workflow_review_barriers
+        .insert(task.task_id.clone(), 3);
+    assert_eq!(image.workflow_pending_reviews(&task).unwrap().len(), 1);
+    assert_eq!(
+        image.export_task_omission(&task, &events),
+        Some(ExportOmissionReason::Unfinished)
+    );
+    image
+        .workflow_review_barriers
+        .insert(task.task_id.clone(), 2);
+    assert!(image.workflow_pending_reviews(&task).unwrap().is_empty());
+    assert_eq!(image.export_task_omission(&task, &events), None);
 }

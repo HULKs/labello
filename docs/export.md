@@ -22,7 +22,9 @@ An image is included only when every selected task establishes a complete,
 current label set. Pending, submitted, rejected, incomplete, excluded, stale
 review-policy, unresolved migration, and unverified suggestion states are
 omitted with a reason. Effective committed review decisions count; a staged
-revision does not. Deleted annotations are omitted. Known objects belonging
+revision does not. After an explicit return to review, an approval with
+outstanding object decisions is omitted as unfinished, even if a historical
+Overview marked the task complete. Deleted annotations are omitted. Known objects belonging
 to a selected task but missing from the selected class mappings block the
 artifact instead of silently producing an incomplete label set.
 

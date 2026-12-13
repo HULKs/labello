@@ -41,6 +41,17 @@ impl ImageState {
         else {
             return Some(Omitted::Unfinished);
         };
+        // An older cutover could accept Overview using object decisions from
+        // before an explicit return. Keep the audit trail but withhold those labels.
+        if state.outcome == Some(TaskOutcome::Approved)
+            && task.review.workflow == ReviewWorkflow::Approval
+            && self.workflow_review_barriers.contains_key(&task.task_id)
+            && !self
+                .workflow_pending_reviews(task)
+                .is_ok_and(|pending| pending.is_empty())
+        {
+            return Some(Omitted::Unfinished);
+        }
         let Some(completion) = events.iter().rfind(|event| {
             terminal_state(&event.payload, &task.task_id).is_some_and(|value| value == state)
         }) else {
