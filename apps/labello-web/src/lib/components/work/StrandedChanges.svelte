@@ -182,7 +182,7 @@
 		: copy.stranded.discard.body}
 	initialFocus={() => keep}
 >
-	<ul class="flex flex-col divide-y divide-lb-rule" data-testid="discard-list">
+	<ul class="flex flex-col divide-y divide-lb-rule wrap-anywhere" data-testid="discard-list">
 		{#each discarding as entry (entry.id)}
 			<li class="flex min-w-0 flex-col py-2">
 				<span class="text-sm text-lb-muted">
@@ -190,7 +190,7 @@
 						? copy.discovery.entry(entry.imageId)
 						: copy.stranded.entry(entry.imageId, entry.origin)}
 				</span>
-				<span class="font-mono text-sm wrap-anywhere whitespace-pre-wrap text-lb-ink">
+				<span class="font-mono text-sm whitespace-pre-wrap text-lb-ink">
 					{copy.stranded.values(entry.geometry)}
 				</span>
 			</li>
