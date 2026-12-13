@@ -546,6 +546,30 @@ describe('feedback', () => {
 		expect(feedback.toasts).toHaveLength(0);
 	});
 
+	it('retires old messages, re-announcements, actions and delayed senders at a session boundary', async () => {
+		const feedback = new Feedback();
+		await render(FeedbackHarness, { feedback });
+		const old = feedback.sender();
+		let ran = false;
+		old.toast('Private status', { action: { label: 'Undo', run: () => (ran = true) } });
+		old.toast('Private error', { tone: 'error' });
+		await expect.element(page.getByRole('button', { name: 'Undo' })).toBeVisible();
+		const action = feedback.toasts[0]!.action!;
+		old.announce('Private status');
+		feedback.reset();
+		action.run();
+		await tick();
+		old.announce('Late announcement', 'assertive');
+		old.toast('Late status');
+		expect(ran).toBe(false);
+		expect(feedback.toasts).toEqual([]);
+		expect(feedback.polite).toBe('');
+		expect(feedback.assertive).toBe('');
+		await expect.element(page.getByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+		feedback.sender().announce('Current status');
+		await expect.element(page.getByTestId('live-polite')).toHaveTextContent('Current status');
+	});
+
 	it('repeats an identical announcement', async () => {
 		const feedback = new Feedback();
 		feedback.announce('Saved on this device');

@@ -35,12 +35,12 @@ export type AccountChange =
 
 /** What the shell tells the user after an account change it did not cause in this tab. */
 export type AccountNotice =
-	| { kind: 'expired' }
-	| { kind: 'signedOutElsewhere' }
-	| { kind: 'switched'; previousName: string; nextName: string };
+	{ kind: 'expired' } | { kind: 'signedOutElsewhere' } | { kind: 'switched'; nextName: string };
 
 export interface IdentityOptions {
 	channel?: BroadcastPort;
+	/** Revoke the current account's work and feedback before cancelling reads. */
+	onUncertain?: () => void;
 	drafts?: DraftOwnership;
 	/** Runs after the previous account's cache is purged, before anything renders as the next one. */
 	onChange?: (change: AccountChange) => void;
@@ -89,6 +89,8 @@ export const lastObservedKey = 'labello.session.lastObserved';
  * and none follows once every tab has observed it.
  */
 export class Identity {
+	/** Only an observed answer may reach the shell, after account cleanup. */
+	session = $state.raw<Session | undefined>();
 	/** The account this tab's caches belong to. */
 	owner = $state<string | undefined>();
 	notice = $state<AccountNotice | undefined>();
@@ -110,11 +112,10 @@ export class Identity {
 	#queryClient: QueryClient;
 	#channel: BroadcastPort | undefined;
 	#drafts: DraftOwnership;
+	#onUncertain: IdentityOptions['onUncertain'];
 	#onChange: IdentityOptions['onChange'];
 	#tabStorage: TabStorage | undefined;
 	#observed = false;
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- display names for notices, never rendered directly
-	#names = new Map<string, string>();
 	/** The change this tab is making itself, so it shows no notice for it. */
 	#expected: 'signedIn' | 'signedOut' | undefined;
 	#listener = (event: MessageEvent) => {
@@ -127,6 +128,7 @@ export class Identity {
 		this.#queryClient = queryClient;
 		this.#channel = options.channel;
 		this.#drafts = options.drafts ?? keepDrafts;
+		this.#onUncertain = options.onUncertain;
 		this.#onChange = options.onChange;
 		this.#tabStorage = options.tabStorage;
 		try {
@@ -177,13 +179,9 @@ export class Identity {
 			return;
 		}
 		this.#apply(session);
+		this.session = session;
 		this.uncertain = false;
 		this.#share(session);
-	}
-
-	/** The display name last seen for `userId`, or the ID itself. */
-	nameOf(userId: string): string {
-		return this.#names.get(userId) ?? userId;
 	}
 
 	/**
@@ -196,6 +194,8 @@ export class Identity {
 	async changed(): Promise<void> {
 		this.#epoch += 1;
 		this.uncertain = true;
+		this.session = undefined;
+		this.#onUncertain?.();
 		const account = ['account'] as const;
 		this.#queryClient.removeQueries({ queryKey: account });
 		// A cancelled read must settle before a new one can start: until then
@@ -238,9 +238,6 @@ export class Identity {
 
 	#apply(session: Session): void {
 		const next = sessionOwner(session);
-		if (session.kind === 'signedIn') {
-			this.#names.set(next!, session.info.account.displayName);
-		}
 		const previous = this.owner;
 		const first = !this.#observed;
 		this.#observed = true;
@@ -267,8 +264,7 @@ export class Identity {
 				? undefined
 				: {
 						kind: 'switched',
-						previousName: this.#names.get(previous) ?? previous,
-						nextName: this.#names.get(next) ?? next
+						nextName: session.kind === 'signedIn' ? session.info.account.displayName : next
 					};
 		}
 		this.#onChange?.(change);

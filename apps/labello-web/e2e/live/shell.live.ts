@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { uniqueDataset } from './seed';
 
 /**
  * Sends an authenticated JSON request from inside the page. The CSRF value
@@ -112,4 +113,26 @@ test('a second tab shares the stream and takes it over when the first closes', a
 	await second.getByRole('button', { name: /^Account: / }).click();
 	await second.getByRole('menuitem', { name: 'Sign out' }).click();
 	await expect(second).toHaveURL(/\/login$/);
+});
+
+test('sign-out clears a dataset notification and its live announcement before showing login', async ({
+	page
+}) => {
+	await page.goto('/');
+	await signInHere(page);
+	await expect(page.getByRole('heading', { name: 'Datasets', level: 1 })).toBeVisible();
+	await page.goto('/datasets/new');
+	const name = uniqueDataset('private-feedback');
+	await page.getByRole('radio', { name: 'Empty' }).click();
+	await page.getByRole('textbox', { name: 'Name' }).fill(name);
+	await page.getByRole('button', { name: 'Create dataset' }).click();
+	const toast = page.getByRole('list', { name: 'Notifications' });
+	const live = page.getByTestId('live-polite');
+	await expect(toast).toContainText(name);
+	await expect(live).toContainText(name);
+	await page.getByRole('button', { name: /^Account: / }).click();
+	await page.getByRole('menuitem', { name: 'Sign out' }).click();
+	await expect(page).toHaveURL(/\/login$/);
+	expect(await toast.count()).toBe(0);
+	expect(await live.textContent()).not.toContain(name);
 });

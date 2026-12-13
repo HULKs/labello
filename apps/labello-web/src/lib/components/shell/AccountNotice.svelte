@@ -7,9 +7,7 @@
 	/** Tells the user about an account change another tab made. */
 	const shell = useShell();
 	const notice = $derived(shell.identity.notice);
-	const text = $derived(
-		notice?.kind === 'switched' ? copy.switched(notice.previousName, notice.nextName) : undefined
-	);
+	const text = $derived(notice?.kind === 'switched' ? copy.switched(notice.nextName) : undefined);
 </script>
 
 {#if text}

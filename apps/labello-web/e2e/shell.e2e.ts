@@ -317,6 +317,9 @@ test.describe('account changes', () => {
 		await second.evaluate(() => sessionStorage.removeItem('labello.dev.unreachableSession'));
 		await second.getByRole('button', { name: 'Check again' }).click();
 		await expect(accountButton(second, 'Scenario admin')).toBeVisible();
+		const notice = second.getByTestId('account-notice');
+		await expect(notice).toContainText('Scenario admin');
+		await expect(notice).not.toContainText('Scenario annotator');
 		await expect(second.getByRole('heading', { name: 'Robot boxes' })).toBeVisible();
 		await expect(second.getByRole('heading', { name: 'Pitch frames' })).toHaveCount(0);
 	});

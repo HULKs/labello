@@ -528,9 +528,9 @@ export const account = {
 		title: 'You signed out in another tab',
 		body: 'Sign in again to continue. Unsaved changes stay on this device for your account.'
 	} satisfies Notice,
-	switched: (previous: string, next: string): Notice => ({
+	switched: (next: string): Notice => ({
 		title: `You’re now signed in as ${next}`,
-		body: `Another tab signed in with a different account. Unsaved changes by ${previous} stay on this device for ${previous}.`
+		body: 'Another tab signed in with a different account. Drafts saved on this device stay with their owner.'
 	})
 };
 
@@ -1011,10 +1011,10 @@ export const work = {
 						: `${count} changes weren’t saved`,
 		body: (origins: { takeover: boolean; earlier: boolean }) =>
 			origins.takeover && origins.earlier
-				? 'Some changes weren’t saved when another tab took over, and this device kept others from an earlier session. None of them are applied here. Copy the values to enter them again, or discard them.'
+				? 'Some changes weren’t saved, and this device kept others from an earlier session. None of them are applied here. Copy the values to enter them again, or discard them.'
 				: origins.earlier
 					? 'This device kept changes to this object that never reached the server. They aren’t applied here. Copy the values to enter them again, or discard them.'
-					: 'Another tab took these objects over before your changes were saved on this device or on the server. Copy the values to enter them again there, or discard them.',
+					: 'These changes weren’t saved on this device or on the server. Copy the values to enter them again, or discard them.',
 		/** Names one entry; the image ID is what the annotator can find again. */
 		entry: (imageId: string, origin: 'takeover' | 'earlierSession') =>
 			origin === 'takeover'

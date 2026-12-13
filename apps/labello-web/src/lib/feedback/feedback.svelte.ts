@@ -20,8 +20,29 @@ export class Feedback {
 	assertive = $state('');
 	toasts = $state<Toast[]>([]);
 	#next = 1;
+	#epoch = 0;
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- timer handles, never rendered
 	#timers = new Map<number, ReturnType<typeof setTimeout>>();
+
+	/** Components capture a sender once. Late answers cannot publish into another session. */
+	sender(): Pick<Feedback, 'announce' | 'toast'> {
+		const epoch = this.#epoch;
+		return {
+			announce: (message, urgency) => {
+				if (epoch === this.#epoch) this.announce(message, urgency);
+			},
+			toast: (message, options) => (epoch === this.#epoch ? this.toast(message, options) : 0)
+		};
+	}
+
+	reset(): void {
+		this.#epoch += 1;
+		for (const timer of this.#timers.values()) clearTimeout(timer);
+		this.#timers.clear();
+		this.toasts = [];
+		this.polite = '';
+		this.assertive = '';
+	}
 
 	/**
 	 * Announce `message`. A repeat of the same text clears first, so assistive
@@ -31,7 +52,10 @@ export class Feedback {
 		const key = urgency === 'polite' ? 'polite' : 'assertive';
 		if (this[key] === message) {
 			this[key] = '';
-			queueMicrotask(() => (this[key] = message));
+			const epoch = this.#epoch;
+			queueMicrotask(() => {
+				if (epoch === this.#epoch && !this[key]) this[key] = message;
+			});
 		} else {
 			this[key] = message;
 		}
@@ -41,7 +65,14 @@ export class Feedback {
 	toast(message: string, options: { tone?: Toast['tone']; action?: Toast['action'] } = {}): number {
 		const tone = options.tone ?? 'status';
 		const id = this.#next++;
-		this.toasts = [...this.toasts, { id, message, tone, action: options.action }];
+		const epoch = this.#epoch;
+		const action = options.action && {
+			label: options.action.label,
+			run: () => {
+				if (epoch === this.#epoch) options.action?.run();
+			}
+		};
+		this.toasts = [...this.toasts, { id, message, tone, action }];
 		this.announce(message, tone === 'error' ? 'assertive' : 'polite');
 		if (tone === 'status')
 			this.#timers.set(
@@ -65,12 +96,12 @@ export function provideFeedback(feedback: Feedback): Feedback {
 }
 
 /** The shell's feedback when a component may also render outside the shell. */
-export function findFeedback(): Feedback | undefined {
-	return getContext<Feedback | undefined>(feedbackKey);
+export function findFeedback(): ReturnType<Feedback['sender']> | undefined {
+	return getContext<Feedback | undefined>(feedbackKey)?.sender();
 }
 
-export function useFeedback(): Feedback {
-	const feedback = getContext<Feedback | undefined>(feedbackKey);
+export function useFeedback(): ReturnType<Feedback['sender']> {
+	const feedback = findFeedback();
 	if (!feedback) throw new Error('Shell feedback is not provided');
 	return feedback;
 }

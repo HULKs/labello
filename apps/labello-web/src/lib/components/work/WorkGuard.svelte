@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { work as copy } from '#lib/strings/en.js';
 	import { ConfirmDialog } from '#lib/components/ui/dialog/index.js';
@@ -7,16 +8,16 @@
 	import { workflowFromRoute } from '#lib/work/route.js';
 
 	/**
-	 * Pending navigation and the unload barrier (decision 13, CST-10/20).
+	 * Pending navigation (decision 13, CST-10/20).
 	 *
 	 * Leaving the workflow waits until the in-flight command answers and the
 	 * latest edit reaches the server, then continues to where the user was
 	 * going. Leaving gives the lease up, so it asks first while anything is
 	 * unresolved: an edit the server lacks, an open conflict choice (even one
 	 * dismissed with Escape), or an entry not yet copied or discarded
-	 * (`leavingLosesInput`). Closing or reloading the tab warns only for input
-	 * not yet saved on this device. Once the page goes, the items reserved ahead
-	 * are released; `pageshow` fills the queue again if it comes back.
+	 * (`leavingLosesInput`). The shell guards unloading even during a session check.
+	 * Once the page goes, the items reserved ahead are released. `pageshow`
+	 * fills the queue again if it comes back.
 	 */
 	let { work, selection }: { work: WorkCoordinator; selection: WorkflowSelection | undefined } =
 		$props();
@@ -27,6 +28,8 @@
 	let pending = $state(false);
 	let held: { url: URL; delta: number | undefined } | undefined;
 	let bypass = false;
+	let closed = false;
+	onDestroy(() => (closed = true));
 
 	function proceed(target: { url: URL; delta: number | undefined }) {
 		bypass = true;
@@ -37,12 +40,7 @@
 	}
 
 	beforeNavigate((navigation) => {
-		if (bypass) return;
-		if (navigation.willUnload) {
-			// The browser asks the user; nothing can be awaited here.
-			if (work.hasUnsavedInput) navigation.cancel();
-			return;
-		}
+		if (bypass || navigation.willUnload) return;
 		const to = navigation.to;
 		if (!to || !selection) return;
 		if (sameSelection(selection, workflowFromRoute(to.route.id, to.params ?? {}, to.url))) return;
@@ -55,6 +53,7 @@
 		};
 		waiting = true;
 		void work.settle(undefined, 'leave').then((saved) => {
+			if (closed) return;
 			pending = !work.hasUnsavedInput;
 			waiting = false;
 			if (saved) {

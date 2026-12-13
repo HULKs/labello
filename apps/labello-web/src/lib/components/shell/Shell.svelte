@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { navigating, page } from '$app/state';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
@@ -12,7 +12,7 @@
 	import { clientBuild, reloadPage } from '#lib/build/identity.js';
 	import { BuildUpdate, SaveBarrier, type HoldReason } from '#lib/build/update.svelte.js';
 	import { jobAccess } from '#lib/delivery/jobs.js';
-	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
+	import type { Feedback } from '#lib/feedback/feedback.svelte.js';
 	import { Identity, openSessionChannel } from '#lib/identity/identity.svelte.js';
 	import { readSession, sessionOwner, type Session } from '#lib/identity/session.js';
 	import { invalidatedBy, LiveEvents } from '#lib/live/invalidation.js';
@@ -40,25 +40,31 @@
 	import SessionCheck from './SessionCheck.svelte';
 	import UpdateNotice from './UpdateNotice.svelte';
 
-	let { children }: { children: Snippet } = $props();
+	let { children, feedback }: { children: Snippet; feedback: Feedback } = $props();
 
 	const queryClient = useQueryClient();
-	const feedback = useFeedback();
 
 	// --- session and account boundary -----------------------------------------
 
 	const identity = new Identity(queryClient, {
 		channel: openSessionChannel(),
+		onUncertain: () => {
+			clearSessionFeedback();
+			work.suspend();
+		},
 		// The previous account's cache is already purged here. Its leases are not
 		// released for it: the workspace stops acting, and the server lets them expire.
-		onChange: () => work.follow(undefined),
+		onChange: () => {
+			clearSessionFeedback();
+			work.follow(undefined);
+		},
 		tabStorage: sessionStorageOrUndefined()
 	});
 
 	const api = provideApi(
 		createLabelloApi({
 			csrfToken: () => {
-				const current = queryClient.getQueryData<Session>(queryKeys.session);
+				const current = identity.session;
 				return current?.kind === 'signedIn' ? current.info.csrfToken : undefined;
 			},
 			// Any 401 may mean another tab signed out or the session expired.
@@ -81,7 +87,7 @@
 	const answer = $derived(sessionQuery.data);
 	// While another tab's session change is unconfirmed, nothing account-scoped
 	// renders and no work runs: the tab shows no account at all.
-	const session = $derived(identity.uncertain ? undefined : answer);
+	const session = $derived(identity.session);
 	const owner = $derived(sessionOwner(session));
 	const signedIn = $derived(session?.kind === 'signedIn' ? session.info : undefined);
 
@@ -146,7 +152,7 @@
 	const live = new LiveEvents();
 	const stream = new SessionStream(browserStreamEnvironment(), {
 		event: (event) => {
-			const userId = identity.owner;
+			const userId = sessionOwner(identity.session);
 			if (!userId) return;
 			for (const queryKey of invalidatedBy(event, userId)) {
 				void queryClient.invalidateQueries({ queryKey });
@@ -154,7 +160,7 @@
 			live.emit(event);
 		},
 		revalidate: (reason) => {
-			const userId = identity.owner;
+			const userId = sessionOwner(identity.session);
 			void queryClient.invalidateQueries({ queryKey: queryKeys.session });
 			if (userId) {
 				void queryClient.invalidateQueries({ queryKey: queryKeys.account(userId) });
@@ -262,8 +268,14 @@
 	// workflow, switching to another or signing out deactivates it; nothing here
 	// claims. Before a logout request, call `work.prepareSessionChange()`.
 	$effect(() => {
+		if (identity.uncertain) return;
 		const route = signedIn && access.kind === 'allowed' ? routeWorkflow : undefined;
 		untrack(() => work.follow(route, owner));
+	});
+
+	// The workspace and its navigation guard unmount during a session check.
+	beforeNavigate((navigation) => {
+		if (navigation.willUnload && work.hasUnsavedInput) navigation.cancel();
 	});
 
 	/** A fresh `GET /me`, or `undefined` when the server could not say. */
@@ -294,7 +306,7 @@
 
 	function currentTarget(): SignOutTarget | undefined {
 		if (identity.uncertain) return undefined;
-		const current = answer;
+		const current = session;
 		if (current?.kind !== 'signedIn') return undefined;
 		const { account, csrfToken } = current.info;
 		return { owner: account.userId, name: account.displayName, csrfToken };
@@ -321,7 +333,7 @@
 			const epoch = identity.epoch;
 			const now = await rereadSession();
 			if (now) identity.observe(now);
-			if (!identity.uncertain) return queryClient.getQueryData<Session>(queryKeys.session);
+			if (!identity.uncertain) return identity.session;
 			if (identity.epoch === epoch) return undefined;
 		}
 		return undefined;
@@ -403,6 +415,12 @@
 	type SignOutQuestion = { reason: HoldReason } | { reason: 'accountChanged'; name: string };
 	let signOutQuestion = $state<SignOutQuestion | undefined>();
 	let answerQuestion: ((proceed: boolean) => void) | undefined;
+
+	function clearSessionFeedback() {
+		feedback.reset();
+		// A confirmation naming the previous account no longer applies.
+		if (signOutQuestion?.reason === 'accountChanged') answerQuestion?.(false);
+	}
 
 	function askSignOut(question: SignOutQuestion): Promise<boolean> {
 		answerQuestion?.(false);
@@ -579,7 +597,9 @@
 		aria-label={shell.workArea}
 	>
 		{#if need.kind === 'public'}
-			{@render children()}
+			{#key owner}
+				{@render children()}
+			{/key}
 		{:else if identity.uncertain}
 			<SessionCheck failed={sessionQuery.isError} retry={() => sessionQuery.refetch()} />
 		{:else if sessionQuery.isError && !session}
@@ -596,7 +616,9 @@
 				</OutcomeNotice>
 			</div>
 		{:else if access.kind === 'allowed'}
-			{@render children()}
+			{#key owner}
+				{@render children()}
+			{/key}
 		{:else if access.kind === 'noDataset' || access.kind === 'noRole' || access.kind === 'notCreator'}
 			<AccessNotice {access} />
 		{/if}
@@ -605,15 +627,17 @@
 </div>
 
 {#if signedIn}
-	<OverlayHost {overlay} onclose={closeOverlay} {returnFocus}>
-		{#snippet settings()}
-			<SettingsPanel
-				failed={preferencesQuery.isError}
-				retry={() => void preferencesQuery.refetch()}
-			/>
-		{/snippet}
-	</OverlayHost>
-	<CommandSearch />
+	{#key owner}
+		<OverlayHost {overlay} onclose={closeOverlay} {returnFocus}>
+			{#snippet settings()}
+				<SettingsPanel
+					failed={preferencesQuery.isError}
+					retry={() => void preferencesQuery.refetch()}
+				/>
+			{/snippet}
+		</OverlayHost>
+		<CommandSearch />
+	{/key}
 {/if}
 
 {#if questionCopy}

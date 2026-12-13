@@ -188,9 +188,9 @@ export interface DraftState {
 /**
  * Input the user still has to settle, kept on screen read-only until they
  * copy or discard it:
- * - `takeover`: input this tab could not keep when another tab took its
- *   object over. It is on neither this device nor the server, and the page
- *   warns before unloading.
+ * - `takeover`: input left without a confirmed save when another tab took
+ *   over or a session check interrupted the visit. The page warns before
+ *   unloading.
  * - `earlierSession`: a device record of the displayed object written under
  *   another lease (another tab, an earlier visit, a crash, or schema 1). It
  *   is never applied automatically; Discard deletes exactly that record.
@@ -479,6 +479,9 @@ export class WorkCoordinator {
 
 	#owner = $state.raw<string | undefined>();
 	#session = 0;
+	#suspended = false;
+	/** Kept off screen until the same owner has access to the interrupted workflow again. */
+	#interrupted = $state.raw<StrandedInput[]>([]);
 	/** The workflow the tab's route shows, as reported by the shell. */
 	#route = $state.raw<WorkflowSelection | undefined>();
 	/** The workflow commands act on. Set only by explicit intent. */
@@ -573,7 +576,11 @@ export class WorkCoordinator {
 
 	/** Input that is neither committed on this device nor acknowledged by the server. */
 	get hasUnsavedInput(): boolean {
-		return this.stranded.some((entry) => entry.origin === 'takeover') || unsaved(this.draft);
+		return (
+			this.#interrupted.some((entry) => entry.origin === 'takeover') ||
+			this.stranded.some((entry) => entry.origin === 'takeover') ||
+			unsaved(this.draft)
+		);
 	}
 
 	/**
@@ -621,18 +628,45 @@ export class WorkCoordinator {
 	}
 
 	/**
+	 * A session announcement invalidates the visit immediately, including its
+	 * timers and queued commands. It does not prove that the owner changed.
+	 */
+	suspend(): void {
+		if (this.#suspended) return;
+		this.#suspended = true;
+		if (this.#current) this.#strandUnsaved(this.#current);
+		this.#interrupted = [...this.#interrupted, ...this.stranded];
+		this.#endSession();
+	}
+
+	/**
 	 * Report the workflow the tab's route shows and the signed-in user, or
 	 * `undefined` for either. Never claims by itself. A different user ends
 	 * the previous account's work without touching its device drafts.
 	 */
 	follow(route: WorkflowSelection | undefined, owner?: string): void {
+		this.#suspended = false;
 		if (owner !== this.#owner) {
+			this.#interrupted = [];
 			this.#endSession();
 			this.#owner = owner;
 		}
 		const next = owner && route ? { ...route } : undefined;
-		if (!sameSelection(next, this.#route)) this.#route = next;
+		if (!sameSelection(next, this.#route)) {
+			// The user can also leave after recovery, before starting another visit.
+			if (this.#route && !this.#active) this.stranded = [];
+			this.#route = next;
+		}
 		if (this.#active && !sameSelection(this.#active, next)) this.#deactivate(next);
+		if (next && this.#interrupted.length) {
+			this.stranded = [
+				...this.stranded,
+				...this.#interrupted.filter((entry) => sameSelection(entry.selection, next))
+			];
+			this.#interrupted = this.#interrupted.filter(
+				(entry) => !sameSelection(entry.selection, next)
+			);
+		}
 		const intent = this.#intent;
 		this.#intent = undefined;
 		if (intent && sameSelection(intent, next) && !sameSelection(intent, this.#active)) {
@@ -645,6 +679,7 @@ export class WorkCoordinator {
 	 * the intent waits for it and is dropped by any other route.
 	 */
 	start(selection: WorkflowSelection, followedSuggestion = false): void {
+		if (this.#suspended) return;
 		this.#visit.suggestedDestination = followedSuggestion ? selection : undefined;
 		if (!sameSelection(selection, this.#route)) {
 			this.#intent = { ...selection };
@@ -1052,8 +1087,8 @@ export class WorkCoordinator {
 		const result = await (!stayHere && asked && atBoundary
 			? asked.answer
 			: this.#askChoices(selection, token, !!stayHere));
+		if (epoch !== this.#epoch) return undefined;
 		if (
-			epoch === this.#epoch &&
 			request === this.#choicesRequest &&
 			this.view.kind === 'empty' &&
 			kindOf(selection) === 'review' &&
@@ -1234,9 +1269,10 @@ export class WorkCoordinator {
 
 	/** Run `task` after every command queued before it in `visit`. */
 	#enqueue(task: () => Promise<void>, visit: Visit = this.#visit): Promise<void> {
+		const session = this.#session;
 		const run = async () => {
 			try {
-				await task();
+				if (session === this.#session) await task();
 			} catch {
 				// Tasks report failures through state; an unexpected throw must not stall the lane.
 			} finally {
@@ -1253,12 +1289,8 @@ export class WorkCoordinator {
 	/** `#enqueue`, counted until it finishes: the guards wait for every such task. */
 	#enqueueInput(task: () => Promise<void>): Promise<void> {
 		this.#inputTasks += 1;
-		return this.#enqueue(async () => {
-			try {
-				await task();
-			} finally {
-				this.#inputTasks -= 1;
-			}
+		return this.#enqueue(task).finally(() => {
+			this.#inputTasks -= 1;
 		});
 	}
 
@@ -1425,9 +1457,13 @@ export class WorkCoordinator {
 		}, visit);
 	}
 
-	/** A different or no account: forget everything without sending anything. */
+	/** Retire this visit without sending anything on behalf of an unconfirmed account. */
 	#endSession(): void {
 		this.#session += 1;
+		this.#deviceAttempts = 0;
+		this.#route = undefined;
+		this.#asked = undefined;
+		this.#previousOffer = undefined;
 		this.#epoch += 1;
 		this.#cancelRetry?.();
 		this.#cancelRetry = undefined;
@@ -1909,31 +1945,34 @@ export class WorkCoordinator {
 		}
 	}
 
+	/** A retired lease cannot be used to retry this edit. Offer it for explicit recovery. */
+	#strandUnsaved(current: Current): boolean {
+		const draft = this.draft;
+		if (!draft || !unsaved(draft)) return false;
+		const slot = this.#slot(current);
+		if (!slot) return false;
+		this.#strands += 1;
+		this.stranded = [
+			...this.stranded,
+			{
+				id: `${draftKey(slot.owner, slot.target)}#${this.#strands}`,
+				origin: 'takeover',
+				selection: { ...current.selection },
+				imageId: slot.target.imageId,
+				object: slot.target.object,
+				assignmentId: slot.target.assignmentId,
+				generation: slot.target.generation,
+				geometry: cloneContent(draft.local),
+				discoveryAttempt: current.discoveryAttempt
+			}
+		];
+		return true;
+	}
+
 	/** This tab's lease is gone (another tab took over). Show where the item is now. */
 	#leaseLost(current: Current): void {
 		if (this.#current !== current) return;
-		const draft = this.draft;
-		const lost = !!draft && unsaved(draft);
-		const slot = this.#slot(current);
-		if (draft && lost && slot) {
-			// Saved nowhere: the tab that took over cannot have it. Keep it visible,
-			// next to any input stranded before.
-			this.#strands += 1;
-			this.stranded = [
-				...this.stranded,
-				{
-					id: `${draftKey(slot.owner, slot.target)}#${this.#strands}`,
-					origin: 'takeover',
-					selection: { ...current.selection },
-					imageId: slot.target.imageId,
-					object: slot.target.object,
-					assignmentId: slot.target.assignmentId,
-					generation: slot.target.generation,
-					geometry: cloneContent(draft.local),
-					discoveryAttempt: current.discoveryAttempt
-				}
-			];
-		}
+		const lost = this.#strandUnsaved(current);
 		this.#dropItem();
 		this.status = lost ? copy.stranded.status : copy.takeover.movedAway;
 		const epoch = this.#beginAcquire();
@@ -1941,7 +1980,7 @@ export class WorkCoordinator {
 	}
 
 	#leaseTakenElsewhere(notice: LeaseNotice): void {
-		if (notice.origin !== this.#origin || notice.userId !== this.#owner) return;
+		if (this.#suspended || notice.origin !== this.#origin || notice.userId !== this.#owner) return;
 		const visit = this.#visit;
 		if (notice.previousAssignmentId !== notice.assignmentId)
 			visit.taken.set(notice.previousAssignmentId, null);
@@ -1962,6 +2001,7 @@ export class WorkCoordinator {
 	): Promise<void> {
 		const token = visit.token;
 		if (!token) return;
+		const session = this.#session;
 		const result = await this.#api.takeOverWork({
 			workspaceToken: token,
 			generation: observed.generation,
@@ -1973,6 +2013,7 @@ export class WorkCoordinator {
 				assignmentId: observed.assignmentId
 			}
 		});
+		if (session !== this.#session) return;
 		// Record a transferred lease even if the user has moved on, so the
 		// departure queued behind this command releases it.
 		if (result.ok) visit.transferred.set(result.value.assignmentId, result.value.generation);
@@ -1990,6 +2031,7 @@ export class WorkCoordinator {
 		if (!result.ok) {
 			if (result.failure.kind === 'rejected' && result.failure.envelope.code === 'conflict') {
 				await this.#acquire(epoch, 0);
+				if (epoch !== this.#epoch) return;
 				const view = this.view;
 				if (view.kind === 'readOnly') this.view = { ...view, takeover: { kind: 'lost' } };
 				return;
@@ -2131,6 +2173,7 @@ export class WorkCoordinator {
 		if (onScreen()) draft.serverStatus = 'saving';
 		this.#carrying += 1;
 		const result = await this.#api.workCommand(pending.body).finally(() => (this.#carrying -= 1));
+		if (current.session !== this.#session) return;
 		if (current.pendingSave === pending) current.pendingSave = undefined;
 		if (result.ok && result.value.outcome === 'committed') {
 			current.stale = true;
@@ -2275,6 +2318,7 @@ export class WorkCoordinator {
 					}
 					break;
 				}
+				if (current.session !== this.#session) break;
 				this.#deviceAttempts = 0;
 				draft.device = 'idle';
 				draft.deviceRevision = record.revision;
@@ -2282,6 +2326,8 @@ export class WorkCoordinator {
 			} while (this.#writeAgain || draft.sequence > draft.deviceSequence);
 		} finally {
 			this.#writing = false;
+			// A new visit may have requested a write while the old transaction settled.
+			if (this.#writeAgain && this.#current !== current) this.#persist();
 			this.#wakeIdle();
 		}
 	}
@@ -2312,7 +2358,7 @@ export class WorkCoordinator {
 	): Promise<boolean> {
 		const slot = this.#slot(current);
 		await this.#deviceIdle();
-		if (!slot || !draft) return true;
+		if (current.session !== this.#session || !slot || !draft) return true;
 		if (draft.sequence > covers || draft.deviceSequence > covers) return false;
 		const revision = draft.deviceRevision;
 		if (!revision) return true;
@@ -2636,6 +2682,7 @@ export class WorkCoordinator {
 			});
 		}
 		const result = await this.#api.workCommand(body).finally(() => (this.#carrying -= 1));
+		if (current.session !== this.#session) return;
 		const outcome = result.ok ? result.value : undefined;
 		if (
 			current.discoveryAttempt?.operationId === body.operationId &&
@@ -2720,7 +2767,7 @@ export class WorkCoordinator {
 			// The receipt is final. Acquiring the next item never undoes it. Only
 			// the device record the confirmation covers is deleted; a newer one stays.
 			void this.#discardDeviceRecord(current, draft, current.confirmCovers).then((covered) => {
-				if (!covered) this.status = copy.laterEditKept;
+				if (!covered && current.session === this.#session) this.status = copy.laterEditKept;
 			});
 			if (this.#current !== current || epoch !== this.#epoch) return;
 			this.#dropItem();

@@ -898,6 +898,88 @@ describe('work coordinator: draft protection (D12) and recovery', () => {
 		expect(contentOf(store.get(key()))).toEqual(moved);
 	});
 
+	it('keeps unsaved and stranded edits hidden through repeated checks until the same owner and workflow return', async () => {
+		const seen: Request[] = [];
+		const time = manualTime();
+		const { work, store } = coordinator(scenarioApi('claimed', seen), {
+			scheduler: time.scheduler
+		});
+		const previous = stored(moved, { generation: '9' });
+		store.records.set(previous.key, previous);
+		begin(work);
+		await ready(work);
+		expect(work.stranded.map((entry) => entry.geometry)).toEqual([moved]);
+		store.fail('write', 'quota');
+		work.edit(shown(work), movedAgain);
+		await vi.waitFor(() => expect(work.draft?.device).toBe('failed'));
+		const before = seen.length;
+		work.suspend();
+		work.suspend();
+		work.start(scenarioSelection);
+		expect(work.selection).toBeUndefined();
+		expect(work.draft).toBeUndefined();
+		expect(work.strandedText()).toBeUndefined();
+		expect(work.barrierState).toBe('unsaved');
+		expect(time.fire()).toBe(0);
+		work.follow(undefined, owner);
+		expect(work.stranded).toEqual([]);
+		work.follow(scenarioSelection, owner);
+		expect(work.view.kind).toBe('idle');
+		expect(work.stranded.map((entry) => entry.geometry)).toEqual([moved, movedAgain]);
+		expect(await work.saveBarrier()).toEqual({ ok: false, reason: 'unsaved' });
+		expect(seen).toHaveLength(before);
+		work.discardStranded(work.stranded.map((entry) => entry.id));
+		expect(work.hasUnsavedInput).toBe(false);
+	});
+
+	it('drops interrupted input for a different account and skips commands queued before suspension', async () => {
+		const seen: Request[] = [];
+		const { work, store } = coordinator(scenarioApi('claimed', seen));
+		begin(work);
+		await ready(work);
+		store.fail('write', 'quota');
+		work.edit(shown(work), moved);
+		work.confirm(shown(work));
+		work.suspend();
+		expect(work.hasUnsavedInput).toBe(true);
+		work.follow(scenarioSelection, 'another-account');
+		expect(await work.saveBarrier()).toEqual({ ok: true });
+		expect(work.strandedText()).toBeUndefined();
+		expect(work.view.kind).toBe('idle');
+		expect(sent(seen, '/work/command')).toEqual([]);
+		expect(sent(seen, '/work/leave')).toEqual([]);
+	});
+
+	it('never broadcasts a late takeover as the next account or displays its item', async () => {
+		const seen: Request[] = [];
+		const api = scenarioApi('otherTab', seen);
+		const post = vi.fn();
+		let release!: () => void;
+		const held = new Promise<void>((done) => (release = done));
+		const { work } = coordinator(
+			{
+				...api,
+				takeOverWork: async (target) => {
+					const result = await api.takeOverWork(target);
+					await held;
+					return result;
+				}
+			},
+			{ channel: () => ({ post, listen: () => {} }) }
+		);
+		begin(work);
+		await settled(work, 'readOnly');
+		work.takeOver(shown(work)!);
+		await vi.waitFor(() => expect(sent(seen, '/work/takeover')).toHaveLength(1));
+		work.suspend();
+		work.follow(scenarioSelection, 'another-account');
+		release();
+		await work.prepareSessionChange();
+		expect(post).not.toHaveBeenCalled();
+		expect(sent(seen, '/work/display')).toEqual([]);
+		expect(work.view.kind).toBe('idle');
+	});
+
 	it('leaves on prepareSessionChange while the session still exists', async () => {
 		const seen: Request[] = [];
 		const { work } = coordinator(scenarioApi('claimed', seen));

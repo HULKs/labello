@@ -31,7 +31,7 @@ function signedIn(userId: string): Session {
 const signedOut: Session = { kind: 'signedOut', reason: 'unauthenticated' };
 const expired: Session = { kind: 'signedOut', reason: 'sessionExpired' };
 
-function setup(options: Pick<IdentityOptions, 'tabStorage'> = {}) {
+function setup(options: Pick<IdentityOptions, 'tabStorage' | 'onUncertain'> = {}) {
 	const queryClient = new QueryClient();
 	const changes: AccountChange[] = [];
 	const owners: [string | undefined, string | undefined][] = [];
@@ -78,7 +78,6 @@ describe('the account boundary', () => {
 		]);
 		expect(identity.notice).toEqual({
 			kind: 'switched',
-			previousName: 'Name a',
 			nextName: 'Name b'
 		});
 	});
@@ -110,7 +109,6 @@ describe('the account boundary', () => {
 		identity.observe(signedIn('b'));
 		expect(identity.notice).toEqual({
 			kind: 'switched',
-			previousName: 'Name a',
 			nextName: 'Name b'
 		});
 	});
@@ -143,19 +141,24 @@ describe('the account boundary', () => {
 	});
 
 	it('stays uncertain after a sibling’s change until an answer requested afterwards arrives', async () => {
-		const { identity, receive } = setup();
+		const onUncertain = vi.fn();
+		const { identity, receive } = setup({ onUncertain });
 		identity.observe(await identity.read(() => Promise.resolve(signedIn('a'))));
+		expect(identity.session).toEqual(signedIn('a'));
 		receive({ type: 'sessionChanged' });
+		expect(onUncertain).toHaveBeenCalledOnce();
+		expect(identity.session).toBeUndefined();
 		expect(identity.uncertain).toBe(true);
 		// An answer requested before the announcement says nothing about now.
 		identity.observe(signedIn('a'));
 		expect(identity.uncertain).toBe(true);
+		expect(identity.session).toBeUndefined();
 		identity.observe(await identity.read(() => Promise.resolve(signedIn('b'))));
+		expect(identity.session).toEqual(signedIn('b'));
 		expect(identity.uncertain).toBe(false);
 		expect(identity.owner).toBe('b');
 		expect(identity.notice).toEqual({
 			kind: 'switched',
-			previousName: 'Name a',
 			nextName: 'Name b'
 		});
 	});

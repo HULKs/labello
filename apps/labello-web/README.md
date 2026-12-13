@@ -104,6 +104,11 @@ screens. A dataset event, reconnect or UTC rollover refreshes the sample.
   or a newer epoch ends that, so a later change still is. A tab opened fresh
   has nothing to compare its first answer with and stays quiet; its
   siblings learn of an account change found only there on their next read.
+- **Session feedback.** Starting a session check or observing an account
+  change clears notifications, their actions and both live regions. An
+  earlier screen's delayed results cannot announce or run those actions
+  after the boundary, even when the same account returns. The account-switch
+  notice names only the current user.
 - **Sign-out** first waits for the work coordinator's writes and leaves its
   work while the session exists (`SessionGuard.prepareSessionChange`). If that
   takes longer than 15 seconds, or the coordinator reports unsaved or unknown
@@ -247,6 +252,13 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   or **Discard** removes them. The panel acts on every entry it shows, since
   one action ID has one handler. The unload warning stays until the user
   chooses.
+- **Interrupted work.** A session announcement stops the visit without
+  sending more commands. While identity is uncertain, the shell hides the
+  workspace and keeps the unload warning for edits saved nowhere. If the
+  same owner regains access to that workflow, those edits and earlier
+  recovery entries return as read-only values to copy or discard. Starting
+  work again requires an explicit action. Sign-out or a different account
+  clears the in-memory entries and leaves device drafts with their owner.
 - **Seams for the shell.** `follow(route, userId)` reports the route and
   account; a different account drops the view and keeps the previous owner's
   drafts. Call `prepareSessionChange()` before a logout request so the tab

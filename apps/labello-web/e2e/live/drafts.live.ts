@@ -571,3 +571,52 @@ test('taking over a legacy claim uses the replacement assignment and generation 
 	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Saved to server');
 });
+
+test('a failed sibling sign-out hides a volatile edit and restores recovery only after the session check', async ({
+	page,
+	context
+}) => {
+	const datasetId = uniqueDataset('e2e-interrupted');
+	await failDraftWrites(page);
+	await signInAndSeed(page, datasetId);
+	await startLabeling(page, datasetId);
+	await expect(page.getByTestId('box-handles')).toBeVisible();
+	const sibling = await context.newPage();
+	await sibling.goto('/datasets');
+	await sibling.route('**/api/logout', (route) => route.abort('internetdisconnected'));
+	await sibling.getByRole('button', { name: /^Account: / }).click();
+	await loseSaves(page);
+	const offline = page.waitForEvent('requestfailed', (request) =>
+		request.url().endsWith('/api/work/command')
+	);
+	await nudgeBox(page);
+	await expect(saveStatus(page)).toHaveText('Couldn’t save on this device');
+	await offline;
+	expect(await wouldWarn(page)).toBe(true);
+
+	let release!: () => void;
+	const held = new Promise<void>((done) => (release = done));
+	await page.route('**/api/me', async (route) => {
+		await held;
+		await route.continue();
+	});
+	await sibling.getByRole('menuitem', { name: 'Sign out' }).click();
+	await expect(page.getByTestId('session-check')).toBeVisible();
+	await expect(page.getByRole('button', { name: /^Account: / })).toHaveCount(0);
+	await expect(page.getByTestId('box-handles')).toHaveCount(0);
+	await expect(stranded(page)).toHaveCount(0);
+	expect(await wouldWarn(page)).toBe(true);
+	release();
+
+	const values = stranded(page).getByTestId('stranded-values');
+	await expect(values).toHaveText('Left 25.6%, Top 25.0%, Width 50.0%, Height 50.0%');
+	await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
+	await page.getByRole('button', { name: 'Take over' }).click();
+	await expectBoxLeft(page, 400);
+	await expect(values).toHaveCount(1);
+	expect(await wouldWarn(page)).toBe(true);
+	await stranded(page).getByRole('button', { name: 'Discard my changes' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Discard them' }).click();
+	await expect(stranded(page)).toHaveCount(0);
+	expect(await wouldWarn(page)).toBe(false);
+});

@@ -29,7 +29,7 @@
 		{#if bare}
 			{@render children()}
 		{:else}
-			<Shell>{@render children()}</Shell>
+			<Shell {feedback}>{@render children()}</Shell>
 		{/if}
 		<LiveRegions {feedback} />
 		<Toaster {feedback} />
