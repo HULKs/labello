@@ -295,11 +295,13 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   pose removal actions appear in the Inspector, and edits support Undo.
   Context objects, required conversion outputs and prediction decisions
   keep their own restrictions. Review comparisons suppress editing.
-- **Pass availability.** The Workflow panel reads
+- **Pass availability.** The Review chooser shows only enabled workflows configured
+  for approval and explains this filter. The Workflow panel reads
   `GET /datasets/{id}/work-availability?kind=` for the signed-in account
   under the dataset's query key. A closed pass is muted and locked
-  (`aria-disabled`, no link). Its reason is available to assistive technology
-  without adding text below the controls. The current pass and a review pass with a
+  (`aria-disabled`, no link). Hover, focus or tap a locked pass in Annotate or
+  Review to see why it is unavailable. The same reason is its accessible
+  description even when the tooltip is closed. The current pass and a review pass with a
   visit to go back to stay open. Until the read answers, and after it fails,
   every pass stays open and opening it still asks the server. The read is
   refreshed on entry, by `datasetChanged`, by **Check again**, and every 30 s

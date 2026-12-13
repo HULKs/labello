@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { createLabelloApi, type ApiResult } from '#lib/api/client.js';
 import {
@@ -177,19 +177,33 @@ describe('workflow availability in the picker', () => {
 		await expect.element(pass('Objects')).not.toHaveAttribute('aria-disabled');
 	});
 
-	it('describes closed passes without displaying an explanation', async () => {
+	it('shows a closed pass’s reason on hover and keyboard focus without opening it', async () => {
 		const passes = raw.passes.map((entry) => ({
 			...entry,
 			available: false,
 			reason: 'annotationFinished' as const
 		}));
-		await mount(() => Promise.resolve({ ok: true, value: { passes } }));
+		const { calls } = await mount(() => Promise.resolve({ ok: true, value: { passes } }));
 		const reason = 'Nothing left to annotate';
-		await expect.element(page.getByText(reason).first()).not.toBeVisible();
+		const tooltip = page.getByRole('tooltip');
+		await expect.element(tooltip).not.toBeInTheDocument();
 		for (const name of ['Objects', 'Overview']) {
 			await expect.element(pass(name)).toHaveAccessibleDescription(reason);
 			await expect.element(pass(name)).not.toHaveAttribute('href');
 		}
+		await pass('Objects').hover();
+		await expect.element(tooltip).toHaveTextContent(reason);
+		await page.getByRole('heading', { name: 'Choose a workflow' }).hover();
+		await expect.element(tooltip).not.toBeInTheDocument();
+		(pass('Objects').element() as HTMLElement).focus();
+		await userEvent.tab();
+		await expect.element(pass('Overview')).toHaveFocus();
+		await expect.element(tooltip).toHaveTextContent(reason);
+		await expect.element(pass('Overview')).toHaveAccessibleDescription(reason);
+		await userEvent.keyboard('{Escape}');
+		await expect.element(tooltip).not.toBeInTheDocument();
+		await expect.element(pass('Overview')).toHaveFocus();
+		expect(calls.claims).toBe(0);
 	});
 
 	it('keeps an exhausted review pass with history open for Previous', async () => {

@@ -44,6 +44,35 @@ async function confirmObject(page: Page, datasetId: string) {
 	await expect(page.getByRole('heading', { name: 'This workflow is done for now' })).toBeVisible();
 }
 
+test.describe('compact review chooser', () => {
+	test.use({ hasTouch: true, viewport: { width: 320, height: 568 } });
+
+	test('a tap explains a locked pass without starting a review', async ({ page }) => {
+		await signIn(page);
+		const datasetId = uniqueDataset('e2e-locked-review');
+		await seedOneObject(page, datasetId);
+		await page.goto(`/datasets/${datasetId}/review`);
+		const chooser = page.getByTestId('workflow-chooser');
+		await expect(chooser).toContainText('Only workflows configured for approval are shown here.');
+		const overview = chooser.getByRole('link', { name: 'Ball boxes, Overview' });
+		await expect(overview).toBeDisabled();
+		await expect(overview).toHaveAccessibleDescription('Nothing awaits review');
+		// Bypass Playwright's enabled check to tap the locked pass itself.
+		await overview.tap({ force: true });
+		const tip = page.getByRole('tooltip');
+		await expect(tip).toHaveText('Nothing awaits review');
+		await expect(tip).toBeInViewport({ ratio: 1 });
+		await expect(overview).not.toHaveAttribute('href');
+		await overview.tap({ force: true });
+		await expect(tip).toBeHidden();
+		await chooser.getByRole('link', { name: 'Ball boxes, Objects' }).tap({ force: true });
+		await expect(tip).toHaveText('No objects to confirm');
+		await chooser.getByRole('heading', { name: 'Choose a workflow to review' }).tap();
+		await expect(tip).toBeHidden();
+		await expect(chooser).toBeVisible();
+	});
+});
+
 test('a confirmed box is reviewed under the self-review exception and corrected with a comment', async ({
 	page
 }) => {
