@@ -7,8 +7,8 @@ permissions. Any member can inspect images and view statistics.
 ## Create or reuse a schema
 
 Choose **New dataset** from Datasets. **Empty** starts without a schema. **Copy schema**
-lists datasets where you have data-admin access and previews their classes,
-workflows and ordered keypoints. The remaining sources [import](import.md) existing
+lists datasets where you have data-admin access. The preview shows class
+names and colors and lists the workflows. The remaining sources [import](import.md) existing
 labels. Creation requires bootstrap-administrator authority. If a schema source
 becomes unavailable, creation fails and no dataset is created.
 
