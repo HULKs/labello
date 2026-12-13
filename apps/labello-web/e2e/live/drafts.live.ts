@@ -583,20 +583,22 @@ async function editWithoutSaving(page: Page) {
 	expect(await wouldWarn(page)).toBe(true);
 }
 
+function setRoles(sibling: Page, datasetId: string, roles: string[]) {
+	return ok(sibling, 'PUT', `/datasets/${datasetId}/roles`, { json: { userId: 'admin', roles } });
+}
+
 async function revokeAndRestore(page: Page, sibling: Page, datasetId: string) {
-	const setRoles = (roles: string[]) =>
-		ok(sibling, 'PUT', `/datasets/${datasetId}/roles`, { json: { userId: 'admin', roles } });
 	let writes = 0;
 	page.on('request', (request) => {
 		if (/\/api\/work\/(command|leave)$/.test(request.url())) writes += 1;
 	});
-	await setRoles(['reviewer', 'data_admin']);
+	await setRoles(sibling, datasetId, ['reviewer', 'data_admin']);
 	await expect(page.getByRole('heading', { name: /Annotate isn’t open to you/ })).toBeVisible();
 	await expect(page.getByTestId('box-handles')).toHaveCount(0);
 	await expect(stranded(page)).toHaveCount(0);
 	expect(await wouldWarn(page)).toBe(true);
 
-	await setRoles(['annotator', 'reviewer', 'data_admin']);
+	await setRoles(sibling, datasetId, ['annotator', 'reviewer', 'data_admin']);
 	await expect(
 		page.getByRole('main').getByRole('button', { name: 'Start labeling' })
 	).toBeVisible();
@@ -626,6 +628,75 @@ test('revoking access during a volatile edit suspends work without saving or lea
 	const discard = stranded(page).getByRole('button', { name: 'Discard my changes' });
 	await expect(discard).toBeFocused();
 	await expect(discard).toBeInViewport();
+});
+
+test('a denied save suspends work through a dataset list outage until a fresh grant', async ({
+	page,
+	context
+}) => {
+	const datasetId = uniqueDataset('e2e-denied');
+	await failDraftWrites(page);
+	await signInAndSeed(page, datasetId);
+	await startLabeling(page, datasetId);
+	await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
+	const sibling = await context.newPage();
+	await sibling.goto('/datasets');
+
+	// Hold an authorized list from before the denial. Only subsequent list reads fail.
+	let release!: () => void;
+	const held = new Promise<void>((done) => (release = done));
+	let captured = false;
+	await page.route('**/api/datasets', (route) => route.abort('internetdisconnected'));
+	await page.route(
+		'**/api/datasets',
+		async (route) => {
+			const response = await route.fetch();
+			captured = response.ok();
+			await held;
+			await route.fulfill({ response });
+		},
+		{ times: 1 }
+	);
+	await setRoles(sibling, datasetId, ['annotator', 'data_admin']);
+	await expect.poll(() => captured).toBe(true);
+
+	let commands = 0;
+	page.on('request', (request) => {
+		if (/\/api\/work\/(command|leave)$/.test(request.url())) commands += 1;
+	});
+	await page.route(
+		'**/api/work/command',
+		async (route) => {
+			await setRoles(sibling, datasetId, ['reviewer', 'data_admin']);
+			await route.continue();
+		},
+		{ times: 1 }
+	);
+	const denied = page.waitForResponse('**/api/work/command');
+	await nudgeBox(page);
+	expect((await denied).status()).toBe(403);
+	const retry = page.getByRole('main').getByRole('button', { name: 'Retry' });
+	await expect(retry).toBeVisible();
+	release();
+	const offline = page.waitForEvent('requestfailed', (request) =>
+		request.url().endsWith('/api/datasets')
+	);
+	await retry.press('Enter');
+	await offline;
+	await expect(retry).toBeVisible();
+	await expect(page.getByTestId('box-handles')).toHaveCount(0);
+	await expect(stranded(page)).toHaveCount(0);
+	expect(await wouldWarn(page)).toBe(true);
+
+	await page.unroute('**/api/datasets');
+	await retry.click();
+	await expect(page.getByRole('heading', { name: /Annotate isn’t open to you/ })).toBeVisible();
+	await expect(stranded(page)).toHaveCount(0);
+	await setRoles(sibling, datasetId, ['annotator', 'reviewer', 'data_admin']);
+	await expect(stranded(page).getByTestId('stranded-values')).toHaveCount(1);
+	await expect(page.getByTestId('box-handles')).toHaveCount(0);
+	expect(await wouldWarn(page)).toBe(true);
+	expect(commands).toBe(1);
 });
 
 test('a failed sibling sign-out hides a volatile edit and restores recovery only after the session check', async ({
@@ -708,11 +779,23 @@ for (const state of ['unsaved', 'stalled'] as const) {
 		await expect(question).toHaveCount(0);
 		await expect(page.getByText(/Unsaved changes may be lost/)).toBeVisible();
 		if (held) {
+			// A new session of the same account takes over before the old save answers.
+			await signIn(sibling);
+			await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
+			await page.getByRole('button', { name: 'Take over' }).click();
+			await expect(page.getByTestId('box-handles')).toBeVisible();
+			let leaves = 0;
+			page.on('request', (request) => {
+				if (request.url().endsWith('/api/work/leave')) leaves += 1;
+			});
 			const reply = page.waitForResponse('**/api/work/command');
 			held.release();
 			await reply;
 			await page.clock.fastForward(16_000);
 			await expect(question).toHaveCount(0);
+			await nudgeBox(page);
+			await expect(saveStatus(page)).toHaveText('Saved to server');
+			expect(leaves).toBe(0);
 		}
 		expect(await wouldWarn(page)).toBe(false);
 		expect(logouts).toBe(0);

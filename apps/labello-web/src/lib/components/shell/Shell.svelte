@@ -23,7 +23,7 @@
 	import { overlayFrom, withOverlay, type Overlay } from '#lib/navigation/overlays.js';
 	import { queryKeys } from '#lib/query.js';
 	import { PreferencesEditor, providePreferences } from '#lib/settings/preferences.svelte.js';
-	import { shell, work as workCopy } from '#lib/strings/en.js';
+	import { catalog as catalogCopy, shell, work as workCopy } from '#lib/strings/en.js';
 	import { WorkCoordinator } from '#lib/work/coordinator.svelte.js';
 	import { workSessionGuard } from '#lib/work/session-barrier.js';
 	import { workflowFromRoute } from '#lib/work/route.js';
@@ -68,10 +68,21 @@
 				return current?.kind === 'signedIn' ? current.info.csrfToken : undefined;
 			},
 			// Any 401 may mean another tab signed out or the session expired.
-			onUnauthorized: () => identity.revalidate()
+			onUnauthorized: () => identity.revalidate(),
+			onWorkDenied: recheckWorkAccess
 		})
 	);
 	const work = provideWork(new WorkCoordinator(api));
+
+	let deniedEpoch = $state<number>();
+
+	function recheckWorkAccess(token: string) {
+		// Either the session-bound workspace or the dataset role may have changed.
+		// Suspend immediately and discard even in-flight grants before reading both again.
+		if (!work.ownsWorkspace(token)) return;
+		void identity.changed();
+		deniedEpoch = identity.epoch;
+	}
 
 	const sessionQuery = createQuery(() => ({
 		queryKey: queryKeys.session,
@@ -363,7 +374,7 @@
 			// Writes on their way land first; then the tab leaves its work while
 			// the session still exists. Work that is not safe is never dropped
 			// without the user's say.
-			if (!(await readyToSignOut())) return;
+			if (!(await readyToSignOut(target))) return;
 			for (;;) {
 				// The account may have changed while this tab waited.
 				const current = await settledTarget();
@@ -443,11 +454,18 @@
 	 * user may sign out anyway; if the coordinator reports unsaved or unknown
 	 * work, the user decides. `true` to proceed with the sign-out.
 	 */
-	async function readyToSignOut(): Promise<boolean> {
+	async function readyToSignOut(target: SignOutTarget): Promise<boolean> {
+		const epoch = identity.epoch;
 		const prepared = sessionGuard.prepareSessionChange();
 		let result: GuardResult | undefined;
 		while (!result) {
 			const waited = await within(prepared, stallAfter);
+			if (identity.epoch !== epoch || owner !== target.owner) {
+				// The old work question no longer applies. Only a different account
+				// can continue, through the named confirmation in signOut.
+				const current = await settledTarget();
+				return !!current && current.owner !== target.owner;
+			}
 			if (waited.settled) {
 				result = waited.value;
 				break;
@@ -607,21 +625,23 @@
 			{#key owner}
 				{@render children()}
 			{/key}
-		{:else if identity.uncertain}
+		{:else if identity.uncertain && identity.epoch !== deniedEpoch}
 			<SessionCheck failed={sessionQuery.isError} retry={() => sessionQuery.refetch()} />
-		{:else if sessionQuery.isError && !session}
+		{:else if (sessionQuery.isError && !session) || (need.kind === 'dataset' && signedIn && !catalog && catalogQuery.isError)}
+			{@const failure = session ? catalogCopy.failed : workCopy.unreachable}
 			<div class="p-6">
-				<OutcomeNotice
-					state="danger"
-					urgent
-					title={workCopy.unreachable.title}
-					body={workCopy.unreachable.body}
-				>
+				<OutcomeNotice state="danger" urgent title={failure.title} body={failure.body}>
 					{#snippet actions()}
-						<Button onclick={() => sessionQuery.refetch()}>{workCopy.retry}</Button>
+						<Button onclick={() => (session ? catalogQuery.refetch() : sessionQuery.refetch())}>
+							{workCopy.retry}
+						</Button>
 					{/snippet}
 				</OutcomeNotice>
 			</div>
+		{:else if identity.uncertain || (need.kind === 'dataset' && signedIn && !catalog)}
+			<p class="p-6" role="status">
+				{identity.uncertain ? shell.sessionCheck.title : catalogCopy.loading}
+			</p>
 		{:else if access.kind === 'allowed'}
 			{#key owner}
 				{@render children()}

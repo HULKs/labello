@@ -59,6 +59,8 @@ export interface LabelloApiOptions {
 	 * the shell can revalidate who is signed in. Never receives the request.
 	 */
 	onUnauthorized?: (failure: ApiFailure) => void;
+	/** Handles 401 and 403 for a bound work request in place of the general 401 hook. */
+	onWorkDenied?: (workspaceToken: string) => void;
 }
 
 export interface LabelloApi extends Administration, Resources {
@@ -150,10 +152,18 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 	}
 
 	// Every 401 outside the session read means the session may have changed.
-	async function watched<T>(pending: Promise<ApiResult<T>>): Promise<ApiResult<T>> {
+	async function watched<T>(
+		pending: Promise<ApiResult<T>>,
+		workspaceToken?: string
+	): Promise<ApiResult<T>> {
 		const result = await pending;
-		if (!result.ok && 'status' in result.failure && result.failure.status === 401) {
-			options.onUnauthorized?.(result.failure);
+		if (!result.ok && 'status' in result.failure) {
+			const { status } = result.failure;
+			if (workspaceToken && options.onWorkDenied && (status === 401 || status === 403)) {
+				options.onWorkDenied(workspaceToken);
+			} else if (status === 401) {
+				options.onUnauthorized?.(result.failure);
+			}
 		}
 		return result;
 	}
@@ -175,18 +185,40 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 		buildInformation: () => settle(() => client.GET('/build-information'), decodeBuildIdentity),
 		openWorkspace: () => watched(settle(() => client.POST('/workspaces'), decodeWorkspaceToken)),
 		acquireWork: (body) =>
-			watched(settle(() => client.POST('/work/acquire', { body }), decodeWorkspaceOutcome)),
+			watched(
+				settle(() => client.POST('/work/acquire', { body }), decodeWorkspaceOutcome),
+				body.selection.workspaceToken
+			),
 		displayWork: (body) =>
-			watched(settle(() => client.POST('/work/display', { body }), decodeWorkspaceItem)),
+			watched(
+				settle(() => client.POST('/work/display', { body }), decodeWorkspaceItem),
+				body.workspaceToken
+			),
 		takeOverWork: (body) =>
-			watched(settle(() => client.POST('/work/takeover', { body }), decodeTakeover)),
+			watched(
+				settle(() => client.POST('/work/takeover', { body }), decodeTakeover),
+				body.workspaceToken
+			),
 		releaseWork: (body, { keepalive = false } = {}) =>
-			watched(settle(() => client.POST('/work/release', { body, keepalive }), decodeNothing)),
-		leaveWork: (body) => watched(settle(() => client.POST('/work/leave', { body }), decodeNothing)),
+			watched(
+				settle(() => client.POST('/work/release', { body, keepalive }), decodeNothing),
+				body.workspaceToken
+			),
+		leaveWork: (body) =>
+			watched(
+				settle(() => client.POST('/work/leave', { body }), decodeNothing),
+				body.workspaceToken
+			),
 		workCommand: (body) =>
-			watched(settle(() => client.POST('/work/command', { body }), decodeCommandOutcome)),
+			watched(
+				settle(() => client.POST('/work/command', { body }), decodeCommandOutcome),
+				body.target.workspaceToken
+			),
 		previousReview: (body) =>
-			watched(settle(() => client.POST('/work/review-previous', { body }), decodePreviousReview)),
+			watched(
+				settle(() => client.POST('/work/review-previous', { body }), decodePreviousReview),
+				body.selection.workspaceToken
+			),
 		reviewSubmitters: (dataset_id, image_id, signal) =>
 			watched(
 				settle(
@@ -199,7 +231,10 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 				)
 			),
 		queueChoices: (body) =>
-			watched(settle(() => client.POST('/work/queue-choices', { body }), decodeQueueChoices)),
+			watched(
+				settle(() => client.POST('/work/queue-choices', { body }), decodeQueueChoices),
+				body.selection.workspaceToken
+			),
 		workAvailability: (dataset_id, kind, signal) =>
 			watched(
 				settle(

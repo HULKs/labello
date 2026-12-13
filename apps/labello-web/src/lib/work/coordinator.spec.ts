@@ -1773,6 +1773,44 @@ function gatedCommands(name: ScenarioName = 'claimed') {
 }
 
 describe('work coordinator: the guards wait for the drained queue (re-review finding 3)', () => {
+	it.each(['suspend', 'switch', 'navigate'])(
+		'does not drain or leave replacement work after %s while sign-out waits',
+		async (change) => {
+			const controls = createScenarioControls();
+			controls.holdSaves = true;
+			const seen: Request[] = [];
+			const api = scenarioApi('claimed', seen, controls);
+			const time = manualTime();
+			const { work } = coordinator(api, { scheduler: time.scheduler });
+			begin(work);
+			await ready(work);
+			work.edit(shown(work), moved);
+			const prepared = workSessionGuard(work).prepareSessionChange();
+			await vi.waitFor(() => expect(controls.committedSaves()).toBe(1));
+			expect(work.ownsWorkspace('scenario-workspace-1')).toBe(true);
+
+			if (change === 'navigate') work.follow(undefined, owner);
+			else if (change === 'suspend') work.suspend();
+			work.follow(scenarioSelection, change === 'switch' ? 'another-account' : owner);
+			work.start(scenarioSelection);
+			await settled(work, 'readOnly');
+			work.takeOver(shown(work)!);
+			await ready(work);
+			expect(work.ownsWorkspace('scenario-workspace-1')).toBe(false);
+			work.edit(shown(work), movedAgain);
+			controls.holdSaves = false;
+			controls.releaseSaves();
+			await expect(prepared).resolves.toEqual({ ok: false, reason: 'failed' });
+			expect(work.draft?.local).toEqual(movedAgain);
+			expect(sent(seen, '/work/command')).toHaveLength(1);
+			expect(time.fire(serverSaveDelay)).toBe(1);
+			const leaves = await bodies<WorkspaceDeparture>(seen, '/work/leave');
+			expect(leaves.map((body) => body.workspaceToken)).toEqual(
+				change === 'navigate' ? ['scenario-workspace-1'] : []
+			);
+		}
+	);
+
 	it('sends and waits for a save queued while sign-out waits, then leaves', async () => {
 		const { api, seen, gates } = gatedCommands();
 		const { work } = coordinator(api, { scheduler: realTime });

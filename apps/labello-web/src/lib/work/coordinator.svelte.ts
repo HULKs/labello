@@ -546,6 +546,11 @@ export class WorkCoordinator {
 		return sameSelection(selection, this.#active) && sameSelection(this.#route, this.#active);
 	}
 
+	/** Each visit opens a fresh, session-bound workspace. Ignore late denials from retired visits. */
+	ownsWorkspace(token: string): boolean {
+		return this.#visit.token === token;
+	}
+
 	/** The view for the workflow a component shows; idle unless it is the active one. */
 	viewFor(selection: WorkflowSelection | undefined): WorkView {
 		return this.isActive(selection) ? this.view : inactive;
@@ -1178,7 +1183,9 @@ export class WorkCoordinator {
 	 * after `timeoutMs`: the shell asks or stays, never signs out on its own.
 	 */
 	async prepareSessionChange(timeoutMs = 8_000): Promise<GuardResult> {
-		if (!(await this.#drain(timeoutMs))) return { ok: false, reason: 'failed' };
+		const visit = this.#visit;
+		if (!(await this.#drain(timeoutMs)) || this.#visit !== visit)
+			return { ok: false, reason: 'failed' };
 		if (this.leavingLosesInput) return { ok: false, reason: 'unsaved' };
 		if (this.#active) this.#deactivate();
 		await this.#queueIdle();
@@ -1340,6 +1347,9 @@ export class WorkCoordinator {
 	 * drained within `timeoutMs`.
 	 */
 	async #drain(timeoutMs: number): Promise<boolean> {
+		// A cancelled sign-out can still be waiting for an old acknowledgement.
+		// Never flush a replacement visit, even for the same owner and workflow.
+		const visit = this.#visit;
 		let timer: (() => void) | undefined;
 		let timedOut = false;
 		// An unbounded wait (Infinity) leaves the bound to the caller.
@@ -1354,14 +1364,14 @@ export class WorkCoordinator {
 		// retry) are waited for too: idle means a pass that found nothing to send
 		// and nothing running.
 		let sent = -1;
-		while (!timedOut) {
+		while (!timedOut && this.#visit === visit) {
 			sent = this.#sendWaitingSave(sent);
 			if (this.#drained(sent)) break;
 			await Promise.race([Promise.all([this.#queueIdle(), this.#deviceIdle()]), timeout]);
 		}
 		timer?.();
 		// The deadline passing before the queue drained is a failure, whatever is running.
-		return this.#drained(sent);
+		return this.#visit === visit && this.#drained(sent);
 	}
 
 	/**

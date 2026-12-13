@@ -122,7 +122,10 @@ describe('generated workspace operations', () => {
 
 	it('map the recorded error envelope to a rejected failure with its request ID', async () => {
 		server.use(...scenarioHandlers('errorEnvelope'));
-		const result = await api().acquireWork(selection('tab'));
+		const denied: string[] = [];
+		const client = createLabelloApi({ baseUrl, onWorkDenied: (token) => denied.push(token) });
+		const result = await client.acquireWork(selection('tab'));
+		expect(denied).toEqual(['tab']);
 		expect(result).toEqual({
 			ok: false,
 			failure: { kind: 'rejected', status: 403, envelope: recorded.errorEnvelope }
@@ -131,7 +134,13 @@ describe('generated workspace operations', () => {
 
 	it('omit the CSRF header without a session and surface the rejection', async () => {
 		server.use(...scenarioHandlers('claimed'));
-		const result = await createLabelloApi({ baseUrl }).workCommand({
+		const denied: string[] = [];
+		const client = createLabelloApi({
+			baseUrl,
+			onWorkDenied: (token) => denied.push(token),
+			onUnauthorized: () => denied.push('unbound')
+		});
+		const result = await client.workCommand({
 			operationId: 'operation-1',
 			expectedRevision: recordedWork.claimed.item.revision,
 			intent: { kind: 'confirm', changes: [] },
@@ -142,6 +151,7 @@ describe('generated workspace operations', () => {
 				item: { ...scenarioSelection, imageId: 'img', assignmentId: 'a' }
 			}
 		});
+		expect(denied).toEqual(['tab']);
 		expect(result.ok).toBe(false);
 		expect(!result.ok && result.failure.kind === 'rejected' && result.failure.envelope.code).toBe(
 			'csrfFailure'
