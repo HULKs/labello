@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/svelte-query';
 import type { LabelloApi } from '#lib/api/client.js';
-import type { JobResource } from '#lib/api/contract.js';
+import type { DatasetSummary, JobResource } from '#lib/api/contract.js';
 import { statusOf, unwrap } from '#lib/api/errors.js';
 import { queryKeys } from '#lib/query.js';
 import type { GlyphState } from '#lib/components/ui/state/index.js';
@@ -29,6 +29,19 @@ export function datasetJobs(
 	return (jobs ?? []).filter((job) => job.kind === kind && job.dataset === datasetId);
 }
 
+/** Resumed conversions keep their original creation time, even after newer runs finish. */
+export function recentRuns(jobs: readonly JobResource[]): JobResource[] {
+	return jobs.filter((job, index) => index < 5 || running(job));
+}
+
+/** Only membership, data-admin grants and import ownership affect job visibility. */
+export function jobAccess(catalog: readonly DatasetSummary[], canCreateDatasets: boolean): string {
+	return JSON.stringify([
+		canCreateDatasets,
+		catalog.map(({ datasetId, roles }) => [datasetId, roles.includes('data_admin')]).sort()
+	]);
+}
+
 const pageSize = 100;
 type Reads = Pick<LabelloApi['jobs'], 'list' | 'get'>;
 
@@ -36,7 +49,18 @@ const readPage = async (jobs: Reads, before?: string) =>
 	unwrap(await jobs.list({ limit: pageSize, ...(before && { before }) }));
 
 /** Every job the account may see, page by page. */
-async function scan(jobs: Reads, previous: readonly JobResource[]): Promise<JobResource[]> {
+async function scan(
+	jobs: Reads,
+	previous: readonly JobResource[],
+	invalidated: boolean
+): Promise<JobResource[]> {
+	// A conversion can resume at its old position while new jobs push it onto a later page.
+	// Only reuse the cached tail once the cursor has passed every resumable conversion.
+	const lastResumable = invalidated
+		? previous.findLastIndex(
+				(job) => job.kind === 'conversion' && !running(job) && job.outcome !== 'completed'
+			)
+		: -1;
 	const result: JobResource[] = [];
 	let anchor: number;
 	for (;;) {
@@ -45,7 +69,7 @@ async function scan(jobs: Reads, previous: readonly JobResource[]): Promise<JobR
 		if (page.length < pageSize) return result;
 		// A random import ID is a cursor, never a creation-time comparison.
 		anchor = previous.findIndex((job) => job.id === result.at(-1)!.id);
-		if (anchor !== -1) break;
+		if (anchor !== -1 && anchor >= lastResumable) break;
 	}
 	const older = previous.slice(anchor + 1);
 	const read = await Promise.all(
@@ -74,7 +98,8 @@ export function jobsQuery(jobs: Reads, userId: string) {
 	return {
 		queryKey: listKey(userId),
 		queryFn: ({ client }: { client: QueryClient }) => {
-			return scan(jobs, client.getQueryData<JobResource[]>(listKey(userId)) ?? []);
+			const state = client.getQueryState<JobResource[]>(listKey(userId));
+			return scan(jobs, state?.data ?? [], state?.isInvalidated ?? false);
 		},
 		enabled: !!userId
 	};

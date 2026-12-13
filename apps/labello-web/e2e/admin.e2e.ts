@@ -44,6 +44,8 @@ test.describe('staged configuration', () => {
 	test('queue settings describe assignments and confirmed-item dwell', async ({ page }) => {
 		await page.goto(admin('automation'));
 		const queue = page.getByTestId('queue-panel');
+		// The Automation route can be the first module graph loaded on a cold Vite shard.
+		await expect(queue).toBeVisible({ timeout: 15_000 });
 		await expect(queue.getByLabel('Assignments kept ready per person')).toHaveAccessibleDescription(
 			/one object or one image in Overview/
 		);

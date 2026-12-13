@@ -279,6 +279,86 @@ describe('work workspace', () => {
 		expect(work.draft?.local).toEqual(moved);
 	});
 
+	it('keeps the actual Overview and Review edits available for copying and discard', async () => {
+		const { work } = await mount('otherTab');
+		const entry = {
+			origin: 'takeover',
+			selection: scenarioSelection,
+			imageId: 'img',
+			object: 'overview'
+		} as const;
+		work.stranded = [
+			{
+				...entry,
+				id: 'one',
+				geometry: {
+					kind: 'overview',
+					changes: [
+						{
+							kind: 'add',
+							annotationId: 'local-1',
+							classId: 'robot',
+							geometry: {
+								kind: 'pose',
+								templateRevision: 'v1',
+								slots: [{ state: 'absent' }, { state: 'occluded', x: 0.25, y: 0.5 }]
+							}
+						},
+						{ kind: 'remove', annotationId: 'old', expectedVersion: 3 }
+					]
+				}
+			},
+			{
+				...entry,
+				id: 'two',
+				geometry: {
+					kind: 'review',
+					changes: [
+						{
+							kind: 'annotation',
+							change: {
+								kind: 'edit',
+								annotationId: 'box-1',
+								expectedVersion: 2,
+								geometry: { kind: 'box', x: 0.1, y: 0.2, width: 0.3, height: 0.4 }
+							}
+						},
+						{
+							kind: 'disposition',
+							objectGroupId: 'guide-1',
+							expectedVersion: 1,
+							replacement: { kind: 'exclude', reason: 'other', note: 'outside frame' }
+						}
+					],
+					comment: 'Please check'
+				}
+			}
+		];
+		const panel = page.getByTestId('stranded-changes');
+		const values = [
+			'local-1',
+			'robot',
+			'Point 1 not present',
+			'Point 2 occluded at 25.0%, 50.0%',
+			'old version 3',
+			'box-1',
+			'Width 30.0%',
+			'guide-1',
+			'outside frame',
+			'Please check'
+		];
+		await expect.element(panel).toBeVisible();
+		const copied = work.strandedText();
+		await panel.getByRole('button', { name: 'Discard my changes' }).click();
+		const dialog = page.getByTestId('discard-list');
+		await expect.element(dialog).toBeVisible();
+		for (const text of values) {
+			expect(copied).toContain(text);
+			expect(panel.element().textContent).toContain(text);
+			expect(dialog.element().textContent).toContain(text);
+		}
+	});
+
 	it('lists every unsettled entry, oldest first, until it is copied or discarded', async () => {
 		const { work } = await mount('otherTab');
 		await expect.element(page.getByRole('heading', { name: copy.takeover.title })).toBeVisible();

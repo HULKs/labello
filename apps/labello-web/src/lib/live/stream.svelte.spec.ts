@@ -216,7 +216,8 @@ describe('the shared session event stream', () => {
 		source.emit('i:5', { type: 'heartbeat' });
 		source.emit('j:6', { type: 'heartbeat' });
 		source.emit('j:6', { type: 'heartbeat' });
-		expect(a.seen.revalidated).toEqual(['resync', 'gap', 'restart']);
+		source.emit('j:', { type: 'heartbeat' });
+		expect(a.seen.revalidated).toEqual(['resync', 'gap', 'restart', 'gap']);
 		expect(a.seen.events).toEqual([]);
 	});
 

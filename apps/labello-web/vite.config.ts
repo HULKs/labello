@@ -54,7 +54,8 @@ export default defineConfig({
 		// Matches the default `browserOrigins` in labello.server.example.toml.
 		port: 8081,
 		strictPort: true,
-		proxy: sameOriginApi,
+		// A browser can issue requests before or after its mock worker controls the page.
+		proxy: process.env.LABELLO_SCENARIO_ONLY || process.env.VITEST ? {} : sameOriginApi,
 		fs: { allow: [searchForWorkspaceRoot(process.cwd()), contractRoot] }
 	},
 	preview: {

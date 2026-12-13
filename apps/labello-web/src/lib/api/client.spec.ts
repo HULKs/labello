@@ -21,6 +21,14 @@ const selection = (workspaceToken: string) =>
 		selection: { ...scenarioSelection, kind: 'annotation', variant: 'objects', workspaceToken }
 	}) as const;
 
+it('keeps unmodelled scenario requests away from the live API', async () => {
+	server.use(...scenarioHandlers('workbench'));
+	for (const method of ['GET', 'POST']) {
+		const response = await fetch(`${baseUrl}/unmodelled/resource`, { method });
+		expect(response.status).toBe(501);
+	}
+});
+
 describe('generated workspace operations', () => {
 	it.each(['empty', 'blocked', 'retryLater'] as const)(
 		'decode the recorded %s acquisition outcome',

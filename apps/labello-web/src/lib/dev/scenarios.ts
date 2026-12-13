@@ -120,6 +120,8 @@ export const scenarioSelection = {
  * (development builds only).
  */
 export interface ScenarioControls {
+	/** Ask connected tabs to recheck their current views. */
+	resync(): void;
 	/** Every work request fails as a lost connection would. */
 	offline: boolean;
 	/** Extra latency before each work answer, in milliseconds. */
@@ -339,7 +341,7 @@ interface SessionOptions {
  * stream. Local sign-in cycles through `accounts`, so a scenario can switch
  * accounts by signing out and in again.
  */
-function sessionHandlers(options: SessionOptions, events = new ScenarioEvents()): HttpHandler[] {
+function sessionHandlers(options: SessionOptions, events: ScenarioEvents): HttpHandler[] {
 	const accounts = options.accounts ?? [annotator];
 	const state = new SharedState<{ signedIn: number | null; logins: number }>(
 		`labello.dev.scenarioSession.${options.scenario}`,
@@ -749,6 +751,7 @@ function workServer(options: ServerOptions, controls: ScenarioControls): HttpHan
 
 export function createScenarioControls(): ScenarioControls {
 	return {
+		resync: () => {},
 		offline: false,
 		delayMs: 0,
 		holdSaves: false,
@@ -815,12 +818,16 @@ export function scenarioHandlers(
 	// The workbench edits its own configuration; elsewhere the data screens' one answers first.
 	return [
 		...baseHandlers(name, controls),
-		...(name === 'workbench' ? [...administration, ...data] : [...data, ...administration])
+		...(name === 'workbench' ? [...administration, ...data] : [...data, ...administration]),
+		// In a synthetic session even an unmodelled write must stay off the live proxy.
+		http.all(/^https?:\/\/[^/]+\/api(?:\/|$)/, () => new HttpResponse(null, { status: 501 }))
 	];
 }
 
 function baseHandlers(name: ScenarioName, controls: ScenarioControls): HttpHandler[] {
-	const session = (options: Omit<SessionOptions, 'scenario'> = {}, events?: ScenarioEvents) =>
+	const events = new ScenarioEvents();
+	controls.resync = () => events.broadcast({ type: 'resync' });
+	const session = (options: Omit<SessionOptions, 'scenario'> = {}) =>
 		sessionHandlers({ ...options, scenario: name }, events);
 	const server = (options: ServerOptions = {}) => workServer(options, controls);
 	switch (name) {
@@ -855,10 +862,9 @@ function baseHandlers(name: ScenarioName, controls: ScenarioControls): HttpHandl
 			// The release lands while a confirmation is still on its way: the
 			// stream's resync makes the tab read the new build, and the reload
 			// must wait until the confirmation is answered.
-			const events = new ScenarioEvents();
 			let released = false;
 			return [
-				...session({ build: () => (released ? scenarioNextBuild : scenarioClientBuild) }, events),
+				...session({ build: () => (released ? scenarioNextBuild : scenarioClientBuild) }),
 				...server({
 					beforeConfirm: async () => {
 						released = true;

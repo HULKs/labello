@@ -51,6 +51,26 @@ async function seedTimeline(page: Page, variant: 'narrow' | 'edge' | 'short') {
 test.describe('inspect', () => {
 	test.use({ viewport: { width: 1440, height: 1000 } });
 
+	test('rechecks the current grid generation on stream resync', async ({ page }) => {
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
+		await expect(count(page)).toHaveText('96 images');
+		await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
+		const check = page.waitForRequest(
+			(request) => {
+				const url = new URL(request.url());
+				return (
+					url.pathname.endsWith('/robots/inspect') &&
+					url.searchParams.has('seek') &&
+					url.searchParams.get('limit') === '1'
+				);
+			},
+			{ timeout: 5000 }
+		);
+		await page.evaluate(() => window.labelloScenario!.resync());
+		await check;
+		await expect(count(page)).toHaveText('96 images');
+	});
+
 	test('opens an image from the grid, steps with J and K, and closes back to its tile', async ({
 		page
 	}) => {

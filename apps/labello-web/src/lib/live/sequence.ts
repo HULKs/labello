@@ -20,7 +20,9 @@ function parse(id: string | undefined): Position | undefined {
 	if (!id) return undefined;
 	const split = id.lastIndexOf(':');
 	if (split <= 0) return undefined;
-	const sequence = Number(id.slice(split + 1));
+	const digits = id.slice(split + 1);
+	if (!/^[0-9]+$/.test(digits)) return undefined;
+	const sequence = Number(digits);
 	if (!Number.isSafeInteger(sequence) || sequence < 0) return undefined;
 	return { incarnation: id.slice(0, split), sequence };
 }

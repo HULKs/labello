@@ -29,7 +29,10 @@ describe('event stream continuity', () => {
 		expect(sequence.accept(undefined)).toBe('gap');
 		expect(sequence.accept('a:1')).toBe('gap');
 		expect(sequence.accept('nonsense')).toBe('gap');
-		expect(sequence.accept('a:x')).toBe('gap');
+		for (const suffix of ['x', '', ' ', ' 2', '1e0', '+1', '0x1', '9007199254740992']) {
+			expect(sequence.accept(`a:${suffix}`)).toBe('gap');
+		}
+		expect(sequence.accept('a:2')).toBe('next');
 	});
 
 	it('starts over for each connection', () => {

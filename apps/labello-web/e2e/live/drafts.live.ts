@@ -87,7 +87,21 @@ test('two tabs: the second takes over explicitly and offers the first tab’s un
 
 	// Discarding deletes exactly that record from the device.
 	await offered.getByRole('button', { name: 'Discard my changes' }).click();
-	await second.getByRole('dialog').getByRole('button', { name: 'Discard them' }).click();
+	const dialog = second.getByRole('dialog');
+	await expect(dialog.getByTestId('discard-list')).toContainText(/img_[a-f0-9]{64}/);
+	for (const size of [
+		{ width: 1440, height: 900 },
+		{ width: 320, height: 568 }
+	]) {
+		await second.setViewportSize(size);
+		await expect
+			.poll(() => dialog.evaluate((node) => node.clientWidth))
+			.toBeLessThanOrEqual(size.width);
+		await expect
+			.poll(() => dialog.evaluate((node) => node.scrollWidth - node.clientWidth))
+			.toBeLessThanOrEqual(1);
+	}
+	await dialog.getByRole('button', { name: 'Discard them' }).click();
 	await expect(offered).toHaveCount(0);
 	await expect.poll(() => deviceBoxes(second)).toEqual([]);
 });

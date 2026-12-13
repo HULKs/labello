@@ -11,6 +11,7 @@
 	import { offerAction, useActions } from '#lib/actions/registry.svelte.js';
 	import { clientBuild, reloadPage } from '#lib/build/identity.js';
 	import { BuildUpdate, SaveBarrier, type HoldReason } from '#lib/build/update.svelte.js';
+	import { jobAccess } from '#lib/delivery/jobs.js';
 	import { useFeedback } from '#lib/feedback/feedback.svelte.js';
 	import { Identity, openSessionChannel } from '#lib/identity/identity.svelte.js';
 	import { readSession, sessionOwner, type Session } from '#lib/identity/session.js';
@@ -100,6 +101,21 @@
 	}));
 	const catalog = $derived(owner ? catalogQuery.data : undefined);
 
+	// Incremental job refreshes reuse older pages. A grant change invalidates that
+	// assumption even when every job on the first page is still visible.
+	let previousAccess: string | undefined;
+	$effect(() => {
+		if (!owner || !signedIn || !catalog) {
+			previousAccess = undefined;
+			return;
+		}
+		const access = jobAccess(catalog, signedIn.canCreateDatasets);
+		if (previousAccess !== undefined && previousAccess !== access) {
+			void queryClient.resetQueries({ queryKey: queryKeys.jobs(owner) });
+		}
+		previousAccess = access;
+	});
+
 	// --- preferences --------------------------------------------------------------
 
 	const preferences = providePreferences(
@@ -140,7 +156,11 @@
 		revalidate: (reason) => {
 			const userId = identity.owner;
 			void queryClient.invalidateQueries({ queryKey: queryKeys.session });
-			if (userId) void queryClient.invalidateQueries({ queryKey: queryKeys.account(userId) });
+			if (userId) {
+				void queryClient.invalidateQueries({ queryKey: queryKeys.account(userId) });
+				// Inspect also holds a paged window outside the query cache.
+				live.emit({ type: 'resync' });
+			}
 			// A new connection may mean a restarted server, possibly a new release.
 			if (reason !== 'poll') void queryClient.invalidateQueries({ queryKey: queryKeys.build });
 		},

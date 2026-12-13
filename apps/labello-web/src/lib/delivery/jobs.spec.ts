@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/svelte-query';
 import { describe, expect, it } from 'vitest';
 import { recordedDeliveryActivity, type JobResource } from '#lib/api/contract.js';
-import { jobsQuery, running } from './jobs.js';
+import { jobAccess, jobsQuery, recentRuns, running } from './jobs.js';
 
 const job = (id: number, phase: JobResource['phase'] = 'finished'): JobResource => ({
 	...(recordedDeliveryActivity.job as JobResource),
@@ -10,6 +10,42 @@ const job = (id: number, phase: JobResource['phase'] = 'finished'): JobResource 
 });
 
 describe('jobsQuery', () => {
+	it('distinguishes changing grants from ordinary catalog refreshes', () => {
+		const entry = { datasetId: 'ds', name: 'Dataset', totalImages: 1, roles: [] };
+		const scope = jobAccess([entry], false);
+		expect(jobAccess([{ ...entry, totalImages: 2 }], false)).toBe(scope);
+		expect(jobAccess([{ ...entry, roles: ['data_admin'] }], false)).not.toBe(scope);
+		expect(jobAccess([], false)).not.toBe(scope);
+		expect(jobAccess([entry], true)).not.toBe(scope);
+	});
+
+	it.each([99, 100])(
+		'finds a resumed conversion after a new job arrives with %i newer jobs already cached',
+		async (count) => {
+			const older: JobResource = { ...job(0), kind: 'conversion', outcome: 'cancelled' };
+			let stored = [...Array.from({ length: count }, (_, i) => job(count - i)), older];
+			const options = jobsQuery(
+				{
+					list: ({ before, limit }) => {
+						const start = before ? stored.findIndex((entry) => entry.id === before) + 1 : 0;
+						return Promise.resolve({ ok: true, value: stored.slice(start).slice(0, limit) });
+					},
+					get: () => {
+						throw new Error('No running jobs were cached');
+					}
+				},
+				'someone'
+			);
+			const client = new QueryClient();
+			expect(await client.fetchQuery(options)).toEqual(stored);
+			const resumed = { ...older, phase: 'publishing', outcome: null } satisfies JobResource;
+			stored = [job(count + 1), ...stored.slice(0, -1), resumed];
+			await client.invalidateQueries({ queryKey: options.queryKey });
+			const updated = await client.fetchQuery(options);
+			expect(recentRuns(updated)).toEqual([...stored.slice(0, 5), resumed]);
+		}
+	);
+
 	it('scans every page once, then reads the first page and the running jobs beyond it', async () => {
 		let stored = Array.from({ length: 230 }, (_, index) =>
 			job(999 - index, index === 210 ? 'scanning' : 'finished')
