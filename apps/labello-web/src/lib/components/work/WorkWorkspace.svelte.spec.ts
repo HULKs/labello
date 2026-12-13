@@ -203,8 +203,8 @@ describe('work workspace', () => {
 			(canvas.element() as HTMLElement).focus();
 			await userEvent.keyboard('l');
 			await expect
-				.poll(() => canvas.element().querySelector('img')?.dataset.quality)
-				.toBe('original');
+				.element(canvas.getByAltText('', { exact: true }))
+				.toHaveAttribute('data-quality', 'original');
 			await expect.element(canvas).toHaveAttribute('data-zoom', '1');
 		} finally {
 			observer.disconnect();
@@ -216,11 +216,10 @@ describe('work workspace', () => {
 		await mount('claimed');
 		const canvas = page.getByRole('application', { name: canvasCopy.label });
 		await expect.element(canvas).toBeVisible();
-		await expect.poll(() => canvas.element().querySelector('img')?.dataset.quality).toBe('preview');
+		const picture = canvas.getByAltText('', { exact: true });
+		await expect.element(picture).toHaveAttribute('data-quality', 'preview');
 		await userEvent.keyboard('l');
-		await expect
-			.poll(() => canvas.element().querySelector('img')?.dataset.quality)
-			.toBe('original');
+		await expect.element(picture).toHaveAttribute('data-quality', 'original');
 	});
 
 	it.each([
@@ -592,14 +591,13 @@ describe('work workspace', () => {
 				}
 			});
 			const canvas = page.getByRole('application', { name: canvasCopy.label });
-			await expect
-				.poll(() => canvas.element().querySelector('img')?.dataset.quality)
-				.toBe('preview');
+			const image = canvas.getByAltText('', { exact: true });
+			await expect.element(image).toHaveAttribute('data-quality', 'preview');
 			await expect
 				.poll(() => canvas.element().querySelectorAll('[data-object-id]').length)
 				.toBeGreaterThan(0);
 			const surface = canvas.element();
-			const picture = surface.querySelector('img');
+			const picture = image.element();
 			const objects = () =>
 				Array.from(surface.querySelectorAll('[data-object-id]'), (node) =>
 					node.getAttribute('data-object-id')
@@ -618,7 +616,7 @@ describe('work workspace', () => {
 			await expect.element(item.getByRole('status')).not.toBeInTheDocument();
 			// The same canvas and picture, at the same size: nothing unmounts or refits.
 			expect(canvas.element()).toBe(surface);
-			expect(surface.querySelector('img')).toBe(picture);
+			expect(image.element()).toBe(picture);
 			expect(box()).toEqual(before);
 			expect(objects()).toEqual(original);
 			await expect.element(boxHandles()).not.toBeInTheDocument();
