@@ -28,7 +28,7 @@ describe('jobsQuery', () => {
 				{
 					list: ({ before, limit }) => {
 						const start = before ? stored.findIndex((entry) => entry.id === before) + 1 : 0;
-						return Promise.resolve({ ok: true, value: stored.slice(start, start + limit) });
+						return Promise.resolve({ ok: true, value: stored.slice(start).slice(0, limit) });
 					},
 					get: () => {
 						throw new Error('No running jobs were cached');
