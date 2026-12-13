@@ -257,7 +257,7 @@ for (const leave of [false, true]) {
 				await expect(page).toHaveURL('/datasets/new');
 				await page.goto(jobUrl);
 				const destination = finished.getByRole('link', { name: 'Open dataset' });
-				await expect(destination).toHaveAttribute('href', `/datasets/${datasetId}`);
+				await expect(destination).toHaveAttribute('href', `/datasets/${datasetId}/home`);
 				await destination.click();
 				await expect(page).toHaveURL(`/datasets/${datasetId}/annotate`);
 			} else {

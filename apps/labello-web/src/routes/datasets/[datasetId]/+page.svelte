@@ -13,8 +13,6 @@
 		const datasetId = page.params.datasetId ?? '';
 		const dataset = shell.catalog?.find((entry) => entry.datasetId === datasetId);
 		const home = dataset && homeDestination(dataset.roles);
-		// destinationPath() resolves the route.
-		// eslint-disable-next-line svelte/no-navigation-without-resolve
 		if (home) void goto(destinationPath(datasetId, home), { replace: true });
 		else if (shell.catalog) void goto(resolve('/datasets'), { replace: true });
 	});
