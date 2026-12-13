@@ -95,6 +95,9 @@ test('two tabs: the second takes over explicitly and offers the first tab’s un
 	]) {
 		await second.setViewportSize(size);
 		await expect
+			.poll(() => dialog.evaluate((node) => node.clientWidth))
+			.toBeLessThanOrEqual(size.width);
+		await expect
 			.poll(() => dialog.evaluate((node) => node.scrollWidth - node.clientWidth))
 			.toBeLessThanOrEqual(1);
 	}
