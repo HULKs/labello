@@ -80,7 +80,8 @@ impl DatasetMetadata {
     pub fn copy_annotation_schema_from(&mut self, source: &Self) {
         self.label_classes = source.label_classes.clone();
         self.tasks = source.tasks.clone();
-        self.pose_templates = source.pose_templates.clone();
+        // The task carries the current layout. A new v3 dataset has no v4 revision history.
+        self.pose_templates.clear();
         for task in &mut self.tasks {
             // These resources belong to the source dataset, not the annotation schema.
             task.instructions.example_images.clear();

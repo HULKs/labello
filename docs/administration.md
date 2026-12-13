@@ -17,7 +17,7 @@ becomes unavailable, creation fails and no dataset is created.
 | Class and task IDs, names, relationships | Images, annotations, reviews, assignment history |
 | Workflow settings and instructions text | Source users, roles, ingestion paths, balance settings |
 | Skeleton specifications and ordered keypoints | Tutorial image references and prelabel bindings/models |
-| | Migration configuration and guide links, original dataset identity |
+| Current skeleton layout from an upgraded source | V4 template history, migration configuration and guide links, original dataset identity |
 
 Copied skeleton workflows use ordinary annotation and retain their review
 settings. They do not require imported guide boxes or migration confirmation.

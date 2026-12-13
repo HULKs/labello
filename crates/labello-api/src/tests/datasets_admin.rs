@@ -1256,3 +1256,78 @@ async fn configuration_rejects_invalid_schema_at_the_edited_field() {
         original
     );
 }
+
+#[tokio::test]
+async fn schema_copy_from_v4_keeps_current_skeleton_without_template_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = ApiState::new(dir.path());
+    let app = router(state.clone());
+    create_dataset(&app).await;
+    configure_pixel_task(&app).await;
+    let repo = state.repo(&"ds".into()).unwrap();
+    let mut metadata = repo.load_dataset().await.unwrap();
+    let mut pose = metadata.tasks[0].clone();
+    pose.task_id = "skeleton:pixel".into();
+    pose.annotation_type = AnnotationType::Skeleton;
+    pose.skeleton = Some(SkeletonSpec {
+        keypoints: vec![KeypointSpec {
+            name: "nose".into(),
+            required: true,
+        }],
+        edges: vec![],
+        allow_absent: true,
+        allow_hidden: true,
+    });
+    metadata.tasks.push(pose.clone());
+    repo.save_dataset(&metadata).await.unwrap();
+    repo.upgrade_v4().await.unwrap();
+    repo.activate_v4().await.unwrap();
+    let state = ApiState::new(dir.path());
+    let app = router(state.clone());
+    let (status, preview) = import_json_request(
+        &app,
+        "GET",
+        "/datasets/ds/schema-preview",
+        "admin",
+        None,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = import_json_request(
+        &app,
+        "POST",
+        "/dataset-schema-copies",
+        "admin",
+        None,
+        json!({
+            "datasetId": "copy",
+            "sourceDatasetId": "ds",
+            "sourceRevision": preview["sourceRevision"],
+            "name": "Copy",
+            "adminUserId": "admin"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let alternate = create_with_schema(&app, "alternate", Some("ds"), "admin").await;
+    assert_eq!(alternate.status(), StatusCode::OK);
+    for id in ["copy", "alternate"] {
+        let copy = state
+            .repo(&id.into())
+            .unwrap()
+            .load_dataset()
+            .await
+            .unwrap();
+        assert_eq!(copy.schema_version, labello_domain::SCHEMA_VERSION);
+        assert_eq!(copy.task(&pose.task_id).unwrap().skeleton, pose.skeleton);
+        assert!(copy.pose_templates.is_empty());
+    }
+    assert!(
+        repo.load_dataset()
+            .await
+            .unwrap()
+            .pose_templates
+            .contains_key(&pose.task_id)
+    );
+}
