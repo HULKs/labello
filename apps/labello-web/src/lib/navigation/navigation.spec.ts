@@ -41,6 +41,11 @@ describe('route needs', () => {
 		['/about', {}, { kind: 'public' }],
 		['/datasets', {}, { kind: 'session' }],
 		['/datasets/new', {}, { kind: 'creator' }],
+		[
+			'/datasets/[datasetId]/home',
+			{ datasetId: 'new' },
+			{ kind: 'dataset', datasetId: 'new', destination: 'home' }
+		],
 		['/imports/[jobId]', { jobId: 'j' }, { kind: 'creator' }],
 		[
 			'/datasets/[datasetId]/annotate',

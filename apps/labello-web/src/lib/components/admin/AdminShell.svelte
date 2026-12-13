@@ -2,7 +2,7 @@
 	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
-	import { resolve } from '$app/paths';
+	import { adminSectionPath } from '#lib/navigation/paths.js';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
 	import {
 		provideConfiguration,
@@ -219,10 +219,7 @@
 						{copy.bar.fix}
 						{#each sections as section, index (section)}{index ? ', ' : ' '}<a
 								class="underline underline-offset-4"
-								href={resolve('/datasets/[datasetId]/admin/[section=adminSection]', {
-									datasetId,
-									section
-								})}
+								href={adminSectionPath(datasetId, section)}
 							>
 								{pending.adminSections[section]}
 							</a>{/each}

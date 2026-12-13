@@ -3,6 +3,7 @@
 	import { useApi, useShell } from '#lib/app-context.js';
 	import type { ProgressSample } from '#lib/api/contract.js';
 	import { unwrap } from '#lib/api/errors.js';
+	import { destinationPath } from '#lib/navigation/paths.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
 	import {
 		blockerRows,
@@ -132,8 +133,7 @@
 	const unfinished = $derived(
 		sample ? Object.entries(sample.nextActionBreakdown).filter(([, count]) => count > 0) : []
 	);
-	const inspectHref = (query: string) =>
-		`/datasets/${encodeURIComponent(datasetId)}/inspect?${query}`;
+	const inspectHref = (query: string) => `${destinationPath(datasetId, 'inspect')}?${query}`;
 </script>
 
 {#if !sample}

@@ -2,6 +2,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { datasetHomePath } from '#lib/navigation/paths.js';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
 	import { useApi, useShell } from '#lib/app-context.js';
@@ -114,7 +115,7 @@
 			shell.refreshCatalog();
 			void queries.invalidateQueries({ queryKey: queryKeys.jobs(userId) });
 			feedback.toast(copy.published(form.name.trim()));
-			void goto(resolve('/datasets/[datasetId]', { datasetId: published.datasetId }));
+			void goto(datasetHomePath(published.datasetId));
 		});
 	});
 
@@ -243,10 +244,7 @@
 		<Notice state="complete" {...copy.finished}>
 			{#snippet actions()}
 				{#if job.data?.dataset}
-					<Button
-						variant="primary"
-						href={resolve('/datasets/[datasetId]', { datasetId: job.data.dataset })}
-					>
+					<Button variant="primary" href={datasetHomePath(job.data.dataset)}>
 						{copy.openDataset}
 					</Button>
 				{/if}

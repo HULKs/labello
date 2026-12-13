@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
+	import { adminSectionPath } from '#lib/navigation/paths.js';
 	import { useShell } from '#lib/app-context.js';
 	import { useConfiguration } from '#lib/admin/configuration-editor.svelte.js';
 	import { Field, Input } from '#lib/components/ui/field/index.js';
@@ -49,10 +49,7 @@
 						<li>
 							<a
 								class="flex min-h-11 items-center font-semibold text-lb-signal underline-offset-4 hover:underline"
-								href={resolve('/datasets/[datasetId]/admin/[section=adminSection]', {
-									datasetId,
-									section: step.section
-								})}
+								href={adminSectionPath(datasetId, step.section)}
 							>
 								{step.label}
 							</a>

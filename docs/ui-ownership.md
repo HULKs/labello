@@ -23,7 +23,7 @@ Paths are relative to `apps/labello-web/src/lib`. The
 | Viewport, pointer gestures, image loading | `canvas/` |
 | Geometry editors by annotation kind | `canvas/editors/`, `canvas/tools/` |
 | Action names, shortcuts, activation | `actions/` |
-| Route access in the browser | `navigation/access.ts` |
+| Route access and dataset links in the browser | `navigation/access.ts`, `navigation/paths.ts` |
 | Staged dataset configuration | `admin/configuration-editor.svelte.ts` |
 | Import upload and session | `import/` |
 | Submissions that retry one request safely | `submission/` |
@@ -42,4 +42,9 @@ Paths are relative to `apps/labello-web/src/lib`. The
   cancels and drops them. A late snapshot response can update Activity and
   feedback only while the initiating panel, account and admin access remain current.
 - Hiding a control is a convenience. The API authorizes every request.
+- Pass the original dataset ID to navigation helpers and API clients. Each
+  encodes the ID once as a path segment. SvelteKit already decodes route
+  parameters. The role-based landing page at `/datasets/{id}/home` works for
+  every ID, including `new`. The shorter `/datasets/{id}` remains available
+  except for `/datasets/new`, which opens registration.
 - Development scenarios and the component gallery stay out of production builds.

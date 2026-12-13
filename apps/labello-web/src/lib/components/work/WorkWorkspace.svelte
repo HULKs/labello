@@ -4,6 +4,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { datasetHomePath, destinationPath } from '#lib/navigation/paths.js';
 	import {
 		Ban,
 		BookOpen,
@@ -789,9 +790,6 @@
 
 	// --- workflows: open, switch, suggest ---------------------------------------------
 
-	const route = $derived(
-		kind === 'review' ? '/datasets/[datasetId]/review' : '/datasets/[datasetId]/annotate'
-	);
 	let pending: WorkflowSelection | undefined;
 	let acceptingSuggestion = false;
 	let opened: WorkflowSelection | undefined;
@@ -827,7 +825,7 @@
 		const next = opened;
 		opened = undefined;
 		if (!next || sameSelection(next, selection)) return;
-		const path = resolve(route, { datasetId: next.datasetId });
+		const path = destinationPath(next.datasetId, kind === 'review' ? 'review' : 'annotate');
 		// The path is resolved; only the workflow query is appended.
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
 		void goto(`${path}${workflowQuery(next)}`);
@@ -1179,7 +1177,7 @@
 		<Touchline
 			counts={progress.counts}
 			updating={progress.updating}
-			progressHref={resolve('/datasets/[datasetId]', { datasetId })}
+			progressHref={datasetHomePath(datasetId)}
 		/>
 	{/if}
 	<div class="flex min-h-0 flex-1">

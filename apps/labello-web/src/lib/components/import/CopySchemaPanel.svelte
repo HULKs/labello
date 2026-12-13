@@ -2,7 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { goto } from '$app/navigation';
-	import { resolve } from '$app/paths';
+	import { datasetHomePath } from '#lib/navigation/paths.js';
 	import { offerAction } from '#lib/actions/registry.svelte.js';
 	import { useApi, useShell } from '#lib/app-context.js';
 	import type { ApiFailure } from '#lib/api/client.js';
@@ -100,9 +100,9 @@
 					shell.refreshCatalog();
 					feedback.toast(copy.copy.created(request.name));
 					await goto(
-						resolve('/datasets/[datasetId]', {
-							datasetId: typeof answer.value === 'string' ? answer.value : answer.value.datasetId
-						})
+						datasetHomePath(
+							typeof answer.value === 'string' ? answer.value : answer.value.datasetId
+						)
 					);
 					return;
 				}

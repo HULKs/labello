@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { createQuery } from '@tanstack/svelte-query';
-	import { resolve } from '$app/paths';
+	import { adminSectionPath } from '#lib/navigation/paths.js';
 	import { useApi, useShell } from '#lib/app-context.js';
 	import { statusOf, unwrap } from '#lib/api/errors.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
@@ -89,10 +89,7 @@
 						<p>{!sample.configuredReviewers ? copy.noGrants : copy.fallback}</p>
 						<a
 							class="inline-flex min-h-11 items-center font-semibold text-lb-signal underline-offset-4 hover:underline"
-							href={resolve('/datasets/[datasetId]/admin/[section=adminSection]', {
-								datasetId,
-								section: 'people'
-							})}
+							href={adminSectionPath(datasetId, 'people')}
 						>
 							{copy.people}
 						</a>

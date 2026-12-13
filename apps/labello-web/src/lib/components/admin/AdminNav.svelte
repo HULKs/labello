@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { resolve } from '$app/paths';
+	import { adminSectionPath } from '#lib/navigation/paths.js';
 	import { page } from '$app/state';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import { useConfiguration } from '#lib/admin/configuration-editor.svelte.js';
@@ -19,8 +19,7 @@
 	const current = $derived(
 		isAdminSection(page.params.section ?? '') ? (page.params.section as AdminSection) : undefined
 	);
-	const href = (section: AdminSection) =>
-		resolve('/datasets/[datasetId]/admin/[section=adminSection]', { datasetId, section });
+	const href = (section: AdminSection) => adminSectionPath(datasetId, section);
 	const errors = (section: AdminSection) =>
 		configuration().errorsIn(section as ConfigurationSection).length;
 </script>

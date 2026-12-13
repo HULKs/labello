@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Tooltip as TooltipPrimitive } from 'bits-ui';
-	import { resolve } from '$app/paths';
+	import { destinationPath } from '#lib/navigation/paths.js';
 	import { Bone, Check, Images, LockKeyhole, RefreshCw, Square, Zap } from '@lucide/svelte';
 	import type {
 		PassAvailability,
@@ -63,10 +63,6 @@
 		class?: string;
 	} = $props();
 
-	const route = $derived(
-		kind === 'review' ? '/datasets/[datasetId]/review' : '/datasets/[datasetId]/annotate'
-	);
-
 	// One group per class, in the dataset's class order; a workflow sits under its first class.
 	const groups = $derived.by(() => {
 		const byClass = schema.classes
@@ -85,7 +81,8 @@
 		choices?.workflows.find((entry) => entry.taskId === taskId && entry.leadingPass === pass);
 
 	function href(task: SchemaTask, pass: WorkPass) {
-		return `${resolve(route, { datasetId })}${workflowQuery({ taskId: task.taskId, variant: pass })}`;
+		const path = destinationPath(datasetId, kind === 'review' ? 'review' : 'annotate');
+		return `${path}${workflowQuery({ taskId: task.taskId, variant: pass })}`;
 	}
 
 	const passes: readonly WorkPass[] = ['objects', 'overview'];

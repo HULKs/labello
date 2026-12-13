@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { adminSectionPath } from '#lib/navigation/paths.js';
 	import ActivityIcon from '@lucide/svelte/icons/activity';
 	import { createQuery } from '@tanstack/svelte-query';
 	import { useApi, useShell } from '#lib/app-context.js';
@@ -56,12 +57,7 @@
 						: job.kind === 'ingest'
 							? 'images'
 							: undefined;
-		return section
-			? resolve('/datasets/[datasetId]/admin/[section=adminSection]', {
-					datasetId: job.dataset,
-					section
-				})
-			: undefined;
+		return section ? adminSectionPath(job.dataset, section) : undefined;
 	}
 </script>
 

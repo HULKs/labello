@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { createQuery } from '@tanstack/svelte-query';
-	import { resolve } from '$app/paths';
+	import { destinationPath } from '#lib/navigation/paths.js';
 	import type { DatasetView } from '#lib/data/dataset.svelte.js';
 	import { useApi } from '#lib/app-context.js';
 	import { failureOf, rejectedWith, unwrap } from '#lib/api/errors.js';
@@ -39,10 +39,10 @@
 		<ul class="grid grid-cols-2 gap-1 sm:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))]">
 			{#each page.data.items as row (row.imageId)}
 				<li>
-					<!-- eslint-disable svelte/no-navigation-without-resolve -- resolve() supplies the route before the image query. -->
+					<!-- eslint-disable svelte/no-navigation-without-resolve -- destinationPath() supplies the route before the image query. -->
 					<a
 						class="group flex flex-col rounded-control border border-lb-rule p-2 text-sm hover:border-lb-edge hover:bg-lb-raised focus-visible:bg-lb-raised"
-						href={resolve('/datasets/[datasetId]/inspect', { datasetId: dataset.id }) +
+						href={destinationPath(dataset.id, 'inspect') +
 							'?image=' +
 							encodeURIComponent(row.imageId)}
 					>
