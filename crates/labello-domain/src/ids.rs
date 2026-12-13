@@ -111,6 +111,13 @@ impl ImageId {
 }
 
 impl EventId {
+    /// Bind an explicit legacy lease transfer to both assignment IDs. A history
+    /// visit can reference the same source but never carries this receipt.
+    pub fn workspace_transfer(from: &AssignmentId, to: &AssignmentId) -> Self {
+        let pair = serde_json::to_vec(&(from, to)).expect("serializable assignment IDs");
+        Self::new(format!("evt_transfer_{}", blake3::hash(&pair)))
+    }
+
     pub fn batch_member(&self, index: usize) -> Self {
         Self::new(format!("{self}_{index}"))
     }
@@ -145,6 +152,10 @@ impl CorrectionId {
 }
 
 impl AssignmentId {
+    pub fn is_workspace_scoped(&self) -> bool {
+        self.as_str().starts_with("tab_")
+    }
+
     pub fn generate() -> Self {
         Self::new(format!("asg_{}", uuid::Uuid::now_v7().simple()))
     }

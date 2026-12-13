@@ -147,6 +147,23 @@ impl<'de> Deserialize<'de> for ImageState {
 }
 
 impl ImageState {
+    /// Read an earlier cache representation without cloning the entire image at
+    /// every event boundary. Never discard newer replay evidence from live state.
+    pub fn with_review_projection<T>(&mut self, version: u32, read: impl FnOnce(&Self) -> T) -> T {
+        let current = std::mem::replace(&mut self.review_projection_version, version);
+        let batch = (version < 4).then(|| self.correction_batch.take());
+        let authors = (version < 5).then(|| std::mem::take(&mut self.overview_draft_contributors));
+        let result = read(self);
+        if let Some(batch) = batch {
+            self.correction_batch = batch;
+        }
+        if let Some(authors) = authors {
+            self.overview_draft_contributors = authors;
+        }
+        self.review_projection_version = current;
+        result
+    }
+
     pub fn new(image_id: ImageId) -> Self {
         Self {
             schema_version: SCHEMA_VERSION,

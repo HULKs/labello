@@ -278,7 +278,15 @@ original visit must not have used fallback. Contributor history is preserved.
 For a first independent Overview, replay tracks the exact assignment where
 the reviewer first contributed a substantive draft. Further saves and resets
 on that assignment preserve eligibility. Any other contribution by that
-reviewer to the image ends this allowance. The event format is unchanged.
+reviewer to the image ends this allowance.
+
+Explicit takeover of a displayed legacy lease cancels it and opens its
+tab-scoped successor in one transaction. The opening event ID binds both
+assignment IDs with a BLAKE3 digest of their ordered JSON pair. Replay
+transfers independent draft attribution only for this replacement, with
+the same owner, task, visit, target and fingerprints. Reopening an unrelated
+assignment from history cannot transfer attribution. The event format is
+unchanged.
 An unchanged migration annotation Overview revisit appends only its
 `ItemConfirmed` receipt. It retains the original `MigrationFullImageConfirmed`
 and task submission events, so review identity and completion credit do not reset.

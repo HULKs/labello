@@ -151,6 +151,42 @@ impl ImageState {
         }
     }
 
+    fn transfers_overview_draft(
+        &self,
+        next: &Assignment,
+        context: &WorkflowAssignmentContext,
+        event: &EventLogEntry,
+    ) -> bool {
+        let Some(id) = self.overview_draft_contributors.get(&next.assigned_to) else {
+            return false;
+        };
+        if id.is_workspace_scoped()
+            || !next.assignment_id.is_workspace_scoped()
+            || event.event_id != EventId::workspace_transfer(id, &next.assignment_id)
+            || !self.workflow_seen.contains_key(id)
+        {
+            return false;
+        }
+        let Some(previous) = self.assignments.iter().find(|a| a.assignment_id == *id) else {
+            return false;
+        };
+        let Some(mut captured) = self.workflow_assignments.get(id).cloned() else {
+            return false;
+        };
+        captured
+            .source_assignment_id
+            .get_or_insert_with(|| id.clone());
+        previous.status == AssignmentStatus::Cancelled
+            && previous.updated_at == next.created_at
+            && previous
+                .expires_at
+                .is_none_or(|expires| expires > next.created_at)
+            && previous.kind == AssignmentKind::Review
+            && previous.assigned_to == next.assigned_to
+            && previous.task_id == next.task_id
+            && captured == *context
+    }
+
     pub(crate) fn apply_workflow_event(
         &mut self,
         workflow: &WorkflowEvent,
@@ -284,10 +320,13 @@ impl ImageState {
                 {
                     return Err(invalid("object is not in the prepared workflow"));
                 }
+                let transfer = assignment.kind == AssignmentKind::Review
+                    && self.transfers_overview_draft(assignment, context, event);
                 if let Some(target) = &context.review_target
                     && (self.review_target_task(target) != Some(&assignment.task_id)
                         || !context.item.matches_review_target(target)
                         || (!context.review_exception
+                            && !transfer
                             && !self.workflow_assignment_independent_reviewer(
                                 context,
                                 &event.actor_user_id,
@@ -311,6 +350,12 @@ impl ImageState {
                             })
                 }) {
                     return Err(invalid("item has a conflicting live assignment"));
+                }
+                if transfer {
+                    self.overview_draft_contributors.insert(
+                        assignment.assigned_to.clone(),
+                        assignment.assignment_id.clone(),
+                    );
                 }
                 self.workflow_assignments
                     .insert(assignment.assignment_id.clone(), context.clone());

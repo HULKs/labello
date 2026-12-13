@@ -57,8 +57,10 @@ may review it. Overview review excludes anyone who annotated, corrected, or
 recorded a review decision anywhere on the image, across tasks. Merely displaying
 or prefetching work does not count as a contribution. A reviewer who saves a
 substantive correction draft can finish the same independent Overview assignment
-while that draft is their only contribution to the image. Resetting the draft
-does not restore eligibility for new assignments.
+while that draft is their only contribution to the image. This includes taking
+over their displayed pre-workspace assignment in a browser tab. The replacement
+lease fences out the old client. Resetting the draft does not restore eligibility
+for new assignments.
 
 History can revisit the same reviewer's independently approved Overview despite
 that approval adding them as a contributor. The original displayed visit, approved

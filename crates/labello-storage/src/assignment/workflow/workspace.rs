@@ -116,7 +116,7 @@ impl Binding {
 }
 
 pub(in crate::assignment) fn scoped(id: &AssignmentId) -> bool {
-    id.as_str().starts_with("tab_")
+    id.is_workspace_scoped()
 }
 pub(in crate::assignment) fn require_legacy(id: &AssignmentId) -> StorageResult<()> {
     if scoped(id) {
@@ -345,7 +345,9 @@ impl DatasetRepository {
             )
             .await?;
             let replacement_id = replacement.assignment_id.clone();
-            self.append_payloads_unlocked(
+            let receipt =
+                labello_domain::EventId::workspace_transfer(target.assignment_id, &replacement_id);
+            self.commit_payloads_unlocked(
                 target.image_id,
                 &Actor {
                     user_id: user.clone(),
@@ -358,6 +360,8 @@ impl DatasetRepository {
                         context: captured,
                     }),
                 ],
+                None,
+                Some(&receipt),
             )
             .await?;
             return Ok((replacement_id, generation));

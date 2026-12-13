@@ -441,12 +441,10 @@ impl DatasetRepository {
                         }
                     };
                 observe_pose_geometry(&event.payload, config, &state, &mut observe);
-                // Journals seal the generation-3 state encoding without in-flight receipt evidence.
-                let current_generation = std::mem::replace(&mut state.review_projection_version, 3);
-                let pending = state.correction_batch.take();
-                let bytes = serde_json::to_vec(&state).with_json_path(&path)?;
-                state.correction_batch = pending;
-                state.review_projection_version = current_generation;
+                // Every sealed journal hashes generation 3, including intermediate drafts.
+                let bytes = state
+                    .with_review_projection(3, serde_json::to_vec)
+                    .with_json_path(&path)?;
                 digest.update(blake3::hash(&bytes).as_bytes());
                 events += 1;
             }
@@ -513,16 +511,20 @@ impl DatasetRepository {
             {
                 let path = self.state_path(id);
                 let mut cached = read_json::<ImageState>(&path).await?;
-                if cached.review_projection_version < state.review_projection_version {
-                    if caches == CacheMode::RefreshOlder {
-                        write_json_atomic(&path, &state).await?;
-                        cached = read_json(&path).await?;
-                    } else if caches == CacheMode::Verify {
-                        // A read-only inventory compares the replayed contents without rewriting the cache.
-                        cached.review_projection_version = state.review_projection_version;
-                    }
+                let older = cached.review_projection_version < state.review_projection_version;
+                if older && caches == CacheMode::RefreshOlder {
+                    write_json_atomic(&path, &state).await?;
+                    cached = read_json(&path).await?;
                 }
-                if cached != state {
+                let matches = if older && caches == CacheMode::Verify {
+                    // Compare exactly what the old writer could have stored.
+                    state.with_review_projection(cached.review_projection_version, |old| {
+                        old == &cached
+                    })
+                } else {
+                    state == cached
+                };
+                if !matches {
                     return Err(invalid("v4 image cache differs from authoritative replay"));
                 }
             }

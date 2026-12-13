@@ -1517,6 +1517,7 @@ async fn v3_draft_revert_clears_edit_with_original_absent_slot() {
     }
 }
 
+mod legacy_draft;
 mod prefetch;
 
 #[tokio::test]
