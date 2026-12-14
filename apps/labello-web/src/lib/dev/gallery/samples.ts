@@ -17,7 +17,10 @@ export const sampleCounts: CompletionCounts = {
 	done0: 94,
 	done1: 58,
 	done2: 40,
-	done3: 30,
+	done3: 28,
+	indexed: 240,
+	unknown: 2,
+	unconfigured: 0,
 	out: 18
 };
 
@@ -27,10 +30,9 @@ export const sampleImages: CompletionImage[] = (() => {
 		...Array<WorkflowsLeft>(sampleCounts.done0).fill(0),
 		...Array<WorkflowsLeft>(sampleCounts.done1).fill(1),
 		...Array<WorkflowsLeft>(sampleCounts.done2).fill(2),
-		...Array<WorkflowsLeft>(sampleCounts.done3 - 2).fill(3),
+		...Array<WorkflowsLeft>(sampleCounts.done3).fill(3),
 		...Array<WorkflowsLeft>(sampleCounts.out).fill('out'),
-		'unknown',
-		'unknown'
+		...Array<WorkflowsLeft>(sampleCounts.unknown).fill('unknown')
 	];
 	// Earlier images are further along, as in a dataset labelled in order.
 	const ordered = pool

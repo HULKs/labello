@@ -380,11 +380,10 @@ export const ui = {
 		}`,
 	fieldError: (label: string, error: string) => `${label}: ${error}`,
 	progress: {
-		label: (done: number, total: number) =>
-			`Dataset progress: ${formatCount(done)} of ${formatCount(total)} images fully labeled. Open details`,
+		label: (done: number, total: number, notice?: string) =>
+			`Dataset progress: ${fullyLabeled(done, total)}. ${notice ? `${notice}. ` : ''}Open details`,
 		heading: 'Dataset progress',
-		summary: (done: number, total: number) =>
-			`${formatCount(done)} of ${formatCount(total)} images fully labeled`,
+		summary: fullyLabeled,
 		updating: 'Updating image counts',
 		open: 'Open progress',
 		segments: {
@@ -2310,6 +2309,10 @@ export const inspect = {
 const plural = (count: number, one: string, many: string) =>
 	`${formatCount(count)} ${count === 1 ? one : many}`;
 
+function fullyLabeled(complete: number, total: number) {
+	return `${formatCount(complete)} of ${plural(total, 'image', 'images')} fully labeled`;
+}
+
 /** Statistics overlay (package 36). Units follow decision 11: never a bare number. */
 export const stats = {
 	scope: 'Statistics scope',
@@ -2327,8 +2330,7 @@ export const stats = {
 	loading: 'Loading statistics…',
 	unavailable: 'Statistics unavailable.',
 	progress: {
-		headline: (complete: number, total: number) =>
-			`${formatCount(complete)} of ${plural(total, 'image', 'images')} fully labeled`,
+		headline: fullyLabeled,
 		headlineRest: (total: number) => `of ${plural(total, 'image', 'images')} fully labeled`,
 		headlineLabel: 'Fully labeled images',
 		percent: (value: number) => `${value}% of images`,

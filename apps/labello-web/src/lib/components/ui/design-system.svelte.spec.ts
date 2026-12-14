@@ -438,12 +438,21 @@ describe('table', () => {
 describe('progress', () => {
 	it('is one touchline button that opens the counts and a link to progress', async () => {
 		await render(Touchline, {
-			counts: { done0: 94, done1: 58, done2: 40, done3: 30, out: 18 },
+			counts: {
+				indexed: 240,
+				unknown: 0,
+				unconfigured: 0,
+				done0: 94,
+				done1: 58,
+				done2: 40,
+				done3: 30,
+				out: 18
+			},
 			progressHref: '#progress',
 			updating: true
 		});
 		const rail = page.getByRole('button', {
-			name: 'Dataset progress: 94 of 240 images fully labeled. Open details'
+			name: 'Dataset progress: 94 of 240 images fully labeled. Updating image counts. Open details'
 		});
 		await rail.click();
 		await expect.element(page.getByRole('heading', { name: 'Dataset progress' })).toBeVisible();
@@ -453,6 +462,57 @@ describe('progress', () => {
 			.element(page.getByRole('link', { name: 'Open progress' }))
 			.toHaveAttribute('href', '#progress');
 	});
+
+	it('identifies the previous count when a scan failed', async () => {
+		await render(Touchline, {
+			counts: {
+				indexed: 1,
+				done0: 1,
+				done1: 0,
+				done2: 0,
+				done3: 0,
+				out: 0,
+				unknown: 0,
+				unconfigured: 0
+			},
+			progressHref: '#progress',
+			unavailable: true
+		});
+		const rail = page.getByRole('button', { name: /Image counts are out of date/ });
+		await rail.click();
+		await expect
+			.element(page.getByRole('status'))
+			.toHaveTextContent('Image counts are out of date');
+	});
+
+	it.each([
+		{ done0: 1, unknown: 1, unconfigured: 0, text: 'History unreadable' },
+		{ done0: 0, unknown: 0, unconfigured: 2, text: 'No enabled workflow' }
+	])(
+		'retains the indexed total when the rail includes $text',
+		async ({ done0, unknown, unconfigured, text }) => {
+			await render(Touchline, {
+				counts: { indexed: 2, done0, done1: 0, done2: 0, done3: 0, out: 0, unknown, unconfigured },
+				progressHref: '#progress'
+			});
+			const rail = page.getByTestId('touchline');
+			const summary = `${done0} of 2 images fully labeled`;
+			await expect.element(rail).toHaveAccessibleName(`Dataset progress: ${summary}. Open details`);
+			const element = rail.element();
+			const done = element.querySelector('[data-segment="done0"]');
+			if (done0) {
+				if (!done) throw new Error('Missing completion segment');
+				expect(
+					done.getBoundingClientRect().width / element.getBoundingClientRect().width
+				).toBeCloseTo(0.5, 1);
+			} else {
+				expect(done).toBeNull();
+			}
+			await rail.click();
+			await expect.element(page.getByText(summary, { exact: true })).toBeVisible();
+			await expect.element(page.getByText(text, { exact: true })).toBeVisible();
+		}
+	);
 
 	it('names each grid cell, moves with arrow keys and opens with Enter', async () => {
 		const opened: CompletionCell[] = [];

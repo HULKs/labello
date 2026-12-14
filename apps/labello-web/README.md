@@ -267,9 +267,12 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   server, it stays on screen, read-only, in the same list. Each distinct
   edit gets its own entry. The unload warning stays until the user copies
   or discards the input, the device write finishes or the server confirms it.
-  A pending device write and its in-memory edit share one revision, so a
-  takeover lists that edit once. Discard covers that revision even if the
-  write is still pending. Copy leaves the device record available.
+  A device write and its in-memory edit share one revision from the moment
+  the write is queued. If the user edits again during a write, only the
+  latest queued edit for that lease waits behind it. Takeover lists that
+  edit once. Discard covers the listed revision even while queued or
+  writing. Distinct edits keep their own revisions. Copy leaves the
+  device record available.
 - **Interrupted work.** A session announcement or loss of access on the
   current workflow stops the visit without sending a final save or leave.
   A 401 or 403 on a request bound to the current workspace also discards
@@ -408,9 +411,13 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   selected pass runs out, the other pass in the same workflow takes priority.
   **Continue with other workflows** opens the suggested pass automatically
   only when the current pass is empty.
-- **Touchline.** Counts come from `GET /datasets/{id}/progress`, folding
-  three or more workflows left together; a building read shows the previous
-  sample as updating. Inspect, Annotate, Review and the Progress tab retry
+- **Touchline.** Inspect, Annotate and Review use the indexed total from
+  `GET /datasets/{id}/progress` for the label, counts and segment widths.
+  Images with three or more workflows left share one segment. Unreadable
+  histories and images with no enabled workflow have separate segments.
+  The rail and its popover mark a previous sample as updating during a
+  scan and out of date after a failed scan.
+  Inspect, Annotate, Review and the Progress tab retry
   incomplete scans every two seconds, even if a completion event arrived
   before the first response. A ready result or access denial stops polling.
 

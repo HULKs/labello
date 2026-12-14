@@ -2,7 +2,6 @@
 	import { createQuery } from '@tanstack/svelte-query';
 	import { useApi, useShell } from '#lib/app-context.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
-	import { completionCounts, progressView } from '#lib/stats/progress.js';
 	import { progressQuery, summaryQuery } from '#lib/stats/queries.js';
 	import ProgressTouchline from './ProgressTouchline.svelte';
 
@@ -19,9 +18,6 @@
 		...summaryQuery(api, dataset.userId, datasetId),
 		enabled: false
 	}));
-	const view = $derived(progressView(progress.data ?? undefined));
 </script>
 
-{#if view.sample}
-	<ProgressTouchline {datasetId} counts={completionCounts(view.sample)} updating={view.updating} />
-{/if}
+<ProgressTouchline {datasetId} progress={progress.data} />

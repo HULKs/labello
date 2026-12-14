@@ -11,14 +11,12 @@ import type { ApiResult } from '#lib/api/client.js';
 import type {
 	CapabilityManifest,
 	DatasetProgress,
-	ProgressSample,
 	StatisticsSummary,
 	WorkAvailability,
 	WorkKind
 } from '#lib/api/contract.js';
 import type { DatasetSchema } from '#lib/api/dataset-schema.js';
 import type { WorkflowReason } from '#lib/api/reasons.js';
-import type { CompletionCounts } from '#lib/design/completion.js';
 import { progressQuery, summaryQuery } from '#lib/stats/queries.js';
 import { queryKeys } from '#lib/query.js';
 
@@ -107,30 +105,4 @@ export function datasetQueries(
 		refetchIntervalInBackground: false
 	}));
 	return { schema, capabilities, progress, reasons, focus, availability };
-}
-
-/** Touchline counts from a progress sample: images by enabled workflows left. */
-export function completionCounts(progress: DatasetProgress | null | undefined):
-	| {
-			counts: CompletionCounts;
-			updating: boolean;
-	  }
-	| undefined {
-	if (!progress) return undefined;
-	const sample: ProgressSample | null | undefined =
-		progress.status === 'ready' ? progress.sample : progress.previous;
-	if (!sample) return undefined;
-	const histogram = sample.remainingHistogram;
-	const at = (index: number) => histogram[index] ?? 0;
-	const rest = histogram.slice(3).reduce((sum, count) => sum + count, 0);
-	return {
-		counts: {
-			done0: at(0),
-			done1: at(1),
-			done2: at(2),
-			done3: rest,
-			out: sample.outsideFullCoverage
-		},
-		updating: progress.status !== 'ready'
-	};
 }

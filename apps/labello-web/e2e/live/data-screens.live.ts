@@ -533,7 +533,14 @@ test('indexed images link to Inspect before any workflow is enabled', async ({ p
 	await ok(page, 'PUT', `/datasets/${datasetId}/admin`, {
 		json: { ...meta, tasks: meta.tasks.map((task) => ({ ...task, enabled: false })) }
 	});
-	await page.goto(`/datasets/${datasetId}/inspect?stats=${datasetId}`);
+	const rail = page.getByTestId('touchline');
+	for (const screen of ['annotate', 'review', 'inspect']) {
+		await page.goto(`/datasets/${datasetId}/${screen}`);
+		await expect(rail).toHaveAccessibleName(/0 of 1 image fully labeled/);
+	}
+	await rail.press('Enter');
+	await expect(page.getByText('No enabled workflow', { exact: true })).toBeVisible();
+	await page.getByRole('link', { name: 'Open progress' }).press('Enter');
 	const link = page
 		.getByRole('dialog', { name: 'Statistics' })
 		.getByRole('link', { name: /No enabled workflows/ });

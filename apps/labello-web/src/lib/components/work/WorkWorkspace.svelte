@@ -98,11 +98,7 @@
 	import { fillViewport } from '#lib/work/fill-viewport.js';
 	import { workflowQuery } from '#lib/work/route.js';
 	import { annotationChanges, sceneFor, withChanges } from '#lib/work/scene/index.js';
-	import {
-		completionCounts,
-		datasetQueries,
-		type WorkspaceReads
-	} from '#lib/work/workspace-data.svelte.js';
+	import { datasetQueries, type WorkspaceReads } from '#lib/work/workspace-data.svelte.js';
 	import { taskById } from '#lib/api/dataset-schema.js';
 	import { reviewFeedback } from '#lib/api/reasons.js';
 	import DispositionList from './DispositionList.svelte';
@@ -1013,7 +1009,6 @@
 	 * line would wrap the decision bar and shrink the canvas for a frame.
 	 */
 	const nextOpening = $derived(!!surface && unavailable === workspace.unavailable.opening);
-	const progress = $derived(completionCounts(data.progress.data));
 	const moved = $derived(!!draft && isPrediction && !sameContent(draft.local, draft.original));
 	const canCreate = $derived(
 		correctable &&
@@ -1180,9 +1175,7 @@
 	data-view={view.kind}
 	data-kind={kind}
 >
-	{#if progress}
-		<ProgressTouchline {datasetId} counts={progress.counts} updating={progress.updating} />
-	{/if}
+	<ProgressTouchline {datasetId} progress={data.progress.data} />
 	<div class="flex min-h-0 flex-1">
 		{#if wide.current && !workflowCollapsed && selection}
 			<aside

@@ -8,7 +8,7 @@ import type { PoseDraft } from '#lib/canvas/tools/pose/model.js';
 import { poseTemplate } from '#lib/dev/workbench.js';
 import progressFixture from '../../../../../../crates/labello-contract/fixtures/dataset-progress.json';
 import { itemContent, sameContent, type WorkContent } from '../content.js';
-import { completionCounts } from '../workspace-data.svelte.js';
+import { completionCounts, progressView } from '#lib/stats/progress.js';
 import { boxScene } from './box.js';
 import { poseScene } from './pose.js';
 import { sceneFor, type SceneInput } from './index.js';
@@ -443,20 +443,31 @@ describe('a pose placed on an excluded box in review', () => {
 describe('touchline counts', () => {
 	it('decode the recorded progress reads and fold three or more workflows left together', () => {
 		const reads = (progressFixture as unknown[]).map(decodeProgress);
-		expect(completionCounts(reads[0])).toBeUndefined();
+		expect(progressView(reads[0]).sample).toBeNull();
 		const ready = reads.find((entry) => entry.status === 'ready' && entry.sample.indexedImages > 0);
-		expect(completionCounts(ready)).toMatchObject({ updating: false });
+		expect(progressView(ready).updating).toBe(false);
 		if (ready?.status !== 'ready') throw new Error('the fixture has a ready progress read');
-		expect(
-			completionCounts({
-				status: 'building',
-				previous: {
-					...ready.sample,
-					remainingHistogram: [4, 3, 2, 1, 5],
-					outsideFullCoverage: 6
-				}
-			})
-		).toEqual({ counts: { done0: 4, done1: 3, done2: 2, done3: 6, out: 6 }, updating: true });
+		const previous = {
+			...ready.sample,
+			indexedImages: 23,
+			completeImages: 4,
+			unknownImages: 2,
+			noEnabledWorkflows: 0,
+			remainingHistogram: [4, 3, 2, 1, 5],
+			outsideFullCoverage: 6
+		};
+		const view = progressView({ status: 'building', previous });
+		expect(view.updating).toBe(true);
+		expect(view.sample && completionCounts(view.sample)).toEqual({
+			indexed: 23,
+			unknown: 2,
+			unconfigured: 0,
+			done0: 4,
+			done1: 3,
+			done2: 2,
+			done3: 6,
+			out: 6
+		});
 	});
 
 	it('reject a progress read without a known status', () => {

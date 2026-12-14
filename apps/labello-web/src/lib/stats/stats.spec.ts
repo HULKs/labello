@@ -73,7 +73,37 @@ describe('progress', () => {
 			{ left: 2, images: 51 },
 			{ left: 3, images: 31 }
 		]);
-		expect(completionCounts(ready)).toEqual({ done0: 94, done1: 58, done2: 51, done3: 31, out: 6 });
+		expect(completionCounts(ready)).toEqual({
+			indexed: 240,
+			unknown: 0,
+			unconfigured: 0,
+			done0: 94,
+			done1: 58,
+			done2: 51,
+			done3: 31,
+			out: 6
+		});
+		expect(completionCounts(sample({ indexedImages: 243, unknownImages: 3 }))).toMatchObject({
+			indexed: 243,
+			unknown: 3,
+			done0: 94
+		});
+		expect(
+			completionCounts(
+				sample({
+					indexedImages: 2,
+					completeImages: 0,
+					enabledWorkflows: 0,
+					noEnabledWorkflows: 2,
+					remainingHistogram: [],
+					outsideFullCoverage: 0
+				})
+			)
+		).toMatchObject({
+			indexed: 2,
+			unconfigured: 2,
+			done0: 0
+		});
 	});
 
 	it('hides the percentage when either count is zero', () => {

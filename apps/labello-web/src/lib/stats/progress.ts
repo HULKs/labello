@@ -32,10 +32,13 @@ export function remainingBuckets(sample: ProgressSample): { left: 1 | 2 | 3; ima
 	];
 }
 
-/** The touchline's five ramp segments. Unknown and unconfigured images aren't on the ramp. */
+/** Keep every indexed image in the denominator, including those outside the ramp. */
 export function completionCounts(sample: ProgressSample): CompletionCounts {
 	const [one, two, three] = remainingBuckets(sample);
 	return {
+		indexed: sample.indexedImages,
+		unknown: sample.unknownImages,
+		unconfigured: sample.noEnabledWorkflows,
 		done0: sample.completeImages,
 		done1: one?.images ?? 0,
 		done2: two?.images ?? 0,

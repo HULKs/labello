@@ -4,8 +4,10 @@
 	let {
 		level,
 		class: className
-	}: { level: 'done0' | 'done1' | 'done2' | 'done3' | 'out' | 'unknown'; class?: string } =
-		$props();
+	}: {
+		level: 'done0' | 'done1' | 'done2' | 'done3' | 'out' | 'unknown' | 'unconfigured';
+		class?: string;
+	} = $props();
 </script>
 
 <span
@@ -18,6 +20,7 @@
 		level === 'done3' && 'bg-lb-done-3 shadow-[inset_0_0_0_1px_var(--lb-edge)]',
 		level === 'out' && 'hatch',
 		level === 'unknown' && 'dotted-unknown',
+		level === 'unconfigured' && 'bg-lb-sunken',
 		className
 	)}
 ></span>

@@ -64,6 +64,9 @@ export function completionCells(
 }
 
 export interface CompletionCounts {
+	indexed: number;
+	unknown: number;
+	unconfigured: number;
 	done0: number;
 	done1: number;
 	done2: number;
