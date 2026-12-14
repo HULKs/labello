@@ -271,29 +271,36 @@ impl ImageState {
         })
     }
 
-    /// An independent Overview approval does not disqualify its author from
-    /// revisiting that same captured review. New claims still use contributor
-    /// exclusion; storage separately validates current targets and ownership.
+    /// Revisit an independent Overview only within the original submission
+    /// round. A later approval in the same visit lineage cannot move its root.
     pub fn workflow_assignment_independent_reviewer(
         &self,
         context: &WorkflowAssignmentContext,
         user: &UserId,
     ) -> bool {
-        let Some(target) = &context.review_target else {
-            return false;
-        };
-        if self.workflow_independent_reviewer(&context.item, target, user) {
-            return true;
-        }
-        let Some(root) = &context.source_assignment_id else {
-            return false;
-        };
-        let Some(source) = self.assignments.iter().find(|a| &a.assignment_id == root) else {
-            return false;
-        };
-        let Some(original) = self.workflow_assignments.get(root) else {
-            return false;
-        };
+        context.review_target.as_ref().is_some_and(|target| {
+            self.workflow_independent_reviewer(&context.item, target, user)
+                || self
+                    .approved_overview_visit(context, user, target)
+                    .is_some_and(|(task, seen)| {
+                        self.review_round(task)
+                            .is_some_and(|round| seen.sequence > round.event_sequence)
+                    })
+        })
+    }
+
+    /// The original displayed visit attested by an independent approval.
+    /// Older writers also used this evidence across submission rounds.
+    pub(crate) fn approved_overview_visit(
+        &self,
+        context: &WorkflowAssignmentContext,
+        user: &UserId,
+        target: &ReviewTarget,
+    ) -> Option<(&TaskId, &WorkflowSeen)> {
+        let root = context.source_assignment_id.as_ref()?;
+        let source = self.assignments.iter().find(|a| &a.assignment_id == root)?;
+        let original = self.workflow_assignments.get(root)?;
+        let seen = self.workflow_seen.get(root)?;
         if context.item != WorkflowItem::Overview
             || source.assigned_to != *user
             || source.kind != AssignmentKind::Review
@@ -303,9 +310,8 @@ impl ImageState {
             || original.review_target != context.review_target
             || original.task_fingerprint != context.task_fingerprint
             || original.overview_fingerprint != context.overview_fingerprint
-            || !self.workflow_seen.contains_key(root)
         {
-            return false;
+            return None;
         }
         self.workflow_confirmations
             .iter()
@@ -324,6 +330,7 @@ impl ImageState {
                             && review.target == *target
                     })
             })
+            .then_some((&source.task_id, seen))
     }
 
     /// Reserve distinct noncontributors for all Overviews on this image.

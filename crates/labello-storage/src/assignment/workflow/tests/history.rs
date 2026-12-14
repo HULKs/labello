@@ -1,10 +1,15 @@
 use super::*;
 
-async fn revisit_completed_overview(
-    other_work_pending: bool,
+async fn ready_overviews(
     skeleton: bool,
-) -> StorageResult<Assignment> {
-    let (_temp, repo, task, users) =
+) -> (
+    tempfile::TempDir,
+    DatasetRepository,
+    Vec<UserId>,
+    WorkflowSelection,
+    Assignment,
+) {
+    let (temp, repo, task, users) =
         crate::assignment::tests::annotation_repo(2, &["author", "reviewer"]).await;
     let mut metadata = repo.load_dataset().await.unwrap();
     if skeleton {
@@ -50,6 +55,82 @@ async fn revisit_completed_overview(
         .await
         .unwrap()
         .unwrap();
+    (temp, repo, users, review, first)
+}
+
+#[tokio::test]
+async fn previous_overview_needs_fresh_independence_after_return_to_review() {
+    let (_temp, repo, users, review, first) = ready_overviews(false).await;
+    let reviewer = &users[1];
+    let approved = approve_item(&repo, reviewer, &first).await;
+    let returned = repo
+        .return_to_review(
+            reviewer,
+            &first.image_id,
+            labello_domain::ReturnToReviewRequest {
+                request_id: labello_domain::EventId::generate(),
+                expected_sequence: approved.current_sequence,
+                task_ids: vec![review.task_id.clone()],
+                reason: "Check this image again".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let mut previous = approved.workflow_assignments[&first.assignment_id].clone();
+    previous.source_assignment_id = Some(first.assignment_id.clone());
+    assert!(approved.workflow_assignment_independent_reviewer(&previous, reviewer));
+    assert!(!returned.workflow_assignment_independent_reviewer(&previous, reviewer));
+    assert!(matches!(
+        repo.reopen_workflow_item(reviewer, context(&first)).await,
+        Err(StorageError::AssignmentConflict(_))
+    ));
+    assert_eq!(
+        repo.load_image_state(&first.image_id).await.unwrap(),
+        returned
+    );
+    let independent = repo
+        .claim_workflow_item(reviewer, &review, &[])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(independent.image_id, first.image_id);
+    approve_item(&repo, reviewer, &independent).await;
+    let fallback = repo
+        .reopen_workflow_item(reviewer, context(&first))
+        .await
+        .unwrap();
+    let result = approve_item(&repo, reviewer, &fallback).await;
+    assert!(result.workflow_assignments[&fallback.assignment_id].review_exception);
+
+    // Prior writers recorded the same history opening without the fallback marker.
+    let mut events = repo.load_events(&first.image_id).await.unwrap();
+    let mut changed = false;
+    for event in &mut events {
+        if let EventPayload::Workflow { event } = &mut event.payload
+            && let WorkflowEvent::AssignmentOpened {
+                assignment,
+                context,
+            } = event.as_mut()
+            && assignment.assignment_id == fallback.assignment_id
+        {
+            assert!(context.review_exception);
+            context.review_exception = false;
+            changed = true;
+        }
+    }
+    assert!(changed);
+    let legacy = labello_domain::rebuild_state(first.image_id.clone(), &events).unwrap();
+    assert_eq!(legacy.task_states, result.task_states);
+    assert!(!legacy.workflow_assignment_independent_reviewer(&previous, reviewer));
+}
+
+async fn revisit_completed_overview(
+    other_work_pending: bool,
+    skeleton: bool,
+) -> StorageResult<Assignment> {
+    let (_temp, repo, users, review, first) = ready_overviews(skeleton).await;
+    let task = review.task_id.clone();
+    let mut metadata = repo.load_dataset().await.unwrap();
     let displayed = repo
         .display_workflow_item(&users[1], context(&first))
         .await

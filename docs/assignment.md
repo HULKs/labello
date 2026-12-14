@@ -63,11 +63,15 @@ lease fences out the old client. Resetting the draft does not restore eligibilit
 for new assignments.
 
 History can revisit the same reviewer's independently approved Overview despite
-that approval adding them as a contributor. The original displayed visit, approved
-target and captured fingerprints must match; ordinary ownership, history-window,
-current-target and intervening-worker checks still apply. This preserves the
-original independent review classification through display, draft saves and
-correction/submission. It does not grant independence to new reviews or to a
+that approval adding them as a contributor. The original visit must have been
+displayed in the current submission round. Both Previous from a displayed item
+and Previous from an empty queue recheck this rule. After a return to review,
+an earlier approval gives no preference. A contributor must wait until there
+is no independent work and the new lease must record the self-review exception.
+The approved target and captured fingerprints must match. Ordinary ownership,
+history-window, current-target and intervening-worker checks still apply.
+This preserves the original independent review classification through
+display, draft saves and correction or submission. It does not grant independence to new reviews or to a
 history visit originally admitted through the self-review fallback.
 
 A reviewer may receive otherwise excluded work only when no independent review

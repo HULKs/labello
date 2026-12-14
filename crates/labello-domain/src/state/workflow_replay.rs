@@ -327,10 +327,12 @@ impl ImageState {
                         || !context.item.matches_review_target(target)
                         || (!context.review_exception
                             && !transfer
-                            && !self.workflow_assignment_independent_reviewer(
-                                context,
-                                &event.actor_user_id,
-                            )))
+                            && !self.workflow_independent_reviewer(
+                                &context.item, target, &event.actor_user_id,
+                            )
+                            // Prior writers accepted an earlier round's visit. Preserve
+                            // those events without granting that exception to live work.
+                            && self.approved_overview_visit(context, &event.actor_user_id, target).is_none()))
                 {
                     return Err(invalid(
                         "review target or independence does not match the item",

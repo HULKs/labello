@@ -275,6 +275,11 @@ For a history Overview, replay can derive independent eligibility from the same
 user's original displayed visit and an approved confirmation in that visit's
 lineage. Captured target and task/Overview fingerprints must agree, and the
 original visit must not have used fallback. Contributor history is preserved.
+Earlier writers could carry this classification into a later round. Those
+openings and decisions still replay. Live admission, display and mutation
+require the original display sequence to follow the current submission
+before treating a history approval as independent. This also applies to a
+lease inherited from an earlier writer.
 For a first independent Overview, replay tracks the exact assignment where
 the reviewer first contributed a substantive draft. Further saves and resets
 on that assignment preserve eligibility. Any other contribution by that
