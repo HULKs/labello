@@ -3,7 +3,7 @@
 	import { useApi, useShell } from '#lib/app-context.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
 	import { completionCounts, progressView } from '#lib/stats/progress.js';
-	import { progressInterval, progressQuery, summaryQuery } from '#lib/stats/queries.js';
+	import { progressQuery, summaryQuery } from '#lib/stats/queries.js';
 	import ProgressTouchline from './ProgressTouchline.svelte';
 
 	/** The completeness rail for one dataset; it shares Progress's read and cache entry. */
@@ -12,10 +12,7 @@
 	const api = useApi();
 	const shell = useShell();
 	const dataset = new DatasetView(shell, () => datasetId);
-	const progress = createQuery(() => ({
-		...progressQuery(api, dataset.userId, datasetId),
-		refetchInterval: (query) => progressInterval(query.state.data)
-	}));
+	const progress = createQuery(() => progressQuery(api, dataset.userId, datasetId));
 	// Keep the dialog's pending summary alive after Escape. A late refusal
 	// still clears progress, while an outage cannot veto a fresh progress read.
 	createQuery(() => ({

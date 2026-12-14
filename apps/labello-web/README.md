@@ -252,8 +252,10 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   write, an older device copy or declined protection cannot back up the
   current edit. Retrying a failed save after Skip clears the warning once
   the server has the latest edit and leaves the item open for a new decision.
-  Device retries skip edits already saved to the server, so a later takeover
-  cannot bring back a synced draft as an unsaved change.
+  A delayed save receipt still clears the matching device copy if the
+  workspace closed or access changed. It cannot change a new visit or
+  delete a newer edit. A write that finishes after the receipt also
+  clears its synced copy. Retries skip edits already saved to the server.
   Leaving the workflow waits for a save or confirmation in
   flight, then continues. Leaving gives the assignment up, so it asks first
   while the server lacks an edit (even one this device holds), a draft
@@ -262,12 +264,12 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   device.
 - **Takeover with input saved nowhere.** When another tab takes the object
   over while this tab has input that is neither on the device nor on the
-  server, it stays on screen, read-only, in the same list. Entries are
-  append-only, identified by record key and a sequence number, so a second
-  takeover adds an entry instead of replacing one; only the user's **Copy**
-  or **Discard** removes them. The panel acts on every entry it shows, since
-  one action ID has one handler. The unload warning stays until the user
-  chooses.
+  server, it stays on screen, read-only, in the same list. Each distinct
+  edit gets its own entry. The unload warning stays until the user copies
+  or discards the input, the device write finishes or the server confirms it.
+  A pending device write and its in-memory edit share one revision, so a
+  takeover lists that edit once. Discard covers that revision even if the
+  write is still pending. Copy leaves the device record available.
 - **Interrupted work.** A session announcement or loss of access on the
   current workflow stops the visit without sending a final save or leave.
   A 401 or 403 on a request bound to the current workspace also discards
@@ -321,9 +323,9 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   and `I` toggles the Inspector. On narrower screens they open as drawers
   that return focus to their toggle. Below 600 px the decision bar drops
   shortcut hints. The workspace fills the viewport below the app bar, so the
-  decision bar never scrolls away. Below 480 px high, save warnings scroll
-  beside the decision. Labeled icons retry a device or server save while
-  the image and editing tools stay in view.
+  decision bar never scrolls away. When save warnings would crowd out the
+  image, they scroll inside the bar. Below 480 px high they sit beside
+  the decision, with labeled icons to retry a device or server save.
 - **Selection.** The Inspector shows the selected box and its dimensions or
   the pose and its point list. The active point has one answer picker.
   Visible and Occluded keep the position or place an unpositioned point in
@@ -353,8 +355,10 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   The coordinator keeps the nearest reservations in order, returns surplus
   items after a decrease and asks for more after an increase. It waits for
   an outstanding decision to identify the next displayed assignment before
-  trimming. Queue cleanup and page exit use `unseenOnly=true` so a late
-  release cannot cancel a promoted assignment. The server enforces capacity
+  trimming. A reservation that arrives after the displayed item changes
+  still counts toward the current limit unless it already opened.
+  Queue cleanup and page exit use `unseenOnly=true` so a late release
+  cannot cancel a promoted assignment. The server enforces capacity
   on every claim, including when a configuration refresh fails.
 - **Continuation.** After a decision the canvas stays mounted through
   acquisition and opening. The last picture keeps its framing and marks, including conversion
@@ -406,7 +410,9 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   only when the current pass is empty.
 - **Touchline.** Counts come from `GET /datasets/{id}/progress`, folding
   three or more workflows left together; a building read shows the previous
-  sample as updating.
+  sample as updating. Inspect, Annotate, Review and the Progress tab retry
+  incomplete scans every two seconds, even if a completion event arrived
+  before the first response. A ready result or access denial stops polling.
 
 Not present requires schema v4. On v3 the work bar and Inspector explain the
 upgrade, the picker option is disabled and `N` leaves the draft unchanged.

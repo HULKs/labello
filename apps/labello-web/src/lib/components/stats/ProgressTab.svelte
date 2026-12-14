@@ -13,12 +13,7 @@
 		remainingBuckets,
 		type BlockerRow
 	} from '#lib/stats/progress.js';
-	import {
-		progressInterval,
-		progressQuery,
-		rolloverInterval,
-		summaryQuery
-	} from '#lib/stats/queries.js';
+	import { progressQuery, rolloverInterval, summaryQuery } from '#lib/stats/queries.js';
 	import { formatCount, stats as copy } from '#lib/strings/en.js';
 	import { DataTable, type Column } from '#lib/components/ui/table/index.js';
 	import { RampSwatch } from '#lib/components/ui/touchline/index.js';
@@ -38,10 +33,7 @@
 	const shell = useShell();
 	const dataset = new DatasetView(shell, () => datasetId);
 
-	const progress = createQuery(() => ({
-		...progressQuery(api, dataset.userId, datasetId),
-		refetchInterval: (query) => progressInterval(query.state.data)
-	}));
+	const progress = createQuery(() => progressQuery(api, dataset.userId, datasetId));
 	const summary = createQuery(() => ({
 		...summaryQuery(api, dataset.userId, datasetId),
 		refetchInterval: rolloverInterval()

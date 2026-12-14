@@ -1,7 +1,6 @@
-import type { Query, QueryFunctionContext } from '@tanstack/svelte-query';
+import { queryOptions, type Query, type QueryFunctionContext } from '@tanstack/svelte-query';
 import { failureOf, statusOf, unwrap } from '#lib/api/errors.js';
 import type { LabelloApi } from '#lib/api/client.js';
-import type { DatasetProgress } from '#lib/api/contract.js';
 import { queryKeys } from '#lib/query.js';
 import { untilUtcMidnight } from './activity.js';
 
@@ -57,9 +56,14 @@ export function statsQuery<T>(
 }
 
 export function progressQuery(api: LabelloApi, userId: string, datasetId: string) {
-	return statsQuery(userId, datasetId, ['progress'], async (signal) =>
-		unwrap(await api.stats.progress(datasetId, signal))
-	);
+	return queryOptions({
+		...statsQuery(userId, datasetId, ['progress'], async (signal) =>
+			unwrap(await api.stats.progress(datasetId, signal))
+		),
+		// The completion notification can arrive before the first response.
+		// Every rail must also follow building or failed scans independently.
+		refetchInterval: ({ state }) => (state.data && state.data.status !== 'ready' ? 2_000 : false)
+	});
 }
 
 export function summaryQuery(
@@ -80,10 +84,4 @@ export function summaryQuery(
 /** Statistics revalidate on UTC rollover even when no event arrives. */
 export function rolloverInterval(): number {
 	return untilUtcMidnight(new Date());
-}
-
-/** Poll while the scan runs or failed; the stream announces later changes (docs/api.md). */
-export function progressInterval(progress: DatasetProgress | null | undefined): number | false {
-	if (!progress) return false;
-	return progress.status === 'ready' ? false : 2_000;
 }

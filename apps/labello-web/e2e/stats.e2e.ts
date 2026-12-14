@@ -68,6 +68,18 @@ test.describe('statistics', () => {
 		await expect(statistics(page).getByTestId('progress-headline')).toContainText('14');
 	});
 
+	for (const screen of ['annotate', 'review']) {
+		test(`refreshes the ${screen} rail until the scan completes with Statistics closed`, async ({
+			page
+		}) => {
+			await page.goto(`/datasets/robots/${screen}?scenario=statsBuilding`);
+			const rail = page.getByTestId('touchline');
+			await expect(rail).toHaveAccessibleName(/of 96 images fully labeled/);
+			await expect(rail).toHaveAccessibleName(/of 116 images fully labeled/, { timeout: 10_000 });
+			await expect(statistics(page)).toHaveCount(0);
+		});
+	}
+
 	test('keeps the last count while updating and explains a grown dataset', async ({ page }) => {
 		await page.goto('/datasets/robots/inspect?scenario=statsBuilding&stats=robots');
 		const dialog = statistics(page);
