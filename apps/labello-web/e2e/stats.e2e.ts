@@ -74,7 +74,10 @@ test.describe('statistics', () => {
 		await expect(
 			dialog.getByRole('status').filter({ hasText: 'Updating image counts' })
 		).toBeVisible();
-		await expect(dialog.getByTestId('progress-headline')).toContainText('of 116 images');
+		const headline = dialog.getByTestId('progress-headline');
+		await expect(headline).toContainText('of 96 images');
+		// Three building samples put the fourth read six seconds after the first.
+		await expect(headline).toContainText('of 116 images', { timeout: 10_000 });
 		await expect(dialog.getByTestId('denominator')).toHaveText(
 			/grew from 96 to 116 images, so the share of fully labeled images can drop/,
 			{ timeout: 10_000 }
