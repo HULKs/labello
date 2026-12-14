@@ -9,3 +9,15 @@ export async function openWorkInspector(page: Page) {
 	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 	await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
 }
+
+/** Every device draft write fails as a full disk would (fences still work). */
+export async function failDraftWrites(page: Page) {
+	await page.addInitScript(() => {
+		// eslint-disable-next-line @typescript-eslint/unbound-method -- called with its own receiver
+		const put = IDBObjectStore.prototype.put;
+		IDBObjectStore.prototype.put = function (this: IDBObjectStore, value, key) {
+			if (this.name === 'drafts') throw new DOMException('fixture quota', 'QuotaExceededError');
+			return put.call(this, value, key);
+		};
+	});
+}

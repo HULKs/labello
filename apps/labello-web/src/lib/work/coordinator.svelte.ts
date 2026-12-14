@@ -199,8 +199,8 @@ export interface DraftState {
 export interface StrandedInput {
 	discoveryAttempt?: DiscoveryAttempt;
 	/**
-	 * Unique and never reused: the record key plus a sequence number for
-	 * `takeover`, the record key and revision for `earlierSession`.
+	 * A device revision keeps its ID across suspension, commit and recovery.
+	 * Otherwise the ID includes a sequence number unique to the interruption.
 	 */
 	id: string;
 	origin: 'takeover' | 'earlierSession';
@@ -213,8 +213,12 @@ export interface StrandedInput {
 	generation?: string;
 	/** The input: geometry in an Objects pass, changes otherwise. */
 	geometry: WorkContent;
-	/** The device record an `earlierSession` entry shows. */
+	/** The exact device revision, including a write still in flight at interruption. */
 	device?: { key: string; revision: string };
+}
+
+function deviceEntryId(record: { key: string; revision: string }): string {
+	return `device:${record.key}:${record.revision}`;
 }
 
 /** Package 28's `BarrierState`: what a reload or sign-out would cost now. */
@@ -329,6 +333,10 @@ export interface WorkCoordinatorOptions {
 /** The writable item on screen: its lease target and latest revision. */
 interface Current {
 	session: number;
+	/** Bound when the item opens, even if a different account is active when a receipt arrives. */
+	slot?: DraftSlot;
+	writing?: { sequence: number; revision: string };
+	stranded?: { sequence: number; id: string };
 	discoveryAttempt?: DiscoveryAttempt;
 	discoveryReceipt?: string;
 	token: string;
@@ -355,6 +363,17 @@ interface Pending {
 	geometry: WorkContent;
 }
 
+type Opening = Pick<WorkspaceItem, 'assignmentId' | 'imageId'>;
+
+// When an Overview expires, its replacement can carry a new assignment ID.
+// Objects on one image can still have multiple distinct live leases.
+function consumed(entry: WorkspaceItem, opening: Opening): boolean {
+	return (
+		entry.assignmentId === opening.assignmentId ||
+		(entry.variant === 'overview' && entry.imageId === opening.imageId)
+	);
+}
+
 /**
  * One visit to a workflow, from activation to departure: the document's
  * workspace handle for it, the leases it took over, and its command lane.
@@ -368,7 +387,7 @@ interface Visit {
 	reserved: WorkspaceItem[];
 	limit: number;
 	/** The running refill. `again`: the queue was emptied since it last asked. */
-	refilling?: { again: boolean };
+	refilling?: { again: boolean; opened: Opening[] };
 	transferred: Map<string, string>;
 	/** Same-account takeovers can arrive before this visit learns of the lease. Null marks a replaced ID. */
 	taken: Map<string, string | null>;
@@ -1578,10 +1597,6 @@ export class WorkCoordinator {
 		};
 	}
 
-	#slot(current: Current): DraftSlot | undefined {
-		return this.#slotFor(current.selection, current.item);
-	}
-
 	/**
 	 * Offer every other device record of the displayed object for recovery:
 	 * records of other leases (another tab, an earlier visit, a crash
@@ -1589,7 +1604,7 @@ export class WorkCoordinator {
 	 * that matches the server content has nothing to recover and is skipped.
 	 */
 	async #recover(current: Current): Promise<void> {
-		const slot = this.#slot(current);
+		const slot = current.slot;
 		const draft = this.draft;
 		if (!slot || !draft) return;
 		let found: RecoverableDraft[];
@@ -1604,7 +1619,7 @@ export class WorkCoordinator {
 		if (draft.recovery !== 'skipped') draft.recovery = 'done';
 		const server = this.draft?.server;
 		const fresh = found.filter((record) => {
-			const id = `device:${record.key}:${record.revision}`;
+			const id = deviceEntryId(record);
 			if (this.#settled.has(id) || this.stranded.some((entry) => entry.id === id)) return false;
 			return !server || !sameContent(record.geometry, server);
 		});
@@ -1612,7 +1627,7 @@ export class WorkCoordinator {
 		this.stranded = [
 			...this.stranded,
 			...fresh.map((record): StrandedInput => ({
-				id: `device:${record.key}:${record.revision}`,
+				id: deviceEntryId(record),
 				origin: 'earlierSession',
 				selection: { ...current.selection },
 				imageId: slot.target.imageId,
@@ -1749,6 +1764,7 @@ export class WorkCoordinator {
 		}
 		const current: Current = {
 			session: this.#session,
+			slot: this.#slotFor(selection, item),
 			token,
 			selection,
 			item,
@@ -1770,7 +1786,7 @@ export class WorkCoordinator {
 		}
 		const found = itemContent(item, kindOf(selection));
 		if (!found) return;
-		const slot = checkedEmpty && this.#slot(current);
+		const slot = checkedEmpty && current.slot;
 		const clean = slot && draftKey(slot.owner, slot.target) === checkedEmpty;
 		this.draft = {
 			assignmentId: item.assignmentId,
@@ -1827,9 +1843,11 @@ export class WorkCoordinator {
 	 */
 	async #refill(visit: Visit, selection: WorkflowSelection, shown: WorkspaceItem): Promise<void> {
 		if (this.#away || visit.refilling || !visit.token || shown.editor?.history.forward) return;
-		const refilling = (visit.refilling = { again: false });
+		const refilling: NonNullable<Visit['refilling']> = { again: false, opened: [] };
+		visit.refilling = refilling;
 		try {
 			while (this.#visit === visit && visit.reserved.length < visit.limit) {
+				refilling.opened.length = 0;
 				const held = visit.reserved.map((entry) => entry.assignmentId);
 				const onScreen = this.#current?.item.assignmentId;
 				const result = await this.#api.acquireWork({
@@ -1844,25 +1862,21 @@ export class WorkCoordinator {
 					excludedAssignmentIds: onScreen ? [onScreen, ...held] : held
 				});
 				if (this.#visit !== visit) return;
-				// A confirmation can display this very reservation before its reply
-				// arrives. Ask with the current exclusions so the server returns it
-				// only if it is still unseen, even after several fast decisions.
+				// Several decisions can promote reservations while a reply is in flight.
+				// Account for this exact lease even if the new queue is already full.
 				const current = this.#current?.item;
-				if (!this.#away && current && onScreen !== current.assignmentId) {
-					if (current.editor?.history.forward) return;
+				const history = current?.editor?.history.forward;
+				const item =
+					result.ok && result.value.outcome === 'claimed' ? result.value.item : undefined;
+				if (!item || refilling.opened.some((opening) => consumed(item, opening))) {
+					const advanced = current && onScreen !== current.assignmentId;
+					if ((!refilling.again && !advanced) || this.#away || history) return;
 					refilling.again = false;
 					continue;
 				}
-				if (!result.ok || result.value.outcome !== 'claimed') {
-					if (!refilling.again || this.#away) return;
-					refilling.again = false;
-					continue;
-				}
-				const { item } = result.value;
-				// The item may have opened, or been listed, while this was answered.
-				const known = [this.#current?.item.assignmentId, ...held].includes(item.assignmentId);
+				const known = [current?.assignmentId, ...held].includes(item.assignmentId);
 				if (!item.writable || known || takenElsewhere(visit, item)) return;
-				if (this.#away && !this.#openingOverview()) {
+				if ((this.#away || history) && !this.#openingOverview()) {
 					this.#releaseAhead(visit.token, selection, [item]);
 					return;
 				}
@@ -1881,16 +1895,12 @@ export class WorkCoordinator {
 			this.upcoming = this.#away ? [] : reserved.map((entry) => entry.imageId);
 	}
 
-	#consumeReservation(item: Pick<WorkspaceItem, 'assignmentId' | 'imageId'>): void {
-		// If an Overview expired, its replacement can carry a new assignment ID.
-		// Objects on one image can still have multiple distinct live leases.
+	#consumeReservation(item: Opening): void {
+		const visit = this.#visit;
+		visit.refilling?.opened.push({ assignmentId: item.assignmentId, imageId: item.imageId });
 		this.#list(
-			this.#visit,
-			this.#visit.reserved.filter(
-				(entry) =>
-					entry.assignmentId !== item.assignmentId &&
-					(entry.variant !== 'overview' || entry.imageId !== item.imageId)
-			)
+			visit,
+			visit.reserved.filter((entry) => !consumed(entry, item))
 		);
 	}
 
@@ -1971,7 +1981,7 @@ export class WorkCoordinator {
 	 * chooses (D12).
 	 */
 	async #protect(current: Current, draft: DraftState): Promise<void> {
-		const slot = this.#slot(current);
+		const slot = current.slot;
 		if (!slot) return;
 		draft.protection = 'reading';
 		let stored: DraftRecord | undefined;
@@ -1991,7 +2001,7 @@ export class WorkCoordinator {
 		draft.deviceRevision = stored.revision;
 		if (sameContent(geometry, draft.server)) return;
 		if (stored.discoveryAttempt) {
-			const id = `device:${stored.key}:${stored.revision}`;
+			const id = deviceEntryId(stored);
 			if (!this.stranded.some((entry) => entry.id === id))
 				this.stranded = [
 					...this.stranded,
@@ -2029,13 +2039,20 @@ export class WorkCoordinator {
 	#strandUnsaved(current: Current): boolean {
 		const draft = this.draft;
 		if (!draft || !unsaved(draft)) return false;
-		const slot = this.#slot(current);
+		const slot = current.slot;
 		if (!slot) return false;
-		this.#strands += 1;
+		const key = draftKey(slot.owner, slot.target);
+		const device =
+			current.writing?.sequence === draft.sequence
+				? { key, revision: current.writing.revision }
+				: undefined;
+		const id = device ? deviceEntryId(device) : `${key}#${++this.#strands}`;
+		current.stranded = { sequence: draft.sequence, id };
 		this.stranded = [
 			...this.stranded,
 			{
-				id: `${draftKey(slot.owner, slot.target)}#${this.#strands}`,
+				id,
+				device,
 				origin: 'takeover',
 				selection: { ...current.selection },
 				imageId: slot.target.imageId,
@@ -2253,7 +2270,16 @@ export class WorkCoordinator {
 		if (onScreen()) draft.serverStatus = 'saving';
 		this.#carrying += 1;
 		const result = await this.#api.workCommand(pending.body).finally(() => (this.#carrying -= 1));
-		if (current.session !== this.#session) return;
+		if (current.session !== this.#session) {
+			// The old answer may settle its own edit, never the replacement visit.
+			if (
+				result.ok &&
+				result.value.outcome === 'committed' &&
+				result.value.receipt.operationId === pending.body.operationId
+			)
+				void this.#discardDeviceRecord(current, draft, pending.sequence);
+			return;
+		}
 		if (current.pendingSave === pending) current.pendingSave = undefined;
 		if (result.ok && result.value.outcome === 'committed') {
 			current.stale = true;
@@ -2363,7 +2389,7 @@ export class WorkCoordinator {
 	}
 
 	async #writeLoop(current: Current, draft: DraftState): Promise<void> {
-		const slot = this.#slot(current);
+		const slot = current.slot;
 		const source = editSource(current.item);
 		if (!slot) return;
 		this.#writing = true;
@@ -2396,6 +2422,7 @@ export class WorkCoordinator {
 					...(current.discoveryAttempt && { discoveryAttempt: current.discoveryAttempt })
 				};
 				draft.device = 'writing';
+				current.writing = { sequence, revision: record.revision };
 				try {
 					await this.#store().write(record);
 				} catch {
@@ -2405,12 +2432,18 @@ export class WorkCoordinator {
 						this.#retryDeviceLater(current, draft);
 					}
 					break;
+				} finally {
+					current.writing = undefined;
 				}
+				// Complete bookkeeping for the original lease before retiring its writer.
+				// The interrupted edit and this device record are now the same recovery entry.
+				draft.deviceRevision = record.revision;
+				draft.deviceSequence = sequence;
+				if (current.stranded?.id === deviceEntryId(record))
+					this.#settleRecovery(current.stranded.id, 'device');
 				if (current.session !== this.#session) break;
 				this.#deviceAttempts = 0;
 				draft.device = 'idle';
-				draft.deviceRevision = record.revision;
-				if (sequence > draft.deviceSequence) draft.deviceSequence = sequence;
 			} while (this.#writeAgain || unsaved(draft));
 		} finally {
 			this.#writing = false;
@@ -2432,6 +2465,18 @@ export class WorkCoordinator {
 		);
 	}
 
+	#settleRecovery(id: string, saved: 'device' | 'server'): void {
+		function settle(entries: StrandedInput[]): StrandedInput[] {
+			if (!entries.some((entry) => entry.id === id)) return entries;
+			if (saved === 'server') return entries.filter((entry) => entry.id !== id);
+			return entries.map((entry) =>
+				entry.id === id ? { ...entry, origin: 'earlierSession' } : entry
+			);
+		}
+		this.stranded = settle(this.stranded);
+		this.#interrupted = settle(this.#interrupted);
+	}
+
 	/**
 	 * Delete the device record once its writes finish, if it is still the one
 	 * last written and holds nothing newer than edit generation `covers`.
@@ -2442,20 +2487,25 @@ export class WorkCoordinator {
 	async #discardDeviceRecord(
 		current: Current,
 		draft: DraftState | undefined,
-		covers = Number.POSITIVE_INFINITY
+		covers = draft?.sequence ?? 0
 	): Promise<boolean> {
-		const slot = this.#slot(current);
+		const slot = current.slot;
+		if (!slot || !draft) return true;
+		if (current.stranded && current.stranded.sequence <= covers)
+			this.#settleRecovery(current.stranded.id, 'server');
 		await this.#deviceIdle();
-		if (current.session !== this.#session || !slot || !draft) return true;
-		if (draft.sequence > covers || draft.deviceSequence > covers) return false;
+		if (draft.deviceSequence > covers) return false;
 		const revision = draft.deviceRevision;
-		if (!revision) return true;
-		try {
-			await this.#store().remove(draftKey(slot.owner, slot.target), revision);
-		} catch {
-			// The record ages out; restoring checks it against the server first.
+		if (revision) {
+			const key = draftKey(slot.owner, slot.target);
+			try {
+				await this.#store().remove(key, revision);
+			} catch {
+				// The record ages out. Restoring checks it against the server first.
+			}
+			this.#settleRecovery(deviceEntryId({ key, revision }), 'server');
 		}
-		return true;
+		return draft.sequence <= covers;
 	}
 
 	#confirmIntent(
@@ -2770,8 +2820,17 @@ export class WorkCoordinator {
 			});
 		}
 		const result = await this.#api.workCommand(body).finally(() => (this.#carrying -= 1));
-		if (current.session !== this.#session) return;
 		const outcome = result.ok ? result.value : undefined;
+		if (current.session !== this.#session) {
+			if (
+				(outcome?.outcome === 'confirmed' ||
+					outcome?.outcome === 'reviewed' ||
+					(outcome?.outcome === 'committed' && body.intent.kind === 'skip')) &&
+				outcome.receipt.operationId === body.operationId
+			)
+				void this.#discardDeviceRecord(current, draft, current.confirmCovers);
+			return;
+		}
 		if (
 			current.discoveryAttempt?.operationId === body.operationId &&
 			outcome?.outcome === 'committed'

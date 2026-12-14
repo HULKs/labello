@@ -757,6 +757,68 @@ describe('work coordinator: device drafts and saves', () => {
 		await vi.waitFor(() => expect(store.get(key())).toBeUndefined());
 	});
 
+	it.each(['server', 'device', 'both'])(
+		'retires only the acknowledged revision across suspension (delayed response from %s)',
+		async (last) => {
+			const controls = createScenarioControls();
+			const time = manualTime();
+			const { work, store } = coordinator(scenarioApi('claimed', [], controls), {
+				scheduler: time.scheduler
+			});
+			begin(work);
+			await ready(work);
+			controls.holdSaves = last !== 'device';
+			if (last !== 'server') store.hold();
+			work.edit(shown(work), moved);
+			time.fire(serverSaveDelay);
+			await vi.waitFor(() => expect(controls.committedSaves()).toBe(1));
+			if (last === 'device') await vi.waitFor(() => expect(saveState(work.draft)).toBe('server'));
+			work.suspend();
+			work.follow(scenarioSelection, owner);
+			store.release();
+			controls.releaseSaves();
+			await vi.waitFor(() => expect(store.calls).toContain('remove'));
+			expect(store.get(key())).toBeUndefined();
+			expect(work.stranded).toHaveLength(0);
+			expect(work.hasUnsavedInput).toBe(false);
+			expect(work.view.kind).toBe('idle');
+		}
+	);
+
+	it.each(['keep', 'discard', 'discard early', 'edit again'])(
+		'reconciles an unacknowledged write across access loss and takeover (%s)',
+		async (action) => {
+			const { work, store } = coordinator(scenarioApi('claimed'));
+			begin(work);
+			await ready(work);
+			store.hold();
+			work.edit(shown(work), moved);
+			if (action === 'edit again') work.edit(shown(work), movedAgain);
+			work.follow(scenarioSelection, owner, false);
+			expect(work.stranded).toHaveLength(0);
+			work.follow(scenarioSelection, owner);
+			const [entry] = work.stranded;
+			expect(entry?.geometry).toEqual(action === 'edit again' ? movedAgain : moved);
+			expect(work.hasUnsavedInput).toBe(true);
+			if (action === 'discard early') work.discardStranded([entry!.id]);
+			store.release();
+			await vi.waitFor(() => expect(work.busy).toBe(false));
+			if (action === 'discard') work.discardStranded([entry!.id]);
+			work.start(scenarioSelection);
+			await settled(work, 'readOnly');
+			work.takeOver(shown(work)!);
+			await ready(work);
+			if (action === 'edit again') {
+				expect(work.stranded.map((e) => e.geometry)).toEqual([movedAgain, moved]);
+				expect(work.hasUnsavedInput).toBe(true);
+			} else {
+				expect(work.stranded.map((e) => e.geometry)).toEqual(action === 'keep' ? [moved] : []);
+				expect(work.hasUnsavedInput).toBe(false);
+			}
+			expect(contentOf(store.get(key()))).toEqual(action.startsWith('discard') ? undefined : moved);
+		}
+	);
+
 	it('does not recreate a synced record when an overdue device retry fires', async () => {
 		const time = manualTime();
 		const { work, store } = coordinator(scenarioApi('claimed'), { scheduler: time.scheduler });

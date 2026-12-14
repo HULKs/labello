@@ -404,6 +404,33 @@ describe('items reserved ahead', () => {
 		}
 	);
 
+	it.each(['annotation', 'review'] as const)(
+		'accounts for the late %s reservation when promotion fills a smaller queue',
+		async (overview) => {
+			let answer = () => {};
+			const until = new Promise<void>((resolve) => (answer = resolve));
+			const { work, log, seen, ready } = await open({
+				overview,
+				displayed: true,
+				size: 3,
+				delay: { item: 3, until }
+			});
+			expect(work.upcoming).toEqual(['image-1', 'image-2']);
+			work.confirm(seen());
+			await ready(1);
+			const current = seen();
+			await work.resizeQueue(current.selection, 1);
+			answer();
+			await vi.waitFor(() =>
+				expect(log.filter((line) => line.startsWith('release'))).toEqual(['release assignment-3'])
+			);
+			expect(work.upcoming).toEqual(['image-2']);
+			expect(seen()).toEqual(current);
+			work.pageHidden();
+			expect(log.at(-1)).toBe('release assignment-2 keepalive');
+		}
+	);
+
 	it('returns a surplus reservation that arrives after the queue shrinks', async () => {
 		let answer = () => {};
 		const until = new Promise<void>((resolve) => (answer = resolve));

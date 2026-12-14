@@ -1,3 +1,4 @@
+import { failDraftWrites } from '../work';
 import { expectBoxLeft, nudgeBox } from '../box';
 import { takeoverDataset } from './upgraded';
 import { expect, test, type Page, type Route } from '@playwright/test';
@@ -350,18 +351,6 @@ async function suppressBroadcast(page: Page) {
 	});
 }
 
-/** Every device draft write fails as a full disk would (fences still work). */
-async function failDraftWrites(page: Page) {
-	await page.addInitScript(() => {
-		// eslint-disable-next-line @typescript-eslint/unbound-method -- called with its own receiver
-		const put = IDBObjectStore.prototype.put;
-		IDBObjectStore.prototype.put = function (this: IDBObjectStore, value, key) {
-			if (this.name === 'drafts') throw new DOMException('fixture quota', 'QuotaExceededError');
-			return put.call(this, value, key);
-		};
-	});
-}
-
 /** The box `x` of every draft record on this device, whatever its key. */
 function deviceBoxes(page: Page): Promise<number[]> {
 	return page.evaluate(
@@ -628,6 +617,34 @@ test('revoking access during a volatile edit suspends work without saving or lea
 	const discard = stranded(page).getByRole('button', { name: 'Discard my changes' });
 	await expect(discard).toBeFocused();
 	await expect(discard).toBeInViewport();
+});
+
+test('a late save receipt clears its device revision after access is restored', async ({
+	page,
+	context
+}) => {
+	const datasetId = uniqueDataset('late-receipt');
+	await signInAndSeed(page, datasetId);
+	await startLabeling(page, datasetId);
+	await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
+	const sibling = await context.newPage();
+	await sibling.goto('/datasets');
+	const held = await holdSaves(page);
+	await nudgeBox(page);
+	await expect.poll(held.committed).toBe(1);
+	await expect.poll(() => deviceBoxes(page)).toEqual([25.6]);
+
+	await setRoles(sibling, datasetId, ['reviewer', 'data_admin']);
+	await expect(page.getByRole('heading', { name: /Annotate isn’t open to you/ })).toBeVisible();
+	await setRoles(sibling, datasetId, ['annotator', 'reviewer', 'data_admin']);
+	const start = page.getByRole('main').getByRole('button', { name: 'Start labeling' });
+	await expect(start).toBeVisible();
+	held.release();
+	await expect.poll(() => deviceBoxes(page)).toEqual([]);
+	await start.click();
+	await page.getByRole('button', { name: 'Take over' }).click();
+	await expectBoxLeft(page, 410);
+	await expect(stranded(page)).toHaveCount(0);
 });
 
 test('availability outages allow edits but a current role denial suspends the editor', async ({
