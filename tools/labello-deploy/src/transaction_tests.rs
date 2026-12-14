@@ -895,3 +895,67 @@ fn recover_on_each_side_of_both_durable_barriers() {
         }
     }
 }
+
+#[test]
+fn cutover_passes_one_immutable_mapping_plan_to_the_candidate() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let setup = Setup::new(true);
+    setup.receive("request-1");
+    let manager = setup.manager();
+    let mut journal = manager.load_journal("request-1").unwrap();
+    journal.previous_release = Some("v0.1.0".into());
+    let root = &setup.root;
+    let manifest = ReleaseManifest {
+        schema_version: MANIFEST_SCHEMA,
+        source_commit: COMMIT.into(),
+        release_tag: "v0.1.0".into(),
+        max_dataset_schema: 3,
+        files: Vec::new(),
+    };
+    fs::write(
+        root.join("releases/v0.1.0").join(MANIFEST_NAME),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+    fs::create_dir(root.join("config/mappings")).unwrap();
+    let plan = root.join("config/mappings/poses.json");
+    fs::write(
+        &plan,
+        br#"[{"task":"t","image":"a","revision":"r"},{"task":"t","image":"b","revision":"r"}]"#,
+    )
+    .unwrap();
+    manager.publish_configuration(&journal).unwrap();
+    fs::remove_file(plan).unwrap();
+    let reader = root
+        .join("bin/replay")
+        .join(COMMIT)
+        .join("labello-replay-capture");
+    let candidate = root.join("candidate");
+    let operator = candidate.join("server/labello-upgrade");
+    for bin in [&reader, &operator] {
+        fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        fs::write(
+            bin,
+            br#"#!/bin/sh
+set -eu
+case "$1" in
+  map-plan)
+    test "$3" = "${2%/data/*}/configurations/v1.2.3/mappings/poses.json"
+    test -s "$3"
+    mkdir "$2/mapped"
+    ;;
+  map) exit 1 ;;
+  activate) test -d "$2/mapped" ;;
+esac
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(bin, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    fs::create_dir(root.join("data/poses")).unwrap();
+    manager
+        .upgrade_datasets(&journal, &candidate, &BTreeMap::from([("poses".into(), 3)]))
+        .unwrap();
+    assert!(root.join("data/poses/mapped").exists());
+}

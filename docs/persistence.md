@@ -267,6 +267,15 @@ Rehearsal recomputes the changes from the baseline and checks the journal and
 resulting configuration, including the historical reviewer-corrections flag.
 To roll back, restore the whole stopped datasets root from the verified backup.
 
+The journal stores one operator choice for each ambiguous task and image.
+`map` records an individual decision. `map-plan` checks the complete
+[approved plan](deployment.md#stage-and-rehearse-a-release) against the sealed report, the selected
+layout and any earlier choices under the same offline lock. It publishes
+all new decisions in a single journal replacement only after validation.
+An interrupted run can repeat the plan in any order. Identical choices
+are accepted and conflicting choices leave the journal unchanged.
+Historical geometry keeps its recorded representation.
+
 After the color checkpoint and the last required operator mapping, the upgrader
 stages one v4 event suffix for each image with legacy work, correction export
 decisions, missing-object evidence or accepted prediction provenance. The

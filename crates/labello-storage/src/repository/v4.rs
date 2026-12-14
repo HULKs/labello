@@ -52,6 +52,15 @@ struct ColourJournal {
     complete: bool,
 }
 
+/// An explicit operator choice for one ambiguous task and image in a v4 report.
+#[derive(Clone, Debug)]
+pub struct PoseMappingChoice {
+    pub task: TaskId,
+    pub image: ImageId,
+    pub revision: String,
+    pub slots: BTreeMap<String, Option<String>>,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct OperatorMapping {
     target: Option<labello_domain::TemplatePin>,
@@ -124,6 +133,43 @@ impl Journal {
         Ok(())
     }
 
+    fn seal_mapping(
+        &mut self,
+        config: &DatasetConfig,
+        choice: PoseMappingChoice,
+    ) -> StorageResult<bool> {
+        let PoseMappingChoice {
+            task,
+            image,
+            revision,
+            slots,
+        } = choice;
+        let pin = config
+            .pose_templates
+            .get(&task)
+            .and_then(|h| h.revisions.first())
+            .map(TemplateRevision::pin)
+            .transpose()?;
+        if pin
+            .as_ref()
+            .map_or("historical-only", |p| p.revision.as_str())
+            != revision
+        {
+            return Err(invalid("target differs from the selected layout"));
+        }
+        let mapping = OperatorMapping { target: pin, slots };
+        self.validate_mapping(config, &task, &image, &mapping)?;
+        let choices = self.mappings.entry(task).or_default();
+        if choices.get(&image) == Some(&mapping) {
+            return Ok(false);
+        }
+        if self.phase == Phase::Active || choices.contains_key(&image) {
+            return Err(invalid("mapping already sealed"));
+        }
+        choices.insert(image, mapping);
+        Ok(true)
+    }
+
     fn validate_mappings(&self, config: &DatasetConfig) -> StorageResult<()> {
         for (task, images) in &self.mappings {
             for (image, choice) in images {
@@ -138,7 +184,7 @@ impl Journal {
                     .is_some_and(|choices| choices.contains_key(image))
                 {
                     return Err(invalid(
-                        "unresolved pose mappings; run map for each reported task/image",
+                        "unresolved pose mappings. Run map-plan or map each reported task and image",
                     ));
                 }
             }
@@ -908,44 +954,58 @@ impl DatasetRepository {
         revision: &str,
         slots: BTreeMap<String, Option<String>>,
     ) -> StorageResult<()> {
+        let choice = PoseMappingChoice {
+            task,
+            image,
+            revision: revision.to_owned(),
+            slots,
+        };
+        self.apply_v4_choices(vec![choice], false).await
+    }
+
+    /// Check the entire stopped-copy plan before publishing any new choice.
+    /// A retry must agree with every mapping already sealed by either command.
+    pub async fn map_v4_plan(&self, choices: Vec<PoseMappingChoice>) -> StorageResult<()> {
+        self.apply_v4_choices(choices, true).await
+    }
+
+    async fn apply_v4_choices(
+        &self,
+        choices: Vec<PoseMappingChoice>,
+        complete_plan: bool,
+    ) -> StorageResult<()> {
         let mut journal = self
             .v4_journal()
             .await?
             .ok_or_else(|| invalid("upgrade required"))?;
-        if journal.phase < Phase::Verified
-            || !journal
+        if journal.phase < Phase::Verified {
+            return Err(invalid("expected a verified upgrade"));
+        }
+        if complete_plan {
+            let expected: usize = journal
                 .report
                 .ambiguous_images
-                .get(&task)
-                .is_some_and(|images| images.contains(&image))
-        {
-            return Err(invalid("expected a verified ambiguous task and image"));
+                .values()
+                .map(BTreeSet::len)
+                .sum();
+            let unique = choices
+                .iter()
+                .map(|c| (&c.task, &c.image))
+                .collect::<BTreeSet<_>>();
+            if choices.len() != expected || unique.len() != expected {
+                return Err(invalid(
+                    "expected one mapping for every ambiguous task and image",
+                ));
+            }
         }
         let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
-        let pin = config
-            .pose_templates
-            .get(&task)
-            .and_then(|h| h.revisions.first())
-            .map(TemplateRevision::pin)
-            .transpose()?;
-        if pin
-            .as_ref()
-            .map_or("historical-only", |p| p.revision.as_str())
-            != revision
-        {
-            return Err(invalid("target differs from the selected layout"));
+        let mut changed = false;
+        for choice in choices {
+            changed |= journal.seal_mapping(&config, choice)?;
         }
-        let mapping = OperatorMapping { target: pin, slots };
-        journal.validate_mapping(&config, &task, &image, &mapping)?;
-        let choices = journal.mappings.entry(task).or_default();
-        if choices.get(&image) == Some(&mapping) {
-            return self.migrate_work(&mut journal).await;
+        if changed {
+            record_phase(&self.v4_directory().join(JOURNAL), &journal).await?;
         }
-        if journal.phase == Phase::Active || choices.contains_key(&image) {
-            return Err(invalid("mapping already sealed"));
-        }
-        choices.insert(image, mapping);
-        record_phase(&self.v4_directory().join(JOURNAL), &journal).await?;
         self.migrate_work(&mut journal).await
     }
 

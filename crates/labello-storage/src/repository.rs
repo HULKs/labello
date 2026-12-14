@@ -47,7 +47,7 @@ mod ordered;
 mod snapshots;
 mod timeline;
 mod v4;
-pub use v4::ReplayReport;
+pub use v4::{PoseMappingChoice, ReplayReport};
 
 use cache::AssignmentAvailabilityCache;
 #[cfg(test)]

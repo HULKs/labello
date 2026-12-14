@@ -497,6 +497,13 @@ any mismatch. A mismatch during migration or before admission blocks release.
    after an interruption. If `historical_slots` lists names for the pair,
    supply a JSON file mapping every listed name to a distinct target slot ID
    or `null` to retire it, for example `{"nose":"snout","old-tip":null}`.
+   To rehearse the complete set of approved choices together, run
+   `labello-upgrade map-plan CANDIDATE_DATASET PLAN_JSON` after `upgrade`.
+   Use the deployment plan format below and include every ambiguous pair,
+   even when a previous `map` command has already sealed a choice. The
+   operator validates the full set before recording any new choices. After
+   an interruption, repeat the same plan and check that `work.complete` is
+   true. This step leaves writer admission to `activate`.
    The journal retains the choices for future conversion. If the layout is unsuitable,
    keep the dataset offline. To correct a sealed choice, restart on a fresh
    clone of the verified backup. Historical geometry keeps its original encoding.
@@ -604,9 +611,19 @@ For datasets with ambiguous pose history, the data owner must approve the
 mapping on a stopped copy first. Put those choices in
 `config/mappings/<dataset-id>.json` before receipt. Each element of this JSON
 array has string fields `task`, `image`, and `revision`, plus an optional
-`slots` object mapping historical names to target IDs or null. The worker
-uses the immutable configuration generation and delegates validation to the
-offline operator.
+`slots` object mapping historical names to target IDs or null. Include exactly
+one entry per task and image in `ambiguous_images`, including images outside
+the current index. Use the reported revision digest or `historical-only`
+for a retired task. List each historical name once. Each retained name must
+map to a distinct slot in the selected revision. Omit `slots` only if no
+names were recorded. Duplicate pairs, repeated names, extra fields and
+choices that conflict with an earlier decision stop the upgrade.
+
+Use the same approved file for rehearsal and receipt. The worker reads
+the immutable configuration generation and calls the candidate operator's
+`map-plan` once per dataset with a plan. Install a deployment manager and
+upgrade operator that both support this command. A missing plan leaves any
+unresolved choices blocking activation.
 
 Feed the staged directory as a tar stream to the rehearsal guest's
 `labello-deploy receive REQUEST_ID`. Behind maintenance, the worker verifies
