@@ -558,10 +558,16 @@ export class WorkCoordinator {
 		return this.#getWorkScope() === token;
 	}
 
-	/** Associate an availability read with the work exposed when the request starts. */
-	workspaceFor(owner: string, datasetId: string, kind: WorkKind): string | undefined {
+	/** Bind a membership or role read to the work exposed when the request starts. */
+	workspaceFor(owner: string | undefined, datasetId: string, kind?: WorkKind): string | undefined {
 		const route = this.#route;
-		if (owner !== this.#owner || !route || route.datasetId !== datasetId || kindOf(route) !== kind)
+		if (
+			!owner ||
+			owner !== this.#owner ||
+			!route ||
+			route.datasetId !== datasetId ||
+			(kind && kindOf(route) !== kind)
+		)
 			return undefined;
 		return this.#getWorkScope();
 	}

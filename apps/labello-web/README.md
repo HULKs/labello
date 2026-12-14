@@ -271,12 +271,15 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
 - **Interrupted work.** A session announcement or loss of access on the
   current workflow stops the visit without sending a final save or leave.
   A 401 or 403 on a request bound to the current workspace also discards
-  cached and pending grants. This includes an availability read for that
-  owner, dataset and role during a visit or while recovery entries are visible
-  before Start, including the first check after going Back to interrupted
-  work. The shell checks `GET /me` and `GET /datasets`
-  again and offers **Retry** if a read fails. A denial from a retired
-  workspace cannot interrupt the current visit.
+  cached and pending grants. The client binds role-specific availability
+  and dataset membership reads (schema, reasons, submitters and scoped
+  Statistics) to the current visit or visible recovery entries at request
+  time. This includes the first check after going Back to interrupted work
+  before Start. The shell checks `GET /me` and `GET /datasets` again and
+  offers **Retry** if a read fails. A cancelled read, a denial from a
+  retired workspace or a Statistics read for another dataset cannot
+  interrupt the current visit. A temporary outage alone leaves the
+  current visit available.
   Until access is confirmed, the shell hides the workspace and recovery
   entries and keeps the unload warning for edits saved nowhere. If the
   same owner regains access to that workflow, those edits and earlier

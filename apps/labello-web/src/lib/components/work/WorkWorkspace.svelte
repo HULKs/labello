@@ -174,7 +174,6 @@
 			() => datasetId,
 			() => feedbackImage,
 			() => kind,
-			(owner) => work.workspaceFor(owner, datasetId, kind),
 			// The picker rechecks while no item is on screen.
 			() => {
 				const shows = work.viewFor(selection).kind;
@@ -1191,7 +1190,7 @@
 		<div class="flex min-w-0 flex-1 flex-col">
 			<!-- Equal side tracks keep the heading on the image axis even when the tool counts differ. -->
 			<div
-				class="flex min-h-14 shrink-0 flex-wrap items-center justify-between border-b border-lb-rule bg-lb-surface px-1 py-1 sm:grid sm:grid-cols-[11rem_minmax(0,1fr)_11rem] sm:px-2 sm:py-0 [&_button]:relative [&_button]:z-10"
+				class="work-image-bar flex min-h-14 shrink-0 flex-wrap items-center justify-between border-b border-lb-rule bg-lb-surface px-1 py-1 sm:grid sm:grid-cols-[11rem_minmax(0,1fr)_11rem] sm:px-2 sm:py-0 [&_button]:relative [&_button]:z-10"
 				data-testid="image-bar"
 			>
 				{#if selection}
@@ -1673,16 +1672,13 @@
 	}
 
 	@media (height < 480px) and (width < 600px) {
-		.work-heading {
-			display: grid;
-			grid-template-columns: auto minmax(0, max-content);
-			align-items: baseline;
-			justify-content: center;
-			column-gap: 0.5rem;
+		.work-image-bar {
+			padding-block: 0;
 		}
 
-		.work-heading [role='note'] {
-			grid-column: 1 / -1;
+		.work-heading h1,
+		.work-heading p {
+			line-height: 1.125;
 		}
 
 		/* Fit seven 44 px controls before wrapping the pose toolbar. */

@@ -59,6 +59,8 @@ export interface LabelloApiOptions {
 	 * the shell can revalidate who is signed in. Never receives the request.
 	 */
 	onUnauthorized?: (failure: ApiFailure) => void;
+	/** The current visit or recovery for this dataset when a member read starts. */
+	workspaceFor?: (datasetId: string, kind?: WorkKind) => string | undefined;
 	/** Handles 401 and 403 for a bound work request in place of the general 401 hook. */
 	onWorkDenied?: (workspaceToken: string) => void;
 }
@@ -98,15 +100,18 @@ export interface LabelloApi extends Administration, Resources {
 	workAvailability(
 		datasetId: string,
 		kind: WorkKind,
-		signal?: AbortSignal,
-		workspaceToken?: string
+		signal?: AbortSignal
 	): Promise<ApiResult<WorkAvailability>>;
 	/** Kind and conversion descriptors; the editor registry resolves against them. */
 	capabilities(): Promise<ApiResult<CapabilityManifest>>;
 	/** Classes and workflows of a dataset, for any member (legacy route; see `dataset-schema.ts`). */
-	datasetSchema(datasetId: string): Promise<ApiResult<DatasetSchema>>;
+	datasetSchema(datasetId: string, signal?: AbortSignal): Promise<ApiResult<DatasetSchema>>;
 	/** Why an image's work came back (legacy route; see `reasons.ts`). */
-	workflowReasons(datasetId: string, imageId: string): Promise<ApiResult<WorkflowReason[]>>;
+	workflowReasons(
+		datasetId: string,
+		imageId: string,
+		signal?: AbortSignal
+	): Promise<ApiResult<WorkflowReason[]>>;
 }
 
 const unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -144,9 +149,9 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 	const baseUrl = options.baseUrl ?? '/api';
 	const send = options.fetch ?? ((request: Request) => globalThis.fetch(request));
 	/** A read of a route outside the generated contract, in `openapi-fetch`'s shape. */
-	async function legacyGet(path: string): Promise<Exchange> {
+	async function legacyGet(path: string, signal?: AbortSignal): Promise<Exchange> {
 		const response = await send(
-			new Request(`${baseUrl}${path}`, { credentials: 'same-origin', cache: 'no-store' })
+			new Request(`${baseUrl}${path}`, { credentials: 'same-origin', cache: 'no-store', signal })
 		);
 		const body: unknown = await response.json().catch(() => undefined);
 		return response.ok ? { data: body, response } : { error: body, response };
@@ -168,6 +173,19 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 			}
 		}
 		return result;
+	}
+
+	// A member read can be the first indication of lost access. Match its
+	// dataset (and role for availability) when issuing the request. A later
+	// response must never suspend a different visit or another account.
+	function watchRead<T>(
+		pending: Promise<ApiResult<T>>,
+		datasetId?: string | null,
+		signal?: AbortSignal,
+		kind?: WorkKind
+	) {
+		const visit = datasetId ? options.workspaceFor?.(datasetId, kind) : undefined;
+		return watched(pending, visit, signal);
 	}
 
 	return {
@@ -222,7 +240,7 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 				body.selection.workspaceToken
 			),
 		reviewSubmitters: (dataset_id, image_id, signal) =>
-			watched(
+			watchRead(
 				settle(
 					() =>
 						client.GET('/datasets/{dataset_id}/images/{image_id}/review-submitters', {
@@ -230,15 +248,17 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 							signal
 						}),
 					(value) => decodeReviewSubmitters(value, image_id)
-				)
+				),
+				dataset_id,
+				signal
 			),
 		queueChoices: (body) =>
 			watched(
 				settle(() => client.POST('/work/queue-choices', { body }), decodeQueueChoices),
 				body.selection.workspaceToken
 			),
-		workAvailability: (dataset_id, kind, signal, workspaceToken) =>
-			watched(
+		workAvailability: (dataset_id, kind, signal) =>
+			watchRead(
 				settle(
 					() =>
 						client.GET('/datasets/{dataset_id}/work-availability', {
@@ -247,25 +267,34 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 						}),
 					decodeWorkAvailability
 				),
-				workspaceToken,
-				signal
+				dataset_id,
+				signal,
+				kind
 			),
 		capabilities: () => settle(() => client.GET('/capabilities'), decodeCapabilities),
-		datasetSchema: (datasetId) =>
-			watched(
-				settle(() => legacyGet(`/datasets/${encodeURIComponent(datasetId)}`), decodeDatasetSchema)
+		datasetSchema: (datasetId, signal) =>
+			watchRead(
+				settle(
+					() => legacyGet(`/datasets/${encodeURIComponent(datasetId)}`, signal),
+					decodeDatasetSchema
+				),
+				datasetId,
+				signal
 			),
-		workflowReasons: (datasetId, imageId) =>
-			watched(
+		workflowReasons: (datasetId, imageId, signal) =>
+			watchRead(
 				settle(
 					() =>
 						legacyGet(
-							`/datasets/${encodeURIComponent(datasetId)}/images/${encodeURIComponent(imageId)}/reasons`
+							`/datasets/${encodeURIComponent(datasetId)}/images/${encodeURIComponent(imageId)}/reasons`,
+							signal
 						),
 					decodeReasons
-				)
+				),
+				datasetId,
+				signal
 			),
-		...createResources(client, watched),
+		...createResources(client, watchRead),
 		...createAdministration(client, watched)
 	};
 }

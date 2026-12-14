@@ -69,6 +69,8 @@
 			},
 			// Any 401 may mean another tab signed out or the session expired.
 			onUnauthorized: () => identity.revalidate(),
+			workspaceFor: (dataset, kind): string | undefined =>
+				work.workspaceFor(sessionOwner(identity.session), dataset, kind),
 			onWorkDenied: recheckWorkAccess
 		})
 	);

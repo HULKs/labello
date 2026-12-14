@@ -673,6 +673,40 @@ test('availability outages allow edits but a current role denial suspends the ed
 	).toBeVisible();
 });
 
+test('a membership denial protects work while both the catalog and availability are offline', async ({
+	page,
+	context
+}) => {
+	const datasetId = uniqueDataset('membership-denial');
+	await failDraftWrites(page);
+	await signInAndSeed(page, datasetId);
+	await startLabeling(page, datasetId);
+	await expect(page.getByTestId('box-handles')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
+	const sibling = await context.newPage();
+	await sibling.goto('/datasets');
+	await page.bringToFront();
+	await editWithoutSaving(page);
+
+	const offline = (route: Route) => route.fulfill({ status: 503, json: {} });
+	await page.route('**/api/datasets', offline);
+	await page.route('**/work-availability?kind=annotation', offline);
+	// A member read can report loss of access before either role read recovers.
+	const progress = '**/api/datasets/' + datasetId + '/progress';
+	await page.route(progress, (route) => route.fulfill({ status: 401, json: {} }));
+	const denied = page.waitForResponse(progress);
+	await setRoles(sibling, datasetId, ['reviewer', 'data_admin']);
+	expect((await denied).status()).toBe(401);
+	await expect(page.getByRole('main').getByRole('button', { name: 'Retry' })).toBeVisible();
+	await expect(page.getByTestId('box-handles')).toHaveCount(0);
+	await expect(stranded(page)).toHaveCount(0);
+	expect(await wouldWarn(page)).toBe(true);
+	await page.unrouteAll({ behavior: 'wait' });
+	await setRoles(sibling, datasetId, ['annotator', 'reviewer', 'data_admin']);
+	await expect(stranded(page).getByTestId('stranded-values')).toHaveCount(1);
+	expect(await wouldWarn(page)).toBe(true);
+});
+
 test('a denied save suspends work through a dataset list outage until a fresh grant', async ({
 	page,
 	context

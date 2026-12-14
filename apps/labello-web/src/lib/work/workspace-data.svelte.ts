@@ -65,7 +65,6 @@ export function datasetQueries(
 	datasetId: () => string,
 	imageId: () => string | undefined,
 	kind: () => WorkKind,
-	workspaceFor: (userId: string) => string | undefined,
 	picking: () => boolean
 ): WorkspaceReads {
 	const labeling = () => kind() === 'annotation';
@@ -74,7 +73,7 @@ export function datasetQueries(
 	const owner = () => (shell.session?.kind === 'signedIn' ? shell.session.info.account.userId : '');
 	const schema = createQuery(() => ({
 		queryKey: [...queryKeys.dataset(owner(), datasetId()), 'schema'],
-		queryFn: (): Promise<DatasetSchema> => value(api.datasetSchema(datasetId())),
+		queryFn: ({ signal }): Promise<DatasetSchema> => value(api.datasetSchema(datasetId(), signal)),
 		enabled: !!owner() && !!datasetId()
 	}));
 	const capabilities = createQuery(() => ({
@@ -85,8 +84,8 @@ export function datasetQueries(
 	const progress = createQuery(() => progressQuery(api, owner(), datasetId()));
 	const reasons = createQuery(() => ({
 		queryKey: [...queryKeys.dataset(owner(), datasetId()), 'reasons', imageId()],
-		queryFn: (): Promise<WorkflowReason[]> =>
-			value(api.workflowReasons(datasetId(), imageId() ?? '')),
+		queryFn: ({ signal }): Promise<WorkflowReason[]> =>
+			value(api.workflowReasons(datasetId(), imageId() ?? '', signal)),
 		enabled: !!owner() && !!datasetId() && !!imageId()
 	}));
 	const focus = createQuery(() => ({
@@ -99,7 +98,7 @@ export function datasetQueries(
 	const availability = createQuery(() => ({
 		queryKey: [...queryKeys.dataset(owner(), datasetId()), 'work-availability', kind()],
 		queryFn: ({ signal }): Promise<WorkAvailability> =>
-			value(api.workAvailability(datasetId(), kind(), signal, workspaceFor(owner()))),
+			value(api.workAvailability(datasetId(), kind(), signal)),
 		enabled: !!owner() && !!datasetId(),
 		refetchOnMount: 'always' as const,
 		refetchInterval: picking() ? availabilityInterval : (false as const),

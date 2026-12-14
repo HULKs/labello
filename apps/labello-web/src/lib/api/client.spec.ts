@@ -132,6 +132,47 @@ describe('generated workspace operations', () => {
 		});
 	});
 
+	it('binds membership reads to the matching visit at dispatch, excluding other scopes and cancellations', async () => {
+		const denied: string[] = [];
+		let current = 'first';
+		const client = createLabelloApi({
+			baseUrl,
+			workspaceFor: (id, kind) => (id === 'active' && kind !== 'review' ? current : undefined),
+			onWorkDenied: (token) => denied.push(token),
+			fetch: () => Promise.resolve(new Response(null, { status: 403 }))
+		});
+		const signal = new AbortController();
+		const cancelled = client.stats.progress('active', signal.signal);
+		signal.abort();
+		const requests = [
+			client.stats.header('active'),
+			client.stats.progress('active'),
+			client.stats.images('active', {}),
+			client.stats.summary('active'),
+			client.stats.chart({ datasetId: 'active', start: '2026-01-01', end: '2026-01-01' }),
+			client.stats.rankings({
+				datasetId: 'active',
+				metric: 'score',
+				period: 'overall',
+				offset: 0,
+				limit: 1
+			}),
+			client.datasetSchema('active'),
+			client.workflowReasons('active', 'item'),
+			client.reviewSubmitters('active', 'item', new AbortController().signal),
+			client.workAvailability('active', 'annotation')
+		];
+		current = 'next';
+		await Promise.all([
+			...requests,
+			cancelled,
+			client.stats.summary(null),
+			client.stats.progress('other'),
+			client.workAvailability('active', 'review')
+		]);
+		expect(denied).toEqual(requests.map(() => 'first'));
+	});
+
 	it('omit the CSRF header without a session and surface the rejection', async () => {
 		server.use(...scenarioHandlers('claimed'));
 		const denied: string[] = [];

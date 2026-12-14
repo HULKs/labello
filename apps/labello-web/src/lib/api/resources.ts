@@ -57,7 +57,11 @@ import { listOf, shaped } from './shape.js';
 import { settle, type ApiResult } from './settle.js';
 
 export type RevisionQuery = { after?: string; revision?: string; limit?: number };
-type Watch = <T>(pending: Promise<ApiResult<T>>) => Promise<ApiResult<T>>;
+type Watch = <T>(
+	pending: Promise<ApiResult<T>>,
+	datasetId?: string | null,
+	signal?: AbortSignal
+) => Promise<ApiResult<T>>;
 
 const decodeInspectionPage = shaped<InspectionPage>('inspection page', {
 	generation: 'string',
@@ -549,7 +553,9 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 							confirmedAnnotationItems: 'number?',
 							confirmedReviewItems: 'number?'
 						})
-					)
+					),
+					dataset_id,
+					signal
 				),
 			images: (dataset_id, query, signal) =>
 				watched(
@@ -560,7 +566,9 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 								params: { path: { dataset_id }, query }
 							}),
 						shaped<ProgressImagePage>('image progress', { status: 'string' })
-					)
+					),
+					dataset_id,
+					signal
 				),
 			progress: (dataset_id, signal) =>
 				watched(
@@ -571,7 +579,9 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 								params: { path: { dataset_id } }
 							}),
 						decodeProgress
-					)
+					),
+					dataset_id,
+					signal
 				),
 			summary: (datasetId, signal) =>
 				watched(
@@ -582,18 +592,24 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 								params: { query: datasetId ? { datasetId } : {} }
 							}),
 						decodeSummary
-					)
+					),
+					datasetId,
+					signal
 				),
 			rankings: (query, signal) =>
 				watched(
 					settle(
 						() => client.GET('/statistics/rankings', { signal, params: { query } }),
 						decodeRanking
-					)
+					),
+					query.datasetId,
+					signal
 				),
 			chart: (query, signal) =>
 				watched(
-					settle(() => client.GET('/statistics/chart', { signal, params: { query } }), decodeChart)
+					settle(() => client.GET('/statistics/chart', { signal, params: { query } }), decodeChart),
+					query.datasetId,
+					signal
 				)
 		},
 		jobs: {
