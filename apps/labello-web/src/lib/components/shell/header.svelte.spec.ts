@@ -27,7 +27,7 @@ describe('route overlays', () => {
 		const props = { api: client(), userId, catalog, component: OverlayHost, inner };
 		const view = await render(DataHarness<ComponentProps<typeof OverlayHost>>, props);
 		const dialog = page.getByRole('dialog', { name: 'Settings' });
-		await expect.element(dialog).toBeVisible();
+		await expect.element(dialog.getByRole('button', { name: 'Close' })).toHaveFocus();
 		await userEvent.keyboard('{Escape}');
 		expect(onclose).toHaveBeenCalledOnce();
 		// During a direct-link replacement, the old URL is still authoritative.
