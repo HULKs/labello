@@ -74,6 +74,9 @@ A reviewer may receive otherwise excluded work only when no independent review
 item is available in any accessible dataset review queue. Storage checks this
 under dataset admission at claim, display, mutation and history reacquisition.
 If independent work becomes available, acquisition skips held fallback items.
+An unseen fallback still counts toward the prefetch limit until released or
+expired. The reviewer can open independent work in the foreground even when
+the prefetch queue is full.
 The assignment records the exception durably. Its decision is final and satisfies
 completion; it does not create a later independent-review obligation.
 

@@ -1675,10 +1675,11 @@ async fn independent_overview_reviewer_can_finish_own_saved_correction() {
 }
 
 #[tokio::test]
-async fn reacquire_skips_held_fallback_when_independent_work_arrives() {
+async fn displaced_fallback_counts_toward_prefetch_but_allows_independent_foreground_work() {
     let (_tmp, repo, task, users) =
-        crate::assignment::tests::annotation_repo(2, &["reviewer", "peer"]).await;
+        crate::assignment::tests::annotation_repo(3, &["reviewer", "peer"]).await;
     let mut metadata = repo.load_dataset().await.unwrap();
+    metadata.preload_queue_size = 1;
     metadata.role_assignments[0]
         .roles
         .insert(DatasetRole::Reviewer);
@@ -1695,6 +1696,7 @@ async fn reacquire_skips_held_fallback_when_independent_work_arrives() {
     let tab = Workspace("review-tab".into());
     let user = &users[0];
     submit_annotation_item(&repo, user, &annotation).await;
+    submit_annotation_item(&repo, user, &annotation).await;
     let fallback = acquire(&repo, user, &review, &tab, &[]).await;
     assert!(
         fallback
@@ -1704,8 +1706,46 @@ async fn reacquire_skips_held_fallback_when_independent_work_arrives() {
             .unwrap()
             .self_review_exception
     );
+    let displayed = fallback.assignment.assignment_id;
+    let ItemClaim::Claimed(reserved) = repo
+        .acquire_workspace_item(user, &review, &tab, true, std::slice::from_ref(&displayed))
+        .await
+        .unwrap()
+    else {
+        panic!("expected an unseen fallback");
+    };
     submit_annotation_item(&repo, &users[1], &annotation).await;
+
+    let excluded = [displayed, reserved.assignment.assignment_id.clone()];
+    let restarted = DatasetRepository::new(repo.root());
+    for store in [&repo, &restarted] {
+        for ids in [&excluded[..1], &excluded[..]] {
+            assert!(matches!(
+                store
+                    .acquire_workspace_item(user, &review, &tab, true, ids)
+                    .await
+                    .unwrap(),
+                ItemClaim::ReservationLimit
+            ));
+        }
+    }
+    assert!(matches!(
+        repo.display_workspace_item(
+            user,
+            context(&reserved.assignment),
+            &WorkspaceLease {
+                workspace: &tab,
+                generation: reserved.generation,
+            },
+        )
+        .await,
+        Err(StorageError::AssignmentConflict(_))
+    ));
     let independent = acquire(&repo, user, &review, &tab, &[]).await;
+    assert_ne!(
+        independent.assignment.image_id,
+        reserved.assignment.image_id
+    );
     assert_ne!(
         independent.assignment.image_id,
         fallback.assignment.image_id

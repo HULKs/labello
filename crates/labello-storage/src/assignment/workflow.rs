@@ -1082,19 +1082,23 @@ impl DatasetRepository {
                         item: context.item.clone(),
                     });
                 }
-                if !owned(&state, assignment)
-                    || (selection.kind == AssignmentKind::Review
-                        && !state.workflow_held_review_allowed(
-                            &assignment.assignment_id,
-                            user,
-                            !exception,
-                        ))
+                if !owned(&state, assignment) {
+                    continue;
+                }
+                // Independent work can displace a fallback without releasing its lease.
+                // Such an unseen reservation still occupies a slot but cannot be reused.
+                let unacknowledged = !state.workflow_seen.contains_key(&assignment.assignment_id);
+                unseen += usize::from(unacknowledged);
+                if selection.kind == AssignmentKind::Review
+                    && !state.workflow_held_review_allowed(
+                        &assignment.assignment_id,
+                        user,
+                        !exception,
+                    )
                 {
                     continue;
                 }
                 owned_images.insert(image.clone());
-                let unacknowledged = !state.workflow_seen.contains_key(&assignment.assignment_id);
-                unseen += usize::from(unacknowledged);
                 if unacknowledged
                     && let (Some(w), Some(request)) = (workspace, &prefetch_request)
                     && let Some(binding) = self.binding(image, &assignment.assignment_id).await?
