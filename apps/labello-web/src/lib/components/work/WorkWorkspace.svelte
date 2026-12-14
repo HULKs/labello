@@ -1641,36 +1641,51 @@
 {/if}
 
 <style>
-	/* Keep the image and the decision in view even with several recovery actions. */
-	@media (height < 640px) {
-		.work-feedback {
-			max-height: max(4rem, 100dvh - 21rem);
+	/* Warnings can stack across failures. Limit them independently of the tools. */
+	.work-feedback {
+		max-height: max(56px, 100dvh - 24rem);
+		overflow-y: auto;
+		scrollbar-width: thin;
+		scroll-padding: 4px;
+		padding-inline: 4px;
+	}
+
+	.work-feedback :global(button) {
+		max-width: 100%;
+		min-height: 44px;
+		white-space: normal;
+		outline-offset: -2px;
+	}
+
+	/* A larger browser font must not add another row of icon-only tools. */
+	@media (width < 600px) {
+		/* Even a wrapped heading leaves room for at least one full touch target. */
+		.work-image-bar {
+			min-height: 0;
+			max-height: calc(100% - 48px);
 			overflow-y: auto;
 			scrollbar-width: thin;
-			scroll-padding: 0.25rem;
-			padding-inline: 0.25rem;
 		}
 
-		.work-feedback :global(button) {
-			max-width: 100%;
-			min-height: 2.75rem;
-			white-space: normal;
-			outline-offset: -2px;
+		.work-image-bar :global(button),
+		.work-decisions [role='toolbar'] :global(button) {
+			width: 44px;
+			height: 44px;
 		}
 	}
 
 	@media (height < 480px) {
 		.work-decision {
 			display: flex;
-			flex: 1 1 15rem;
+			flex: 1 1 240px;
 			align-items: center;
 			min-width: 0;
-			gap: 0.25rem;
+			gap: 4px;
 		}
 
 		.work-feedback {
 			flex: 1;
-			max-height: max(4rem, 100dvh - 16rem);
+			max-height: max(52px, 100dvh - 16rem);
 		}
 
 		.work-feedback :global([data-save-state]) {
@@ -1680,7 +1695,7 @@
 
 	@media (height < 480px) and (width < 600px) {
 		.work-image-bar {
-			padding-block: 0;
+			padding: 0 4px;
 		}
 
 		.work-heading h1,
@@ -1688,14 +1703,38 @@
 			line-height: 1.125;
 		}
 
-		/* Fit seven 44 px controls before wrapping the pose toolbar. */
 		.work-decisions {
-			padding-inline: 0.25rem;
+			min-height: 0;
+			padding: 4px;
 			column-gap: 0;
+			row-gap: 4px;
 		}
 
 		.work-decisions [role='toolbar'] {
-			column-gap: 0.125rem;
+			column-gap: 2px;
+		}
+
+		.work-decision > :global(button) {
+			height: auto;
+			min-height: 48px;
+			max-width: calc(100% - 64px);
+			white-space: normal;
+			line-height: 1.125;
+			padding-inline: 8px;
+		}
+	}
+
+	@media (height < 480px) and (width < 16rem) {
+		.work-heading {
+			display: grid;
+			grid-template-columns: auto minmax(0, 1fr);
+			align-items: baseline;
+			column-gap: 4px;
+			padding-inline: 0;
+		}
+
+		.work-heading [role='note'] {
+			grid-column: 1 / -1;
 		}
 	}
 </style>

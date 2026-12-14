@@ -163,3 +163,27 @@
 		onstatistics={() => shell.openOverlay({ kind: 'stats', scope: datasetId ?? null }, menuButton)}
 	/>
 {/if}
+
+<style>
+	/* Keep icon targets usable when a larger default font narrows the header. */
+	@media (width < 24rem) {
+		header {
+			height: 52px;
+			gap: 4px;
+			padding-left: max(4px, env(safe-area-inset-left));
+			padding-right: max(4px, env(safe-area-inset-right));
+		}
+
+		header > span {
+			min-width: 32px;
+			padding-inline: 4px;
+		}
+
+		header :global(button[aria-label]) {
+			width: auto;
+			min-width: 44px;
+			height: 44px;
+			padding-inline: 4px;
+		}
+	}
+</style>

@@ -574,6 +574,15 @@ for (const viewport of matrix) {
 					body: await page.screenshot(),
 					contentType: 'image/png'
 				});
+				if (viewport.name === 'short320') {
+					await page.evaluate(() => (document.documentElement.style.fontSize = '18px'));
+					await expect
+						.poll(() => canvas(page).evaluate((el) => el.clientHeight))
+						.toBeGreaterThanOrEqual(44);
+					await expect(confirm).toBeInViewport({ ratio: 1 });
+					await expectImageBar(page);
+					expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+				}
 			});
 		}
 	});

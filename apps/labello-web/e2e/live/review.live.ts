@@ -1,4 +1,4 @@
-import { openWorkInspector } from '../work';
+import { failDraftWrites, openWorkInspector } from '../work';
 import { expectBoxLeft } from '../box';
 import { expect, test, type Page } from '@playwright/test';
 import {
@@ -73,34 +73,56 @@ test.describe('compact review chooser', () => {
 	});
 });
 
-test('a short screen keeps the canvas and correction available through a failed save', async ({
-	page
-}) => {
-	await signIn(page);
-	const datasetId = uniqueDataset('review-short');
-	await seedOneObject(page, datasetId);
-	await confirmObject(page, datasetId);
-	await navigateInApp(page, `/datasets/${datasetId}/review`);
-	await openWorkflow(page, 'Ball boxes', 'Objects');
-	await openWorkInspector(page);
-	await page.getByRole('option', { name: /Ball 1/ }).click();
-	await page.route('**/api/work/command', (route) => route.fulfill({ status: 422 }), { times: 1 });
-	await page.setViewportSize({ width: 320, height: 320 });
-	await canvas(page).press('Shift+ArrowRight');
-	const retry = page.getByRole('button', { name: 'Retry saving' });
-	await expect(retry).toBeInViewport({ ratio: 1 });
-	const viewport = page.getByTestId('viewport');
-	await expect(viewport).toBeInViewport({ ratio: 1 });
-	await expect.poll(() => viewport.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(44);
-	const submit = page.getByRole('button', { name: /Submit correction/ });
-	await expect(submit).toBeInViewport({ ratio: 1 });
-	await expect(submit).toHaveAttribute('aria-disabled', 'false');
-	await retry.focus();
-	await expect(retry).toBeInViewport({ ratio: 1 });
-	await page.keyboard.press('Enter');
-	await expect(page.getByTestId('save-status')).toHaveText('Saved to server');
-	await expect(page.getByTestId('viewport')).toBeInViewport({ ratio: 1 });
-});
+for (const stacked of [false, true]) {
+	const title = stacked
+		? 'stacked save and Skip errors leave the canvas and correction usable'
+		: 'a short screen keeps the canvas and correction available through a failed save';
+	test(title, async ({ page }) => {
+		if (stacked) await failDraftWrites(page);
+		await signIn(page);
+		const datasetId = uniqueDataset('review-short');
+		await seedOneObject(page, datasetId);
+		await confirmObject(page, datasetId);
+		await navigateInApp(page, `/datasets/${datasetId}/review`);
+		await openWorkflow(page, 'Ball boxes', 'Objects');
+		await openWorkInspector(page);
+		await page.getByRole('option', { name: /Ball 1/ }).click();
+		await page.route('**/api/work/command', (route) => route.fulfill({ status: 422 }), {
+			times: stacked ? 2 : 1
+		});
+		await page.setViewportSize({ width: 320, height: 320 });
+		if (stacked) {
+			await page.evaluate(() => (document.documentElement.style.fontSize = '20px'));
+			await expect
+				.poll(() => canvas(page).evaluate((el) => el.clientHeight))
+				.toBeGreaterThanOrEqual(44);
+			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+		}
+		await canvas(page).press('Shift+ArrowRight');
+		const retry = page.getByRole('button', { name: 'Retry saving' });
+		if (stacked) {
+			await expect(retry).toBeVisible();
+			await page.getByRole('button', { name: 'Skip', exact: true }).press('Enter');
+			await expect(
+				page.getByRole('alert').filter({ hasText: 'this item stays open' })
+			).toBeVisible();
+			await page.setViewportSize({ width: 390, height: 640 });
+		} else {
+			await expect(retry).toBeInViewport({ ratio: 1 });
+		}
+		const viewport = page.getByTestId('viewport');
+		await expect(viewport).toBeInViewport({ ratio: 1 });
+		await expect.poll(() => viewport.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(44);
+		const submit = page.getByRole('button', { name: /Submit correction/ });
+		await expect(submit).toBeInViewport({ ratio: 1 });
+		await expect(submit).toHaveAttribute('aria-disabled', 'false');
+		await retry.focus();
+		await expect(retry).toBeInViewport({ ratio: 1 });
+		await page.keyboard.press('Enter');
+		await expect(page.getByTestId('save-status')).toHaveText('Saved to server');
+		await expect(page.getByTestId('viewport')).toBeInViewport({ ratio: 1 });
+	});
+}
 
 test('a confirmed box is reviewed under the self-review exception and corrected with a comment', async ({
 	page
