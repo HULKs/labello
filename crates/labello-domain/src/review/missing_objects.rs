@@ -86,7 +86,10 @@ impl ImageState {
                     && review.decision == ReviewDecision::Rejected
             })
             .last()?;
-        self.missing_object_evidence.get(&review.review_id)
+        self.cutover_work
+            .as_ref()
+            .and_then(|work| work.missing_objects.get(&review.review_id))
+            .or_else(|| self.missing_object_evidence.get(&review.review_id))
     }
 
     pub fn missing_object_history(&self, task_id: &TaskId) -> Vec<&MissingObjectEvidence> {

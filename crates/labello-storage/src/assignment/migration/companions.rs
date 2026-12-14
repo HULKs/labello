@@ -8,6 +8,7 @@ impl DatasetRepository {
         clippy::too_many_arguments,
         reason = "reconciliation checks both persisted object versions and exact assignment ownership"
     )]
+    #[cfg(test)]
     pub async fn reconcile_migration_companion(
         &self,
         user_id: &UserId,
@@ -20,11 +21,10 @@ impl DatasetRepository {
     ) -> StorageResult<ManualMigrationCommandResult> {
         validate_idempotency_key(idempotency_key)?;
         let (_config_guard, metadata, image) = self.load_migration_inputs(context.image_id).await?;
-        let (task, guide, dimensions) = migration_metadata(&metadata, &image, context.task_id)?;
         require_annotation_context(&metadata, user_id, &context)?;
         let lock = self.image_lock(context.image_id);
         let _guard = lock.lock().await;
-        let mut state = self.load_image_state(context.image_id).await?;
+        let state = self.load_image_state(context.image_id).await?;
         let primary_id = command_event_id(user_id, context.assignment_id, idempotency_key, None);
         if let Some(command) = find_command(self, context.image_id, &primary_id).await? {
             let matches = matches!(&command.primary.payload, EventPayload::MigrationCompanionLinked { companion }
@@ -43,8 +43,42 @@ impl DatasetRepository {
                 Some(annotation_id.clone()),
             );
         }
+        super::super::workflow::workspace::require_legacy(context.assignment_id)?;
+        self.reconcile_companion_unlocked(
+            user_id,
+            context,
+            pass_id,
+            annotation_id,
+            expected_skeleton_version,
+            expected_box_version,
+            &metadata,
+            &image,
+            state,
+            &primary_id,
+        )
+        .await
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "both ingress paths bind the locked state, both versions and audit receipt"
+    )]
+    pub(in crate::assignment) async fn reconcile_companion_unlocked(
+        &self,
+        user_id: &UserId,
+        context: AssignmentContext<'_>,
+        pass_id: Option<&MigrationPassId>,
+        annotation_id: &AnnotationId,
+        expected_skeleton_version: u32,
+        expected_box_version: Option<u32>,
+        metadata: &DatasetMetadata,
+        image: &ImageRecord,
+        mut state: ImageState,
+        primary_id: &EventId,
+    ) -> StorageResult<ManualMigrationCommandResult> {
+        let (task, guide, dimensions) = migration_metadata(metadata, image, context.task_id)?;
         let now = labello_domain::now();
-        let mut assignment = exact_active_assignment(
+        let mut assignment = super::super::active_assignment_for_target(
             &state.assignments,
             context.assignment_id,
             context.image_id,
@@ -108,11 +142,11 @@ impl DatasetRepository {
             .position(|payload| matches!(payload, EventPayload::MigrationCompanionLinked { .. }))
             .expect("reconciliation records its exact companion derivation");
         let state = self
-            .append_migration_command_unlocked(
+            .append_guide_command_unlocked(
                 context.image_id,
                 user_id,
                 DatasetRole::Annotator,
-                idempotency_key,
+                primary_id,
                 context.assignment_id,
                 payloads,
                 primary_index,

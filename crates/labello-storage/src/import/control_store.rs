@@ -23,23 +23,35 @@ const API_REQUESTS_DIR: &str = "requests";
 /// reads, listings, and atomic writes.
 #[derive(Clone, Debug)]
 pub struct ImportControlStore {
+    pub(super) feed: Arc<parking_lot::RwLock<Option<crate::changes::ChangeFeed>>>,
+    sync_directory: fn(&Path) -> StorageResult<()>,
     imports_root: Arc<PathBuf>,
 }
 
 impl ImportControlStore {
     pub(super) fn new(imports_root: impl Into<PathBuf>) -> Self {
         Self {
+            feed: Default::default(),
+            sync_directory: crate::fsjson::sync_directory,
             imports_root: Arc::new(imports_root.into()),
         }
+    }
+
+    pub(super) fn owner_notice(&self, owner: &UserId) -> crate::fsjson::Notice {
+        self.feed
+            .read()
+            .clone()
+            .map(|feed| (feed, crate::changes::Change::Imports(owner.clone())))
     }
 
     pub async fn save_job<T: Serialize>(
         &self,
         import_id: &ImportId,
+        owner: &UserId,
         value: &T,
     ) -> StorageResult<()> {
         validate_import_id(import_id)?;
-        self.write_private_json(&self.job_path(import_id), value)
+        self.write_private_json(&self.job_path(import_id), value, self.owner_notice(owner))
             .await
     }
 
@@ -61,7 +73,9 @@ impl ImportControlStore {
             .with_path(&directory)?;
         let mut values = Vec::new();
         while let Some(entry) = entries.next_entry().await.with_path(&directory)? {
-            if entry.file_type().await.with_path(entry.path())?.is_file() {
+            if entry.path().extension().is_some_and(|ext| ext == "json")
+                && entry.file_type().await.with_path(entry.path())?.is_file()
+            {
                 values.push(read_json(&entry.path()).await?);
             }
         }
@@ -86,7 +100,7 @@ impl ImportControlStore {
         key: &str,
         value: &T,
     ) -> StorageResult<()> {
-        self.write_private_json(&self.request_path(owner, key), value)
+        self.write_private_json(&self.request_path(owner, key), value, None)
             .await
     }
 
@@ -111,7 +125,12 @@ impl ImportControlStore {
             .join(format!("{}.json", hasher.finalize().to_hex()))
     }
 
-    async fn write_private_json<T: Serialize>(&self, path: &Path, value: &T) -> StorageResult<()> {
+    async fn write_private_json<T: Serialize>(
+        &self,
+        path: &Path,
+        value: &T,
+        notice: crate::fsjson::Notice,
+    ) -> StorageResult<()> {
         let parent = path.parent().ok_or_else(|| StorageError::Io {
             path: path.to_path_buf(),
             source: std::io::Error::new(
@@ -141,14 +160,7 @@ impl ImportControlStore {
         file.write_all(&bytes).await.with_path(&temporary)?;
         file.sync_all().await.with_path(&temporary)?;
         drop(file);
-        tokio::fs::rename(&temporary, path).await.with_path(path)?;
-        tokio::fs::File::open(parent)
-            .await
-            .with_path(parent)?
-            .sync_all()
-            .await
-            .with_path(parent)?;
-        Ok(())
+        crate::fsjson::publish_file_with_sync(temporary, path, notice, self.sync_directory).await
     }
 }
 
@@ -195,6 +207,28 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn visible_job_replacement_notifies_owner_on_directory_sync_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = ImportControlStore::new(directory.path());
+        let owner = UserId::from("owner");
+        let id = ImportId::from("imp_test");
+        store.save_job(&id, &owner, &1).await.unwrap();
+        let feed = crate::changes::ChangeFeed::default();
+        let mut reader = feed.subscribe();
+        *store.feed.write() = Some(feed);
+        store.sync_directory = |path| Err(std::io::Error::other("injected")).with_path(path);
+        assert!(store.save_job(&id, &owner, &2).await.is_err());
+        assert_eq!(store.load_job::<u32>(&id).await.unwrap(), 2);
+        assert_eq!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), reader.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            crate::changes::Change::Imports(owner)
+        );
+    }
+
+    #[tokio::test]
     async fn control_records_and_directories_are_private() {
         let temp = tempfile::tempdir().unwrap();
         let imports_root = temp.path().join(".labello-server/imports");
@@ -202,7 +236,11 @@ mod tests {
         let import_id = ImportId::from("imp_test");
 
         store
-            .save_job(&import_id, &json!({"private": true}))
+            .save_job(
+                &import_id,
+                &UserId::from("owner"),
+                &json!({"private": true}),
+            )
             .await
             .unwrap();
 

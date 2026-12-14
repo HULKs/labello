@@ -34,6 +34,7 @@ fn parse_coco(
         ));
     }
     let mut ir = ImportIr::new();
+    let mut crowd_keys = BTreeSet::new();
     let mut object_payloads: BTreeMap<String, IrObject> = BTreeMap::new();
     let mut declared_annotations = 0_usize;
     for selection in &request.coco_descriptors {
@@ -285,10 +286,16 @@ fn parse_coco(
                     0
                 }
                 None => {
-                    return Err(import_error(
+                    diagnostics.add(
                         "coco_iscrowd_missing",
+                        DiagnosticSeverity::Error,
                         "canonical COCO annotation requires iscrowd",
-                    ));
+                        true,
+                        false,
+                        false,
+                        Some(example_object(&selection.descriptor_path, id)),
+                    );
+                    0
                 }
             };
             if iscrowd > 1 {
@@ -298,6 +305,7 @@ fn parse_coco(
                 ));
             }
             if iscrowd == 1 {
+                crowd_keys.insert(format!("{identity_namespace}:{id}"));
                 ir.equivalence_facts
                     .entry(coverage_key(&source_image_key, &category_key))
                     .or_default()
@@ -346,11 +354,28 @@ fn parse_coco(
                 continue;
             }
             let segmentation = object.get("segmentation");
-            if segmentation.is_none() && !request.policies.coco_bbox_only {
-                return Err(import_error(
-                    "coco_segmentation_missing",
-                    "canonical COCO annotation requires segmentation",
-                ));
+            if segmentation.is_none() {
+                if request.policies.coco_bbox_only {
+                    diagnostics.add(
+                        "coco_segmentation_omitted",
+                        DiagnosticSeverity::Info,
+                        "annotation has no segmentation metadata",
+                        false,
+                        false,
+                        false,
+                        Some(example_object(&selection.descriptor_path, id)),
+                    );
+                } else {
+                    diagnostics.add(
+                        "coco_segmentation_missing",
+                        DiagnosticSeverity::Error,
+                        "canonical COCO annotation requires segmentation",
+                        true,
+                        false,
+                        false,
+                        Some(example_object(&selection.descriptor_path, id)),
+                    );
+                }
             }
             if let Some(segmentation) = segmentation {
                 validate_segmentation(segmentation, image.width, image.height, limits)?;
@@ -382,10 +407,16 @@ fn parse_coco(
                     Some(bbox_values[2] * bbox_values[3])
                 }
                 None => {
-                    return Err(import_error(
+                    diagnostics.add(
                         "coco_area_missing",
+                        DiagnosticSeverity::Error,
                         "canonical COCO annotation requires area",
-                    ));
+                        true,
+                        false,
+                        false,
+                        Some(example_object(&selection.descriptor_path, id)),
+                    );
+                    None
                 }
             };
             if !descriptor_keypoints && object.contains_key("keypoints") {
@@ -470,10 +501,13 @@ fn parse_coco(
             "every selected COCO keypoint category requires a paired keypoint schema",
         ));
     }
+    ir.discarded_objects = crowd_keys
+        .iter()
+        .filter(|key| !object_payloads.contains_key(*key))
+        .count();
     ir.objects = object_payloads.into_values().collect();
     Ok(ir)
 }
-
 
 fn parse_coco_schema(
     object: &serde_json::Map<String, Value>,

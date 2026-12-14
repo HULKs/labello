@@ -19,7 +19,11 @@ impl DatasetRepository {
                 if state
                     .workflow_preparations
                     .get(&task.task_id)
-                    .is_some_and(|p| p.config_digest == config_digest)
+                    .is_some_and(|p| {
+                        p.config_digest == config_digest
+                            && (config_digest.is_none()
+                                || p.status != WorkflowPreparationStatus::Pending)
+                    })
                 {
                     continue;
                 }
@@ -29,7 +33,7 @@ impl DatasetRepository {
                     config_digest.clone(),
                     None,
                     if config_digest.is_some() {
-                        WorkflowPreparationStatus::Pending
+                        WorkflowPreparationStatus::Failed
                     } else {
                         WorkflowPreparationStatus::Ready
                     },
@@ -195,34 +199,10 @@ impl DatasetRepository {
 }
 
 fn overlapping(first: &AnnotationGeometry, second: &AnnotationGeometry, threshold: f32) -> bool {
-    fn bounds(geometry: &AnnotationGeometry) -> Option<labello_domain::BoundingBox> {
-        match geometry {
-            AnnotationGeometry::BoundingBox(bbox) => Some(*bbox),
-            AnnotationGeometry::Skeleton(skeleton) => {
-                let points = skeleton
-                    .keypoints
-                    .iter()
-                    .filter_map(|k| k.point)
-                    .collect::<Vec<_>>();
-                let first = points.first()?;
-                let (mut x, mut y, mut right, mut bottom) = (first.x, first.y, first.x, first.y);
-                for point in points {
-                    x = x.min(point.x);
-                    y = y.min(point.y);
-                    right = right.max(point.x);
-                    bottom = bottom.max(point.y);
-                }
-                // Single-keypoint objects still have a small spatial footprint.
-                Some(labello_domain::BoundingBox {
-                    x,
-                    y,
-                    width: (right - x).max(0.01),
-                    height: (bottom - y).max(0.01),
-                })
-            }
-        }
-    }
-    let (Some(a), Some(b)) = (bounds(first), bounds(second)) else {
+    let (Some(a), Some(b)) = (
+        first.kind().overlap_bounds(first),
+        second.kind().overlap_bounds(second),
+    ) else {
         return false;
     };
     a.iou(b) > threshold

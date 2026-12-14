@@ -3,6 +3,7 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct YoloClassMapping {
+    #[schemars(range(min = 0, max = 999))]
     pub model_class_id: u32,
     pub class_id: ClassId,
 }
@@ -40,6 +41,22 @@ pub struct PrelabelModelInspection {
     pub input_size: Option<u32>,
     pub outputs: Vec<PrelabelModelOutput>,
     pub problem: Option<String>,
+}
+
+impl PrelabelModelInspection {
+    pub fn supports(&self, spec: &YoloModelSpec) -> bool {
+        let output = match &spec.output_name {
+            Some(name) => self.outputs.iter().find(|o| &o.tensor.name == name),
+            None if self.outputs.len() == 1 => self.outputs.first(),
+            None => None,
+        };
+        self.problem.is_none()
+            && self.input_size == Some(spec.input_size)
+            && output.and_then(|o| o.profile.as_ref()).is_some_and(|p| {
+                p.class_count as usize == spec.model_class_count()
+                    && p.keypoint_count as usize == spec.keypoints.len()
+            })
+    }
 }
 
 impl ModelSpec {

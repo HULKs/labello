@@ -3,8 +3,9 @@ use axum::{
     http::{HeaderMap, HeaderValue, header::SET_COOKIE},
     response::{IntoResponse, Redirect, Response},
 };
-use labello_client::{OAuthCallbackRequest, OAuthLoginRequest};
+use labello_contract::OAuthCallback;
 use labello_domain::{DatasetId, DatasetRole, DatasetRoleAssignment, UserId};
+use labello_wire::OAuthLoginRequest;
 
 use crate::{
     ApiState,
@@ -39,9 +40,16 @@ pub(crate) async fn github_login(
 
 pub(crate) async fn github_callback(
     State(state): State<ApiState>,
-    Query(query): Query<OAuthCallbackRequest>,
+    query: Result<Query<OAuthCallback>, axum::extract::rejection::QueryRejection>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
+    let Query(query) = query.map_err(|_| {
+        ApiError::Validation(vec![labello_contract::FieldError {
+            path: "query".into(),
+            code: "invalidOAuthCallback".into(),
+            params: Default::default(),
+        }])
+    })?;
     let config = state
         .github_oauth
         .as_ref()
@@ -59,10 +67,16 @@ pub(crate) async fn github_callback(
         &query.code,
     )
     .await?;
-    if state.server_store.user(&account.user_id)?.is_none() {
-        assign_initial_annotator_role(&state, &account.user_id).await?;
-    }
-    let account = state.server_store.upsert_user(account)?;
+    let account = if state.enrollment == crate::EnrollmentPolicy::Auto {
+        // Serialize the first-login check and account publication with dataset creation.
+        let _mutation = state.lock_datasets_root_mutation().await;
+        if state.server_store.user(&account.user_id)?.is_none() {
+            assign_initial_annotator_role(&state, &account.user_id).await?;
+        }
+        state.server_store.upsert_user(account)?
+    } else {
+        state.server_store.upsert_user(account)?
+    };
     if let Some(token) = session_token(&headers) {
         state.server_store.delete_session(&token)?;
     }
@@ -93,7 +107,6 @@ pub(crate) async fn github_callback(
 }
 
 async fn assign_initial_annotator_role(state: &ApiState, user_id: &UserId) -> ApiResult<()> {
-    let _mutation = state.lock_datasets_root_mutation().await;
     tokio::fs::create_dir_all(state.datasets_root())
         .await
         .map_err(|source| labello_storage::StorageError::Io {
@@ -141,7 +154,7 @@ async fn assign_initial_annotator_role(state: &ApiState, user_id: &UserId) -> Ap
                 continue;
             }
         };
-        let mut metadata = match repo.load_dataset_config().await {
+        let (writer, mut metadata) = match repo.config_writer().await {
             Ok(metadata) => metadata,
             Err(error) => {
                 tracing::warn!(
@@ -172,7 +185,7 @@ async fn assign_initial_annotator_role(state: &ApiState, user_id: &UserId) -> Ap
             });
         }
         metadata.updated_at = labello_domain::now();
-        repo.save_dataset(&metadata).await?;
+        writer.commit(&metadata).await?;
         tracing::info!(
             event = "auth.oauth.default_role.assigned",
             dataset_id = %dataset_id,

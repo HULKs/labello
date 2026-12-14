@@ -1,0 +1,112 @@
+{
+  "serverDay": "2026-06-02",
+  "sampledAt": "2026-06-02T08:00:00Z",
+  "policyVersion": 1,
+  "scoringStatus": "supported",
+  "unit": "score hundredths",
+  "scope": "example",
+  "data": {
+    "total": 5,
+    "rows": [
+      {
+        "userId": "dev",
+        "displayName": "dev",
+        "githubUserId": null,
+        "rank": 3,
+        "numerator": 800,
+        "denominator": 1,
+        "totals": {
+          "score": {
+            "labels": 0,
+            "labeling": 2000,
+            "reviewing": 0,
+            "deductions": 1200,
+            "corrections": 0
+          },
+          "day": "",
+          "labeled": 20,
+          "reviewed": 10,
+          "accepted": 20,
+          "rejected": 20
+        },
+        "displayedScore": 28,
+        "streakDays": 2
+      }
+    ],
+    "podium": [
+      {
+        "userId": "ada",
+        "displayName": "ada",
+        "githubUserId": null,
+        "rank": 1,
+        "numerator": 2800,
+        "denominator": 1,
+        "totals": {
+          "score": {
+            "labels": 0,
+            "labeling": 4000,
+            "reviewing": 0,
+            "deductions": 1200,
+            "corrections": 0
+          },
+          "day": "",
+          "labeled": 40,
+          "reviewed": 20,
+          "accepted": 40,
+          "rejected": 40
+        },
+        "displayedScore": 52,
+        "streakDays": 2
+      },
+      {
+        "userId": "bea",
+        "displayName": "bea",
+        "githubUserId": null,
+        "rank": 2,
+        "numerator": 1800,
+        "denominator": 1,
+        "totals": {
+          "score": {
+            "labels": 0,
+            "labeling": 3000,
+            "reviewing": 0,
+            "deductions": 1200,
+            "corrections": 0
+          },
+          "day": "",
+          "labeled": 30,
+          "reviewed": 15,
+          "accepted": 30,
+          "rejected": 30
+        },
+        "displayedScore": 42,
+        "streakDays": 2
+      },
+      {
+        "userId": "cy",
+        "displayName": "cy",
+        "githubUserId": null,
+        "rank": 3,
+        "numerator": 800,
+        "denominator": 1,
+        "totals": {
+          "score": {
+            "labels": 0,
+            "labeling": 2000,
+            "reviewing": 0,
+            "deductions": 1200,
+            "corrections": 0
+          },
+          "day": "",
+          "labeled": 20,
+          "reviewed": 10,
+          "accepted": 20,
+          "rejected": 20
+        },
+        "displayedScore": 28,
+        "streakDays": 2
+      }
+    ],
+    "additionalTied": 1
+  }
+}

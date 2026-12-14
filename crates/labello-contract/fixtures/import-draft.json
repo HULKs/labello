@@ -1,0 +1,168 @@
+{
+  "detection": {
+    "descriptors": [
+      {
+        "fileId": "file_1",
+        "profile": "ultralytics_yolo_detect_v1",
+        "splits": [
+          "train"
+        ]
+      }
+    ],
+    "suggestedDatasetId": "imported",
+    "suggestedName": "Imported"
+  },
+  "draft": {
+    "acceptedHash": null,
+    "attestations": {
+      "coverageScope": [
+        "person"
+      ],
+      "exhaustive": true,
+      "groundTruth": true,
+      "provenance": "fixture"
+    },
+    "authority": "final",
+    "classAuthority": {},
+    "datasetId": "imported",
+    "diagnostics": [
+      {
+        "acknowledged": false,
+        "blocking": true,
+        "consequence": "images have no matching label file",
+        "count": 7,
+        "id": "yolo_label_missing",
+        "option": {
+          "choices": [
+            "block",
+            "incomplete",
+            "missing_is_background"
+          ],
+          "field": "yoloMissingLabels"
+        },
+        "requiresAcknowledgement": true
+      }
+    ],
+    "mappings": {
+      "acknowledgements": [],
+      "categoryMappings": [
+        {
+          "classId": "person",
+          "className": "Person",
+          "color": "#ff9a2e",
+          "selected": true,
+          "sourceCategoryId": "0",
+          "sourceCategoryKey": "0"
+        }
+      ],
+      "compatibility": {
+        "cocoCrowds": "block",
+        "cocoStructure": "canonical",
+        "crossSplitDuplicates": "block",
+        "geometryBounds": "reject",
+        "missingKeypointNames": "block",
+        "yoloDuplicateRows": "block",
+        "yoloMissingLabels": "block",
+        "yoloZeroKeypoints": "incomplete"
+      },
+      "geometryMappings": [
+        {
+          "parameters": [],
+          "policy": "direct",
+          "sourceCategoryKey": "0",
+          "sourceGeometry": "bounding_box",
+          "targetGeometry": "bounding_box"
+        }
+      ],
+      "skeletonMappings": [],
+      "taskMappings": [
+        {
+          "sourceCategoryKey": "0",
+          "task": {
+            "annotationType": "bounding_box",
+            "classIds": [
+              "person"
+            ],
+            "enabled": true,
+            "instructions": {
+              "exampleImages": [],
+              "exampleText": "Imported source geometry and coverage are recorded in the audit history.",
+              "title": "Annotate Person"
+            },
+            "name": "Person boxes",
+            "prelabelConfigIds": [],
+            "review": {
+              "allowReviewerCorrections": false,
+              "workflow": "none"
+            },
+            "skeleton": null,
+            "taskId": "bounding_box:person"
+          },
+          "workflowIntent": "authoritative_ground_truth"
+        }
+      ]
+    },
+    "name": "Imported",
+    "profile": "ultralytics_yolo_detect_v1",
+    "revision": "revision-1",
+    "source": null,
+    "summary": {
+      "annotations": 7,
+      "clipped": 0,
+      "images": 2,
+      "objects": 7,
+      "skipped": 0,
+      "tasks": 1
+    },
+    "transformations": {
+      "0": [
+        {
+          "geometry": "bounding_box",
+          "policy": "direct"
+        },
+        {
+          "geometry": "bounding_box",
+          "policy": "omit"
+        },
+        {
+          "points": [],
+          "policy": "boxRelativeTemplate"
+        },
+        {
+          "policy": "manualBoxGuide"
+        }
+      ]
+    },
+    "version": 1
+  },
+  "job": {
+    "createdAtMs": 1767225600000,
+    "cancelable": true,
+    "creator": "admin",
+    "dataset": null,
+    "diagnosticsLink": "jobs/imp_test/diagnostics",
+    "id": "imp_test",
+    "kind": "import",
+    "outcome": null,
+    "payload": {
+      "import": {
+        "acceptedBytes": "10",
+        "acceptedFiles": 2,
+        "detailUrl": "/imports/imp_test"
+      }
+    },
+    "phase": "queued",
+    "progress": {
+      "processed": 2,
+      "total": null
+    },
+    "recoverableAction": "editImport"
+  },
+  "progress": {
+    "acceptedBytes": "10",
+    "acceptedFiles": 2,
+    "jobId": "imp_test",
+    "phase": "queued",
+    "type": "importProgress"
+  }
+}

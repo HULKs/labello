@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+blake3.workspace = true
 brotli = "8"
 flate2 = "1"
 fs2.workspace = true
@@ -15,6 +16,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tar.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -30,7 +30,6 @@ pub struct PrelabelResponse {
     pub suggestions: Vec<PrelabelSuggestion>,
     pub execution: Option<PrelabelExecutionKind>,
     pub from_batch: bool,
-    pub browser_grant: Option<BrowserPrelabelGrant>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -38,29 +37,6 @@ pub struct PrelabelResponse {
 pub struct RetainedPrelabels {
     pub config_id: PrelabelConfigId,
     pub response: PrelabelResponse,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BrowserPrelabelGrant {
-    pub dataset_id: DatasetId,
-    pub image_id: ImageId,
-    pub image_hash: String,
-    pub task_id: TaskId,
-    pub config_id: PrelabelConfigId,
-    pub config_digest: String,
-    pub model_digest: String,
-    pub generation: PrelabelGeneration,
-    pub expires_at: crate::Timestamp,
-    pub signature: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BrowserPrelabelResult {
-    pub grant: BrowserPrelabelGrant,
-    pub execution: PrelabelExecutionKind,
-    pub suggestions: Vec<PrelabelSuggestion>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

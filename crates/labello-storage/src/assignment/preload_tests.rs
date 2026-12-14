@@ -58,7 +58,7 @@ async fn progress(
 }
 
 #[tokio::test]
-async fn preload_projects_current_and_queued_work_includes_equality_and_reuses_counts() {
+async fn prefetch_beyond_legacy_window_preserves_completion_counts() {
     let (_temp, repo, task, peer, users) = balanced_repo(20, 5).await;
     for i in 0..12 {
         progress(&repo, i, &task, &users[0], TaskStatus::Submitted).await;
@@ -85,24 +85,12 @@ async fn preload_projects_current_and_queued_work_includes_equality_and_reuses_c
             .unwrap();
         excluded.push(queued.image_id);
     }
-    repo.reset_image_state_load_count();
-    assert!(
-        repo.assign_preloaded_image_excluding(
-            &users[0],
-            &task,
-            AssignmentKind::Annotation,
-            &excluded
-        )
+    let fourth = repo
+        .assign_preloaded_image_excluding(&users[0], &task, AssignmentKind::Annotation, &excluded)
         .await
         .unwrap()
-        .is_none()
-    );
-    assert_eq!(
-        repo.image_state_load_count(),
-        0,
-        "blocked prefetch must not scan image states"
-    );
-    assert_eq!(repo.task_completion_cache.scan_count(), 1);
+        .unwrap();
+    excluded.push(fourth.image_id);
     assert_eq!(
         repo.task_annotation_counts().await.unwrap()[&task],
         12,
@@ -112,7 +100,7 @@ async fn preload_projects_current_and_queued_work_includes_equality_and_reuses_c
         .preload_queue_policy(&users[0], &AssignmentKind::Annotation)
         .await
         .unwrap();
-    assert_eq!(eligible.unwrap().len(), 3);
+    assert_eq!(eligible.unwrap().len(), 4);
     repo.complete_assignment(
         &users[0],
         &current.assignment_id,
@@ -131,7 +119,7 @@ async fn preload_projects_current_and_queued_work_includes_equality_and_reuses_c
         )
         .await
         .unwrap()
-        .is_none()
+        .is_some()
     );
     assert_eq!(
         repo.task_completion_cache.scan_count(),
@@ -141,7 +129,7 @@ async fn preload_projects_current_and_queued_work_includes_equality_and_reuses_c
 }
 
 #[tokio::test]
-async fn concurrent_preloads_have_one_winner_for_the_last_slot() {
+async fn concurrent_preloads_may_claim_distinct_images() {
     let (_temp, repo, task, _, users) = balanced_repo(4, 1).await;
     let clone = repo.clone();
     let (first, second) = tokio::join!(
@@ -150,14 +138,14 @@ async fn concurrent_preloads_have_one_winner_for_the_last_slot() {
     );
     assert_eq!(
         usize::from(first.unwrap().is_some()) + usize::from(second.unwrap().is_some()),
-        1
+        2
     );
     assert_eq!(
         repo.assignment_progress(&AssignmentKind::Annotation)
             .await
             .unwrap()
             .outstanding(&task),
-        1
+        2
     );
 }
 
@@ -202,7 +190,7 @@ async fn preload_retry_release_expiry_restart_and_config_changes_reconcile_capac
             )
             .await
             .unwrap()
-            .is_none()
+            .is_some()
     );
     drop(restarted);
     let mut metadata = repo.load_dataset_config().await.unwrap();
@@ -212,7 +200,10 @@ async fn preload_retry_release_expiry_restart_and_config_changes_reconcile_capac
         .preload_queue_policy(&users[0], &AssignmentKind::Annotation)
         .await
         .unwrap();
-    assert_eq!(eligible.unwrap(), vec![first.assignment_id.clone()]);
+    assert_eq!(
+        eligible.unwrap(),
+        vec![first.assignment_id.clone(), second.assignment_id.clone()]
+    );
     repo.release_assignment(
         &users[0],
         &second.assignment_id,
@@ -231,7 +222,7 @@ async fn preload_retry_release_expiry_restart_and_config_changes_reconcile_capac
         )
         .await
         .unwrap()
-        .is_none()
+        .is_some()
     );
     expire_assignment(&repo, &first, &users[0]).await;
     assert!(
@@ -249,13 +240,13 @@ async fn preload_retry_release_expiry_restart_and_config_changes_reconcile_capac
 }
 
 #[tokio::test]
-async fn zero_window_blocks_speculation_without_blocking_foreground_progress() {
+async fn zero_window_allows_prefetch_and_foreground_progress() {
     let (_temp, repo, task, _, users) = balanced_repo(4, 0).await;
     assert!(
         repo.assign_preloaded_image_excluding(&users[0], &task, AssignmentKind::Annotation, &[])
             .await
             .unwrap()
-            .is_none()
+            .is_some()
     );
     let current = repo
         .assign_next_image(&users[0], &task, AssignmentKind::Annotation)
@@ -293,7 +284,7 @@ async fn preload_exemptions_and_review_counts_keep_existing_policy() {
         )
         .await
         .unwrap()
-        .is_none()
+        .is_some()
     );
     let mut metadata = repo.load_dataset_config().await.unwrap();
     metadata
@@ -336,7 +327,7 @@ async fn preload_exemptions_and_review_counts_keep_existing_policy() {
 
 #[tokio::test]
 async fn preload_failed_cache_write_and_cancelled_caller_keep_committed_capacity() {
-    let (_temp, repo, task, _, users) = balanced_repo(4, 1).await;
+    let (_temp, repo, task, _, users) = balanced_repo(1, 1).await;
     repo.task_annotation_counts().await.unwrap();
     repo.fail_next_state_cache_write_after_completion();
     assert!(
@@ -386,7 +377,7 @@ async fn preload_failed_cache_write_and_cancelled_caller_keep_committed_capacity
 }
 
 #[tokio::test]
-async fn preload_retry_at_full_capacity_cannot_create_a_different_reservation() {
+async fn preload_retry_returns_its_existing_reservation() {
     let (_temp, repo, task, _, users) = balanced_repo(4, 1).await;
     let existing = repo
         .assign_preloaded_image_excluding(
@@ -398,7 +389,6 @@ async fn preload_retry_at_full_capacity_cannot_create_a_different_reservation() 
         .await
         .unwrap()
         .unwrap();
-    repo.assignment_cursors.lock().clear();
     let retry = repo
         .assign_preloaded_image_excluding(&users[0], &task, AssignmentKind::Annotation, &[])
         .await
@@ -426,9 +416,15 @@ async fn preload_interrupted_publication_invalidates_the_derived_projection() {
         repo.assign_preloaded_image_excluding(&users[1], &task, AssignmentKind::Annotation, &[])
             .await
             .unwrap()
-            .is_none()
+            .is_some()
     );
-    assert_eq!(repo.task_completion_cache.scan_count(), 2);
+    assert_eq!(
+        repo.assignment_progress(&AssignmentKind::Annotation)
+            .await
+            .unwrap()
+            .outstanding(&task),
+        2
+    );
 }
 
 #[tokio::test]
@@ -473,26 +469,26 @@ async fn preload_reconciliation_removes_disabled_and_invalid_work_without_balanc
 }
 
 #[tokio::test]
-async fn preload_outcome_distinguishes_balance_from_unavailable_work() {
+async fn legacy_zero_window_preserves_enabled_work_and_exclusions() {
     let (_temp, repo, task, _, users) = balanced_repo(2, 0).await;
     assert!(matches!(
         repo.assign_image_excluding(&users[0], &task, AssignmentKind::Annotation, &[], true)
             .await
             .unwrap(),
-        AssignmentClaimOutcome::ImbalanceLimit
+        AssignmentClaimOutcome::Assigned(_)
     ));
     progress(&repo, 0, &task, &users[0], TaskStatus::Submitted).await;
     assert!(matches!(
         repo.assign_image_excluding(&users[0], &task, AssignmentKind::Annotation, &[], true)
             .await
             .unwrap(),
-        AssignmentClaimOutcome::ImbalanceLimit
+        AssignmentClaimOutcome::Assigned(_)
     ));
     assert!(matches!(
         repo.assign_image_excluding(&users[0], &task, AssignmentKind::Annotation, &[], false)
             .await
             .unwrap(),
-        AssignmentClaimOutcome::Unavailable
+        AssignmentClaimOutcome::Assigned(_)
     ));
     let mut metadata = repo.load_dataset_config().await.unwrap();
     metadata.tasks[0].enabled = false;

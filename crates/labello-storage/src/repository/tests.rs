@@ -22,6 +22,7 @@ async fn image_record_lookups_share_one_cold_index_load_and_follow_saves() {
     let first = image_record("img_first", "hash-first");
     writer
         .save_images_index(&ImagesIndex {
+            detached_by_hash: Default::default(),
             schema_version: SCHEMA_VERSION,
             image_count: 1,
             images_by_hash: BTreeMap::from([(first.blake3.clone(), first.clone())]),
@@ -44,6 +45,7 @@ async fn image_record_lookups_share_one_cold_index_load_and_follow_saves() {
     let second = image_record("img_second", "hash-second");
     repository
         .save_images_index(&ImagesIndex {
+            detached_by_hash: Default::default(),
             schema_version: SCHEMA_VERSION,
             image_count: 1,
             images_by_hash: BTreeMap::from([(second.blake3.clone(), second.clone())]),
@@ -107,7 +109,9 @@ async fn failed_image_index_save_clears_the_cached_value() {
 #[tokio::test]
 async fn appends_events_and_rebuilds_state() {
     let temp = tempfile::tempdir().unwrap();
-    let repo = DatasetRepository::new(temp.path());
+    let feed = crate::changes::ChangeFeed::default();
+    let dataset = DatasetId::from("ds");
+    let repo = DatasetRepository::new(temp.path()).with_change_feed(feed.clone(), dataset.clone());
     repo.initialize(DatasetMetadata::new(
         DatasetId::from("ds"),
         "Dataset",
@@ -116,6 +120,8 @@ async fn appends_events_and_rebuilds_state() {
     .await
     .unwrap();
     let image_id = ImageId::from("img_test");
+    let mut changes = feed.subscribe();
+    let expected = crate::changes::Change::Dataset(dataset);
     let actor = Actor {
         user_id: UserId::from("user_1"),
         role: DatasetRole::Annotator,
@@ -131,11 +137,25 @@ async fn appends_events_and_rebuilds_state() {
         .await
         .unwrap();
     assert_eq!(event.event_sequence, 1);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), changes.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        expected
+    );
 
     let events = repo.load_events(&image_id).await.unwrap();
     assert_eq!(events.len(), 1);
     let rebuilt = repo.rebuild_image_state(&image_id).await.unwrap();
     assert_eq!(rebuilt.current_sequence, 1);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), changes.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        expected
+    );
 }
 
 #[tokio::test]
@@ -260,7 +280,7 @@ async fn validates_entire_resequenced_batch_before_append() {
     ];
 
     let error = repo
-        .append_resequenced_events(&image_id, &mut state, &events)
+        .append_resequenced_events(&image_id, &mut state, &events, None)
         .await
         .unwrap_err();
 
@@ -380,8 +400,15 @@ async fn snapshot_replays_events_and_omits_images_auth_and_keybindings() {
     ))
     .await
     .unwrap();
+    let schema = tokio::fs::read(repo.schema_path()).await.unwrap();
+    // BLAKE3 of the pretty-printed v3 bundle, including its trailing newline.
+    assert_eq!(
+        blake3::hash(&schema).to_hex().as_str(),
+        "28d371f1215bfa37022e300bbfe9db4e16a3f27520e49cf3455a1f46b443cc3a"
+    );
     let image_id = ImageId::from("img_1");
     repo.save_images_index(&ImagesIndex {
+        detached_by_hash: Default::default(),
         schema_version: SCHEMA_VERSION,
         image_count: 1,
         images_by_hash: BTreeMap::from([(
@@ -468,6 +495,12 @@ async fn snapshot_replays_events_and_omits_images_auth_and_keybindings() {
     .unwrap();
 
     let snapshot = repo.create_snapshot().await.unwrap();
+    assert_eq!(
+        repo.snapshot_file(&snapshot.snapshot_id, paths::SCHEMA_FILE)
+            .await
+            .unwrap(),
+        schema
+    );
     let snapshotted_config_bytes = repo
         .snapshot_file(&snapshot.snapshot_id, paths::DATASET_FILE)
         .await
@@ -516,6 +549,7 @@ async fn mixed_v2_v3_repository_rebuilds_current_state_and_preserves_event_bytes
     .unwrap();
     let image_id = ImageId::from("img_mixed");
     repo.save_images_index(&ImagesIndex {
+        detached_by_hash: Default::default(),
         schema_version: SCHEMA_VERSION,
         image_count: 1,
         images_by_hash: BTreeMap::from([(
@@ -655,6 +689,7 @@ async fn prepare_v2_artifact_migration_fixture(root: &Path) -> (ImageId, Vec<u8>
     .unwrap();
     let image_id = ImageId::from("img_migration");
     repo.save_images_index(&ImagesIndex {
+        detached_by_hash: Default::default(),
         schema_version: SCHEMA_VERSION,
         image_count: 1,
         images_by_hash: BTreeMap::from([(
@@ -677,7 +712,12 @@ async fn prepare_v2_artifact_migration_fixture(root: &Path) -> (ImageId, Vec<u8>
     .await
     .unwrap();
     let user_id = UserId::from("user_1");
-    repo.save_keybindings(&KeybindingSet::defaults_for(user_id.clone()))
+    let binding_path = repo
+        .root()
+        .join(paths::USERS_DIR)
+        .join(user_id.as_str())
+        .join(paths::KEYBINDINGS_FILE);
+    crate::fstoml::write_toml_atomic(&binding_path, &KeybindingSet::defaults_for(user_id.clone()))
         .await
         .unwrap();
 
@@ -821,11 +861,16 @@ async fn artifact_migration_recovers_after_every_phase_and_preserves_mixed_event
             2
         );
         assert_eq!(
-            restarted
-                .load_keybindings(&user_id)
-                .await
-                .unwrap()
-                .schema_version,
+            crate::fstoml::read_current_toml::<KeybindingSet>(
+                &restarted
+                    .root()
+                    .join(paths::USERS_DIR)
+                    .join(user_id.as_str())
+                    .join(paths::KEYBINDINGS_FILE)
+            )
+            .await
+            .unwrap()
+            .schema_version,
             SCHEMA_VERSION
         );
         let state = restarted.load_image_state(&image_id).await.unwrap();
@@ -927,42 +972,7 @@ async fn snapshot_includes_committed_import_records() {
     let import_id = ImportId::from("imp_1");
     let import_directory = repo.imports_dir().join(import_id.as_str());
     tokio::fs::create_dir_all(&import_directory).await.unwrap();
-    let manifest = ImportManifest {
-        schema_version: SCHEMA_VERSION,
-        import_id: import_id.clone(),
-        dataset_id: DatasetId::from("ds"),
-        source_profile: SourceProfile {
-            profile_id: "fixture".to_string(),
-            profile_version: 1,
-        },
-        source_fingerprint: "source".to_string(),
-        plan_hash: "plan".to_string(),
-        parser_version: "1".to_string(),
-        tool_version: "1".to_string(),
-        descriptors: Vec::new(),
-        source_files: Vec::new(),
-        attestations: labello_domain::ImportAttestations {
-            ground_truth: true,
-            exhaustive: true,
-            coverage_scope: Vec::new(),
-            provenance: "fixture".to_string(),
-        },
-        compatibility_policies: Default::default(),
-        transform_policies: Default::default(),
-        acknowledged_warning_codes: Vec::new(),
-        category_mappings: Vec::new(),
-        geometry_mappings: Vec::new(),
-        task_mappings: Vec::new(),
-        skeleton_mappings: Vec::new(),
-        manual_migration_mappings: Vec::new(),
-        source_memberships: Default::default(),
-        coverage_totals: Default::default(),
-        migration_totals: Default::default(),
-        output_totals: Default::default(),
-        output_integrity: Default::default(),
-        created_by: UserId::from("admin"),
-        created_at: now(),
-    };
+    let manifest = import_fixture_manifest("ds".into(), import_id.clone());
     write_json_atomic(
         &import_directory.join(paths::IMPORT_MANIFEST_FILE),
         &manifest,
@@ -1160,4 +1170,301 @@ async fn explorer_metadata_reuses_state_and_tracks_commits_repair_index_and_rest
     index.images_by_hash.remove(&image.blake3);
     repo.save_images_index(&index).await.unwrap();
     assert!(!repo.explorer_cache.lock().contains_key(&image.image_id));
+}
+
+#[tokio::test]
+async fn d02_snapshot_state_matches_copied_event_cut() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = DatasetRepository::new(temp.path());
+    std::fs::write(
+        repo.dataset_path(),
+        include_bytes!("../../tests/fixtures/dataset-v3.toml"),
+    )
+    .unwrap();
+    let image = image_record("img_1", "hash");
+    let id = image.image_id.clone();
+    repo.save_images_index(&ImagesIndex {
+        detached_by_hash: Default::default(),
+        schema_version: SCHEMA_VERSION,
+        image_count: 1,
+        images_by_hash: BTreeMap::from([(image.blake3.clone(), image)]),
+    })
+    .await
+    .unwrap();
+    let captured = Arc::new(Notify::new());
+    let resume = Arc::new(Notify::new());
+    let snapshot =
+        snapshots::EVENT_CUT.scope((captured.clone(), resume.clone()), repo.create_snapshot());
+    let append = async {
+        captured.notified().await;
+        let lock = repo.image_lock(&id);
+        let writer_can_commit = lock.try_lock().is_ok();
+        if !writer_can_commit {
+            resume.notify_one();
+        }
+        repo.append_payload(
+            &id,
+            &Actor {
+                user_id: "worker".into(),
+                role: DatasetRole::Annotator,
+            },
+            EventPayload::TaskStateChanged {
+                task_state: TaskState::new("task".into(), now()),
+            },
+        )
+        .await
+        .unwrap();
+        if writer_can_commit {
+            resume.notify_one();
+        }
+    };
+    let (snapshot, ()) = tokio::join!(snapshot, append);
+    let snapshot = snapshot.unwrap();
+    let prefix = format!("{}/{id}", paths::ANNOTATIONS_DIR);
+    let bytes = repo
+        .snapshot_file(
+            &snapshot.snapshot_id,
+            &format!("{prefix}/{}", paths::EVENTS_FILE),
+        )
+        .await
+        .unwrap();
+    let events = std::str::from_utf8(&bytes)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect::<Vec<_>>();
+    let bytes = repo
+        .snapshot_file(
+            &snapshot.snapshot_id,
+            &format!("{prefix}/{}", paths::STATE_FILE),
+        )
+        .await
+        .unwrap();
+    let state: ImageState = serde_json::from_slice(&bytes).unwrap();
+    let replayed = rebuild_state(id, &events).unwrap();
+    assert_eq!(state.current_sequence, replayed.current_sequence);
+    assert_eq!(state, replayed);
+}
+
+#[tokio::test]
+async fn staged_pose_events_cannot_publish_even_as_part_of_a_batch() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = DatasetRepository::new(root.path());
+    let image = ImageId::from("img_1");
+    let legacy = include_str!("../../../labello-domain/tests/fixtures/mixed-events.jsonl");
+    let path = repo.events_path(&image);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, legacy).unwrap();
+    let event: EventLogEntry = serde_json::from_str(
+        include_str!("../../../labello-domain/tests/fixtures/pose-v4.jsonl")
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    let old = serde_json::from_str(legacy.lines().next().unwrap()).unwrap();
+    assert!(
+        repo.append_events_atomic(&image, &[old, event])
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read(path).unwrap(), legacy.as_bytes());
+    assert!(!repo.schema_path().exists());
+}
+
+#[tokio::test]
+#[ignore = "100k-image inspection capacity measurement"]
+async fn ordered_inspection_capacity() {
+    use labello_contract::inspection::InspectionQuery;
+    let temp = tempfile::tempdir().unwrap();
+    let metadata = DatasetMetadata::new("benchmark".into(), "Benchmark", now());
+    {
+        let repo = DatasetRepository::new(temp.path());
+        repo.initialize(metadata.clone()).await.unwrap();
+        let images_by_hash = (0..100_000)
+            .map(|n| {
+                let hash = blake3::hash(&n.to_string().into_bytes())
+                    .to_hex()
+                    .to_string();
+                (hash.clone(), image_record(&format!("img_{n:06}"), &hash))
+            })
+            .collect();
+        repo.save_images_index(&ImagesIndex {
+            images_by_hash,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    }
+    for search in ["", "000"] {
+        let repo = DatasetRepository::new(temp.path());
+        let started = Instant::now();
+        let mut query = InspectionQuery {
+            search: search.into(),
+            limit: Some(100),
+            ..Default::default()
+        };
+        let mut page = repo
+            .ordered_inspection(&metadata, query.clone(), false)
+            .await
+            .unwrap();
+        eprintln!(
+            "cold search={search:?} time={:?} total={}",
+            started.elapsed(),
+            page.total.0
+        );
+        let stale = page.next_cursor.clone().unwrap();
+        let mut count = page.items.len();
+        let mut seek = Duration::ZERO;
+        while let Some(cursor) = page.next_cursor {
+            query.cursor = Some(cursor);
+            let started = Instant::now();
+            page = repo
+                .ordered_inspection(&metadata, query.clone(), false)
+                .await
+                .unwrap();
+            seek = started.elapsed();
+            count += page.items.len();
+        }
+        assert_eq!(count as u64, page.total.0);
+        eprintln!("last page time={seek:?}");
+        repo.rebuild_image_state(&"img_000000".into())
+            .await
+            .unwrap();
+        query.cursor = Some(stale);
+        let started = Instant::now();
+        assert!(matches!(
+            repo.ordered_inspection(&metadata, query, false).await,
+            Err(StorageError::StaleInspectionCursor)
+        ));
+        eprintln!("stale rejection={:?}", started.elapsed());
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        for line in status
+            .lines()
+            .filter(|s| s.starts_with("VmRSS:") || s.starts_with("VmHWM:"))
+        {
+            eprintln!("{line}");
+        }
+    }
+}
+
+pub(super) fn import_fixture_manifest(
+    dataset_id: DatasetId,
+    import_id: ImportId,
+) -> ImportManifest {
+    ImportManifest {
+        schema_version: SCHEMA_VERSION,
+        import_id,
+        dataset_id,
+        source_profile: SourceProfile {
+            profile_id: "fixture".to_string(),
+            profile_version: 1,
+        },
+        source_fingerprint: "source".to_string(),
+        plan_hash: "plan".to_string(),
+        parser_version: "1".to_string(),
+        tool_version: "1".to_string(),
+        descriptors: Vec::new(),
+        source_files: Vec::new(),
+        attestations: labello_domain::ImportAttestations {
+            ground_truth: true,
+            exhaustive: true,
+            coverage_scope: Vec::new(),
+            provenance: "fixture".to_string(),
+        },
+        compatibility_policies: Default::default(),
+        transform_policies: Default::default(),
+        acknowledged_warning_codes: Vec::new(),
+        category_mappings: Vec::new(),
+        geometry_mappings: Vec::new(),
+        task_mappings: Vec::new(),
+        skeleton_mappings: Vec::new(),
+        manual_migration_mappings: Vec::new(),
+        source_memberships: Default::default(),
+        coverage_totals: Default::default(),
+        migration_totals: Default::default(),
+        output_totals: Default::default(),
+        output_integrity: Default::default(),
+        created_by: UserId::from("admin"),
+        created_at: now(),
+    }
+}
+
+#[tokio::test]
+async fn inspection_seek_is_filter_and_generation_bound_and_locates_across_pages() {
+    use labello_contract::inspection::InspectionQuery;
+    let temp = tempfile::tempdir().unwrap();
+    let repo = DatasetRepository::new(temp.path());
+    let metadata = DatasetMetadata::new("catalog".into(), "Catalog", now());
+    repo.initialize(metadata.clone()).await.unwrap();
+    let index = ImagesIndex {
+        images_by_hash: (0..251)
+            .map(|i| {
+                let hash = blake3::hash(i.to_string().as_bytes()).to_hex().to_string();
+                let mut record = image_record(&format!("frame_{i:03}"), &hash);
+                record.width = if i == 47 { 300 } else { 800 };
+                record.height = 600;
+                (hash, record)
+            })
+            .collect(),
+        ..Default::default()
+    };
+    repo.save_images_index(&index).await.unwrap();
+    let first = repo
+        .ordered_inspection(
+            &metadata,
+            InspectionQuery {
+                navigator: true,
+                previews: true,
+                locate: Some("frame_047".into()),
+                descending: true,
+                ..Default::default()
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    let nav = first.navigator.unwrap();
+    assert_eq!(nav.position, Some(203));
+    assert_eq!(nav.aspect_ratios.len(), 251);
+    assert_eq!(nav.aspect_ratios[203], 0.5);
+    let filtered = repo
+        .ordered_inspection(
+            &metadata,
+            InspectionQuery {
+                navigator: true,
+                previews: true,
+                search: "frame_047".into(),
+                ..Default::default()
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered.navigator.unwrap().aspect_ratios, [0.5]);
+    let mut query = InspectionQuery {
+        seek: Some(nav.seek),
+        offset: Some(203),
+        descending: true,
+        ..Default::default()
+    };
+    let page = repo
+        .ordered_inspection(&metadata, query.clone(), false)
+        .await
+        .unwrap();
+    assert!(page.navigator.is_none());
+    assert_eq!(page.items.len(), 48);
+    assert_eq!(page.items[0].image_id, "frame_047");
+    query.search = "different".into();
+    assert!(matches!(
+        repo.ordered_inspection(&metadata, query.clone(), false)
+            .await,
+        Err(StorageError::StaleInspectionCursor)
+    ));
+    query.search.clear();
+    repo.save_images_index(&index).await.unwrap();
+    assert!(matches!(
+        repo.ordered_inspection(&metadata, query, false).await,
+        Err(StorageError::StaleInspectionCursor)
+    ));
 }

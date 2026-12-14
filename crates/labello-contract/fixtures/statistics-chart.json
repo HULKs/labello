@@ -1,0 +1,76 @@
+{
+  "serverDay": "2026-06-02",
+  "sampledAt": "2026-06-02T08:00:00Z",
+  "policyVersion": 1,
+  "scoringStatus": "supported",
+  "unit": "confirmed items, score hundredths, active human-revision annotations and recorded reviews",
+  "scope": "example",
+  "data": {
+    "focusWindows": {
+      "example": [
+        {
+          "ruleVersion": 2,
+          "boostPercent": 25,
+          "startsAt": "2026-06-02T08:00:00Z",
+          "endsAt": "2026-06-02T08:20:00Z",
+          "taskId": "boxes"
+        }
+      ]
+    },
+    "series": {
+      "earliestActivityDay": "2026-06-01",
+      "totalActivity": 0,
+      "opening": {
+        "score": {
+          "labels": 0,
+          "labeling": 10000,
+          "reviewing": 0,
+          "deductions": 0,
+          "corrections": 0
+        },
+        "day": "",
+        "labeled": 20,
+        "reviewed": 0,
+        "accepted": 0,
+        "rejected": 0
+      },
+      "openingDisplayedScore": 100,
+      "days": [
+        {
+          "activityLevel": 0,
+          "daily": {
+            "score": {
+              "labels": 0,
+              "labeling": 0,
+              "reviewing": 0,
+              "deductions": 1200,
+              "corrections": 0
+            },
+            "day": "2026-06-02",
+            "labeled": 0,
+            "reviewed": 0,
+            "accepted": 0,
+            "rejected": 0
+          },
+          "cumulative": {
+            "score": {
+              "labels": 0,
+              "labeling": 10000,
+              "reviewing": 0,
+              "deductions": 1200,
+              "corrections": 0
+            },
+            "day": "2026-06-02",
+            "labeled": 20,
+            "reviewed": 0,
+            "accepted": 0,
+            "rejected": 0
+          },
+          "displayedScore": 93
+        }
+      ]
+    },
+    "throughput": [],
+    "scoringVersion": 1
+  }
+}

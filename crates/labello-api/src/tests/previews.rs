@@ -23,9 +23,6 @@ async fn encoded_preview_profiles_are_authorized_on_cold_and_warm_reads() {
     let png = png_bytes(17, 11);
     let image_id = ImageId::from_blake3_hex(blake3::hash(&png).to_hex().as_ref());
     upload_test_image(&app, "private-upload.png", &png).await;
-    let raw = request_preview(&app, &image_id, Some("admin"), "preview?max=1600").await;
-    assert_eq!(raw.status(), StatusCode::OK);
-    let rgba = to_bytes(raw.into_body(), 1024 * 1024).await.unwrap();
     for profile in ["standard_v1", "data_saver_v1", "thumbnail_v1"] {
         for _ in 0..2 {
             let preview = request_preview(
@@ -52,7 +49,10 @@ async fn encoded_preview_profiles_are_authorized_on_cold_and_warm_reads() {
                 .to_rgba8();
             assert_eq!(decoded.dimensions(), (17, 11));
             if profile == "standard_v1" {
-                assert_eq!(decoded.as_raw(), rgba.as_ref());
+                assert_eq!(
+                    decoded.as_raw(),
+                    image::load_from_memory(&png).unwrap().to_rgba8().as_raw()
+                );
             }
             for user in [None, Some("intruder")] {
                 let denied = request_preview(
@@ -88,7 +88,7 @@ async fn encoded_preview_profiles_are_authorized_on_cold_and_warm_reads() {
 }
 
 #[tokio::test]
-async fn encoded_and_legacy_preview_apply_identical_source_limits() {
+async fn encoded_preview_applies_source_limits() {
     let temp = tempfile::tempdir().unwrap();
     let cache = labello_storage::PreviewCache::new(
         temp.path().join("cache"),
@@ -103,7 +103,8 @@ async fn encoded_and_legacy_preview_apply_identical_source_limits() {
     let png = png_bytes(17, 11);
     let image_id = ImageId::from_blake3_hex(blake3::hash(&png).to_hex().as_ref());
     upload_test_image(&app, "bounded.png", &png).await;
-    for suffix in ["encoded-preview", "preview?max=1600"] {
+    {
+        let suffix = "encoded-preview";
         let response = request_preview(&app, &image_id, Some("admin"), suffix).await;
         assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
         let body = to_bytes(response.into_body(), 1024).await.unwrap();

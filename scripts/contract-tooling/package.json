@@ -1,0 +1,8 @@
+{
+  "name": "labello-contract-tooling",
+  "private": true,
+  "devDependencies": {
+    "openapi-typescript": "7.10.1",
+    "typescript": "5.9.3"
+  }
+}

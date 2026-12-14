@@ -1,0 +1,102 @@
+{
+  "committed": {
+    "outcome": "committed",
+    "receipt": {
+      "eventId": "event-example",
+      "operationId": "skip"
+    }
+  },
+  "confirmed": {
+    "next": {
+      "item": {
+        "assignmentId": "assignment-example",
+        "editor": {
+          "annotations": [],
+          "blocked": [],
+          "capabilities": [
+            "leave",
+            "previous",
+            "saveDraft",
+            "skip",
+            "confirm"
+          ],
+          "classIds": [
+            "pixel"
+          ],
+          "draft": null,
+          "history": {
+            "forward": false,
+            "previous": true
+          },
+          "kindId": "skeleton",
+          "kindRevision": 1,
+          "preview": {
+            "datasetId": "ds",
+            "imageId": "image-example"
+          },
+          "suggestions": [],
+          "suppressed": [],
+          "template": {
+            "allowAbsent": true,
+            "allowHidden": true,
+            "edges": [],
+            "keypoints": [
+              "nose"
+            ],
+            "required": [],
+            "revision": "15f0f9a913466244f094c3cca77bc4f399b67703889f099f729a58f049cc8317"
+          }
+        },
+        "generation": "1",
+        "imageId": "image-example",
+        "revision": "0000000000000000000000000000000000000000000000000000000000000000",
+        "source": null,
+        "taskId": "bounding_box:pixel",
+        "variant": "overview",
+        "writable": true
+      },
+      "outcome": "claimed"
+    },
+    "outcome": "confirmed",
+    "receipt": {
+      "eventId": "event-example",
+      "operationId": "complete"
+    }
+  },
+  "confirmedRetry": {
+    "next": {
+      "outcome": "retryLater"
+    },
+    "outcome": "confirmed",
+    "receipt": {
+      "eventId": "event-example",
+      "operationId": "complete"
+    }
+  },
+  "historyBoundary": {
+    "outcome": "blocked",
+    "reason": "historyBoundary"
+  },
+  "navigated": {
+    "outcome": "navigated",
+    "receipt": {
+      "eventId": "event-example",
+      "operationId": "previous"
+    },
+    "target": {
+      "generation": "1",
+      "item": {
+        "assignmentId": "assignment-example",
+        "datasetId": "ds",
+        "imageId": "image-example",
+        "taskId": "bounding_box:pixel"
+      },
+      "kind": "annotation",
+      "workspaceToken": "workspace-example"
+    }
+  },
+  "requiresUpgradedDataset": {
+    "outcome": "blocked",
+    "reason": "requiresUpgradedDataset"
+  }
+}

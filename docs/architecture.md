@@ -1,25 +1,25 @@
 # Architecture
 
-Labello separates pure workflow policy, filesystem transactions, HTTP access,
-and UI state. Runtime procedures are in [operations](operations.md).
+Labello separates pure workflow policy, filesystem transactions, HTTP access
+and the web client. Runtime procedures are in [operations](operations.md).
 
 ## Dependency direction
 
 Internal dependencies are intentionally acyclic:
 
-| Crate | Internal dependencies |
+| Package | Depends on |
 | --- | --- |
 | `labello-domain` | None |
-| `labello-storage` | `labello-domain` |
+| `labello-contract` | None. Wire types for the web client |
+| `labello-storage` | `labello-domain` and `labello-contract` |
 | `labello-inference` | `labello-domain` |
-| `labello-client` | `labello-domain`; `labello-inference` on WASM |
-| `labello-api` | `labello-client`, `labello-domain`, `labello-storage` |
-| `labello-ui` | `labello-client`, `labello-domain` |
-| `labello-server` | `labello-api`, `labello-domain`, `labello-storage`, `labello-inference` |
-| `labello-wasm` | `labello-domain`, `labello-ui` |
+| `labello-wire` | `labello-domain`. DTO and schema types only |
+| `labello-api` | The domain, storage, wire and contract crates |
+| `labello-server` | The API, domain, storage and inference crates |
+| `apps/labello-web` | The generated contract, over HTTP |
 
 Domain code cannot depend on HTTP, filesystems, browser APIs, or UI types.
-Storage cannot depend on client or API transport types. The executable apps
+Storage uses the contract's command types and cannot depend on `labello-wire` or the API. The executable apps
 compose existing crates rather than own workflow policy.
 
 ## Domain
@@ -58,7 +58,7 @@ load and authorize
 
 `review_history` owns the shared process-local previous-review projection,
 bounded initialization, sequence-aware observations, and reviewer/task commit
-guards. Assignment transactions and offline synchronization publish observations
+guards. Assignment transactions publish observations
 at the durable event boundary. Image-index membership changes invalidate the projection;
 explicit repair invalidates the projection. The assignment reopening transaction
 uses this projection only for the cross-image latest-review check and validates
@@ -74,11 +74,8 @@ intermediate representation, semantic validation, planning, build,
 verification, no-replace publication, and durable API control records. See
 the [dataset import documentation](import.md).
 
-## Client and API
+## API
 
-`LabelloApi` remains a closed compatibility facade assembled from capability
-traits. DTOs, HTTP implementations, and demo implementations are grouped by
-dataset/import, workflow, administration, and authentication capabilities.
 Transport DTOs do not become storage or domain policy types.
 
 The API owns the external trust boundary:
@@ -115,19 +112,11 @@ tool through the read-only `verify-release` command and the transactional
 mutation policy. Systemd user services and Caddy are adapters at the process
 and network boundaries. See [`deployment.md`](deployment.md).
 
-## UI
+## Web client
 
-`LabelloApp` is the egui composition root. It owns explicit runtime, auth,
-dataset, admin, import, and work state; it does not dereference implicitly to
-workflow state.
-
-Closed `UiCommand` and `UiMessage` enums form the async boundary. Request IDs,
-epochs, stale-response rejection, rollback, and assignment-reservation release
-are centralized before feature reducers run. Rendering, canvas mechanics, and
-browser persistence are separated by their existing behavior boundaries.
-
-Browser persistence is a recoverable convenience cache and never authoritative
-workflow state. See [`ui-ownership.md`](ui-ownership.md).
+`apps/labello-web` is a static Svelte bundle that calls `/api` on its own origin. One
+coordinator per tab owns leases and work commands. Editors change drafts, and browser
+storage is a recovery convenience. See [UI implementation](ui-ownership.md).
 
 ## Public facades
 
@@ -135,8 +124,7 @@ The following facades are intentional:
 
 - `DatasetRepository`: required across storage workflows and by the API;
 - `ImportService`: required by import routes and startup recovery;
-- `LabelloApi`: required by UI runtime substitution and HTTP/demo clients;
-- crate-root domain/client/storage exports: established public paths covered by
+- crate-root domain, wire and storage exports: established public paths covered by
   contract tests.
 
 Remove a facade only when repository-wide caller search, downstream API review,
@@ -167,3 +155,51 @@ no inference worker, model delivery or personal configuration. Pure IoU policy
 stays in the domain. API acceptance verifies signed evidence before the assignment
 transaction commits provenance. Historical browser-reported evidence remains
 readable without being treated as server execution.
+
+## Generated HTTP contract
+
+`labello-contract` owns wire DTOs for the bundled client. It depends on serde
+and schemars 0.9. The domain crate continues to own disk schemas with schemars
+0.8. The API's `handlers::registration::documented_routes` mounts the same aide registrations
+for production and for the [OpenAPI generator](../crates/labello-api/src/bin/generate-openapi.rs).
+Register each new operation with `api_route` in that function using aide's
+method routers. Register explicit HEAD when its behavior differs from GET.
+The generator represents Axum's implicit HEAD with bodyless responses.
+Remove migrated method/path pairs from the [legacy inventory](../crates/labello-api/legacy-operations.txt).
+Route registration receives no application state. Import upload registration takes
+only its body-limit layer. Keep configuration checks in handlers or middleware so
+the operation inventory is the same in every configuration.
+Only the legacy pairs retain legacy error bodies. The workspace tests probe the
+production router's allowed methods for every mounted path template.
+Use decimal strings for full-width integer counters. JSON integers must have
+a known safe width or explicit bounds within the JavaScript safe integer range.
+
+## Annotation kind registry
+
+The domain registry identifies an editor payload by kind ID and revision.
+Box and skeleton share object receipts, Overview confirmation and terminal
+evidence. Preparation uses a small footprint for a single positioned landmark.
+Export and migration use their own bounds policies because they have different
+requirements at image edges. Conversion descriptors identify the frozen guide
+order and companion policy. The manifest lists compiled operations before
+dataset configuration and authorization checks.
+
+Two design probes illustrate what another entry would need. An open polyline
+would allow a partial one-vertex draft, require at least two vertices for a
+final object and use its vertex envelope for focus. Its format adapters and
+scoring rule would need explicit registration. An image classification answer
+would use Overview alone, have no spatial bounds and need an explicit terminal
+answer or verified empty evidence. Unknown IDs and payload revisions resolve
+to typed unsupported reasons. Both probes stay outside the compiled registry.
+
+Dataset repositories and the import, export, ingest and prelabel workers publish
+small invalidations through the API state's bounded broadcast channel. File
+replacement, parent-directory sync and notification finish together even if the
+request is cancelled after publication starts. A directory-sync error still
+invalidates the visible replacement. The stream carries no durable workflow
+history. Reconnecting clients reconstruct state with authorized resource reads.
+
+The workspace command handlers authenticate a per-document handle against the
+current session. Storage owns claim eligibility and checks the exact assignment
+and private binding under the image lock. Its takeover transaction preserves
+actor history across tabs. See [workspace lease bindings](persistence.md#workspace-lease-bindings).

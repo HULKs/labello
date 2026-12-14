@@ -59,6 +59,52 @@ impl ImageState {
         })
     }
 
+    /// Only exact, current versions can be omitted as unchanged proposals.
+    pub fn unchanged_review_change(&self, task: &TaskId, change: &ReviewCorrectionChange) -> bool {
+        match change {
+            ReviewCorrectionChange::Edit {
+                annotation_id,
+                expected_version,
+                geometry,
+            } => self
+                .current_annotation(annotation_id)
+                .is_some_and(|current| {
+                    !current.deleted
+                        && current.task_id == *task
+                        && current.version == *expected_version
+                        && current.geometry == *geometry
+                }),
+            ReviewCorrectionChange::MigrationObject {
+                object_group_id,
+                expected_disposition_version,
+                replacement,
+            } => {
+                let Some(disposition) = self
+                    .migration_dispositions
+                    .get(task)
+                    .and_then(|groups| groups.get(object_group_id))
+                else {
+                    return false;
+                };
+                if disposition.disposition_version != *expected_disposition_version {
+                    return false;
+                }
+                match (&disposition.status, replacement) {
+                    (MigrationDispositionStatus::Excluded { exclusion },
+                     MigrationReviewCorrection::Exclude { reason, .. }) => exclusion.reason == *reason,
+                    (MigrationDispositionStatus::Annotated { skeleton_annotation_id, skeleton_version },
+                     MigrationReviewCorrection::Skeleton { skeleton }) =>
+                        self.current_annotation(skeleton_annotation_id).is_some_and(|current| {
+                            !current.deleted && current.version == *skeleton_version
+                                && matches!(&current.geometry, AnnotationGeometry::Skeleton(original) if original == skeleton)
+                        }),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
     pub fn validate_workflow_edits(
         &self,
         task: &TaskId,
@@ -71,6 +117,7 @@ impl ImageState {
             )
         };
         if edits.changes.len() > 10_000
+            || !ReviewCorrectionChange::targets_are_unique(&edits.changes)
             || edits
                 .reason
                 .as_ref()
@@ -78,12 +125,11 @@ impl ImageState {
         {
             return Err(invalid());
         }
-        let mut identities = std::collections::BTreeSet::new();
         for change in &edits.changes {
             if !self.workflow_correction_in_scope(item, change) {
                 return Err(invalid());
             }
-            let (identity, geometry) = match change {
+            let geometry = match change {
                 ReviewCorrectionChange::Add {
                     annotation_id,
                     class_id,
@@ -96,10 +142,7 @@ impl ImageState {
                     if self.current_annotation(annotation_id).is_some() {
                         return Err(invalid());
                     }
-                    (
-                        format!("annotation:{annotation_id}"),
-                        Some(geometry.clone()),
-                    )
+                    Some(geometry.clone())
                 }
                 ReviewCorrectionChange::Edit {
                     annotation_id,
@@ -115,12 +158,11 @@ impl ImageState {
                     }) {
                         return Err(invalid());
                     }
-                    let geometry = if let ReviewCorrectionChange::Edit { geometry, .. } = change {
+                    if let ReviewCorrectionChange::Edit { geometry, .. } = change {
                         Some(geometry.clone())
                     } else {
                         None
-                    };
-                    (format!("annotation:{annotation_id}"), geometry)
+                    }
                 }
                 ReviewCorrectionChange::MigrationObject {
                     object_group_id,
@@ -135,7 +177,7 @@ impl ImageState {
                     {
                         return Err(invalid());
                     }
-                    let geometry = match replacement {
+                    match replacement {
                         MigrationReviewCorrection::Skeleton { skeleton } => {
                             Some(AnnotationGeometry::Skeleton(skeleton.clone()))
                         }
@@ -145,13 +187,9 @@ impl ImageState {
                             }
                             None
                         }
-                    };
-                    (format!("migration:{object_group_id}"), geometry)
+                    }
                 }
             };
-            if !identities.insert(identity) {
-                return Err(invalid());
-            }
             if let Some(geometry) = geometry {
                 geometry.validate()?;
             }
@@ -164,26 +202,5 @@ pub fn validate_workflow_partial_geometry(
     task: &TaskDefinition,
     geometry: &AnnotationGeometry,
 ) -> DomainResult<()> {
-    geometry.validate()?;
-    let invalid =
-        || DomainError::InvalidWorkflow("partial geometry does not match the workflow".into());
-    match (geometry, &task.annotation_type) {
-        (AnnotationGeometry::BoundingBox(_), AnnotationType::BoundingBox) => Ok(()),
-        (AnnotationGeometry::Skeleton(skeleton), AnnotationType::Skeleton) => {
-            let spec = task.skeleton.as_ref().ok_or_else(invalid)?;
-            let mut names = std::collections::BTreeSet::new();
-            if skeleton.keypoints.len() > spec.keypoints.len()
-                || skeleton.keypoints.iter().any(|keypoint| {
-                    !names.insert(&keypoint.name)
-                        || !spec.keypoints.iter().any(|k| k.name == keypoint.name)
-                        || (keypoint.state == KeypointState::Hidden && !spec.allow_hidden)
-                        || (keypoint.state == KeypointState::Absent && !spec.allow_absent)
-                })
-            {
-                return Err(invalid());
-            }
-            Ok(())
-        }
-        _ => Err(invalid()),
-    }
+    task.annotation_type.kind().validate_draft(task, geometry)
 }

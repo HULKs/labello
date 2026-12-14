@@ -196,55 +196,9 @@ impl AnnotationVersion {
                 class_id: self.class_id.to_string(),
             });
         }
-        match (&self.annotation_type, &self.geometry) {
-            (AnnotationType::BoundingBox, AnnotationGeometry::BoundingBox(_)) => {
-                self.geometry.validate()
-            }
-            (AnnotationType::Skeleton, AnnotationGeometry::Skeleton(skeleton)) => {
-                let spec = task.skeleton.as_ref().ok_or_else(|| {
-                    DomainError::InvalidGeometry(format!(
-                        "skeleton task {} has no skeleton specification",
-                        task.task_id
-                    ))
-                })?;
-                if skeleton.keypoints.len() != spec.keypoints.len() {
-                    return Err(DomainError::InvalidGeometry(format!(
-                        "skeleton has {} keypoints; task {} requires {}",
-                        skeleton.keypoints.len(),
-                        task.task_id,
-                        spec.keypoints.len()
-                    )));
-                }
-                for (keypoint, expected) in skeleton.keypoints.iter().zip(&spec.keypoints) {
-                    if keypoint.name != expected.name {
-                        return Err(DomainError::InvalidGeometry(format!(
-                            "skeleton keypoint {} must be {} in configured order",
-                            keypoint.name, expected.name
-                        )));
-                    }
-                    match keypoint.state {
-                        crate::KeypointState::Hidden if !spec.allow_hidden => {
-                            return Err(DomainError::InvalidGeometry(format!(
-                                "hidden keypoint {} is not allowed",
-                                keypoint.name
-                            )));
-                        }
-                        crate::KeypointState::Absent if !spec.allow_absent || expected.required => {
-                            return Err(DomainError::InvalidGeometry(format!(
-                                "absent keypoint {} is not allowed",
-                                keypoint.name
-                            )));
-                        }
-                        _ => {}
-                    }
-                }
-                self.geometry.validate()
-            }
-            _ => Err(DomainError::AnnotationTypeMismatch {
-                task_id: task.task_id.to_string(),
-                annotation_type: self.annotation_type.to_string(),
-            }),
-        }
+        self.annotation_type
+            .kind()
+            .validate_final_geometry(task, &self.geometry)
     }
 }
 

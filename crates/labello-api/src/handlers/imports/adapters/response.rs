@@ -1,3 +1,14 @@
+/// Historical plan diagnostics and source-copy errors can include private parser input or paths.
+fn public_diagnostic_summary<'a>(code: &str, stored: &'a str) -> &'a str {
+    match code {
+        "server_source_walk" => "The server could not read the selected source directory.",
+        "yolo_yaml_invalid" => "The YOLO descriptor is invalid.",
+        "coco_json_invalid" => "The COCO descriptor is invalid.",
+        "yolo_keypoint_bounds" => "A YOLO keypoint falls outside the image.",
+        _ => stored,
+    }
+}
+
 fn client_severity(severity: storage::DiagnosticSeverity) -> client::ImportDiagnosticSeverity {
     match severity {
         storage::DiagnosticSeverity::Error => client::ImportDiagnosticSeverity::Error,
@@ -18,7 +29,7 @@ fn convert_report(plan: &storage::ImportPlan) -> client::ImportPreflightReport {
             severity: client_severity(diagnostic.severity),
             source_profile: client_profile(diagnostic.profile),
             count: diagnostic.count,
-            safe_summary: diagnostic.summary.clone(),
+            safe_summary: public_diagnostic_summary(&diagnostic.code, &diagnostic.summary).into(),
             impact: client::ImportDiagnosticImpact {
                 blocks_commit: diagnostic.blocks_commit,
                 requires_acknowledgement: diagnostic.requires_acknowledgement,
@@ -30,7 +41,7 @@ fn convert_report(plan: &storage::ImportPlan) -> client::ImportPreflightReport {
                 .iter()
                 .map(|example| client::ImportDiagnosticExample {
                     source: Some(convert_source_reference(example)),
-                    safe_summary: diagnostic.summary.clone(),
+                    safe_summary: public_diagnostic_summary(&diagnostic.code, &diagnostic.summary).into(),
                 })
                 .collect(),
         })
@@ -216,13 +227,27 @@ fn generated_plan_request(plan: &storage::ImportPlan) -> client::UpdateImportPla
     let category_mappings = plan
         .source_categories
         .iter()
-        .map(|(key, source)| client::ImportCategoryMappingRequest {
-            source_category_key: key.clone(),
-            source_category_id: source.source_category_id.clone(),
-            class_id: labello_domain::ClassId::from(plan.class_ids[key].clone()),
-            class_name: source.source_name.clone(),
-            color: generated_color(&plan.class_ids[key]),
-            selected: plan.class_ids.contains_key(key),
+        .map(|(key, source)| {
+            let class_id = plan
+                .class_ids
+                .get(key)
+                .map(String::as_str)
+                .or_else(|| {
+                    plan.request
+                        .category_mappings
+                        .iter()
+                        .find(|m| &m.source_category_key == key)
+                        .map(|m| m.class_id.as_str())
+                })
+                .unwrap_or("class");
+            client::ImportCategoryMappingRequest {
+                source_category_key: key.clone(),
+                source_category_id: source.source_category_id.clone(),
+                class_id: class_id.into(),
+                class_name: source.source_name.clone(),
+                color: plan.default_color(key, class_id),
+                selected: plan.class_ids.contains_key(key),
+            }
         })
         .collect::<Vec<_>>();
     let task_mappings = plan
@@ -422,11 +447,6 @@ fn source_skeleton(source: &storage::ImportSourceCategory) -> Option<labello_dom
     })
 }
 
-fn generated_color(class_id: &str) -> String {
-    let digest = blake3::hash(class_id.as_bytes()).to_hex().to_string();
-    format!("#{}", &digest[..6])
-}
-
 fn client_intent(intent: storage::ImportIntent) -> client::ImportWorkflowIntent {
     match intent {
         storage::ImportIntent::AuthoritativeGroundTruth => {
@@ -442,14 +462,12 @@ fn client_intent(intent: storage::ImportIntent) -> client::ImportWorkflowIntent 
 fn review_for_intent(intent: storage::ImportIntent) -> labello_domain::ReviewConfig {
     match intent {
         storage::ImportIntent::AuthoritativeGroundTruth => labello_domain::ReviewConfig {
-
             workflow: labello_domain::ReviewWorkflow::None,
             allow_reviewer_corrections: false,
             legacy: None,
         },
         storage::ImportIntent::RequireApproval | storage::ImportIntent::SeedFutureAnnotation => {
             labello_domain::ReviewConfig {
-
                 workflow: labello_domain::ReviewWorkflow::Approval,
                 allow_reviewer_corrections: false,
                 legacy: None,
@@ -602,7 +620,7 @@ fn convert_diagnostic(
         code: diagnostic.code.clone(),
         severity: client_severity(diagnostic.severity),
         source_profile: client_profile(diagnostic.profile),
-        safe_summary: diagnostic.summary.clone(),
+        safe_summary: public_diagnostic_summary(&diagnostic.code, &diagnostic.summary).into(),
         impact: client::ImportDiagnosticImpact {
             blocks_commit: diagnostic.blocks_commit,
             requires_acknowledgement: diagnostic.requires_acknowledgement,

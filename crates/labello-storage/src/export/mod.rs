@@ -37,6 +37,8 @@ pub enum ExportFailure {
     AmbiguousObjects,
     #[error("selected mappings omit known objects from an included task")]
     UnmappedObjects,
+    #[error("the indexed original image is unavailable")]
+    UnavailableOriginal,
     #[error("an original image is incompatible with the selected export profile")]
     UnsupportedImage,
     #[error("export source changed during capture")]
@@ -105,6 +107,37 @@ impl ExportLimits {
         }
         Ok(())
     }
+}
+
+/// Run the same capture and source verification as an export job. Its manifest
+/// includes the payload hashes, row provenance, omissions and split assignments.
+pub(crate) async fn rehearsal_manifest(
+    repository: &crate::DatasetRepository,
+    options: labello_domain::ExportOptions,
+) -> crate::StorageResult<serde_json::Value> {
+    let directory = tempfile::tempdir().map_err(|_| {
+        crate::StorageError::BackgroundTask("cannot create export rehearsal directory".into())
+    })?;
+    capture::prepare(
+        repository.clone(),
+        Some(directory.path().to_owned()),
+        "rehearsal".into(),
+        options,
+        ExportLimits::default(),
+        Default::default(),
+        None,
+    )
+    .await
+    .map_err(|e| crate::StorageError::BackgroundTask(e.to_string()))?;
+    let mut manifest: serde_json::Value =
+        crate::fsjson::read_json(&directory.path().join("labello-export.json")).await?;
+    let fields = manifest
+        .as_object_mut()
+        .expect("capture writes a manifest object");
+    for field in ["capturedAt", "configurationBlake3", "indexBlake3"] {
+        fields.remove(field);
+    }
+    Ok(manifest)
 }
 
 #[cfg(test)]

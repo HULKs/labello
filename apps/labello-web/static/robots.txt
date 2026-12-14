@@ -1,0 +1,3 @@
+# Labello is an internal annotation tool.
+User-agent: *
+Disallow: /

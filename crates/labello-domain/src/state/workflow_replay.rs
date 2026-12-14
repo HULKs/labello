@@ -46,16 +46,6 @@ impl ImageState {
             || task_state.completed_by.is_some()
             || task_state.completed_at.is_some()
             || task_state.updated_at != event.timestamp
-            || submission
-                .changes
-                .iter()
-                .any(|change| !self.workflow_correction_in_scope(&context.item, change))
-            || !submission.matches_applied_changes(
-                self,
-                &assignment.task_id,
-                &event.actor_user_id,
-                event.timestamp,
-            )
         {
             return Err(invalid("invalid queue correction boundary"));
         }
@@ -68,6 +58,7 @@ impl ImageState {
             review: Some(review.clone()),
         };
         let mut next = self.clone();
+        next.supersede_cutover_target(&assignment.task_id, &review.target);
         next.apply_review_record(review);
         next.apply_task_state(task_state)?;
         *next
@@ -138,9 +129,62 @@ impl ImageState {
             _ => false,
         };
         if contributed {
-            self.workflow_contributors
-                .insert(event.actor_user_id.clone());
+            let actor = &event.actor_user_id;
+            let first = self.workflow_contributors.insert(actor.clone());
+            if let EventPayload::Workflow { event } = &event.payload
+                && let WorkflowEvent::EditsSaved { assignment_id, .. } = event.as_ref()
+                && self
+                    .workflow_assignments
+                    .get(assignment_id)
+                    .is_some_and(|c| {
+                        c.item == WorkflowItem::Overview
+                            && c.review_target.is_some()
+                            && !c.review_exception
+                    })
+                && (first || self.overview_draft_contributors.get(actor) == Some(assignment_id))
+            {
+                self.overview_draft_contributors
+                    .insert(actor.clone(), assignment_id.clone());
+            } else {
+                self.overview_draft_contributors.remove(actor);
+            }
         }
+    }
+
+    fn transfers_overview_draft(
+        &self,
+        next: &Assignment,
+        context: &WorkflowAssignmentContext,
+        event: &EventLogEntry,
+    ) -> bool {
+        let Some(id) = self.overview_draft_contributors.get(&next.assigned_to) else {
+            return false;
+        };
+        if id.is_workspace_scoped()
+            || !next.assignment_id.is_workspace_scoped()
+            || event.event_id != EventId::workspace_transfer(id, &next.assignment_id)
+            || !self.workflow_seen.contains_key(id)
+        {
+            return false;
+        }
+        let Some(previous) = self.assignments.iter().find(|a| a.assignment_id == *id) else {
+            return false;
+        };
+        let Some(mut captured) = self.workflow_assignments.get(id).cloned() else {
+            return false;
+        };
+        captured
+            .source_assignment_id
+            .get_or_insert_with(|| id.clone());
+        previous.status == AssignmentStatus::Cancelled
+            && previous.updated_at == next.created_at
+            && previous
+                .expires_at
+                .is_none_or(|expires| expires > next.created_at)
+            && previous.kind == AssignmentKind::Review
+            && previous.assigned_to == next.assigned_to
+            && previous.task_id == next.task_id
+            && captured == *context
     }
 
     pub(crate) fn apply_workflow_event(
@@ -227,10 +271,7 @@ impl ImageState {
             } => {
                 if assignment.image_id != self.image_id
                     || assignment.assigned_to != event.actor_user_id
-                    || assignment.status != AssignmentStatus::Active
-                    || assignment
-                        .expires_at
-                        .is_none_or(|expires| expires <= event.timestamp)
+                    || !assignment.has_live_lease_at(event.timestamp)
                     || self
                         .assignments
                         .iter()
@@ -279,14 +320,19 @@ impl ImageState {
                 {
                     return Err(invalid("object is not in the prepared workflow"));
                 }
+                let transfer = assignment.kind == AssignmentKind::Review
+                    && self.transfers_overview_draft(assignment, context, event);
                 if let Some(target) = &context.review_target
                     && (self.review_target_task(target) != Some(&assignment.task_id)
                         || !context.item.matches_review_target(target)
                         || (!context.review_exception
-                            && !self.workflow_assignment_independent_reviewer(
-                                context,
-                                &event.actor_user_id,
-                            )))
+                            && !transfer
+                            && !self.workflow_independent_reviewer(
+                                &context.item, target, &event.actor_user_id,
+                            )
+                            // Prior writers accepted an earlier round's visit. Preserve
+                            // those events without granting that exception to live work.
+                            && self.approved_overview_visit(context, &event.actor_user_id, target).is_none()))
                 {
                     return Err(invalid(
                         "review target or independence does not match the item",
@@ -294,10 +340,7 @@ impl ImageState {
                 }
                 if self.assignments.iter().any(|other| {
                     other.task_id == assignment.task_id
-                        && other.status == AssignmentStatus::Active
-                        && other
-                            .expires_at
-                            .is_some_and(|expiry| expiry > event.timestamp)
+                        && other.has_live_lease_at(event.timestamp)
                         && self
                             .workflow_assignments
                             .get(&other.assignment_id)
@@ -309,6 +352,12 @@ impl ImageState {
                             })
                 }) {
                     return Err(invalid("item has a conflicting live assignment"));
+                }
+                if transfer {
+                    self.overview_draft_contributors.insert(
+                        assignment.assigned_to.clone(),
+                        assignment.assignment_id.clone(),
+                    );
                 }
                 self.workflow_assignments
                     .insert(assignment.assignment_id.clone(), context.clone());
@@ -339,6 +388,9 @@ impl ImageState {
             }
             WorkflowEvent::ItemConfirmed { confirmation } => {
                 self.validate_workflow_confirmation(confirmation, event)?;
+                if let Some(review) = &confirmation.review {
+                    self.supersede_cutover_target(&confirmation.task_id, &review.target);
+                }
                 self.workflow_confirmations
                     .insert(confirmation.assignment_id.clone(), confirmation.clone());
                 self.workflow_confirmation_sequences
@@ -372,10 +424,7 @@ impl ImageState {
             .ok_or_else(|| invalid("item assignment context is missing"))?;
         if assignment.task_id != *task_id
             || assignment.assigned_to != event.actor_user_id
-            || assignment.status != AssignmentStatus::Active
-            || assignment
-                .expires_at
-                .is_none_or(|expires| expires <= event.timestamp)
+            || !assignment.has_live_lease_at(event.timestamp)
             || event.actor_role
                 != if assignment.kind == AssignmentKind::Annotation {
                     DatasetRole::Annotator

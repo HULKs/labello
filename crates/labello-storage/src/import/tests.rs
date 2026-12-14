@@ -203,7 +203,7 @@ fn mapped_category(key: &str, class_id: &str, name: &str) -> ImportCategoryMappi
         source_category_id: key.to_string(),
         class_id: ClassId::from(class_id),
         class_name: name.to_string(),
-        color: "#123456".to_string(),
+        color: labello_domain::class_palette::default_class_colour(key.parse().unwrap()),
         selected: true,
     }
 }
@@ -307,6 +307,301 @@ async fn imports_all_four_profiles_and_replays_exact_state() {
 }
 
 #[tokio::test]
+async fn compatibility_summary_matches_published_events() {
+    for profile in [
+        ImportProfile::UltralyticsYoloDetectV1,
+        ImportProfile::UltralyticsYoloPoseV1,
+        ImportProfile::CocoInstancesGtV1,
+        ImportProfile::CocoKeypointsGtV1,
+    ] {
+        for alternative in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let service = service(temp.path()).await;
+            let mut req = request(profile);
+            let yolo = matches!(
+                profile,
+                ImportProfile::UltralyticsYoloDetectV1 | ImportProfile::UltralyticsYoloPoseV1
+            );
+            let pose = matches!(
+                profile,
+                ImportProfile::UltralyticsYoloPoseV1 | ImportProfile::CocoKeypointsGtV1
+            );
+            let files = if yolo {
+                req.policies.yolo_missing_labels = if alternative {
+                    YoloMissingLabelPolicy::RetainIncomplete
+                } else {
+                    YoloMissingLabelPolicy::MissingIsBackground
+                };
+                req.policies.cross_split_duplicates =
+                    CrossSplitDuplicatePolicy::MultipleMemberships;
+                req.selected_splits.push("val".into());
+                req.policies.geometry_bounds = GeometryBoundsPolicy::ClipDerived;
+                req.policies.yolo_duplicate_rows = DuplicateRowPolicy::Deduplicate;
+                req.policies.yolo_keypoint_names = YoloKeypointNamePolicy::GenerateIndexed;
+                req.policies.yolo_zero_keypoints = if alternative {
+                    YoloZeroKeypointPolicy::PreserveAbsent
+                } else {
+                    YoloZeroKeypointPolicy::Incomplete
+                };
+                let mut files = yolo_detect_files();
+                let shape = if pose { "kpt_shape: [2, 3]\n" } else { "" };
+                files.insert(
+                    "dataset.yaml",
+                    format!("train: images/train\nval: images/train\nnames: [person]\n{shape}")
+                        .into_bytes(),
+                );
+                files.insert("images/train/b.png", png_with_color([4, 5, 6, 255]));
+                let row = if pose {
+                    "0 0.1 0.5 0.5 0.5 0 0 0 0 0 0\n"
+                } else {
+                    "0 0.1 0.5 0.5 0.5\n"
+                };
+                files.insert("labels/train/a.txt", row.repeat(2).into_bytes());
+                files
+            } else {
+                req.policies.coco_crowds = if alternative {
+                    CocoCrowdPolicy::ExcludeImageTask
+                } else {
+                    CocoCrowdPolicy::Incomplete
+                };
+                req.policies.coco_bbox_only = true;
+                let mut files = coco_files(pose);
+                let mut json: serde_json::Value =
+                    serde_json::from_slice(&files["annotations.json"]).unwrap();
+                let objects = json["annotations"].as_array_mut().unwrap();
+                objects[0].as_object_mut().unwrap().remove("segmentation");
+                objects
+                    .push(serde_json::json!({"id":100,"image_id":42,"category_id":7,"iscrowd":1,"bbox":[0,0,2,2]}));
+                files.insert("annotations.json", serde_json::to_vec(&json).unwrap());
+                files
+            };
+            let (owner, job) = browser_job(&service, profile, "summary", files).await;
+            let plan = service
+                .preflight(&job.import_id, &owner, req.clone())
+                .await
+                .unwrap();
+            req.acknowledged_warning_codes = plan
+                .diagnostics
+                .iter()
+                .filter(|d| d.requires_acknowledgement)
+                .map(|d| d.code.clone())
+                .collect();
+            let plan = service
+                .preflight(&job.import_id, &owner, req)
+                .await
+                .unwrap();
+            assert!(plan.committable(), "{:?}", plan.diagnostics);
+            let result = service
+                .commit(&job.import_id, &owner, &plan.plan_hash)
+                .await
+                .unwrap();
+            let repo = DatasetRepository::new(result.dataset_path);
+            let images = repo.load_images_index().await.unwrap().images_by_hash;
+            assert_eq!(plan.totals.images, images.len());
+            let mut annotations = 0;
+            let mut clipped = 0;
+            let mut objects = BTreeSet::new();
+            let mut tasks = BTreeSet::new();
+            for image in images.values() {
+                let events = repo.load_events(&image.image_id).await.unwrap();
+                let state = rebuild_state(image.image_id.clone(), &events).unwrap();
+                tasks.extend(state.task_states.keys().cloned());
+                for a in state.active_annotations() {
+                    annotations += 1;
+                    let labello_domain::AnnotationOrigin::Imported { imported } = &a.origin else {
+                        panic!("expected imported annotation")
+                    };
+                    objects.insert(imported.source_object_key.clone());
+                    if let labello_domain::ImportGeometryProvenance::Derived { transform } =
+                        &imported.geometry_provenance
+                    {
+                        clipped += usize::from(
+                            transform
+                                .parameters
+                                .get("clipped")
+                                .is_some_and(|v| v == "true"),
+                        );
+                    }
+                }
+            }
+            assert_eq!(plan.totals.source_objects, 2);
+            assert_eq!(plan.totals.skipped_objects, 2 - objects.len());
+            assert_eq!(plan.totals.output_tasks, tasks.len());
+            assert_eq!(plan.totals.output_annotations, annotations);
+            assert_eq!(plan.totals.clipped_geometry, clipped);
+        }
+    }
+}
+
+#[tokio::test]
+async fn dry_run_checks_generated_tasks_annotations_and_exact_file_sizes() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = service(temp.path()).await;
+    let profile = ImportProfile::CocoKeypointsGtV1;
+    let (owner, job) = browser_job(&service, profile, "limits", coco_files(true)).await;
+    let accepted = service
+        .preflight(&job.import_id, &owner, request(profile))
+        .await
+        .unwrap();
+    assert!(accepted.committable(), "{:?}", accepted.diagnostics);
+    assert_eq!(accepted.totals.source_objects, 1);
+    assert_eq!(accepted.totals.output_annotations, 2);
+
+    let dir = service.job_dir(&job.import_id);
+    let artifacts = service
+        .load_artifacts(&service.load_job(&job.import_id).await.unwrap())
+        .await
+        .unwrap();
+    builder::build(
+        &dir,
+        &job,
+        &accepted,
+        &artifacts.ir,
+        &owner,
+        &service.config.limits,
+    )
+    .await
+    .unwrap();
+    let repo = DatasetRepository::new(dir.join("output"));
+    let image = repo
+        .load_images_index()
+        .await
+        .unwrap()
+        .images_by_hash
+        .into_values()
+        .next()
+        .unwrap();
+    let event_bytes = std::fs::metadata(repo.events_path(&image.image_id))
+        .unwrap()
+        .len();
+    let state_bytes = std::fs::metadata(repo.state_path(&image.image_id))
+        .unwrap()
+        .len();
+    assert!(state_bytes > event_bytes);
+
+    for (tasks, annotations, bytes, blocker) in [
+        (1, 2, state_bytes, "task_limit"),
+        (2, 1, state_bytes, "annotations_per_image_limit"),
+        (2, 2, event_bytes - 1, "generated_event_limit"),
+        (2, 2, state_bytes - 1, "generated_state_limit"),
+    ] {
+        let limits = &mut Arc::make_mut(&mut service.config).limits;
+        limits.selected_tasks = tasks;
+        limits.annotations_per_image = annotations;
+        limits.generated_file_bytes_per_image = bytes;
+        let plan = service
+            .preflight(&job.import_id, &owner, request(profile))
+            .await
+            .unwrap();
+        assert!(!plan.committable());
+        assert!(
+            plan.diagnostics
+                .iter()
+                .any(|d| d.code == blocker && d.blocks_commit),
+            "{:?}",
+            plan.diagnostics
+        );
+        assert!(
+            matches!(service.commit(&job.import_id, &owner, &plan.plan_hash).await, Err(StorageError::Import { code, .. }) if code == "plan_not_committable")
+        );
+        assert!(!temp.path().join("limits").exists());
+    }
+    Arc::make_mut(&mut service.config)
+        .limits
+        .generated_file_bytes_per_image = state_bytes;
+    let plan = service
+        .preflight(&job.import_id, &owner, request(profile))
+        .await
+        .unwrap();
+    assert!(plan.committable(), "{:?}", plan.diagnostics);
+    service
+        .commit(&job.import_id, &owner, &plan.plan_hash)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn destination_edit_retains_upload_and_invalidates_accepted_plan() {
+    let temp = tempfile::tempdir().unwrap();
+    let service = service(temp.path()).await;
+    let profile = ImportProfile::UltralyticsYoloDetectV1;
+    let (owner, job) = browser_job(&service, profile, "old", yolo_detect_files()).await;
+    let prior = service
+        .preflight(&job.import_id, &owner, request(profile))
+        .await
+        .unwrap();
+    let (_, other) = browser_job(&service, profile, "occupied", yolo_detect_files()).await;
+    assert!(
+        service
+            .edit_destination(
+                &job.import_id,
+                &owner,
+                other.destination_dataset_id,
+                "Edited".into()
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        service
+            .plan(&job.import_id, &owner)
+            .await
+            .unwrap()
+            .plan_hash,
+        prior.plan_hash
+    );
+    service.fail_next_job_save.store(true, Ordering::Release);
+    assert!(
+        service
+            .edit_destination(&job.import_id, &owner, "new".into(), "Edited".into())
+            .await
+            .is_err()
+    );
+    assert!(service.reservation_path(&"old".into()).exists());
+    assert!(!service.reservation_path(&"new".into()).exists());
+    assert_eq!(
+        service
+            .plan(&job.import_id, &owner)
+            .await
+            .unwrap()
+            .plan_hash,
+        prior.plan_hash
+    );
+    service
+        .edit_destination(&job.import_id, &owner, "new".into(), "Edited".into())
+        .await
+        .unwrap();
+    assert!(!service.reservation_path(&"old".into()).exists());
+    assert!(
+        service
+            .commit(&job.import_id, &owner, &prior.plan_hash)
+            .await
+            .is_err()
+    );
+    // Simulate both interrupted reservation boundaries around the job write.
+    let orphan = service.reservation_path(&"partial".into());
+    std::fs::write(&orphan, b"{").unwrap();
+    service
+        .create_reservation(&"old".into(), &owner)
+        .await
+        .unwrap();
+    service.recover().await.unwrap();
+    assert!(!orphan.exists());
+    assert!(!service.reservation_path(&"old".into()).exists());
+    let plan = service
+        .preflight(&job.import_id, &owner, request(profile))
+        .await
+        .unwrap();
+    assert_eq!(plan.source_fingerprint, prior.source_fingerprint);
+    assert_ne!(plan.plan_hash, prior.plan_hash);
+    let result = service
+        .commit(&job.import_id, &owner, &plan.plan_hash)
+        .await
+        .unwrap();
+    assert_eq!(result.dataset_id.as_str(), "new");
+}
+
+#[tokio::test]
 async fn upload_chunks_are_sequential_digest_checked_and_idempotent() {
     let temp = tempfile::tempdir().unwrap();
     let service = service(temp.path()).await;
@@ -337,6 +632,45 @@ async fn upload_chunks_are_sequential_digest_checked_and_idempotent() {
         .await
         .unwrap();
     let file_id = &files[0].file_id;
+    let empty_digest = blake3::hash(b"").to_hex();
+    let error = service
+        .upload_chunk(
+            &job.import_id,
+            &owner,
+            file_id,
+            0,
+            b"",
+            empty_digest.as_str(),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StorageError::Import { ref code, .. } if code == "upload_chunk_limit"));
+    let bad_empty = service
+        .register_browser_files(
+            &job.import_id,
+            &owner,
+            vec![BrowserFileRegistration {
+                relative_path: "empty.txt".into(),
+                byte_size: 0,
+                blake3: blake3::hash(bytes).to_hex().to_string(),
+            }],
+        )
+        .await
+        .unwrap();
+    let error = service
+        .upload_chunk(
+            &job.import_id,
+            &owner,
+            &bad_empty[0].file_id,
+            0,
+            b"",
+            empty_digest.as_str(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, StorageError::Import { ref code, .. } if code == "source_file_digest_mismatch")
+    );
     let first = &bytes[..3];
     let digest = blake3::hash(first).to_hex().to_string();
     service
@@ -462,6 +796,131 @@ async fn upload_recovers_bytes_beyond_journal_and_bad_final_digest() {
         .unwrap();
     assert!(complete_file.complete);
     assert_eq!(std::fs::read(staged).unwrap(), complete);
+}
+
+#[tokio::test]
+async fn browser_registration_counts_only_new_files_after_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut config = enabled_config();
+    config.limits.browser_source_files = 4;
+    config.limits.browser_source_bytes = 8;
+    let service = ImportService::new(temp.path(), config.clone())
+        .await
+        .unwrap();
+    let (owner, job) = browser_uploading_job(
+        &service,
+        ImportProfile::UltralyticsYoloDetectV1,
+        "resume",
+        BTreeMap::from([("a", b"ab".to_vec()), ("b", b"ab".to_vec())]),
+    )
+    .await;
+    let registration = |name: &str| BrowserFileRegistration {
+        relative_path: name.into(),
+        byte_size: 2,
+        blake3: blake3::hash(b"ab").to_hex().to_string(),
+    };
+    let a = registration("a");
+    let b = registration("b");
+    let c = registration("c");
+    let d = registration("d");
+    let half = service
+        .register_browser_files(&job.import_id, &owner, vec![a.clone(), b.clone()])
+        .await
+        .unwrap();
+    assert!(half.iter().all(|file| file.complete));
+    let three = service
+        .register_browser_files(
+            &job.import_id,
+            &owner,
+            vec![c.clone(), b.clone(), a.clone()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(three[1], half[1]);
+    assert_eq!(three[2], half[0]);
+    let partial = service
+        .upload_chunk(
+            &job.import_id,
+            &owner,
+            &three[0].file_id,
+            0,
+            b"a",
+            blake3::hash(b"a").to_hex().as_ref(),
+        )
+        .await
+        .unwrap();
+    drop(service);
+    let service = ImportService::new(temp.path(), config).await.unwrap();
+
+    for (files, expected) in [
+        (
+            vec![
+                b.clone(),
+                BrowserFileRegistration {
+                    byte_size: 3,
+                    ..d.clone()
+                },
+            ],
+            "source_byte_limit",
+        ),
+        (
+            vec![d.clone(), b.clone(), registration("e")],
+            "source_file_limit",
+        ),
+        (
+            vec![
+                d.clone(),
+                BrowserFileRegistration {
+                    blake3: blake3::hash(b"xy").to_hex().to_string(),
+                    ..c.clone()
+                },
+            ],
+            "source_path_collision",
+        ),
+        (
+            vec![BrowserFileRegistration {
+                byte_size: 1,
+                ..a.clone()
+            }],
+            "source_path_collision",
+        ),
+    ] {
+        let error = service
+            .register_browser_files(&job.import_id, &owner, files)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, StorageError::Import { ref code, .. } if code == expected));
+        assert_eq!(
+            service
+                .registered_files(&job.import_id, &owner)
+                .await
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+    let all = vec![d, a, c, b];
+    let mut over_cap = all.clone();
+    over_cap.push(registration("e"));
+    let error = service
+        .register_browser_files(&job.import_id, &owner, over_cap)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StorageError::Import { ref code, .. } if code == "source_file_limit"));
+    let full = service
+        .register_browser_files(&job.import_id, &owner, all.clone())
+        .await
+        .unwrap();
+    assert_eq!(full[1], half[0]);
+    assert_eq!(full[2], partial);
+    assert_eq!(full[3], half[1]);
+    assert_eq!(
+        service
+            .register_browser_files(&job.import_id, &owner, all)
+            .await
+            .unwrap(),
+        full
+    );
 }
 
 #[tokio::test]
@@ -600,9 +1059,15 @@ async fn owner_binding_and_cancellation_release_destination() {
     );
     let cancelled = service.cancel(&job.import_id, &owner).await.unwrap();
     assert_eq!(cancelled.phase, ImportJobPhase::Cancelled);
+    // Simulate interruption between saving the terminal job and unlinking its reservation.
+    service
+        .create_reservation(&job.destination_dataset_id, &owner)
+        .await
+        .unwrap();
+    service.cancel(&job.import_id, &owner).await.unwrap();
     let replacement = service
         .create_job(
-            owner,
+            owner.clone(),
             CreateImportRequest {
                 destination_dataset_id: DatasetId::from("cancelled"),
                 destination_name: "Replacement".to_string(),
@@ -611,7 +1076,9 @@ async fn owner_binding_and_cancellation_release_destination() {
             },
         )
         .await;
-    assert!(replacement.is_ok());
+    let replacement = replacement.unwrap();
+    service.cancel(&job.import_id, &owner).await.unwrap();
+    service.verify_reservation(&replacement).await.unwrap();
 }
 
 #[tokio::test]
@@ -795,6 +1262,19 @@ async fn succeeded_commit_retry_still_requires_the_published_plan_hash() {
         .commit(&job.import_id, &owner, &plan.plan_hash)
         .await
         .unwrap();
+    service
+        .create_reservation(&job.destination_dataset_id, &owner)
+        .await
+        .unwrap();
+    service
+        .commit(&job.import_id, &owner, &plan.plan_hash)
+        .await
+        .unwrap();
+    assert!(
+        !service
+            .reservation_path(&job.destination_dataset_id)
+            .exists()
+    );
     let error = service
         .commit(&job.import_id, &owner, &"0".repeat(64))
         .await
@@ -897,9 +1377,7 @@ async fn create_failure_rolls_back_destination_reservation() {
     let temp = tempfile::tempdir().unwrap();
     let service = service(temp.path()).await;
     let owner = UserId::from("admin");
-    service
-        .fail_create_after_reservation
-        .store(true, Ordering::Release);
+    service.fail_next_job_save.store(true, Ordering::Release);
     let create = || CreateImportRequest {
         destination_dataset_id: DatasetId::from("create-rollback"),
         destination_name: "Rollback".to_string(),
@@ -1238,6 +1716,10 @@ async fn keypoint_envelope_policy_commits_versioned_parameters_as_pending() {
     assert_eq!(transform.parameters["include_hidden"], "true");
     assert_eq!(transform.parameters["clipped"], "true");
     assert_eq!(
+        plan.totals.clipped_geometry,
+        usize::from(transform.parameters["clipped"] == "true")
+    );
+    assert_eq!(
         state.task_states[&TaskId::from("person-envelope")].status,
         labello_domain::TaskStatus::Pending
     );
@@ -1560,18 +2042,29 @@ async fn multiple_manual_categories_persist_independent_target_sets_and_stats() 
     let state = repository.load_image_state(&image.image_id).await.unwrap();
     assert_eq!(state.active_annotations().count(), 2);
     assert_eq!(state.migration_target_sets.len(), 2);
-    assert_eq!(
-        state.migration_target_sets[&TaskId::from("person-skeleton")]
-            .targets
-            .len(),
-        1
-    );
-    assert_eq!(
-        state.migration_target_sets[&TaskId::from("car-skeleton")]
-            .targets
-            .len(),
-        1
-    );
+    let conversion =
+        labello_domain::kinds::conversion(&AnnotationType::BoundingBox, &AnnotationType::Skeleton)
+            .unwrap();
+    assert!(matches!(
+        conversion.frozen_selection,
+        labello_domain::kinds::FrozenSelection::DirectBoxesAtImport
+    ));
+    for (guide, destination) in [
+        ("person-box", "person-skeleton"),
+        ("car-box", "car-skeleton"),
+    ] {
+        let imported = state
+            .active_annotations()
+            .find(|a| a.task_id == TaskId::from(guide))
+            .unwrap();
+        assert!(
+            matches!(&imported.origin, labello_domain::AnnotationOrigin::Imported { imported }
+            if imported.geometry_provenance == labello_domain::ImportGeometryProvenance::Direct)
+        );
+        let targets = &state.migration_target_sets[&TaskId::from(destination)].targets;
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].guide_annotation_id, imported.annotation_id);
+    }
     let manifest = repository.load_import_manifests().await.unwrap().remove(0);
     assert_eq!(manifest.geometry_mappings.len(), 4);
     assert_eq!(manifest.manual_migration_mappings.len(), 2);
@@ -2113,7 +2606,7 @@ async fn invalid_manual_task_mapping_is_a_blocking_plan_not_a_panic() {
         source_category_id: "0".to_string(),
         class_id: ClassId::from("person"),
         class_name: "Person".to_string(),
-        color: "#ffffff".to_string(),
+        color: "#ff9a2e".to_string(),
         selected: true,
     }];
     let task = |task_id: &str, annotation_type| TaskDefinition {
@@ -3212,7 +3705,7 @@ async fn server_source_browser_lists_folders_and_staged_descriptor_files() {
             &owner,
             "release",
             0,
-            ImportBrowseMode::Descriptors,
+            ImportBrowseMode::Descriptors(None),
         )
         .await
         .unwrap();
@@ -3381,4 +3874,95 @@ async fn server_directory_uses_root_handle_pinned_at_startup() {
         .unwrap(),
         b"original"
     );
+}
+
+#[tokio::test]
+async fn reordered_direct_pose_mapping_identifies_the_source_object() {
+    let temp = tempfile::tempdir().unwrap();
+    let service = service(temp.path()).await;
+    let (owner, job) = browser_job(
+        &service,
+        ImportProfile::UltralyticsYoloPoseV1,
+        "pose-layout",
+        yolo_pose_files(),
+    )
+    .await;
+    let mut preflight = request(ImportProfile::UltralyticsYoloPoseV1);
+    let spec = labello_domain::SkeletonSpec {
+        keypoints: ["tail", "nose"]
+            .into_iter()
+            .map(|name| labello_domain::KeypointSpec {
+                name: name.into(),
+                required: false,
+            })
+            .collect(),
+        edges: vec![],
+        allow_absent: true,
+        allow_hidden: true,
+    };
+    preflight.category_mappings = vec![mapped_category("0", "person", "Person")];
+    preflight.task_mappings = vec![ImportTaskMapping {
+        source_category_key: "0".into(),
+        task: mapped_task("pose", "person", AnnotationType::Skeleton, Some(spec), None),
+        intent: ImportIntent::AuthoritativeGroundTruth,
+    }];
+    preflight.geometry_mappings = vec![labello_domain::ImportGeometryMapping {
+        source_category_key: "0".into(),
+        source_geometry: labello_domain::ImportGeometryKind::Skeleton,
+        target_geometry: labello_domain::ImportGeometryKind::Skeleton,
+        policy: labello_domain::ImportGeometryPolicy::Direct,
+    }];
+    let plan = service
+        .preflight(&job.import_id, &owner, preflight)
+        .await
+        .unwrap();
+    assert!(!plan.committable());
+    let diagnostic = plan
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "pose_layout_incompatible")
+        .unwrap();
+    assert_eq!(diagnostic.count, 1);
+    assert!(diagnostic.examples[0].source_object_key.is_some());
+}
+
+#[tokio::test]
+async fn interrupted_profile_choice_recovers_either_fingerprint() {
+    for index_written in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let service = service(temp.path()).await;
+        let original = ImportProfile::UltralyticsYoloDetectV1;
+        let selected = ImportProfile::UltralyticsYoloPoseV1;
+        let (owner, mut job) =
+            browser_job(&service, original, "profile-choice", yolo_detect_files()).await;
+        job.pending_profile = Some(selected);
+        service.save_job(&job).await.unwrap();
+        if index_written {
+            let mut completed = job.clone();
+            service
+                .finish_profile_selection(&mut completed)
+                .await
+                .unwrap();
+            service.save_job(&job).await.unwrap();
+        }
+        drop(service);
+        let restarted = ImportService::new(temp.path(), enabled_config())
+            .await
+            .unwrap();
+        restarted.recover().await.unwrap();
+        let recovered = restarted.job(&job.import_id, &owner).await.unwrap();
+        assert_eq!(recovered.profile, selected);
+        assert_eq!(recovered.phase, ImportJobPhase::Sealed);
+        assert!(recovered.pending_profile.is_none());
+        assert_ne!(recovered.source_fingerprint, job.source_fingerprint);
+        restarted
+            .select_profile(&job.import_id, &owner, original)
+            .await
+            .unwrap();
+        let plan = restarted
+            .preflight(&job.import_id, &owner, request(original))
+            .await
+            .unwrap();
+        assert!(plan.committable());
+    }
 }

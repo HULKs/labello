@@ -46,6 +46,8 @@ pub struct ImportJob {
     pub plan_hash: Option<String>,
     #[serde(default)]
     pub preflight_generation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_profile: Option<ImportProfile>,
     pub accepted_files: usize,
     pub accepted_bytes: u64,
     pub created_at: Timestamp,
@@ -99,7 +101,7 @@ pub struct ServerDirectorySelection {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImportBrowseMode {
-    Descriptors,
+    Descriptors(Option<ImportProfile>),
     Images,
 }
 
@@ -146,4 +148,10 @@ pub struct CocoDescriptorSelection {
     pub source_namespace: String,
     pub release: String,
     pub pairing_group: Option<String>,
+}
+
+pub struct DetectedDescriptor {
+    pub file_id: String,
+    pub profile: ImportProfile,
+    pub splits: Vec<String>,
 }

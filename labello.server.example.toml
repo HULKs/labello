@@ -9,6 +9,8 @@ browserOrigins = [
     "http://localhost:8081",
 ]
 sessionCookieSecure = false
+# Use "invitation" to require an explicit dataset grant on first GitHub login.
+enrollment = "auto"
 
 [developmentAuth]
 localAdminLogin = true

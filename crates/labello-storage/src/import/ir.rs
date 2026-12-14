@@ -14,6 +14,8 @@ pub(crate) struct ImportIr {
     pub zero_keypoint_coverage: BTreeSet<String>,
     #[serde(default)]
     pub equivalence_facts: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    pub discarded_objects: usize,
     pub discarded_segmentation: u64,
 }
 
@@ -26,6 +28,7 @@ impl ImportIr {
             coverage_overrides: BTreeMap::new(),
             zero_keypoint_coverage: BTreeSet::new(),
             equivalence_facts: BTreeMap::new(),
+            discarded_objects: 0,
             discarded_segmentation: 0,
         }
     }

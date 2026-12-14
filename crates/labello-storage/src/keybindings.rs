@@ -1,75 +1,13 @@
+#[cfg(test)]
+use crate::fstoml::write_toml_atomic;
 use labello_domain::{KeybindingSet, UserId};
 
-use crate::{
-    DatasetRepository, StorageResult,
-    fstoml::{read_current_toml, write_toml_atomic},
-    paths,
-};
-
-impl DatasetRepository {
-    pub async fn existing_keybindings(
-        &self,
-        user: &UserId,
-    ) -> StorageResult<Option<KeybindingSet>> {
-        user.validate_path_segment()
-            .map_err(|_| crate::StorageError::Unauthorized("invalid preference owner".into()))?;
-        self.ensure_artifact_migration().await?;
-        match read_current_toml::<KeybindingSet>(&self.keybindings_path(user)).await {
-            Ok(mut value) => {
-                value.normalize();
-                value.validate()?;
-                if &value.user_id != user {
-                    return Err(crate::StorageError::Unauthorized(
-                        "preference owner mismatch".into(),
-                    ));
-                }
-                Ok(Some(value))
-            }
-            Err(crate::StorageError::NotFound(_)) => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
-
-    pub async fn load_keybindings(&self, user_id: &UserId) -> StorageResult<KeybindingSet> {
-        self.ensure_artifact_migration().await?;
-        let path = self.keybindings_path(user_id);
-        if tokio::fs::try_exists(&path)
-            .await
-            .map_err(|source| crate::StorageError::Io {
-                path: path.clone(),
-                source,
-            })?
-        {
-            let mut keybindings: KeybindingSet = read_current_toml(&path).await?;
-            keybindings.normalize();
-            keybindings.validate()?;
-            Ok(keybindings)
-        } else {
-            Ok(KeybindingSet::defaults_for(user_id.clone()))
-        }
-    }
-
-    pub async fn save_keybindings(&self, keybindings: &KeybindingSet) -> StorageResult<()> {
-        self.ensure_artifact_migration().await?;
-        let mut keybindings = keybindings.clone();
-        labello_domain::validate_schema_version(keybindings.schema_version)?;
-        keybindings.validate()?;
-        keybindings.normalize();
-        keybindings.validate()?;
-        write_toml_atomic(&self.keybindings_path(&keybindings.user_id), &keybindings).await
-    }
-
-    fn keybindings_path(&self, user_id: &UserId) -> std::path::PathBuf {
-        self.root()
-            .join(paths::USERS_DIR)
-            .join(user_id.as_str())
-            .join(paths::KEYBINDINGS_FILE)
-    }
-}
+use crate::{StorageResult, fstoml::read_current_toml, paths};
 
 /// Account preferences shared by all datasets in one server process.
 #[derive(Clone)]
 pub struct UserPreferencesStore {
+    feed: crate::changes::ChangeFeed,
     root: std::path::PathBuf,
     lock: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
@@ -77,9 +15,15 @@ pub struct UserPreferencesStore {
 impl UserPreferencesStore {
     pub fn new(datasets_root: impl AsRef<std::path::Path>) -> Self {
         Self {
+            feed: Default::default(),
             root: datasets_root.as_ref().join(".labello-server/users"),
             lock: Default::default(),
         }
+    }
+
+    pub fn with_change_feed(mut self, feed: crate::changes::ChangeFeed) -> Self {
+        self.feed = feed;
+        self
     }
 
     fn path(&self, user: &UserId) -> StorageResult<std::path::PathBuf> {
@@ -115,7 +59,15 @@ impl UserPreferencesStore {
         let mut value = value.clone();
         value.normalize();
         value.validate()?;
-        write_toml_atomic(&path, &value).await
+        crate::fstoml::write_toml_with_notice(
+            &path,
+            &value,
+            Some((
+                self.feed.clone(),
+                crate::changes::Change::Preferences(value.user_id.clone()),
+            )),
+        )
+        .await
     }
 }
 
@@ -209,23 +161,23 @@ mod tests {
         bindings
             .bindings
             .insert(UserAction::DeleteAnnotation, chord);
-        DatasetRepository::new(temp.path())
-            .save_keybindings(&bindings)
+        UserPreferencesStore::new(temp.path())
+            .save(&bindings)
             .await
             .unwrap();
-        let reloaded = DatasetRepository::new(temp.path())
-            .load_keybindings(&user)
+        let reloaded = UserPreferencesStore::new(temp.path())
+            .load(&user)
             .await
             .unwrap();
-        assert_eq!(reloaded, bindings);
+        assert_eq!(reloaded, Some(bindings));
     }
 
     #[tokio::test]
     async fn load_normalizes_legacy_actions_and_save_round_trips() {
         let temp = tempfile::tempdir().unwrap();
-        let repo = DatasetRepository::new(temp.path());
+        let repo = UserPreferencesStore::new(temp.path());
         let user_id = UserId::from("user_1");
-        tokio::fs::create_dir_all(temp.path().join(paths::USERS_DIR).join(user_id.as_str()))
+        tokio::fs::create_dir_all(repo.path(&user_id).unwrap().parent().unwrap())
             .await
             .unwrap();
         let mut legacy = KeybindingSet::defaults_for(user_id.clone());
@@ -236,11 +188,11 @@ mod tests {
         legacy
             .bindings
             .insert(UserAction::PreviousImage, KeyChord::new("ArrowLeft"));
-        write_toml_atomic(&repo.keybindings_path(&user_id), &legacy)
+        write_toml_atomic(&repo.path(&user_id).unwrap(), &legacy)
             .await
             .unwrap();
 
-        let loaded = repo.load_keybindings(&user_id).await.unwrap();
+        let loaded = repo.load(&user_id).await.unwrap().unwrap();
         assert_eq!(loaded.bindings[&UserAction::NextImage].key, "X");
         assert_ne!(
             loaded.bindings[&UserAction::NextImage],
@@ -254,7 +206,7 @@ mod tests {
             labello_domain::PanDragModifier::Control
         );
 
-        repo.save_keybindings(&loaded).await.unwrap();
-        assert_eq!(repo.load_keybindings(&user_id).await.unwrap(), loaded);
+        repo.save(&loaded).await.unwrap();
+        assert_eq!(repo.load(&user_id).await.unwrap().unwrap(), loaded);
     }
 }

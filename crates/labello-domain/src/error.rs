@@ -65,9 +65,6 @@ pub enum DomainError {
 
     #[error("invalid keybindings: {0}")]
     InvalidKeybindings(String),
-
-    #[error("offline sync conflict for image {image_id}: {reason}")]
-    SyncConflict { image_id: String, reason: String },
 }
 
 pub type DomainResult<T> = Result<T, DomainError>;

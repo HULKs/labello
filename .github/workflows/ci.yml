@@ -21,19 +21,24 @@ jobs:
     timeout-minutes: 5
     outputs:
       baseline: ${{ steps.plan.outputs.baseline }}
-      browser: ${{ steps.plan.outputs.browser }}
+      web: ${{ steps.plan.outputs.web }}
     steps:
       - name: Check out pull request
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
       - name: Audit verification contract
         run: ./scripts/verify.sh ci "$CI_BASE_SHA" audit
 
       - name: Select verification stages
         id: plan
-        run: ./scripts/verify.sh ci "$CI_BASE_SHA" plan >> "$GITHUB_OUTPUT"
+        run: |
+          # The event base can lag the checked-out merge. Require both parents
+          # and measure the PR against the target actually used for this run.
+          git rev-parse --verify HEAD^2 >/dev/null
+          CI_BASE_SHA=$(git rev-parse --verify HEAD^1)
+          ./scripts/verify.sh ci "$CI_BASE_SHA" plan >> "$GITHUB_OUTPUT"
 
   formatting:
     name: Formatting
@@ -62,15 +67,6 @@ jobs:
       - name: Check out pull request
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Install native build prerequisites
-        run: |
-          # These prerequisites come from Ubuntu, not the runner's third-party repositories.
-          test -r /etc/apt/sources.list.d/ubuntu.sources
-          sudo apt-get update \
-            -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources \
-            -o Dir::Etc::sourceparts=-
-          sudo apt-get install --yes libgl1-mesa-dev libwayland-dev libx11-dev libxi-dev libxkbcommon-dev
-
       - name: Install Clippy
         run: |
           rustup show
@@ -94,15 +90,6 @@ jobs:
       - name: Check out pull request
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Install native build prerequisites
-        run: |
-          # These prerequisites come from Ubuntu, not the runner's third-party repositories.
-          test -r /etc/apt/sources.list.d/ubuntu.sources
-          sudo apt-get update \
-            -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources \
-            -o Dir::Etc::sourceparts=-
-          sudo apt-get install --yes libgl1-mesa-dev libwayland-dev libx11-dev libxi-dev libxkbcommon-dev
-
       - name: Install Rust
         run: |
           rustup show
@@ -122,44 +109,6 @@ jobs:
       - name: Run workspace tests
         run: ./scripts/verify.sh ci "$CI_BASE_SHA" workspace-tests
 
-  ui_tests:
-    name: UI tests
-    needs: plan
-    if: needs.plan.outputs.baseline == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Check out pull request
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Install native build prerequisites
-        run: |
-          # These prerequisites come from Ubuntu, not the runner's third-party repositories.
-          test -r /etc/apt/sources.list.d/ubuntu.sources
-          sudo apt-get update \
-            -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources \
-            -o Dir::Etc::sourceparts=-
-          sudo apt-get install --yes libgl1-mesa-dev libwayland-dev libx11-dev libxi-dev libxkbcommon-dev
-
-      - name: Install Rust
-        run: |
-          rustup show
-
-      - name: Restore Rust build cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: . -> target
-          cache-bin: false
-
-      - name: Install prebuilt cargo-nextest
-        uses: taiki-e/install-action@5b4d68e2e660441203ab128a23676f1e4faf1532 # v2.86.3
-        with:
-          tool: cargo-nextest@0.9.143
-          fallback: none
-
-      - name: Run UI tests
-        run: ./scripts/verify.sh ci "$CI_BASE_SHA" ui-tests
-
   doctests:
     name: Documentation tests
     needs: plan
@@ -169,15 +118,6 @@ jobs:
     steps:
       - name: Check out pull request
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Install native build prerequisites
-        run: |
-          # These prerequisites come from Ubuntu, not the runner's third-party repositories.
-          test -r /etc/apt/sources.list.d/ubuntu.sources
-          sudo apt-get update \
-            -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources \
-            -o Dir::Etc::sourceparts=-
-          sudo apt-get install --yes libgl1-mesa-dev libwayland-dev libx11-dev libxi-dev libxkbcommon-dev
 
       - name: Install Rust
         run: |
@@ -192,88 +132,42 @@ jobs:
       - name: Run documentation tests
         run: ./scripts/verify.sh ci "$CI_BASE_SHA" doctests
 
-  inspector:
-    name: Inspector build
+  web:
+    name: Web client (${{ matrix.stage }})
     needs: plan
-    if: needs.plan.outputs.baseline == 'true'
+    if: needs.plan.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [lint, checks, scenarios-1, scenarios-2, scenarios-3, scenarios-4, scenarios-5, live-1, live-2, live-3]
     steps:
       - name: Check out pull request
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Install native build prerequisites
-        run: |
-          # These prerequisites come from Ubuntu, not the runner's third-party repositories.
-          test -r /etc/apt/sources.list.d/ubuntu.sources
-          sudo apt-get update \
-            -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources \
-            -o Dir::Etc::sourceparts=-
-          sudo apt-get install --yes libgl1-mesa-dev libwayland-dev libx11-dev libxi-dev libxkbcommon-dev
+      - name: Install Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: apps/labello-web/.nvmrc
 
       - name: Install Rust
-        run: |
-          rustup show
+        if: startsWith(matrix.stage, 'live-')
+        run: rustup show
 
       - name: Restore Rust build cache
+        if: startsWith(matrix.stage, 'live-')
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: apps/egui-mcp-inspector -> target
+          workspaces: . -> target/web-live
+          shared-key: web-live
+          save-if: ${{ matrix.stage == 'live-3' }}
           cache-bin: false
 
-      - name: Check inspector build
-        run: ./scripts/verify.sh ci "$CI_BASE_SHA" inspector
-
-  wasm:
-    name: WASM check
-    needs: plan
-    if: needs.plan.outputs.baseline == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Check out pull request
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Install Rust and WASM target
-        run: |
-          rustup show
-
-      - name: Restore Rust build cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: . -> target
-          cache-bin: false
-
-      - name: Check WASM build
-        run: ./scripts/verify.sh ci "$CI_BASE_SHA" wasm
-
-  browser:
-    name: Browser release build
-    needs: plan
-    if: needs.plan.outputs.browser == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Check out pull request
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Install Rust and WASM target
-        run: |
-          rustup show
-
-      - name: Restore Rust build cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: . -> target
-          cache-bin: false
-
-      - name: Install prebuilt Trunk
-        uses: jetli/trunk-action@1346cc09eace4beb84e403e199a471346d4684c9 # v0.5.1
-        with:
-          version: v0.21.14
-
-      - name: Build browser release
-        run: ./scripts/verify.sh ci "$CI_BASE_SHA" browser
+      - name: Verify web client
+        env:
+          WEB_STAGE: ${{ matrix.stage }}
+        run: ./scripts/verify.sh ci "$CI_BASE_SHA" "web-$WEB_STAGE"
 
   testing:
     name: Testing
@@ -282,11 +176,8 @@ jobs:
       - formatting
       - clippy
       - workspace_tests
-      - ui_tests
       - doctests
-      - inspector
-      - wasm
-      - browser
+      - web
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -294,16 +185,13 @@ jobs:
       - name: Confirm selected verification jobs passed
         env:
           BASELINE_REQUIRED: ${{ needs.plan.outputs.baseline }}
-          BROWSER_REQUIRED: ${{ needs.plan.outputs.browser }}
           PLAN_RESULT: ${{ needs.plan.result }}
           FORMATTING_RESULT: ${{ needs.formatting.result }}
           CLIPPY_RESULT: ${{ needs.clippy.result }}
           WORKSPACE_TESTS_RESULT: ${{ needs.workspace_tests.result }}
-          UI_TESTS_RESULT: ${{ needs.ui_tests.result }}
           DOCTESTS_RESULT: ${{ needs.doctests.result }}
-          INSPECTOR_RESULT: ${{ needs.inspector.result }}
-          WASM_RESULT: ${{ needs.wasm.result }}
-          BROWSER_RESULT: ${{ needs.browser.result }}
+          WEB_REQUIRED: ${{ needs.plan.outputs.web }}
+          WEB_RESULT: ${{ needs.web.result }}
         run: |
           require_result() {
             local label="$1"
@@ -328,8 +216,5 @@ jobs:
           require_result formatting "$BASELINE_REQUIRED" "$FORMATTING_RESULT"
           require_result clippy "$BASELINE_REQUIRED" "$CLIPPY_RESULT"
           require_result workspace-tests "$BASELINE_REQUIRED" "$WORKSPACE_TESTS_RESULT"
-          require_result ui-tests "$BASELINE_REQUIRED" "$UI_TESTS_RESULT"
           require_result doctests "$BASELINE_REQUIRED" "$DOCTESTS_RESULT"
-          require_result inspector "$BASELINE_REQUIRED" "$INSPECTOR_RESULT"
-          require_result wasm "$BASELINE_REQUIRED" "$WASM_RESULT"
-          require_result browser "$BROWSER_REQUIRED" "$BROWSER_RESULT"
+          require_result web "$WEB_REQUIRED" "$WEB_RESULT"

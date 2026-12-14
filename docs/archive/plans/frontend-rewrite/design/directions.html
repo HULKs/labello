@@ -1,0 +1,769 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Labello Visual Directions</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;800&family=Atkinson+Hyperlegible+Mono:wght@400;500&family=Archivo:wdth,wght@62..125,400..900&family=Martian+Mono:wdth,wght@75..100,400..600&family=Funnel+Display:wght@400;600;800&family=Funnel+Sans:wght@400;600&family=Fragment+Mono&display=swap">
+<style>
+/* Layout: a neutral board holding three self-themed plates side by side; each plate is
+   one direction rendered with its own tokens. Dark only, by brief. */
+:root {
+  color-scheme: dark;
+  --board-bg: #161617;
+  --board-fg: #ECECEE;
+  --board-muted: #A3A3A8;
+  --board-rule: #2E2E31;
+  --sys: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--board-bg); }
+body {
+  background: var(--board-bg);
+  color: var(--board-fg);
+  font: 15px/1.5 var(--sys);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 28px 48px;
+}
+.board-head { max-width: 1560px; margin: 0 auto 24px; display: grid; gap: 6px; }
+.board-head h1 { font-size: 22px; font-weight: 650; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+.board-head p { margin: 0; color: var(--board-muted); max-width: 72ch; }
+.plates {
+  max-width: 1560px; margin: 0 auto;
+  display: grid; gap: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  align-items: start;
+}
+
+/* ---------- Direction tokens ---------- */
+.plate[data-dir="a"] {
+  --bg: #16121B; --surf: #211B28; --surf-2: #2B2433; --rule: #3B3346; --ctl: #7E7292;
+  --fg: #EFEAF3; --muted: #A89FB4; --accent: #C2AEFF; --on-accent: #1B1426;
+  --c-ball: #FF9A2E; --c-robot: #FF5FD2; --c-post: #FFE45C; --c-pose: #7CCBFF;
+  --s-complete: #EFEAF3; --s-review: #C2AEFF; --s-conflict: #FF5A5F; --s-saved: #A89FB4;
+  --f-ui: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", system-ui, sans-serif;
+  --f-display: var(--f-ui);
+  --f-mono: "Atkinson Hyperlegible Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --r-ctl: 8px; --r-plate: 14px;
+}
+.plate[data-dir="b"] {
+  --bg: #000000; --surf: #101113; --surf-2: #1A1B1E; --rule: #2A2C30; --ctl: #6C717A;
+  --fg: #F3F4F6; --muted: #9DA1A9; --accent: #F3F4F6; --on-accent: #000000;
+  --c-ball: #E69F00; --c-robot: #56B4E9; --c-post: #F0E442; --c-pose: #CC79A7;
+  --s-complete: #3DDC84; --s-review: #9B8CFF; --s-conflict: #FF4F4F; --s-saved: #9DA1A9;
+  --f-ui: "Archivo", "Arial Narrow", system-ui, sans-serif;
+  --f-display: "Archivo", "Arial Narrow", system-ui, sans-serif;
+  --f-mono: "Martian Mono", ui-monospace, Menlo, monospace;
+  --r-ctl: 2px; --r-plate: 4px;
+}
+.plate[data-dir="c"] {
+  --bg: #1B1815; --surf: #27231F; --surf-2: #322D27; --rule: #40392F; --ctl: #8B7E6E;
+  --fg: #F5EFE6; --muted: #B5AA9C; --accent: #FFB224; --on-accent: #241703;
+  --c-ball: #6FC3FF; --c-robot: #FF6BCB; --c-post: #EDE35A; --c-pose: #AE92FF;
+  --s-complete: #F5EFE6; --s-review: #F5EFE6; --s-conflict: #FF5E57; --s-saved: #B5AA9C;
+  --f-ui: "Funnel Sans", system-ui, sans-serif;
+  --f-display: "Funnel Display", "Funnel Sans", system-ui, sans-serif;
+  --f-mono: "Fragment Mono", ui-monospace, Menlo, monospace;
+  --r-ctl: 999px; --r-plate: 22px;
+}
+
+/* ---------- Plate scaffold ---------- */
+.plate {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--f-ui);
+  border-radius: var(--r-plate);
+  border: 1px solid var(--rule);
+  padding: 20px; display: grid; gap: 22px; min-width: 0;
+}
+.plate > * { min-width: 0; }
+.plate h2 { margin: 0; display: flex; align-items: baseline; gap: 10px; text-wrap: balance; }
+.plate h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.pov { margin: 6px 0 0; color: var(--muted); font-size: 14px; line-height: 1.55; max-width: 62ch; }
+.letter {
+  display: inline-grid; place-items: center; width: 26px; height: 26px; flex: none;
+  border: 1.5px solid var(--muted); color: var(--muted); font: 600 13px/1 var(--f-ui);
+  border-radius: var(--r-ctl); transform: translateY(-3px);
+}
+.plate[data-dir="a"] h2 .name { font: 800 30px/1.1 var(--f-display); letter-spacing: -0.015em; }
+.plate[data-dir="b"] h2 .name { font: 800 31px/1 var(--f-display); font-stretch: 125%; letter-spacing: -0.01em; text-transform: none; }
+.plate[data-dir="c"] h2 .name { font: 800 34px/1 var(--f-display); letter-spacing: -0.03em; }
+
+/* Palette */
+.swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.sw { display: grid; gap: 4px; font-size: 12px; }
+.sw i { display: block; height: 34px; border-radius: calc(var(--r-ctl) / 1.5); border: 1px solid var(--rule); }
+.sw b { font-weight: 600; }
+.sw code { font: 11px/1.2 var(--f-mono); color: var(--muted); }
+
+/* Class + state strip */
+.strip { display: grid; gap: 8px; margin-top: 12px; }
+.grass {
+  border-radius: calc(var(--r-ctl) / 1.5);
+  background: repeating-linear-gradient(100deg, #3E8C3A 0 34px, #4B9A44 34px 68px);
+  padding: 10px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
+}
+.cls { display: inline-flex; align-items: center; gap: 6px; color: #fff; font-size: 12px; font-weight: 600; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+.cls svg { overflow: visible; }
+.states { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--fg); }
+.st { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Type specimen */
+.type { display: grid; gap: 6px; }
+.type .t-head { font-family: var(--f-display); }
+.type .t-body { margin: 0; max-width: 60ch; }
+.type .t-mono { font-family: var(--f-mono); color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.ladder { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-top: 4px; }
+.ladder span { display: grid; justify-items: start; gap: 2px; font-family: var(--f-display); line-height: 1; }
+.ladder small { font: 10.5px/1 var(--f-mono); color: var(--muted); }
+.roles { font-size: 12px; color: var(--muted); margin: 2px 0 0; }
+
+/* Workspace mini */
+.ws { border: 1px solid var(--rule); border-radius: calc(var(--r-plate) - 6px); overflow: hidden; background: var(--surf); }
+.ctx { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; padding: 6px; }
+.ctx .sum { text-align: center; line-height: 1.25; min-width: 0; }
+.ctx .sum b { display: block; font-size: 13px; }
+.ctx .sum span { display: block; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ibtn {
+  width: 36px; height: 36px; display: grid; place-items: center; flex: none;
+  border-radius: var(--r-ctl); background: var(--surf-2); color: var(--fg);
+  border: 1px solid var(--ctl); cursor: pointer;
+}
+.ibtn svg { width: 18px; height: 18px; }
+.canvas { display: block; width: 100%; height: auto; background: #000; }
+.ov * { vector-effect: non-scaling-stroke; }
+.dec { display: flex; align-items: center; gap: 6px; padding: 8px; flex-wrap: wrap; }
+.dec .grow { flex: 1; min-width: 4px; }
+.dec .primary { margin-left: auto; }
+.btn {
+  min-height: 36px; padding: 0 12px; display: inline-flex; align-items: center; gap: 8px;
+  border-radius: var(--r-ctl); background: var(--surf-2); color: var(--fg);
+  border: 1px solid var(--ctl); font: 600 13px/1 var(--f-ui); cursor: pointer;
+}
+.btn kbd { font: 11px/1 var(--f-mono); opacity: .8; }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.btn.quiet { background: transparent; border-color: transparent; }
+.btn:focus-visible, .ibtn:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; box-shadow: 0 0 0 5px var(--bg); }
+.ctx .sum .save { font-size: 11px; color: var(--s-saved); display: inline-flex; gap: 4px; align-items: center; justify-content: center; }
+
+/* Completeness: shared */
+.comp { display: grid; gap: 12px; }
+.comp .lede { margin: 0; font-size: 15px; }
+.comp .sub { margin: 0; color: var(--muted); font-size: 13px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: 0; padding: 0; list-style: none; }
+.legend li { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 12px; display: inline-block; border-radius: 2px; }
+.wf { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.wf th { text-align: left; font-weight: 600; color: var(--muted); font-size: 11.5px; padding: 0 6px 6px 0; }
+.wf td { padding: 6px 6px 6px 0; border-top: 1px solid var(--rule); }
+.wf td.n, .wf th.n { text-align: right; }
+.hatch { background: repeating-linear-gradient(135deg, var(--muted) 0 2px, transparent 2px 5px); }
+.suggest {
+  display: grid; gap: 8px; padding: 12px; border-radius: calc(var(--r-plate) - 8px);
+  background: var(--surf); border: 1px solid var(--rule);
+}
+.suggest p { margin: 0; font-size: 13.5px; }
+.suggest .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.notes { display: grid; gap: 8px; margin: 0; font-size: 13px; }
+.notes dt { font-weight: 600; }
+.notes dd { margin: 0; color: var(--muted); }
+
+/* A: touchline */
+.touch { display: flex; height: 14px; gap: 2px; border-radius: 3px; overflow: hidden; }
+.touch i { display: block; height: 100%; }
+.big-a { font: 800 40px/1 var(--f-display); letter-spacing: -0.02em; margin-right: 4px; font-variant-numeric: tabular-nums; }
+.head-rule { height: 4px; display: flex; gap: 1px; }
+.head-rule i { display: block; height: 100%; }
+
+/* B: staircase + matrix */
+.stairs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; align-items: end; height: 150px; }
+.stairs div { display: grid; grid-template-rows: auto 1fr; align-items: end; height: 100%; gap: 4px; }
+.stairs b { font: 800 20px/1 var(--f-display); font-stretch: 112%; font-variant-numeric: tabular-nums; }
+.stairs i { display: block; background: var(--fg); }
+.stairs-x { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; font-size: 11.5px; color: var(--muted); font-stretch: 80%; }
+.lb { display: grid; grid-template-columns: minmax(84px, auto) 1fr auto; gap: 6px 10px; align-items: center; font-size: 12.5px; font-stretch: 85%; }
+.lb .bar { display: flex; height: 10px; gap: 1px; }
+.lb .bar i { display: block; height: 100%; }
+.lb .n { font: 500 11.5px/1 var(--f-mono); color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.plate[data-dir="b"] .ctx .sum b, .plate[data-dir="b"] .btn { font-stretch: 80%; letter-spacing: 0.01em; }
+.plate[data-dir="b"] .ctx { border-bottom: 1px solid var(--rule); }
+.plate[data-dir="b"] .dec { border-top: 1px solid var(--rule); }
+
+/* C: contact sheet */
+.sheet { display: grid; grid-template-columns: repeat(20, 1fr); gap: 3px; }
+.sheet i { display: block; aspect-ratio: 4 / 3; border-radius: 2px; }
+.big-c { font: 800 64px/0.9 var(--f-display); letter-spacing: -0.045em; font-variant-numeric: tabular-nums; }
+.big-c small { font-size: 28px; color: var(--muted); letter-spacing: -0.02em; font-weight: 600; }
+.strip-film { display: flex; gap: 4px; padding: 6px 8px 8px; overflow: hidden; }
+.strip-film i { flex: 1; aspect-ratio: 4 / 3; border-radius: 3px; min-width: 0; }
+
+@media (max-width: 520px) {
+  .plate { padding: 16px; }
+  .swatches { grid-template-columns: repeat(2, 1fr); }
+  .sheet { gap: 2px; }
+  .big-c { font-size: 52px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+
+<!-- Shared synthetic NAO camera frame (no photography): hall, carpet field with mowing stripes,
+     field lines, a goal post, two NAO robots and a black-and-white ball. 640x480 like the camera. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="g-grass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5D9E4C"/><stop offset="1" stop-color="#2C6B2D"/>
+    </linearGradient>
+    <linearGradient id="g-hall" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3C3F45"/><stop offset="1" stop-color="#5A5E64"/>
+    </linearGradient>
+    <linearGradient id="g-post" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#BFC3C8"/><stop offset=".45" stop-color="#FAFAFA"/><stop offset="1" stop-color="#A9ADB3"/>
+    </linearGradient>
+    <radialGradient id="g-ball" cx=".38" cy=".32" r=".75">
+      <stop offset="0" stop-color="#FFFFFF"/><stop offset=".7" stop-color="#E3E5E8"/><stop offset="1" stop-color="#9EA3A9"/>
+    </radialGradient>
+    <radialGradient id="g-vig" cx=".5" cy=".5" r=".72">
+      <stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".5"/>
+    </radialGradient>
+    <filter id="f-blur" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="2.2"/></filter>
+    <filter id="f-soft"><feGaussianBlur stdDeviation=".6"/></filter>
+    <filter id="f-noise" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="7"/>
+      <feColorMatrix values="0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .5  0 0 0 .14 0"/>
+    </filter>
+    <pattern id="p-net" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(8)">
+      <path d="M0 0 H10 M0 0 V10" stroke="#E8E8E8" stroke-opacity=".35" stroke-width="1" fill="none"/>
+    </pattern>
+    <clipPath id="c-ball"><circle cx="430" cy="370" r="26"/></clipPath>
+    <path id="pent" d="M0,-8 L7.6,-2.5 L4.7,6.5 L-4.7,6.5 L-7.6,-2.5Z"/>
+    <symbol id="frame" viewBox="0 0 640 480">
+      <rect width="640" height="124" fill="url(#g-hall)"/>
+      <g filter="url(#f-blur)">
+        <rect x="30" y="40" width="26" height="70" rx="12" fill="#2A2C30"/>
+        <rect x="60" y="52" width="22" height="58" rx="10" fill="#33363B"/>
+        <rect x="150" y="30" width="120" height="40" fill="#6A6F78"/>
+        <rect x="430" y="44" width="28" height="66" rx="12" fill="#2C2E33"/>
+        <rect x="0" y="98" width="200" height="22" fill="#7B6D62"/>
+        <rect x="200" y="98" width="240" height="22" fill="#5F6873"/>
+        <rect x="440" y="98" width="200" height="22" fill="#7A7468"/>
+      </g>
+      <rect y="116" width="640" height="364" fill="url(#g-grass)"/>
+      <g fill="#FFFFFF" fill-opacity=".055">
+        <polygon points="-290,116 -131,116 -360,480 -600,480"/>
+        <polygon points="28,116 187,116 120,480 -120,480"/>
+        <polygon points="347,116 506,116 600,480 360,480"/>
+        <polygon points="665,116 824,116 1080,480 840,480"/>
+      </g>
+      <g fill="none" stroke="#F4F6F2" stroke-linecap="round" filter="url(#f-soft)">
+        <path d="M0 121 L640 116" stroke-width="2.5" stroke-opacity=".8"/>
+        <path d="M0 158 L640 140" stroke-width="3" stroke-opacity=".85"/>
+        <path d="M-10 262 L486 238 L566 141" stroke-width="4" stroke-opacity=".85"/>
+        <path d="M-40 470 Q 150 390 330 480" stroke-width="5" stroke-opacity=".8"/>
+        <path d="M164 198 h12 M170 194 v8" stroke-width="3" stroke-opacity=".8"/>
+      </g>
+      <!-- goal: right post, crossbar and net running out of frame -->
+      <rect x="528" y="36" width="112" height="100" fill="url(#p-net)"/>
+      <rect x="512" y="26" width="128" height="12" fill="url(#g-post)"/>
+      <rect x="512" y="28" width="16" height="114" fill="url(#g-post)"/>
+      <ellipse cx="522" cy="143" rx="14" ry="3.5" fill="#000" fill-opacity=".3"/>
+      <!-- distant opponent NAO, red jersey -->
+      <g filter="url(#f-soft)">
+        <ellipse cx="85" cy="154" rx="16" ry="3" fill="#000" fill-opacity=".3"/>
+        <rect x="76" y="138" width="7" height="15" rx="3" fill="#D9DCE0"/>
+        <rect x="87" y="138" width="7" height="15" rx="3" fill="#D9DCE0"/>
+        <rect x="74" y="112" width="22" height="28" rx="5" fill="#C23A36"/>
+        <rect x="69" y="114" width="5" height="18" rx="2.5" fill="#CFD2D6"/>
+        <rect x="96" y="114" width="5" height="18" rx="2.5" fill="#CFD2D6"/>
+        <rect x="77" y="98" width="16" height="14" rx="5" fill="#E6E8EA"/>
+        <rect x="79" y="103" width="12" height="4" rx="2" fill="#2A2D33"/>
+      </g>
+      <!-- near teammate NAO, blue jersey -->
+      <ellipse cx="292" cy="304" rx="54" ry="8" fill="#000" fill-opacity=".32"/>
+      <rect x="266" y="244" width="20" height="54" rx="8" fill="#E9EBED"/>
+      <rect x="296" y="244" width="20" height="54" rx="8" fill="#DDE0E3"/>
+      <ellipse cx="276" cy="268" rx="7" ry="4" fill="#9AA0A7"/>
+      <ellipse cx="306" cy="268" rx="7" ry="4" fill="#9AA0A7"/>
+      <ellipse cx="274" cy="300" rx="15" ry="6" fill="#C9CDD2"/>
+      <ellipse cx="308" cy="300" rx="15" ry="6" fill="#C9CDD2"/>
+      <rect x="264" y="228" width="54" height="20" rx="8" fill="#C8CCD1"/>
+      <rect x="258" y="152" width="66" height="84" rx="16" fill="#F1F2F4"/>
+      <rect x="258" y="160" width="66" height="70" rx="12" fill="#2F5BD3"/>
+      <text x="291" y="207" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" font-size="28" fill="#F1F2F4">3</text>
+      <rect x="242" y="165" width="15" height="54" rx="7" fill="#E4E6E9"/>
+      <rect x="325" y="165" width="15" height="54" rx="7" fill="#D6D9DD"/>
+      <circle cx="256" cy="162" r="11" fill="#D1D4D8"/>
+      <circle cx="326" cy="162" r="11" fill="#C3C7CC"/>
+      <circle cx="249" cy="223" r="7" fill="#B8BDC3"/>
+      <circle cx="332" cy="223" r="7" fill="#AEB3B9"/>
+      <rect x="268" y="108" width="46" height="44" rx="15" fill="#F4F5F6"/>
+      <rect x="272" y="123" width="38" height="11" rx="5.5" fill="#2A2D33"/>
+      <circle cx="282" cy="128.5" r="3" fill="#4AA3FF"/>
+      <circle cx="300" cy="128.5" r="3" fill="#4AA3FF"/>
+      <!-- ball -->
+      <ellipse cx="436" cy="397" rx="26" ry="5" fill="#000" fill-opacity=".35"/>
+      <circle cx="430" cy="370" r="26" fill="url(#g-ball)"/>
+      <g clip-path="url(#c-ball)" fill="#1C1E21">
+        <use href="#pent" transform="translate(432 366)"/>
+        <use href="#pent" transform="translate(452 351) rotate(36)"/>
+        <use href="#pent" transform="translate(455 383) rotate(12)"/>
+        <use href="#pent" transform="translate(410 386) rotate(-20)"/>
+        <use href="#pent" transform="translate(409 352) rotate(30)"/>
+        <use href="#pent" transform="translate(432 397) rotate(36)"/>
+      </g>
+      <rect width="640" height="480" fill="url(#g-vig)"/>
+      <rect width="640" height="480" filter="url(#f-noise)"/>
+    </symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9 4.5v15" stroke="currentColor" stroke-width="1.6"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M15 4.5v15" stroke="currentColor" stroke-width="1.6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<header class="board-head">
+  <h1>Labello visual directions</h1>
+  <p>Three proposals for the Svelte workstation. Every plate shows the same synthetic NAO camera frame with the same objects, and the same dataset: 240 images across four workflows (Ball boxes, Robot boxes, Goal post boxes, Robot pose). The ball is the current object.</p>
+</header>
+
+<main class="plates">
+
+<!-- ======================= A · TOUCHLINE ======================= -->
+<article class="plate" data-dir="a" aria-labelledby="a-name">
+  <header>
+    <h2><span class="letter" aria-hidden="true">A</span><span class="name" id="a-name">Touchline</span></h2>
+    <p class="pov">A calm instrument for four-hour sessions. Green belongs to the pitch, so the chrome is a plum-graphite, the complement of grass, and no UI colour or class colour sits in the green band. Type is Atkinson Hyperlegible, built for low-vision reading. Completeness runs as a thin touchline along the top of every screen.</p>
+  </header>
+
+  <section>
+    <h3>Palette</h3>
+    <div class="swatches">
+      <div class="sw"><i style="background:#16121B"></i><b>Night stand</b><code>#16121B</code></div>
+      <div class="sw"><i style="background:#211B28"></i><b>Dugout</b><code>#211B28</code></div>
+      <div class="sw"><i style="background:#3B3346"></i><b>Rule</b><code>#3B3346</code></div>
+      <div class="sw"><i style="background:#EFEAF3"></i><b>Chalk</b><code>#EFEAF3</code></div>
+      <div class="sw"><i style="background:#A89FB4"></i><b>Ash</b><code>#A89FB4</code></div>
+      <div class="sw"><i style="background:#C2AEFF"></i><b>Lilac signal</b><code>#C2AEFF</code></div>
+    </div>
+    <div class="strip">
+      <div class="grass" aria-label="Class colours with black halo over grass">
+        <span class="cls"><svg width="16" height="12"><rect x="1" y="1" width="14" height="10" fill="none" stroke="#000" stroke-width="4"/><rect x="1" y="1" width="14" height="10" fill="none" stroke="#FF9A2E" stroke-width="2"/></svg>Ball</span>
+        <span class="cls"><svg width="16" height="12"><rect x="1" y="1" width="14" height="10" fill="none" stroke="#000" stroke-width="4"/><rect x="1" y="1" width="14" height="10" fill="none" stroke="#FF5FD2" stroke-width="2"/></svg>Robot</span>
+        <span class="cls"><svg width="16" height="12"><rect x="1" y="1" width="14" height="10" fill="none" stroke="#000" stroke-width="4"/><rect x="1" y="1" width="14" height="10" fill="none" stroke="#FFE45C" stroke-width="2"/></svg>Goal post</span>
+        <span class="cls"><svg width="16" height="12"><path d="M1 11 L8 2 L15 11" fill="none" stroke="#000" stroke-width="4"/><path d="M1 11 L8 2 L15 11" fill="none" stroke="#7CCBFF" stroke-width="2"/></svg>Robot pose</span>
+      </div>
+      <div class="states">
+        <span class="st"><svg width="12" height="12"><circle cx="6" cy="6" r="5.5" fill="#EFEAF3"/></svg>Complete</span>
+        <span class="st"><svg width="12" height="12"><circle cx="6" cy="6" r="4.5" fill="none" stroke="#C2AEFF" stroke-width="2"/></svg>Awaiting review</span>
+        <span class="st"><svg width="12" height="12"><path d="M6 1 L11 11 H1Z" fill="#FF5A5F"/></svg>Conflict</span>
+        <span class="st" style="color:#A89FB4"><svg width="12" height="12"><use href="#i-check"/></svg>Saved</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="type">
+    <h3>Type</h3>
+    <div class="t-head" style="font-weight:800;font-size:26px;line-height:1.15">Robot pose, right knee</div>
+    <p class="t-body" style="font-size:15px">Place the next landmark, or mark it Occluded if a teammate hides it.</p>
+    <div class="t-mono">img 7f3a91c2  x 402  y 342  w 56  h 56 px</div>
+    <div class="ladder" aria-label="Type scale, ratio 1.2 from 15 px">
+      <span style="font-size:37px;font-weight:800">Aa<small>37</small></span>
+      <span style="font-size:26px;font-weight:800">Aa<small>26</small></span>
+      <span style="font-size:18px;font-weight:600">Aa<small>18</small></span>
+      <span style="font-size:15px">Aa<small>15</small></span>
+      <span style="font-size:12.5px">Aa<small>12.5</small></span>
+    </div>
+    <p class="roles">Atkinson Hyperlegible Next for everything, ExtraBold for numbers and headings. Atkinson Hyperlegible Mono for IDs and geometry. Minor third, 15 px base.</p>
+  </section>
+
+  <section>
+    <h3>Annotate</h3>
+    <div class="ws">
+      <div class="head-rule" role="img" aria-label="Dataset: 94 of 240 images fully labeled">
+        <i style="flex:94;background:#EFEAF3"></i><i style="flex:58;background:#9C93A8"></i><i style="flex:51;background:#5C536A"></i><i style="flex:31;background:#3B3346"></i><i style="flex:6" class="hatch"></i>
+      </div>
+      <div class="ctx">
+        <button class="ibtn" aria-label="Workflow panel (W)"><svg><use href="#i-left"/></svg></button>
+        <div class="sum"><b>Objects 3 / 12</b><span>Box, Ball boxes</span><span class="save"><svg width="11" height="11"><use href="#i-check"/></svg>Saved on this device</span></div>
+        <button class="ibtn" aria-label="Inspector panel (I)"><svg><use href="#i-right"/></svg></button>
+      </div>
+      <svg class="canvas" viewBox="0 0 640 480" role="img" aria-label="Annotation canvas: ball selected, robot and goal post boxes, one robot pose">
+        <use href="#frame"/>
+        <g class="ov" fill="none" stroke-linejoin="round" stroke-linecap="round">
+          <!-- context boxes -->
+          <g><rect x="70" y="96" width="30" height="60" stroke="#000" stroke-width="4"/><rect x="70" y="96" width="30" height="60" stroke="#FF5FD2" stroke-width="2" fill="#FF5FD2" fill-opacity=".1"/></g>
+          <g><rect x="238" y="104" width="106" height="202" stroke="#000" stroke-width="4"/><rect x="238" y="104" width="106" height="202" stroke="#FF5FD2" stroke-width="2" fill="#FF5FD2" fill-opacity=".08"/></g>
+          <g><rect x="508" y="24" width="24" height="122" stroke="#000" stroke-width="4"/><rect x="508" y="24" width="24" height="122" stroke="#FFE45C" stroke-width="2" fill="#FFE45C" fill-opacity=".1"/></g>
+          <!-- pose -->
+          <g id="a-pose-edges" stroke-width="4.5" stroke="#000">
+            <path d="M290 128 L290 152 M256 162 L290 152 L326 162 M256 162 L249 223 M256 162 L278 240 M326 162 L304 240 M278 240 L304 240 M278 240 L276 268 L274 298 M304 240 L306 268 L308 298"/>
+          </g>
+          <path d="M290 128 L290 152 M256 162 L290 152 L326 162 M256 162 L249 223 M256 162 L278 240 M326 162 L304 240 M278 240 L304 240 M278 240 L276 268 L274 298 M304 240 L306 268 L308 298" stroke="#7CCBFF" stroke-width="2.5"/>
+          <g fill="#7CCBFF" stroke="#000" stroke-width="1.5">
+            <circle cx="290" cy="128" r="5"/><circle cx="290" cy="152" r="5"/><circle cx="256" cy="162" r="5"/><circle cx="326" cy="162" r="5"/>
+            <circle cx="249" cy="223" r="5"/><circle cx="278" cy="240" r="5"/><circle cx="304" cy="240" r="5"/><circle cx="276" cy="268" r="5"/>
+            <circle cx="274" cy="298" r="5"/><circle cx="308" cy="298" r="5"/>
+          </g>
+          <path d="M306 260 L314 268 L306 276 L298 268Z" fill="none" stroke="#000" stroke-width="4"/>
+          <path d="M306 260 L314 268 L306 276 L298 268Z" fill="none" stroke="#7CCBFF" stroke-width="2"/>
+          <!-- current object: ball -->
+          <rect x="402" y="342" width="56" height="56" stroke="#000" stroke-width="5.5"/>
+          <rect x="402" y="342" width="56" height="56" stroke="#FF9A2E" stroke-width="3" fill="#FF9A2E" fill-opacity=".2"/>
+          <g fill="#FFFFFF" stroke="#FF9A2E" stroke-width="2">
+            <rect x="397" y="337" width="10" height="10"/><rect x="425" y="337" width="10" height="10"/><rect x="453" y="337" width="10" height="10"/>
+            <rect x="397" y="365" width="10" height="10"/><rect x="453" y="365" width="10" height="10"/>
+            <rect x="397" y="393" width="10" height="10"/><rect x="425" y="393" width="10" height="10"/><rect x="453" y="393" width="10" height="10"/>
+          </g>
+          <rect x="402" y="310" width="58" height="24" rx="5" fill="#FF9A2E" stroke="#000" stroke-width="1"/>
+          <text x="431" y="327" text-anchor="middle" fill="#1E1206" stroke="none" font-family="Atkinson Hyperlegible Next, sans-serif" font-weight="800" font-size="16">Ball</text>
+        </g>
+      </svg>
+      <div class="dec">
+        <button class="btn quiet">Previous</button>
+        <button class="btn">Skip <kbd>X</kbd></button>
+        <span class="grow"></span>
+        <button class="btn primary">Submit &amp; next <kbd>Space</kbd></button>
+      </div>
+    </div>
+  </section>
+
+  <section class="comp">
+    <h3>Dataset progress</h3>
+    <p class="lede"><span class="big-a">94</span> of 240 images fully labeled</p>
+    <p class="sub">58 images have one workflow left.</p>
+    <div class="touch" role="img" aria-label="94 fully labeled, 58 one workflow left, 51 two left, 31 three or more left, 6 outside full coverage">
+      <i style="flex:94;background:#EFEAF3"></i><i style="flex:58;background:#9C93A8"></i><i style="flex:51;background:#5C536A"></i><i style="flex:31;background:#3B3346"></i><i style="flex:6" class="hatch"></i>
+    </div>
+    <ul class="legend">
+      <li><i style="background:#EFEAF3"></i>Fully labeled 94</li>
+      <li><i style="background:#9C93A8"></i>One left 58</li>
+      <li><i style="background:#5C536A"></i>Two left 51</li>
+      <li><i style="background:#3B3346;outline:1px solid #6E6380"></i>Three or more 31</li>
+      <li><i class="hatch"></i>Outside full coverage 6</li>
+    </ul>
+    <table class="wf">
+      <thead><tr><th>Workflow</th><th class="n">Last workflow on</th><th class="n">Needs labeling</th><th class="n">Needs review</th></tr></thead>
+      <tbody>
+        <tr><td>Robot pose</td><td class="n">24</td><td class="n">15</td><td class="n">9</td></tr>
+        <tr><td>Ball boxes</td><td class="n">17</td><td class="n">12</td><td class="n">5</td></tr>
+        <tr><td>Robot boxes</td><td class="n">11</td><td class="n">4</td><td class="n">7</td></tr>
+        <tr><td>Goal post boxes</td><td class="n">6</td><td class="n">6</td><td class="n">0</td></tr>
+      </tbody>
+    </table>
+    <p class="sub">72% of workflow assignments complete (690 of 954).</p>
+    <div class="suggest">
+      <p>Switch to Robot pose review? On 9 available images, this is the last workflow.</p>
+      <div class="acts"><button class="btn primary">Switch to pose review</button><button class="btn">Stay here</button></div>
+    </div>
+  </section>
+
+  <dl class="notes">
+    <dt>Memorable element</dt><dd>The touchline: a 4 px completeness ruler across the top of every work screen, the same segments as the progress page. Hover or focus it for the counts.</dd>
+    <dt>Rejected as generic</dt><dd>Slate-blue SaaS chrome with a teal accent and green success ticks. Green is never a UI meaning here. Complete is chalk-white.</dd>
+  </dl>
+</article>
+
+<!-- ======================= B · PERCEPTION ======================= -->
+<article class="plate" data-dir="b" aria-labelledby="b-name">
+  <header>
+    <h2><span class="letter" aria-hidden="true">B</span><span class="name" id="b-name">Perception</span></h2>
+    <p class="pov">The robot's own view of the world. The chrome is achromatic black and white, like a vision debugger, so every hue on screen carries meaning. Classes use a colour-blind-safe set, each with its own glyph. Green is free for "complete" because no class may use it. Boxes have strong corners, so a 12 px ball at the far goal still reads.</p>
+  </header>
+
+  <section>
+    <h3>Palette</h3>
+    <div class="swatches">
+      <div class="sw"><i style="background:#000000"></i><b>Sensor black</b><code>#000000</code></div>
+      <div class="sw"><i style="background:#101113"></i><b>Housing</b><code>#101113</code></div>
+      <div class="sw"><i style="background:#2A2C30"></i><b>Bezel</b><code>#2A2C30</code></div>
+      <div class="sw"><i style="background:#F3F4F6"></i><b>Signal white</b><code>#F3F4F6</code></div>
+      <div class="sw"><i style="background:#9DA1A9"></i><b>Readout grey</b><code>#9DA1A9</code></div>
+      <div class="sw"><i style="background:#3DDC84"></i><b>Locked green</b><code>#3DDC84</code></div>
+    </div>
+    <div class="strip">
+      <div class="grass" aria-label="Class colours and glyphs with black halo over grass">
+        <span class="cls"><svg width="14" height="14"><circle cx="7" cy="7" r="5.5" fill="#E69F00" stroke="#000" stroke-width="1.5"/></svg>Ball</span>
+        <span class="cls"><svg width="14" height="14"><rect x="1.5" y="1.5" width="11" height="11" fill="#56B4E9" stroke="#000" stroke-width="1.5"/></svg>Robot</span>
+        <span class="cls"><svg width="14" height="14"><rect x="4" y="0.75" width="6" height="12.5" fill="#F0E442" stroke="#000" stroke-width="1.5"/></svg>Goal post</span>
+        <span class="cls"><svg width="14" height="14"><path d="M7 1 L13 7 L7 13 L1 7Z" fill="#CC79A7" stroke="#000" stroke-width="1.5"/></svg>Robot pose</span>
+      </div>
+      <div class="states">
+        <span class="st"><svg width="12" height="12"><rect x="1" y="1" width="10" height="10" fill="#3DDC84"/></svg>Complete</span>
+        <span class="st"><svg width="12" height="12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="#9B8CFF" stroke-width="2"/></svg>Awaiting review</span>
+        <span class="st"><svg width="12" height="12"><path d="M6 1 L11 11 H1Z" fill="#FF4F4F"/></svg>Conflict</span>
+        <span class="st" style="color:#9DA1A9"><svg width="12" height="12"><use href="#i-check"/></svg>Saved</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="type">
+    <h3>Type</h3>
+    <div class="t-head" style="font-weight:800;font-size:27px;line-height:1.05;font-stretch:118%">ROBOT POSE 3 / 12</div>
+    <p class="t-body" style="font-size:14px;font-stretch:92%">Place the next landmark, or mark it Occluded if a teammate hides it.</p>
+    <div class="t-mono" style="font-stretch:85%">img 7f3a91c2  x 402  y 342  w 56  h 56 px</div>
+    <div class="ladder" aria-label="Type scale, ratio 1.25 from 14 px, width axis 75 to 125">
+      <span style="font-size:42px;font-weight:900;font-stretch:125%">94<small>42 / wdth 125</small></span>
+      <span style="font-size:22px;font-weight:700;font-stretch:100%">Aa<small>22</small></span>
+      <span style="font-size:17.5px;font-weight:600;font-stretch:80%">Aa<small>17.5 / 80</small></span>
+      <span style="font-size:14px">Aa<small>14</small></span>
+      <span style="font-size:11.2px;font-stretch:75%">Aa<small>11.2</small></span>
+    </div>
+    <p class="roles">Archivo across its width axis: condensed for toolbars and phone bars, normal for reading, expanded black for counts. Martian Mono for coordinates. Major third, 14 px base. Capitals only on the canvas phase readout.</p>
+  </section>
+
+  <section>
+    <h3>Annotate</h3>
+    <div class="ws">
+      <div class="ctx">
+        <button class="ibtn" aria-label="Workflow panel (W)"><svg><use href="#i-left"/></svg></button>
+        <div class="sum"><b>OBJECTS 3 / 12</b><span>Box, Ball boxes</span><span class="save"><svg width="11" height="11"><use href="#i-check"/></svg>Saved on this device</span></div>
+        <button class="ibtn" aria-label="Inspector panel (I)"><svg><use href="#i-right"/></svg></button>
+      </div>
+      <svg class="canvas" viewBox="0 0 640 480" role="img" aria-label="Annotation canvas: ball selected with alignment guides, robot and goal post boxes, one robot pose, one box suggestion">
+        <use href="#frame"/>
+        <g class="ov" fill="none" stroke-linejoin="miter" stroke-linecap="square">
+          <!-- prelabel suggestion: dashed, corner dashes continuous -->
+          <rect x="70" y="96" width="30" height="60" stroke="#000" stroke-width="4" stroke-dasharray="8 6"/>
+          <rect x="70" y="96" width="30" height="60" stroke="#56B4E9" stroke-width="2" stroke-dasharray="8 6"/>
+          <!-- robot box: hairline + corners -->
+          <rect x="238" y="104" width="106" height="202" stroke="#000" stroke-width="3"/>
+          <rect x="238" y="104" width="106" height="202" stroke="#56B4E9" stroke-width="1.25"/>
+          <path d="M238 124 V104 H258 M324 104 H344 V124 M344 286 V306 H324 M258 306 H238 V286" stroke="#000" stroke-width="6.5"/>
+          <path d="M238 124 V104 H258 M324 104 H344 V124 M344 286 V306 H324 M258 306 H238 V286" stroke="#56B4E9" stroke-width="3.5"/>
+          <rect x="238" y="88" width="13" height="13" fill="#56B4E9" stroke="#000" stroke-width="1.5"/>
+          <!-- post -->
+          <rect x="508" y="24" width="24" height="122" stroke="#000" stroke-width="3"/>
+          <rect x="508" y="24" width="24" height="122" stroke="#F0E442" stroke-width="1.25"/>
+          <path d="M508 36 V24 H520 M520 24 H532 V36 M532 134 V146 H520 M520 146 H508 V134" stroke="#000" stroke-width="6.5"/>
+          <path d="M508 36 V24 H520 M520 24 H532 V36 M532 134 V146 H520 M520 146 H508 V134" stroke="#F0E442" stroke-width="3.5"/>
+          <!-- pose -->
+          <path d="M290 128 L290 152 M256 162 L290 152 L326 162 M256 162 L249 223 M256 162 L278 240 M326 162 L304 240 M278 240 L304 240 M278 240 L276 268 L274 298 M304 240 L306 268 L308 298" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+          <path d="M290 128 L290 152 M256 162 L290 152 L326 162 M256 162 L249 223 M256 162 L278 240 M326 162 L304 240 M278 240 L304 240 M278 240 L276 268 L274 298 M304 240 L306 268 L308 298" stroke="#CC79A7" stroke-width="2" stroke-linecap="round"/>
+          <g fill="#CC79A7" stroke="#000" stroke-width="1.5">
+            <circle cx="290" cy="128" r="4.5"/><circle cx="290" cy="152" r="4.5"/><circle cx="256" cy="162" r="4.5"/><circle cx="326" cy="162" r="4.5"/>
+            <circle cx="249" cy="223" r="4.5"/><circle cx="278" cy="240" r="4.5"/><circle cx="304" cy="240" r="4.5"/><circle cx="276" cy="268" r="4.5"/>
+            <circle cx="274" cy="298" r="4.5"/><circle cx="308" cy="298" r="4.5"/>
+          </g>
+          <path d="M306 260 L314 268 L306 276 L298 268Z" stroke="#000" stroke-width="4"/>
+          <path d="M306 260 L314 268 L306 276 L298 268Z" stroke="#CC79A7" stroke-width="2"/>
+          <!-- current object: ball with edge-extension guides -->
+          <g stroke="#F3F4F6" stroke-opacity=".55" stroke-width="1" stroke-dasharray="2 5">
+            <path d="M402 0 V342 M458 0 V342 M402 398 V480 M458 398 V480 M0 342 H402 M0 398 H402 M458 342 H640 M458 398 H640"/>
+          </g>
+          <rect x="402" y="342" width="56" height="56" stroke="#000" stroke-width="3.5"/>
+          <rect x="402" y="342" width="56" height="56" stroke="#E69F00" stroke-width="2" fill="#E69F00" fill-opacity=".16"/>
+          <path d="M402 356 V342 H416 M444 342 H458 V356 M458 384 V398 H444 M416 398 H402 V384" stroke="#000" stroke-width="7.5"/>
+          <path d="M402 356 V342 H416 M444 342 H458 V356 M458 384 V398 H444 M416 398 H402 V384" stroke="#E69F00" stroke-width="4.5"/>
+          <g fill="#F3F4F6" stroke="#000" stroke-width="1.5">
+            <rect x="426" y="338" width="8" height="8"/><rect x="398" y="366" width="8" height="8"/><rect x="454" y="366" width="8" height="8"/><rect x="426" y="394" width="8" height="8"/>
+          </g>
+          <circle cx="408" cy="331" r="6.5" fill="#E69F00" stroke="#000" stroke-width="1.5"/>
+          <text x="420" y="337" fill="#F3F4F6" stroke="#000" stroke-width="3" paint-order="stroke" font-family="Martian Mono, monospace" font-size="14">56×56</text>
+        </g>
+      </svg>
+      <div class="dec">
+        <button class="btn quiet">Previous</button>
+        <button class="btn">Skip <kbd>X</kbd></button>
+        <span class="grow"></span>
+        <button class="btn primary">Submit &amp; next <kbd>Space</kbd></button>
+      </div>
+    </div>
+  </section>
+
+  <section class="comp">
+    <h3>Dataset progress</h3>
+    <p class="lede" style="font-stretch:100%"><b style="font:900 30px/1 var(--f-display);font-stretch:125%;color:#3DDC84">94</b> of 240 images fully labeled. 58 have one workflow left.</p>
+    <div role="img" aria-label="Images by workflows left: 94 none, 58 one, 51 two, 31 three or more, 6 outside full coverage">
+      <div class="stairs">
+        <div><b style="color:#3DDC84">94</b><i style="height:100%;background:#3DDC84"></i></div>
+        <div><b>58</b><i style="height:61.7%"></i></div>
+        <div><b>51</b><i style="height:54.3%;background:#9DA1A9"></i></div>
+        <div><b>31</b><i style="height:33%;background:#5C6068"></i></div>
+        <div><b style="color:#9DA1A9">6</b><i style="height:6.4%" class="hatch"></i></div>
+      </div>
+      <div class="stairs-x"><span>None left</span><span>1 left</span><span>2 left</span><span>3 or more</span><span>Outside coverage</span></div>
+    </div>
+    <div>
+      <h3 style="margin-top:6px">Last workflow on</h3>
+      <div class="lb" role="table" aria-label="Last workflow on, split by next action">
+        <span role="cell">Robot pose</span><span class="bar" role="cell" aria-label="15 need labeling, 9 need review"><i style="flex:15;background:#F3F4F6"></i><i style="flex:9;background:#9B8CFF"></i><i style="flex:0"></i></span><span class="n" role="cell">24</span>
+        <span role="cell">Ball boxes</span><span class="bar" role="cell" aria-label="12 need labeling, 5 need review"><i style="flex:12;background:#F3F4F6"></i><i style="flex:5;background:#9B8CFF"></i><i style="flex:7"></i></span><span class="n" role="cell">17</span>
+        <span role="cell">Robot boxes</span><span class="bar" role="cell" aria-label="4 need labeling, 7 need review"><i style="flex:4;background:#F3F4F6"></i><i style="flex:7;background:#9B8CFF"></i><i style="flex:13"></i></span><span class="n" role="cell">11</span>
+        <span role="cell">Goal post boxes</span><span class="bar" role="cell" aria-label="6 need labeling"><i style="flex:6;background:#F3F4F6"></i><i style="flex:18"></i></span><span class="n" role="cell">6</span>
+      </div>
+      <ul class="legend" style="margin-top:8px"><li><i style="background:#F3F4F6"></i>Needs labeling</li><li><i style="background:#9B8CFF"></i>Needs review</li></ul>
+    </div>
+    <p class="sub">72% of workflow assignments complete (690 of 954).</p>
+    <div class="suggest">
+      <p>Switch to Robot pose review? On 9 available images, this is the last workflow.</p>
+      <div class="acts"><button class="btn primary">Switch to pose review</button><button class="btn">Stay here</button></div>
+    </div>
+  </section>
+
+  <dl class="notes">
+    <dt>Memorable element</dt><dd>Corner-weighted boxes with a class glyph and live pixel size, plus dotted edge guides that run to the frame edge while you drag. It reads like a target lock, and it helps you align with posts and lines.</dd>
+    <dt>Rejected as generic</dt><dd>Neon HUD clichés: scanlines, glows, cyan-on-navy. Here the chrome is plain black and white, and only data has colour.</dd>
+  </dl>
+</article>
+
+<!-- ======================= C · CONTACT SHEET ======================= -->
+<article class="plate" data-dir="c" aria-labelledby="c-name">
+  <header>
+    <h2><span class="letter" aria-hidden="true">C</span><span class="name" id="c-name">Contact sheet</span></h2>
+    <p class="pov">The dataset is a roll of film, and labeling develops it. Chrome is warm darkroom graphite with rounded, pencil-sized controls. Completeness is measured in luminance: a fully labeled image is bright, an untouched one stays dark. That works for colour-blind users and never collides with a class hue. In the Objects pass, only the current object is in colour.</p>
+  </header>
+
+  <section>
+    <h3>Palette</h3>
+    <div class="swatches">
+      <div class="sw"><i style="background:#1B1815"></i><b>Darkroom</b><code>#1B1815</code></div>
+      <div class="sw"><i style="background:#27231F"></i><b>Tray</b><code>#27231F</code></div>
+      <div class="sw"><i style="background:#40392F"></i><b>Easel</b><code>#40392F</code></div>
+      <div class="sw"><i style="background:#F5EFE6"></i><b>Print white</b><code>#F5EFE6</code></div>
+      <div class="sw"><i style="background:#B5AA9C"></i><b>Fixer grey</b><code>#B5AA9C</code></div>
+      <div class="sw"><i style="background:#FFB224"></i><b>Safelight</b><code>#FFB224</code></div>
+    </div>
+    <div class="strip">
+      <div class="grass" aria-label="Class colours with black halo over grass">
+        <span class="cls"><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="none" stroke="#000" stroke-width="4"/><circle cx="7" cy="7" r="5" fill="none" stroke="#6FC3FF" stroke-width="2.25"/></svg>Ball</span>
+        <span class="cls"><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="none" stroke="#000" stroke-width="4"/><circle cx="7" cy="7" r="5" fill="none" stroke="#FF6BCB" stroke-width="2.25"/></svg>Robot</span>
+        <span class="cls"><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="none" stroke="#000" stroke-width="4"/><circle cx="7" cy="7" r="5" fill="none" stroke="#EDE35A" stroke-width="2.25"/></svg>Goal post</span>
+        <span class="cls"><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="none" stroke="#000" stroke-width="4"/><circle cx="7" cy="7" r="5" fill="none" stroke="#AE92FF" stroke-width="2.25"/></svg>Robot pose</span>
+      </div>
+      <div class="states">
+        <span class="st"><svg width="12" height="12"><rect x="0.5" y="2" width="11" height="8" rx="1.5" fill="#F5EFE6"/></svg>Complete</span>
+        <span class="st"><svg width="12" height="12"><rect x="1.25" y="2.75" width="9.5" height="6.5" rx="1.5" fill="none" stroke="#F5EFE6" stroke-width="1.5"/></svg>Awaiting review</span>
+        <span class="st"><svg width="12" height="12"><path d="M6 1 L11 11 H1Z" fill="#FF5E57"/></svg>Conflict</span>
+        <span class="st" style="color:#B5AA9C"><svg width="12" height="12"><use href="#i-check"/></svg>Saved</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="type">
+    <h3>Type</h3>
+    <div class="t-head" style="font-weight:800;font-size:28px;line-height:1.05;letter-spacing:-0.025em">Robot pose, right knee</div>
+    <p class="t-body" style="font-size:16px">Place the next landmark, or mark it Occluded if a teammate hides it.</p>
+    <div class="t-mono">img 7f3a91c2  x 402  y 342  w 56  h 56 px</div>
+    <div class="ladder" aria-label="Type scale, ratio 1.333 from 16 px">
+      <span style="font-size:50px;font-weight:800;letter-spacing:-0.045em">94<small>50.5</small></span>
+      <span style="font-size:28px;font-weight:800">Aa<small>28.4</small></span>
+      <span style="font-size:21px;font-weight:600">Aa<small>21.3</small></span>
+      <span style="font-size:16px;font-family:var(--f-ui)">Aa<small>16</small></span>
+      <span style="font-size:12px;font-family:var(--f-ui)">Aa<small>12</small></span>
+    </div>
+    <p class="roles">Funnel Display for counts and headings, with tight tracking on big numerals. Funnel Sans for reading. Fragment Mono for IDs. Perfect fourth, 16 px base, the most generous of the three for tablets.</p>
+  </section>
+
+  <section>
+    <h3>Annotate</h3>
+    <div class="ws">
+      <div class="ctx">
+        <button class="ibtn" aria-label="Workflow panel (W)"><svg><use href="#i-left"/></svg></button>
+        <div class="sum"><b>Objects 3 / 12</b><span>Box, Ball boxes</span><span class="save"><svg width="11" height="11"><use href="#i-check"/></svg>Saved on this device</span></div>
+        <button class="ibtn" aria-label="Inspector panel (I)"><svg><use href="#i-right"/></svg></button>
+      </div>
+      <svg class="canvas" viewBox="0 0 640 480" role="img" aria-label="Annotation canvas: ball in focus, other objects shown as neutral outlines">
+        <use href="#frame"/>
+        <g class="ov" fill="none" stroke-linejoin="round" stroke-linecap="round">
+          <!-- focus scrim: softly darken everything but the current object -->
+          <path d="M0 0 H640 V480 H0Z M394 334 V406 H466 V334Z" fill="#120F0C" fill-opacity=".42" fill-rule="evenodd" stroke="none"/>
+          <!-- neighbours in neutral print white -->
+          <g stroke="#000" stroke-width="3.5"><rect x="70" y="96" width="30" height="60" rx="3"/><rect x="238" y="104" width="106" height="202" rx="3"/><rect x="508" y="24" width="24" height="122" rx="3"/></g>
+          <g stroke="#F5EFE6" stroke-opacity=".9" stroke-width="1.5"><rect x="70" y="96" width="30" height="60" rx="3"/><rect x="238" y="104" width="106" height="202" rx="3"/><rect x="508" y="24" width="24" height="122" rx="3"/></g>
+          <path d="M290 128 L290 152 M256 162 L290 152 L326 162 M256 162 L249 223 M256 162 L278 240 M326 162 L304 240 M278 240 L304 240 M278 240 L276 268 L274 298 M304 240 L306 268 L308 298" stroke="#000" stroke-width="3.5"/>
+          <path d="M290 128 L290 152 M256 162 L290 152 L326 162 M256 162 L249 223 M256 162 L278 240 M326 162 L304 240 M278 240 L304 240 M278 240 L276 268 L274 298 M304 240 L306 268 L308 298" stroke="#F5EFE6" stroke-opacity=".9" stroke-width="1.5"/>
+          <g fill="#F5EFE6" stroke="#000" stroke-width="1.25">
+            <circle cx="290" cy="128" r="3.5"/><circle cx="290" cy="152" r="3.5"/><circle cx="256" cy="162" r="3.5"/><circle cx="326" cy="162" r="3.5"/>
+            <circle cx="249" cy="223" r="3.5"/><circle cx="278" cy="240" r="3.5"/><circle cx="304" cy="240" r="3.5"/><circle cx="276" cy="268" r="3.5"/>
+            <circle cx="274" cy="298" r="3.5"/><circle cx="308" cy="298" r="3.5"/>
+          </g>
+          <path d="M306 262 L312 268 L306 274 L300 268Z" stroke="#000" stroke-width="3.5"/>
+          <path d="M306 262 L312 268 L306 274 L300 268Z" stroke="#F5EFE6" stroke-width="1.5"/>
+          <!-- current object in class colour with pencil-sized round handles -->
+          <rect x="402" y="342" width="56" height="56" rx="2" stroke="#000" stroke-width="6"/>
+          <rect x="402" y="342" width="56" height="56" rx="2" stroke="#6FC3FF" stroke-width="3.25" fill="#6FC3FF" fill-opacity=".14"/>
+          <g fill="#F5EFE6" stroke="#000" stroke-width="1.5">
+            <circle cx="402" cy="342" r="7.5"/><circle cx="458" cy="342" r="7.5"/><circle cx="402" cy="398" r="7.5"/><circle cx="458" cy="398" r="7.5"/>
+          </g>
+          <g fill="#6FC3FF"><circle cx="402" cy="342" r="3"/><circle cx="458" cy="342" r="3"/><circle cx="402" cy="398" r="3"/><circle cx="458" cy="398" r="3"/></g>
+          <g fill="#F5EFE6" stroke="#000" stroke-width="1.5"><rect x="424" y="338" width="12" height="8" rx="4"/><rect x="424" y="394" width="12" height="8" rx="4"/><rect x="398" y="364" width="8" height="12" rx="4"/><rect x="454" y="364" width="8" height="12" rx="4"/></g>
+        </g>
+      </svg>
+      <div class="strip-film" role="img" aria-label="Objects in this image: 2 saved, the current one, 9 to go">
+        <i style="background:#F5EFE6"></i><i style="background:#F5EFE6"></i><i style="background:#6FC3FF;outline:2px solid #F5EFE6;outline-offset:1px"></i><i style="background:#40392F"></i><i style="background:#40392F"></i><i style="background:#40392F"></i><i style="background:#40392F"></i><i style="background:#40392F"></i><i style="background:#40392F"></i><i style="background:#40392F"></i><i style="background:#40392F"></i><i style="background:#40392F"></i>
+      </div>
+      <div class="dec">
+        <button class="btn quiet">Previous</button>
+        <button class="btn">Skip <kbd>X</kbd></button>
+        <span class="grow"></span>
+        <button class="btn primary">Submit &amp; next <kbd>Space</kbd></button>
+      </div>
+    </div>
+  </section>
+
+  <section class="comp">
+    <h3>Dataset progress</h3>
+    <div class="big-c">94<small> / 240</small></div>
+    <p class="lede">images fully labeled. 58 have one workflow left.</p>
+    <div class="sheet" id="sheet" role="img" aria-label="Contact sheet of 240 images: 94 fully labeled, 37 one workflow left needing labeling, 21 one workflow left needing review, 51 two left, 31 three or more left, 6 outside full coverage"></div>
+    <ul class="legend">
+      <li><i style="background:#F5EFE6"></i>Fully labeled 94</li>
+      <li><i style="background:#8F8476"></i>One left, labeling 37</li>
+      <li><i style="background:transparent;box-shadow:inset 0 0 0 1.5px #F5EFE6"></i>One left, review 21</li>
+      <li><i style="background:#5A5148"></i>Two left 51</li>
+      <li><i style="background:#3A342D;box-shadow:inset 0 0 0 1px #5A5148"></i>Three or more 31</li>
+      <li><i class="hatch"></i>Outside coverage 6</li>
+    </ul>
+    <table class="wf">
+      <thead><tr><th>Last workflow on</th><th class="n">Images</th><th class="n">Labeling</th><th class="n">Review</th></tr></thead>
+      <tbody>
+        <tr><td>Robot pose</td><td class="n">24</td><td class="n">15</td><td class="n">9</td></tr>
+        <tr><td>Ball boxes</td><td class="n">17</td><td class="n">12</td><td class="n">5</td></tr>
+        <tr><td>Robot boxes</td><td class="n">11</td><td class="n">4</td><td class="n">7</td></tr>
+        <tr><td>Goal post boxes</td><td class="n">6</td><td class="n">6</td><td class="n">0</td></tr>
+      </tbody>
+    </table>
+    <div class="suggest">
+      <p>Switch to Robot pose review? On 9 available images, this is the last workflow.</p>
+      <div class="acts"><button class="btn primary">Switch to pose review</button><button class="btn">Stay here</button></div>
+    </div>
+  </section>
+
+  <dl class="notes">
+    <dt>Memorable element</dt><dd>The contact sheet: every image is a frame, and brightness shows how finished it is. At 100k images each frame stands for a bucket of images. Selecting one opens Inspect, filtered to it.</dd>
+    <dt>Rejected as generic</dt><dd>A donut chart with a percentage in the middle, and progress bars in traffic-light colours.</dd>
+  </dl>
+</article>
+
+</main>
+
+<script>
+(function () {
+  var el = document.getElementById("sheet");
+  if (!el) return;
+  var spec = [["#F5EFE6", 94], ["#8F8476", 37], ["ring", 21], ["#5A5148", 51], ["#3A342D", 31], ["hatch", 6]];
+  var cells = [];
+  spec.forEach(function (s) { for (var i = 0; i < s[1]; i++) cells.push(s[0]); });
+  var seed = 20260412;
+  function rnd() { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; }
+  // Imports arrive in batches, so completion clusters; shuffle within loose windows, not uniformly.
+  for (var i = cells.length - 1; i > 0; i--) {
+    var j = Math.max(0, i - Math.floor(rnd() * 70));
+    var t = cells[i]; cells[i] = cells[j]; cells[j] = t;
+  }
+  var frag = document.createDocumentFragment();
+  cells.forEach(function (c) {
+    var i = document.createElement("i");
+    if (c === "ring") { i.style.boxShadow = "inset 0 0 0 1.5px #F5EFE6"; }
+    else if (c === "hatch") { i.className = "hatch"; }
+    else { i.style.background = c; if (c === "#3A342D") i.style.boxShadow = "inset 0 0 0 1px #4A4239"; }
+    frag.appendChild(i);
+  });
+  el.appendChild(frag);
+})();
+</script>
+</body>
+</html>

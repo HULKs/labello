@@ -1,0 +1,25 @@
+createdAt = "2026-01-02T03:04:05Z"
+datasetId = "rehearsal"
+datasetRoot = "."
+imageRoots = ["images"]
+labelClasses = []
+name = "Dataset"
+prelabelConfigs = []
+preloadQueueSize = 2
+reviewPolicyVersion = 1
+roleAssignments = []
+schemaVersion = 4
+tasks = []
+updatedAt = "2026-01-02T03:04:05Z"
+
+[boundingBoxVisibility]
+iouThreshold = 0.8999999761581421
+
+[[migrationHistory]]
+appliedAt = "2026-12-03T14:34:43.290460789Z"
+fromVersion = 3
+name = "schema-v3-to-v4"
+toVersion = 4
+
+[workflowQueue]
+historyDepth = 5

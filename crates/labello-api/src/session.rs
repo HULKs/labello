@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use labello_domain::{Timestamp, UserAccount, UserId, now};
+use labello_domain::{Timestamp, UserAccount, UserId, WorkflowVariant, now};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ApiError, ApiResult};
@@ -18,6 +18,7 @@ const OAUTH_STATE_LIFETIME_MINUTES: i64 = 10;
 
 #[derive(Clone)]
 pub(crate) struct ServerStore {
+    pub(crate) logout: tokio::sync::watch::Sender<()>,
     path: Arc<PathBuf>,
     data: Arc<Mutex<StoreData>>,
     load_error: Arc<Option<String>>,
@@ -31,9 +32,136 @@ struct StoreData {
     oauth_flows: BTreeMap<String, OAuthFlowRecord>,
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct QueueDwell {
+    task: String,
+    pass: WorkflowVariant,
+    confirmed: u8,
+    // Only a receipt for this tab's last displayed assignment can open a boundary.
+    displayed: Option<String>,
+    pub(crate) focus: Option<labello_storage::assignment::DisplayFocus>,
+    boundary: bool,
+    offers: Vec<QueueOffer>,
+    expires: Option<std::time::Instant>,
+}
+
+#[derive(Clone)]
+struct QueueOffer {
+    id: String,
+    since: u8,
+}
+
+impl QueueDwell {
+    fn renew(&mut self) {
+        self.expires = Some(
+            std::time::Instant::now()
+                + labello_storage::assignment::DEFAULT_ASSIGNMENT_LEASE_DURATION,
+        );
+    }
+
+    pub(crate) fn renew_display(&mut self, task: &str, assignment: &str) {
+        if self.task == task && self.displayed.as_deref() == Some(assignment) {
+            self.renew();
+        }
+    }
+
+    pub(crate) fn release(&mut self, task: &str, assignment: Option<&str>) {
+        if self.task == task && assignment.is_none_or(|id| self.displayed.as_deref() == Some(id)) {
+            *self = Self::default();
+        }
+    }
+
+    pub(crate) fn display(&mut self, task: &str, pass: WorkflowVariant, assignment: &str) {
+        if self.task != task || self.pass != pass {
+            self.confirmed = 0;
+            self.offers.clear();
+            self.task = task.into();
+            self.pass = pass;
+        }
+        self.displayed = Some(assignment.into());
+        self.renew();
+        self.boundary = false;
+    }
+
+    pub(crate) fn confirm(&mut self, task: &str, assignment: &str) {
+        if self.task == task && self.displayed.as_deref() == Some(assignment) {
+            self.displayed = None;
+            // Past one full maximum dwell, a late Stay cannot affect readiness.
+            self.offers.retain_mut(|offer| {
+                offer.since += 1;
+                offer.since < labello_domain::WorkflowQueueConfig::MAX_SWITCH_DWELL
+            });
+            self.focus = None;
+            self.renew();
+            self.confirmed = self.confirmed.saturating_add(1);
+            self.boundary = true;
+        }
+    }
+
+    // A combined save and display still earns one opportunity to consider
+    // switching. The asynchronous ranking must not detach the new display.
+    pub(crate) fn advance(
+        &mut self,
+        task: &str,
+        pass: WorkflowVariant,
+        previous: &str,
+        next: &str,
+    ) {
+        self.confirm(task, previous);
+        let boundary = self.boundary && self.task == task && self.pass == pass;
+        self.display(task, pass, next);
+        self.boundary = boundary;
+    }
+
+    pub(crate) fn matches_pass(&self, pass: WorkflowVariant) -> bool {
+        self.pass == pass
+    }
+
+    pub(crate) fn offered(&mut self) -> String {
+        if let Some(offer) = self.offers.last().filter(|offer| offer.since == 0) {
+            return offer.id.clone();
+        }
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        self.offers.push(QueueOffer {
+            id: id.clone(),
+            since: 0,
+        });
+        id
+    }
+
+    pub(crate) fn take_offer(&mut self, task: &str) -> bool {
+        if self.task == task && self.offers.last().is_some_and(|offer| offer.since == 0) {
+            self.offers.pop();
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn stay(&mut self, task: &str, pass: WorkflowVariant, id: &str) -> bool {
+        if self.task != task || self.pass != pass {
+            return false;
+        }
+        let Some(index) = self.offers.iter().position(|offer| offer.id == id) else {
+            return false;
+        };
+        // Apply the dismissal at the original boundary even if later confirmations
+        // or a newer offer overtook it. Replaying a retired offer has no effect.
+        self.confirmed = self.offers[index].since;
+        self.boundary &= self.confirmed != 0;
+        self.offers.drain(..=index);
+        true
+    }
+
+    pub(crate) fn consider(&self, task: &str, pass: WorkflowVariant, dwell: u8) -> bool {
+        self.task == task && self.pass == pass && self.boundary && self.confirmed >= dwell
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionRecord {
+    #[serde(skip)]
+    queues: BTreeMap<(String, bool, String), QueueDwell>,
     user_id: UserId,
     expires_at: Timestamp,
     #[serde(default)]
@@ -56,6 +184,14 @@ pub(crate) struct OAuthFlow {
 pub(crate) struct SessionTokens {
     pub cookie: String,
     pub csrf: String,
+}
+
+pub(crate) struct SessionBinding(String);
+
+impl SessionBinding {
+    pub(crate) fn new(token: &str) -> Self {
+        Self(token_hash(token))
+    }
 }
 
 pub(crate) struct AuthenticatedSession {
@@ -100,6 +236,7 @@ impl ServerStore {
             load_error = Some(error.to_string());
         }
         Self {
+            logout: tokio::sync::watch::channel(()).0,
             path: Arc::new(path),
             data: Arc::new(Mutex::new(data)),
             load_error: Arc::new(load_error),
@@ -152,6 +289,7 @@ impl ServerStore {
         data.sessions.insert(
             token_hash(&cookie),
             SessionRecord {
+                queues: Default::default(),
                 user_id,
                 expires_at: now() + chrono::Duration::days(SESSION_LIFETIME_DAYS),
                 csrf_token: csrf.clone(),
@@ -159,6 +297,50 @@ impl ServerStore {
         );
         self.save(&data)?;
         Ok(SessionTokens { cookie, csrf })
+    }
+
+    pub(crate) fn with_queue<T>(
+        &self,
+        token: &str,
+        dataset: &str,
+        review: bool,
+        workspace: &str,
+        action: impl FnOnce(&mut QueueDwell) -> T,
+    ) -> ApiResult<T> {
+        let mut store = self.lock();
+        let record = store
+            .sessions
+            .get_mut(&token_hash(token))
+            .ok_or(ApiError::SessionExpired)?;
+        let now = std::time::Instant::now();
+        record.queues.retain(|_, queue| {
+            queue.expires.is_some_and(|end| end > now)
+                && queue.focus.as_ref().is_none_or(|lease| lease.is_live())
+        });
+        let key = (dataset.into(), review, workspace.into());
+        let mut queue = record.queues.remove(&key).unwrap_or_default();
+        let result = action(&mut queue);
+        if queue.expires.is_some() {
+            const MAX_SESSION_FOCUSES: usize = 256;
+            if record.queues.len() >= MAX_SESSION_FOCUSES
+                && let Some(oldest) = record
+                    .queues
+                    .iter()
+                    .min_by_key(|(_, q)| q.expires)
+                    .map(|(k, _)| k.clone())
+            {
+                record.queues.remove(&oldest);
+            }
+            record.queues.insert(key, queue);
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn active(&self, binding: &SessionBinding, user: &UserId) -> bool {
+        let data = self.lock();
+        data.sessions
+            .get(&binding.0)
+            .is_some_and(|s| &s.user_id == user && s.expires_at > now())
     }
 
     pub(crate) fn session(&self, token: &str) -> ApiResult<Option<AuthenticatedSession>> {
@@ -185,6 +367,7 @@ impl ServerStore {
         self.ensure_loaded()?;
         let mut data = self.lock();
         data.sessions.remove(&token_hash(token));
+        self.logout.send_replace(());
         self.save(&data)
     }
 
@@ -378,4 +561,153 @@ fn same_site(secure: bool) -> &'static str {
 
 fn secure_attribute(secure: bool) -> &'static str {
     if secure { "; Secure" } else { "" }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+    use WorkflowVariant::{Objects, Overview};
+
+    #[test]
+    fn staying_after_a_combined_display_keeps_the_next_visit() {
+        let mut queue = QueueDwell::default();
+        queue.display("pose", Objects, "a");
+        queue.advance("pose", Objects, "a", "b");
+        assert!(queue.consider("pose", Objects, 1));
+        let id = queue.offered();
+        assert!(queue.stay("pose", Objects, &id));
+        queue.advance("pose", Objects, "b", "c");
+        assert!(queue.consider("pose", Objects, 1));
+        assert!(!queue.consider("pose", Objects, 2));
+    }
+
+    #[test]
+    fn staying_after_the_next_display_counts_that_assignment_towards_a_fresh_dwell() {
+        let mut queue = QueueDwell::default();
+        queue.display("pose", Objects, "a");
+        queue.confirm("pose", "a");
+        assert!(queue.consider("pose", Objects, 1));
+        queue.display("pose", Objects, "b");
+        let id = queue.offered();
+        assert!(queue.stay("pose", Objects, &id));
+        queue.confirm("pose", "b");
+        assert!(queue.consider("pose", Objects, 1));
+        assert!(!queue.consider("pose", Objects, 2));
+    }
+
+    #[test]
+    fn dwell_counts_distinct_confirmations_only_at_boundaries() {
+        let mut queue = QueueDwell::default();
+        queue.display("pose", Objects, "a");
+        queue.confirm("pose", "a");
+        queue.confirm("pose", "a");
+        assert!(!queue.consider("pose", Objects, 2));
+        queue.display("pose", Objects, "b");
+        assert!(!queue.consider("pose", Objects, 1));
+        queue.confirm("pose", "b");
+        assert!(queue.consider("pose", Objects, 2));
+        let id = queue.offered();
+        assert!(queue.stay("pose", Objects, &id));
+        queue.confirm("pose", "b");
+        assert!(!queue.consider("pose", Objects, 1));
+        queue.display("boxes", Objects, "c");
+        queue.confirm("boxes", "c");
+        assert!(!queue.consider("boxes", Objects, 2));
+    }
+
+    #[test]
+    fn only_confirmations_in_the_displayed_pass_count_towards_the_configured_dwell() {
+        let mut queue = QueueDwell::default();
+        for n in 1..=32 {
+            let id = format!("object-{n}");
+            queue.display("pose", Objects, &id);
+            queue.confirm("pose", &id);
+            queue.confirm("pose", &id);
+            assert!(!queue.consider("pose", Overview, 1));
+            assert_eq!(queue.consider("pose", Objects, 32), n == 32);
+        }
+        queue.display("pose", Overview, "image");
+        queue.confirm("pose", "image");
+        assert!(!queue.consider("pose", Overview, 2));
+        assert!(queue.consider("pose", Overview, 1));
+    }
+
+    #[test]
+    fn one_suggestion_response_per_offer_even_when_stay_is_repeated() {
+        let mut q = QueueDwell::default();
+        q.display("a", Objects, "lease");
+        q.offered();
+        assert!(!q.take_offer("b"));
+        assert!(q.take_offer("a"));
+        assert!(!q.take_offer("a"));
+        q.offered();
+        q.release("a", None);
+        assert!(!q.take_offer("a"));
+    }
+
+    #[test]
+    fn delayed_and_retried_stay_preserve_later_confirmations_and_offers() {
+        for lost_ack in [false, true] {
+            let mut q = QueueDwell::default();
+            q.display("pose", Objects, "a");
+            q.advance("pose", Objects, "a", "b");
+            let first = q.offered();
+            assert_eq!(q.offered(), first);
+            if lost_ack {
+                assert!(q.stay("pose", Objects, &first));
+            }
+            q.advance("pose", Objects, "b", "c");
+            let second = q.offered();
+            assert_ne!(first, second);
+            assert!(!q.stay("pose", Overview, &first));
+            assert_eq!(q.stay("pose", Objects, &first), !lost_ack);
+            assert!(q.consider("pose", Objects, 1));
+            assert!(!q.consider("pose", Objects, 2));
+            assert_eq!(q.offered(), second);
+            assert!(q.stay("pose", Objects, &second));
+            assert!(!q.consider("pose", Objects, 1));
+        }
+    }
+
+    #[test]
+    fn sibling_workspaces_count_and_release_their_own_boundaries() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ServerStore::new(root.path());
+        let session = store.create_session(UserId::from("worker")).unwrap();
+        let queue = |tab, action: fn(&mut QueueDwell) -> bool| {
+            store
+                .with_queue(&session.cookie, "dataset", false, tab, action)
+                .unwrap()
+        };
+        for tab in ["a", "b"] {
+            assert!(!queue(tab, |q| {
+                q.display("pose", Objects, "first");
+                q.confirm("pose", "first");
+                q.consider("pose", Objects, 2)
+            }));
+        }
+        queue("a", |q| {
+            q.display("pose", Objects, "second");
+            false
+        });
+        assert!(queue("b", |q| q.consider("pose", Objects, 1)));
+        for tab in ["a", "b"] {
+            assert!(queue(tab, |q| {
+                q.display("pose", Objects, "second");
+                q.confirm("pose", "second");
+                q.consider("pose", Objects, 2)
+            }));
+        }
+        queue("a", |q| {
+            q.release("pose", None);
+            false
+        });
+        assert!(!queue("a", |q| q.consider("pose", Objects, 1)));
+        assert!(queue("b", |q| q.consider("pose", Objects, 2)));
+        queue("b", |q| {
+            q.expires = Some(std::time::Instant::now());
+            false
+        });
+        assert!(!queue("b", |q| q.consider("pose", Objects, 1)));
+    }
 }

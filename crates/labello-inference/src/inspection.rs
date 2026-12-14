@@ -9,6 +9,21 @@ mod tests;
 /// Reads graph declarations and metadata, then checks that the native runtime can load it.
 /// The server runs this in the same bounded child process as inference, without an image.
 pub fn inspect(model: &[u8]) -> Result<PrelabelModelInspection, String> {
+    let mut inspection = declarations(model)?;
+    inspection.problem = if inspection.input_size.is_none() {
+        Some("model requires one static float32 input [1, 3, S, S]; S must be 32..1280 and divisible by 32".into())
+    } else {
+        (if native::available() {
+            native::load_session(model, NativeProvider::Cpu, 1).map(|_| ())
+        } else {
+            cpu::load(model).map(|_| ())
+        })
+        .err()
+    };
+    Ok(inspection)
+}
+
+pub(super) fn declarations(model: &[u8]) -> Result<PrelabelModelInspection, String> {
     if model.is_empty() || model.len() > MAX_MODEL_BYTES {
         return Err("model exceeds the supported byte limit".into());
     }
@@ -94,22 +109,12 @@ pub fn inspect(model: &[u8]) -> Result<PrelabelModelInspection, String> {
             problem: profile.err().map(str::to_owned),
         });
     }
-    let problem = if input_size.is_none() {
-        Some("model requires one static float32 input [1, 3, S, S]; S must be 32..1280 and divisible by 32".into())
-    } else {
-        (if native::available() {
-            native::load_session(model, NativeProvider::Cpu, 1).map(|_| ())
-        } else {
-            cpu::load(model).map(|_| ())
-        })
-        .err()
-    };
     Ok(PrelabelModelInspection {
         model_digest: blake3::hash(model).to_hex().to_string(),
         inputs,
         input_size,
         outputs,
-        problem,
+        problem: None,
     })
 }
 

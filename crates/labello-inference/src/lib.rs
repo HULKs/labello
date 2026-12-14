@@ -268,7 +268,7 @@ pub fn infer_with_provider(
 /// One compiled model. Processing and workflow mappings are validated per request.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct InferenceSession {
-    digest: String,
+    inspection: PrelabelModelInspection,
     provider: NativeProvider,
     backend: SessionBackend,
 }
@@ -285,13 +285,14 @@ impl InferenceSession {
         if model.is_empty() || model.len() > MAX_MODEL_BYTES || !(1..=16).contains(&threads) {
             return Err("invalid model or thread limit".into());
         }
+        let inspection = inspection::declarations(model)?;
         let backend = if provider == NativeProvider::Cpu && !native::available() {
             SessionBackend::Cpu(Box::new(cpu::CpuSession::new(model)?))
         } else {
             SessionBackend::Native(native::load_session(model, provider, threads)?)
         };
         Ok(Self {
-            digest: model_digest(model),
+            inspection,
             provider,
             backend,
         })
@@ -308,9 +309,12 @@ impl InferenceSession {
         if spec
             .model_digest
             .as_ref()
-            .is_some_and(|digest| digest != &self.digest)
+            .is_some_and(|digest| digest != &self.inspection.model_digest)
         {
             return Err("model changed; check the model and mapping again".into());
+        }
+        if !self.inspection.supports(spec) {
+            return Err("model input or output is incompatible with the workflow".into());
         }
         let SessionBackend::Native(native_session) = &mut self.backend else {
             let SessionBackend::Cpu(cpu) = &self.backend else {

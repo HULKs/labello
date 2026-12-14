@@ -28,12 +28,17 @@ fn run() -> Result<()> {
             let browser_root = one_argument(&mut arguments, "browser root")?;
             compress_browser_assets(PathBuf::from(browser_root))?;
         }
-        "manifest" => {
+        mode @ ("manifest" | "cutover-manifest") => {
             let candidate_root = arguments.next().context("missing candidate root")?;
             let release_tag = arguments.next().context("missing release tag")?;
             let source_commit = arguments.next().context("missing source commit")?;
             no_more_arguments(&mut arguments)?;
-            create_release_manifest(PathBuf::from(candidate_root), &release_tag, &source_commit)?;
+            let path = PathBuf::from(candidate_root);
+            if mode == "cutover-manifest" {
+                labello_deploy::create_cutover_manifest(&path, &release_tag, &source_commit)?;
+            } else {
+                create_release_manifest(path, &release_tag, &source_commit)?;
+            }
         }
         "verify-release" => {
             let assets_root = arguments.next().context("missing release assets root")?;

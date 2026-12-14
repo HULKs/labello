@@ -1,7 +1,6 @@
-use labello_client::AssignmentActionRequest;
 use labello_domain::{
-    Actor, AnnotationOrigin, AssignmentKind, DatasetMetadata, DatasetRole, EventPayload,
-    HumanRevisionKind, ImageId, ImageState, RevisionSource, TaskId, Timestamp,
+    Actor, AnnotationOrigin, DatasetMetadata, EventPayload, HumanRevisionKind, ImageId, ImageState,
+    RevisionSource, Timestamp,
 };
 
 use crate::error::{ApiError, ApiResult};
@@ -104,6 +103,8 @@ pub(super) fn validate_payload(
         | EventPayload::MigrationDependencyCleared { .. }
         | EventPayload::MigrationPassStarted { .. }
         | EventPayload::MigrationPassItemRecorded { .. }
+        | EventPayload::WorkItemsMigrated { .. }
+        | EventPayload::ConversionStarted { .. }
         | EventPayload::MigrationCompanionLinked { .. }
         | EventPayload::MigrationFullImageConfirmed { .. } => {
             return Err(server_owned_payload_error());
@@ -201,8 +202,7 @@ pub(super) fn construct_annotation_mutation(
             },
             RevisionSource::PrelabelSuggestion { .. } => {
                 return Err(ApiError::BadRequest(
-                    "accept prelabels with their evidence through the annotation batch endpoint"
-                        .into(),
+                    "accept prelabels with their evidence through the workspace command".into(),
                 ));
             }
             RevisionSource::Import { .. }
@@ -223,146 +223,6 @@ pub(super) fn construct_annotation_mutation(
         previous_version,
         reason,
     })
-}
-
-pub(super) fn required_role_for_payload(
-    actor: &Actor,
-    payload: &EventPayload,
-) -> ApiResult<DatasetRole> {
-    match payload {
-        EventPayload::AnnotationVersionCreated { annotation, .. } => {
-            if annotation.author_user_id != actor.user_id {
-                return Err(ApiError::Unauthorized(
-                    "cannot create annotations for another user".to_string(),
-                ));
-            }
-            Ok(DatasetRole::Annotator)
-        }
-        EventPayload::AnnotationDeleted { .. } => Ok(DatasetRole::Annotator),
-        EventPayload::TaskStateChanged { task_state } => {
-            if task_state
-                .assigned_to
-                .as_ref()
-                .is_some_and(|user_id| user_id != &actor.user_id)
-                || task_state
-                    .completed_by
-                    .as_ref()
-                    .is_some_and(|user_id| user_id != &actor.user_id)
-            {
-                return Err(ApiError::Unauthorized(
-                    "cannot submit task state for another user".to_string(),
-                ));
-            }
-            Ok(DatasetRole::Annotator)
-        }
-        EventPayload::ReviewRecorded { review } => {
-            if review.reviewer_user_id != actor.user_id {
-                return Err(ApiError::Unauthorized(
-                    "cannot record reviews for another user".to_string(),
-                ));
-            }
-            Ok(DatasetRole::Reviewer)
-        }
-        EventPayload::ReviewerCorrectionRecorded { .. } => Err(ApiError::BadRequest(
-            "reviewer correction events are created by the correction endpoint only".to_string(),
-        )),
-        EventPayload::LegacyAdjudicationRecorded { .. } => Err(ApiError::BadRequest(
-            "historical event type cannot be authored".into(),
-        )),
-        EventPayload::AssignmentUpdated { .. } => Err(ApiError::BadRequest(
-            "assignment events are created by assignment endpoints only".to_string(),
-        )),
-        EventPayload::Workflow { .. }
-        | EventPayload::ReviewAssignmentOpened { .. }
-        | EventPayload::ReviewAssignmentFinished { .. }
-        | EventPayload::WorkReturnedToReview { .. }
-        | EventPayload::ReviewCorrectionSubmitted { .. }
-        | EventPayload::ReviewRevisionCommitted { .. }
-        | EventPayload::MissingObjectEvidenceRecorded { .. }
-        | EventPayload::ImportInitialized { .. }
-        | EventPayload::ImportedTaskReopened { .. }
-        | EventPayload::ImportCoverageIncluded { .. }
-        | EventPayload::MigrationDispositionChanged { .. }
-        | EventPayload::MigrationDispositionReopened { .. }
-        | EventPayload::MigrationDependencyMarked { .. }
-        | EventPayload::MigrationDependencyCleared { .. }
-        | EventPayload::MigrationPassStarted { .. }
-        | EventPayload::MigrationPassItemRecorded { .. }
-        | EventPayload::MigrationCompanionLinked { .. }
-        | EventPayload::MigrationFullImageConfirmed { .. } => Err(server_owned_payload_error()),
-    }
-}
-
-pub(super) fn validate_assignment_request(
-    assignment: &AssignmentActionRequest,
-    image_id: &ImageId,
-    kind: AssignmentKind,
-) -> ApiResult<()> {
-    if &assignment.image_id != image_id {
-        return Err(ApiError::BadRequest(
-            "assignment imageId does not match path image".to_string(),
-        ));
-    }
-    if assignment.kind != kind {
-        return Err(ApiError::BadRequest(format!(
-            "assignment kind must be {kind:?}"
-        )));
-    }
-    Ok(())
-}
-
-pub(super) fn validate_annotation_assignment_payload(
-    image_state: &ImageState,
-    task_id: &TaskId,
-    payload: &EventPayload,
-) -> ApiResult<()> {
-    let payload_task_id = match payload {
-        EventPayload::AnnotationVersionCreated { annotation, .. } => &annotation.task_id,
-        EventPayload::AnnotationDeleted { annotation_id, .. } => {
-            &image_state
-                .current_annotation(annotation_id)
-                .ok_or_else(|| ApiError::BadRequest(format!("unknown annotation {annotation_id}")))?
-                .task_id
-        }
-        EventPayload::TaskStateChanged { .. } => {
-            return Err(ApiError::BadRequest(
-                "complete annotation assignments through the assignment completion endpoint"
-                    .to_string(),
-            ));
-        }
-        EventPayload::Workflow { .. }
-        | EventPayload::ReviewRecorded { .. }
-        | EventPayload::ReviewerCorrectionRecorded { .. }
-        | EventPayload::LegacyAdjudicationRecorded { .. }
-        | EventPayload::AssignmentUpdated { .. }
-        | EventPayload::ReviewAssignmentOpened { .. }
-        | EventPayload::ReviewAssignmentFinished { .. }
-        | EventPayload::WorkReturnedToReview { .. }
-        | EventPayload::ReviewCorrectionSubmitted { .. }
-        | EventPayload::ReviewRevisionCommitted { .. }
-        | EventPayload::MissingObjectEvidenceRecorded { .. }
-        | EventPayload::ImportInitialized { .. }
-        | EventPayload::ImportedTaskReopened { .. }
-        | EventPayload::ImportCoverageIncluded { .. }
-        | EventPayload::MigrationDispositionChanged { .. }
-        | EventPayload::MigrationDispositionReopened { .. }
-        | EventPayload::MigrationDependencyMarked { .. }
-        | EventPayload::MigrationDependencyCleared { .. }
-        | EventPayload::MigrationPassStarted { .. }
-        | EventPayload::MigrationPassItemRecorded { .. }
-        | EventPayload::MigrationCompanionLinked { .. }
-        | EventPayload::MigrationFullImageConfirmed { .. } => {
-            return Err(ApiError::BadRequest(
-                "annotation assignments only accept annotation mutations".to_string(),
-            ));
-        }
-    };
-    if payload_task_id != task_id {
-        return Err(ApiError::BadRequest(
-            "payload task does not match assignment task".to_string(),
-        ));
-    }
-    Ok(())
 }
 
 pub(super) fn validate_admin_repair_payload(
@@ -428,6 +288,8 @@ pub(super) fn validate_admin_repair_payload(
         | EventPayload::MigrationDependencyCleared { .. }
         | EventPayload::MigrationPassStarted { .. }
         | EventPayload::MigrationPassItemRecorded { .. }
+        | EventPayload::WorkItemsMigrated { .. }
+        | EventPayload::ConversionStarted { .. }
         | EventPayload::MigrationCompanionLinked { .. }
         | EventPayload::MigrationFullImageConfirmed { .. } => Err(server_owned_payload_error()),
     }

@@ -1,44 +1,4 @@
-pub(super) fn routes(state: &ApiState) -> Router<ApiState> {
-    let chunk_limit = state
-        .import_service()
-        .map(|service| service.capabilities().limits.upload_chunk_bytes)
-        .unwrap_or_else(|| storage::ImportLimits::default().upload_chunk_bytes);
-    let control = Router::new()
-        .route("/import-capabilities", get(capabilities))
-        .route("/import-roots/{root_id}/browse", post(browse_import_root))
-        .route("/imports", get(list_imports).post(create_import))
-        .route("/imports/{import_id}", get(get_import))
-        .route(
-            "/imports/{import_id}/source/browse",
-            post(browse_import_source),
-        )
-        .route(
-            "/imports/{import_id}/yolo-descriptor/inspect",
-            post(inspect_yolo_descriptor),
-        )
-        .route("/imports/{import_id}/seal", post(seal_import))
-        .route("/imports/{import_id}/preflight", post(preflight_import))
-        .route(
-            "/imports/{import_id}/plan",
-            get(get_import_plan).put(update_import_plan),
-        )
-        .route("/imports/{import_id}/diagnostics", get(import_diagnostics))
-        .route("/imports/{import_id}/commit", post(commit_import))
-        .route("/imports/{import_id}/cancel", post(cancel_import))
-        .layer(DefaultBodyLimit::max(MAX_JSON_BODY));
-    let registration = Router::new()
-        .route("/imports/{import_id}/files/register", post(register_files))
-        .layer(DefaultBodyLimit::max(MAX_REGISTRATION_BODY));
-    let chunks = Router::new()
-        .route(
-            "/imports/{import_id}/files/{file_id}/chunks",
-            post(upload_chunk),
-        )
-        .layer(DefaultBodyLimit::max(chunk_limit));
-    control.merge(registration).merge(chunks)
-}
-
-async fn capabilities(
+pub(super) async fn capabilities(
     State(state): State<ApiState>,
     headers: HeaderMap,
 ) -> ApiResult<Json<client::ImportCapabilities>> {
@@ -47,9 +7,20 @@ async fn capabilities(
     Ok(Json(convert_capabilities(&state, &actor.user_id)))
 }
 
-async fn browse_import_root(
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct BrowseRootPath {
+    root_id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct ImportJobPath {
+    #[schemars(with = "String")]
+    import_id: ImportId,
+}
+
+pub(super) async fn browse_import_root(
     State(state): State<ApiState>,
-    AxumPath(root_id): AxumPath<String>,
+    AxumPath(BrowseRootPath { root_id }): AxumPath<BrowseRootPath>,
     headers: HeaderMap,
     Json(request): Json<client::BrowseServerImportRootRequest>,
 ) -> ApiResult<Json<client::ImportBrowsePage>> {
@@ -67,12 +38,13 @@ async fn browse_import_root(
     Ok(Json(convert_browse_page(page)))
 }
 
-async fn list_imports(
+pub(super) async fn list_imports(
     State(state): State<ApiState>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Vec<client::ImportJob>>> {
     let actor = import_actor(&state, &headers)?;
     ensure_import_admin(&state, &actor.user_id)?;
+    let _guard = state.lock_import_commands().await;
     let service = require_service(&state)?;
     let mut jobs = Vec::new();
     for control in list_job_controls(&state).await? {
@@ -92,13 +64,14 @@ async fn list_imports(
     Ok(Json(jobs))
 }
 
-async fn get_import(
+pub(super) async fn get_import(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
 ) -> ApiResult<Json<client::ImportJob>> {
     let actor = import_actor(&state, &headers)?;
     ensure_import_admin(&state, &actor.user_id)?;
+    let _guard = state.lock_import_commands().await;
     let job = require_service(&state)?
         .job(&import_id, &actor.user_id)
         .await
@@ -115,7 +88,7 @@ async fn get_import(
     Ok(Json(convert_job(job, control.as_ref())))
 }
 
-async fn create_import(
+pub(super) async fn create_import(
     State(state): State<ApiState>,
     headers: HeaderMap,
     Json(request): Json<client::CreateImportRequest>,
@@ -214,6 +187,7 @@ async fn create_import(
         plan: None,
         accepted_plan_request: None,
         pending_plan_request: None,
+        pending_draft: None,
     };
     if transport == storage::ImportTransport::ServerDirectory {
         control.files = source_files(&state, &job.import_id, &actor.user_id).await?;
@@ -232,7 +206,7 @@ async fn create_import(
     Ok(Json(response))
 }
 
-async fn register_files(
+pub(super) async fn register_files(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -270,20 +244,10 @@ async fn register_files(
             })
         })
         .collect::<ApiResult<Vec<_>>>()?;
-    let registered = match require_service(&state)?
+    let registered = require_service(&state)?
         .register_browser_files(&import_id, &actor.user_id, registrations)
         .await
-    {
-        Ok(registered) => registered,
-        Err(storage::StorageError::Import { ref code, .. }) if code == "source_path_collision" => {
-            reconcile_registered_files(&state, &import_id, &actor.user_id, &request)
-                .await?
-                .ok_or_else(|| {
-                    ApiError::Conflict("registered source paths already exist".to_string())
-                })?
-        }
-        Err(error) => return Err(map_storage(error)),
-    };
+        .map_err(map_storage)?;
     let mut control = load_job_control(&state, &import_id).await?;
     let files = request
         .files
@@ -337,7 +301,14 @@ struct ChunkIdentity<'a> {
     body_blake3: String,
 }
 
-async fn upload_chunk(
+fn validate_chunk_progress(offset: u64, length: u64, accepted: u64) -> ApiResult<()> {
+    if length > 0 && accepted <= offset {
+        return Err(draft_field("acceptedOffset", "noProgress"));
+    }
+    Ok(())
+}
+
+pub(super) async fn upload_chunk(
     State(state): State<ApiState>,
     AxumPath((import_id, file_id)): AxumPath<(ImportId, String)>,
     headers: HeaderMap,
@@ -367,6 +338,8 @@ async fn upload_chunk(
     if let Idempotency::Replay(response) =
         begin_idempotency(&state, &actor.user_id, key, &operation, &identity).await?
     {
+        let response: client::ImportChunkResult = response;
+        validate_chunk_progress(offset, length, response.accepted_offset)?;
         return Ok(Json(response));
     }
     require_owned_job(&state, &import_id, &actor.user_id).await?;
@@ -375,6 +348,7 @@ async fn upload_chunk(
         .await
         .map_err(map_storage)?;
     let mut control = load_job_control(&state, &import_id).await?;
+    validate_chunk_progress(offset, length, file.accepted_bytes)?;
     if let Some(stored) = control.files.get_mut(&file_id) {
         stored.accepted_bytes = file.accepted_bytes;
         stored.complete = file.complete;
@@ -390,7 +364,7 @@ async fn upload_chunk(
     Ok(Json(response))
 }
 
-async fn inspect_yolo_descriptor(
+pub(super) async fn inspect_yolo_descriptor(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -419,16 +393,18 @@ async fn inspect_yolo_descriptor(
     }))
 }
 
-async fn browse_import_source(
+pub(super) async fn browse_import_source(
     State(state): State<ApiState>,
-    AxumPath(import_id): AxumPath<ImportId>,
+    AxumPath(ImportJobPath { import_id }): AxumPath<ImportJobPath>,
     headers: HeaderMap,
     Json(request): Json<client::BrowseImportSourceRequest>,
 ) -> ApiResult<Json<client::ImportBrowsePage>> {
     let actor = import_actor(&state, &headers)?;
     ensure_import_admin(&state, &actor.user_id)?;
     let mode = match request.mode {
-        client::ImportSourceBrowseMode::Descriptors => storage::ImportBrowseMode::Descriptors,
+        client::ImportSourceBrowseMode::Descriptors => {
+            storage::ImportBrowseMode::Descriptors(request.profile.map(storage_profile).transpose()?)
+        }
         client::ImportSourceBrowseMode::Images => storage::ImportBrowseMode::Images,
     };
     let page = require_service(&state)?
@@ -468,7 +444,7 @@ fn convert_browse_page(page: storage::ImportBrowsePage) -> client::ImportBrowseP
     }
 }
 
-async fn seal_import(
+pub(super) async fn seal_import(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -517,7 +493,7 @@ async fn seal_import(
     Ok(Json(response))
 }
 
-async fn preflight_import(
+pub(super) async fn preflight_import(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -561,13 +537,14 @@ async fn preflight_import(
     Ok(Json(response))
 }
 
-async fn get_import_plan(
+pub(super) async fn get_import_plan(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
 ) -> ApiResult<Json<client::ImportPlan>> {
     let actor = import_actor(&state, &headers)?;
     ensure_import_admin(&state, &actor.user_id)?;
+    let _guard = state.lock_import_commands().await;
     let plan = require_service(&state)?
         .plan(&import_id, &actor.user_id)
         .await
@@ -581,7 +558,7 @@ async fn get_import_plan(
     )))
 }
 
-async fn update_import_plan(
+pub(super) async fn update_import_plan(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -625,9 +602,9 @@ async fn update_import_plan(
     Ok(Json(response))
 }
 
-async fn import_diagnostics(
+pub(super) async fn import_diagnostics(
     State(state): State<ApiState>,
-    AxumPath(import_id): AxumPath<ImportId>,
+    AxumPath(ImportJobPath { import_id }): AxumPath<ImportJobPath>,
     Query(query): Query<client::ImportDiagnosticsQuery>,
     headers: HeaderMap,
 ) -> ApiResult<Json<client::ImportDiagnosticsPage>> {
@@ -653,7 +630,7 @@ async fn import_diagnostics(
         .plan(&import_id, &actor.user_id)
         .await
         .map_err(map_storage)?;
-    Ok(Json(diagnostic_page(&plan, &query, offset)))
+    super::contract::exact_json(diagnostic_page(&plan, &query, offset))
 }
 
 fn diagnostic_page(
@@ -661,43 +638,33 @@ fn diagnostic_page(
     query: &client::ImportDiagnosticsQuery,
     offset: u64,
 ) -> client::ImportDiagnosticsPage {
-    let diagnostics = plan
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| {
-            query
-                .code
-                .as_ref()
-                .is_none_or(|code| &diagnostic.code == code)
-                && query
-                    .severity
-                    .is_none_or(|severity| client_severity(diagnostic.severity) == severity)
-        })
-        .collect::<Vec<_>>();
-    let total = diagnostics
-        .iter()
-        .map(|diagnostic| diagnostic.count)
-        .sum::<u64>();
-    let end = offset.saturating_add(u64::from(query.limit)).min(total);
+    let mut total = 0u64;
+    let mut global_offset = 0u64;
     let mut page = Vec::with_capacity(query.limit as usize);
-    let mut position = 0_u64;
-    for diagnostic in diagnostics {
-        let next = position.saturating_add(diagnostic.count);
-        if offset < next && end > position {
-            let start_in_diagnostic = offset.saturating_sub(position);
-            let end_in_diagnostic = end.saturating_sub(position).min(diagnostic.count);
-            for occurrence in start_in_diagnostic..end_in_diagnostic {
-                page.push(convert_diagnostic(
-                    diagnostic,
-                    position + occurrence,
-                    occurrence,
-                ));
-            }
+    let end = offset.saturating_add(u64::from(query.limit));
+    for diagnostic in &plan.diagnostics {
+        let start = global_offset;
+        global_offset = global_offset.saturating_add(diagnostic.count);
+        if query
+            .code
+            .as_ref()
+            .is_some_and(|code| &diagnostic.code != code)
+            || query
+                .severity
+                .is_some_and(|severity| client_severity(diagnostic.severity) != severity)
+        {
+            continue;
         }
-        position = next;
-        if position >= end {
-            break;
+        let first = offset.saturating_sub(total);
+        let last = end.saturating_sub(total).min(diagnostic.count);
+        for occurrence in first..last {
+            page.push(convert_diagnostic(
+                diagnostic,
+                start.saturating_add(occurrence),
+                occurrence,
+            ));
         }
+        total = total.saturating_add(diagnostic.count);
     }
     client::ImportDiagnosticsPage {
         diagnostics: page,
@@ -706,7 +673,7 @@ fn diagnostic_page(
     }
 }
 
-async fn commit_import(
+pub(super) async fn commit_import(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -760,7 +727,7 @@ fn ensure_plan_update_settled(control: &JobControl) -> ApiResult<()> {
     Ok(())
 }
 
-async fn cancel_import(
+pub(super) async fn cancel_import(
     State(state): State<ApiState>,
     AxumPath(import_id): AxumPath<ImportId>,
     headers: HeaderMap,
@@ -787,4 +754,24 @@ async fn cancel_import(
     };
     complete_idempotency(&state, &actor.user_id, key, &operation, &response).await?;
     Ok(Json(response))
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ImportSourceCapabilities {
+    available: bool,
+    server_roots: Vec<client::ServerImportRoot>,
+    upload_chunk_bytes: labello_contract::DecimalU64,
+}
+
+pub(super) async fn source_capabilities(
+    state: State<ApiState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<ImportSourceCapabilities>> {
+    let Json(caps) = capabilities(state, headers).await?;
+    Ok(Json(ImportSourceCapabilities {
+        available: caps.available,
+        server_roots: caps.server_roots,
+        upload_chunk_bytes: labello_contract::DecimalU64(caps.limits.upload_chunk_bytes),
+    }))
 }

@@ -344,3 +344,24 @@ fn compiled_session_reuses_model_but_revalidates_each_requests_mapping_and_diges
     config.yolo.as_mut().unwrap().model_digest = Some("0".repeat(64));
     assert!(session.infer(encoded.get_ref(), &config, &task).is_err());
 }
+
+#[test]
+fn detection_graph_rejects_pose_or_wrong_class_count_before_decoding_an_image() {
+    let bytes = model().encode_to_vec();
+    let inspection = inspect(&bytes).unwrap();
+    let mut session = InferenceSession::new(&bytes, NativeProvider::Cpu, 1).unwrap();
+    for pose in [false, true] {
+        let (mut config, task) = crate::tests::contract(pose);
+        let spec = config.yolo.as_mut().unwrap();
+        spec.input_size = 32;
+        spec.output_name = Some("predictions".into());
+        if !pose {
+            spec.class_ids.push(None);
+        }
+        assert!(!inspection.supports(spec));
+        assert_eq!(
+            session.infer(&[], &config, &task).unwrap_err(),
+            "model input or output is incompatible with the workflow"
+        );
+    }
+}

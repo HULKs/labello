@@ -66,11 +66,14 @@ async fn migration_pose_item_preserves_prediction_origin_and_updates_its_compani
         class_id: provenance.class_id.clone(),
         confidence: 0.9,
         geometry: geometry.clone(),
-        evidence: Some(Box::new(PrelabelEvidence {
-            provenance: provenance.clone(),
-            predicted_geometry: geometry.clone(),
-            signature: "fixture".into(),
-        })),
+        evidence: Some(Box::new(
+            crate::prelabel::signed_fixture_evidence(
+                f._temp.path(),
+                provenance.clone(),
+                geometry.clone(),
+            )
+            .await,
+        )),
     };
     repo.prepare_workflow_predictions(
         &f.image_id,
@@ -1851,6 +1854,44 @@ async fn migration_review_allows_item_navigation_and_correction_cancels_competit
                 .image_state
         };
     }
+    let unchanged = |index: usize, replacement| {
+        let id = &fixture.targets[index].object_group_id;
+        state.unchanged_review_change(
+            &fixture.task_id,
+            &labello_domain::ReviewCorrectionChange::MigrationObject {
+                object_group_id: id.clone(),
+                expected_disposition_version: state.migration_dispositions[&fixture.task_id][id]
+                    .disposition_version,
+                replacement,
+            },
+        )
+    };
+    let mut pose = skeleton(0.4);
+    assert!(unchanged(
+        0,
+        labello_domain::MigrationReviewCorrection::Skeleton {
+            skeleton: pose.clone()
+        }
+    ));
+    pose.keypoints[0].state = KeypointState::Hidden;
+    assert!(!unchanged(
+        0,
+        labello_domain::MigrationReviewCorrection::Skeleton { skeleton: pose }
+    ));
+    assert!(unchanged(
+        1,
+        labello_domain::MigrationReviewCorrection::Exclude {
+            reason: MigrationExclusionReason::ObjectNotPresent,
+            note: Some("updated note".into())
+        }
+    ));
+    assert!(!unchanged(
+        1,
+        labello_domain::MigrationReviewCorrection::Exclude {
+            reason: MigrationExclusionReason::InvalidSourceBox,
+            note: None
+        }
+    ));
     let target_hash = state.migration_target_sets[&fixture.task_id]
         .target_set_hash
         .clone();
@@ -2504,49 +2545,6 @@ async fn annotation_batch_guide_change_invalidates_submitted_migration_atomicall
 }
 
 #[tokio::test]
-async fn offline_guide_mutation_invalidates_submitted_migration_atomically() {
-    let fixture = fixture(ReviewWorkflow::Approval, 1).await;
-    let review = prepare_submitted_migration(&fixture).await;
-    let state = fixture
-        .repository
-        .load_image_state(&fixture.image_id)
-        .await
-        .unwrap();
-    let guide = state
-        .current_annotation(&fixture.targets[0].guide_annotation_id)
-        .unwrap();
-    let result = fixture
-        .repository
-        .sync_offline_events(labello_domain::OfflineSyncRequest::new(
-            DatasetId::from("ds"),
-            fixture.annotator.clone(),
-            vec![labello_domain::OfflineMutationFragment {
-                image_id: fixture.image_id.clone(),
-                base_sequence: state.current_sequence,
-                mutations: vec![labello_domain::OfflineMutation::AnnotationUpsert {
-                    annotation_id: guide.annotation_id.clone(),
-                    expected_version: Some(guide.version),
-                    task_id: guide.task_id.clone(),
-                    class_id: guide.class_id.clone(),
-                    annotation_type: guide.annotation_type.clone(),
-                    source: labello_domain::OfflineAnnotationSource::Human,
-                    geometry: AnnotationGeometry::BoundingBox(BoundingBox {
-                        x: 0.25,
-                        y: 0.1,
-                        width: 0.2,
-                        height: 0.2,
-                    }),
-                    reason: Some("offline guide correction".to_string()),
-                }],
-            }],
-        ))
-        .await
-        .unwrap();
-    assert_eq!(result.merged_events, 1);
-    assert_guide_invalidation(&fixture, &review).await;
-}
-
-#[tokio::test]
 async fn reviewer_guide_correction_invalidates_submitted_migration_atomically() {
     let fixture = fixture(ReviewWorkflow::Approval, 1).await;
     let mut metadata = fixture.repository.load_dataset_config().await.unwrap();
@@ -2629,7 +2627,7 @@ async fn fixture_with_skeleton_spec(
     skeleton_spec: SkeletonSpec,
 ) -> Fixture {
     let temp = tempfile::tempdir().unwrap();
-    let repository = DatasetRepository::new(temp.path());
+    let repository = DatasetRepository::new(temp.path().join("ds"));
     let image_id = ImageId::from("img_1");
     let guide_task_id = TaskId::from("bounding_box:person");
     let task_id = TaskId::from("skeleton:person");
@@ -2641,7 +2639,7 @@ async fn fixture_with_skeleton_spec(
     metadata.label_classes.push(LabelClass {
         class_id: class_id.clone(),
         name: "Person".to_string(),
-        color: "#ffffff".to_string(),
+        color: "#ff9a2e".to_string(),
         description: None,
     });
     metadata.tasks.push(TaskDefinition {
@@ -2703,6 +2701,7 @@ async fn fixture_with_skeleton_spec(
     repository.initialize(metadata).await.unwrap();
     repository
         .save_images_index(&ImagesIndex {
+            detached_by_hash: Default::default(),
             schema_version: SCHEMA_VERSION,
             image_count: 1,
             images_by_hash: BTreeMap::from([(
@@ -2843,7 +2842,7 @@ async fn add_migration_pair(fixture: &Fixture, class: &str, keypoint: &str) -> M
     metadata.label_classes.push(LabelClass {
         class_id: class_id.clone(),
         name: class.to_string(),
-        color: "#cccccc".to_string(),
+        color: "#7ccbff".to_string(),
         description: None,
     });
     metadata.tasks.push(TaskDefinition {
@@ -3234,6 +3233,13 @@ async fn discovery_companion_transaction_retries_replays_updates_and_withdraws()
         .image_state
         .migration_companion_box(&skeleton_id)
         .unwrap();
+    let frozen = &added.image_state.migration_target_sets[&fixture.task_id];
+    assert!(
+        frozen
+            .targets
+            .iter()
+            .all(|guide| guide.guide_annotation_id != bounding_box.annotation_id)
+    );
     assert_eq!(bounding_box.task_id, fixture.guide_task_id);
     let AnnotationGeometry::BoundingBox(bounds) = bounding_box.geometry else {
         panic!("companion must be a box")
@@ -3734,17 +3740,6 @@ async fn legacy_discovery_reconciliation_is_explicit_resumable_and_preserves_unr
             initial.current_annotation(&AnnotationId::from(name))
         );
     }
-    let bundle = fixture
-        .repository
-        .create_offline_bundle(&fixture.annotator, 10, false)
-        .await
-        .unwrap();
-    let roundtrip: labello_domain::OfflineBundle =
-        serde_json::from_slice(&serde_json::to_vec(&bundle).unwrap()).unwrap();
-    assert_eq!(
-        roundtrip.images[0].state.migration_companions,
-        retry.image_state.migration_companions
-    );
     let snapshot = fixture.repository.create_snapshot().await.unwrap();
     let state_file = snapshot
         .files
@@ -3960,7 +3955,7 @@ async fn direct_revisit_non_adjacent_save_returns_to_full_image_and_replays_retr
         .await
         .unwrap();
     assert_eq!(retry.image_state, saved.image_state);
-    let fresh = DatasetRepository::new(fixture._temp.path())
+    let fresh = DatasetRepository::new(fixture.repository.root())
         .rebuild_image_state(&fixture.image_id)
         .await
         .unwrap();
@@ -4224,7 +4219,7 @@ async fn latest_historical_pass_recovers_after_restart_without_reopening_older_p
         MigrationCursor::FullImage
     );
 
-    let restarted = DatasetRepository::new(fixture._temp.path());
+    let restarted = DatasetRepository::new(fixture.repository.root());
     assert_eq!(
         restarted
             .rebuild_image_state(&fixture.image_id)
@@ -4333,7 +4328,7 @@ async fn latest_historical_pass_recovers_after_restart_without_reopening_older_p
         rebuild_state(fixture.image_id.clone(), &events[..end]).unwrap();
     }
     assert_eq!(
-        DatasetRepository::new(fixture._temp.path())
+        DatasetRepository::new(fixture.repository.root())
             .rebuild_image_state(&fixture.image_id)
             .await
             .unwrap(),
@@ -4342,246 +4337,6 @@ async fn latest_historical_pass_recovers_after_restart_without_reopening_older_p
 }
 
 // Proposed include inside assignment/migration/tests.rs. Syntax checked only.
-
-#[tokio::test]
-async fn migration_revision_captures_dispositions_discovery_and_confirmation_without_retracting_on_open()
- {
-    let fixture = fixture(ReviewWorkflow::Approval, 2).await;
-    let annotation = claim_annotator(&fixture).await;
-    let initial = fixture
-        .repository
-        .load_image_state(&fixture.image_id)
-        .await
-        .unwrap();
-    let saved = fixture
-        .repository
-        .save_migration_skeleton(
-            &fixture.annotator,
-            context(&annotation),
-            None,
-            &expectation(&initial, &fixture.task_id, &fixture.targets[0]),
-            skeleton(0.4),
-            "revision-annotated",
-        )
-        .await
-        .unwrap();
-    let excluded = fixture
-        .repository
-        .exclude_migration_target(
-            &fixture.annotator,
-            context(&annotation),
-            None,
-            &expectation(&saved.image_state, &fixture.task_id, &fixture.targets[1]),
-            MigrationExclusionReason::ObjectNotPresent,
-            None,
-            "revision-excluded",
-        )
-        .await
-        .unwrap();
-    assert_eq!(excluded.progress.excluded, 1);
-    let discovered = fixture
-        .repository
-        .add_migration_skeleton(
-            &fixture.annotator,
-            context(&annotation),
-            None,
-            skeleton(0.8),
-            "revision-discovered",
-        )
-        .await
-        .unwrap();
-    let discovered_id = discovered.annotation_id.unwrap();
-    let target_hash = discovered.image_state.migration_target_sets[&fixture.task_id]
-        .target_set_hash
-        .clone();
-    let state_hash = discovered
-        .image_state
-        .current_migration_state_hash(&fixture.task_id)
-        .unwrap();
-    let confirmation_hash = migration_confirmation_hash(&target_hash, &state_hash).unwrap();
-    fixture
-        .repository
-        .confirm_and_submit_migration(
-            &fixture.annotator,
-            context(&annotation),
-            &target_hash,
-            &state_hash,
-            &confirmation_hash,
-            "revision-submit",
-        )
-        .await
-        .unwrap();
-    let review = fixture
-        .repository
-        .assign_next_image(
-            &fixture.reviewers[0],
-            &fixture.task_id,
-            AssignmentKind::Review,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let submitted = fixture
-        .repository
-        .load_image_state(&fixture.image_id)
-        .await
-        .unwrap();
-    let metadata = fixture.repository.load_dataset().await.unwrap();
-    let task = metadata.task(&fixture.task_id).unwrap();
-    let targets = submitted.review_targets(task).unwrap();
-    assert_eq!(targets.len(), 4);
-    assert!(
-        matches!(&targets[0], labello_domain::ReviewTarget::AnnotationVersion { annotation_id, version: 1 }
-        if annotation_id == &fixture.targets[0].reserved_skeleton_annotation_id)
-    );
-    assert!(
-        matches!(&targets[1], labello_domain::ReviewTarget::MigrationDisposition { task_id, object_group_id, disposition_version }
-        if task_id == &fixture.task_id && object_group_id == &fixture.targets[1].object_group_id
-            && *disposition_version == submitted.migration_dispositions[&fixture.task_id][object_group_id].disposition_version)
-    );
-    assert!(
-        matches!(&targets[2], labello_domain::ReviewTarget::AnnotationVersion { annotation_id, version: 1 }
-        if annotation_id == &discovered_id)
-    );
-    assert!(
-        matches!(&targets[3], labello_domain::ReviewTarget::MigrationConfirmation { task_id, confirmation_hash: captured }
-        if task_id == &fixture.task_id && captured == &confirmation_hash)
-    );
-
-    for (index, target) in fixture.targets.iter().enumerate() {
-        fixture
-            .repository
-            .review_migration(
-                &fixture.reviewers[0],
-                context(&review),
-                &MigrationReviewTarget::Disposition {
-                    object_group_id: target.object_group_id.clone(),
-                    disposition_version: submitted.migration_dispositions[&fixture.task_id]
-                        [&target.object_group_id]
-                        .disposition_version,
-                },
-                ReviewDecision::Approved,
-                None,
-                &format!("revision-review-object-{index}"),
-            )
-            .await
-            .unwrap();
-    }
-    fixture
-        .repository
-        .review_migration(
-            &fixture.reviewers[0],
-            context(&review),
-            &MigrationReviewTarget::Discovered {
-                annotation_id: discovered_id,
-                version: 1,
-            },
-            ReviewDecision::Approved,
-            None,
-            "revision-review-discovery",
-        )
-        .await
-        .unwrap();
-    let completed = fixture
-        .repository
-        .review_migration(
-            &fixture.reviewers[0],
-            context(&review),
-            &MigrationReviewTarget::Confirmation { confirmation_hash },
-            ReviewDecision::Approved,
-            None,
-            "revision-review-final",
-        )
-        .await
-        .unwrap()
-        .image_state;
-    assert_eq!(
-        completed.task_states[&fixture.task_id].status,
-        TaskStatus::Completed
-    );
-
-    let reopened = fixture
-        .repository
-        .reopen_review_assignment(
-            &fixture.reviewers[0],
-            &review.assignment_id,
-            &fixture.image_id,
-            &fixture.task_id,
-        )
-        .await
-        .unwrap();
-    assert_ne!(reopened.assignment_id, review.assignment_id);
-    let opened = fixture
-        .repository
-        .load_image_state(&fixture.image_id)
-        .await
-        .unwrap();
-    let captured = &opened.review_assignment_contexts[&reopened.assignment_id];
-    assert!(captured.decision_revision);
-    assert_eq!(captured.targets, targets);
-    assert_eq!(opened.task_states, completed.task_states);
-    assert_eq!(opened.reviews, completed.reviews);
-    assert_eq!(opened.annotations, completed.annotations);
-    assert_eq!(
-        opened.migration_confirmations,
-        completed.migration_confirmations
-    );
-    assert_eq!(
-        opened.migration_dispositions,
-        completed.migration_dispositions
-    );
-    for target in &targets {
-        assert_eq!(
-            opened
-                .effective_review_for_target(&fixture.task_id, target, &fixture.reviewers[0])
-                .unwrap()
-                .decision,
-            ReviewDecision::Approved
-        );
-    }
-    let replacement = labello_domain::ReviewRevisionCommit {
-        missing_objects: Vec::new(),
-        reviews: targets
-            .iter()
-            .enumerate()
-            .map(|(index, target)| labello_domain::ReviewRecord {
-                review_id: labello_domain::ReviewId::from(format!("migration-replacement-{index}")),
-                target: target.clone(),
-                reviewer_user_id: fixture.reviewers[0].clone(),
-                decision: if index == 0 || index + 1 == targets.len() {
-                    ReviewDecision::Rejected
-                } else {
-                    ReviewDecision::Approved
-                },
-                timestamp: labello_domain::now(),
-                comment: None,
-            })
-            .collect(),
-    };
-    assert!(
-        fixture
-            .repository
-            .commit_review_revision(&fixture.reviewers[0], context(&reopened), replacement)
-            .await
-            .is_err()
-    );
-    assert_eq!(
-        fixture
-            .repository
-            .load_image_state(&fixture.image_id)
-            .await
-            .unwrap(),
-        opened
-    );
-    assert_eq!(
-        fixture
-            .repository
-            .rebuild_image_state(&fixture.image_id)
-            .await
-            .unwrap(),
-        opened
-    );
-}
 
 #[tokio::test]
 async fn bare_final_migration_rejection_does_not_invalidate_confirmation() {
@@ -5408,12 +5163,32 @@ async fn overview_revisits_canonical_migration_with_its_own_lease_through_replay
 
 #[tokio::test]
 async fn excluded_workflow_review_correction_persists_and_retries_without_legacy_context() {
+    excluded_review_correction(false).await;
+}
+
+#[tokio::test]
+async fn cutover_correction_retires_regenerated_overview() {
+    excluded_review_correction(true).await;
+}
+
+async fn excluded_review_correction(cutover: bool) {
     use labello_domain::{
         CorrectionId, MigrationReviewCorrection, ReviewCorrectionChange,
         ReviewCorrectionSubmission, WorkflowSelection, WorkflowVariant,
     };
     let f = excluded_review_fixture().await;
-    let repo = &f.repository;
+    let upgraded;
+    let repo = if cutover {
+        f.repository
+            .assign_next_image(&f.reviewers[0], &f.task_id, AssignmentKind::Review)
+            .await
+            .unwrap()
+            .unwrap();
+        upgraded = conversion::upgrade(&f).await;
+        upgraded.as_ref()
+    } else {
+        &f.repository
+    };
     let selection = WorkflowSelection {
         task_id: f.task_id.clone(),
         kind: AssignmentKind::Annotation,
@@ -5524,7 +5299,7 @@ async fn excluded_workflow_review_correction_persists_and_retries_without_legacy
             &f.reviewers[0],
             &WorkflowSelection {
                 variant: WorkflowVariant::Overview,
-                ..review_selection
+                ..review_selection.clone()
             },
             &[],
         )
@@ -5573,6 +5348,21 @@ async fn excluded_workflow_review_correction_persists_and_retries_without_legacy
         repo.rebuild_image_state(&f.image_id).await.unwrap(),
         completed
     );
+    assert!(completed.pending_cutover_review(&f.task_id).is_none());
+    assert_eq!(repo.task_completion_counts().await.unwrap()[&f.task_id], 1);
+    assert!(
+        repo.claim_workflow_item(
+            &f.reviewers[0],
+            &labello_domain::WorkflowSelection {
+                variant: WorkflowVariant::Overview,
+                ..review_selection
+            },
+            &[]
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
     let contributors = repo.dataset_stats().await.unwrap().contributors.unwrap();
     assert_eq!(
         contributors[&f.reviewers[0]]
@@ -5592,22 +5382,199 @@ async fn excluded_workflow_review_correction_persists_and_retries_without_legacy
     );
 }
 
+#[tokio::test]
+async fn plain_objects_review_can_exclude_a_claimed_skeleton() {
+    review_skeleton_exclusion(false).await;
+}
+
+#[tokio::test]
+async fn cutover_objects_review_can_exclude_a_claimed_skeleton() {
+    review_skeleton_exclusion(true).await;
+}
+
+async fn review_skeleton_exclusion(cutover: bool) {
+    use labello_domain::{
+        CorrectionId, MigrationReviewCorrection, ReviewCorrectionChange,
+        ReviewCorrectionSubmission, WorkflowSelection, WorkflowVariant,
+    };
+    for initially_excluded in [false, true] {
+        let f = submitted_review_fixture(initially_excluded).await;
+        let upgraded;
+        let repo = if cutover {
+            f.repository
+                .assign_next_image(&f.reviewers[0], &f.task_id, AssignmentKind::Review)
+                .await
+                .unwrap()
+                .unwrap();
+            upgraded = conversion::upgrade(&f).await;
+            upgraded.as_ref()
+        } else {
+            &f.repository
+        };
+        let selection = WorkflowSelection {
+            task_id: f.task_id.clone(),
+            kind: AssignmentKind::Review,
+            variant: WorkflowVariant::Objects,
+        };
+        let metadata = repo.load_dataset().await.unwrap();
+        let task = metadata.task(&f.task_id).unwrap();
+        let group = &f.targets[0].object_group_id;
+        let skeleton_id = &f.targets[0].reserved_skeleton_annotation_id;
+        let mut corrections = Vec::new();
+        if initially_excluded {
+            corrections.push((
+                &f.reviewers[0],
+                MigrationReviewCorrection::Skeleton {
+                    skeleton: skeleton(0.5),
+                },
+            ));
+        }
+        corrections.push((
+            &f.reviewers[1],
+            MigrationReviewCorrection::Exclude {
+                reason: MigrationExclusionReason::ObjectNotPresent,
+                note: None,
+            },
+        ));
+        for (reviewer, replacement) in corrections {
+            let assignment = repo
+                .claim_workflow_item(reviewer, &selection, &[])
+                .await
+                .unwrap()
+                .unwrap();
+            let state = repo
+                .display_workflow_item(reviewer, context(&assignment))
+                .await
+                .unwrap();
+            if matches!(replacement, MigrationReviewCorrection::Exclude { .. }) {
+                assert_eq!(
+                    state.workflow_assignments[&assignment.assignment_id].review_target,
+                    Some(ReviewTarget::AnnotationVersion {
+                        annotation_id: skeleton_id.clone(),
+                        version: state.current_annotation(skeleton_id).unwrap().version
+                    })
+                );
+            }
+            receipt_mutations::check(
+                repo,
+                reviewer,
+                &assignment,
+                ReviewCorrectionSubmission {
+                    correction_id: CorrectionId::generate(),
+                    round: state.review_round(&f.task_id).unwrap().clone(),
+                    target_fingerprint: state.review_target_fingerprint(task),
+                    changes: vec![ReviewCorrectionChange::MigrationObject {
+                        object_group_id: group.clone(),
+                        expected_disposition_version: state.migration_dispositions[&f.task_id]
+                            [group]
+                            .disposition_version,
+                        replacement,
+                    }],
+                    reason: None,
+                },
+            )
+            .await;
+        }
+        let state = repo.load_image_state(&f.image_id).await.unwrap();
+        assert!(state.current_annotation(skeleton_id).unwrap().deleted);
+        assert!(
+            matches!(&state.migration_dispositions[&f.task_id][group].status,
+            MigrationDispositionStatus::Excluded { exclusion } if exclusion.reason == MigrationExclusionReason::ObjectNotPresent)
+        );
+        assert!(state.workflow_pending_reviews(task).unwrap().is_empty());
+        assert_eq!(repo.rebuild_image_state(&f.image_id).await.unwrap(), state);
+        let mut events = repo.load_events(&f.image_id).await.unwrap();
+        for boundary in 0..=events.len() {
+            rebuild_state(f.image_id.clone(), &events[..boundary]).unwrap();
+        }
+        let receipt_index = events
+            .iter()
+            .rposition(|e| matches!(e.payload, EventPayload::ReviewCorrectionSubmitted { .. }))
+            .unwrap();
+        let mut prefix = rebuild_state(f.image_id.clone(), &events[..receipt_index]).unwrap();
+        let mut duplicate = events[receipt_index].clone();
+        let EventPayload::ReviewCorrectionSubmitted { submission, .. } = &mut duplicate.payload
+        else {
+            unreachable!()
+        };
+        submission.changes.push(submission.changes[0].clone());
+        assert!(
+            prefix.clone().apply_event(&duplicate).is_err(),
+            "replayed duplicate exclusion"
+        );
+
+        // The same deletion cannot also be claimed as an ordinary annotation removal.
+        let mut aliased = events[receipt_index].clone();
+        let EventPayload::ReviewCorrectionSubmitted { submission, .. } = &mut aliased.payload
+        else {
+            unreachable!()
+        };
+        submission.changes.push(ReviewCorrectionChange::Remove {
+            annotation_id: skeleton_id.clone(),
+            expected_version: state.current_annotation(skeleton_id).unwrap().version,
+        });
+        assert!(
+            prefix.clone().apply_event(&aliased).is_err(),
+            "replayed canonical skeleton removal twice"
+        );
+
+        let receipt = &mut events[receipt_index];
+        let EventPayload::ReviewCorrectionSubmitted { submission, .. } = &mut receipt.payload
+        else {
+            unreachable!()
+        };
+        let ReviewCorrectionChange::MigrationObject {
+            expected_disposition_version,
+            ..
+        } = &mut submission.changes[0]
+        else {
+            panic!("expected migration object correction")
+        };
+        // Claiming just the exclusion step omits the deletion of the reviewed skeleton.
+        *expected_disposition_version += 1;
+        assert!(prefix.apply_event(receipt).is_err());
+    }
+}
+
 async fn excluded_review_fixture() -> Fixture {
-    let f = fixture(ReviewWorkflow::Approval, 1).await;
+    submitted_review_fixture(true).await
+}
+
+async fn submitted_review_fixture(excluded: bool) -> Fixture {
+    submitted_review_objects(excluded, 1).await
+}
+
+async fn submitted_review_objects(excluded: bool, count: usize) -> Fixture {
+    let f = fixture(ReviewWorkflow::Approval, count).await;
     let repo = &f.repository;
     let object = claim_annotator(&f).await;
-    let before = repo.load_image_state(&f.image_id).await.unwrap();
-    repo.exclude_migration_target(
-        &f.annotator,
-        context(&object),
-        None,
-        &expectation(&before, &f.task_id, &f.targets[0]),
-        MigrationExclusionReason::ObjectNotPresent,
-        None,
-        "exclude-object",
-    )
-    .await
-    .unwrap();
+    for (index, target) in f.targets.iter().enumerate() {
+        let before = repo.load_image_state(&f.image_id).await.unwrap();
+        if excluded {
+            repo.exclude_migration_target(
+                &f.annotator,
+                context(&object),
+                None,
+                &expectation(&before, &f.task_id, target),
+                MigrationExclusionReason::ObjectNotPresent,
+                None,
+                &format!("exclude-{index}"),
+            )
+            .await
+            .unwrap();
+        } else {
+            repo.save_migration_skeleton(
+                &f.annotator,
+                context(&object),
+                None,
+                &expectation(&before, &f.task_id, target),
+                skeleton(0.4),
+                &format!("save-{index}"),
+            )
+            .await
+            .unwrap();
+        }
+    }
     let state = repo.load_image_state(&f.image_id).await.unwrap();
     let target_hash = &state.migration_target_sets[&f.task_id].target_set_hash;
     let state_hash = state.current_migration_state_hash(&f.task_id).unwrap();
@@ -5643,7 +5610,7 @@ async fn export_excluded_review_browser_fixture() {
             }
         }
     }
-    copy_tree(f._temp.path(), &destination);
+    copy_tree(f.repository.root(), &destination);
 }
 
 #[tokio::test]
@@ -5885,4 +5852,293 @@ async fn completed_migration_overview_history_is_a_receipt_only_reconfirmation()
         repo.rebuild_image_state(&f.image_id).await.unwrap(),
         repeated.image_state
     );
+    // Repeat from the workspace command boundary with the same completed work.
+    use crate::assignment::{CommandResult, Workspace, WorkspaceLease};
+    use labello_contract::annotation_work::AnnotationIntent;
+    let previous = repo
+        .reopen_workflow_item(&f.annotator, context(&item))
+        .await
+        .unwrap();
+    let tab = Workspace("migration-tab".into());
+    let (assignment_id, generation) = repo
+        .change_workspace_lease(
+            &f.annotator,
+            context(&previous),
+            &WorkspaceLease {
+                workspace: &tab,
+                generation: 0,
+            },
+            true,
+        )
+        .await
+        .unwrap();
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation,
+    };
+    let target = AssignmentContext {
+        assignment_id: &assignment_id,
+        ..context(&previous)
+    };
+    let displayed = repo
+        .display_workspace_item(&f.annotator, target, &lease)
+        .await
+        .unwrap();
+    let before = repo.load_image_state(&f.image_id).await.unwrap();
+    let intent = AnnotationIntent::Confirm { changes: vec![] };
+    for _ in 0..2 {
+        assert!(matches!(
+            repo.annotation_command(
+                None,
+                &f.annotator,
+                context(&displayed.assignment),
+                &lease,
+                &displayed.revision,
+                "workspace-reconfirm",
+                &intent
+            )
+            .await
+            .unwrap(),
+            CommandResult::Confirmed(..)
+        ));
+    }
+    let after = repo.load_image_state(&f.image_id).await.unwrap();
+    assert_eq!(after.current_sequence, before.current_sequence + 1);
+    assert_eq!(after.task_states, submitted.image_state.task_states);
+    assert_eq!(
+        after.migration_confirmations,
+        submitted.image_state.migration_confirmations
+    );
+    assert_eq!(
+        after.workflow_confirmations[&assignment_id].annotation,
+        None
+    );
 }
+
+#[tokio::test]
+async fn skipping_a_migration_guide_preserves_partial_geometry_and_disposition() {
+    use crate::assignment::{ItemClaim, Workspace, WorkspaceLease};
+    use labello_contract::annotation_work::{
+        AnnotationDraft, AnnotationIntent, EditorGeometry, EditorSlot,
+    };
+    let f = fixture(ReviewWorkflow::None, 1).await;
+    let repo = &f.repository;
+    let selection = labello_domain::WorkflowSelection {
+        task_id: f.task_id.clone(),
+        kind: AssignmentKind::Annotation,
+        variant: labello_domain::WorkflowVariant::Objects,
+    };
+    let tab = Workspace("migration-guide".into());
+    let ItemClaim::Claimed(item) = repo
+        .acquire_workspace_item(&f.annotator, &selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected a guide");
+    };
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: item.generation,
+    };
+    let item = repo
+        .display_workspace_item(&f.annotator, context(&item.assignment), &lease)
+        .await
+        .unwrap();
+    let before = repo
+        .load_image_state(&item.assignment.image_id)
+        .await
+        .unwrap();
+    let template = item.editor.unwrap().template.unwrap();
+    let mut slots = vec![EditorSlot::Unanswered; template.keypoints.len()];
+    slots[0] = EditorSlot::Positioned { x: 0.3, y: 0.4 };
+    let draft = AnnotationDraft::Object {
+        geometry: EditorGeometry::Pose {
+            template_revision: template.revision,
+            slots,
+        },
+    };
+    repo.annotation_command(
+        None,
+        &f.annotator,
+        context(&item.assignment),
+        &lease,
+        &item.revision,
+        "skip-guide",
+        &AnnotationIntent::Skip { draft: Some(draft) },
+    )
+    .await
+    .unwrap();
+    let after = repo
+        .load_image_state(&item.assignment.image_id)
+        .await
+        .unwrap();
+    assert_eq!(before.migration_dispositions, after.migration_dispositions);
+    assert_eq!(before.task_states, after.task_states);
+    assert!(
+        after
+            .workflow_object_draft(&f.task_id, &item.item)
+            .is_some()
+    );
+    assert_eq!(
+        after.assignments.last().unwrap().status,
+        AssignmentStatus::Cancelled
+    );
+}
+
+#[tokio::test]
+async fn workspace_review_migration_exclusion_projects_source_and_proposal() {
+    use crate::assignment::{CommandResult, ItemClaim, Workspace, WorkspaceLease};
+    use labello_contract::annotation_work::AnnotationIntent;
+    use labello_contract::review_work::{DispositionProposal, ExclusionCategory, ReviewChange};
+    let f = fixture(ReviewWorkflow::Approval, 1).await;
+    let legacy = prepare_submitted_migration(&f).await;
+    let repo = &f.repository;
+    repo.release_assignment(
+        &f.reviewers[0],
+        &legacy.assignment_id,
+        &f.image_id,
+        &f.task_id,
+        AssignmentKind::Review,
+    )
+    .await
+    .unwrap();
+    let tab = Workspace("review".into());
+    let selection = labello_domain::WorkflowSelection {
+        task_id: f.task_id.clone(),
+        kind: AssignmentKind::Review,
+        variant: labello_domain::WorkflowVariant::Overview,
+    };
+    let user = &f.reviewers[1];
+    let ItemClaim::Claimed(item) = repo
+        .acquire_workspace_item(user, &selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected current Overview")
+    };
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: item.generation,
+    };
+    let display = async || {
+        repo.display_workspace_item(user, context(&item.assignment), &lease)
+            .await
+            .unwrap()
+    };
+    let visit = display().await;
+    let editor = visit.editor.unwrap();
+    let review = editor.review.unwrap();
+    assert_eq!(editor.annotations.len(), 1);
+    let original = &review.dispositions[0];
+    let identical = vec![ReviewChange::Disposition {
+        object_group_id: original.object_group_id.clone(),
+        expected_version: original.version,
+        replacement: DispositionProposal::Skeleton {
+            geometry: editor.annotations[0].geometry.clone(),
+        },
+    }];
+    repo.annotation_command(
+        None,
+        user,
+        context(&item.assignment),
+        &lease,
+        &visit.revision,
+        "unchanged-pose",
+        &AnnotationIntent::SaveReviewDraft {
+            changes: identical,
+            comment: None,
+        },
+    )
+    .await
+    .unwrap();
+    let visit = display().await;
+    let projected = visit.editor.as_ref().unwrap().review.as_ref().unwrap();
+    assert!(projected.changes.is_empty());
+    assert!(projected.operations.iter().any(|op| matches!(
+        op.action,
+        labello_contract::review_work::ReviewAction::ApproveUnchanged
+    ) && op.blocked.is_none()));
+    let changes = vec![ReviewChange::Disposition {
+        object_group_id: original.object_group_id.clone(),
+        expected_version: original.version,
+        replacement: DispositionProposal::Exclude {
+            reason: ExclusionCategory::InvalidSourceBox,
+            note: None,
+        },
+    }];
+    repo.annotation_command(
+        None,
+        user,
+        context(&item.assignment),
+        &lease,
+        &visit.revision,
+        "draft",
+        &AnnotationIntent::SaveReviewDraft {
+            changes: changes.clone(),
+            comment: None,
+        },
+    )
+    .await
+    .unwrap();
+    // Saving a substantive Overview draft makes its author a contributor.
+    // The next independent reviewer resumes that proposal on their own lease.
+    repo.change_workspace_lease(user, context(&item.assignment), &lease, false)
+        .await
+        .unwrap();
+    let user = &UserId::from("finishing-reviewer");
+    let mut metadata = repo.load_dataset().await.unwrap();
+    let mut role = metadata
+        .role_assignments
+        .iter()
+        .find(|role| role.user_id == f.reviewers[1])
+        .unwrap()
+        .clone();
+    role.user_id = user.clone();
+    metadata.role_assignments.push(role);
+    repo.save_dataset(&metadata).await.unwrap();
+    let tab = Workspace("finishing-review".into());
+    let ItemClaim::Claimed(item) = repo
+        .acquire_workspace_item(user, &selection, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected reassigned Overview")
+    };
+    let lease = WorkspaceLease {
+        workspace: &tab,
+        generation: item.generation,
+    };
+    let edited = repo
+        .display_workspace_item(user, context(&item.assignment), &lease)
+        .await
+        .unwrap();
+    let editor = edited.editor.unwrap();
+    assert_eq!(editor.annotations.len(), 1);
+    let review = editor.review.unwrap();
+    assert!(review.proposal.is_empty());
+    assert!(matches!(
+        &review.changes[..],
+        [ReviewChange::Disposition { .. }]
+    ));
+    let result = repo
+        .annotation_command(
+            None,
+            user,
+            context(&item.assignment),
+            &lease,
+            &edited.revision,
+            "submit",
+            &AnnotationIntent::SubmitCorrection {
+                changes,
+                comment: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        result,
+        CommandResult::Reviewed(_, Some(labello_contract::WorkPass::Overview))
+    ));
+}
+mod conversion;
+mod receipt_mutations;

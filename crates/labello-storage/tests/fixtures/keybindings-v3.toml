@@ -1,0 +1,10 @@
+schemaVersion = 3
+userId = "synthetic"
+panDragModifier = "control"
+
+[bindings.undo_edit]
+key = "Z"
+ctrl = false
+shift = false
+alt = false
+command = true

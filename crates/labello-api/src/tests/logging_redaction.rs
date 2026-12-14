@@ -63,11 +63,22 @@ async fn internal_errors_are_sanitized_and_correlated() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    let request_id = response.headers()["x-request-id"].to_str().unwrap();
-    uuid::Uuid::parse_str(request_id).unwrap();
+    let request_id = response.headers()["x-request-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    uuid::Uuid::parse_str(&request_id).unwrap();
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(body, json!({ "error": "internal server error" }));
+    assert_eq!(
+        body,
+        json!({
+            "code": "internalError",
+            "message": "Internal server error",
+            "fieldErrors": [],
+            "requestId": request_id,
+        })
+    );
     let body = body.to_string();
     assert!(!body.contains("do-not-expose-this-sentinel"));
     assert!(!body.contains(temp.path().to_string_lossy().as_ref()));
@@ -395,9 +406,21 @@ async fn default_filter_captures_one_redacted_diagnostic_for_all_failure_owners(
             .unwrap()
             .contains(broken.path().to_str().unwrap())
     );
+    let request_id = response.headers()["x-request-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
     let body: Value =
         serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
-    assert_eq!(body, json!({"error":"internal server error"}));
+    assert_eq!(
+        body,
+        json!({
+            "code": "internalError",
+            "message": "Internal server error",
+            "fieldErrors": [],
+            "requestId": request_id,
+        })
+    );
 }
 
 #[tokio::test]
@@ -470,70 +493,7 @@ async fn storage_failure_diagnostics_never_format_error_details() {
 
 #[tokio::test]
 async fn diagnostic_overrides_preserve_public_responses_and_dependency_errors_are_redacted() {
-    use crate::error::ApiError;
-    use axum::{response::IntoResponse, routing::get};
-    let app = axum::Router::new()
-        .route(
-            "/legacy-quota",
-            get(|| async {
-                ApiError::ResourceLimit(Box::new(ApiError::Internal("private-sentinel".into())))
-            }),
-        )
-        .route(
-            "/quota",
-            get(|| async {
-                ApiError::ResourceLimit(Box::new(ApiError::Conflict("capacity unavailable".into())))
-            }),
-        )
-        .route(
-            "/owner",
-            get(|| async {
-                ApiError::HiddenDenial(Box::new(ApiError::NotFound("import job".into())))
-            }),
-        )
-        .route(
-            "/dependency",
-            get(|| async {
-                // URL-bearing builder errors exercise redaction without network access.
-                let error = reqwest::Client::new()
-                    .get("http://[private-sentinel")
-                    .build()
-                    .unwrap_err();
-                ApiError::Http(error)
-            }),
-        )
-        .route(
-            "/known-review-conflict",
-            get(|| async {
-                ApiError::Storage(labello_storage::StorageError::AssignmentConflict(
-                    "previous review submission changed".into(),
-                ))
-            }),
-        )
-        .route(
-            "/unknown-review-conflict",
-            get(|| async {
-                ApiError::Storage(labello_storage::StorageError::AssignmentConflict(
-                    "private-conflict-sentinel".into(),
-                ))
-            }),
-        )
-        .route(
-            "/unavailable",
-            get(|| async { StatusCode::SERVICE_UNAVAILABLE.into_response() }),
-        )
-        .route(
-            "/rate",
-            get(|| async { StatusCode::TOO_MANY_REQUESTS.into_response() }),
-        )
-        .layer(
-            tower::ServiceBuilder::new()
-                .layer(tower_http::request_id::SetRequestIdLayer::x_request_id(
-                    tower_http::request_id::MakeRequestUuid,
-                ))
-                .layer(axum::middleware::from_fn(crate::logging::observe_response))
-                .layer(tower_http::request_id::PropagateRequestIdLayer::x_request_id()),
-        );
+    let app = crate::handlers::fixtures::diagnostic_app();
     for (route, status, level, category, message) in [
         (
             "/legacy-quota",
@@ -610,39 +570,10 @@ async fn diagnostic_overrides_preserve_public_responses_and_dependency_errors_ar
 }
 
 #[tokio::test]
-async fn annotation_batch_resource_limit_is_visible_without_changing_public_status() {
-    let temp = tempfile::tempdir().unwrap();
-    let request = labello_client::AnnotationBatchRequest {
-            prelabel_acceptances: Default::default(),
-        payloads: vec![
-            EventPayload::AnnotationDeleted {
-                annotation_id: AnnotationId::from("private-sentinel"),
-                version: 1,
-                reason: Some("private-sentinel".into()),
-            };
-            10_001
-        ],
-        complete: false,
-    };
-    let (response, events) = captured_request(production_router(ApiState::new(temp.path())),
-        Request::builder().method("POST")
-            .uri("/datasets/ds/images/img/annotation-batch?assignmentId=asn&imageId=img&taskId=box&kind=annotation")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(serde_json::to_vec(&request).unwrap())).unwrap(),
-        "labello_server=info,labello_api=info,labello_storage=info").await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert_failure_logs(
-        &response,
-        &events,
-        Some(("WARN", "resource_limit")),
-        "/datasets/{dataset_id}/images/{image_id}/annotation-batch",
-    );
-}
-
-#[tokio::test]
 async fn ingestion_recovery_uses_categories_without_decoder_text_or_filenames() {
     let temp = tempfile::tempdir().unwrap();
-    let app = router(ApiState::new(temp.path()));
+    let state = ApiState::new(temp.path());
+    let app = router(state.clone());
     create_dataset(&app).await;
     std::fs::create_dir_all(temp.path().join("ds/images")).unwrap();
     std::fs::write(
@@ -650,19 +581,33 @@ async fn ingestion_recovery_uses_categories_without_decoder_text_or_filenames() 
         "private-sentinel",
     )
     .unwrap();
-    let (response, events) = captured_request(
-        app,
-        Request::builder()
-            .method("POST")
-            .uri("/datasets/ds/ingest")
-            .header("x-test-user-id", "admin")
-            .body(Body::empty())
-            .unwrap(),
-        "labello_server=info,labello_api=info,labello_storage=info",
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_failure_logs(&response, &events, None, "/datasets/{dataset_id}/ingest");
+    // Exercise ingestion directly. The retired synchronous HTTP ingest alias
+    // previously shared this reader with the retained job worker.
+    use tracing::instrument::WithSubscriber;
+    let capture = LogCapture::default();
+    let writer = capture.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || writer.clone())
+        .finish();
+    state
+        .repo(&"ds".into())
+        .unwrap()
+        .ingest_images()
+        .with_subscriber(subscriber)
+        .await
+        .unwrap();
+    let logs = capture.0.lock().unwrap();
+    let events: Vec<Value> = std::str::from_utf8(&logs)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(
+        !std::str::from_utf8(&logs)
+            .unwrap()
+            .contains("private-sentinel")
+    );
     let recovery = events
         .iter()
         .find(|event| event["fields"]["event"] == "ingest.image.unreadable")

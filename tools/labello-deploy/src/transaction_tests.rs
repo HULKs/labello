@@ -85,7 +85,12 @@ impl Platform for FakePlatform {
         Ok(())
     }
 
-    fn wait_until_ready(&self, _release_tag: &str, _source_commit: &str) -> Result<()> {
+    fn wait_until_ready(
+        &self,
+        _release_tag: &str,
+        _source_commit: &str,
+        _inventory_digest: blake3::Hash,
+    ) -> Result<()> {
         let mutate = self.state.lock().unwrap().mutate_on_wait;
         if mutate {
             fs::write(self.data.join("authoritative.json"), b"candidate")?;
@@ -233,8 +238,16 @@ fn readiness_adapter_accepts_the_api_schema_version_field() {
     let address = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        let mut request = [0u8; 1024];
-        let _ = std::io::Read::read(&mut stream, &mut request).unwrap();
+        use std::io::BufRead;
+        let mut reader = std::io::BufReader::new(&stream);
+        let mut request = String::new();
+        while !request.ends_with("\r\n\r\n") {
+            assert!(reader.read_line(&mut request).unwrap() > 0);
+        }
+        assert!(request.contains(&format!(
+            "X-Labello-Dataset-Inventory: {}\r\n",
+            blake3::hash(b"[]")
+        )));
         let body = serde_json::to_vec(&serde_json::json!({
             "ok": true,
             "service": "labello",
@@ -259,7 +272,9 @@ fn readiness_adapter_accepts_the_api_schema_version_field() {
         readiness_attempts: 1,
     };
 
-    platform.wait_until_ready("v1.2.3", COMMIT).unwrap();
+    platform
+        .wait_until_ready("v1.2.3", COMMIT, blake3::hash(b"[]"))
+        .unwrap();
     server.join().unwrap();
 }
 
@@ -685,6 +700,7 @@ fn build_archive(tag: &str, commit: &str, extra: bool, duplicate: bool) -> Vec<u
     );
     let manifest = ReleaseManifest {
         schema_version: MANIFEST_SCHEMA,
+        max_dataset_schema: 4,
         release_tag: tag.to_string(),
         source_commit: commit.to_string(),
         files: files
@@ -810,4 +826,72 @@ fn write_browser_manifest(root: &Path) {
         })
         .collect::<String>();
     fs::write(root.join("MANIFEST.sha256"), manifest).unwrap();
+}
+
+#[test]
+fn old_release_cannot_be_selected_for_an_upgraded_root() {
+    let setup = Setup::new(true);
+    let dataset = setup.root.join("data/example");
+    fs::create_dir(&dataset).unwrap();
+    fs::write(
+        dataset.join("labello.dataset.toml"),
+        "datasetId = 'example'\nschemaVersion = 4",
+    )
+    .unwrap();
+    assert!(setup.manager().switch_release("v0.1.0").is_err());
+}
+
+#[test]
+fn recover_on_each_side_of_both_durable_barriers() {
+    for barrier in [Phase::CandidateDataAccessStarted, Phase::AdmissionStarted] {
+        for after in [false, true] {
+            let setup = Setup::new(true);
+            let private = setup.root.join("data/.labello-server/imports");
+            fs::create_dir_all(&private).unwrap();
+            fs::write(private.join("control"), b"private fixture").unwrap();
+            let original = backup_inventory(&setup.root.join("data")).unwrap();
+            setup.receive("barrier");
+            let mut worker = setup.manager();
+            worker.interrupt_at = Some((barrier, after));
+            assert!(std::panic::catch_unwind(|| worker.run("barrier")).is_err());
+            let recovery = setup.manager();
+            let status = recovery.status("barrier").unwrap();
+            if status.candidate_data_access_started {
+                fs::write(private.join("control"), b"candidate").unwrap();
+            }
+            if barrier == Phase::AdmissionStarted && after {
+                assert!(recovery.boot_recover().is_err());
+                assert!(recovery.boot_recover().is_err());
+                assert_eq!(
+                    recovery.status("barrier").unwrap().phase,
+                    Phase::ManualRecovery
+                );
+                assert_eq!(fs::read(private.join("control")).unwrap(), b"candidate");
+            } else {
+                recovery.boot_recover().unwrap();
+                assert_eq!(recovery.status("barrier").unwrap().phase, Phase::RolledBack);
+                assert_eq!(
+                    backup_inventory(&setup.root.join("data")).unwrap(),
+                    original
+                );
+                assert_eq!(
+                    fs::read(
+                        setup
+                            .root
+                            .join("configurations/current/labello.server.toml")
+                    )
+                    .unwrap(),
+                    b"old configuration"
+                );
+                assert_eq!(
+                    fs::read_link(setup.root.join("releases/current")).unwrap(),
+                    Path::new("v0.1.0")
+                );
+            }
+            assert_eq!(
+                fs::read_link(setup.root.join("caddy/current")).unwrap(),
+                Path::new("maintenance")
+            );
+        }
+    }
 }

@@ -54,6 +54,21 @@ pub enum MigrationReviewCorrection {
     },
 }
 
+impl ReviewCorrectionChange {
+    pub fn targets_are_unique(changes: &[Self]) -> bool {
+        let mut annotations = std::collections::BTreeSet::new();
+        let mut groups = std::collections::BTreeSet::new();
+        changes.iter().all(|change| match change {
+            Self::Add { annotation_id, .. }
+            | Self::Edit { annotation_id, .. }
+            | Self::Remove { annotation_id, .. } => annotations.insert(annotation_id),
+            Self::MigrationObject {
+                object_group_id, ..
+            } => groups.insert(object_group_id),
+        })
+    }
+}
+
 impl ReviewCorrectionSubmission {
     pub fn validate(&self) -> crate::DomainResult<()> {
         self.correction_id
@@ -82,6 +97,7 @@ impl ReviewCorrectionSubmission {
         task: &crate::TaskId,
         actor: &crate::UserId,
         timestamp: crate::Timestamp,
+        inputs: &super::correction_inputs::CorrectionInputs,
     ) -> bool {
         let authored = |annotation: &crate::AnnotationVersion| {
             !annotation.deleted
@@ -138,12 +154,15 @@ impl ReviewCorrectionSubmission {
                 };
                 // Deleting a canonical skeleton first reopens its disposition;
                 // recording the exclusion then advances it once more.
-                let advances = disposition
-                    .disposition_version
-                    .checked_sub(*expected_disposition_version);
-                if advances != Some(1)
-                    && !(advances == Some(2)
-                        && matches!(replacement, MigrationReviewCorrection::Exclude { .. }))
+                let advances = if matches!(replacement, MigrationReviewCorrection::Exclude { .. })
+                    && inputs.had_skeleton(object_group_id)
+                {
+                    2
+                } else {
+                    1
+                };
+                if expected_disposition_version.checked_add(advances)
+                    != Some(disposition.disposition_version)
                 {
                     return false;
                 }
@@ -176,5 +195,73 @@ impl ReviewCorrectionSubmission {
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn correction_identity_is_shared_across_changes_to_the_same_target() {
+        let geometry = AnnotationGeometry::BoundingBox(crate::BoundingBox {
+            x: 0.1,
+            y: 0.1,
+            width: 0.2,
+            height: 0.2,
+        });
+        let add = ReviewCorrectionChange::Add {
+            annotation_id: "one".into(),
+            class_id: "person".into(),
+            geometry: geometry.clone(),
+        };
+        let edit = ReviewCorrectionChange::Edit {
+            annotation_id: "one".into(),
+            expected_version: 1,
+            geometry,
+        };
+        let remove = ReviewCorrectionChange::Remove {
+            annotation_id: "one".into(),
+            expected_version: 1,
+        };
+        let exclude = ReviewCorrectionChange::MigrationObject {
+            object_group_id: "one".into(),
+            expected_disposition_version: 1,
+            replacement: MigrationReviewCorrection::Exclude {
+                reason: MigrationExclusionReason::ObjectNotPresent,
+                note: None,
+            },
+        };
+        let pose = ReviewCorrectionChange::MigrationObject {
+            object_group_id: "one".into(),
+            expected_disposition_version: 2,
+            replacement: MigrationReviewCorrection::Skeleton {
+                skeleton: crate::SkeletonGeometry { keypoints: vec![] },
+            },
+        };
+        for changes in [
+            [add, edit, remove].as_slice(),
+            [exclude.clone(), pose].as_slice(),
+        ] {
+            for first in changes {
+                for second in changes {
+                    assert!(!ReviewCorrectionChange::targets_are_unique(&[
+                        first.clone(),
+                        second.clone()
+                    ]));
+                }
+            }
+        }
+        assert!(ReviewCorrectionChange::targets_are_unique(&[
+            exclude,
+            ReviewCorrectionChange::Remove {
+                annotation_id: "one".into(),
+                expected_version: 1
+            },
+            ReviewCorrectionChange::Remove {
+                annotation_id: "two".into(),
+                expected_version: 1
+            },
+        ]));
     }
 }

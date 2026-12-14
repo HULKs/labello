@@ -11,6 +11,16 @@ struct JobControl {
     accepted_plan_request: Option<client::UpdateImportPlanRequest>,
     #[serde(default)]
     pending_plan_request: Option<client::UpdateImportPlanRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_draft: Option<PendingDraft>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingDraft {
+    revision: String,
+    selection: client::SealImportRequest,
+    mappings: Option<client::UpdateImportPlanRequest>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -52,38 +62,10 @@ async fn source_files(
         .collect())
 }
 
-async fn reconcile_registered_files(
-    state: &ApiState,
-    import_id: &ImportId,
-    owner: &UserId,
-    request: &client::RegisterImportFilesRequest,
-) -> ApiResult<Option<Vec<storage::RegisteredFile>>> {
-    let files = require_service(state)?
-        .registered_files(import_id, owner)
-        .await
-        .map_err(map_storage)?;
-    let mut result = Vec::with_capacity(request.files.len());
-    for requested in &request.files {
-        let Some(expected_digest) = requested.blake3.as_deref() else {
-            return Ok(None);
-        };
-        let expected_digest = parse_digest(expected_digest)?;
-        let Some(file) = files.iter().find(|file| {
-            file.relative_path == requested.relative_path
-                && file.byte_size == requested.byte_size
-                && file.blake3 == expected_digest
-        }) else {
-            return Ok(None);
-        };
-        result.push(file.clone());
-    }
-    Ok(Some(result))
-}
-
 async fn save_job_control(state: &ApiState, control: &JobControl) -> ApiResult<()> {
     require_service(state)?
         .control_store()
-        .save_job(&control.import_id, control)
+        .save_job(&control.import_id, &control.owner_user_id, control)
         .await
         .map_err(ApiError::Storage)
 }
@@ -112,7 +94,18 @@ async fn reconcile_job_control(
         .plan
         .as_ref()
         .is_none_or(|stored| stored.plan_hash != plan.plan_hash);
-    if plan_changed {
+    if control
+        .pending_draft
+        .as_ref()
+        .is_some_and(|draft| Some(&draft.revision) == job.preflight_generation.as_ref())
+    {
+        let draft = control.pending_draft.take().expect("matching draft");
+        control.seal_request = Some(draft.selection);
+        control.accepted_plan_request = draft.mappings;
+        control.pending_plan_request = None;
+        control.plan = Some(plan);
+        save_job_control(state, &control).await?;
+    } else if plan_changed {
         control.plan = Some(plan.clone());
         if let Some(pending) = control.pending_plan_request.clone()
             && convert_plan_update(plan.request.clone(), pending.clone())? == plan.request

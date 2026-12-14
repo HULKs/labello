@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 3,
+  "payloads": [
+    {
+      "annotation": {
+        "annotationId": "ann_1",
+        "authorUserId": "annotator",
+        "classId": "person",
+        "createdAt": "2026-01-02T03:04:05Z",
+        "deleted": false,
+        "geometry": {
+          "geometry": {
+            "height": 0.30000001192092896,
+            "width": 0.30000001192092896,
+            "x": 0.20000000298023224,
+            "y": 0.20000000298023224
+          },
+          "type": "bounding_box"
+        },
+        "objectGroupId": null,
+        "origin": {
+          "legacyV2": true,
+          "origin": "native"
+        },
+        "revisionSource": {
+          "action": "edited",
+          "source": "human"
+        },
+        "taskId": "bounding_box:person",
+        "type": "bounding_box",
+        "updatedAt": "2026-01-02T03:04:05Z",
+        "version": 2
+      },
+      "kind": "annotation_version_created",
+      "previous_version": 1,
+      "reason": "move"
+    }
+  ],
+  "complete": true
+}

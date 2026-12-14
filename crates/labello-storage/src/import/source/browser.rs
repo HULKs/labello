@@ -1,5 +1,4 @@
-pub(super) async fn register_browser_files(
-    job_dir: &Path,
+pub(super) fn register_browser_files(
     index: &mut SourceIndex,
     registrations: Vec<BrowserFileRegistration>,
     limits: &ImportLimits,
@@ -10,17 +9,18 @@ pub(super) async fn register_browser_files(
             "sealed source cannot be changed",
         ));
     }
-    if index.files.len().saturating_add(registrations.len()) > limits.browser_source_files {
+    if registrations.len() > limits.browser_source_files {
         return Err(import_error(
             "source_file_limit",
             "browser source file count exceeds the configured limit",
         ));
     }
-    let mut path_keys = index
+    let registered_paths = index
         .files
-        .values()
-        .map(|file| collision_key(&file.relative_path))
-        .collect::<BTreeSet<_>>();
+        .iter()
+        .map(|(id, file)| (collision_key(&file.relative_path), id.clone()))
+        .collect::<BTreeMap<_, _>>();
+    let mut requested_paths = BTreeSet::new();
     let mut total = index.files.values().map(|file| file.byte_size).sum::<u64>();
     let mut registered = Vec::with_capacity(registrations.len());
     for registration in registrations {
@@ -30,6 +30,33 @@ pub(super) async fn register_browser_files(
             return Err(import_error(
                 "source_file_too_large",
                 "registered source file exceeds the configured limit",
+            ));
+        }
+        let path_key = collision_key(&registration.relative_path);
+        if !requested_paths.insert(path_key.clone()) {
+            return Err(import_error(
+                "source_path_collision",
+                "source paths collide after case and Unicode normalization",
+            ));
+        }
+        if let Some(id) = registered_paths.get(&path_key) {
+            let existing = &index.files[id];
+            if existing.relative_path != registration.relative_path
+                || existing.byte_size != registration.byte_size
+                || !existing.blake3.eq_ignore_ascii_case(&registration.blake3)
+            {
+                return Err(import_error(
+                    "source_path_collision",
+                    "registered source path conflicts with the selected file",
+                ));
+            }
+            registered.push(existing.clone());
+            continue;
+        }
+        if index.files.len() >= limits.browser_source_files {
+            return Err(import_error(
+                "source_file_limit",
+                "browser source file count exceeds the configured limit",
             ));
         }
         total = total.checked_add(registration.byte_size).ok_or_else(|| {
@@ -47,12 +74,6 @@ pub(super) async fn register_browser_files(
                 "browser source bytes exceed the configured limit",
             ));
         }
-        if !path_keys.insert(collision_key(&registration.relative_path)) {
-            return Err(import_error(
-                "source_path_collision",
-                "source paths collide after case and Unicode normalization",
-            ));
-        }
         let file = RegisteredFile {
             file_id: format!("file_{}", uuid::Uuid::new_v4().simple()),
             relative_path: registration.relative_path,
@@ -65,7 +86,6 @@ pub(super) async fn register_browser_files(
         index.files.insert(file.file_id.clone(), file.clone());
         registered.push(file);
     }
-    save_source_index(job_dir, index).await?;
     Ok(registered)
 }
 
@@ -84,7 +104,13 @@ pub(super) async fn upload_chunk(
             "sealed source cannot be changed",
         ));
     }
-    if bytes.is_empty() || bytes.len() > limits.upload_chunk_bytes {
+    let file = index.files.get_mut(file_id).ok_or_else(|| {
+        import_error(
+            "source_file_missing",
+            "registered source file does not exist",
+        )
+    })?;
+    if (bytes.is_empty() && file.byte_size != 0) || bytes.len() > limits.upload_chunk_bytes {
         return Err(import_error(
             "upload_chunk_limit",
             "upload chunk length is outside the configured bounds",
@@ -98,12 +124,6 @@ pub(super) async fn upload_chunk(
             "upload chunk digest does not match its bytes",
         ));
     }
-    let file = index.files.get_mut(file_id).ok_or_else(|| {
-        import_error(
-            "source_file_missing",
-            "registered source file does not exist",
-        )
-    })?;
     let source_dir = job_dir.join(SOURCE_DIR);
     tokio::fs::create_dir_all(&source_dir)
         .await
@@ -178,7 +198,6 @@ pub(super) async fn upload_chunk(
         file.complete = true;
     }
     let result = file.clone();
-    save_source_index(job_dir, index).await?;
     Ok(result)
 }
 

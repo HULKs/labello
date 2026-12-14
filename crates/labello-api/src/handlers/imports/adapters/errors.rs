@@ -72,7 +72,7 @@ fn map_storage_rejection(error: storage::StorageError) -> ApiError {
                 || code.starts_with("geometry_")
                 || code.starts_with("category_") =>
             {
-                ApiError::Unprocessable(message)
+                ApiError::Unprocessable(public_diagnostic_summary(&code, &message).into())
             }
             _ => ApiError::Storage(storage::StorageError::Import { code, message }),
         },

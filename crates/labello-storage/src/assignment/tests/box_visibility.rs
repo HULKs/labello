@@ -155,7 +155,7 @@ async fn resequenced_event_visibility_cannot_override_server_policy() {
     );
     event.bounding_box_visibility =
         Some(labello_domain::BoundingBoxVisibility { iou_threshold: 1.0 });
-    repo.append_resequenced_events(&image_id, &mut state, &[event])
+    repo.append_resequenced_events(&image_id, &mut state, &[event], None)
         .await
         .unwrap();
     assert_eq!(state.visible_annotations().count(), 1);

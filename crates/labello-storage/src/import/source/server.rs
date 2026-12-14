@@ -232,7 +232,9 @@ pub(super) fn browse_staged_source(
     let mut files = Vec::new();
     for file in index.files.values().filter(|file| file.complete) {
         let matches = match mode {
-            ImportBrowseMode::Descriptors => descriptor_matches(profile, &file.relative_path),
+            ImportBrowseMode::Descriptors(selected) => {
+                descriptor_matches(selected.unwrap_or(profile), &file.relative_path)
+            }
             ImportBrowseMode::Images => is_image_path(&file.relative_path),
         };
         if !matches {

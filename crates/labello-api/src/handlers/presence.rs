@@ -6,18 +6,16 @@ use axum::{
     http::{HeaderMap, header::CACHE_CONTROL},
     response::IntoResponse,
 };
-use labello_client::{PresenceDataset, PresentUser, ServerPresence};
 use labello_domain::{DatasetId, UserId};
+use labello_wire::{PresenceDataset, PresentUser, ServerPresence};
 
 use crate::{ApiState, auth::actor_from_headers, error::ApiResult};
 
 pub(super) async fn server_presence(
     State(state): State<ApiState>,
     headers: HeaderMap,
-) -> ApiResult<impl IntoResponse> {
-    actor_from_headers(&state, &headers)?;
-    // Authenticated presence intentionally spans datasets, including their names.
-    // It does not confer access to any dataset or its assignments.
+) -> ApiResult<axum::response::Response> {
+    let viewer = actor_from_headers(&state, &headers)?;
     let root = state.datasets_root();
     let io_error = |source| labello_storage::StorageError::Io {
         path: root.to_path_buf(),
@@ -59,7 +57,12 @@ pub(super) async fn server_presence(
             continue;
         }
         let repo = state.repo(&dataset_id)?;
-        let metadata = repo.load_dataset_config().await?;
+        let (_guard, metadata) = repo.config_reader().await?;
+        if metadata.dataset_id != dataset_id
+            || !crate::auth::dataset_member(&metadata, &viewer.user_id)
+        {
+            continue;
+        }
         for user_id in repo.active_lease_holders().await?.into_keys() {
             users.entry(user_id).or_default().push(PresenceDataset {
                 dataset_id: dataset_id.clone(),
@@ -86,5 +89,6 @@ pub(super) async fn server_presence(
     Ok((
         [(CACHE_CONTROL, "no-store")],
         Json(ServerPresence { users }),
-    ))
+    )
+        .into_response())
 }

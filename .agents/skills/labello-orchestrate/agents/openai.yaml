@@ -1,0 +1,4 @@
+interface:
+  display_name: "Labello Orchestrate"
+  short_description: "Coordinate Labello changes across branches and reviews"
+  default_prompt: "Use $labello-orchestrate to coordinate this Labello batch through the requested handoff."

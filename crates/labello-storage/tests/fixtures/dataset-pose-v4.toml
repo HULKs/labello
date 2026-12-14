@@ -1,0 +1,51 @@
+reviewPolicyVersion = 1
+schemaVersion = 4
+datasetId = "pose-fixture"
+name = "Pose fixture"
+datasetRoot = "."
+imageRoots = ["images"]
+createdAt = "2026-01-02T03:04:05Z"
+updatedAt = "2026-01-02T03:04:05Z"
+migrationHistory = []
+labelClasses = []
+roleAssignments = []
+prelabelConfigs = []
+
+[[tasks]]
+taskId = "pose"
+name = "Animal"
+annotationType = "skeleton"
+classIds = ["animal"]
+prelabelConfigIds = []
+enabled = true
+
+[tasks.instructions]
+title = ""
+exampleText = ""
+exampleImages = []
+
+[tasks.review]
+workflow = "none"
+allowReviewerCorrections = false
+
+[tasks.skeleton]
+keypoints = [{ name = "slot-1", required = true }]
+edges = []
+allowAbsent = true
+allowHidden = true
+
+[[poseTemplates.pose.revisions]]
+templateId = "animal"
+
+[poseTemplates.pose.revisions.layout]
+keypoints = [{ name = "slot-1", required = true }]
+edges = []
+allowAbsent = true
+allowHidden = true
+
+[poseTemplates.pose]
+mappings = []
+
+[poseTemplates.pose.presentation.slot-1]
+label = "Nose"
+color = "#4477aa"

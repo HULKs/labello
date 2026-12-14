@@ -43,5 +43,8 @@
 - [ ] The required CI check succeeded on this pull request's exact current head SHA.
 - [ ] The pull-request author is the accountable implementation owner and is assigned to both the issue and pull request.
 - [ ] The implementing agent did not add or remove requested reviewers.
-- [ ] **Ready for review**: the CI-gated lifecycle handoff is complete and independent acceptance is pending.
-- [ ] An independent human or verification agent inspected the original issue, final diff, and evidence and attempted to falsify the acceptance claims.
+- [ ] **Ready for review** after the authorized CI-gated handoff.
+
+<!-- For independent review, record the reviewer, base/head SHAs, verdict, outstanding checks and open or resolved findings. A provisional verdict cannot satisfy the checkbox below. -->
+
+- [ ] An independent human or verification agent verified the original requirements, final diff and evidence on the current revision.

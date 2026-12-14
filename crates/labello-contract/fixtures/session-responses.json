@@ -1,0 +1,52 @@
+{
+  "datasets": [
+    {
+      "datasetId": "ds",
+      "name": "Dataset",
+      "roles": [
+        "annotator",
+        "reviewer",
+        "data_admin"
+      ],
+      "totalImages": 0
+    }
+  ],
+  "localAdmin": {
+    "account": {
+      "createdAt": "2026-01-01T00:00:00Z",
+      "displayName": "local_admin",
+      "githubLogin": null,
+      "githubUserId": null,
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "userId": "local_admin"
+    },
+    "canCreateDatasets": true,
+    "csrfToken": "csrf-placeholder",
+    "prelabelAvailable": false
+  },
+  "sessionExpired": {
+    "code": "sessionExpired",
+    "fieldErrors": [],
+    "message": "Session expired",
+    "requestId": "request-1"
+  },
+  "signedIn": {
+    "account": {
+      "createdAt": "2026-01-01T00:00:00Z",
+      "displayName": "local_admin",
+      "githubLogin": null,
+      "githubUserId": null,
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "userId": "local_admin"
+    },
+    "canCreateDatasets": true,
+    "csrfToken": "csrf-placeholder",
+    "prelabelAvailable": false
+  },
+  "unauthenticated": {
+    "code": "unauthenticated",
+    "fieldErrors": [],
+    "message": "Login required",
+    "requestId": "request-1"
+  }
+}

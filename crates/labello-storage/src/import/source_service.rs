@@ -1,6 +1,20 @@
 use super::*;
 
 impl ImportService {
+    async fn publish_source_files(
+        &self,
+        directory: &Path,
+        index: &SourceIndex,
+        owner: &UserId,
+    ) -> StorageResult<()> {
+        crate::fsjson::write_json_with_notice(
+            &directory.join(source::SOURCE_INDEX_FILE),
+            index,
+            self.control_store.owner_notice(owner),
+        )
+        .await
+    }
+
     pub async fn register_browser_files(
         &self,
         import_id: &ImportId,
@@ -21,13 +35,8 @@ impl ImportService {
         }
         let job_dir = self.job_dir(import_id);
         let mut index = source::load_source_index(&job_dir).await?;
-        let files = source::register_browser_files(
-            &job_dir,
-            &mut index,
-            registrations,
-            &self.config.limits,
-        )
-        .await?;
+        let files = source::register_browser_files(&mut index, registrations, &self.config.limits)?;
+        self.publish_source_files(&job_dir, &index, owner).await?;
         job.phase = ImportJobPhase::Uploading;
         update_job_counts(&mut job, &index);
         self.save_job(&job).await?;
@@ -62,6 +71,13 @@ impl ImportService {
             &self.config.limits,
         )
         .await?;
+        if !bytes.is_empty() && file.accepted_bytes <= offset {
+            return Err(import_error(
+                "upload_no_progress",
+                "chunk did not advance the durable offset",
+            ));
+        }
+        self.publish_source_files(&job_dir, &index, owner).await?;
         update_job_counts(&mut job, &index);
         self.save_job(&job).await?;
         Ok(file)
@@ -116,7 +132,7 @@ impl ImportService {
             &selection,
             &self.config.limits,
         )?;
-        source::save_source_index(&job_dir, &index).await?;
+        self.publish_source_files(&job_dir, &index, owner).await?;
         job.phase = ImportJobPhase::Uploading;
         update_job_counts(&mut job, &index);
         self.save_job(&job).await?;
@@ -183,7 +199,10 @@ impl ImportService {
         let job = self.load_owned_job(import_id, owner).await?;
         if !matches!(
             job.phase,
-            ImportJobPhase::Uploading | ImportJobPhase::Sealed
+            ImportJobPhase::Registering
+                | ImportJobPhase::Uploading
+                | ImportJobPhase::Sealed
+                | ImportJobPhase::AwaitingDecision
         ) {
             return Err(import_error(
                 "job_phase_invalid",
@@ -295,5 +314,118 @@ impl ImportService {
         update_job_counts(&mut job, &index);
         self.save_job(&job).await?;
         Ok(job)
+    }
+}
+
+impl ImportService {
+    pub async fn detect_descriptors(
+        &self,
+        id: &ImportId,
+        owner: &UserId,
+    ) -> StorageResult<Vec<DetectedDescriptor>> {
+        self.load_owned_job(id, owner).await?;
+        let dir = self.job_dir(id);
+        let index = source::load_source_index(&dir).await?;
+        let limits = self.config.limits.clone();
+        let permit = self
+            .descriptor_inspection_workers
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| {
+                import_error(
+                    "descriptor_inspection_busy",
+                    "descriptor inspection is busy",
+                )
+            })?;
+        tokio::time::timeout(
+            DESCRIPTOR_INSPECTION_TIME_LIMIT,
+            tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                formats::detect_descriptors(
+                    &source::SourceAccess::new(&dir, &index),
+                    &index,
+                    &limits,
+                )
+            }),
+        )
+        .await
+        .map_err(|_| import_error("parser_time_limit", "descriptor inspection timed out"))?
+        .map_err(|_| import_error("parser_worker_failed", "descriptor inspection failed"))?
+    }
+
+    pub async fn select_profile(
+        &self,
+        id: &ImportId,
+        owner: &UserId,
+        profile: ImportProfile,
+    ) -> StorageResult<ImportJob> {
+        let mut job = self.load_owned_job(id, owner).await?;
+        if job.profile != profile {
+            if !matches!(
+                job.phase,
+                ImportJobPhase::Uploading
+                    | ImportJobPhase::Sealed
+                    | ImportJobPhase::AwaitingDecision
+            ) || !self.config.allowed_profiles.contains(&profile)
+            {
+                return Err(import_error(
+                    "profile_selection_invalid",
+                    "profile cannot be selected for this job",
+                ));
+            }
+            if job.phase != ImportJobPhase::Uploading {
+                job.pending_profile = Some(profile);
+                job.plan_hash = None;
+                job.preflight_generation = None;
+                job.phase = ImportJobPhase::Sealed;
+                self.save_job(&job).await?;
+                self.finish_profile_selection(&mut job).await?;
+                return Ok(job);
+            }
+            job.profile = profile;
+            self.save_job(&job).await?;
+        }
+        Ok(job)
+    }
+
+    pub(super) async fn finish_profile_selection(&self, job: &mut ImportJob) -> StorageResult<()> {
+        let Some(profile) = job.pending_profile else {
+            return Ok(());
+        };
+        let dir = self.job_dir(&job.import_id);
+        let mut index = source::load_source_index(&dir).await?;
+        let mut ordered = index.files.values().collect::<Vec<_>>();
+        ordered.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+        let version = index
+            .parser_version
+            .as_deref()
+            .unwrap_or("labello-storage-import-v1");
+        let old_matches = [
+            version,
+            "labello-storage-import-v1",
+            "labello-storage-import-v2",
+        ]
+        .into_iter()
+        .map(|v| source::source_fingerprint(&ordered, job.profile.id(), v))
+        .collect::<StorageResult<Vec<_>>>()?
+        .iter()
+        .any(|hash| Some(hash) == job.source_fingerprint.as_ref());
+        let new = source::source_fingerprint(&ordered, profile.id(), version)?;
+        if !index.sealed
+            || !old_matches
+            || (index.source_fingerprint != job.source_fingerprint
+                && index.source_fingerprint.as_ref() != Some(&new))
+        {
+            return Err(import_error(
+                "source_changed",
+                "source changed during profile selection",
+            ));
+        }
+        // Rebind the verified file manifest. seal_source also rehashes every staged byte.
+        index.source_fingerprint = Some(new);
+        job.source_fingerprint = Some(source::seal_source(&dir, &mut index, profile.id()).await?);
+        job.profile = profile;
+        job.pending_profile = None;
+        self.save_job(job).await
     }
 }

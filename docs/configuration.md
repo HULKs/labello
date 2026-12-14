@@ -32,7 +32,7 @@ documented defaults when omitted. Environment overrides apply after file loading
 | `bind` | `"127.0.0.1:8080"` | Socket address on which the API listens. It must parse as an IP address and port, such as `127.0.0.1:8080` or `[::1]:8080`. `LABELLO_BIND` overrides it. |
 | `datasetsRoot` | `"datasets"` | Filesystem directory containing all datasets and server authentication state. Relative paths are resolved from the server process working directory. `LABELLO_DATASETS_ROOT` overrides it. |
 | `bootstrapAdmins` | `["admin"]` | Internal user IDs allowed to create datasets. This does not replace per-dataset role checks. GitHub users have IDs such as `github_123456`. |
-| `browserOrigins` | Local Trunk origins | Exact browser origins allowed to make credentialed cross-origin API requests. At least one origin is required. |
+| `browserOrigins` | Local web client origins | Exact browser origins allowed to make credentialed cross-origin API requests. At least one origin is required. |
 | `sessionCookieSecure` | `false` | Whether session cookies receive the `Secure` attribute. Set this to `true` when the browser reaches the API through HTTPS. |
 
 ### Browser origins
@@ -90,7 +90,7 @@ file, uncomment the entire section and replace every placeholder:
 [githubOauth]
 clientId = "your-github-client-id"
 clientSecret = "your-github-client-secret"
-redirectUri = "https://api.example.com/auth/github/callback"
+redirectUri = "https://label.example.com/api/auth/github/callback"
 ```
 
 | Setting | Default | Description |
@@ -143,68 +143,12 @@ All three `GITHUB_*` variables must be present for the environment to enable or
 replace GitHub OAuth. A partial set is ignored. See
 [`operations.md`](operations.md) for logging and redaction requirements.
 
-## Browser runtime configuration
+## Web client address
 
-The Axum server and browser distribution are deployed separately. The WASM
-application therefore cannot safely read `labello.server.toml`: it must know
-the API address before making its first API request, and the server file may
-contain OAuth credentials.
-
-The tracked
-[`labello.client.example.json`](../apps/labello-wasm/labello.client.example.json)
-contains every supported browser field with its default value:
-
-```json
-{
-  "apiBaseUrl": null
-}
-```
-
-Copy it to the public runtime file before setting a deployment-specific API
-URL:
-
-```sh
-cp apps/labello-wasm/labello.client.example.json \
-  apps/labello-wasm/labello.client.json
-```
-
-`"apiBaseUrl": null` is equivalent to omitting the field and selects the
-hostname-derived port `8080` fallback. Set it to an absolute URL to configure a
-deployment:
-
-```json
-{
-  "apiBaseUrl": "https://api.example.com"
-}
-```
-
-The runtime `apps/labello-wasm/labello.client.json` is ignored by Git. When it
-exists, a Trunk post-build hook copies it into the distribution root. When it
-is absent, the build still succeeds and the client uses the hostname-derived
-fallback. Operators may replace the deployed copy without rebuilding the WASM
-bundle. A browser reload is required after a deployed-file change; restart
-`trunk serve` after changing the source runtime file.
-
-The client resolves its API URL in this order:
-
-1. The `api` URL query parameter, when present.
-2. `apiBaseUrl` from `labello.client.json`, when present.
-3. `http(s)://<browser-host>:8080`.
-
-`apiBaseUrl` must be an absolute HTTP or HTTPS URL with a host. It must not
-contain credentials, a query, or a fragment. A non-root path prefix is
-supported only when it ends in `/`, for example
-`https://example.com/labello-api/`. Unknown fields, malformed JSON, files over
-16 KiB, and invalid configured URLs stop browser startup with a bounded error
-that does not repeat the URL. An HTTP 404 means the runtime file is absent and
-uses the legacy fallback. Other fetch failures stop startup.
-
-The HTML bootstrap starts the runtime-file fetch alongside WASM loading,
-without browser caching on each page load. Rust validates that response before
-starting API requests. It is a
-public artifact and must never contain OAuth credentials, cookies, tokens, or
-other secrets. Static hosting must return a real 404 for an absent
-`labello.client.json`, rather than rewriting that path to `index.html`.
+The web client has no runtime configuration file. It calls `/api` on its own origin, and
+the reverse proxy removes that prefix before forwarding to the API. Add the public
+origin to `browserOrigins`, and register the OAuth callback under `/api/`, for example
+`https://label.example.com/api/auth/github/callback`.
 
 ## Dataset import
 
@@ -411,10 +355,9 @@ and approvals of older versions do not rank the current box.
 This filters annotation, review, dataset inspection, and migration guide views.
 It preserves stored annotations, versions, deletion flags, image membership,
 statistics, and export content. Moving or deleting a retained box or changing
-the threshold can reveal a previously hidden box. Reload other open clients to
-pick up a changed setting. Saving configuration updates the current client's
-views and releases its prepared assignments. Stale review submissions fail
-without partial writes and require a fresh assignment.
+the threshold can reveal a previously hidden box. Reload an open view to
+see the new setting. Stale review submissions fail without partial writes
+and require a fresh assignment.
 
 Pending migration targets with hidden guide boxes are skipped. Existing
 skeletons and their review targets remain. Changing visibility does not rewrite
@@ -422,53 +365,31 @@ completed history or automatically reopen completed tasks. See
 [workflow policy](workflow-policy.md#overlapping-box-visibility) for the shared
 selection and replay contract.
 
-Dataset administrators also configure `preloadQueueSize` in Administration >
-Automation. It is a top-level integer in `labello.dataset.toml`, defaults to two
-when absent, and accepts 1 through 200 upcoming assignments. The current image
-is additional. The setting applies to both annotation and review; the old
-browser `queueSize` URL parameter is ignored. Live clients reconcile the target
-through their existing availability refresh, normally within 30 seconds.
-Shrinking releases surplus prepared assignments and preserves current work.
+Under **Administration → Automation → Work queue**, dataset administrators
+choose how many assignments to reserve ahead of the current one. The top-level
+`preloadQueueSize` in `labello.dataset.toml` defaults to two and accepts 1 through
+200. An assignment covers one object (including a whole pose) or one image in
+Overview. The server applies the limit to new prefetch claims for both annotation
+and review. Larger queues hold more work away from other people. An active
+client checks the setting on dataset changes and every 30 seconds. When
+the queue shrinks, it returns surplus unseen reservations, keeping the
+nearest ones in order. When it grows, the client can request more. Both
+changes preserve the displayed work and its draft. On the next
+acquisition the server releases any excess unseen reviews displaced by
+independent work. See [Assignment](assignment.md) for eligibility, release
+and the 30-minute lease.
 
-Queue depth is a target, not a reservation of memory or balance capacity. Larger
-queues use more browser memory and bandwidth and hold work away from other
-workers. Each prepared assignment has a 30-minute lease; expired entries are
-discarded and released instead of being promoted. Decoded pixels alone can use
-6.25 MiB per square 1280-pixel preview, or 625 MiB for 100 entries, before image
-state and transient allocations. Choose smaller queues on constrained devices.
-The 200-entry ceiling bounds pixels alone to about 1.22 GiB; it is not a
-recommended default. WebAssembly can retain its peak allocated memory for reuse
-after entries are removed. Workspace navigation releases unused reservations
-with at most eight release requests in flight. Closing the tab instead leaves
-server reservations to expire under the normal lease policy.
+The web client preloads at most four Data Saver previews ahead, even with a
+longer assignment queue. Several assignments can share one image. Opening
+original detail always requires an explicit action. Leaving a workflow
+releases that workspace's reservations. When the page closes, the client tries
+to release unseen items and retains the displayed lease for a possible reload.
+Leases the server does not receive a release for expire normally.
 
-Assignment balance belongs to each versioned `labello.dataset.toml`, not the
-server configuration above. Data administrators edit it through the
-Administration Automation view or the dataset administration API.
-
-This example enforces an absolute window of five completed images:
-
-```toml
-[imbalance]
-enforce = true
-maxDifference = 5
-```
-
-`maxDifference` is a non-negative 64-bit integer; zero is valid. Ratio-based
-configuration is not supported. Legacy ratio settings must be replaced before startup. For example, replace:
-
-```toml
-[imbalance]
-maxRatio = 2.0
-enforce = true
-```
-
-with an explicitly chosen `maxDifference`. Labello rejects `maxRatio`, tagged
-`policy` objects, negative values, and values larger than an unsigned 64-bit
-integer rather than guessing an absolute window. Omitting `imbalance`, or
-setting `enforce = false`, disables assignment blocking. See
-[Assignment](assignment.md#completion-balance) for count, denominator, peer,
-zero-count, and exact-boundary semantics.
+Existing dataset configuration may retain an `imbalance` table with `enforce`
+and a non-negative integer `maxDifference` for rollback. Both new and existing
+datasets use [completion order](assignment.md#completion-balance).
+The configuration reader continues to reject ratio-based settings.
 
 ## Item queue history and Overview backlog
 
@@ -478,14 +399,22 @@ Administrators configure these settings in Automation. In `labello.dataset.toml`
 [workflowQueue]
 historyDepth = 5
 # maxPendingOverviews = 20
+# switchDwell = 8
 ```
 
-`historyDepth` accepts 0 through 100. It bounds backward navigation and the retained
-forward reservation window, in addition to the current item. `maxPendingOverviews`
-is optional and must be positive when present. It counts distinct images awaiting
+`historyDepth` accepts 0 through 100 earlier assignments in the same pass.
+It bounds backward navigation and the retained forward reservation window, in
+addition to the current assignment. `maxPendingOverviews`
+is optional. Configuration saves accept values from 1 through 100000. It counts distinct images awaiting
 Overview, reserving capacity for active object work on new images. Already started
 images can finish their prerequisite objects even at the limit. Omission disables
-the limit. Objects and Overview share one task's image-based completion balance.
+the limit.
+
+**Confirmed assignments before suggesting a switch** uses `switchDwell`,
+default 8, range 1 through 32. It applies to both annotation and review in
+the selected pass. Skips and retries add no confirmations. When a pass runs
+out, Labello can immediately suggest another pass. See
+[switch suggestions](assignment.md#completion-balance) for the selection rules.
 
 ## Reviewer corrections
 
@@ -551,3 +480,39 @@ the included Tract backend is single-threaded. Idle processes expire within the
 configured interval plus at most 30 seconds, or earlier under capacity pressure.
 Interactive requests have priority between batch items. Up to 64 wait for admission
 for at most 30 seconds; saturation returns busy; managed preparation reports its pending or failed state.
+
+The revisioned configuration API accepts `switchDwell` from 1 through 32. Missing values in existing workflow queue settings default to 8. The API preserves the legacy imbalance policy.
+
+## First GitHub login
+
+The top-level `enrollment` setting accepts `"auto"` (default) or `"invitation"`.
+An existing configuration that omits it keeps automatic enrollment. On first
+GitHub login, automatic enrollment assigns Annotator on each readable dataset
+unless the account already has a nonempty grant there. Invitation mode creates
+the account and session with only the grants an administrator has assigned.
+
+To switch an installation, add `enrollment = "invitation"` above the first
+TOML section and restart the server. Review existing dataset memberships
+separately. Changing this setting affects future accounts only.
+
+## Dataset class colors
+
+In `labello.dataset.toml`, each `labelClasses` row has an sRGB `#RRGGBB`
+color. New colors need relative luminance of at least 0.30 against the black
+halo, OKLCH chroma of at least 0.10, and lightness of at most 0.95. Hues
+from 115 degrees inclusive to 175 degrees exclusive are reserved for grass.
+An added or edited color must also be at least 0.080 away from every peer in
+OKLab. The admin API returns the class index, failing rule and suggested color.
+
+Legacy TOML can be read before cutover. The v4 upgrade preserves the spelling
+of colors it keeps. If the candidate grid is exhausted, migration maximizes
+the minimum distance to the assigned colors. The migration record lists each
+`paletteCapacity` warning with both class IDs and their OKLab
+distance as a decimal string. The offline upgrader logs both IDs and the distance.
+Changing a name, description or another class leaves existing close pairs valid.
+The API checks each added or edited color against every other proposed color.
+When the grid has no compliant suggestion it reports `classColor.paletteCapacity`
+and omits `nearest`. Run the [offline upgrade](deployment.md#rehearse-and-admit-a-v4-dataset)
+to resume an interrupted publication. Rollback restores the verified full-root backup.
+
+On admitted v4 datasets, adding a new skeleton workflow through configuration creates its initial template revision in the same save. Saving an existing configuration with an unpinned pose workflow also establishes an initial revision for future assignments. Historical events retain their original evidence. Editing or removing a pinned layout via this form returns a `pinnedTemplate` field error. A structural change requires an appended revision and slot mapping as described in [persistence](persistence.md). Disable a workflow to retain its history.

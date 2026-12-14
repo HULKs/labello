@@ -12,6 +12,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BoundingBoxVisibility {
+    #[schemars(range(min = 0, max = 1))]
     pub iou_threshold: f32,
 }
 
@@ -58,6 +59,13 @@ impl ImageState {
         &self,
         task_id: &crate::TaskId,
     ) -> std::collections::BTreeSet<crate::ObjectGroupId> {
+        if self
+            .conversions
+            .get(task_id)
+            .is_some_and(|selection| !selection.adopted)
+        {
+            return Default::default();
+        }
         let excluded = self.bounding_box_exclusions();
         self.migration_target_sets
             .get(task_id)

@@ -198,7 +198,7 @@ impl StatsAggregation {
                 },
             )
             .collect();
-        if let Some(imbalance) = self.imbalance {
+        if self.imbalance.is_some() {
             let annotation_counts = self
                 .enabled_task_ids
                 .iter()
@@ -212,22 +212,11 @@ impl StatsAggregation {
                 .iter()
                 .map(|task_id| (task_id.clone(), self.stats.per_task[task_id].completed))
                 .collect::<BTreeMap<_, _>>();
-            let (annotation_blocked_tasks, review_blocked_tasks) = if imbalance.enforce {
-                (
-                    imbalance.blocked_tasks(&self.enabled_task_ids, &annotation_counts),
-                    imbalance.blocked_tasks(&self.enabled_task_ids, &review_counts),
-                )
-            } else {
-                (
-                    std::collections::BTreeSet::new(),
-                    std::collections::BTreeSet::new(),
-                )
-            };
             self.stats.assignment_balance = Some(labello_domain::AssignmentBalanceStats {
                 annotation_counts,
                 review_counts,
-                annotation_blocked_tasks,
-                review_blocked_tasks,
+                annotation_blocked_tasks: Default::default(),
+                review_blocked_tasks: Default::default(),
             });
         }
         self.stats

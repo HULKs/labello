@@ -1,0 +1,32 @@
+{
+  "datasetId": "example",
+  "userId": "ada",
+  "window": {
+    "start": "2026-06-02T00:00:00Z",
+    "end": "2026-06-03T00:00:00Z"
+  },
+  "sampledAt": "2026-06-02T08:00:00Z",
+  "confirmedAnnotationItems": 40,
+  "confirmedReviewItems": 20,
+  "annotationGoal": 20,
+  "reviewGoal": 30,
+  "streakDays": 2,
+  "creditedObjects": 0,
+  "multiplierPercent": 100,
+  "nextTierAt": 100,
+  "focus": {
+    "ruleVersion": 2,
+    "boostPercent": 25,
+    "startsAt": "2026-06-02T08:00:00Z",
+    "endsAt": "2026-06-02T08:20:00Z",
+    "taskId": "boxes"
+  },
+  "scoringStatus": "supported",
+  "policyVersion": 1,
+  "unit": "confirmed items",
+  "serverDay": "2026-06-02",
+  "counts": {
+    "annotationTasksSubmitted": 0,
+    "finalTaskReviews": 0
+  }
+}

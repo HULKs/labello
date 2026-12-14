@@ -50,7 +50,7 @@ role enforcement, assignment completion, and the event batch written after a
 review.
 
 Keep planners specific to their policy. A planner is extracted
-only when it is independent of Axum, filesystem access, client DTOs, egui, and
+only when it is independent of Axum, filesystem access, transport DTOs, and
 authorization context.
 
 ## Repository transaction boundary
@@ -63,7 +63,6 @@ longer own feature validation or event-batch construction:
 | `labello-storage/repository/events.rs` | Loads and atomically appends the authoritative event log, rebuilds the replay cache, and invalidates derived caches after an explicit rebuild. |
 | `labello-storage/assignment/transaction.rs` | Applies the common single-image commit order after annotation, review, or migration code has validated its request and constructed its feature-specific batch. |
 | `labello-storage/assignment/{mod,review,migration}.rs` | Owns feature authorization, exact-state validation, and the event payloads required for that transition. |
-| `labello-storage/sync.rs` | Owns offline-fragment validation and resequencing before using the same authoritative append and rebuildable-cache mechanics. |
 
 The single-image commit order is:
 
@@ -93,7 +92,7 @@ another box. Skeleton geometry does not participate. The full image participates
 before any task or view filter, so changing workflows cannot expose a duplicate.
 
 `ImageState::visible_annotations` supplies ordinary review targets and inspector
-objects. The shared UI applies the same policy to drafts, correction previews,
+objects. The web client applies the same policy to drafts, correction previews,
 pending prelabels, canvas overlays, object lists, and selection. A changed draft
 does not inherit approval of the stored geometry. `active_annotations` remains
 the preserved source for audit, statistics, and export.
@@ -136,9 +135,8 @@ are evaluated with their prospective preparation, and the selected image still
 publishes preparation and validates the exact lease transaction under that lock.
 Warm navigation does not reread unrelated image histories.
 
-The client exposes typed work-item requests; API handlers validate request identity
-and authenticate the actor. `labello-ui/work_items` projects one leased item into
-its editor and navigates server history. It does not decide final completion,
+API handlers validate request identity and authenticate the actor. The web client's
+work coordinator shows one leased item in its editor and navigates server history. It does not decide final completion,
 independent-review exceptions, score ownership or prelabel configuration.
 
 Overview edits to an already confirmed object preserve its finished Objects pass.
@@ -146,3 +144,11 @@ Replay tracks the versions revised in a displayed annotation Overview separately
 from the original completion receipt, preserving its score ownership. Editing an
 object in Objects still requires confirmation. Empty saved edit proposals do not
 make their author an image contributor; actual proposals and decisions do.
+
+A box-to-skeleton Objects item uses the guide group captured by its lease
+and the reserved output ID. This applies both to imported migration targets
+and to conversion jobs. The displayed lease can resolve the group with a
+skeleton or an audited exclusion. A changed guide requires the current version for
+reconciliation. An adopted correction pass retains the original dispositions
+while its outstanding visits enter the current item queue. See
+[conversion selections](event-history.md#v4-conversion-selections).

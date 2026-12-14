@@ -8,7 +8,6 @@ repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-axum.workspace = true
 labello-api = { path = "../../crates/labello-api" }
 labello-domain = { path = "../../crates/labello-domain" }
 labello-inference = { path = "../../crates/labello-inference" }
@@ -22,3 +21,7 @@ tracing-subscriber.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["process", "time"] }
+
+[dev-dependencies]
+reqwest.workspace = true
+tempfile.workspace = true

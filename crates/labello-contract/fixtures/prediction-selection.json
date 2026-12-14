@@ -1,0 +1,11 @@
+{
+  "selection": {"workflowIds": ["bounding_box:pixel"]},
+  "dryRun": {
+    "workflows": [{
+      "workflowId": "bounding_box:pixel", "total": 0, "reusable": 0, "blockers": ["paused"],
+      "pausedScope": {"workflowId": "bounding_box:pixel", "configId": "model"},
+      "runId": "managed-40fad305-dc7b-4813-9f74-b9b81bc35f52"
+    }],
+    "revision": "17ff4ed844f894670ad615cc6951ae67d2225aff52fbb671bda6afa662a57f38"
+  }
+}

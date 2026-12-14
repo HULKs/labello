@@ -40,17 +40,15 @@ fn validate_cookie_request(state: &ApiState, headers: &HeaderMap) -> ApiResult<(
     let session = state
         .server_store
         .session(&cookie_token)?
-        .ok_or_else(|| ApiError::Unauthorized("invalid or expired session".to_string()))?;
+        .ok_or(ApiError::SessionExpired)?;
     let mut values = headers.get_all(HEADER).iter();
     let supplied = values
         .next()
         .and_then(|value| value.to_str().ok())
         .filter(|_| values.next().is_none())
-        .ok_or_else(|| ApiError::Unauthorized("valid CSRF token required".to_string()))?;
+        .ok_or_else(|| ApiError::Csrf("valid CSRF token required".to_string()))?;
     if blake3::hash(supplied.as_bytes()) != blake3::hash(session.csrf_token.as_bytes()) {
-        return Err(ApiError::Unauthorized(
-            "valid CSRF token required".to_string(),
-        ));
+        return Err(ApiError::Csrf("valid CSRF token required".to_string()));
     }
     Ok(())
 }
@@ -59,9 +57,7 @@ fn validate_origin(state: &ApiState, headers: &HeaderMap, required: bool) -> Api
     let mut origins = headers.get_all(header::ORIGIN).iter();
     let Some(origin) = origins.next() else {
         return if required {
-            Err(ApiError::Unauthorized(
-                "configured origin required".to_string(),
-            ))
+            Err(ApiError::Csrf("configured origin required".to_string()))
         } else {
             Ok(())
         };
@@ -74,7 +70,7 @@ fn validate_origin(state: &ApiState, headers: &HeaderMap, required: bool) -> Api
                 .any(|allowed| allowed == origin)
         })
     {
-        return Err(ApiError::Unauthorized("origin is not allowed".to_string()));
+        return Err(ApiError::Csrf("origin is not allowed".to_string()));
     }
     Ok(())
 }

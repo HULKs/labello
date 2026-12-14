@@ -1,9 +1,15 @@
 # Parallel issue development
 
-Use this guide when the user authorizes implementation of several issues,
+Use this guide when the user authorizes a batch of issues or issue-free changes,
 delegation into tracks, or combined testing of dependent PRs. Planning a batch
 does not authorize starting it. Preserve any pause for issue-body review until
 the user resumes implementation.
+
+The [coordinator](../.agents/skills/labello-orchestrate/SKILL.md) owns the
+batch plan, integration evidence and handoff. For an issue-free batch, use
+each independently deliverable part of the brief wherever this guide says
+issue. Keep a single PR for a coupled change that must land atomically.
+A standalone change needs no new issue, assignment or project transition.
 
 ## Plan groups and tracks
 
@@ -60,10 +66,9 @@ Retarget dependent PRs when prerequisites merge, preserving only the intended
 issue diff and rerunning checks for changed heads or bases. Do not rewrite a
 published branch without authorization for that rewrite.
 
-Allocate separate runtime data, server ports, browser profiles, MCP server
-processes, and evidence directories for concurrent drivers. Follow the
-[inspector guide](../apps/egui-mcp-inspector/README.md#parallel-agents)
-for headless execution and connection isolation. Use the assigned checkout's
+Allocate separate runtime data, server ports, browser profiles and evidence
+directories for concurrent drivers. The web test commands pick free ports
+([live mode](../apps/labello-web/README.md#live-mode)). Use the assigned checkout's
 build, and limit concurrent builds to the machine's available CPU and memory.
 
 ## Verify each pr and the combined group
@@ -87,7 +92,12 @@ Once all tracks are ready for group testing:
 4. Run `./scripts/verify.sh changed <common-base-sha>` from the integration
    worktree. Apply every selected risk profile in
    [verification](verification.md), including relevant browser, visual,
-   persistence, authorization, and recovery checks.
+   persistence, authorization, and recovery checks. When web tracks interact
+   through shared state, routes or components, also run the complete browser
+   stage on the combination with `./scripts/verify.sh web`, unless a hosted
+   `Testing` run already covers that exact combination, such as the head of a
+   PR rebased onto the other tracks. Tracks that share no owner or state can
+   rely on each PR's exact-head `Testing`.
 5. Exercise every issue's acceptance criteria on the combined application,
    including interactions between parallel tracks. Use fresh disposable data
    and the [UI acceptance matrix](ui-design-guidelines.md) where applicable.
@@ -95,11 +105,42 @@ Once all tracks are ready for group testing:
    omissions, and the exact integrated revision. Follow
    [operations](operations.md) for redaction and permitted evidence.
 
+Freeze the group when combined verification starts. Its recorded revisions
+stay fixed until the run finishes. Triage each finding that arrives during the
+run as one of the following:
+
+- **Blocking:** incorrect behavior, data loss, a regression or a failed
+  acceptance criterion in the included scope. Stop the run, fix the finding on
+  its issue branch and restart from step 1.
+- **Separable:** polish, a new request or behavior outside the included
+  acceptance criteria. Record it for a follow-up change or the next group and
+  let the run finish. Do not fold it into the frozen revisions.
+
 Repeat successful checks only when a changed head/base, failure, or unresolved
 concern invalidates their evidence. A change to any included track invalidates
 the old combined result. Rebuild the group and rerun its canonical verification
 and affected combined workflows. Update the issue-to-evidence record so the
 user can identify exactly which combination is ready to test.
+
+## Merge order
+
+When merging is authorized, keep a dependency-ordered list of open PRs.
+Independent writers can prepare changes concurrently. Serialize merges into
+the same branch and prefer a ready prerequisite over a blocked sibling.
+Before each merge, read back the remote target, base, head, required checks,
+independent decision and unresolved discussions. Apply the
+[review gates](verification.md#artifact-safety-and-review-gates) and host
+requirements. Pin the merge to the verified head. A conflict or changed
+revision returns that PR to verification.
+
+After each merge, confirm the remote result. For a squash merge, check that
+the target contains the intended changes before retargeting any dependents.
+Rebuild unpublished dependents from the updated base with just their own
+commits. For published dependents, preserve history unless a rewrite is
+authorized. If necessary use a fresh branch with the scoped changes and
+record which PR it replaces. Recheck the new diff, combined behavior and
+evidence before merging the next dependent. Never transfer a verdict or
+check from a superseded head.
 
 ## Fix findings and hand off
 

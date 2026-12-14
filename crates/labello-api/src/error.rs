@@ -8,11 +8,21 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ApiError {
+    #[error("invalid request")]
+    Validation(Vec<labello_contract::FieldError>),
+
     #[error("bad request: {0}")]
     BadRequest(String),
 
     #[error("unauthorized: {0}")]
     Unauthorized(String),
+
+    #[error("unauthorized: {0}")]
+    RoleDenied(String),
+    #[error("unauthorized: invalid or expired session")]
+    SessionExpired,
+    #[error("unauthorized: {0}")]
+    Csrf(String),
 
     #[error("forbidden: {0}")]
     Forbidden(String),
@@ -20,11 +30,17 @@ pub enum ApiError {
     #[error("not found: {0}")]
     NotFound(String),
 
+    #[error("configuration revision changed")]
+    ConfigConflict(Vec<labello_contract::FieldError>),
+
     #[error("conflict: {0}")]
     Conflict(String),
 
     #[error("payload too large: {0}")]
     PayloadTooLarge(String),
+
+    #[error("stored export archive exceeds the configured size limit")]
+    ArchiveTooLarge,
 
     #[error("unprocessable entity: {0}")]
     Unprocessable(String),
@@ -55,8 +71,14 @@ pub enum ApiError {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ErrorBody {
+struct ErrorBody<'a> {
     error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    field_errors: Option<&'a [labello_contract::FieldError]>,
+}
+
+impl aide::OperationOutput for ApiError {
+    type Inner = labello_contract::ErrorEnvelope;
 }
 
 impl IntoResponse for ApiError {
@@ -67,6 +89,10 @@ impl IntoResponse for ApiError {
             status,
             Json(ErrorBody {
                 error: self.public_message(),
+                field_errors: match &self {
+                    Self::Validation(fields) | Self::ConfigConflict(fields) => Some(fields),
+                    _ => None,
+                },
             }),
         )
             .into_response();
@@ -76,23 +102,85 @@ impl IntoResponse for ApiError {
                 error_kind,
                 warn: matches!(self, Self::ResourceLimit(_) | Self::HiddenDenial(_)),
             });
+        use labello_contract::ErrorCode;
+        let code = match self {
+            Self::Storage(labello_storage::StorageError::UnsupportedFocusRule) => {
+                Some(ErrorCode::UnsupportedFocusRule)
+            }
+            Self::Storage(labello_storage::StorageError::StaleInspectionSequence) => {
+                Some(ErrorCode::StaleInspectionSequence)
+            }
+            Self::Storage(labello_storage::StorageError::StaleInspectionCursor) => {
+                Some(ErrorCode::StaleInspectionCursor)
+            }
+            Self::ConfigConflict(fields) => {
+                response.extensions_mut().insert(fields);
+                Some(ErrorCode::Conflict)
+            }
+            Self::Validation(fields) => {
+                response.extensions_mut().insert(fields);
+                Some(ErrorCode::Validation)
+            }
+            Self::ArchiveTooLarge => Some(ErrorCode::ArchiveTooLarge),
+            Self::RoleDenied(_) => Some(ErrorCode::Forbidden),
+            Self::SessionExpired => Some(ErrorCode::SessionExpired),
+            Self::Csrf(_) => Some(ErrorCode::CsrfFailure),
+            Self::ResourceLimit(_) if status == StatusCode::CONFLICT => Some(ErrorCode::Busy),
+            _ => None,
+        };
+        if let Some(code) = code {
+            response.extensions_mut().insert(code);
+        }
         response
     }
 }
 
 impl ApiError {
+    pub(crate) fn class_colour(
+        path: String,
+        correction: labello_domain::class_palette::ClassColourCorrection<'_>,
+    ) -> Self {
+        Self::Validation(
+            correction
+                .errors
+                .into_iter()
+                .map(|error| {
+                    let mut params = std::collections::BTreeMap::new();
+                    if let Some(nearest) = &correction.nearest {
+                        params.insert("nearest".into(), nearest.clone());
+                    }
+                    if let Some(id) = error.other_class {
+                        params.insert("classId".into(), id.into());
+                    }
+                    labello_contract::FieldError {
+                        path: path.clone(),
+                        code: error.code.into(),
+                        params,
+                    }
+                })
+                .collect(),
+        )
+    }
+
     fn status(&self) -> StatusCode {
         match self {
             ApiError::ResourceLimit(error) | ApiError::HiddenDenial(error) => error.status(),
-            ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::Validation(_) | ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
             ApiError::InvalidId(_) => StatusCode::BAD_REQUEST,
-            ApiError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+            ApiError::Unauthorized(_)
+            | Self::RoleDenied(_)
+            | Self::Csrf(_)
+            | Self::SessionExpired => StatusCode::UNAUTHORIZED,
             ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
-            ApiError::Conflict(_) => StatusCode::CONFLICT,
-            ApiError::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+            ApiError::ConfigConflict(_) | ApiError::Conflict(_) => StatusCode::CONFLICT,
+            Self::ArchiveTooLarge | ApiError::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             ApiError::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::Storage(labello_storage::StorageError::NotFound(_)) => StatusCode::NOT_FOUND,
+            ApiError::Storage(
+                labello_storage::StorageError::StaleInspectionCursor
+                | labello_storage::StorageError::StaleInspectionSequence,
+            ) => StatusCode::CONFLICT,
             ApiError::Storage(labello_storage::StorageError::AlreadyExists(_)) => {
                 StatusCode::CONFLICT
             }
@@ -134,11 +222,14 @@ impl ApiError {
         match self {
             Self::ResourceLimit(_) => "resource_limit",
             Self::HiddenDenial(_) => "forbidden",
-            Self::BadRequest(_) => "bad_request",
-            Self::Unauthorized(_) => "unauthorized",
+            Self::Validation(_) | Self::BadRequest(_) => "bad_request",
+            Self::Unauthorized(_) | Self::RoleDenied(_) | Self::Csrf(_) | Self::SessionExpired => {
+                "unauthorized"
+            }
             Self::Forbidden(_) => "forbidden",
             Self::NotFound(_) => "not_found",
-            Self::Conflict(_) => "conflict",
+            Self::ConfigConflict(_) | Self::Conflict(_) => "conflict",
+            Self::ArchiveTooLarge => "archive_too_large",
             Self::PayloadTooLarge(_) => "payload_too_large",
             Self::Unprocessable(_) => "unprocessable_entity",
             Self::InvalidId(_) => "invalid_id",

@@ -267,6 +267,8 @@ pub struct KeybindingSet {
     pub bindings: BTreeMap<UserAction, KeyChord>,
     #[serde(default)]
     pub pan_drag_modifier: PanDragModifier,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub continue_with_other_workflows: bool,
 }
 
 impl KeybindingSet {
@@ -313,6 +315,7 @@ impl KeybindingSet {
             user_id,
             bindings,
             pan_drag_modifier: PanDragModifier::default(),
+            continue_with_other_workflows: false,
         }
     }
 

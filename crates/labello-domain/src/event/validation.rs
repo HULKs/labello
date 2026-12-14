@@ -20,15 +20,60 @@ impl EventLogEntry {
             actor_role,
             timestamp,
             payload,
+            correction_task: None,
+            pose: None,
             bounding_box_visibility: None,
         }
     }
 
+    pub fn validate_write_version(&self) -> crate::DomainResult<()> {
+        crate::validate_event_schema_version(self.schema_version)?;
+        self.validate_correction_task()?;
+        if self.schema_version == crate::POSE_SCHEMA_VERSION
+            || self.pose.is_some()
+            || matches!(
+                &self.payload,
+                EventPayload::ConversionStarted { .. } | EventPayload::WorkItemsMigrated { .. }
+            )
+        {
+            crate::validate_pose_write(self.schema_version)?;
+        }
+        Ok(())
+    }
+
+    fn validate_correction_task(&self) -> crate::DomainResult<()> {
+        if self.correction_task.is_some()
+            && (self.schema_version < 3
+                || self.actor_role != DatasetRole::Reviewer
+                || !matches!(self.event_id.batch_position(), Some((_, 0))))
+        {
+            return Err(crate::DomainError::InvalidReviewerCorrection(
+                "correction task must open a reviewer batch".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn validate_shape(&self) -> crate::DomainResult<()> {
-        crate::validate_supported_schema_version(self.schema_version)?;
+        crate::validate_event_schema_version(self.schema_version)?;
+        self.validate_correction_task()?;
+        if matches!(
+            self.event_type,
+            EventType::ConversionStarted | EventType::WorkItemsMigrated
+        ) && self.schema_version != crate::POSE_SCHEMA_VERSION
+        {
+            return Err(crate::DomainError::InvalidSchemaArtifact(
+                "conversion selection requires v4".into(),
+            ));
+        }
+        if self.pose.is_some() && self.schema_version != crate::POSE_SCHEMA_VERSION {
+            return Err(crate::DomainError::InvalidSchemaArtifact(
+                "pose facts require v4".into(),
+            ));
+        }
         if let Some(policy) = self.bounding_box_visibility {
             policy.validate()?;
-            if self.schema_version != crate::SCHEMA_VERSION {
+            if self.schema_version < 3 {
                 return Err(crate::DomainError::InvalidSchemaArtifact(
                     "bounding-box visibility requires schema version 3".into(),
                 ));
@@ -63,7 +108,10 @@ impl EventLogEntry {
     pub fn task_id(&self) -> Option<&TaskId> {
         match &self.payload {
             EventPayload::Workflow { event } => Some(event.task_id()),
-            EventPayload::WorkReturnedToReview { .. } => None,
+            EventPayload::ConversionStarted { selection } => Some(&selection.set.target_task_id),
+            EventPayload::WorkReturnedToReview { .. } | EventPayload::WorkItemsMigrated { .. } => {
+                None
+            }
             EventPayload::MigrationCompanionLinked { companion } => {
                 Some(&companion.migration_task_id)
             }

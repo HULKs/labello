@@ -2,10 +2,10 @@ use super::*;
 use labello_domain::{
     MigrationReviewCorrection, ReviewCorrectionChange, ReviewCorrectionSubmission,
 };
-use std::collections::BTreeSet;
 mod workflow;
 
 impl DatasetRepository {
+    #[cfg(test)]
     pub async fn submit_review_corrections(
         &self,
         user_id: &UserId,
@@ -98,7 +98,6 @@ impl DatasetRepository {
             || captured.round != submission.round
             || state.review_round(context.task_id) != Some(&submission.round)
             || captured.target_fingerprint != submission.target_fingerprint
-            || state.review_target_fingerprint(task) != submission.target_fingerprint
         {
             return Err(conflict("correction targets or task configuration changed"));
         }
@@ -115,30 +114,30 @@ impl DatasetRepository {
         }
         let mut next = state.clone();
         let mut payloads = Vec::new();
-        let mut seen = BTreeSet::new();
+        state
+            .validate_correction_inputs(task, None, &submission)
+            .map_err(|error| conflict(error.to_string()))?;
+        let primary = command_event_id(
+            user_id,
+            context.assignment_id,
+            submission.correction_id.as_str(),
+            None,
+        );
         for change in &submission.changes {
-            let identity = match change {
-                ReviewCorrectionChange::Edit { annotation_id, .. }
-                | ReviewCorrectionChange::Add { annotation_id, .. }
-                | ReviewCorrectionChange::Remove { annotation_id, .. } => {
-                    format!("annotation:{annotation_id}")
-                }
-                ReviewCorrectionChange::MigrationObject {
-                    object_group_id, ..
-                } => format!("group:{object_group_id}"),
-            };
-            if !seen.insert(identity) {
-                return Err(conflict("each correction target may occur only once"));
-            }
+            let effective_task = state.pose_task_for_target(
+                task,
+                context.assignment_id,
+                change.pose_target(&state, &task.task_id),
+            )?;
             plan_review_change(
                 &mut next,
                 &mut payloads,
-                task,
+                &effective_task,
                 &metadata,
                 &image,
                 user_id,
                 &submission,
-                context.assignment_id,
+                &primary,
                 change,
                 now,
             )?;
@@ -238,47 +237,22 @@ fn plan_review_change(
     image: &ImageRecord,
     user: &UserId,
     submission: &ReviewCorrectionSubmission,
-    assignment_id: &AssignmentId,
+    primary: &EventId,
     change: &ReviewCorrectionChange,
     now: Timestamp,
 ) -> StorageResult<()> {
     if let ReviewCorrectionChange::MigrationObject {
         object_group_id,
-        expected_disposition_version,
         replacement,
+        ..
     } = change
     {
-        if task.manual_box_guide_migration.is_none() {
-            return Err(conflict("task is not a guided migration"));
-        }
-        object_group_id
-            .validate_path_segment()
-            .map_err(|error| conflict(error.to_string()))?;
         let target = migration_target(state, &task.task_id, object_group_id)?.clone();
-        let disposition = current_disposition(state, &task.task_id, object_group_id)?.clone();
-        if disposition.disposition_version != *expected_disposition_version
-            || has_dependency(state, &task.task_id, object_group_id)
-        {
-            return Err(conflict("migration disposition or guide changed"));
-        }
         let current = state
             .current_annotation(&target.reserved_skeleton_annotation_id)
             .cloned();
         match replacement {
             MigrationReviewCorrection::Skeleton { skeleton } => {
-                let guide = state
-                    .current_annotation(&target.guide_annotation_id)
-                    .ok_or_else(|| conflict("guide is missing"))?;
-                if guide.deleted {
-                    return Err(conflict("the canonical migration guide is deleted"));
-                }
-                if current.as_ref().is_some_and(|old| {
-                    !old.deleted && old.geometry == AnnotationGeometry::Skeleton(skeleton.clone())
-                }) {
-                    return Err(conflict(
-                        "corrected skeleton must differ from persisted work",
-                    ));
-                }
                 let annotation = corrected_annotation(
                     task,
                     user,
@@ -322,10 +296,6 @@ fn plan_review_change(
                 )?;
             }
             MigrationReviewCorrection::Exclude { reason, note } => {
-                if matches!(&disposition.status, MigrationDispositionStatus::Excluded { exclusion } if exclusion.reason == *reason)
-                {
-                    return Err(conflict("exclusion must differ from persisted work"));
-                }
                 if let Some(current) = current.filter(|old| !old.deleted) {
                     push_simulated(
                         state,
@@ -346,12 +316,7 @@ fn plan_review_change(
                         note: note.clone(),
                         actor_user_id: user.clone(),
                         timestamp: now,
-                        event_id: command_event_id(
-                            user,
-                            assignment_id,
-                            submission.correction_id.as_str(),
-                            Some(payloads.len() as u32),
-                        ),
+                        event_id: primary.batch_member(payloads.len()),
                     },
                 };
                 let disposition = next_disposition(state, &task.task_id, object_group_id, status)?;
@@ -371,44 +336,22 @@ fn plan_review_change(
         }
         return Ok(());
     }
-    let (id, expected, geometry, class) = match change {
+    let (id, geometry, class) = match change {
         ReviewCorrectionChange::Edit {
             annotation_id,
-            expected_version,
             geometry,
-        } => (annotation_id, Some(*expected_version), Some(geometry), None),
+            ..
+        } => (annotation_id, Some(geometry), None),
         ReviewCorrectionChange::Add {
             annotation_id,
             class_id,
             geometry,
-        } => (annotation_id, None, Some(geometry), Some(class_id)),
-        ReviewCorrectionChange::Remove {
-            annotation_id,
-            expected_version,
-        } => (annotation_id, Some(*expected_version), None, None),
+        } => (annotation_id, Some(geometry), Some(class_id)),
+        ReviewCorrectionChange::Remove { annotation_id, .. } => (annotation_id, None, None),
         ReviewCorrectionChange::MigrationObject { .. } => unreachable!(),
     };
-    id.validate_path_segment()
-        .map_err(|error| conflict(error.to_string()))?;
     let current = state.current_annotation(id).cloned();
-    if current.as_ref().map(|old| old.version) != expected
-        || current
-            .as_ref()
-            .is_some_and(|old| old.deleted || old.task_id != task.task_id)
-    {
-        return Err(conflict(
-            "annotation target changed or belongs to another task",
-        ));
-    }
-    if task.manual_box_guide_migration.is_some()
-        && current
-            .as_ref()
-            .is_some_and(|old| old.object_group_id.is_some())
-    {
-        return Err(conflict(
-            "canonical skeleton corrections require their disposition target",
-        ));
-    }
+    let expected = current.as_ref().map(|old| old.version);
     let guide = task
         .manual_box_guide_migration
         .as_ref()
@@ -419,14 +362,6 @@ fn plan_review_change(
         })
         .transpose()?;
     if let Some(geometry) = geometry {
-        if current
-            .as_ref()
-            .is_some_and(|old| old.geometry == *geometry)
-        {
-            return Err(conflict(
-                "corrected geometry must differ from persisted work",
-            ));
-        }
         let class = class
             .cloned()
             .or_else(|| current.as_ref().map(|old| old.class_id.clone()))

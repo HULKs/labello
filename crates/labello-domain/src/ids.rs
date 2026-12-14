@@ -90,6 +90,7 @@ macro_rules! id_type {
 id_type!(DatasetId);
 id_type!(ImageId);
 id_type!(TaskId);
+id_type!(TemplateId);
 id_type!(ClassId);
 id_type!(UserId);
 id_type!(AnnotationId);
@@ -110,6 +111,23 @@ impl ImageId {
 }
 
 impl EventId {
+    /// Bind an explicit legacy lease transfer to both assignment IDs. A history
+    /// visit can reference the same source but never carries this receipt.
+    pub fn workspace_transfer(from: &AssignmentId, to: &AssignmentId) -> Self {
+        let pair = serde_json::to_vec(&(from, to)).expect("serializable assignment IDs");
+        Self::new(format!("evt_transfer_{}", blake3::hash(&pair)))
+    }
+
+    pub fn batch_member(&self, index: usize) -> Self {
+        Self::new(format!("{self}_{index}"))
+    }
+
+    pub fn batch_position(&self) -> Option<(&str, usize)> {
+        let (receipt, suffix) = self.as_str().rsplit_once('_')?;
+        let index = suffix.parse::<usize>().ok()?;
+        (index.to_string() == suffix).then_some((receipt, index))
+    }
+
     pub fn generate() -> Self {
         Self::new(format!("evt_{}", uuid::Uuid::now_v7().simple()))
     }
@@ -134,6 +152,10 @@ impl CorrectionId {
 }
 
 impl AssignmentId {
+    pub fn is_workspace_scoped(&self) -> bool {
+        self.as_str().starts_with("tab_")
+    }
+
     pub fn generate() -> Self {
         Self::new(format!("asg_{}", uuid::Uuid::now_v7().simple()))
     }

@@ -7,18 +7,21 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+aide = { version = "=0.15.1", features = ["axum-json", "axum-query"] }
+labello-contract = { path = "../labello-contract" }
 axum.workspace = true
 blake3.workspace = true
 chrono.workspace = true
 futures.workspace = true
 image.workspace = true
-labello-client = { path = "../labello-client" }
+labello-wire = { path = "../labello-wire" }
 labello-domain = { path = "../labello-domain" }
 labello-storage = { path = "../labello-storage" }
 mime_guess.workspace = true
 reqwest.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+serde_path_to_error = "0.1"
 serde_urlencoded.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
@@ -29,7 +32,11 @@ url.workspace = true
 urlencoding.workspace = true
 uuid.workspace = true
 
+schemars = "0.9"
+domain_schema = { package = "schemars", version = "0.8" }
+
 [dev-dependencies]
+reqwest = { workspace = true, features = ["cookies"] }
 blake3.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true

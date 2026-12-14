@@ -111,7 +111,6 @@ fn enforce_ir_limits(
     limits: &ImportLimits,
     diagnostics: &mut Diagnostics,
 ) {
-    let (class_ids, _) = planned_ids(ir, request);
     let checks = [
         (
             ir.images.len() > limits.selected_images,
@@ -124,7 +123,7 @@ fn enforce_ir_limits(
             "selected categories exceed the configured limit",
         ),
         (
-            ir.objects.len() > limits.annotations_total,
+            ir.objects.len() + ir.discarded_objects > limits.annotations_total,
             "annotation_limit",
             "source objects exceed the configured annotation limit",
         ),
@@ -132,11 +131,6 @@ fn enforce_ir_limits(
             ir.images.len().saturating_mul(ir.categories.len()) > limits.coverage_entries,
             "coverage_limit",
             "image-task coverage entries exceed the configured limit",
-        ),
-        (
-            estimated_annotations(ir, request, &class_ids) > limits.annotations_total,
-            "annotation_limit",
-            "output annotations exceed the configured limit",
         ),
     ];
     for (failed, code, summary) in checks {
@@ -198,24 +192,6 @@ fn enforce_ir_limits(
                 None,
             );
         }
-    }
-    let mut per_image = BTreeMap::new();
-    for object in &ir.objects {
-        *per_image.entry(&object.source_image_key).or_insert(0_usize) += 1;
-    }
-    if per_image
-        .values()
-        .any(|count| *count > limits.annotations_per_image)
-    {
-        diagnostics.add(
-            "annotations_per_image_limit",
-            DiagnosticSeverity::Error,
-            "an image exceeds the configured annotation limit",
-            true,
-            false,
-            false,
-            None,
-        );
     }
     if selected_policies(request)
         .into_iter()

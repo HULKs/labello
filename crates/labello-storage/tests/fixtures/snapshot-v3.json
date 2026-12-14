@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 3,
+  "snapshotId": "synthetic",
+  "datasetId": "ds_synthetic",
+  "createdAt": "2026-01-02T03:04:05Z",
+  "includesImageBytes": false,
+  "totalBytes": 484,
+  "files": [
+    {
+      "path": "images-index.json",
+      "byteSize": 53,
+      "blake3": "f6d3e499d95e1c54d7b9bf3c5d8f723a0572b7c587ef3561f10c0e3bb837d220"
+    },
+    {
+      "path": "labello.dataset.toml",
+      "byteSize": 431,
+      "blake3": "3490c51976259d59b7e3c9a191119f0a819e34ace7bb52d11141d3ebcfc7fe41"
+    }
+  ],
+  "imports": []
+}

@@ -1,4 +1,4 @@
-fn canonical_images(ir: &ImportIr) -> StorageResult<BTreeMap<String, Vec<String>>> {
+pub(super) fn canonical_images(ir: &ImportIr) -> StorageResult<BTreeMap<String, Vec<String>>> {
     let mut values: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for image in ir.images.values() {
         values

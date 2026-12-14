@@ -48,6 +48,7 @@ async fn local_admin_login_is_not_found_when_disabled() {
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response_json(response).await["code"], "notFound");
 }
 
 #[tokio::test]
@@ -295,74 +296,6 @@ async fn development_headers_do_not_authenticate() {
 }
 
 #[tokio::test]
-async fn review_actor_ids_must_match_caller_and_retired_route_is_absent() {
-    let temp = tempfile::tempdir().unwrap();
-    let app = router(ApiState::new(temp.path()));
-    create_dataset(&app).await;
-    let timestamp = labello_domain::now().to_rfc3339();
-
-    let review = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/datasets/ds/images/img_1/reviews?assignmentId=asg_1&imageId=img_1&taskId=task_1&kind=review")
-                .header("x-test-user-id", "admin")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({
-                        "reviewId": "rev_1",
-                        "target": {
-                            "targetType": "task",
-                            "task_id": "task_1"
-                        },
-                        "reviewerUserId": "someone_else",
-                        "decision": "approved",
-                        "timestamp": timestamp.clone(),
-                        "comment": null
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let review_status = review.status();
-    let review_body = to_bytes(review.into_body(), usize::MAX).await.unwrap();
-    assert_eq!(
-        review_status,
-        StatusCode::UNAUTHORIZED,
-        "{}",
-        String::from_utf8_lossy(&review_body)
-    );
-
-    let adjudication = app
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/datasets/ds/images/img_1/adjudications?assignmentId=asg_1&imageId=img_1&taskId=task_1&kind=adjudication")
-                .header("x-test-user-id", "admin")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({
-                        "adjudicationId": "adj_1",
-                        "taskId": "task_1",
-                        "annotationIds": [],
-                        "adjudicatorUserId": "someone_else",
-                        "decision": "accept_annotation",
-                        "resolution": "accepted",
-                        "timestamp": timestamp
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(adjudication.status(), StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
 async fn session_survives_state_recreation_and_logout_invalidates_it() {
     let temp = tempfile::tempdir().unwrap();
     let state = ApiState::new(temp.path()).with_session_cookie_secure(false);
@@ -442,6 +375,10 @@ async fn session_survives_state_recreation_and_logout_invalidates_it() {
         .await
         .unwrap();
     assert_eq!(missing_csrf.status(), StatusCode::UNAUTHORIZED);
+    let id = missing_csrf.headers()["x-request-id"].to_str().unwrap().to_owned();
+    let error = response_json(missing_csrf).await;
+    assert_eq!(error["requestId"], id);
+    assert_eq!(error["code"], "csrfFailure");
 
     let wrong_csrf = app
         .clone()
@@ -491,7 +428,10 @@ async fn session_survives_state_recreation_and_logout_invalidates_it() {
     assert!(!cleared.contains("Secure"));
     assert!(cleared.contains("Max-Age=0"));
 
+    // An ended session and a missing cookie are distinct codes, so the client
+    // can say why the user was signed out.
     let expired = app
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/me")
@@ -502,6 +442,17 @@ async fn session_survives_state_recreation_and_logout_invalidates_it() {
         .await
         .unwrap();
     assert_eq!(expired.status(), StatusCode::UNAUTHORIZED);
+    let id = expired.headers()["x-request-id"].to_str().unwrap().to_owned();
+    let error = response_json(expired).await;
+    assert_eq!(error["code"], "sessionExpired");
+    assert_eq!(error["requestId"], id);
+
+    let anonymous = app
+        .oneshot(Request::builder().uri("/me").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response_json(anonymous).await["code"], "unauthenticated");
 }
 
 #[tokio::test]
@@ -557,12 +508,17 @@ async fn legacy_sessions_receive_a_persisted_csrf_token_on_load() {
 async fn oauth_flow_binds_state_to_browser_and_redirects_once_to_valid_return_target() {
     for prefix in ["", "/api", "/labello/api"] {
         for secure in [false, true] {
-            oauth_flow_with_browser_cookie_paths(prefix, secure).await;
+            oauth_flow_with_browser_cookie_paths(prefix, secure, crate::EnrollmentPolicy::Auto).await;
         }
     }
 }
 
-async fn oauth_flow_with_browser_cookie_paths(prefix: &str, secure: bool) {
+#[tokio::test]
+async fn invitation_login_creates_session_without_grants() {
+    oauth_flow_with_browser_cookie_paths("", false, crate::EnrollmentPolicy::Invitation).await;
+}
+
+async fn oauth_flow_with_browser_cookie_paths(prefix: &str, secure: bool, enrollment: crate::EnrollmentPolicy) {
     use reqwest::cookie::CookieStore;
 
     let callback_path = format!("{prefix}/auth/github/callback");
@@ -578,22 +534,12 @@ async fn oauth_flow_with_browser_cookie_paths(prefix: &str, secure: bool) {
     let temp = tempfile::tempdir().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mock_address = listener.local_addr().unwrap();
-    let mock_github = axum::Router::new()
-        .route(
-            "/token",
-            axum::routing::post(|| async { axum::Json(json!({ "access_token": "github-token" })) }),
-        )
-        .route(
-            "/user",
-            axum::routing::get(|| async {
-                axum::Json(json!({ "id": 42, "login": "octocat", "name": "Octo Cat" }))
-            }),
-        );
-    tokio::spawn(async move { axum::serve(listener, mock_github).await.unwrap() });
+    tokio::spawn(crate::handlers::fixtures::serve_github(listener));
 
     let state = ApiState::new(temp.path())
         .with_browser_origins(vec!["https://app.example.com".to_string()])
         .unwrap()
+        .with_enrollment(enrollment)
         .with_session_cookie_secure(secure)
         .with_github_oauth(crate::GithubOAuthConfig {
             client_id: "client".to_string(),
@@ -619,7 +565,7 @@ async fn oauth_flow_with_browser_cookie_paths(prefix: &str, secure: bool) {
     let app = if prefix.is_empty() {
         router(state.clone())
     } else {
-        axum::Router::new().nest(prefix, router(state.clone()))
+        crate::handlers::fixtures::nested(prefix, router(state.clone()))
     };
     let return_to = "https://app.example.com/datasets/ds?tab=review";
     let login = app
@@ -731,6 +677,10 @@ async fn oauth_flow_with_browser_cookie_paths(prefix: &str, secure: bool) {
         .await
         .unwrap();
     assert_eq!(callback.status(), StatusCode::SEE_OTHER);
+    let spec = serde_json::to_value(crate::handlers::openapi_document()).unwrap();
+    let redirect = &spec["paths"]["/auth/github/callback"]["get"]["responses"][callback.status().as_str()];
+    assert_eq!(redirect["headers"]["Location"]["required"], true);
+    assert!(redirect.get("content").is_none());
     assert_eq!(callback.headers()[header::LOCATION], return_to);
     let set_cookies: Vec<_> = callback
         .headers()
@@ -775,11 +725,10 @@ async fn oauth_flow_with_browser_cookie_paths(prefix: &str, secure: bool) {
     let oauth_assignment = metadata
         .role_assignments
         .iter()
-        .find(|assignment| assignment.user_id == labello_domain::UserId::from("github_42"))
-        .unwrap();
+        .find(|assignment| assignment.user_id == labello_domain::UserId::from("github_42"));
     assert_eq!(
-        oauth_assignment.roles,
-        std::collections::BTreeSet::from([labello_domain::DatasetRole::Annotator])
+        oauth_assignment.map(|grant| &grant.roles),
+        (enrollment == crate::EnrollmentPolicy::Auto).then_some(&std::collections::BTreeSet::from([labello_domain::DatasetRole::Annotator]))
     );
     let session_cookie = set_cookies
         .iter()
@@ -858,6 +807,7 @@ async fn credentialed_cors_only_allows_configured_origins() {
         "content-type",
         "x-csrf-token",
         "idempotency-key",
+        "if-none-match",
         "upload-offset",
         "upload-length",
         "digest",
@@ -881,7 +831,7 @@ async fn credentialed_cors_only_allows_configured_origins() {
         .unwrap();
     assert_eq!(
         actual.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS],
-        "x-image-width,x-image-height,x-original-width,x-original-height,x-preview-profile,x-request-id"
+        "x-image-width,x-image-height,x-original-width,x-original-height,x-preview-profile,x-request-id,etag"
     );
 
     let denied = app

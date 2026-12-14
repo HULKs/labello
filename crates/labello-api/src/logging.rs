@@ -3,13 +3,10 @@ use std::time::Instant;
 use axum::{
     body::Body,
     extract::MatchedPath,
-    http::{Method, Request, StatusCode},
-    middleware::Next,
+    http::{HeaderValue, Request, StatusCode},
     response::Response,
 };
 use labello_domain::{Actor, DatasetId};
-use tower_http::request_id::RequestId;
-use tracing::Instrument;
 
 #[derive(Clone)]
 pub(crate) struct FailureDiagnostic {
@@ -29,8 +26,7 @@ pub(crate) fn record_dataset(dataset_id: &DatasetId) {
     }
 }
 
-// Normalize before SetRequestIdLayer so logs and the response always agree.
-pub(crate) async fn normalize_request_id(mut request: Request<Body>, next: Next) -> Response {
+pub(crate) fn normalize_request_id(request: &mut Request<Body>) -> HeaderValue {
     let ids = request.headers().get_all("x-request-id");
     let mut values = ids.iter();
     let valid = values.next().is_some_and(|value| {
@@ -42,22 +38,24 @@ pub(crate) async fn normalize_request_id(mut request: Request<Body>, next: Next)
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(byte))
     }) && values.next().is_none();
     if !valid {
-        request.headers_mut().remove("x-request-id");
+        request.headers_mut().insert(
+            "x-request-id",
+            uuid::Uuid::new_v4().to_string().parse().unwrap(),
+        );
     }
-    next.run(request).await
+    request.headers()["x-request-id"].clone()
 }
 
-pub(crate) async fn observe_response(request: Request<Body>, next: Next) -> Response {
+pub(crate) fn request_span(request: &Request<Body>) -> tracing::Span {
     let route = request
         .extensions()
         .get::<MatchedPath>()
         .map(MatchedPath::as_str)
         .unwrap_or("<unmatched>");
-    let discovery = request.method() == Method::GET && route == "/me";
     let request_id = request
-        .extensions()
-        .get::<RequestId>()
-        .and_then(|id| id.header_value().to_str().ok())
+        .headers()
+        .get("x-request-id")
+        .and_then(|id| id.to_str().ok())
         .unwrap_or("<missing>");
     let method = match request.method().as_str() {
         "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "CONNECT" | "TRACE" => {
@@ -65,69 +63,65 @@ pub(crate) async fn observe_response(request: Request<Body>, next: Next) -> Resp
         }
         _ => "<other>",
     };
-    let span = tracing::info_span!(
+    tracing::info_span!(
         "http.request",
         request_id,
         method,
         route,
         user_id = tracing::field::Empty,
         dataset_id = tracing::field::Empty,
-    );
-    async move {
-        let started = Instant::now();
-        let response = next.run(request).await;
-        let status = response.status();
-        if status.is_client_error() || status.is_server_error() {
-            let diagnostic = response.extensions().get::<FailureDiagnostic>();
-            let error_kind = diagnostic.map_or_else(|| status_kind(status), |item| item.error_kind);
-            let status_code = status.as_u16();
-            if status.is_server_error() && !diagnostic.is_some_and(|item| item.warn) {
-                tracing::error!(
-                    event = "api.error",
-                    error_kind,
-                    status = status_code,
-                    "request failed"
-                );
-            } else if discovery && status == StatusCode::UNAUTHORIZED {
-                tracing::debug!(
-                    event = "api.request.rejected",
-                    error_kind,
-                    status = status_code,
-                    "request rejected"
-                );
-            } else if matches!(
-                status,
-                StatusCode::UNAUTHORIZED
-                    | StatusCode::FORBIDDEN
-                    | StatusCode::PAYLOAD_TOO_LARGE
-                    | StatusCode::TOO_MANY_REQUESTS
-            ) || diagnostic.is_some_and(|item| item.warn)
-            {
-                tracing::warn!(
-                    event = "api.request.rejected",
-                    error_kind,
-                    status = status_code,
-                    "request rejected"
-                );
-            } else {
-                tracing::info!(
-                    event = "api.request.rejected",
-                    error_kind,
-                    status = status_code,
-                    "request rejected"
-                );
-            }
+    )
+}
+
+pub(crate) fn record_response(response: &Response, started: Instant, discovery: bool) {
+    let status = response.status();
+    if status.is_client_error() || status.is_server_error() {
+        let diagnostic = response.extensions().get::<FailureDiagnostic>();
+        let error_kind = diagnostic.map_or_else(|| status_kind(status), |item| item.error_kind);
+        let status_code = status.as_u16();
+        if status.is_server_error() && !diagnostic.is_some_and(|item| item.warn) {
+            tracing::error!(
+                event = "api.error",
+                error_kind,
+                status = status_code,
+                "request failed"
+            );
+        } else if discovery && status == StatusCode::UNAUTHORIZED {
+            tracing::debug!(
+                event = "api.request.rejected",
+                error_kind,
+                status = status_code,
+                "request rejected"
+            );
+        } else if matches!(
+            status,
+            StatusCode::UNAUTHORIZED
+                | StatusCode::FORBIDDEN
+                | StatusCode::PAYLOAD_TOO_LARGE
+                | StatusCode::TOO_MANY_REQUESTS
+        ) || diagnostic.is_some_and(|item| item.warn)
+        {
+            tracing::warn!(
+                event = "api.request.rejected",
+                error_kind,
+                status = status_code,
+                "request rejected"
+            );
+        } else {
+            tracing::info!(
+                event = "api.request.rejected",
+                error_kind,
+                status = status_code,
+                "request rejected"
+            );
         }
-        tracing::info!(
-            event = "http.request.completed",
-            status = status.as_u16(),
-            latency_ms = started.elapsed().as_millis() as u64,
-            "request completed"
-        );
-        response
     }
-    .instrument(span)
-    .await
+    tracing::info!(
+        event = "http.request.completed",
+        status = status.as_u16(),
+        latency_ms = started.elapsed().as_millis() as u64,
+        "request completed"
+    );
 }
 
 fn status_kind(status: StatusCode) -> &'static str {
