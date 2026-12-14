@@ -80,15 +80,15 @@
 	}
 
 	let failedCopy = $state.raw<string[]>([]);
+	const copyIds = $derived(entries.map((entry) => entry.id));
 
-	function copyEntries() {
-		const ids = entries.map((entry) => entry.id);
+	function copyResult(ids: string[]) {
 		const message = discoveries ? copy.discovery.copied : copy.stranded.copied;
-		work.copyStranded(ids, writeClipboard, (ok) => {
+		return (ok: boolean) => {
 			failedCopy = ok ? [] : ids;
 			if (ok) feedback?.toast(message);
 			else feedback?.announce(copy.stranded.copyFailed, 'assertive');
-		});
+		};
 	}
 </script>
 
@@ -176,7 +176,11 @@
 					run={() => selected && work.restoreDiscovery(seen, selected.entry.id, selected.localId)}
 				/>
 			{/if}
-			<OfferedActionButton id="copyMyChanges" variant="primary" run={copyEntries} />
+			<OfferedActionButton
+				id="copyMyChanges"
+				variant="primary"
+				run={() => work.copyStranded(copyIds, writeClipboard, copyResult(copyIds))}
+			/>
 			<OfferedActionButton id="discardMyChanges" run={askToDiscard} />
 		</div>
 		{#if entries.some((entry) => failedCopy.includes(entry.id))}
