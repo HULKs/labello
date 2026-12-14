@@ -21,5 +21,5 @@
 </script>
 
 {#if progress.data}
-	<ProgressTouchline {datasetId} progress={progress.data} />
+	<ProgressTouchline {datasetId} progress={progress.data} failed={progress.isError} />
 {/if}

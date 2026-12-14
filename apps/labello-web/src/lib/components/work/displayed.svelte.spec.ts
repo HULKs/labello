@@ -23,7 +23,7 @@ import WorkWorkspace from './WorkWorkspace.svelte';
 const reads = {
 	schema: { data: decodeDatasetSchema(workbenchSchema), isError: false },
 	capabilities: { data: recordedCapabilities as unknown as CapabilityManifest },
-	progress: { data: undefined }
+	progress: { data: undefined, isError: false }
 };
 
 /** The workspace on a workbench workflow. Images in `held` wait for `release`. */

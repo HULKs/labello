@@ -8,10 +8,12 @@
 
 	let {
 		datasetId,
-		progress
+		progress,
+		failed
 	}: {
 		datasetId: string;
 		progress: DatasetProgress;
+		failed: boolean;
 	} = $props();
 
 	const view = $derived(progressView(progress));
@@ -21,8 +23,8 @@
 {#if view.sample}
 	<Touchline
 		counts={completionCounts(view.sample)}
-		updating={view.updating}
-		unavailable={view.unavailable}
+		updating={view.updating && !failed}
+		unavailable={failed || view.unavailable}
 		progressHref={statsHref(page.shallow?.url ?? page.url, datasetId)}
 		onprogress={(trigger: HTMLElement | null) =>
 			shell.openOverlay({ kind: 'stats', scope: datasetId }, trigger)}

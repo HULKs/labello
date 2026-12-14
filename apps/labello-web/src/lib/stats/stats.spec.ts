@@ -112,6 +112,19 @@ describe('progress', () => {
 		expect(completePercent(sample({ indexedImages: 0, completeImages: 0 }))).toBeNull();
 	});
 
+	it('floors only the final percentage, including exact whole percent boundaries', () => {
+		for (const [completeImages, indexedImages, percent] of [
+			[29, 50, 58],
+			[57, 100, 57],
+			[1, 201, 0],
+			[2, 3, 66],
+			[49, 50, 98],
+			[50, 50, 100]
+		] as const) {
+			expect(completePercent(sample({ completeImages, indexedImages }))).toBe(percent);
+		}
+	});
+
 	it('orders last blockers by images and drops empty workflows', () => {
 		const rows = blockerRows(sample(), (id) => id.split(':')[1] ?? id);
 		expect(rows.map((row) => [row.name, row.images])).toEqual([

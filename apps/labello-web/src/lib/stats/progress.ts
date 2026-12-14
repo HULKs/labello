@@ -50,7 +50,7 @@ export function completionCounts(sample: ProgressSample): CompletionCounts {
 /** Whole percent of fully labeled images, hidden when either count is zero (docs/api.md). */
 export function completePercent(sample: ProgressSample): number | null {
 	if (!sample.completeImages || !sample.indexedImages) return null;
-	return Math.floor((sample.completeImages / sample.indexedImages) * 100);
+	return Math.floor((sample.completeImages * 100) / sample.indexedImages);
 }
 
 export interface BlockerRow extends ActionCounts {

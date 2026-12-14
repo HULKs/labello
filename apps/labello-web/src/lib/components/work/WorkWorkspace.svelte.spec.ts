@@ -40,7 +40,7 @@ const reads = {
 		isError: false
 	},
 	capabilities: { data: recordedCapabilities as unknown as CapabilityManifest },
-	progress: { data: undefined }
+	progress: { data: undefined, isError: false }
 };
 
 const boxHandles = () => page.getByTestId('box-handles');
@@ -444,6 +444,26 @@ describe('work workspace', () => {
 		expect(work.stranded.map((entry) => entry.id)).toEqual(['b']);
 		await vi.waitFor(() => expect([...drafts.records.keys()]).toEqual(['key-b']));
 		await expect.element(panel.getByText(/Left 41\.0%/)).toBeVisible();
+	});
+
+	it('removes settled revisions from a discard question and never substitutes a new arrival', async () => {
+		const { work } = await mount('otherTab');
+		await expect.element(page.getByRole('heading', { name: copy.takeover.title })).toBeVisible();
+		const a = earlier('a', 0.39);
+		const b = earlier('b', 0.41);
+		const c = earlier('c', 0.42);
+		work.stranded = [a, b];
+		const panel = page.getByTestId('stranded-changes');
+		await panel.getByRole('button', { name: 'Discard my changes' }).click();
+		const list = page.getByTestId('discard-list');
+		await expect.element(list).toBeVisible();
+		work.stranded = [b, c];
+		await expect.element(list.getByText(/Left 39\.0%/)).not.toBeInTheDocument();
+		await expect.element(list.getByText(/Left 41\.0%/)).toBeVisible();
+		await expect.element(list.getByText(/Left 42\.0%/)).not.toBeInTheDocument();
+		work.stranded = [c];
+		await expect.element(list).not.toBeInTheDocument();
+		await expect.element(panel.getByText(/Left 42\.0%/)).toBeVisible();
 	});
 
 	it('lists a row below the fold in the discard confirmation, and Keep them discards nothing', async () => {

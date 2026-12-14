@@ -240,8 +240,10 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   the values stay selectable for manual copying. **Discard my
   changes**, from the panel or command search, first opens a confirmation
   listing every entry it covers with its values, as they were when it
-  opened; confirming deletes exactly those revisions. Entries that arrive
-  meanwhile are named in the dialog and kept. Copy copies the entries
+  opened. Confirming deletes exactly those revisions. Entries that arrive
+  meanwhile are named in the dialog and kept. If another tab settles a
+  listed revision, it disappears from the question. The question closes
+  when none of the original entries remain. Copy copies the entries
   listed when it runs. If the scan fails, **Couldn’t
   check this device for earlier changes** offers **Check this device
   again** or **Continue without them**; until one succeeds or is chosen,
@@ -257,6 +259,14 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   workspace closed or access changed. It cannot change a new visit or
   delete a newer edit. A write that finishes after the receipt also
   clears its synced copy. Retries skip edits already saved to the server.
+  Tabs with BroadcastChannel announce device commits and removals by owner,
+  lease key and revision. Draft contents stay in IndexedDB. A matching
+  commit on a different lease rechecks the displayed object's records,
+  including when it lands during or after the first scan. When a later
+  write already replaced the saved revision, the matching server receipt
+  still retires that earlier entry across tabs. A receipt naming a different
+  save cannot retire the edit. Without cross-tab notifications, claim and
+  redisplay still check the device.
   Leaving the workflow waits for a save or confirmation in
   flight, then continues. Leaving gives the assignment up, so it asks first
   while the server lacks an edit (even one this device holds), a draft
@@ -352,8 +362,9 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   visit to go back to stay open. While waiting or during a connection outage,
   every pass stays open and opening it still asks the server. The read is
   refreshed on entry, by `datasetChanged`, by **Check again**, and every 30 s
-  while no item is on screen. It never claims and never resets the queue
-  dwell.
+  while no item is on screen. A refresh also replaces a pending first read
+  so an older answer cannot lock a newly available pass. The availability
+  read never claims and never resets the queue dwell.
 - **Reservation depth.** Annotate and Review read `preloadQueueSize` from
   the dataset schema on entry, on `datasetChanged` and every 30 seconds.
   The coordinator keeps the nearest reservations in order, returns surplus
@@ -417,7 +428,9 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   Images with three or more workflows left share one segment. Unreadable
   histories and images with no enabled workflow have separate segments.
   The rail and its popover mark a previous sample as updating during a
-  scan and out of date after a failed scan.
+  scan and out of date after a failed scan or an unsuccessful refresh.
+  On short screens **Open progress** stays in view while Page Up and
+  Page Down scroll the counts.
   Inspect, Annotate, Review and the Progress tab retry
   incomplete scans every two seconds, even if a completion event arrived
   before the first response. A ready result or access denial stops polling.
@@ -801,8 +814,10 @@ signs, encoded once.
 - **Progress** leads with whole images: “N of M images fully labeled” from
   `GET /datasets/:id/progress`, the workflows-left histogram, images outside
   full coverage or with unreadable history, and the last workflow per image
-  split by next action, each row linking to Inspect. A separate sortable table
-  shows completed and eligible image–workflow pairs and the server's share for
+  split by next action, each row linking to Inspect. The whole-image percentage
+  rounds down to the nearest integer and is hidden when either count is zero.
+  A separate sortable table shows completed and eligible image–workflow
+  pairs and the server's share for
   each workflow. A missing share means nothing is eligible. Individual
   image links and paging follow the breakdowns. A running scan
   keeps the previous sample and says “Updating image counts”; the view polls

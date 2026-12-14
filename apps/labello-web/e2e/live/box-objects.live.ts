@@ -59,6 +59,54 @@ test('acquires, displays and confirms a real box object across a stale revision'
 	});
 });
 
+test('a late initial availability answer cannot lock Overview after the last Object', async ({
+	page
+}) => {
+	await signIn(page);
+	const datasetId = uniqueDataset('late-availability');
+	await seedOneObject(page, datasetId);
+	let resume!: () => void;
+	const release = new Promise<void>((done) => (resume = done));
+	let received!: (closed: boolean) => void;
+	const initial = new Promise<boolean>((done) => (received = done));
+	const availability = '**/work-availability?kind=annotation';
+	await page.route(
+		availability,
+		async (route) => {
+			const response = await route.fetch();
+			const { passes } = (await response.json()) as {
+				passes: { pass: string; reason?: string }[];
+			};
+			received(passes.some((pass) => pass.pass === 'overview' && pass.reason === 'objectsPending'));
+			await release;
+			await route.fulfill({ response });
+		},
+		{ times: 1 }
+	);
+	try {
+		await page.goto(`/datasets/${datasetId}/annotate?workflow=${taskId}`);
+		await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
+		await expect(page.getByTestId('box-handles')).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
+		expect(await initial).toBe(true);
+		// The stream refresh reaches the dataset while availability is still outstanding.
+		const refreshed = page.waitForResponse(`**/api/datasets/${datasetId}`);
+		await page.getByRole('button', { name: 'Confirm & next' }).click();
+		await expect(page.getByRole('heading', { name: 'No objects need confirming' })).toBeVisible();
+		await refreshed;
+	} finally {
+		resume();
+		await page.unrouteAll({ behavior: 'wait' });
+	}
+	const overview = page.getByRole('link', { name: 'Ball boxes, Overview' });
+	await expect(overview).toHaveAttribute('href', /pass=overview/);
+	await overview.click();
+	await expect(page.getByRole('button', { name: /Submit & next/ })).toHaveAttribute(
+		'aria-disabled',
+		'false'
+	);
+});
+
 test('shows the real Data Saver preview and swaps in original detail without moving the view', async ({
 	page
 }) => {

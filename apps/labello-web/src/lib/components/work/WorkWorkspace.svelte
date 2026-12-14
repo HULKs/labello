@@ -283,6 +283,24 @@
 	let showSuppressed = $state(false);
 	let newClass = $state<string | undefined>();
 
+	/** A resize can wrap the notice actions after the browser scrolled to the focused one. */
+	function keepNoticeFocusVisible(panel: HTMLElement) {
+		const reveal = () => {
+			panel
+				.querySelector<HTMLElement>(':focus')
+				?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+		};
+		const observer = new ResizeObserver(reveal);
+		observer.observe(panel);
+		panel.addEventListener('focusin', reveal);
+		return {
+			destroy() {
+				observer.disconnect();
+				panel.removeEventListener('focusin', reveal);
+			}
+		};
+	}
+
 	/**
 	 * The server can display the next assignment before its preview decodes.
 	 * Keep the last decoded picture and its geometry together, without input,
@@ -1176,7 +1194,7 @@
 	data-kind={kind}
 >
 	{#if data.progress.data}
-		<ProgressTouchline {datasetId} progress={data.progress.data} />
+		<ProgressTouchline {datasetId} progress={data.progress.data} failed={data.progress.isError} />
 	{/if}
 	<div class="flex min-h-0 flex-1">
 		{#if wide.current && !workflowCollapsed && selection}
@@ -1193,6 +1211,8 @@
 			<!-- Equal side tracks keep the heading on the image axis even when the tool counts differ. -->
 			<div
 				class="work-image-bar flex min-h-14 shrink-0 flex-wrap items-center justify-between border-b border-lb-rule bg-lb-surface px-1 py-1 sm:grid sm:grid-cols-[11rem_minmax(0,1fr)_11rem] sm:px-2 sm:py-0 [&_button]:relative [&_button]:z-10"
+				class:withNotices={!!readOnly ||
+					work.stranded.some((entry) => sameSelection(selection, entry.selection))}
 				data-testid="image-bar"
 			>
 				{#if selection}
@@ -1372,28 +1392,37 @@
 						data-image={(surface?.item ?? shown)?.imageId}
 						aria-busy={held ? 'true' : undefined}
 					>
-						<StrandedChanges {work} {selection} {seen} />
-						{#if readOnly}
-							<div class="border-b border-lb-rule bg-lb-surface px-4 py-3">
-								<OutcomeNotice
-									state="pending"
-									title={copy.takeover.title}
-									body={readOnly.takeover.kind === 'lost' ? copy.takeover.lost : copy.takeover.body}
-								>
-									{#snippet actions()}
-										<OfferedActionButton
-											id="takeOver"
-											variant="primary"
-											busy={readOnly.takeover.kind === 'sending'}
-											run={() => target && work.takeOver(target)}
-										/>
-										<OfferedActionButton id="checkForWork" run={() => work.checkAgain(selection)} />
-									{/snippet}
-								</OutcomeNotice>
-							</div>
-						{:else if !surface && claimed && !claimed.displayed}
-							<p role="status" class="px-4 py-3 text-lb-muted">{copy.opening}</p>
-						{/if}
+						<!-- Recovery and takeover share one scroll area. The image and decisions
+						     remain usable without copying or discarding an earlier draft. -->
+						<div class="work-notices" use:keepNoticeFocusVisible>
+							<StrandedChanges {work} {selection} {seen} />
+							{#if readOnly}
+								<div class="border-b border-lb-rule bg-lb-surface px-4 py-3">
+									<OutcomeNotice
+										state="pending"
+										title={copy.takeover.title}
+										body={readOnly.takeover.kind === 'lost'
+											? copy.takeover.lost
+											: copy.takeover.body}
+									>
+										{#snippet actions()}
+											<OfferedActionButton
+												id="takeOver"
+												variant="primary"
+												busy={readOnly.takeover.kind === 'sending'}
+												run={() => target && work.takeOver(target)}
+											/>
+											<OfferedActionButton
+												id="checkForWork"
+												run={() => work.checkAgain(selection)}
+											/>
+										{/snippet}
+									</OutcomeNotice>
+								</div>
+							{:else if !surface && claimed && !claimed.displayed}
+								<p role="status" class="px-4 py-3 text-lb-muted">{copy.opening}</p>
+							{/if}
+						</div>
 						{#if surface}
 							<!-- Comparing covers the editor, which keeps its undo history but takes no input. -->
 							<div class="relative flex min-h-0 flex-1 flex-col">
@@ -1636,6 +1665,14 @@
 {/if}
 
 <style>
+	.work-notices {
+		flex: none;
+		max-height: 50%;
+		overflow-y: auto;
+		scroll-padding: 4px;
+		scrollbar-width: thin;
+	}
+
 	/* Warnings can stack across failures. Limit them independently of the tools. */
 	.work-feedback {
 		max-height: max(56px, 100dvh - 24rem);
@@ -1660,6 +1697,11 @@
 			max-height: calc(100% - 48px);
 			overflow-y: auto;
 			scrollbar-width: thin;
+		}
+
+		/* Keep one touch target each for recovery and the canvas. */
+		.work-image-bar.withNotices {
+			max-height: max(48px, 100% - 112px);
 		}
 
 		.work-image-bar :global(button),

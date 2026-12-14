@@ -30,7 +30,7 @@ async function value<T>(pending: Promise<ApiResult<T>>): Promise<T> {
 export interface WorkspaceReads {
 	schema: { readonly data: DatasetSchema | undefined; readonly isError: boolean };
 	capabilities: { readonly data: CapabilityManifest | undefined };
-	progress: { readonly data: DatasetProgress | null | undefined };
+	progress: { readonly data: DatasetProgress | null | undefined; readonly isError: boolean };
 	/** Server-sampled focus for this account and dataset. */
 	focus?: {
 		readonly data: StatisticsSummary | null | undefined;
@@ -97,8 +97,12 @@ export function datasetQueries(
 	// Expiring leases send no event, so the picker also rechecks on a bounded cadence.
 	const availability = createQuery(() => ({
 		queryKey: [...queryKeys.dataset(owner(), datasetId()), 'work-availability', kind()],
-		queryFn: ({ signal }): Promise<WorkAvailability> =>
+		// With no cached value, invalidation joins the first request. Use an
+		// explicit empty sample so an event can supersede an obsolete pass lock.
+		initialData: null,
+		queryFn: ({ signal }): Promise<WorkAvailability | null> =>
 			value(api.workAvailability(datasetId(), kind(), signal)),
+		select: (sample) => sample ?? undefined,
 		enabled: !!owner() && !!datasetId(),
 		refetchOnMount: 'always' as const,
 		refetchInterval: picking() ? availabilityInterval : (false as const),

@@ -321,7 +321,7 @@ test('the header keeps an outage sample only until membership is denied', async 
 	await expect(streak).toBeVisible();
 });
 
-for (const mode of ['inspect', 'review']) {
+for (const mode of ['inspect', 'annotate', 'review']) {
 	test(`fresh progress restores the ${mode} rail after closing Statistics`, async ({ page }) => {
 		const id = uniqueDataset('rail-recovery');
 		await signInAndSeed(page, id);
@@ -344,6 +344,21 @@ for (const mode of ['inspect', 'review']) {
 			});
 			await (await read).finished();
 		};
+		// During a transport outage the last authorized sample stays visible but is stale.
+		await page.route(progress, (route) => route.fulfill({ status: 503, json: {} }));
+		await refresh(503);
+		await expect(rail).toHaveAccessibleName(/Image counts are out of date/);
+		await page.setViewportSize({ width: 320, height: 320 });
+		await rail.press('Enter');
+		await expect(page.getByText('Image counts are out of date', { exact: true })).toBeVisible();
+		const link = page.getByRole('link', { name: 'Open progress', exact: true });
+		await expect(link).toBeFocused();
+		await expect(link).toBeInViewport({ ratio: 1 });
+		await page.keyboard.press('PageDown');
+		await page.keyboard.press('Escape');
+		await expect(rail).toBeFocused();
+		await expect(rail).toBeInViewport();
+		await page.unroute(progress);
 		// Isolate recovery by progress alone. The closed dialog never retries its summary.
 		await page.route('**/api/datasets/' + id + '/stats/me', (route) =>
 			route.fulfill({ status: 503, json: {} })
@@ -356,6 +371,7 @@ for (const mode of ['inspect', 'review']) {
 		}
 		await refresh(200);
 		await expect(rail).toBeVisible({ timeout: 15_000 });
+		await expect(rail).not.toHaveAccessibleName(/Image counts are out of date/);
 		await expect(dialog).toHaveCount(0);
 	});
 }
