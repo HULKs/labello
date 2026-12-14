@@ -53,7 +53,8 @@ test.describe('inspect', () => {
 
 	test('rechecks the current grid generation on stream resync', async ({ page }) => {
 		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
-		await expect(count(page)).toHaveText('96 images');
+		// Initial navigation includes the cold Vite module graph. Time the resync separately.
+		await expect(count(page)).toHaveText('96 images', { timeout: 15_000 });
 		await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
 		const check = page.waitForRequest(
 			(request) => {
@@ -166,6 +167,8 @@ test.describe('inspect', () => {
 		await expect(tile).toBeVisible();
 		await tile.click();
 		await expect(detail(page)).toBeVisible();
+		// The preview can paint while the image's history entry is still pending.
+		await expect(page).toHaveURL(/image=img-0101/);
 		await page.goBack();
 		await expect(detail(page)).toHaveCount(0);
 		await expect(tile).toBeInViewport();
