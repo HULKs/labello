@@ -65,14 +65,15 @@ const reads = [
 /**
  * Members called by the editor and the shell's lifecycle rather than by an
  * activation: a local edit (autosave follows), the navigation, unload and
- * sign-out barriers, and the page going away or coming back, which only moves
- * items nobody has seen. They are not workflow decisions.
+ * sign-out barriers, and changes to queue depth or page visibility. Queue
+ * maintenance can request or return unseen items without making any decision.
  */
 const direct = [
 	'edit',
 	'settle',
 	'saveBarrier',
 	'prepareSessionChange',
+	'resizeQueue',
 	'pageHidden',
 	'pageRestored'
 ] as const;
