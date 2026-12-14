@@ -55,10 +55,10 @@ const proposal = (x: number): WorkContent => ({
 });
 
 const lost: ApiResult<never> = { ok: false, failure: { kind: 'unreachable' } };
-const committed: ApiResult<AnnotationCommandOutcome> = {
+const committed = ({ operationId }: AnnotationCommand): ApiResult<AnnotationCommandOutcome> => ({
 	ok: true,
-	value: { outcome: 'committed' } as AnnotationCommandOutcome
-};
+	value: { outcome: 'committed', receipt: { operationId, eventId: 'saved' } }
+});
 
 async function open(
 	kind: 'annotation' | 'review' = 'review',
@@ -94,7 +94,7 @@ async function open(
 		const prepared = answers.shift()?.(body);
 		if (prepared) return prepared;
 		if (body.intent.kind === 'skip') server.done = true;
-		return committed;
+		return committed(body);
 	};
 	const api = {
 		openWorkspace: () => ok({ workspaceToken: 'tab' }),
@@ -299,10 +299,7 @@ describe('skipping keeps a reviewer’s proposal (REV-18)', () => {
 		work.decide(seen(), { kind: 'skip' });
 		await vi.waitFor(() => expect(confirmation()).toBe('unsaved'));
 		work.edit(seen(), proposal(0.4));
-		answers.push(
-			() => committed,
-			() => ({ ok: false, failure: { kind: 'unexpected', status: 422 } })
-		);
+		answers.push(committed, () => ({ ok: false, failure: { kind: 'unexpected', status: 422 } }));
 		work.retrySave(seen());
 		await work.settle();
 		expect(sent[1]).toEqual(sent[0]);

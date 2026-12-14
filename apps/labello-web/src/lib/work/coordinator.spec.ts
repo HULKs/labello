@@ -638,11 +638,39 @@ describe('work coordinator: device drafts and saves', () => {
 		expect(save?.intent).toEqual({ kind: 'saveDraft', draft: { kind: 'object', geometry: moved } });
 	});
 
+	it('keeps the active edit when a receipt names a different save', async () => {
+		const api = scenarioApi('claimed');
+		const time = manualTime();
+		const { work, store } = coordinator(
+			{
+				...api,
+				async workCommand(body) {
+					const result = await api.workCommand(body);
+					if (result.ok && result.value.outcome === 'committed')
+						result.value.receipt.operationId = 'another-save';
+					return result;
+				}
+			},
+			{ scheduler: time.scheduler }
+		);
+		begin(work);
+		await ready(work);
+		work.edit(shown(work), moved);
+		await vi.waitFor(() => expect(saveState(work.draft)).toBe('device'));
+		time.fire(serverSaveDelay);
+		await vi.waitFor(() => expect(work.draft?.serverStatus).toBe('failed'));
+		expect(work.draft?.serverSequence).toBe(0);
+		expect(contentOf(store.get(key()))).toEqual(moved);
+		expect(work.leavingLosesInput).toBe(true);
+	});
+
 	it('records a late acknowledgement without replacing newer edits', async () => {
 		const seen: Request[] = [];
 		const controls = createScenarioControls();
 		const time = manualTime();
-		const { work } = coordinator(scenarioApi('claimed', seen, controls), {
+		const post = vi.fn<LeaseChannel['post']>();
+		const { work, store } = coordinator(scenarioApi('claimed', seen, controls), {
+			channel: () => ({ post, listen: vi.fn() }),
 			scheduler: time.scheduler
 		});
 		begin(work);
@@ -651,11 +679,22 @@ describe('work coordinator: device drafts and saves', () => {
 		work.edit(shown(work), moved);
 		time.fire(serverSaveDelay);
 		await vi.waitFor(() => expect(controls.committedSaves()).toBe(1));
+		const firstWrite = store.get(key())!;
 		work.edit(shown(work), movedAgain);
 		await vi.waitFor(() => expect(saveState(work.draft)).toBe('device'));
+		const secondWrite = store.get(key())!;
+		expect(secondWrite.revision).not.toBe(firstWrite.revision);
 		controls.holdSaves = false;
 		controls.releaseSaves();
 		await vi.waitFor(() => expect(work.draft?.serverSequence).toBe(1));
+		// A sibling can still be showing the earlier write after this slot was replaced.
+		expect(post).toHaveBeenCalledWith({
+			type: 'draftRemoved',
+			...firstWrite.owner,
+			key: firstWrite.key,
+			revision: firstWrite.revision
+		});
+		expect(store.get(key())).toEqual(secondWrite);
 		expect(work.draft?.local).toEqual(movedAgain);
 		expect(saveState(work.draft)).toBe('device');
 		expect(time.fire(serverSaveDelay)).toBeGreaterThan(0);
@@ -1276,6 +1315,61 @@ describe('work coordinator: no edit is lost or silently overwritten (review regr
 		expect(store.get(key())).toEqual(newer);
 	});
 
+	it.each(['reading', 'visible', 'failed'])(
+		'checks a sibling’s late device commit while recovery is %s',
+		async (phase) => {
+			let receive!: Parameters<LeaseChannel['listen']>[0];
+			const { work, store } = coordinator(scenarioApi('claimed'), {
+				channel: () => ({ post: vi.fn(), listen: (listener) => (receive = listener) })
+			});
+			const earlier = stored(thirtyEight, { generation: '7' });
+			const notice = {
+				type: 'draftStored' as const,
+				origin,
+				userId: owner,
+				key: earlier.key,
+				revision: earlier.revision
+			};
+			const publish = () => {
+				store.records.set(earlier.key, earlier);
+				receive(notice);
+			};
+			if (phase === 'reading') {
+				const scan = store.others.bind(store);
+				vi.spyOn(store, 'others').mockImplementationOnce(async (slot) => {
+					const found = await scan(slot);
+					publish();
+					return found;
+				});
+			}
+			begin(work);
+			await ready(work);
+			if (phase !== 'reading') {
+				receive({ ...notice, origin: 'https://other.invalid' });
+				receive({ ...notice, userId: 'other' });
+				receive({ ...notice, key: key('another-image') });
+				receive({ ...notice, key: key() });
+				expect(work.draft?.recovery).toBe('done');
+				if (phase === 'failed') store.fail('others');
+				publish();
+				expect(work.draft?.recovery).toBe('scanning');
+				if (phase === 'failed') {
+					await vi.waitFor(() => expect(work.draft?.recovery).toBe('failed'));
+					expect(work.leavingLosesInput).toBe(true);
+					work.retryRecovery(shown(work));
+				}
+				await ready(work);
+			}
+			expect(work.stranded.map((entry) => entry.geometry)).toEqual([thirtyEight]);
+			expect(work.draft?.local).toEqual(original);
+			expect(store.calls.filter((call) => call === 'others')).toHaveLength(
+				phase === 'failed' ? 3 : 2
+			);
+			expect(work.leavingLosesInput).toBe(true);
+			expect(work.hasUnsavedInput).toBe(false);
+		}
+	);
+
 	it('never adopts a device draft another assignment of the same object left behind', async () => {
 		const store = new MemoryDrafts();
 		// Saved on the device (38 %) under an assignment that was released since.
@@ -1307,6 +1401,53 @@ describe('work coordinator: no edit is lost or silently overwritten (review regr
 		await vi.waitFor(() => expect(store.get(key())).toBeUndefined());
 		expect(store.get(earlier.key)).toEqual(earlier);
 	});
+
+	it.each(['reading', 'visible', 'suspended'])(
+		'retires a sibling’s exact saved revision while recovery is %s',
+		async (phase) => {
+			let receive!: Parameters<LeaseChannel['listen']>[0];
+			const { work, store } = coordinator(scenarioApi('claimed'), {
+				channel: () => ({ post: vi.fn(), listen: (listener) => (receive = listener) })
+			});
+			const earlier = stored(thirtyEight, { generation: '7' });
+			const other = stored(thirtyNine, { generation: '8' });
+			store.records.set(earlier.key, earlier);
+			store.records.set(other.key, other);
+			const removed = {
+				type: 'draftRemoved' as const,
+				origin,
+				userId: owner,
+				key: earlier.key,
+				revision: earlier.revision
+			};
+			const retire = async () => {
+				await store.remove(earlier.key, earlier.revision);
+				receive(removed);
+			};
+			if (phase === 'reading') {
+				const scan = store.others.bind(store);
+				vi.spyOn(store, 'others').mockImplementationOnce(async (slot) => {
+					const found = await scan(slot);
+					await retire();
+					return found;
+				});
+			}
+			begin(work);
+			await ready(work);
+			if (phase !== 'reading') {
+				receive({ ...removed, origin: 'https://other.invalid' });
+				receive({ ...removed, userId: 'other' });
+				receive({ ...removed, revision: 'older' });
+				expect(work.stranded).toHaveLength(2);
+				if (phase === 'suspended') work.suspend();
+				await retire();
+				if (phase === 'suspended') work.follow(scenarioSelection, owner);
+			}
+			expect(work.stranded.map((entry) => entry.geometry)).toEqual([thirtyNine]);
+			expect(store.get(other.key)).toEqual(other);
+			expect(work.hasUnsavedInput).toBe(false);
+		}
+	);
 
 	it('never adopts a device draft of another object on the same image', async () => {
 		const store = new MemoryDrafts();
@@ -1394,7 +1535,20 @@ describe('work coordinator: no edit is lost or silently overwritten (review regr
 			if (action === 'copy early') first.copyStranded(ids, () => Promise.resolve());
 			release();
 			await vi.waitFor(() => expect(first.busy).toBe(false));
-			if (action === 'discard') first.discardStranded(ids);
+			// The active sibling finished its first scan before either write landed.
+			await ready(second);
+			const latest = store.get(key())!;
+			const matching = () =>
+				second.stranded.filter((entry) => entry.device?.revision === latest.revision);
+			expect(matching().map((entry) => entry.geometry)).toEqual([
+				action === 'discard early' ? twenty : thirtyNine
+			]);
+			expect(second.draft?.local).toEqual(original);
+			expect(second.leavingLosesInput).toBe(true);
+			if (action === 'discard') {
+				first.discardStranded(ids);
+				await vi.waitFor(() => expect(matching()).toHaveLength(0));
+			}
 			const keep = !action.startsWith('discard');
 			expect(first.hasUnsavedInput).toBe(false);
 			first.takeOver(shown(first)!);

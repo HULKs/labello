@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { LabelloApi } from '#lib/api/client.js';
-import type { AcquireWorkspaceItem, QueueBoundary, WorkspaceItem } from '#lib/api/contract.js';
+import type {
+	AcquireWorkspaceItem,
+	AnnotationCommand,
+	QueueBoundary,
+	WorkspaceItem
+} from '#lib/api/contract.js';
 import { recordedWork } from '#lib/dev/fixtures.js';
 import { MemoryDrafts } from '#lib/test/memory-drafts.js';
 import { baselineOf } from './content.js';
@@ -137,11 +142,12 @@ async function open(
 			if (options.displayed) return new Promise(() => {});
 			return ok({ workflows: [], exhausted: false, continueWithOtherWorkflows: false });
 		},
-		workCommand: (body: {
-			intent: { kind: string };
-			nextReservation?: { assignmentId: string };
-		}) => {
-			if (body.intent.kind === 'saveDraft') return ok({ outcome: 'committed' });
+		workCommand: (body: AnnotationCommand) => {
+			if (body.intent.kind === 'saveDraft')
+				return ok({
+					outcome: 'committed',
+					receipt: { operationId: body.operationId, eventId: 'saved' }
+				});
 			if (options.displayed) log.push('next ' + body.nextReservation?.assignmentId);
 			at = !at && options.promote ? options.promote : pending[0]!;
 			const index = pending.indexOf(at);

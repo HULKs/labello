@@ -20,6 +20,7 @@ import {
 	compareGenerations,
 	draftKey,
 	draftSchema,
+	objectKeyBounds,
 	payloadContent,
 	payloadFor,
 	type DraftRecord,
@@ -290,9 +291,18 @@ interface LeaseNotice {
 	previousAssignmentId: string;
 }
 
+/** The device key identifies a lease. Its revision identifies just one write. */
+type DraftNotice = DraftSlot['owner'] & {
+	type: 'draftStored' | 'draftRemoved';
+	key: string;
+	revision: string;
+};
+
+type WorkNotice = LeaseNotice | DraftNotice;
+
 export interface LeaseChannel {
-	post(notice: LeaseNotice): void;
-	listen(receive: (notice: LeaseNotice) => void): void;
+	post(notice: WorkNotice): void;
+	listen(receive: (notice: WorkNotice) => void): void;
 }
 
 function browserChannel(): LeaseChannel | undefined {
@@ -302,11 +312,15 @@ function browserChannel(): LeaseChannel | undefined {
 		post: (notice) => channel.postMessage(notice),
 		listen: (receive) => {
 			channel.onmessage = (event: MessageEvent<unknown>) => {
-				const notice = event.data as Partial<LeaseNotice> | null;
+				const notice = event.data as Partial<WorkNotice> | null;
+				if (typeof notice?.origin !== 'string' || typeof notice.userId !== 'string') return;
+				if (notice.type === 'draftRemoved' || notice.type === 'draftStored') {
+					if (typeof notice.key === 'string' && typeof notice.revision === 'string')
+						receive(notice as DraftNotice);
+					return;
+				}
 				if (
-					notice?.type === 'leaseTaken' &&
-					typeof notice.origin === 'string' &&
-					typeof notice.userId === 'string' &&
+					notice.type === 'leaseTaken' &&
 					typeof notice.assignmentId === 'string' &&
 					typeof notice.previousAssignmentId === 'string' &&
 					typeof notice.generation === 'string' &&
@@ -336,6 +350,8 @@ interface Current {
 	/** Bound when the item opens, even if a different account is active when a receipt arrives. */
 	slot?: DraftSlot;
 	writing?: { sequence: number; revision: string };
+	/** Device changes committed after the cursor took its snapshot. */
+	scan?: { removed: Set<string>; changed: boolean };
 	stranded?: { sequence: number; id: string };
 	discoveryAttempt?: DiscoveryAttempt;
 	discoveryReceipt?: string;
@@ -361,6 +377,8 @@ interface Pending {
 	body: AnnotationCommand;
 	sequence: number;
 	geometry: WorkContent;
+	/** Other tabs may still list this revision after the device slot advances. */
+	deviceRevision?: string;
 }
 
 type Opening = Pick<WorkspaceItem, 'assignmentId' | 'imageId'>;
@@ -503,6 +521,8 @@ export class WorkCoordinator {
 	#settled = new Set<string>();
 	#strands = 0;
 	#writes = 0;
+	/** Invalidates an optimistic empty read of a reservation before promotion. */
+	#deviceChanges = 0;
 
 	#owner = $state.raw<string | undefined>();
 	#session = 0;
@@ -562,7 +582,7 @@ export class WorkCoordinator {
 		this.#origin = options.origin ?? globalThis.location?.origin ?? 'unknown-origin';
 		this.#now = options.now ?? Date.now;
 		this.#channel = (options.channel ?? browserChannel)();
-		this.#channel?.listen((notice) => this.#leaseTakenElsewhere(notice));
+		this.#channel?.listen((notice) => this.#receiveNotice(notice));
 	}
 
 	get selection(): WorkflowSelection | undefined {
@@ -1308,11 +1328,8 @@ export class WorkCoordinator {
 			for (const [current, queued] of this.#queuedWrites) {
 				if (queued.revision === revision) this.#queuedWrites.delete(current);
 			}
-			void this.#store()
-				.remove(key, revision)
-				.catch(() => {
-					// Still on the device: offered again when the object opens later.
-				});
+			if (this.#owner)
+				void this.#removeRecord({ origin: this.#origin, userId: this.#owner }, key, revision);
 		}
 	}
 
@@ -1612,21 +1629,34 @@ export class WorkCoordinator {
 	async #recover(current: Current): Promise<void> {
 		const slot = current.slot;
 		const draft = this.draft;
-		if (!slot || !draft) return;
+		if (!slot || !draft || this.#current !== current) return;
 		let found: RecoverableDraft[];
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- scoped to this read, never rendered
+		const scan = { removed: new Set<string>(), changed: false };
+		current.scan = scan;
 		try {
-			found = await this.#store().others(slot);
+			do {
+				scan.changed = false;
+				found = await this.#store().others(slot);
+			} while (scan.changed && this.#current === current);
 		} catch {
 			// Fail closed: confirming waits for a scan or the user's explicit choice.
 			if (this.#current === current && draft.recovery !== 'skipped') draft.recovery = 'failed';
 			return;
+		} finally {
+			current.scan = undefined;
 		}
 		if (this.#current !== current) return;
 		if (draft.recovery !== 'skipped') draft.recovery = 'done';
 		const server = this.draft?.server;
 		const fresh = found.filter((record) => {
 			const id = deviceEntryId(record);
-			if (this.#settled.has(id) || this.stranded.some((entry) => entry.id === id)) return false;
+			if (
+				scan.removed.has(id) ||
+				this.#settled.has(id) ||
+				this.stranded.some((entry) => entry.id === id)
+			)
+				return false;
 			return !server || !sameContent(record.geometry, server);
 		});
 		if (fresh.length === 0) return;
@@ -2083,8 +2113,31 @@ export class WorkCoordinator {
 		void this.#enqueue(() => this.#acquire(epoch, 0));
 	}
 
-	#leaseTakenElsewhere(notice: LeaseNotice): void {
-		if (this.#suspended || notice.origin !== this.#origin || notice.userId !== this.#owner) return;
+	/** A sibling can commit another write just after this object's first recovery scan. */
+	#deviceStored(key: string): void {
+		this.#deviceChanges += 1;
+		const current = this.#current;
+		const slot = current?.slot;
+		const draft = this.draft;
+		if (!current || !draft || !slot || this.#suspended) return;
+		const [lower, upper] = objectKeyBounds(slot.owner, slot.target);
+		if (key < lower || key > upper || key === draftKey(slot.owner, slot.target)) return;
+		if (current.scan) {
+			current.scan.changed = true;
+		} else if (draft.recovery === 'done') {
+			draft.recovery = 'scanning';
+			void this.#enqueueInput(() => this.#recover(current));
+		}
+	}
+
+	#receiveNotice(notice: WorkNotice): void {
+		if (notice.origin !== this.#origin || notice.userId !== this.#owner) return;
+		if (notice.type !== 'leaseTaken') {
+			if (notice.type === 'draftRemoved') this.#settleRecovery(deviceEntryId(notice), 'removed');
+			else this.#deviceStored(notice.key);
+			return;
+		}
+		if (this.#suspended) return;
 		const visit = this.#visit;
 		if (notice.previousAssignmentId !== notice.assignmentId)
 			visit.taken.set(notice.previousAssignmentId, null);
@@ -2270,34 +2323,35 @@ export class WorkCoordinator {
 					intent: saveIntent(geometry)
 				},
 				sequence: draft.sequence,
-				geometry
+				geometry,
+				deviceRevision:
+					draft.deviceSequence === draft.sequence
+						? draft.deviceRevision
+						: current.writing?.sequence === draft.sequence
+							? current.writing.revision
+							: undefined
 			};
 			current.pendingSave = pending;
 		}
 		if (onScreen()) draft.serverStatus = 'saving';
 		this.#carrying += 1;
 		const result = await this.#api.workCommand(pending.body).finally(() => (this.#carrying -= 1));
-		if (current.session !== this.#session) {
-			// The old answer may settle its own edit, never the replacement visit.
-			if (
-				result.ok &&
-				result.value.outcome === 'committed' &&
-				result.value.receipt.operationId === pending.body.operationId
-			)
-				void this.#discardDeviceRecord(current, draft, pending.sequence);
-			return;
-		}
+		const committed =
+			result.ok &&
+			result.value.outcome === 'committed' &&
+			result.value.receipt.operationId === pending.body.operationId;
+		// The old answer may settle its own edit, never the replacement visit.
+		if (committed)
+			void this.#discardDeviceRecord(current, draft, pending.sequence, pending.deviceRevision);
+		if (current.session !== this.#session) return;
 		if (current.pendingSave === pending) current.pendingSave = undefined;
-		if (result.ok && result.value.outcome === 'committed') {
+		if (committed) {
 			current.stale = true;
 			current.saveAttempts = 0;
 			if (pending.sequence > draft.serverSequence) {
 				draft.serverSequence = pending.sequence;
 				draft.server = cloneContent(pending.geometry);
 			}
-			// The server has everything up to this edit: its device record is synced.
-			// A newer edit keeps the record (`#discardDeviceRecord` checks).
-			void this.#discardDeviceRecord(current, draft, pending.sequence);
 			if (!onScreen()) return;
 			draft.serverStatus = 'idle';
 			draft.serverFailure = undefined;
@@ -2433,6 +2487,8 @@ export class WorkCoordinator {
 				};
 				draft.device = 'writing';
 				current.writing = { sequence, revision: record.revision };
+				if (current.pendingSave?.sequence === sequence)
+					current.pendingSave.deviceRevision = revision;
 				try {
 					await this.#store().write(record);
 				} catch {
@@ -2449,6 +2505,13 @@ export class WorkCoordinator {
 				// The interrupted edit and this device record are now the same recovery entry.
 				draft.deviceRevision = record.revision;
 				draft.deviceSequence = sequence;
+				this.#deviceStored(record.key);
+				this.#channel?.post({
+					type: 'draftStored',
+					...record.owner,
+					key: record.key,
+					revision: record.revision
+				});
 				if (current.stranded?.id === deviceEntryId(record))
 					this.#settleRecovery(current.stranded.id, 'device');
 				if (this.#current !== current || this.draft !== draft) continue;
@@ -2473,10 +2536,24 @@ export class WorkCoordinator {
 		);
 	}
 
-	#settleRecovery(id: string, saved: 'device' | 'server'): void {
+	#retireRecord(owner: DraftSlot['owner'], key: string, revision: string): void {
+		this.#settleRecovery(deviceEntryId({ key, revision }), 'removed');
+		this.#channel?.post({ type: 'draftRemoved', ...owner, key, revision });
+	}
+
+	async #removeRecord(owner: DraftSlot['owner'], key: string, revision: string): Promise<void> {
+		try {
+			if (await this.#store().remove(key, revision)) this.#retireRecord(owner, key, revision);
+		} catch {
+			// A failed deletion leaves the device copy for a later visit.
+		}
+	}
+
+	#settleRecovery(id: string, state: 'device' | 'removed'): void {
+		if (state === 'removed') this.#current?.scan?.removed.add(id);
 		function settle(entries: StrandedInput[]): StrandedInput[] {
 			if (!entries.some((entry) => entry.id === id)) return entries;
-			if (saved === 'server') return entries.filter((entry) => entry.id !== id);
+			if (state === 'removed') return entries.filter((entry) => entry.id !== id);
 			return entries.map((entry) =>
 				entry.id === id ? { ...entry, origin: 'earlierSession' } : entry
 			);
@@ -2495,23 +2572,25 @@ export class WorkCoordinator {
 	async #discardDeviceRecord(
 		current: Current,
 		draft: DraftState | undefined,
-		covers = draft?.sequence ?? 0
+		covers = draft?.sequence ?? 0,
+		savedRevision?: string
 	): Promise<boolean> {
 		const slot = current.slot;
 		if (!slot || !draft) return true;
 		if (current.stranded && current.stranded.sequence <= covers)
-			this.#settleRecovery(current.stranded.id, 'server');
+			this.#settleRecovery(current.stranded.id, 'removed');
 		await this.#deviceIdle();
-		if (draft.deviceSequence > covers) return false;
+		const key = draftKey(slot.owner, slot.target);
+		if (draft.deviceSequence > covers) {
+			// A newer write already replaced the saved revision. Retire only
+			// that exact row from any tab that read it before the replacement.
+			if (savedRevision) this.#retireRecord(slot.owner, key, savedRevision);
+			return false;
+		}
 		const revision = draft.deviceRevision;
 		if (revision) {
-			const key = draftKey(slot.owner, slot.target);
-			try {
-				await this.#store().remove(key, revision);
-			} catch {
-				// The record ages out. Restoring checks it against the server first.
-			}
-			this.#settleRecovery(deviceEntryId({ key, revision }), 'server');
+			await this.#removeRecord(slot.owner, key, revision);
+			this.#settleRecovery(deviceEntryId({ key, revision }), 'removed');
 		}
 		return draft.sequence <= covers;
 	}
@@ -2735,8 +2814,8 @@ export class WorkCoordinator {
 			const { imageId, assignmentId, generation } = reserved;
 			body.nextReservation = { imageId, assignmentId, generation };
 		}
-		if (draft && draft.recovery === 'failed') {
-			// The scan behind this confirmation failed: nothing was sent.
+		if (draft && (draft.recovery === 'failed' || draft.recovery === 'scanning')) {
+			// A scan failed or a newer device write still needs checking.
 			this.#setConfirmation({ kind: 'idle' });
 			return true;
 		}
@@ -2821,6 +2900,7 @@ export class WorkCoordinator {
 		current.pendingSave = undefined;
 		this.#setConfirmation({ kind: 'sending', operationId: body.operationId, decision: kind });
 		this.#carrying += 1;
+		const deviceChanges = this.#deviceChanges;
 		let checkedEmpty: string | undefined;
 		if (body.nextReservation) {
 			void this.#emptyReservation(current.selection, body.nextReservation).then((key) => {
@@ -2913,7 +2993,7 @@ export class WorkCoordinator {
 					current.token,
 					displayed,
 					announce,
-					checkedEmpty
+					this.#deviceChanges === deviceChanges ? checkedEmpty : undefined
 				);
 				return;
 			}

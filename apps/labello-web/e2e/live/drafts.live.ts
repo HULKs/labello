@@ -86,6 +86,23 @@ test('two tabs: the second takes over explicitly and offers the first tab’s un
 	await expect(page.getByRole('heading', { name: 'Open in another tab' })).toBeVisible();
 	await expect(page.getByTestId('viewport')).toHaveAccessibleDescription(/View only/);
 
+	// Recovery must leave both its own actions and the active editor usable.
+	await second.setViewportSize({ width: 320, height: 320 });
+	const discard = offered.getByRole('button', { name: 'Discard my changes' });
+	for (const action of [offered.getByRole('button', { name: 'Copy my changes' }), discard]) {
+		await action.focus();
+		await expect(action).toBeInViewport({ ratio: 0.9 });
+	}
+	await discard.press('Enter');
+	await second.getByRole('button', { name: 'Keep them' }).press('Escape');
+	await expect(discard).toBeFocused();
+	await expect(discard).toBeInViewport({ ratio: 0.9 });
+	await expect(second.getByTestId('box-handles')).toBeVisible();
+	await expect(second.getByRole('button', { name: 'Confirm & next' })).toHaveAttribute(
+		'aria-disabled',
+		'false'
+	);
+
 	// Discarding deletes exactly that record from the device.
 	await offered.getByRole('button', { name: 'Discard my changes' }).click();
 	const dialog = second.getByRole('dialog');
@@ -105,6 +122,123 @@ test('two tabs: the second takes over explicitly and offers the first tab’s un
 	await dialog.getByRole('button', { name: 'Discard them' }).click();
 	await expect(offered).toHaveCount(0);
 	await expect.poll(() => deviceBoxes(second)).toEqual([]);
+});
+
+async function delayDraftCommits(page: Page) {
+	// Hold the app's view of draft write commits, as the W02-D11 witness hooks
+	// `oncomplete`: the browser commits, the app learns of it only on release.
+	await page.addInitScript(() => {
+		const scope = window as unknown as { holdCommits: boolean; releaseCommits: () => void };
+		scope.holdCommits = false;
+		// IndexedDB may finish after the test has already released the barrier.
+		const released = new Promise<void>((resolve) => {
+			scope.releaseCommits = () => {
+				scope.holdCommits = false;
+				resolve();
+			};
+		});
+		const descriptor = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
+		if (!descriptor?.set) return;
+		// eslint-disable-next-line @typescript-eslint/unbound-method -- called with its own receiver
+		const set = descriptor.set;
+		Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {
+			...descriptor,
+			set(this: IDBTransaction, callback: ((event: Event) => void) | null) {
+				const hold =
+					scope.holdCommits &&
+					this.mode === 'readwrite' &&
+					this.objectStoreNames.contains('drafts');
+				set.call(
+					this,
+					callback && hold
+						? (event: Event) => void released.then(() => callback.call(this, event))
+						: callback
+				);
+			}
+		});
+	});
+	return {
+		hold: () =>
+			page.evaluate(() => ((window as unknown as { holdCommits: boolean }).holdCommits = true)),
+		release: () =>
+			page.evaluate(() => (window as unknown as { releaseCommits: () => void }).releaseCommits())
+	};
+}
+
+test('a write queued at takeover reaches the sibling even after its first recovery scan', async ({
+	page,
+	context
+}) => {
+	const datasetId = uniqueDataset('late-device');
+	const commits = await delayDraftCommits(page);
+	await signInAndSeed(page, datasetId);
+	await startLabeling(page, datasetId);
+	await commits.hold();
+	const held = await holdSaves(page);
+	try {
+		await nudgeBox(page);
+		await expect.poll(held.committed).toBe(1);
+		await expect.poll(() => deviceBoxes(page)).toEqual([25.6]);
+		await nudgeBox(page);
+		await expectBoxLeft(page, 420);
+		expect(await wouldWarn(page)).toBe(true);
+		const next = await context.newPage();
+		await startLabeling(next, datasetId);
+		await next.getByRole('button', { name: 'Take over' }).click();
+		await expectBoxLeft(next, 410);
+		await expect(next.getByRole('button', { name: 'Confirm & next' })).toHaveAttribute(
+			'aria-disabled',
+			'false'
+		);
+		await expect(stranded(next)).toHaveCount(0);
+		await commits.release();
+		await expect.poll(() => deviceBoxes(next)).toEqual([26.3]);
+		held.release();
+		await expect(page.getByRole('heading', { name: 'Open in another tab' })).toBeVisible();
+		await page.close();
+		await expect(stranded(next).getByTestId('stranded-values')).toHaveText(/Left 26\.3%/);
+		await expectBoxLeft(next, 410);
+		await next.getByTestId('app-bar').getByRole('link', { name: 'Inspect', exact: true }).click();
+		await expect(next.getByRole('dialog', { name: 'Leave with unsaved changes?' })).toBeVisible();
+	} finally {
+		held.release();
+		if (!page.isClosed()) await commits.release();
+	}
+});
+
+test('a late receipt clears only the earlier edit in the tab that took over', async ({
+	page,
+	context
+}) => {
+	const datasetId = uniqueDataset('late-takeover');
+	await signInAndSeed(page, datasetId);
+	await startLabeling(page, datasetId);
+	const held = await holdSaves(page);
+	try {
+		await nudgeBox(page);
+		await expect.poll(held.committed).toBe(1);
+		await expect.poll(() => deviceBoxes(page)).toEqual([25.6]);
+		const next = await context.newPage();
+		await startLabeling(next, datasetId);
+		await next.getByRole('button', { name: 'Take over' }).click();
+		await expectBoxLeft(next, 410);
+		await expect(stranded(next)).toHaveCount(0);
+		for (const position of [420, 430]) {
+			const saved = next.waitForResponse('**/api/work/command');
+			await nudgeBox(next);
+			expect((await saved).status()).toBe(200);
+			await expect(saveStatus(next)).toHaveText('Saved to server');
+			await expectBoxLeft(next, position);
+		}
+		held.release();
+		await expect.poll(() => deviceBoxes(next)).toEqual([]);
+		await expect(stranded(next)).toHaveCount(0);
+		await expectBoxLeft(next, 430);
+		await next.getByTestId('app-bar').getByRole('link', { name: 'Inspect', exact: true }).click();
+		await expect(next).toHaveURL('/datasets/' + datasetId + '/inspect');
+	} finally {
+		held.release();
+	}
 });
 
 test('offline edits stay on this device, reload without a prompt, and are offered after Take over', async ({
@@ -280,38 +414,7 @@ test('the unload barrier follows actual commits: warn before the device commit, 
 	page
 }) => {
 	const datasetId = uniqueDataset('e2e-barrier');
-	// Hold the app's view of draft write commits, as the W02-D11 witness hooks
-	// `oncomplete`: the browser commits, the app learns of it only on release.
-	await page.addInitScript(() => {
-		const scope = window as unknown as { holdCommits: boolean; releaseCommits: () => void };
-		scope.holdCommits = false;
-		// IndexedDB may finish after the test has already released the barrier.
-		const released = new Promise<void>((resolve) => {
-			scope.releaseCommits = () => {
-				scope.holdCommits = false;
-				resolve();
-			};
-		});
-		const descriptor = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
-		if (!descriptor?.set) return;
-		// eslint-disable-next-line @typescript-eslint/unbound-method -- called with its own receiver
-		const set = descriptor.set;
-		Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {
-			...descriptor,
-			set(this: IDBTransaction, callback: ((event: Event) => void) | null) {
-				const hold =
-					scope.holdCommits &&
-					this.mode === 'readwrite' &&
-					this.objectStoreNames.contains('drafts');
-				set.call(
-					this,
-					callback && hold
-						? (event: Event) => void released.then(() => callback.call(this, event))
-						: callback
-				);
-			}
-		});
-	});
+	const commits = await delayDraftCommits(page);
 	/** Whether leaving now would ask, via the same beforeunload path the browser uses. */
 	const wouldWarn = () =>
 		page.evaluate(() => {
@@ -325,12 +428,12 @@ test('the unload barrier follows actual commits: warn before the device commit, 
 	await expect(page.getByTestId('box-handles')).toBeVisible();
 	expect(await wouldWarn()).toBe(false);
 	const ack = await holdSaves(page);
-	await page.evaluate(() => ((window as unknown as { holdCommits: boolean }).holdCommits = true));
+	await commits.hold();
 	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Saving on this device');
 	expect(await wouldWarn()).toBe(true);
 
-	await page.evaluate(() => (window as unknown as { releaseCommits: () => void }).releaseCommits());
+	await commits.release();
 	await expect(saveStatus(page)).toHaveAttribute('data-save-state', 'device');
 	await expect(saveStatus(page)).toContainText('Saved on this device');
 	await expect(saveStatus(page)).not.toContainText('Saved to server');

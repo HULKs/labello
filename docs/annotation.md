@@ -98,7 +98,10 @@ decision bar explains how to continue.
 Only one tab can edit an item. Another tab shows it read-only with **Take over**.
 After a takeover, reload or reassignment, unsynced input appears under **Changes from
 an earlier session**. Copy or discard it there. Labello never applies it without
-your choice when the item has changed.
+your choice when the item has changed. A pending save in another tab can
+finish after takeover. The list updates as those changes reach this device
+or the server. A discard question keeps only the listed changes that still
+need your decision. Later arrivals stay available for a separate choice.
 
 Drafts belong to one account on one browser and server. They are recovery copies,
 not offline work. Drafts from the retired client are not read.

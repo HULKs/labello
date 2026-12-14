@@ -8,7 +8,6 @@
 	import {
 		sameSelection,
 		type DisplayedItem,
-		type StrandedInput,
 		type WorkCoordinator,
 		type WorkflowSelection
 	} from '#lib/work/coordinator.svelte.js';
@@ -57,17 +56,17 @@
 		earlier: entries.some((entry) => entry.origin === 'earlierSession')
 	});
 
-	/** What the open discard dialog covers: fixed when it opened. */
-	let discarding = $state.raw<StrandedInput[]>([]);
-	let asking = $state(false);
-	const covered = $derived(new Set(discarding.map((entry) => entry.id)));
+	/** Only the entries offered on opening that still need a decision. */
+	let requested = $state.raw<string[]>([]);
+	const covered = $derived(new Set(requested));
+	const discarding = $derived(entries.filter((entry) => covered.has(entry.id)));
+	const asking = $derived(discarding.length > 0);
 	const arrived = $derived(entries.filter((entry) => !covered.has(entry.id)).length);
 	let keep = $state<HTMLElement | null>(null);
 
 	function askToDiscard() {
 		if (entries.length === 0) return;
-		discarding = [...entries];
-		asking = true;
+		requested = entries.map((entry) => entry.id);
 	}
 
 	async function writeClipboard(text: string): Promise<void> {
@@ -83,11 +82,9 @@
 </script>
 
 {#if entries.length > 0}
-	<!-- Before a visit starts, the page can scroll. Keep recovery from
-	     collapsing to zero height beside the start prompt on short screens. -->
+	<!-- The surrounding notice area handles scrolling, including Take over. -->
 	<section
-		class="flex max-h-[50dvh] max-w-[60ch] flex-col gap-4 overflow-y-auto border-l-4 border-lb-warning pl-4 wrap-anywhere"
-		class:shrink-0={!work.isActive(selection)}
+		class="flex max-w-[60ch] shrink-0 flex-col gap-4 border-l-4 border-lb-warning pl-4 wrap-anywhere"
 		role="alert"
 		aria-labelledby="stranded-title"
 		aria-describedby="stranded-body"
@@ -178,7 +175,12 @@
 {/if}
 
 <Dialog
-	bind:open={asking}
+	bind:open={
+		() => asking,
+		(open) => {
+			if (!open) requested = [];
+		}
+	}
 	title={copy.stranded.discard.title(discarding.length)}
 	description={discarding.some((entry) => !!entry.discoveryAttempt)
 		? copy.discovery.discard
@@ -205,14 +207,14 @@
 		</p>
 	{/if}
 	{#snippet footer()}
-		<Button bind:ref={keep} onclick={() => (asking = false)}>{copy.stranded.discard.cancel}</Button>
+		<Button bind:ref={keep} onclick={() => (requested = [])}>{copy.stranded.discard.cancel}</Button>
 		{#if asking}
 			<OfferedActionButton
 				id="confirmDiscard"
 				variant="dangerFilled"
 				run={() => {
 					work.discardStranded(discarding.map((entry) => entry.id));
-					asking = false;
+					requested = [];
 				}}
 			/>
 		{/if}
