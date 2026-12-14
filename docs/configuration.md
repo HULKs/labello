@@ -355,10 +355,9 @@ and approvals of older versions do not rank the current box.
 This filters annotation, review, dataset inspection, and migration guide views.
 It preserves stored annotations, versions, deletion flags, image membership,
 statistics, and export content. Moving or deleting a retained box or changing
-the threshold can reveal a previously hidden box. Reload other open clients to
-pick up a changed setting. Saving configuration updates the current client's
-views and releases its prepared assignments. Stale review submissions fail
-without partial writes and require a fresh assignment.
+the threshold can reveal a previously hidden box. Reload an open view to
+see the new setting. Stale review submissions fail without partial writes
+and require a fresh assignment.
 
 Pending migration targets with hidden guide boxes are skipped. Existing
 skeletons and their review targets remain. Changing visibility does not rewrite
@@ -366,26 +365,23 @@ completed history or automatically reopen completed tasks. See
 [workflow policy](workflow-policy.md#overlapping-box-visibility) for the shared
 selection and replay contract.
 
-Dataset administrators also configure `preloadQueueSize` in Administration >
-Automation. It is a top-level integer in `labello.dataset.toml`, defaults to two
-when absent, and accepts 1 through 200 upcoming assignments. The current assignment
-is additional. One assignment covers one object (including a whole pose) or
-one image in Overview. The setting applies to both annotation and review; the old
-browser `queueSize` URL parameter is ignored. Live clients reconcile the target
-through their existing availability refresh, normally within 30 seconds.
-Shrinking releases surplus prepared assignments and preserves current work.
+Under **Administration → Automation → Work queue**, dataset administrators
+choose how many assignments to reserve ahead of the current one. The top-level
+`preloadQueueSize` in `labello.dataset.toml` defaults to two and accepts 1 through
+200. An assignment covers one object (including a whole pose) or one image in
+Overview. The server applies the limit to new prefetch claims for both annotation
+and review. Larger queues hold more work away from other people. Reducing
+the limit preserves displayed work and eligible reservations. On the next
+acquisition the server releases any excess unseen reviews displaced by
+independent work. See [Assignment](assignment.md) for eligibility, release
+and the 30-minute lease.
 
-Queue depth is a target, not a reservation of memory or balance capacity. Larger
-queues use more browser memory and bandwidth and hold work away from other
-workers. Each prepared assignment has a 30-minute lease; expired entries are
-discarded and released instead of being promoted. Decoded pixels alone can use
-6.25 MiB per square 1280-pixel preview, or 625 MiB for 100 entries, before image
-state and transient allocations. Choose smaller queues on constrained devices.
-The 200-entry ceiling bounds pixels alone to about 1.22 GiB; it is not a
-recommended default. WebAssembly can retain its peak allocated memory for reuse
-after entries are removed. Workspace navigation releases unused reservations
-with at most eight release requests in flight. Closing the tab instead leaves
-server reservations to expire under the normal lease policy.
+The web client preloads at most four Data Saver previews ahead, even with a
+longer assignment queue. Several assignments can share one image. Opening
+original detail always requires an explicit action. Leaving a workflow
+releases that workspace's reservations. When the page closes, the client tries
+to release unseen items and retains the displayed lease for a possible reload.
+Leases the server does not receive a release for expire normally.
 
 Existing dataset configuration may retain an `imbalance` table with `enforce`
 and a non-negative integer `maxDifference` for rollback. Both new and existing

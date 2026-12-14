@@ -75,8 +75,12 @@ item is available in any accessible dataset review queue. Storage checks this
 under dataset admission at claim, display, mutation and history reacquisition.
 If independent work becomes available, acquisition skips held fallback items.
 An unseen fallback still counts toward the prefetch limit until released or
-expired. The reviewer can open independent work in the foreground even when
-the prefetch queue is full.
+expired. If more fallbacks are displaced than the queue can hold, acquisition
+releases the excess unseen reservations. If a new contribution disqualifies
+an independent reviewer before display, acquisition releases that unseen
+claim and checks eligibility afresh. These checks preserve displayed visits
+and saved drafts. The reviewer can open independent work in the foreground
+even when the prefetch queue is full.
 The assignment records the exception durably. Its decision is final and satisfies
 completion; it does not create a later independent-review obligation.
 

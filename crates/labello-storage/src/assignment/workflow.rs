@@ -983,6 +983,13 @@ impl DatasetRepository {
             labello_domain::now(),
             self.aging_turn(),
         );
+        let displaced = |state: &ImageState, a: &Assignment| {
+            selection.kind == AssignmentKind::Review
+                && !state.workflow_held_review_allowed(&a.assignment_id, user, !exception)
+        };
+        // Displaced fallbacks can fill the queue, never the foreground slot.
+        // A smaller queue can leave a surplus across several images.
+        let mut displaced_slots = metadata.preload_queue_size;
         let mut owned_images = std::collections::BTreeSet::new();
         for image in metadata.images.keys() {
             let mut state = self
@@ -1000,25 +1007,35 @@ impl DatasetRepository {
                         .get(&a.assignment_id)
                         .is_some_and(|c| c.item.variant() == selection.variant)
             };
-            let stale = |state: &ImageState, a: &Assignment| {
-                owned(state, a)
-                    && !matches_definition(
-                        &state.workflow_assignments[&a.assignment_id],
-                        &fingerprint,
-                    )
+            // Retire stale and excess leases before counting reservations, even
+            // on excluded images. Recheck the exact state under the image lock.
+            let retirements = |state: &ImageState| {
+                let mut slots = displaced_slots;
+                let mut releases = Vec::new();
+                for a in state.assignments.iter().filter(|a| owned(state, a)) {
+                    let context = &state.workflow_assignments[&a.assignment_id];
+                    if matches_definition(context, &fingerprint) {
+                        if state.workflow_seen.contains_key(&a.assignment_id)
+                            || !displaced(state, a)
+                        {
+                            continue;
+                        }
+                        // A fallback can become eligible again. An independent
+                        // claim invalidated before display needs a new decision.
+                        if context.review_exception && slots > 0 {
+                            slots -= 1;
+                            continue;
+                        }
+                    }
+                    releases.push(release_item_payload(a, now));
+                }
+                releases
             };
-            // Retire stale leases before counting reservations, even when their
-            // images would later be excluded or the prefetch queue is full.
-            if state.assignments.iter().any(|a| stale(&state, a)) {
+            if !retirements(&state).is_empty() {
                 let lock = self.image_lock(image);
                 let _image = lock.lock().await;
                 let exact = self.load_image_state(image).await?;
-                let releases = exact
-                    .assignments
-                    .iter()
-                    .filter(|a| stale(&exact, a))
-                    .map(|a| release_item_payload(a, now))
-                    .collect::<Vec<_>>();
+                let releases = retirements(&exact);
                 state = if releases.is_empty() {
                     exact
                 } else {
@@ -1089,13 +1106,8 @@ impl DatasetRepository {
                 // Such an unseen reservation still occupies a slot but cannot be reused.
                 let unacknowledged = !state.workflow_seen.contains_key(&assignment.assignment_id);
                 unseen += usize::from(unacknowledged);
-                if selection.kind == AssignmentKind::Review
-                    && !state.workflow_held_review_allowed(
-                        &assignment.assignment_id,
-                        user,
-                        !exception,
-                    )
-                {
+                if displaced(&state, assignment) {
+                    displaced_slots -= usize::from(unacknowledged);
                     continue;
                 }
                 owned_images.insert(image.clone());
@@ -1375,7 +1387,7 @@ impl DatasetRepository {
                         if resume_only || !claimable(&state, selection, &context, now) {
                             continue;
                         }
-                        if unseen >= metadata.preload_queue_size + usize::from(!prefetch) {
+                        if !reservation_available {
                             continue;
                         }
                         if let Some(target) = &context.review_target {

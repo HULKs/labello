@@ -1759,3 +1759,127 @@ async fn displaced_fallback_counts_toward_prefetch_but_allows_independent_foregr
             .self_review_exception
     );
 }
+
+#[tokio::test]
+async fn shrinking_a_displaced_queue_keeps_the_visit_and_makes_room_for_independent_review() {
+    let (_tmp, repo, task, users) =
+        crate::assignment::tests::annotation_repo(4, &["reviewer", "peer"]).await;
+    let (writer, mut config) = repo.config_writer().await.unwrap();
+    config.preload_queue_size = 2;
+    config.role_assignments[0]
+        .roles
+        .insert(DatasetRole::Reviewer);
+    writer.commit(&config).await.unwrap();
+    let annotation = WorkflowSelection {
+        task_id: task,
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    let review = WorkflowSelection {
+        kind: AssignmentKind::Review,
+        ..annotation.clone()
+    };
+    let user = &users[0];
+    for _ in 0..3 {
+        submit_annotation_item(&repo, user, &annotation).await;
+    }
+    let tab = Workspace("review-tab".into());
+    let displayed = acquire(&repo, user, &review, &tab, &[]).await.assignment;
+    let mut ids = vec![displayed.assignment_id.clone()];
+    let mut reserved = Vec::new();
+    for _ in 0..2 {
+        let ItemClaim::Claimed(item) = repo
+            .acquire_workspace_item(user, &review, &tab, true, &ids)
+            .await
+            .unwrap()
+        else {
+            panic!("expected an unseen fallback");
+        };
+        ids.push(item.assignment.assignment_id.clone());
+        reserved.push(item.assignment);
+    }
+    let (writer, mut config) = repo.config_writer().await.unwrap();
+    config.preload_queue_size = 1;
+    writer.commit(&config).await.unwrap();
+    submit_annotation_item(&repo, &users[1], &annotation).await;
+    let repo = DatasetRepository::new(repo.root());
+    let sibling = Workspace("next-tab".into());
+    let next = acquire(&repo, user, &review, &sibling, &[]).await;
+    assert!(!next.editor.unwrap().review.unwrap().self_review_exception);
+    let status = async |a: &Assignment| {
+        repo.rebuild_image_state(&a.image_id)
+            .await
+            .unwrap()
+            .assignments
+            .into_iter()
+            .find(|other| other.assignment_id == a.assignment_id)
+            .unwrap()
+            .status
+    };
+    assert_eq!(status(&displayed).await, AssignmentStatus::Active);
+    let states = [status(&reserved[0]).await, status(&reserved[1]).await];
+    assert!(states.contains(&AssignmentStatus::Active));
+    assert!(states.contains(&AssignmentStatus::Cancelled));
+}
+
+#[tokio::test]
+async fn contribution_before_display_retires_the_unseen_independent_claim() {
+    let (_tmp, repo, task, users) =
+        crate::assignment::tests::annotation_repo(1, &["reviewer", "peer"]).await;
+    let (writer, mut config) = repo.config_writer().await.unwrap();
+    config.role_assignments[0]
+        .roles
+        .insert(DatasetRole::Reviewer);
+    let mut second = config.tasks[0].clone();
+    second.task_id = "second".into();
+    second.review.workflow = labello_domain::ReviewWorkflow::None;
+    config.tasks.push(second.clone());
+    writer.commit(&config).await.unwrap();
+    let mut annotation = WorkflowSelection {
+        task_id: task,
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    let review = WorkflowSelection {
+        kind: AssignmentKind::Review,
+        ..annotation.clone()
+    };
+    let user = &users[0];
+    let tab = Workspace("review-tab".into());
+    submit_annotation_item(&repo, &users[1], &annotation).await;
+    let ItemClaim::Claimed(pending) = repo
+        .acquire_workspace_item(user, &review, &tab, false, &[])
+        .await
+        .unwrap()
+    else {
+        panic!("expected an independent review");
+    };
+    assert!(
+        !pending
+            .editor
+            .unwrap()
+            .review
+            .unwrap()
+            .self_review_exception
+    );
+    annotation.task_id = second.task_id;
+    submit_annotation_item(&repo, user, &annotation).await;
+    assert!(matches!(
+        repo.display_workspace_item(
+            user,
+            context(&pending.assignment),
+            &WorkspaceLease {
+                workspace: &tab,
+                generation: pending.generation
+            }
+        )
+        .await,
+        Err(StorageError::AssignmentConflict(_))
+    ));
+    let next = acquire(&repo, user, &review, &tab, &[]).await;
+    assert_ne!(
+        next.assignment.assignment_id,
+        pending.assignment.assignment_id
+    );
+    assert!(next.editor.unwrap().review.unwrap().self_review_exception);
+}
