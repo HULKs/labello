@@ -11,7 +11,11 @@ export LABELLO_SOURCE_COMMIT
 mkdir -- "$candidate"
 candidate=$(realpath "$candidate")
 mkdir "$candidate/server" "$candidate/browser"
-cargo build --release --locked -p labello-server -p labello-deploy -p labello-storage \
+# LLVM can give private symbols different names on successive server builds.
+# Keep those names out of the payload compared with the rehearsal.
+cargo build --release --locked \
+    --config 'profile.release.package.labello-server.strip="symbols"' \
+    -p labello-server -p labello-deploy -p labello-storage \
     --bin labello-server --bin labello-deploy --bin labello-upgrade
 (
     cd apps/labello-web

@@ -1,8 +1,8 @@
 /target/
 /datasets/
 /labello.server.toml
-/apps/labello-wasm/dist/
-/apps/labello-wasm/labello.client.json
+# A local browser configuration may remain after an upgrade from v1.
+labello.client.json
 *.tmp
 .worktrees/
 /scripts/__pycache__/
@@ -10,5 +10,3 @@
 /.labello-preview-cache/
 /.claude/*
 !/.claude/skills
-
-/apps/egui-mcp-inspector/target/

@@ -501,6 +501,23 @@ describe('image source', () => {
 		expect(revokeUrl).toHaveBeenCalledTimes(3);
 	});
 
+	it('fetches at most four previews ahead even with a full reservation queue', async () => {
+		const requested: string[] = [];
+		const { images } = source((url) => {
+			requested.push(url);
+			return Promise.resolve(png(1280, 960));
+		});
+		const ref = (imageId: string) => ({ datasetId: 'd', imageId });
+		await images.load(ref('current'));
+		images.preload(Array.from({ length: 200 }, (_, index) => ref(String(index))));
+		expect(requested).toEqual(
+			['current', '0', '1', '2', '3'].map(
+				(id) => `/api/datasets/d/images/${id}/encoded-preview?profile=data_saver_v1`
+			)
+		);
+		images.dispose();
+	});
+
 	it('opens a preloaded image without another request, and drops what is no longer next', async () => {
 		const requested: string[] = [];
 		const aborted: string[] = [];

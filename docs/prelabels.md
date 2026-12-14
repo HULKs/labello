@@ -45,18 +45,20 @@ timeoutSeconds = 120
 Add this section to `labello.server.toml` or the file selected by `LABELLO_CONFIG`.
 Create the model directory before starting the server. Restart the server and
 reload the web app after changing this configuration. Without the section,
-administrative model controls show a server-configuration notice. Existing model
-settings remain stored. Failed preparation allows manual Overview work on untouched images.
+**Admin → Automation → Predictions** shows **No prediction service**. You
+cannot generate predictions. Existing model settings remain stored. If
+preparation fails, untouched images remain available for manual Overview work.
 
-There is no model upload endpoint. Dataset administrators select a managed
-basename such as `people.onnx` in **Admin > Automation**. Paths, symlinks, URLs,
-and executable commands are rejected. Existing configurations without a YOLO
+There is no model upload endpoint. Under **Admin → Automation → Suggestion
+models**, dataset administrators enter the name of a managed file such as
+`people.onnx`. Paths, symlinks, URLs and executable commands are rejected. Existing configurations without a YOLO
 profile remain readable but cannot run until configured. The historical
 server `command` field must be empty.
 
-Enter the model filename and select **Check model**. The server checks the
-managed file before a configuration or class mapping has been saved. Inspection
-runs in a bounded worker without an image and reports the static input dimensions,
+Select **Add a model** and enter its name and **Model file**. Labello checks
+the managed file automatically after a pause in typing, before you save a
+configuration or class mapping. Inspection runs in a bounded worker without
+an image and reports the static input dimensions,
 output tensor names, data types and shapes, class count, and available class names.
 Task metadata is optional. Without `task` or `kpt_shape`, inspection treats the
 output as detection: four box-coordinate channels followed by class scores.
@@ -78,32 +80,30 @@ must declare `[1, 11, 300]`. The exporter must also ensure the documented image
 preprocessing, box-coordinate units and score semantics; shape inspection alone
 cannot establish these meanings.
 
-Select the **Output tensor** from the discovered outputs. A sole compatible output
-is selected automatically; unsupported outputs are shown with their reason. The
-selected output name is saved and used by server inference. Each dataset
-class has a selector for model class IDs `0` through `classCount - 1`. For example,
-map `person` to `0` and `ball` to `32` in the standard 80-class COCO detector.
-Unmapped outputs produce no hints. Multiple model outputs may map to the same
-dataset class, but a model output ID cannot map to conflicting dataset classes.
-The total model class count stays independent of the selected mappings.
+Labello selects a sole compatible output automatically. If there are several,
+choose one under **Output**. Under **Model classes**, choose a dataset class
+for each model class or select **Not used**. For example, map `person` to a
+dataset class for people and leave unrelated classes unused. One model class
+cannot map to conflicting dataset classes.
 
-Changing the filename invalidates the check. Changing the selected tensor
-revalidates mappings; invalid saved mappings remain visible until removed.
-The checked model's BLAKE3 digest pins the profile. Replacing the file requires
-checking the model and saving its configuration again before generation can resume.
-Historical positional `classIds` arrays remain readable and keep their exact
-meaning; checking them converts their mappings to explicit `classMappings` entries
-with `modelClassId` and `classId`. Configuration changes use normal staged Admin save.
+The checked model's BLAKE3 digest pins the profile. Changing the filename
+invalidates the check. A new file or output can put classes in different
+positions. Labello suggests matching names and asks you to resolve unmatched
+classes. Check the mappings before saving. Historical positional `classIds`
+arrays remain readable. Editing a mapping converts them to explicit
+`classMappings` entries with `modelClassId` and `classId`.
 
-Set the model ID and version, confidence/IoU thresholds, workflow associations,
-and availability. Every class in a linked workflow must be
-mapped. For pose, keypoint names remain in model order and must exactly match the
-workflow's ordered skeleton specification. Detection models link to box workflows;
-pose models link to skeleton workflows.
+The model ID is generated. Set the version, **Lowest confidence**, **Merge
+overlaps above** and **Show suggestions to annotators**. For pose, enter
+**Points in model order** to match the workflow's ordered keypoint names.
+Under **Admin → Schema**, open a workflow and select its model under
+**Suggestions**. Detection models link to box workflows and pose models to
+skeleton workflows. Every class in the workflow must be mapped. Save the
+staged configuration.
 
 ## Execution and coordinates
 
-The shared Rust adapter decodes the original image to RGB, fits it into the
+The server’s Rust adapter decodes the original image to RGB, fits it into the
 square input with bilinear resizing, centers it with RGB 114 padding, and
 normalizes channels to `[0, 1]` in NCHW order. It chooses the highest-scoring
 model class per candidate and reverses the actual resize and padding to return
@@ -247,17 +247,22 @@ Generate repeats these checks under the dataset guard. Changes in source availab
 or result reuse invalidate the revision. A rejected request creates no job.
 Image decoding and the actual result sizes are checked during execution. The session SSE feed delivers job progress after durable checkpoints. Reconnect
 reads the job resource for the current counts. A failed prediction leaves manual Overview
-available on untouched images. The legacy Automation panel still exposes its
-original box selection and administrative reset, resume and retry controls.
+available on untouched images.
+
+Under **Admin → Automation → Predictions**, choose the box or pose workflows
+to prepare. Check the per-workflow estimate and blockers before selecting
+**Generate predictions**. The panel shows recent runs and their progress.
 Jobs continue after the browser disconnects. Interrupted or cancelled work remains
 administrative retry work; polling does not silently retry a failed generation.
 Cancellation preserves completed results and marks unfinished managed items failed.
 
-**Remove prelabels and pause** advances durable generation markers, cancels
+Under **Prediction preparation**, choose the dataset, a workflow, a model
+or a workflow and model together. Review the affected counts and confirm
+the reset. **Reset and pause** advances durable generation markers, cancels
 matching jobs and removes unused retained results. It preserves displayed source
 predictions, partial work, saved annotations and provenance. An older displayed
 prediction remains saveable using its captured evidence. A paused scope uses normal
-image annotation for untouched work. **Resume prelabels in this scope** enables
+image annotation for untouched work. **Resume preparation** enables
 new preparation. Late results cannot interrupt a displayed Overview.
 
 Private state lives below `.labello-server/prelabels/<dataset-id>/`.

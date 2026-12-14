@@ -1,7 +1,6 @@
 //! Session and dataset catalog wire types for the shell.
 //!
-//! The JSON matches the representation these routes had before they joined
-//! the contract, so the transitional egui client keeps reading them.
+//! These routes preserve their original JSON representation for compatibility.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

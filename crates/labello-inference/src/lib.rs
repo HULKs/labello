@@ -1,24 +1,18 @@
-//! The supported Ultralytics raw ONNX tensor contract and target-specific execution.
+//! The supported Ultralytics raw ONNX tensor contract and native server execution.
 //! Model/image acquisition, authorization, jobs and persistence belong to callers.
 
 use image::{ImageReader, imageops::FilterType};
 use labello_domain::*;
-#[cfg(not(target_arch = "wasm32"))]
 use ort::{
     session::Session,
     value::{Tensor, TensorElementType, ValueType},
 };
 use std::io::Cursor;
 
-#[cfg(not(target_arch = "wasm32"))]
 mod inspection;
-#[cfg(not(target_arch = "wasm32"))]
 pub use inspection::inspect;
-#[cfg(not(target_arch = "wasm32"))]
 mod cpu;
-#[cfg(not(target_arch = "wasm32"))]
 mod native;
-#[cfg(not(target_arch = "wasm32"))]
 pub use native::{NativeProvider, NativeRuntimeConfig, configure_runtime};
 
 pub const MAX_MODEL_BYTES: usize = 256 * 1024 * 1024;
@@ -87,7 +81,6 @@ fn prepare(image: &[u8], size: u32) -> Result<(Vec<f32>, Letterbox), String> {
     ))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn validate_session(session: &Session, spec: &YoloModelSpec) -> Result<(), String> {
     if session.inputs().len() != 1 {
         return Err("model must have one input".into());
@@ -107,7 +100,6 @@ fn validate_session(session: &Session, spec: &YoloModelSpec) -> Result<(), Strin
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn selected_output(session: &Session, spec: &YoloModelSpec) -> Result<usize, String> {
     match &spec.output_name {
         Some(name) => session
@@ -244,7 +236,6 @@ fn decode(
     Ok(hints)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn infer(
     model: &[u8],
     image: &[u8],
@@ -254,7 +245,6 @@ pub fn infer(
     infer_with_provider(model, image, config, task, NativeProvider::Cpu)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn infer_with_provider(
     model: &[u8],
     image: &[u8],
@@ -266,20 +256,17 @@ pub fn infer_with_provider(
 }
 
 /// One compiled model. Processing and workflow mappings are validated per request.
-#[cfg(not(target_arch = "wasm32"))]
 pub struct InferenceSession {
     inspection: PrelabelModelInspection,
     provider: NativeProvider,
     backend: SessionBackend,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 enum SessionBackend {
     Cpu(Box<cpu::CpuSession>),
     Native(native::NativeSession),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl InferenceSession {
     pub fn new(model: &[u8], provider: NativeProvider, threads: usize) -> Result<Self, String> {
         if model.is_empty() || model.len() > MAX_MODEL_BYTES || !(1..=16).contains(&threads) {
@@ -344,7 +331,6 @@ impl InferenceSession {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn model_digest(model: &[u8]) -> String {
     blake3::hash(model).to_hex().to_string()
 }

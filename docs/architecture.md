@@ -143,7 +143,7 @@ demonstrated need.
 ## Prelabel execution
 
 `labello-inference` owns image preprocessing, the supported YOLO tensor contract,
-shared decoding and native ONNX execution. `labello-storage::prelabel` owns
+decoding and native ONNX execution for the server. `labello-storage::prelabel` owns
 managed acquisition, durable derived results, runs, signing and reset generations
 through an injected runner. The server app provides the bounded child-process
 runner; API maintenance prepares work from each workflow's administrator-selected

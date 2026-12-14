@@ -46,6 +46,35 @@ class VerificationPlan(unittest.TestCase):
         self.assertEqual(self.cmd("./scripts/verify.sh", "plan", "base"),
                          [f"baseline={baseline}", f"web={local_web}"])
 
+    def test_release_checks_the_approved_commit_before_building(self):
+        path = Path(__file__).resolve().parents[1] / ".github/workflows/release.yml"
+        workflow = path.read_text()
+        identity = workflow.split("id: identity\n", 1)[1].split("\n      - name:", 1)[0]
+        script = textwrap.dedent(identity.split("run: |\n", 1)[1])
+        self.cmd("git", "branch", "-M", "main")
+        self.cmd("git", "remote", "add", "origin", ".")
+        approved, = self.cmd("git", "rev-parse", "HEAD")
+        (self.root / self.docs).write_text("next main")
+        self.cmd("git", "add", self.docs)
+        self.commit()
+        current, = self.cmd("git", "rev-parse", "HEAD")
+        for pin, dispatched, ok in [
+            (approved, current, False), (current, current, True), ("", current, True),
+            (current[:7], current, False), (current, approved, False),
+        ]:
+            with self.subTest(pin=pin, dispatched=dispatched), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "output"
+                env = dict(os.environ, GITHUB_SHA=dispatched, GITHUB_OUTPUT=str(output),
+                           VERSION="v2.0.0", APPROVED_COMMIT=pin)
+                result = subprocess.run(["bash", "-e", "-c", script], cwd=self.root, env=env,
+                                        capture_output=True)
+                self.assertEqual(result.returncode == 0, ok)
+                if ok:
+                    self.assertEqual(output.read_text(), f"version=v2.0.0\nsource_commit={current}\n")
+                else:
+                    self.assertFalse(output.exists())
+        self.assertIn("APPROVED_COMMIT: ${{ inputs.approved_commit }}", identity)
+
     def test_contract_deletion_and_web_edit(self):
         (self.root / self.contract).unlink()
         (self.root / self.web).write_text("changed")
@@ -73,6 +102,13 @@ class VerificationPlan(unittest.TestCase):
         self.assert_plan("web", baseline="false", web="true")
         self.cmd("git", "rm", "-f", self.web)
         self.assert_plan("web", baseline="false", web="true")
+
+    def test_export_reader_font(self):
+        font = self.root / "assets/fonts/inter/Inter-Regular.ttf"
+        font.parent.mkdir(parents=True)
+        font.write_text("fixture")
+        self.cmd("git", "add", "assets")
+        self.assert_plan("storage", baseline="true", web="false")
 
     def test_docs_only(self):
         self.cmd("git", "rm", self.docs)
@@ -187,3 +223,41 @@ if [[ "${0##*/} $*" == "$FAIL"* && -n "$FAIL" ]]; then exit 42; fi
                                          env=dict(env, WEB_REQUIRED=required, WEB_RESULT=result))
                     expected = "success" if required == "true" else "skipped"
                     self.assertEqual(run.returncode == 0, result == expected)
+
+
+class DeploymentRequest(unittest.TestCase):
+    def test_only_validated_release_identity_reaches_production_approval(self):
+        path = Path(__file__).resolve().parents[1] / ".github/workflows/deploy.yml"
+        validation, deploy = path.read_text().split("\n  deploy:\n")
+        self.assertIn("runs-on: ubuntu-latest", validation)
+        self.assertIn("permissions: {}", validation)
+        self.assertNotIn("environment: production", validation)
+        self.assertIn("needs: identity", deploy)
+        self.assertIn("environment: production", deploy)
+        self.assertNotIn("github.event.client_payload", deploy)
+        self.assertIn("name: Deploy ${{ needs.identity.outputs.tag }} at "
+                      "${{ needs.identity.outputs.commit }}", deploy)
+        for key, variable in (("tag", "RELEASE_TAG"), ("commit", "SOURCE_COMMIT")):
+            self.assertIn(key + ": ${{ steps.validate.outputs." + key + " }}", validation)
+            self.assertIn(variable + ": ${{ needs.identity.outputs." + key + " }}", deploy)
+
+        script = textwrap.dedent(validation.split("run: |\n", 1)[1])
+        commit = "a" * 40
+        for tag, sha, ok in [
+            ("v2.0.0", commit, True), ("v02.0.0", commit, False),
+            ("v2.0.0-rc.1", commit, False), ("v2.0.0\nother", commit, False),
+            ("v2.0.0", commit[:7], False), ("v2.0.0", commit.upper(), False),
+        ]:
+            with self.subTest(tag=tag, sha=sha), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "output"
+                summary = Path(tmp) / "summary"
+                env = dict(RELEASE_TAG=tag, SOURCE_COMMIT=sha,
+                           GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary))
+                result = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, ok)
+                if ok:
+                    self.assertEqual(output.read_text(), f"tag={tag}\ncommit={sha}\n")
+                    self.assertIn(tag, summary.read_text())
+                    self.assertIn(sha, summary.read_text())
+                else:
+                    self.assertFalse(output.exists() or summary.exists())

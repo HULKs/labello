@@ -3,8 +3,7 @@ use std::{fs, io::Read, path::Path};
 use anyhow::{Result, ensure};
 use flate2::{Compression, read::GzEncoder};
 
-/// Build sidecars before inventorying the release. Runtime configuration is
-/// deliberately excluded: it belongs to the deployment configuration tree.
+/// Compress the web entry point, styles and scripts before inventorying the release.
 pub fn compress_browser_assets(root: impl AsRef<Path>) -> Result<()> {
     for entry in fs::read_dir(root)? {
         let entry = entry?;
@@ -19,7 +18,7 @@ pub fn compress_browser_assets(root: impl AsRef<Path>) -> Result<()> {
         } else if kind.is_file()
             && matches!(
                 path.extension().and_then(|value| value.to_str()),
-                Some("wasm" | "js")
+                Some("html" | "css" | "js")
             )
         {
             let input = fs::read(&path)?;
@@ -49,14 +48,19 @@ mod tests {
     #[test]
     fn sidecars_decode_to_the_original_and_are_reproducible() {
         let root = tempfile::tempdir().unwrap();
-        let scripts = root.path().join("snippets");
-        fs::create_dir(&scripts).unwrap();
+        let scripts = root.path().join("_app/immutable");
+        fs::create_dir_all(&scripts).unwrap();
         let input = b"browser module fixture\n".repeat(256);
-        fs::write(root.path().join("client.wasm"), &input).unwrap();
-        fs::write(scripts.join("loader.js"), &input).unwrap();
-        fs::write(root.path().join("labello.client.json"), b"{}").unwrap();
+        fs::write(root.path().join("index.html"), &input).unwrap();
+        fs::write(scripts.join("start.js"), &input).unwrap();
+        fs::write(scripts.join("app.css"), &input).unwrap();
+        fs::write(root.path().join("release.json"), b"{}").unwrap();
         compress_browser_assets(root.path()).unwrap();
-        for path in [root.path().join("client.wasm"), scripts.join("loader.js")] {
+        for path in [
+            root.path().join("index.html"),
+            scripts.join("start.js"),
+            scripts.join("app.css"),
+        ] {
             let gzip_path = path.with_file_name(format!(
                 "{}.gz",
                 path.file_name().unwrap().to_str().unwrap()
@@ -81,7 +85,8 @@ mod tests {
             assert_eq!(fs::read(gzip_path).unwrap(), gzip);
             assert_eq!(fs::read(brotli_path).unwrap(), brotli);
         }
-        assert!(!root.path().join("labello.client.json.br").exists());
+        assert!(!root.path().join("release.json.br").exists());
+        assert!(!root.path().join("release.json.gz").exists());
     }
 
     #[test]
@@ -89,8 +94,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::NamedTempFile::new().unwrap();
         fs::write(outside.path(), b"retained").unwrap();
-        fs::write(root.path().join("client.wasm"), b"wasm").unwrap();
-        std::os::unix::fs::symlink(outside.path(), root.path().join("client.wasm.br")).unwrap();
+        fs::write(root.path().join("index.html"), b"html").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("index.html.br")).unwrap();
         assert!(compress_browser_assets(root.path()).is_err());
         assert_eq!(fs::read(outside.path()).unwrap(), b"retained");
     }

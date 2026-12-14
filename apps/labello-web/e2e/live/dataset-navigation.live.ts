@@ -28,7 +28,7 @@ test('dataset links and reads keep URL delimiters and literal escapes distinct f
 		await page.getByRole('heading', { name, exact: true }).getByRole('link').click();
 		await expect(page).toHaveURL(`${path}/annotate`);
 		await expect(bar.getByText(name, { exact: true })).toBeVisible();
-		// The schema uses the legacy client and availability uses the generated client.
+		// Check path encoding in both the handwritten schema read and the generated availability read.
 		await expect.poll(() => reads.has(`/api${path}`)).toBe(true);
 		await expect.poll(() => reads.has(`/api${path}/work-availability`)).toBe(true);
 		await bar.getByRole('link', { name: 'Admin' }).click();

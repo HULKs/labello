@@ -1,6 +1,6 @@
 # Labello
 
-<img src="assets/labello-icon.svg" alt="Labello icon" width="96" />
+<img src="apps/labello-web/src/lib/assets/favicon.svg" alt="Labello icon" width="96" />
 
 Labello is a browser-based image annotation system for bounding boxes and
 poses. It combines a Svelte web client with a Rust API and stores images,
