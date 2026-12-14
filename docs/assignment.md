@@ -68,7 +68,9 @@ displayed in the current submission round. Both Previous from a displayed item
 and Previous from an empty queue recheck this rule. After a return to review,
 an earlier approval gives no preference. A contributor must wait until there
 is no independent work and the new lease must record the self-review exception.
-The approved target and captured fingerprints must match. Ordinary ownership,
+An Overview must still cover the same object versions, even when a correction
+left no pending Objects. Both Previous operations reject changed targets before
+renewing a visit or replacing a newer reservation. Ordinary ownership,
 history-window, current-target and intervening-worker checks still apply.
 This preserves the original independent review classification through
 display, draft saves and correction or submission. It does not grant independence to new reviews or to a
@@ -88,7 +90,9 @@ even when the prefetch queue is full.
 
 The picker and the dataset-wide independence check both account for leases
 that acquisition will replace. This includes the reviewer's own lease after
-a task definition changes. The replacement must qualify as a new claim.
+a task definition changes. Acquisition also retires that reviewer's unseen
+reservations for targets that changed, including an obsolete history opening
+that blocks the other pass. The replacement must qualify as a new claim.
 Consequently, a task rename cannot hide independent work and unlock
 self-review on another task. Reads leave the reservation and event log
 intact. Other reviewers still see the item as claimed, and it contributes

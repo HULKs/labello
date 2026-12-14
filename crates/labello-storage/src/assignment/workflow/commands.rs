@@ -841,17 +841,23 @@ impl DatasetRepository {
                     .review_receipt(target.image_id, task, &selection, event_id)
                     .await?;
                 drop(_image);
+                // Forward visits have priority even without a prefetch hint.
+                // Keep the history and display future off the ordinary command stack.
+                // A failed handoff cannot undo the decision or replay it.
                 if let CommandResult::Reviewed(id, pass) = &receipt
-                    && next_reservation.is_some()
-                    && let Ok(history) = self.review_history_cache.workflow_history(
-                        user,
-                        &selection,
-                        metadata.workflow_queue.history_depth,
-                    )
-                    && projection::history_index(&history, &state, &a.assignment_id)
-                        .is_none_or(|index| index == 0)
-                    && let Some(next) = self
-                        .display_reserved(
+                    && let Ok(forward) = self.forward_visit(&metadata, user, &selection, &state, a)
+                {
+                    let next = if let Some(entry) = forward {
+                        match Box::pin(self.advance_history_after_decision(
+                            &metadata, user, task, lease, &entry, id, a,
+                        ))
+                        .await
+                        {
+                            Ok(ItemClaim::Claimed(next)) => Some(next),
+                            _ => None,
+                        }
+                    } else {
+                        self.display_reserved(
                             &metadata,
                             user,
                             &selection,
@@ -860,8 +866,10 @@ impl DatasetRepository {
                             next_reservation,
                         )
                         .await
-                {
-                    return Ok(CommandResult::Advanced(id.clone(), *pass, next));
+                    };
+                    if let Some(next) = next {
+                        return Ok(CommandResult::Advanced(id.clone(), *pass, next));
+                    }
                 }
                 return Ok(receipt);
             }
@@ -1172,21 +1180,13 @@ impl DatasetRepository {
                 .await?;
             }
             drop(_image);
-            let history = self.review_history_cache.workflow_history(
-                user,
-                &selection,
-                metadata.workflow_queue.history_depth,
-            );
-            let forward = match history {
-                Ok(history) => projection::history_index(&history, &state, &a.assignment_id)
-                    .and_then(|i| i.checked_sub(1))
-                    .and_then(|i| history.get(i).cloned()),
-                Err(_) => return Ok(CommandResult::Confirmed(event_id, ItemClaim::RetryLater)),
+            let Ok(forward) = self.forward_visit(&metadata, user, &selection, &state, a) else {
+                return Ok(CommandResult::Confirmed(event_id, ItemClaim::RetryLater));
             };
             let next = if let Some(entry) = forward {
-                self.advance_history_after_confirm(
+                Box::pin(self.advance_history_after_decision(
                     &metadata, user, task, lease, &entry, &event_id, a,
-                )
+                ))
                 .await
             } else {
                 if let Some(next) = self
@@ -1285,8 +1285,28 @@ impl NavigationIntent {
 }
 
 impl DatasetRepository {
+    fn forward_visit(
+        &self,
+        metadata: &DatasetMetadata,
+        user: &UserId,
+        selection: &WorkflowSelection,
+        state: &ImageState,
+        source: &Assignment,
+    ) -> StorageResult<Option<labello_domain::WorkflowHistoryEntry>> {
+        let history = self.review_history_cache.workflow_history(
+            user,
+            selection,
+            metadata.workflow_queue.history_depth,
+        )?;
+        Ok(
+            projection::history_index(&history, state, &source.assignment_id)
+                .and_then(|i| i.checked_sub(1))
+                .and_then(|i| history.get(i).cloned()),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
-    async fn advance_history_after_confirm(
+    async fn advance_history_after_decision(
         &self,
         metadata: &DatasetMetadata,
         user: &UserId,
@@ -1312,6 +1332,8 @@ impl DatasetRepository {
             source_image: source.image_id.clone(),
             source_assignment: source.assignment_id.clone(),
         };
+        let review = source.kind == AssignmentKind::Review;
+        let independent = review && self.has_independent_workflow_review(metadata, user).await?;
         let history::Reopened::Assignment(assignment) = self
             .reopen_history_locked(
                 user,
@@ -1319,17 +1341,42 @@ impl DatasetRepository {
                     assignment_id: &entry.assignment_id,
                     image_id: &entry.image_id,
                     task_id: &task.task_id,
-                    kind: AssignmentKind::Annotation,
+                    kind: source.kind.clone(),
                 },
                 task,
                 metadata,
-                false,
+                independent,
                 Some((lease.workspace, &mut intent, &path)),
             )
             .await?
         else {
-            unreachable!("annotation history never needs an independent reviewer")
+            return Ok(ItemClaim::RetryLater);
         };
+        if review {
+            // Reviewed responses carry a displayed editor, never a bare claim.
+            let (_, displayed) = self
+                .refresh_item_locked(
+                    metadata,
+                    user,
+                    AssignmentContext {
+                        assignment_id: &assignment.assignment_id,
+                        image_id: &assignment.image_id,
+                        task_id: &assignment.task_id,
+                        kind: assignment.kind.clone(),
+                    },
+                    true,
+                    false,
+                    Some(&WorkspaceLease {
+                        workspace: lease.workspace,
+                        generation: intent.generation,
+                    }),
+                    None,
+                )
+                .await?;
+            return Ok(displayed.map_or(ItemClaim::RetryLater, |item| {
+                ItemClaim::Claimed(Box::new(item))
+            }));
+        }
         let state = self.load_image_state(&assignment.image_id).await?;
         let mut next = claimed_item(&state, assignment);
         next.generation = intent.generation;

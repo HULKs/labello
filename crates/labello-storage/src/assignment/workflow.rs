@@ -103,6 +103,39 @@ fn validate_definition(
     Ok(())
 }
 
+fn overview_fingerprint(state: &ImageState, task: &TaskDefinition) -> String {
+    let mut definition = task.clone();
+    definition.prelabel_config_ids.clear();
+    state.review_target_fingerprint(&definition)
+}
+
+pub(super) fn validate_review_target(
+    state: &ImageState,
+    task: &TaskDefinition,
+    captured: &WorkflowAssignmentContext,
+) -> StorageResult<()> {
+    // A task-level Overview target survives edits and removals. The fingerprint
+    // also binds the exact object versions the reviewer was shown.
+    if captured.review_target.as_ref().is_none_or(|target| {
+        !state
+            .review_targets(task)
+            .is_ok_and(|targets| targets.contains(target))
+    }) {
+        return Err(StorageError::AssignmentConflict(
+            "review target changed".into(),
+        ));
+    }
+    if captured.item == WorkflowItem::Overview
+        && (captured.overview_fingerprint.as_ref() != Some(&overview_fingerprint(state, task))
+            || !state.workflow_pending_reviews(task)?.is_empty())
+    {
+        return Err(StorageError::AssignmentConflict(
+            "Overview targets or prerequisites changed".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn initial_preparation(state: &ImageState, task: &TaskDefinition) -> WorkflowPreparation {
     let objects = if let Some(set) = state.migration_target_sets.get(&task.task_id) {
         let mut targets = set.targets.iter().collect::<Vec<_>>();
@@ -221,14 +254,27 @@ fn held_item<'a>(
     })
 }
 
-// A changed definition always needs a new lease. Check independence without
-// competing work to distinguish a disqualified unseen claim from a fallback
-// that is only temporarily displaced. Displacement preserves displayed work.
-fn replace_on_acquire(state: &ImageState, a: &Assignment, fingerprint: &str) -> bool {
-    !matches_definition(&state.workflow_assignments[&a.assignment_id], fingerprint)
-        || (a.kind == AssignmentKind::Review
-            && !state.workflow_seen.contains_key(&a.assignment_id)
-            && !state.workflow_held_review_allowed(&a.assignment_id, &a.assigned_to, false))
+// A stale unseen review reservation can block either pass. A previous writer
+// could issue one through history, or visibility may have changed since claim.
+// Never infer that a displayed draft is disposable from a changed target.
+fn replace_on_acquire(
+    state: &ImageState,
+    task: &TaskDefinition,
+    a: &Assignment,
+    pass: WorkflowVariant,
+    fingerprint: &str,
+) -> bool {
+    let captured = &state.workflow_assignments[&a.assignment_id];
+    let unseen_review =
+        a.kind == AssignmentKind::Review && !state.workflow_seen.contains_key(&a.assignment_id);
+    if unseen_review && validate_review_target(state, task, captured).is_err() {
+        return true;
+    }
+    // A competing independent item only displaces a fallback temporarily.
+    captured.item.variant() == pass
+        && (!matches_definition(captured, fingerprint)
+            || (unseen_review
+                && !state.workflow_held_review_allowed(&a.assignment_id, &a.assigned_to, false)))
 }
 
 // Resuming must satisfy the same target and independence checks as display.
@@ -331,13 +377,8 @@ fn candidates(
                 .into_iter()
                 .map(|target| WorkflowAssignmentContext {
                     task_fingerprint: labello_domain::workflow_task_fingerprint(task),
-                    overview_fingerprint: (selection.variant == WorkflowVariant::Overview).then(
-                        || {
-                            let mut definition = task.clone();
-                            definition.prelabel_config_ids.clear();
-                            state.review_target_fingerprint(&definition)
-                        },
-                    ),
+                    overview_fingerprint: (selection.variant == WorkflowVariant::Overview)
+                        .then(|| overview_fingerprint(state, task)),
                     item: WorkflowItem::from_review_target(&target),
                     review_target: Some(target),
                     review_exception: false,
@@ -362,6 +403,7 @@ enum CandidateAccess {
 // leases. Only acquisition actually releases them, under the image lock.
 fn candidate_access(
     state: &ImageState,
+    task: &TaskDefinition,
     selection: &WorkflowSelection,
     context: &WorkflowAssignmentContext,
     user: Option<&UserId>,
@@ -376,16 +418,19 @@ fn candidate_access(
         {
             continue;
         }
-        if Some(&a.assigned_to) != user
-            || a.kind != selection.kind
-            || state
-                .workflow_assignments
-                .get(&a.assignment_id)
-                .is_none_or(|c| c.item != context.item)
-        {
+        let Some(held) = state.workflow_assignments.get(&a.assignment_id) else {
             access = CandidateAccess::Claimed;
-        } else if !replace_on_acquire(state, a, &context.task_fingerprint) {
-            retained = Some(a);
+            continue;
+        };
+        if Some(&a.assigned_to) != user || a.kind != selection.kind {
+            access = CandidateAccess::Claimed;
+        } else if !replace_on_acquire(state, task, a, selection.variant, &context.task_fingerprint)
+        {
+            if held.item == context.item {
+                retained = Some(a);
+            } else {
+                access = CandidateAccess::Claimed;
+            }
         }
     }
     if let Some(target) = &context.review_target {
@@ -653,15 +698,7 @@ impl DatasetRepository {
             labello_domain::now(),
         )?;
         validate_definition(context, task)?;
-        if let Some(fingerprint) = &context.overview_fingerprint {
-            let mut definition = task.clone();
-            definition.prelabel_config_ids.clear();
-            if state.review_target_fingerprint(&definition) != *fingerprint {
-                return Err(StorageError::AssignmentConflict(
-                    "Overview targets changed since this item was claimed".into(),
-                ));
-            }
-        }
+        validate_review_target(state, task, context)?;
         if !task.enabled
             || task.review.workflow != ReviewWorkflow::Approval
             || !state.task_states.get(assignment.task_id).is_some_and(|s| {
@@ -669,7 +706,6 @@ impl DatasetRepository {
                     || (context.source_assignment_id.is_some() && s.status == TaskStatus::Completed)
             })
             || context.review_target.as_ref() != Some(&review.target)
-            || !state.review_targets(task)?.contains(&review.target)
             || review.decision != ReviewDecision::Approved
         {
             return Err(StorageError::AssignmentConflict(
@@ -683,13 +719,6 @@ impl DatasetRepository {
         ) {
             return Err(StorageError::AssignmentConflict(
                 "independent review work is available".into(),
-            ));
-        }
-        if context.item == WorkflowItem::Overview
-            && !state.workflow_pending_reviews(task)?.is_empty()
-        {
-            return Err(StorageError::AssignmentConflict(
-                "object reviews must finish before Overview".into(),
             ));
         }
         let now = labello_domain::now();
@@ -1063,25 +1092,27 @@ impl DatasetRepository {
                 .workflow_polling_state(image, metadata.bounding_box_visibility)
                 .await?;
             let now = labello_domain::now();
-            let owned = |state: &ImageState, a: &Assignment| {
+            let mine = |state: &ImageState, a: &Assignment| {
                 a.assigned_to == *user
                     && a.task_id == selection.task_id
                     && a.kind == selection.kind
                     && a.status == AssignmentStatus::Active
                     && !assignment_is_expired(a, now)
-                    && state
-                        .workflow_assignments
-                        .get(&a.assignment_id)
-                        .is_some_and(|c| c.item.variant() == selection.variant)
+                    && state.workflow_assignments.contains_key(&a.assignment_id)
             };
+            let in_pass = |state: &ImageState, a: &Assignment| {
+                state.workflow_assignments[&a.assignment_id].item.variant() == selection.variant
+            };
+            let owned = |state: &ImageState, a: &Assignment| mine(state, a) && in_pass(state, a);
             // Retire stale and excess leases before counting reservations, even
             // on excluded images. Recheck the exact state under the image lock.
             let retirements = |state: &ImageState| {
                 let mut slots = displaced_slots;
                 let mut releases = Vec::new();
-                for a in state.assignments.iter().filter(|a| owned(state, a)) {
-                    if !replace_on_acquire(state, a, &fingerprint) {
-                        if state.workflow_seen.contains_key(&a.assignment_id)
+                for a in state.assignments.iter().filter(|a| mine(state, a)) {
+                    if !replace_on_acquire(state, task, a, selection.variant, &fingerprint) {
+                        if !in_pass(state, a)
+                            || state.workflow_seen.contains_key(&a.assignment_id)
                             || !displaced(state, a)
                         {
                             continue;
@@ -1553,6 +1584,7 @@ impl DatasetRepository {
                     for context in candidates(&state, task, &selection, None)? {
                         if candidate_access(
                             &state,
+                            task,
                             &selection,
                             &context,
                             Some(user),
@@ -1795,27 +1827,12 @@ impl DatasetRepository {
                 state.review_work_eligible(context.task_id)
                     || (captured.source_assignment_id.is_some()
                         && s.status == TaskStatus::Completed)
-            }) || captured.review_target.as_ref().is_none_or(|target| {
-                !state
-                    .review_targets(task)
-                    .is_ok_and(|targets| targets.contains(target))
             }) {
                 return Err(StorageError::AssignmentConflict(
                     "review item changed before display".into(),
                 ));
             }
-            if captured.item == WorkflowItem::Overview {
-                let mut definition = task.clone();
-                definition.prelabel_config_ids.clear();
-                if !state.workflow_pending_reviews(task)?.is_empty()
-                    || captured.overview_fingerprint.as_ref()
-                        != Some(&state.review_target_fingerprint(&definition))
-                {
-                    return Err(StorageError::AssignmentConflict(
-                        "Overview targets changed before display".into(),
-                    ));
-                }
-            }
+            validate_review_target(&state, task, captured)?;
         }
         if captured.review_target.is_some()
             && !state.workflow_held_review_allowed(

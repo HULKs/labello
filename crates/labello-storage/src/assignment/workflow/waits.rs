@@ -33,7 +33,13 @@ pub(super) fn object_allocation_until(
         // the cap. A previous display still counts even after release.
         if a.status == AssignmentStatus::Active
             && !(acquiring == Some(&a.assigned_to)
-                && replace_on_acquire(state, a, &labello_domain::workflow_task_fingerprint(task)))
+                && replace_on_acquire(
+                    state,
+                    task,
+                    a,
+                    WorkflowVariant::Objects,
+                    &labello_domain::workflow_task_fingerprint(task),
+                ))
         {
             until = until.max(expires(a));
         }

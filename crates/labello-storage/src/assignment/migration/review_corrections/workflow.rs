@@ -106,7 +106,6 @@ impl DatasetRepository {
         if captured.task_fingerprint != labello_domain::workflow_task_fingerprint(task)
             || !state.workflow_seen.contains_key(context.assignment_id)
             || state.review_round(context.task_id) != Some(&submission.round)
-            || !state.review_targets(task)?.contains(target)
             || !state.task_states.get(context.task_id).is_some_and(|s| {
                 state.review_work_eligible(context.task_id)
                     || (captured.source_assignment_id.is_some()
@@ -115,16 +114,7 @@ impl DatasetRepository {
         {
             return Err(conflict("correction does not match the current queue item"));
         }
-        if captured.item == WorkflowItem::Overview {
-            let mut definition = task.clone();
-            definition.prelabel_config_ids.clear();
-            if captured.overview_fingerprint.as_ref()
-                != Some(&state.review_target_fingerprint(&definition))
-                || !state.workflow_pending_reviews(task)?.is_empty()
-            {
-                return Err(conflict("Overview targets or prerequisites changed"));
-            }
-        }
+        crate::assignment::workflow::validate_review_target(state, task, captured)?;
         if !state.workflow_held_review_allowed(context.assignment_id, user, independent_available) {
             return Err(conflict("independent review work is available"));
         }

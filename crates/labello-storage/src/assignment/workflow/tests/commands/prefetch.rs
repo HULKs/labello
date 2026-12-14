@@ -400,10 +400,81 @@ async fn forward_history_wins_over_a_new_last_overview_and_the_prefetch_hint() {
                 next.assignment.assignment_id,
                 forward.assignment.assignment_id
             ),
-            CommandResult::Reviewed(_, None) if review => {}
+            CommandResult::Advanced(_, None, next) if review => {
+                assert_eq!(
+                    next.assignment.assignment_id,
+                    forward.assignment.assignment_id
+                );
+                assert!(!next.editor.unwrap().history.forward);
+            }
             _ => panic!("a reservation replaced forward history"),
         }
         assert_eq!(q.repo.load_events(last).await.unwrap(), before);
+    }
+}
+
+#[tokio::test]
+async fn two_previous_reviews_advance_through_both_retained_visits_once() {
+    let mut q = Queue::full(AssignmentKind::Review, true).await;
+    let mut visits = vec![q.shown.assignment.image_id.clone()];
+    for _ in 0..2 {
+        let CommandResult::Advanced(_, _, next) = q.confirm().await else {
+            panic!("expected reserved review")
+        };
+        q.reserved.remove(0);
+        visits.push(next.assignment.image_id.clone());
+        q.shown = *next;
+    }
+    for expected in [1, 0] {
+        let CommandResult::Navigated(_, image, assignment, generation) = q
+            .repo
+            .annotation_command(
+                None,
+                &q.worker,
+                context(&q.shown.assignment),
+                &WorkspaceLease {
+                    workspace: &q.tab,
+                    generation: q.shown.generation,
+                },
+                &q.shown.revision,
+                "back",
+                &AnnotationIntent::Previous,
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("expected previous review")
+        };
+        assert_eq!(image, visits[expected]);
+        q.shown = q
+            .repo
+            .display_workspace_item(
+                &q.worker,
+                AssignmentContext {
+                    assignment_id: &assignment,
+                    task_id: &q.selection.task_id,
+                    image_id: &image,
+                    kind: AssignmentKind::Review,
+                },
+                &WorkspaceLease {
+                    workspace: &q.tab,
+                    generation,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(q.shown.editor.as_ref().unwrap().history.forward);
+    }
+    for expected in [1, 2] {
+        let CommandResult::Advanced(id, _, next) = q.confirm().await else {
+            panic!("expected the next retained review")
+        };
+        assert_eq!(next.assignment.image_id, visits[expected]);
+        assert_eq!(next.editor.as_ref().unwrap().history.forward, expected == 1);
+        let before = q.repo.load_events(&visits[expected]).await.unwrap();
+        assert!(matches!(q.confirm().await,CommandResult::Reviewed(retry, _) if retry==id));
+        assert_eq!(q.repo.load_events(&visits[expected]).await.unwrap(), before);
+        q.shown = *next;
     }
 }
 

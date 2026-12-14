@@ -1209,6 +1209,114 @@ async fn previous_refuses_original_self_review_after_independent_work_arrives() 
 }
 
 #[tokio::test]
+async fn stale_overview_history_cannot_replace_the_corrected_prefetch() {
+    use labello_domain::{CorrectionId, ReviewCorrectionChange, ReviewCorrectionSubmission};
+    let (_temp, repo, task, users) =
+        crate::assignment::tests::annotation_repo(1, &["reviewer"]).await;
+    let user = &users[0];
+    let mut metadata = repo.load_dataset().await.unwrap();
+    metadata.role_assignments[0]
+        .roles
+        .insert(DatasetRole::Reviewer);
+    repo.save_dataset(&metadata).await.unwrap();
+    seed(&repo, &task, user, "img_0", "box").await;
+    let mut selection = WorkflowSelection {
+        task_id: task.clone(),
+        variant: WorkflowVariant::Objects,
+        kind: AssignmentKind::Annotation,
+    };
+    submit_annotation_item(&repo, user, &selection).await;
+    selection.variant = WorkflowVariant::Overview;
+    submit_annotation_item(&repo, user, &selection).await;
+    selection.kind = AssignmentKind::Review;
+    selection.variant = WorkflowVariant::Objects;
+    let object = repo
+        .claim_workflow_item(user, &selection, &[])
+        .await
+        .unwrap()
+        .unwrap();
+    approve_item(&repo, user, &object).await;
+    selection.variant = WorkflowVariant::Overview;
+    let old = repo
+        .claim_workflow_item(user, &selection, &[])
+        .await
+        .unwrap()
+        .unwrap();
+    let state = repo
+        .display_workflow_item(user, context(&old))
+        .await
+        .unwrap();
+    let submission = ReviewCorrectionSubmission {
+        correction_id: CorrectionId::generate(),
+        round: state.review_round(&task).unwrap().clone(),
+        target_fingerprint: state.review_target_fingerprint(&metadata.tasks[0]),
+        changes: vec![ReviewCorrectionChange::Remove {
+            annotation_id: "box".into(),
+            expected_version: state.current_annotation(&"box".into()).unwrap().version,
+        }],
+        reason: None,
+    };
+    repo.submit_review_corrections(user, context(&old), submission)
+        .await
+        .unwrap();
+
+    // Older writers could reopen the original target after this correction.
+    let mut stale = state.workflow_assignments[&old.assignment_id].clone();
+    stale.source_assignment_id = Some(old.assignment_id.clone());
+    let (inherited, mut opening) = opening_payloads(
+        user,
+        &old.image_id,
+        &selection,
+        stale,
+        false,
+        labello_domain::now(),
+    );
+    repo.append_payload(
+        &old.image_id,
+        &Actor {
+            user_id: user.clone(),
+            role: DatasetRole::Reviewer,
+        },
+        opening.pop().unwrap(),
+    )
+    .await
+    .unwrap();
+    let repo = DatasetRepository::new(repo.root());
+    let path = repo.events_path(&old.image_id);
+    let inherited_history = std::fs::read(&path).unwrap();
+    let passes = repo
+        .workflow_availability(user, AssignmentKind::Review)
+        .await
+        .unwrap();
+    assert!(
+        passes
+            .iter()
+            .any(|pass| pass.selection == selection && pass.available)
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), inherited_history);
+    let fresh = repo
+        .claim_workflow_item_with_prefetch(user, &selection, &[], true)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(fresh.assignment_id, inherited.assignment_id);
+    assert!(
+        std::fs::read(&path)
+            .unwrap()
+            .starts_with(&inherited_history)
+    );
+    let before = std::fs::read(&path).unwrap();
+    assert!(matches!(
+        repo.reopen_workflow_item(user, context(&old)).await,
+        Err(StorageError::AssignmentConflict(_))
+    ));
+    assert_eq!(std::fs::read(path).unwrap(), before);
+    repo.display_workflow_item(user, context(&fresh))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn identical_objects_drafts_approve_and_overview_has_both_version_receipts() {
     use labello_contract::review_work::*;
     let (_tmp, repo, task, users) =

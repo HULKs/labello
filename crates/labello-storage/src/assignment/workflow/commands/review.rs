@@ -145,13 +145,8 @@ impl DatasetRepository {
             .review_target
             .as_ref()
             .ok_or_else(|| invalid("missing review target"))?;
-        if !state.review_targets(task)?.contains(review_target)
-            || !state.workflow_held_review_allowed(
-                target.assignment_id,
-                user,
-                independent_available,
-            )
-        {
+        validate_review_target(state, task, captured)?;
+        if !state.workflow_held_review_allowed(target.assignment_id, user, independent_available) {
             return Err(StorageError::AssignmentConflict(
                 "review eligibility changed".into(),
             ));

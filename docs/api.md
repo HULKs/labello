@@ -1105,6 +1105,9 @@ role and pass. The displayed assignment ID determines which reservation, if
 any, to remove. Keep the others in their existing order. It runs the normal
 display checks and returns the fresh editor in `next.item` with
 `displayed: true` for annotation, or in `displayedNext` for review.
+For Review with retained forward history, the first decision can also
+return the next history visit in `displayedNext` without a reservation hint.
+It rechecks the destination and current reviewer eligibility before display.
 Only these responses replace a separate display request. A stale reservation
 falls back to normal acquisition. A repeated operation never displays another
 reservation. Queue choices remain advisory and can be requested after the

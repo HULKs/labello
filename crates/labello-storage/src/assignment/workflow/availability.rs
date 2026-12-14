@@ -296,7 +296,7 @@ impl DatasetRepository {
                     }
                     for context in candidates(state, task, &selection, user)? {
                         let access = candidate_access(
-                            state, &selection, &context, user, !exception, sampled_at,
+                            state, task, &selection, &context, user, !exception, sampled_at,
                         );
                         if access == CandidateAccess::Ineligible {
                             continue;

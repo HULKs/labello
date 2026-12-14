@@ -138,6 +138,19 @@ impl DatasetRepository {
             ));
         }
         validate_definition(&captured, task)?;
+        if requested.kind == AssignmentKind::Review {
+            if !state
+                .task_states
+                .get(&task.task_id)
+                .is_some_and(|s| matches!(s.status, TaskStatus::Submitted | TaskStatus::Completed))
+            {
+                return Err(StorageError::AssignmentConflict(
+                    "annotation must finish before returning to review".into(),
+                ));
+            }
+            // Validate before renewing a visit or replacing a fresh reservation.
+            validate_review_target(&state, task, &captured)?;
+        }
         let now = labello_domain::now();
         let mut payloads = Vec::new();
         captured.source_assignment_id = Some(root.clone());
@@ -253,30 +266,8 @@ impl DatasetRepository {
             ));
         }
         if requested.kind == AssignmentKind::Review {
-            if !state
-                .task_states
-                .get(&task.task_id)
-                .is_some_and(|s| matches!(s.status, TaskStatus::Submitted | TaskStatus::Completed))
-            {
-                return Err(StorageError::AssignmentConflict(
-                    "annotation must finish before returning to review".into(),
-                ));
-            }
-            let target = captured.review_target.as_ref().expect("review context");
-            if !state.review_targets(task)?.contains(target) {
-                return Err(StorageError::AssignmentConflict(
-                    "history review target has changed".into(),
-                ));
-            }
-            let independent = state.workflow_assignment_independent_reviewer(&captured, user);
-            captured.review_exception = !independent;
-            if captured.item == WorkflowItem::Overview
-                && !state.workflow_pending_reviews(task)?.is_empty()
-            {
-                return Err(StorageError::AssignmentConflict(
-                    "object reviews must finish before Overview".into(),
-                ));
-            }
+            captured.review_exception =
+                !state.workflow_assignment_independent_reviewer(&captured, user);
         } else if captured.item == WorkflowItem::Overview
             && !state.workflow_pending_objects(&task.task_id).is_empty()
         {

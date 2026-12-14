@@ -43,17 +43,17 @@ impl DatasetRepository {
             .get(assignment.assignment_id)
             .ok_or_else(|| StorageError::AssignmentConflict("missing item context".into()))?;
         validate_definition(context, task)?;
-        if let Some(target) = &context.review_target
-            && (!state.review_targets(task)?.contains(target)
-                || !state.workflow_held_review_allowed(
-                    assignment.assignment_id,
-                    user,
-                    independent_available,
-                ))
-        {
-            return Err(StorageError::AssignmentConflict(
-                "review item eligibility changed".into(),
-            ));
+        if assignment.kind == AssignmentKind::Review {
+            validate_review_target(&state, task, context)?;
+            if !state.workflow_held_review_allowed(
+                assignment.assignment_id,
+                user,
+                independent_available,
+            ) {
+                return Err(StorageError::AssignmentConflict(
+                    "review item eligibility changed".into(),
+                ));
+            }
         }
         state.validate_workflow_edits(assignment.task_id, &context.item, &edits)?;
         for change in &edits.changes {
