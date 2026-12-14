@@ -221,6 +221,16 @@ fn held_item<'a>(
     })
 }
 
+// A changed definition always needs a new lease. Check independence without
+// competing work to distinguish a disqualified unseen claim from a fallback
+// that is only temporarily displaced. Displacement preserves displayed work.
+fn replace_on_acquire(state: &ImageState, a: &Assignment, fingerprint: &str) -> bool {
+    !matches_definition(&state.workflow_assignments[&a.assignment_id], fingerprint)
+        || (a.kind == AssignmentKind::Review
+            && !state.workflow_seen.contains_key(&a.assignment_id)
+            && !state.workflow_held_review_allowed(&a.assignment_id, &a.assigned_to, false))
+}
+
 // Resuming must satisfy the same target and independence checks as display.
 fn resumable_review(
     state: &ImageState,
@@ -338,6 +348,63 @@ fn candidates(
         _ => vec![],
     };
     Ok(contexts)
+}
+
+#[derive(PartialEq, Eq)]
+enum CandidateAccess {
+    Available,
+    Claimed,
+    Ineligible,
+}
+
+// Both the picker and the dataset-wide self-review check must see the
+// candidate as acquisition will see it after retiring this user's stale
+// leases. Only acquisition actually releases them, under the image lock.
+fn candidate_access(
+    state: &ImageState,
+    selection: &WorkflowSelection,
+    context: &WorkflowAssignmentContext,
+    user: Option<&UserId>,
+    independent_available: bool,
+    now: labello_domain::Timestamp,
+) -> CandidateAccess {
+    let mut access = CandidateAccess::Available;
+    let mut retained = None;
+    for a in &state.assignments {
+        if assignment_is_expired(a, now)
+            || !blocks_item(state, &selection.task_id, &selection.kind, &context.item, a)
+        {
+            continue;
+        }
+        if Some(&a.assigned_to) != user
+            || a.kind != selection.kind
+            || state
+                .workflow_assignments
+                .get(&a.assignment_id)
+                .is_none_or(|c| c.item != context.item)
+        {
+            access = CandidateAccess::Claimed;
+        } else if !replace_on_acquire(state, a, &context.task_fingerprint) {
+            retained = Some(a);
+        }
+    }
+    if let Some(target) = &context.review_target {
+        let eligible = match retained {
+            Some(a) => resumable_review(state, a, context, independent_available),
+            None => {
+                !independent_available
+                    || state.workflow_independent_reviewer(
+                        &context.item,
+                        target,
+                        user.expect("review queues require a user"),
+                    )
+            }
+        };
+        if !eligible {
+            return CandidateAccess::Ineligible;
+        }
+    }
+    access
 }
 
 fn claimable(
@@ -1013,16 +1080,13 @@ impl DatasetRepository {
                 let mut slots = displaced_slots;
                 let mut releases = Vec::new();
                 for a in state.assignments.iter().filter(|a| owned(state, a)) {
-                    let context = &state.workflow_assignments[&a.assignment_id];
-                    if matches_definition(context, &fingerprint) {
+                    if !replace_on_acquire(state, a, &fingerprint) {
                         if state.workflow_seen.contains_key(&a.assignment_id)
                             || !displaced(state, a)
                         {
                             continue;
                         }
-                        // A fallback can become eligible again. An independent
-                        // claim invalidated before display needs a new decision.
-                        if context.review_exception && slots > 0 {
+                        if slots > 0 {
                             slots -= 1;
                             continue;
                         }
@@ -1487,20 +1551,14 @@ impl DatasetRepository {
                         variant,
                     };
                     for context in candidates(&state, task, &selection, None)? {
-                        let now = labello_domain::now();
-                        let held = held_item(
+                        if candidate_access(
                             &state,
                             &selection,
-                            &context.item,
-                            user,
-                            &context.task_fingerprint,
-                            false,
-                            now,
-                        );
-                        if held.is_some_and(|a| resumable_review(&state, a, &context, true))
-                            || (context.review_target.as_ref().is_some_and(|target| {
-                                state.workflow_independent_reviewer(&context.item, target, user)
-                            }) && claimable(&state, &selection, &context, now))
+                            &context,
+                            Some(user),
+                            true,
+                            labello_domain::now(),
+                        ) == CandidateAccess::Available
                         {
                             return Ok(true);
                         }

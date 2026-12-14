@@ -81,6 +81,15 @@ an independent reviewer before display, acquisition releases that unseen
 claim and checks eligibility afresh. These checks preserve displayed visits
 and saved drafts. The reviewer can open independent work in the foreground
 even when the prefetch queue is full.
+
+The picker and the dataset-wide independence check both account for leases
+that acquisition will replace. This includes the reviewer's own lease after
+a task definition changes. The replacement must qualify as a new claim.
+Consequently, a task rename cannot hide independent work and unlock
+self-review on another task. Reads leave the reservation and event log
+intact. Other reviewers still see the item as claimed, and it contributes
+no unreserved queue yield until released.
+
 The assignment records the exception durably. Its decision is final and satisfies
 completion; it does not create a later independent-review obligation.
 

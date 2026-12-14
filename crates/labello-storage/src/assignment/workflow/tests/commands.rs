@@ -1864,6 +1864,34 @@ async fn contribution_before_display_retires_the_unseen_independent_claim() {
     );
     annotation.task_id = second.task_id;
     submit_annotation_item(&repo, user, &annotation).await;
+    let before = repo
+        .load_events(&pending.assignment.image_id)
+        .await
+        .unwrap();
+    for store in [&repo, &DatasetRepository::new(repo.root())] {
+        let queues = store
+            .role_queues(user, AssignmentKind::Review)
+            .await
+            .unwrap();
+        let pass = queues
+            .passes
+            .iter()
+            .find(|p| p.selection == review)
+            .unwrap();
+        assert!(pass.available);
+        assert!(pass.reason.is_none());
+        assert!(
+            queues.opportunities.is_empty(),
+            "the lease is still reserved"
+        );
+        assert_eq!(
+            store
+                .load_events(&pending.assignment.image_id)
+                .await
+                .unwrap(),
+            before
+        );
+    }
     assert!(matches!(
         repo.display_workspace_item(
             user,
@@ -1882,4 +1910,96 @@ async fn contribution_before_display_retires_the_unseen_independent_claim() {
         pending.assignment.assignment_id
     );
     assert!(next.editor.unwrap().review.unwrap().self_review_exception);
+}
+
+#[tokio::test]
+async fn renaming_the_independent_task_does_not_unlock_self_review_elsewhere() {
+    let (_tmp, repo, task, users) =
+        crate::assignment::tests::annotation_repo(2, &["reviewer", "peer"]).await;
+    let (writer, mut config) = repo.config_writer().await.unwrap();
+    config.role_assignments[0]
+        .roles
+        .insert(DatasetRole::Reviewer);
+    let mut second = config.tasks[0].clone();
+    second.task_id = "second".into();
+    second.name = "Second".into();
+    config.tasks.push(second.clone());
+    writer.commit(&config).await.unwrap();
+    let mut selection = WorkflowSelection {
+        task_id: task,
+        kind: AssignmentKind::Annotation,
+        variant: WorkflowVariant::Overview,
+    };
+    let user = &users[0];
+    let tab = Workspace("review-tab".into());
+    submit_annotation_item(&repo, &users[1], &selection).await;
+    let review = WorkflowSelection {
+        kind: AssignmentKind::Review,
+        ..selection.clone()
+    };
+    let held = acquire(&repo, user, &review, &tab, &[]).await;
+    selection.task_id = second.task_id;
+    let other = repo
+        .claim_workflow_item(
+            user,
+            &selection,
+            &[WorkflowItemRef {
+                image_id: held.assignment.image_id.clone(),
+                item: WorkflowItem::Overview,
+            }],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(other.image_id, held.assignment.image_id);
+    repo.display_workflow_item(user, context(&other))
+        .await
+        .unwrap();
+    repo.apply_annotation_batch(user, context(&other), vec![], true)
+        .await
+        .unwrap();
+    selection.kind = AssignmentKind::Review;
+
+    let (writer, mut config) = repo.config_writer().await.unwrap();
+    config.tasks[0].name.push_str(" renamed");
+    writer.commit(&config).await.unwrap();
+    let before = repo.load_events(&held.assignment.image_id).await.unwrap();
+    let restarted = DatasetRepository::new(repo.root());
+    for store in [&repo, &restarted] {
+        assert!(!matches!(
+            store
+                .acquire_workspace_item(user, &selection, &tab, false, &[])
+                .await
+                .unwrap(),
+            ItemClaim::Claimed(_)
+        ));
+        let queues = store
+            .role_queues(user, AssignmentKind::Review)
+            .await
+            .unwrap();
+        assert!(
+            queues
+                .passes
+                .iter()
+                .any(|p| p.selection == review && p.available)
+        );
+        assert!(
+            queues
+                .passes
+                .iter()
+                .any(|p| p.selection == selection && !p.available)
+        );
+        assert!(queues.opportunities.is_empty());
+        assert_eq!(
+            store.load_events(&held.assignment.image_id).await.unwrap(),
+            before
+        );
+    }
+    let fresh = acquire(&restarted, user, &review, &tab, &[]).await;
+    assert_eq!(fresh.assignment.image_id, held.assignment.image_id);
+    assert_ne!(
+        fresh.assignment.assignment_id,
+        held.assignment.assignment_id
+    );
+    assert!(!fresh.editor.unwrap().review.unwrap().self_review_exception);
 }

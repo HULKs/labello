@@ -295,32 +295,11 @@ impl DatasetRepository {
                         pending_objects |= !state.workflow_pending_reviews(task)?.is_empty();
                     }
                     for context in candidates(state, task, &selection, user)? {
-                        let owned = user.and_then(|user| {
-                            held_item(
-                                state,
-                                &selection,
-                                &context.item,
-                                user,
-                                &context.task_fingerprint,
-                                false,
-                                sampled_at,
-                            )
-                        });
-                        if let Some(target) = &context.review_target {
-                            let allowed = match owned {
-                                Some(a) => resumable_review(state, a, &context, !exception),
-                                None => {
-                                    exception
-                                        || state.workflow_independent_reviewer(
-                                            &context.item,
-                                            target,
-                                            user.expect("review queues require a user"),
-                                        )
-                                }
-                            };
-                            if !allowed {
-                                continue;
-                            }
+                        let access = candidate_access(
+                            state, &selection, &context, user, !exception, sampled_at,
+                        );
+                        if access == CandidateAccess::Ineligible {
+                            continue;
                         }
                         if variant == WorkflowVariant::Objects
                             && restricted
@@ -330,17 +309,15 @@ impl DatasetRepository {
                             capped = true;
                             continue;
                         }
-                        let open = claimable(state, &selection, &context, sampled_at);
-                        if open || owned.is_some() {
+                        if access == CandidateAccess::Available {
                             available = true;
-                            if open
-                                && !state.assignments.iter().any(|a| {
-                                    a.task_id == task.task_id
-                                        && a.kind == kind
-                                        && a.status == AssignmentStatus::Active
-                                        && !assignment_is_expired(a, sampled_at)
-                                })
-                            {
+                            // Projected replacements are still reserved until acquisition.
+                            if !state.assignments.iter().any(|a| {
+                                a.task_id == task.task_id
+                                    && a.kind == kind
+                                    && a.status == AssignmentStatus::Active
+                                    && !assignment_is_expired(a, sampled_at)
+                            }) {
                                 let Some(work) = *work else { continue };
                                 let rank = work.item(state, task, &kind)?;
                                 let priority =
