@@ -39,6 +39,13 @@ export default defineConfig({
 		mockServiceWorker,
 		tailwindcss(),
 		sveltekit({
+			// Avoid a build timestamp in the release entry point and version manifest.
+			version: {
+				name:
+					buildIdentity.releaseTag && buildIdentity.sourceCommit
+						? `${buildIdentity.releaseTag}-${buildIdentity.sourceCommit}`
+						: undefined
+			},
 			compilerOptions: {
 				// Force runes mode for the project, except for libraries. Can be removed in svelte 6.
 				runes: ({ filename }) =>

@@ -276,9 +276,10 @@ as `null`. The response is under 200 bytes, performs no persistence or
 authentication probe, and remains HTTP 200 when `/deployment/readiness` returns
 503. Existing credentialed CORS rules also apply to this public route.
 
-The client uses a ten-second request timeout, validates the two-field DTO and
-rejects responses over 1024 bytes. The response must not expose readiness,
-configuration, authentication state, paths, or other server details.
+The web client requires both fields and accepts a string or `null` for each.
+The shell checks the build on startup, at five-minute intervals and on window
+focus when stale. The response must not expose readiness, configuration,
+authentication state, paths or other server details.
 
 ## Server presence
 
@@ -304,19 +305,20 @@ a `resync` without the dataset ID and refetches their authorized reads.
 On session replacement or logout the old stream closes. Sibling tabs can read
 `GET /me` after a session-change broadcast to obtain the current account and CSRF token.
 
-Presence reads never claim, renew or release leases. Closing a browser does not
-release its leases automatically; the existing lease-expiry policy applies.
+Presence reads never claim, renew or release leases. On page exit the web
+client attempts to release unseen reservations. The displayed lease and any
+unreleased reservations remain subject to normal expiry.
 
 ## Current-user daily activity
 
 `CurrentUserActivity` identifies `datasetId`, authenticated `userId`, the inclusive
-UTC `window.start`, exclusive `window.end`, server `sampledAt`, and two integer
-counts: `annotationTasksSubmitted` and `finalTaskReviews`. The route has no
-client-selected user or time window. It requires a current dataset role and
-returns a fixed-size aggregate, never another user's history. A scan crossing
-midnight retries once for the new day, then returns a retryable error if the
-window changes again. The HTTP client
-uses the existing 20-second statistics timeout and credentialed session.
+UTC `window.start`, exclusive `window.end` and server `sampledAt`. The two
+final workflow counters are `counts.annotationTasksSubmitted` and
+`counts.finalTaskReviews`. The [workspace header](#statistics-reads-for-the-workspace-and-leaderboard)
+also reports confirmed items, goals and streaks. The route has no client-selected
+user or time window. It requires a current dataset role and returns an aggregate
+for the signed-in user. A scan crossing midnight retries once for the new day,
+then returns a retryable error if the window changes again.
 
 Annotation activity counts committed normal or guided-migration submissions,
 including completion with no review stage. Review activity counts committed
@@ -639,16 +641,19 @@ original representation to an authorized dataset member.
 Detail reads share preview source-byte, pixel, decoder-header/allocation
 and worker limits, secure source opening/hash verification, and final
 session/role/index checks. They return original source bytes without a derived
-cache entry. The client bounds streaming bytes to 64 MiB and decoding to
-32 million original pixels / 256 MiB decoder allocation, checks declared MIME
-and authoritative original dimensions, and applies no EXIF/ICC transform. Larger
-server configuration limits do not raise these browser detail limits.
+cache entry. The web client requests original detail only on demand and
+only for images up to 33,554,432 pixels. It rejects a declared content length
+or received blob larger than 64 MiB. The browser decodes the image. Its
+dimensions must match the original dimensions from the preview, allowing
+swapped axes for orientation. The canvas displays stored pixels with
+`image-orientation: none`. See [preview limits](configuration.md#image-preview-limits)
+for the server's separate decoder budget.
 
-Every working-image load and prefetch uses the encoded Data Saver v1 route.
-Saved browser quality preferences are ignored; preview failure never chooses
-original detail. Aborting superseded image transfers does not abort assignment
-claims: their replies must still be received so obsolete reservations can be released. Server workers already
-started retain their configured bounds through completion/cleanup.
+Working images and preloaded previews use Data Saver v1. A preview failure
+never triggers an automatic original request. Aborting superseded image
+transfers leaves assignment claims running so the coordinator can release
+obsolete reservations. Server workers already started retain their configured
+bounds through completion and cleanup.
 
 ## Manual migration routes
 

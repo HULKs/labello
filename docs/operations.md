@@ -294,8 +294,8 @@ The configured preview directory is private (0700 directory, 0600 entries on
 Unix), derived, and excluded from dataset backups. Do not serve it directly
 through a static host. Every API cache hit still checks authorization and source
 identity; delivered pixels cannot be revoked from a client that already saw
-them. Normal browser image/prefetch references are cleared on session/endpoint
-changes and obsolete replies are ignored.
+them. The web client drops working images and preloaded previews when the
+account changes and ignores superseded replies.
 
 Cache storage is finite and evicts old entries. A corrupt entry regenerates.
 Requests wait in separate bounded thumbnail and foreground queues; a full queue

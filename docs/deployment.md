@@ -35,12 +35,15 @@ result is a no-go.
 production deployment. Once the `production` environment is approved, the transaction
 backs up, upgrades, checks readiness and goes live without another pause. The archived
 roadmap describes a later operator decision, which the deployment manager does not have.
-Finish every check below before publishing.
+Finish steps 1 through 5 and record a go decision for every gate before
+publishing. Check the resulting deployment request before granting approval.
 
 1. Name the operator, the go/no-go owner and the person who may accept data loss after
    admission. Confirm that the `production` environment requires approval.
-2. Tell users to submit or discard their work in the old client. Its browser
-   drafts and shortcuts saved per dataset are not carried over.
+2. Tell users to submit or discard their work in the old client before the
+   cutover and close those tabs. Browser drafts and shortcuts saved per dataset
+   do not transfer. A v1.2.5 tab left open needs a
+   [manual reload after admission](#product-build-identity).
 3. [Stage and rehearse](#stage-and-rehearse-a-release) the exact commit on copies of all
    production data. Time the upgrade and a complete restore.
 4. Prepare the guest. Install the candidate `labello-deploy`, the live Caddyfile, the
@@ -48,8 +51,13 @@ Finish every check below before publishing.
    commit, and any approved pose mappings. Verify the reader's path and digest. Check
    free space for a full backup.
 5. Choose a time with no running import, export or conversion.
-6. Record go or no-go against each gate. On go, publish the release and approve its
-   deployment. On no-go, do neither.
+6. Record go or no-go against each gate. On go, run **Release** from
+   `main` with `version` and the full rehearsed SHA in `approved_commit`.
+   Supplying this optional input stops publication if `main` has advanced
+   since approval. Without it, the workflow uses the commit at dispatch.
+   Before approving production, match the tag and full source commit in the Deploy
+   job name and request summary to the approved immutable release. Stop on a
+   mismatch. On no-go, do not publish or approve.
 7. After completion, check sign-in, a deep link, an image, progress, Activity and live
    events through the public address. Check the release identity in About.
 8. Keep the backup, journal and previous release. After acceptance, remove the candidate
@@ -91,7 +99,13 @@ Inspect existing Labello checkouts too: root-owned `.git`, `target/`, or
 `apps/labello-web/` build directories require a separately scoped repair before the unprivileged
 job can reuse that checkout.
 
-The deployment workflow runs on the production guest as the `hulk` account.
+The Deploy workflow first checks the format of the requested stable tag and
+source commit on a GitHub-hosted runner with no repository permissions. It
+shows both in the request summary and passes the checked values to the
+protected job. This identifies the request for the approver. The release
+itself still needs verification on the guest.
+
+The production job runs on the guest as the `hulk` account.
 It downloads a pinned GitHub CLI into `RUNNER_TEMP`, verifies the CLI checksum,
 checks release immutability and provenance, then streams the verified
 deployment bundle to the local Rust transaction manager:
@@ -158,9 +172,15 @@ with `rust-toolchain.toml` when updating the baseline. The retained
 `deployment/guest/github-runner-base/Containerfile` is historical upstream
 reproduction input and is not a Labello build entry point.
 
-Before changing `LABELLO_RELEASE_BUILD_IMAGE`, build and publish the replacement
-image using the authorized registry workflow, then test the exact published
-digest in an isolated checkout. Run `rustc --version`,
+Run **Release build image** manually from `main` in GitHub Actions. Its
+`release` environment job needs write access to the repository's existing
+container package. It publishes only the compiler image, with a unique tag
+for that run and attempt. Check the source commit and manifest digest in the
+job summary. The workflow leaves the selected build image, application
+releases and production unchanged.
+
+Before changing `LABELLO_RELEASE_BUILD_IMAGE`, pull that exact published
+digest and test it in an isolated checkout. Run `rustc --version`,
 `./scripts/verify.sh all`, and the locked release server/deployment-tool build
 inside that image. Record the tested
 source commit, image digest, compiler and tool versions, commands, and results
@@ -190,6 +210,14 @@ The manual release input must be canonical stable SemVer, such as `v1.2.3`.
 The release job refuses leading zeroes, suffixes, an existing tag, an existing
 release, a dirty checkout, or a commit other than the fetched `main` head.
 
+Both rehearsal and publication build the server through
+`deployment/release/stage-cutover`. Its Cargo override strips the server's
+symbol table because LLVM can vary private symbol names between builds of
+the same commit. This reduces the detail available in native backtraces.
+The deployment manager, upgrader and ordinary development builds keep their
+usual settings. Compare the signed payload files with the rehearsed files
+before approving deployment. Investigate any difference before proceeding.
+
 Each release contains:
 
 - `labello-server-x86_64-linux-<version>.tar.gz`;
@@ -210,8 +238,9 @@ same release.
 
 The release builds the web client and server with the same tag and commit. Before
 creating the inventories, `labello-deploy compress-browser <browser-root>` adds
-deterministic Brotli and gzip files beside the compressible assets. Both enter the
-inventories and attestations.
+deterministic Brotli and gzip files beside the HTML, CSS and JavaScript.
+Both compressed variants enter the inventories and attestations. Release
+metadata and already compressed fonts stay in their original formats.
 
 The release workflow generates GitHub build-provenance attestations for every
 asset. Deployment requires the `HULKs/labello` repository, the release workflow
@@ -408,11 +437,21 @@ restriction.
 
 Release publication compiles `LABELLO_RELEASE_TAG` and `LABELLO_SOURCE_COMMIT` into the
 server and the web client. The public read-only `/build-information` route reports the
-server's identity, and About shows both. Missing values mean a development build.
+server's identity, and About shows both. With both values present, SvelteKit uses
+`<release tag>-<source commit>` as its version so rebuilding the same release
+does not timestamp the HTML entry point or version manifest. The production bundle
+check verifies that version before packaging. Missing values mean a development build.
 
-When the identities differ, an open tab saves its work and reloads once. If it still
-differs, or cannot confirm the work is saved, it asks the user. Deployment checks include
-an open tab from the previous release during an update.
+When the identities differ, the Svelte client saves its work and reloads
+once. If they still differ, or the client cannot confirm the save, it asks
+the user. Rehearse the transition with a tab from the previous release open.
+
+For the first Svelte deployment, the v1.2.5 updater expects a WebAssembly
+preload in the new entry page. It can show **Web app and server builds
+differ** and stay on the old screen. After admission, reload the page with
+the browser's Reload command or reopen the site. Check that the Svelte
+client loads and About shows matching builds. Reloading cannot recover
+unsent edits from the old client.
 
 Model execution runs on the server. Configure it as described in [prelabels](prelabels.md).
 
@@ -422,6 +461,15 @@ Keep the service stopped and hold the deployment's single-writer guard. Create
 and verify a full-root backup, including private controls, auth and image bytes.
 Run the migration with the candidate release. Build the operator binary with
 `cargo build --release --locked -p labello-storage --bin labello-upgrade`.
+
+This procedure checks the generation being migrated. For a dataset already
+admitted by this release, later claims and edits change its event log.
+`labello-upgrade report` checks the staged generation and can reject that
+changed log. Repeating `upgrade` returns the migration report. Neither command
+provides a current inventory after new writes. For later deployments, stop
+the writer and [compare replay captures](#capture-replay-with-the-deployed-release)
+from the deployed and candidate readers. Preserve the journal and investigate
+any mismatch. A mismatch during migration or before admission blocks release.
 
 1. Preserve the verified raw backup. On a disposable clone, use the deployed
    release to open each dataset and finish any v2-to-v3 and review-policy
@@ -517,6 +565,11 @@ new window or loading cached image states. Comparison prints the baseline and ca
 population sizes and counts of missing, added or changed rows. Each image's
 workflow digest includes its effective reviews and export omission reason.
 Object-version digests cover geometry, identity, attribution and provenance.
+For logs with a work checkpoint, the reader hashes the original event prefix
+and compares the current replayed outcomes. A later reservation alone can
+leave these outcomes unchanged. Use the full backup inventory to check for
+changes to the files themselves.
+
 Repeat against each stopped production dataset before admission. If a command
 fails or a category has any mismatches, keep the service stopped, retain both
 captures and investigate on fresh copies of the verified backup. Complete the
@@ -571,8 +624,11 @@ of **every production dataset**. Follow the export and private-file comparison
 above on a separate pair of disposable roots. The verifier may append a new
 scoring window. Keep those writes out of the replay and activation drill.
 Run `python3 deployment/caddy/test_cutover.py` with the guest Caddy version on
-`PATH` (or set `CADDY` to its executable). Check a deep link, missing chunk, API 404
-and authenticated SSE resync and heartbeat through the candidate Caddyfile.
+`PATH` (or set `CADDY` to its executable). The test exercises the
+[live Caddyfile](../deployment/caddy/live/Caddyfile) with a disposable backend.
+It checks deep links, precompressed HTML, CSS and JavaScript, cache policy,
+missing chunks, API errors and immediate event delivery. Also check authenticated
+SSE resync and heartbeat through the gateway with the candidate server.
 Interrupt the worker on both sides of each barrier. Before admission, verify
 the restored full-root inventory including modes, hidden controls and empty
 directories, and the previous executable and configuration. After admission,

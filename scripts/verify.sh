@@ -98,25 +98,17 @@ profiles_for_path() {
         crates/labello-inference/*)
             printf '%s\n' domain api web
             ;;
-        crates/labello-storage/*)
+        crates/labello-storage/*|assets/*)
+            # Root assets supply the offline export reader. The app owns its web assets.
             printf '%s\n' storage
             ;;
         crates/labello-api/*|apps/labello-server/*|labello.server.example.toml)
             printf '%s\n' api
             ;;
-        crates/labello-wire/*|crates/labello-client/*)
+        crates/labello-wire/*)
             printf '%s\n' api web
             ;;
-        crates/labello-ui/*|assets/*)
-            printf '%s\n' web
-            ;;
-        apps/labello-wasm/*)
-            printf '%s\n' web
-            ;;
         apps/labello-web/*)
-            printf '%s\n' web
-            ;;
-        apps/egui-mcp-inspector/*|opencode.json)
             printf '%s\n' web
             ;;
         clippy.toml|Cargo.toml|Cargo.lock|rust-toolchain.toml|.gitignore|scripts/*|.github/workflows/*|deployment/*|tools/*)
@@ -189,6 +181,7 @@ classify_changes() {
 audit() {
     run bash -n scripts/verify.sh
     run bash -n scripts/frozen-reader.sh
+    run bash -n deployment/release/stage-cutover
     run git diff --check
     run python3 -B scripts/docs.py check
     run python3 -B docs/archive/plans/frontend-rewrite/ledger/check.py
@@ -212,12 +205,30 @@ audit() {
     require_literal .github/workflows/ci.yml 'fallback: none'
     require_literal docs/verification.md 'required `Testing` status check'
     require_literal .github/pull_request_template.md '## Acceptance criteria and evidence'
+    local image_workflow=.github/workflows/release-image.yml
+    require_literal "$image_workflow" 'workflow_dispatch:'
+    require_literal "$image_workflow" "github.ref == 'refs/heads/main'"
+    require_literal "$image_workflow" "github.repository == 'HULKs/labello'"
+    require_literal "$image_workflow" 'environment: release'
+    require_literal "$image_workflow" 'contents: read'
+    require_literal "$image_workflow" 'packages: write'
+    require_literal "$image_workflow" 'persist-credentials: false'
+    require_literal "$image_workflow" '< deployment/release/Containerfile'
+    require_literal "$image_workflow" 'containerimage.digest'
+    require_literal "$image_workflow" '^sha256:[0-9a-f]{64}$'
+    reject_literal "$image_workflow" 'push:'
+    reject_literal "$image_workflow" 'pull_request'
+    reject_literal "$image_workflow" 'contents: write'
+    reject_literal "$image_workflow" 'repository_dispatch'
+    reject_literal "$image_workflow" 'LABELLO_RELEASE_BUILD_IMAGE'
     require_literal .github/workflows/release.yml 'workflow_dispatch:'
     require_literal .github/workflows/release.yml "if: github.ref == 'refs/heads/main'"
     require_literal .github/workflows/release.yml 'group: Default'
     require_literal .github/workflows/release.yml 'labels: [self-hosted, linux, x64]'
     require_literal .github/workflows/release.yml 'options: --user 1000:1000'
     require_literal .github/workflows/release.yml 'CARGO_HOME: /github/home/.cargo'
+    require_literal .github/workflows/release.yml 'deployment/release/stage-cutover "$VERSION" "$candidate"'
+    require_literal deployment/release/stage-cutover 'profile.release.package.labello-server.strip="symbols"'
     require_before .github/workflows/release.yml 'name: Verify runner-compatible container ownership' 'name: Check out main'
     require_literal .github/workflows/release.yml 'shell: bash'
     require_before .github/workflows/release.yml 'git config --global --add safe.directory "$GITHUB_WORKSPACE"' 'git fetch --no-tags origin main'

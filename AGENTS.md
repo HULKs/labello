@@ -75,7 +75,7 @@ records document history. Preserve archived material as historical records.
   lockfile and consumes the generated contract through `src/lib/api/contract.ts`.
 - `tools/labello-deploy`: release verification and deployment transactions.
 - `deployment/`: release images, guest setup, Caddy, and systemd assets.
-- `assets/`: tracked icon and font assets used by the product.
+- `assets/`: the licensed font used by the offline export reader.
 - `docs/`: current guides and references; `docs/archive/` holds non-current
   material outside wiki publication.
 

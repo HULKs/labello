@@ -1,5 +1,6 @@
 """Probe the candidate Caddyfile with a disposable backend and document root."""
 
+import gzip
 import http.client
 import json
 import os
@@ -46,11 +47,17 @@ class CutoverRouting(unittest.TestCase):
             chunk = root / "_app/immutable/entry/start.abcdef.js"
             chunk.parent.mkdir(parents=True)
             chunk.write_bytes(b"fixture chunk")
-            (root / "index.html").write_bytes(b"fixture entry")
+            entry = root / "index.html"
+            entry.write_bytes(b"fixture entry")
+            style = root / "_app/immutable/assets/app.abcdef.css"
+            style.parent.mkdir()
+            style.write_bytes(b"body { margin: 0 }")
+            for asset in (entry, chunk, style):
+                Path(f"{asset}.gz").write_bytes(gzip.compress(asset.read_bytes(), mtime=0))
             with socket.socket() as reservation:
                 reservation.bind(("127.0.0.1", 0))
                 port = reservation.getsockname()[1]
-            config = (Path(__file__).parent / "cutover/Caddyfile").read_text()
+            config = (Path(__file__).parent / "live/Caddyfile").read_text()
             config = config.replace("/var/lib/labello/releases/current/browser", str(root))
             config = config.replace("127.0.0.1:8080", f"127.0.0.1:{api.server_port}")
             file = root / "Caddyfile"
@@ -68,7 +75,7 @@ class CutoverRouting(unittest.TestCase):
                         except ConnectionRefusedError:
                             time.sleep(0.05)
                     for path, code, body in [
-                        ("/datasets/fixture.a/work", 200, b"fixture entry"),
+                        ("/datasets/fixture.a/annotate", 200, b"fixture entry"),
                         ("/_app/immutable/entry/start.abcdef.js", 200, b"fixture chunk"),
                         ("/_app/immutable/missing.js", 404, None),
                         ("/api/missing", 404, b'{"path": "/missing"}'),
@@ -89,6 +96,24 @@ class CutoverRouting(unittest.TestCase):
                                         self.assertNotIn("max-age=31536000", cache)
                                 if body is not None:
                                     self.assertEqual(response.read(), body)
+                            finally:
+                                client.close()
+                    for path, asset, policy in [
+                        ("/datasets/fixture.a/inspect", entry, "no-cache"),
+                        ("/_app/immutable/entry/start.abcdef.js", chunk, "immutable"),
+                        ("/_app/immutable/assets/app.abcdef.css", style, "immutable"),
+                    ]:
+                        with self.subTest(compressed=path):
+                            client = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                            try:
+                                client.request("GET", path, headers={
+                                    "Accept": "text/html", "Accept-Encoding": "gzip"
+                                })
+                                response = client.getresponse()
+                                self.assertEqual(response.status, 200)
+                                self.assertEqual(response.getheader("Content-Encoding"), "gzip")
+                                self.assertIn(policy, response.getheader("Cache-Control", ""))
+                                self.assertEqual(response.read(), Path(f"{asset}.gz").read_bytes())
                             finally:
                                 client.close()
                     for headers, status in [({"Range": "bytes=900-"}, 416),

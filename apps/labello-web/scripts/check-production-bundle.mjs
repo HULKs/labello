@@ -46,6 +46,25 @@ try {
 	failures.push('build/index.html is missing; run `npm run build` first');
 }
 
+const releaseTag = process.env.LABELLO_RELEASE_TAG?.trim();
+const sourceCommit = process.env.LABELLO_SOURCE_COMMIT?.trim();
+if (releaseTag && sourceCommit) {
+	try {
+		/** @type {unknown} */
+		const manifest = JSON.parse(await readFile(join(root, '_app', 'version.json'), 'utf8'));
+		if (
+			!manifest ||
+			typeof manifest !== 'object' ||
+			!('version' in manifest) ||
+			manifest.version !== `${releaseTag}-${sourceCommit}`
+		) {
+			failures.push('SvelteKit version differs from the release identity');
+		}
+	} catch {
+		failures.push('Missing or invalid SvelteKit version for the release');
+	}
+}
+
 for (const path of failures.length ? [] : await files(root)) {
 	if (!/\.(html|js|css|json|txt|map)$/.test(path)) continue;
 	const content = await readFile(path, 'utf8');

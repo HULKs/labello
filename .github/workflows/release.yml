@@ -7,6 +7,10 @@ on:
         description: Canonical stable version such as v1.2.3
         required: true
         type: string
+      approved_commit:
+        description: Full main commit approved for release
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -73,6 +77,7 @@ jobs:
         id: identity
         env:
           VERSION: ${{ inputs.version }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
         run: |
           if [[ ! "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             printf 'version must be canonical vX.Y.Z SemVer\n' >&2
@@ -82,6 +87,10 @@ jobs:
           source_commit="$(git rev-parse origin/main)"
           test "$(git rev-parse HEAD)" = "$source_commit"
           test "$GITHUB_SHA" = "$source_commit"
+          if [[ -n "$APPROVED_COMMIT" && "$APPROVED_COMMIT" != "$source_commit" ]]; then
+            printf 'The approved commit differs from main. Recheck the release decision.\n' >&2
+            exit 1
+          fi
           test -z "$(git status --short)"
           printf 'version=%s\nsource_commit=%s\n' "$VERSION" "$source_commit" >> "$GITHUB_OUTPUT"
 
