@@ -229,7 +229,11 @@ for (const [source, tab] of [
 		await expect(dialog.getByRole('alert').first()).toBeVisible();
 		await expect(rail).toHaveCount(0);
 		await page.unroute(rejecting);
-		await page.route(summary, (route) => route.fulfill({ status: 503, json: {} }));
+		// Remounting Progress refetches both reads. Keep both offline so a
+		// fresh, authorized response cannot be mistaken for a cached sample.
+		const progress = '**/api/datasets/' + id + '/progress';
+		for (const path of [progress, summary])
+			await page.route(path, (route) => route.fulfill({ status: 503, json: {} }));
 		const failed = page.waitForResponse(
 			(r) => r.status() === 503 && r.url().includes('/statistics/summary')
 		);
@@ -239,10 +243,16 @@ for (const [source, tab] of [
 		await expect(headline).toHaveCount(0);
 		await expect(dialog.getByRole('link', { name: /img_/ })).toHaveCount(0);
 		await expect(rail).toHaveCount(0);
-		await page.unroute(summary);
+		await page.unroute(progress);
+		const fresh = page.waitForResponse((r) => r.status() === 200 && r.url().endsWith('/progress'));
 		await dialog.getByRole('button', { name: 'Retry' }).click();
+		await (await fresh).finished();
 		await expect(headline).toBeVisible();
 		await expect(rail).toHaveCount(1);
+		await expect(dialog.getByTestId('progress-pairs')).toHaveCount(0);
+		await page.unroute(summary);
+		await dialog.getByRole('button', { name: 'Retry' }).click();
+		await expect(dialog.getByTestId('progress-pairs')).toBeVisible();
 	});
 }
 
@@ -349,3 +359,55 @@ for (const mode of ['inspect', 'review']) {
 		await expect(dialog).toHaveCount(0);
 	});
 }
+
+test('closing a retry keeps fresh progress through a late summary outage', async ({ page }) => {
+	const id = uniqueDataset('rail-retry');
+	await signInAndSeed(page, id);
+	await page.goto('/datasets/' + id + '/inspect?stats=' + id);
+	const rail = page.getByTestId('touchline');
+	const dialog = page.getByRole('dialog', { name: 'Statistics' });
+	await expect(dialog.getByTestId('progress-pairs')).toBeVisible({ timeout: 15_000 });
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	const progress = '**/api/datasets/' + id + '/progress';
+	const summary = '**/api/statistics/summary**';
+	await page.route(progress, (route) => route.fulfill({ status: 403, json: {} }));
+	await page.route(summary, (route) => route.fulfill({ status: 503, json: {} }));
+	await rail.press('Enter');
+	await page.getByRole('link', { name: 'Open progress' }).press('Enter');
+	await expect(dialog.getByRole('alert')).toContainText('Statistics unavailable.');
+	await expect(rail).toHaveCount(0);
+	await page.unroute(progress);
+	const next = Promise.withResolvers<void>();
+	const pairs = Promise.withResolvers<void>();
+	const waiting = new Set<string>();
+	await page.route(progress, async (route) => {
+		const response = await route.fetch();
+		expect(await response.json()).toMatchObject({ status: 'ready' });
+		waiting.add('progress');
+		await next.promise;
+		await route.fulfill({ response });
+	});
+	await page.route(summary, async (route) => {
+		waiting.add('summary');
+		await pairs.promise;
+		await route.fulfill({ status: 503, json: {} });
+	});
+	try {
+		await dialog.getByRole('button', { name: 'Retry' }).click();
+		await expect.poll(() => waiting.size).toBe(2);
+		await page.keyboard.press('Escape');
+		await expect(dialog).toHaveCount(0);
+		next.resolve();
+		await expect(rail).toBeVisible();
+		const offline = page.waitForResponse(
+			(r) => r.status() === 503 && r.url().includes('/statistics/summary')
+		);
+		pairs.resolve();
+		await (await offline).finished();
+		await expect(rail).toBeVisible();
+	} finally {
+		next.resolve();
+		pairs.resolve();
+	}
+});

@@ -48,7 +48,7 @@
 	}));
 
 	const view = $derived(progressView(progress.data ?? undefined));
-	const denied = $derived(progress.data === null || summary.data === null);
+	const denied = $derived(progress.data === null);
 	const sample = $derived(denied ? null : view.sample);
 	const entry = $derived(summary.data?.data.datasets.find((row) => row.datasetId === datasetId));
 	const nameOf = (id: string) => entry?.workflowNames[id] ?? id;

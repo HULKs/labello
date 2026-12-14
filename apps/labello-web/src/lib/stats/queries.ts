@@ -26,17 +26,9 @@ export function statsQuery<T>(
 		queryKey: [...prefix, ...parts],
 		queryFn: async ({ client, queryKey, signal }: QueryFunctionContext): Promise<T | null> => {
 			try {
-				const sample = await read(signal);
-				if (!signal.aborted && datasetId !== null) {
-					// The rail also observes the dialog's summary while it is closed.
-					// A fresh authorized read retires idle denial markers, never data.
-					void client.resetQueries({
-						queryKey: prefix,
-						type: 'inactive',
-						predicate: (query) => query.state.data === null && query.state.fetchStatus === 'idle'
-					});
-				}
-				return sample;
+				// A fresh sample replaces its own denial. Sibling reads retain
+				// their individual failure states until they recover in turn.
+				return await read(signal);
 			} catch (error) {
 				if (signal.aborted || ![401, 403, 404].includes(statusOf(failureOf(error)) ?? 0))
 					throw error;

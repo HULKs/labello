@@ -252,6 +252,8 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   write, an older device copy or declined protection cannot back up the
   current edit. Retrying a failed save after Skip clears the warning once
   the server has the latest edit and leaves the item open for a new decision.
+  Device retries skip edits already saved to the server, so a later takeover
+  cannot bring back a synced draft as an unsaved change.
   Leaving the workflow waits for a save or confirmation in
   flight, then continues. Leaving gives the assignment up, so it asks first
   while the server lacks an edit (even one this device holds), a draft
@@ -271,7 +273,8 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   A 401 or 403 on a request bound to the current workspace also discards
   cached and pending grants. This includes an availability read for that
   owner, dataset and role during a visit or while recovery entries are visible
-  before Start. The shell checks `GET /me` and `GET /datasets`
+  before Start, including the first check after going Back to interrupted
+  work. The shell checks `GET /me` and `GET /datasets`
   again and offers **Retry** if a read fails. A denial from a retired
   workspace cannot interrupt the current visit.
   Until access is confirmed, the shell hides the workspace and recovery
@@ -315,7 +318,9 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   and `I` toggles the Inspector. On narrower screens they open as drawers
   that return focus to their toggle. Below 600 px the decision bar drops
   shortcut hints. The workspace fills the viewport below the app bar, so the
-  decision bar never scrolls away.
+  decision bar never scrolls away. Below 480 px high, save warnings scroll
+  beside the decision. Labeled icons retry a device or server save while
+  the image and editing tools stay in view.
 - **Selection.** The Inspector shows the selected box and its dimensions or
   the pose and its point list. The active point has one answer picker.
   Visible and Occluded keep the position or place an unpositioned point in
@@ -601,7 +606,9 @@ no third-party font.
   (`ActionMenu`), the overflowing bar (`ActionBar`), command search
   (`CommandSearch`, Ctrl+K or ⌘K) and the keyboard all read it, and every
   activation goes through `ActionRegistry.activate`. Text fields, menus and
-  dialogs suppress workspace shortcuts; a drawer accepts only its own toggle.
+  dialogs suppress workspace shortcuts. A drawer accepts only its own toggle.
+  When a source box or recovered placement has focus, Space selects that
+  radio option and the arrow keys move between options.
 - Completion actions follow one activation contract, enforced by
   `activation-gate.ts`. They are the decisions that advance (Confirm & next
   and its variants) and every other control that sends a workflow command:
@@ -781,7 +788,8 @@ signs, encoded once.
   summary, rankings, charts or the streak clears cached samples and cancels pending
   reads, including those for all datasets together. A connection failure
   cannot restore them. Fresh authorized progress restores the rail even
-  with the dialog closed. A catalog entry without
+  if the summary is still unavailable or the dialog closes during Retry.
+  A later denial clears the new sample too. A catalog entry without
   any roles grants no access. The scope chooser and aggregate statistics
   follow the set of datasets where the account has a role.
 - **Leaderboard** shows the server's podium with “and N tied”, exact points on

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { CloudUpload, HardDrive } from '@lucide/svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import OfferedActionButton from '#lib/components/actions/OfferedActionButton.svelte';
 	import { work as copy } from '#lib/strings/en.js';
 	import { failureNotice } from '#lib/work/failure.js';
@@ -40,6 +42,7 @@
 		quiet?: boolean;
 	} = $props();
 
+	const short = new MediaQuery('(height < 480px)');
 	const saved = $derived(saveState(draft));
 	const onDevice = $derived(saved === 'device');
 
@@ -61,19 +64,31 @@
 	<WorkGuard {work} {selection} />
 	<DraftDecisions {work} {draft} {target} />
 	{#if saved === 'deviceFailed'}
-		<div class="flex flex-wrap items-center gap-3" role="alert">
+		<div class="save-failure flex flex-wrap items-center gap-3" role="alert">
 			<p class="text-sm text-lb-ink">{copy.device.failed}</p>
 			<OfferedActionButton
 				id="retryDeviceSave"
 				size="sm"
+				class="min-h-11"
+				iconOnly={short.current}
 				run={() => work.retryDeviceSave(target)}
-			/>
+			>
+				{#snippet icon()}{#if short.current}<HardDrive aria-hidden="true" />{/if}{/snippet}
+			</OfferedActionButton>
 		</div>
 	{/if}
 	{#if serverProblem}
-		<div class="flex flex-wrap items-center gap-3" role="alert">
+		<div class="save-failure flex flex-wrap items-center gap-3" role="alert">
 			<p class="text-sm text-lb-ink">{serverProblem}</p>
-			<OfferedActionButton id="retrySave" size="sm" run={() => work.retrySave(target)} />
+			<OfferedActionButton
+				id="retrySave"
+				size="sm"
+				class="min-h-11"
+				iconOnly={short.current}
+				run={() => work.retrySave(target)}
+			>
+				{#snippet icon()}{#if short.current}<CloudUpload aria-hidden="true" />{/if}{/snippet}
+			</OfferedActionButton>
 		</div>
 	{/if}
 	{#if confirmation?.kind === 'conflict'}
@@ -120,3 +135,18 @@
 		<p class={quiet ? 'sr-only' : 'text-sm text-lb-faint'} id={unavailableId}>{unavailable}</p>
 	{/if}
 </div>
+
+<style>
+	@media (height < 480px) {
+		.save-failure {
+			flex-wrap: nowrap;
+			gap: 0.25rem;
+			align-items: start;
+		}
+		.save-failure p {
+			flex: 1;
+			min-width: 0;
+			overflow-wrap: anywhere;
+		}
+	}
+</style>

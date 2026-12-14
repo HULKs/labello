@@ -757,6 +757,24 @@ describe('work coordinator: device drafts and saves', () => {
 		await vi.waitFor(() => expect(store.get(key())).toBeUndefined());
 	});
 
+	it('does not recreate a synced record when an overdue device retry fires', async () => {
+		const time = manualTime();
+		const { work, store } = coordinator(scenarioApi('claimed'), { scheduler: time.scheduler });
+		begin(work);
+		await ready(work);
+		store.fail('write', 'quota');
+		work.edit(shown(work), moved);
+		await vi.waitFor(() => expect(saveState(work.draft)).toBe('deviceFailed'));
+		expect(time.fire(serverSaveDelay)).toBe(1);
+		await vi.waitFor(() => expect(saveState(work.draft)).toBe('server'));
+		time.fire(retryDelay(1));
+		await wait();
+		expect(store.calls.filter((call) => call === 'write')).toHaveLength(1);
+		expect(store.get(key())).toBeUndefined();
+		work.edit(shown(work), movedAgain);
+		await vi.waitFor(() => expect(contentOf(store.get(key()))).toEqual(movedAgain));
+	});
+
 	it('retries a failed device write and reports it until it commits', async () => {
 		const time = manualTime();
 		const store = new MemoryDrafts();

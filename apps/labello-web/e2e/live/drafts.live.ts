@@ -870,7 +870,7 @@ for (const state of ['unsaved', 'stalled'] as const) {
 	});
 }
 
-for (const stage of ['leave', 'logout', 'discard', 'navigate', 'recovery'] as const) {
+for (const stage of ['leave', 'logout', 'discard', 'navigate', 'recovery', 'revocation'] as const) {
 	test(`sign-out prevents new edits during ${stage} and restores work on failure`, async ({
 		page
 	}) => {
@@ -882,7 +882,7 @@ for (const stage of ['leave', 'logout', 'discard', 'navigate', 'recovery'] as co
 		const editor = page.getByTestId('box-handles');
 		await expect(editor).toBeVisible();
 		const discard = stage !== 'leave' && stage !== 'logout';
-		const navigate = stage === 'navigate' || stage === 'recovery';
+		const navigate = stage === 'navigate' || stage === 'recovery' || stage === 'revocation';
 		if (discard) {
 			await editWithoutSaving(page);
 			await expect(main.getByRole('alert').filter({ hasText: /reach the server/ })).toContainText(
@@ -946,6 +946,33 @@ for (const stage of ['leave', 'logout', 'discard', 'navigate', 'recovery'] as co
 		}
 		if (navigate) {
 			await expect(page.getByTestId('live-assertive')).toContainText('Couldn’t sign out');
+		}
+		if (stage === 'revocation') {
+			// Returning from Inspect mounts a new availability query. Its first
+			// denial must protect recovery even if the cached catalog grants access.
+			await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
+			await expect(page.getByRole('link', { name: 'Annotate', exact: true })).toBeVisible();
+			const sibling = await page.context().newPage();
+			await sibling.goto('/datasets');
+			await page.bringToFront();
+			await page.route('**/api/datasets', (route) => route.abort('internetdisconnected'));
+			const offline = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/api/datasets'));
+			await setRoles(sibling, id, ['reviewer', 'data_admin']);
+			await offline;
+			const denied = page.waitForResponse(
+				(r) => r.status() === 403 && r.url().endsWith('/work-availability?kind=annotation')
+			);
+			await page.goBack();
+			await denied;
+			const retry = main.getByRole('button', { name: 'Retry' });
+			await expect(retry).toBeVisible();
+			await expect(stranded(page)).toHaveCount(0);
+			expect(await wouldWarn(page)).toBe(true);
+			await page.unroute('**/api/datasets');
+			await retry.click();
+			await expect(main.getByRole('heading', { name: /Annotate isn’t open to you/ })).toBeVisible();
+			await setRoles(sibling, id, ['annotator', 'reviewer', 'data_admin']);
+		} else if (navigate) {
 			await page.goBack();
 		}
 		await expect(main.getByRole('button', { name: 'Start labeling' })).toBeVisible();

@@ -284,8 +284,9 @@
 
 	// The one place the tab's route and account reach the coordinator. Leaving a
 	// workflow, switching to another or signing out deactivates it; nothing here
-	// claims. Before a logout request, call `work.prepareSessionChange()`.
-	$effect(() => {
+	// claims. Restore any interrupted draft before the workspace mounts so
+	// the first availability read can protect it if the server refuses access.
+	$effect.pre(() => {
 		if (identity.uncertain || signOutPhase === 'sending') return;
 		const route = routeWorkflow;
 		const userId = owner;

@@ -156,9 +156,13 @@ describe('shortcut dispatch', () => {
 		let runs = 0;
 		registry.register('confirmAndNext', { run: () => runs++ });
 		const host = mount(
-			'<button>Skip</button><a href="#x">Link</a><div role="gridcell" tabindex="0"></div>'
+			'<button>Skip</button><a href="#x">Link</a><div role="gridcell" tabindex="0"></div>' +
+				'<input type="radio"><input type="checkbox"><input type="file">'
 		);
-		for (const control of host.children) press(registry, control, ' ');
+		for (const control of host.children) {
+			expect(press(registry, control, ' ').defaultPrevented).toBe(false);
+			release(registry, ' ');
+		}
 		expect(runs).toBe(0);
 	});
 
@@ -391,8 +395,16 @@ describe('shortcut dispatch', () => {
 		const registry = new ActionRegistry({ apple: false });
 		let runs = 0;
 		registry.register('previous', { run: () => runs++ });
-		const host = mount('<div role="radiogroup"><button role="radio">A</button></div>');
-		press(registry, host.querySelector('[role="radio"]')!, 'ArrowLeft', { code: 'ArrowLeft' });
+		const host = mount(
+			'<div role="radiogroup"><button role="radio">A</button></div>' +
+				'<input type="radio"><input type="range">'
+		);
+		for (const control of host.querySelectorAll('[role="radio"], input')) {
+			expect(press(registry, control, 'ArrowLeft', { code: 'ArrowLeft' }).defaultPrevented).toBe(
+				false
+			);
+			release(registry, 'ArrowLeft', 'ArrowLeft');
+		}
 		expect(runs).toBe(0);
 		press(registry, document.body, 'ArrowLeft', { code: 'ArrowLeft' });
 		expect(runs).toBe(1);

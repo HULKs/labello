@@ -16,14 +16,13 @@
 		...progressQuery(api, dataset.userId, datasetId),
 		refetchInterval: (query) => progressInterval(query.state.data)
 	}));
-	// Observe a denial in Statistics without making an extra request on Inspect.
-	const summary = createQuery(() => ({
+	// Keep the dialog's pending summary alive after Escape. A late refusal
+	// still clears progress, while an outage cannot veto a fresh progress read.
+	createQuery(() => ({
 		...summaryQuery(api, dataset.userId, datasetId),
 		enabled: false
 	}));
-	const view = $derived(
-		progressView(summary.data === null ? undefined : (progress.data ?? undefined))
-	);
+	const view = $derived(progressView(progress.data ?? undefined));
 </script>
 
 {#if view.sample}

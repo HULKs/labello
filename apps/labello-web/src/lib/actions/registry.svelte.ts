@@ -65,9 +65,9 @@ function isTextEntry(element: Element): boolean {
 }
 
 const activatable =
-	'button, a[href], summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"], [role="gridcell"]';
+	'button, input, a[href], summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"], [role="gridcell"]';
 const composite =
-	'[role="radiogroup"], [role="grid"], [role="tablist"], [role="listbox"], [role="menu"], [role="slider"], [role="tree"], select';
+	'input[type="radio"], input[type="range"], [role="radiogroup"], [role="grid"], [role="tablist"], [role="listbox"], [role="menu"], [role="slider"], [role="tree"], select';
 const navigationKeys = new Set([
 	'ArrowLeft',
 	'ArrowRight',

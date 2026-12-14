@@ -2323,7 +2323,8 @@ export class WorkCoordinator {
 		try {
 			do {
 				this.#writeAgain = false;
-				if (draft.protection !== 'ready' || draft.sequence <= draft.deviceSequence) break;
+				// The server may have committed the edit while a device retry waited.
+				if (draft.protection !== 'ready' || !unsaved(draft)) break;
 				const sequence = draft.sequence;
 				const found = itemContent(current.item, kindOf(current.selection));
 				const marker = current.discoveryAttempt;
@@ -2352,7 +2353,7 @@ export class WorkCoordinator {
 					await this.#store().write(record);
 				} catch {
 					draft.device = 'failed';
-					if (this.#current === current) {
+					if (this.#current === current && unsaved(draft)) {
 						this.status = copy.device.failedStatus;
 						this.#retryDeviceLater(current, draft);
 					}
@@ -2363,7 +2364,7 @@ export class WorkCoordinator {
 				draft.device = 'idle';
 				draft.deviceRevision = record.revision;
 				if (sequence > draft.deviceSequence) draft.deviceSequence = sequence;
-			} while (this.#writeAgain || draft.sequence > draft.deviceSequence);
+			} while (this.#writeAgain || unsaved(draft));
 		} finally {
 			this.#writing = false;
 			// A new visit may have requested a write while the old transaction settled.

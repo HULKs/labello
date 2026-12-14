@@ -112,7 +112,10 @@ test('reacquires the selected guide and creates, edits and removes individual di
 	await expect(progress(page)).toContainText('2 of 2 guides resolved');
 	await progress(page).scrollIntoViewIfNeeded();
 	await page.screenshot({ path: test.info().outputPath('overview.png'), animations: 'disabled' });
-	await progress(page).getByRole('radio', { name: 'Select source box 2' }).check();
+	const boxOption = progress(page).getByRole('radio', { name: 'Select source box 2' });
+	await boxOption.press('Space');
+	await expect(boxOption).toBeChecked();
+	await expect(progress(page)).toContainText('Overview unconfirmed');
 	const revisited = await onCommand(page, 'revisitGuide', () =>
 		progress(page).getByRole('button', { name: 'Revisit source box 2' }).click()
 	);
@@ -178,7 +181,10 @@ test('reacquires the selected guide and creates, edits and removes individual di
 		await expect(recovery).not.toContainText('never reached the server');
 	}
 	await page.screenshot({ path: test.info().outputPath('recovery.png'), animations: 'disabled' });
-	await recovery.getByRole('radio', { name: 'Select next placement' }).check();
+	const placementOption = recovery.getByRole('radio', { name: 'Select next placement' });
+	await placementOption.press('Space');
+	await expect(placementOption).toBeChecked();
+	await expect(progress(page)).toContainText('Overview unconfirmed');
 	await recovery.getByRole('button', { name: 'Use next placement as a draft' }).click();
 	await expect(progress(page)).toContainText('1 discovery');
 	const second = await onCommand(page, 'createDiscovery', () =>

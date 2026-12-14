@@ -1007,9 +1007,7 @@
 	 * line would wrap the decision bar and shrink the canvas for a frame.
 	 */
 	const nextOpening = $derived(!!surface && unavailable === workspace.unavailable.opening);
-	const progress = $derived(
-		completionCounts(data.focus?.data === null ? null : data.progress.data)
-	);
+	const progress = $derived(completionCounts(data.progress.data));
 	const moved = $derived(!!draft && isPrediction && !sameContent(draft.local, draft.original));
 	const canCreate = $derived(
 		correctable &&
@@ -1217,7 +1215,9 @@
 						{/if}
 					</div>
 				{/if}
-				<div class="order-first min-w-0 basis-full px-2 text-center sm:order-none sm:col-start-2">
+				<div
+					class="work-heading order-first min-w-0 basis-full px-2 text-center sm:order-none sm:col-start-2"
+				>
 					<h1 class="text-lg leading-tight font-semibold text-lb-ink">
 						{selection ? workspace.title(pass) : workspace.destination[kind]}
 					</h1>
@@ -1481,7 +1481,7 @@
 
 	<!-- Decision bar: one primary decision, always bottom right -->
 	<div
-		class="flex min-h-16 shrink-0 flex-wrap items-center gap-1 border-t border-lb-rule bg-lb-surface px-2 py-1 sm:gap-x-2 sm:px-4 sm:py-2"
+		class="work-decisions flex min-h-16 shrink-0 flex-wrap items-center gap-1 border-t border-lb-rule bg-lb-surface px-2 py-1 sm:gap-x-2 sm:px-4 sm:py-2"
 	>
 		{#if selection}
 			<div role="toolbar" aria-label={workspace.decisions} class="flex items-center gap-1 sm:gap-2">
@@ -1561,41 +1561,43 @@
 				</div>
 			{/if}
 		{/if}
-		<div
-			class="order-first flex min-w-0 basis-full flex-wrap items-center gap-x-2 lg:order-none lg:flex-auto lg:basis-48"
-		>
-			<WorkFeedback
-				{work}
-				{selection}
-				{draft}
-				{target}
-				{confirmation}
-				{unavailable}
-				quiet={nextOpening}
-				unavailableId="decision-unavailable"
+		<div class="work-decision contents">
+			<div
+				class="work-feedback order-first flex min-w-0 basis-full flex-wrap items-center gap-x-2 lg:order-none lg:flex-auto lg:basis-48"
+			>
+				<WorkFeedback
+					{work}
+					{selection}
+					{draft}
+					{target}
+					{confirmation}
+					{unavailable}
+					quiet={nextOpening}
+					unavailableId="decision-unavailable"
+				/>
+				<SaveStatus {draft} />
+			</div>
+			<!-- Announce only for the workflow this route shows and the coordinator holds. -->
+			<p class="sr-only" role="status" data-testid="work-status">{started ? work.status : ''}</p>
+			<ActionButton
+				id={primary}
+				variant="primary"
+				size="decision"
+				class="ml-auto min-w-0 px-3 sm:min-w-40 sm:px-5"
+				showShortcut={!compact.current}
+				busy={sending}
+				describedBy={unavailable
+					? 'decision-unavailable'
+					: primary === 'submitCorrection'
+						? 'decision-correction'
+						: undefined}
 			/>
-			<SaveStatus {draft} />
+			{#if primary === 'submitCorrection'}
+				<span class="sr-only" id="decision-correction">
+					{pass === 'objects' ? workspace.review.submitObjects : workspace.review.submitOverview}
+				</span>
+			{/if}
 		</div>
-		<!-- Announce only for the workflow this route shows and the coordinator holds. -->
-		<p class="sr-only" role="status" data-testid="work-status">{started ? work.status : ''}</p>
-		<ActionButton
-			id={primary}
-			variant="primary"
-			size="decision"
-			class="ml-auto min-w-0 px-3 sm:min-w-40 sm:px-5"
-			showShortcut={!compact.current}
-			busy={sending}
-			describedBy={unavailable
-				? 'decision-unavailable'
-				: primary === 'submitCorrection'
-					? 'decision-correction'
-					: undefined}
-		/>
-		{#if primary === 'submitCorrection'}
-			<span class="sr-only" id="decision-correction">
-				{pass === 'objects' ? workspace.review.submitObjects : workspace.review.submitOverview}
-			</span>
-		{/if}
 	</div>
 </div>
 
@@ -1631,3 +1633,66 @@
 		{@render inspector()}
 	</Drawer>
 {/if}
+
+<style>
+	/* Keep the image and the decision in view even with several recovery actions. */
+	@media (height < 640px) {
+		.work-feedback {
+			max-height: max(4rem, 100dvh - 21rem);
+			overflow-y: auto;
+			scrollbar-width: thin;
+			scroll-padding: 0.25rem;
+			padding-inline: 0.25rem;
+		}
+
+		.work-feedback :global(button) {
+			max-width: 100%;
+			min-height: 2.75rem;
+			white-space: normal;
+			outline-offset: -2px;
+		}
+	}
+
+	@media (height < 480px) {
+		.work-decision {
+			display: flex;
+			flex: 1 1 15rem;
+			align-items: center;
+			min-width: 0;
+			gap: 0.25rem;
+		}
+
+		.work-feedback {
+			flex: 1;
+			max-height: max(4rem, 100dvh - 16rem);
+		}
+
+		.work-feedback :global([data-save-state]) {
+			white-space: normal;
+		}
+	}
+
+	@media (height < 480px) and (width < 600px) {
+		.work-heading {
+			display: grid;
+			grid-template-columns: auto minmax(0, max-content);
+			align-items: baseline;
+			justify-content: center;
+			column-gap: 0.5rem;
+		}
+
+		.work-heading [role='note'] {
+			grid-column: 1 / -1;
+		}
+
+		/* Fit seven 44 px controls before wrapping the pose toolbar. */
+		.work-decisions {
+			padding-inline: 0.25rem;
+			column-gap: 0;
+		}
+
+		.work-decisions [role='toolbar'] {
+			column-gap: 0.125rem;
+		}
+	}
+</style>
