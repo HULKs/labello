@@ -20,4 +20,6 @@
 	}));
 </script>
 
-<ProgressTouchline {datasetId} progress={progress.data} />
+{#if progress.data}
+	<ProgressTouchline {datasetId} progress={progress.data} />
+{/if}

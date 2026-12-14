@@ -11,10 +11,10 @@
 		progress
 	}: {
 		datasetId: string;
-		progress: DatasetProgress | null | undefined;
+		progress: DatasetProgress;
 	} = $props();
 
-	const view = $derived(progressView(progress ?? undefined));
+	const view = $derived(progressView(progress));
 	const shell = useShell();
 </script>
 

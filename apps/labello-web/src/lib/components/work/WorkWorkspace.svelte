@@ -1175,7 +1175,9 @@
 	data-view={view.kind}
 	data-kind={kind}
 >
-	<ProgressTouchline {datasetId} progress={data.progress.data} />
+	{#if data.progress.data}
+		<ProgressTouchline {datasetId} progress={data.progress.data} />
+	{/if}
 	<div class="flex min-h-0 flex-1">
 		{#if wide.current && !workflowCollapsed && selection}
 			<aside
