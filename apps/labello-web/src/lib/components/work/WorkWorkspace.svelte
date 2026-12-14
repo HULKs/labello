@@ -1211,7 +1211,8 @@
 			<!-- Equal side tracks keep the heading on the image axis even when the tool counts differ. -->
 			<div
 				class="work-image-bar flex min-h-14 shrink-0 flex-wrap items-center justify-between border-b border-lb-rule bg-lb-surface px-1 py-1 sm:grid sm:grid-cols-[11rem_minmax(0,1fr)_11rem] sm:px-2 sm:py-0 [&_button]:relative [&_button]:z-10"
-				class:withNotices={!!readOnly ||
+				class:withNotices={work.cleanupPending ||
+					!!readOnly ||
 					work.stranded.some((entry) => sameSelection(selection, entry.selection))}
 				data-testid="image-bar"
 			>
@@ -1285,7 +1286,7 @@
 					<div
 						class="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto px-4 py-6 sm:px-10 sm:py-12"
 					>
-						<StrandedChanges {work} {selection} {seen} />
+						<StrandedChanges {work} {selection} {seen} fallbackFocus={() => workflowToggle} />
 						{#if !selection}
 							<WorkflowChooser {kind}>
 								{@render workflowList()}
@@ -1395,7 +1396,7 @@
 						<!-- Recovery and takeover share one scroll area. The image and decisions
 						     remain usable without copying or discarding an earlier draft. -->
 						<div class="work-notices" use:keepNoticeFocusVisible>
-							<StrandedChanges {work} {selection} {seen} />
+							<StrandedChanges {work} {selection} {seen} fallbackFocus={() => workflowToggle} />
 							{#if readOnly}
 								<div class="border-b border-lb-rule bg-lb-surface px-4 py-3">
 									<OutcomeNotice

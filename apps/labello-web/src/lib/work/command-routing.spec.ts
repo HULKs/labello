@@ -55,6 +55,7 @@ const reads = [
 	'strandedText',
 	'recoverablePlacement',
 	'busy',
+	'cleanupPending',
 	'follow',
 	'suspend',
 	'boundaries',

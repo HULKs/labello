@@ -322,6 +322,63 @@ describe('skipping keeps a reviewer’s proposal (REV-18)', () => {
 });
 
 describe('a lost answer leaves one command', () => {
+	it.each(['reviewed', 'confirmed', 'committed', 'navigated'] as const)(
+		'keeps the original command and edit after an unrelated %s receipt',
+		async (result) => {
+			const review = result !== 'confirmed';
+			const { work, store, seen, answers, sent, confirmation } = await open(
+				review ? 'review' : 'annotation'
+			);
+			if (result === 'confirmed' || result === 'reviewed') {
+				work.edit(
+					seen(),
+					review
+						? proposal(0.35)
+						: {
+								kind: 'overview',
+								changes: [
+									{ kind: 'edit', annotationId: 'robot', expectedVersion: 1, geometry: box(0.35) }
+								]
+							}
+				);
+				await vi.waitFor(() => expect(store.records.size).toBe(1));
+			}
+			const held = [...store.records.values()];
+			answers.push((body) => {
+				const receipt = { operationId: 'different', eventId: 'other' };
+				switch (result) {
+					case 'reviewed':
+						return { ok: true, value: { outcome: result, receipt, requiredNextPass: null } };
+					case 'confirmed':
+						return { ok: true, value: { outcome: result, receipt, next: { outcome: 'empty' } } };
+					case 'committed':
+						return { ok: true, value: { outcome: result, receipt } };
+					case 'navigated':
+						return { ok: true, value: { outcome: result, receipt, target: body.target } };
+				}
+			});
+			if (result === 'committed') work.decide(seen(), { kind: 'skip' });
+			else if (result === 'navigated') work.decide(seen(), { kind: 'previous' });
+			else work.confirm(seen());
+			await vi.waitFor(() => expect(confirmation()).toBe('unreachable'));
+			expect([...store.records.values()]).toEqual(held);
+			expect(sent).toHaveLength(1);
+			answers.push(() => lost);
+			work.retryDecision(seen());
+			await vi.waitFor(() => expect(sent).toHaveLength(2));
+			expect(sent[1]).toEqual(sent[0]);
+			expect([...store.records.values()]).toEqual(held);
+		}
+	);
+
+	it('requires the receipt and kind of the requested decision', async () => {
+		const { work, seen, answers, sent, confirmation } = await open();
+		answers.push(committed);
+		work.confirm(seen());
+		await vi.waitFor(() => expect(confirmation()).toBe('unreachable'));
+		expect(sent[0]?.intent.kind).toBe('approveUnchanged');
+	});
+
 	it.each([
 		['no response', lost],
 		['a proxy’s error page', { ok: false, failure: { kind: 'unexpected', status: 502 } } as const]

@@ -1064,9 +1064,14 @@ describe('work coordinator: draft protection (D12) and recovery', () => {
 		expect(work.ownsWorkspace(restored!)).toBe(true);
 		expect(await work.saveBarrier()).toEqual({ ok: false, reason: 'unsaved' });
 		expect(seen).toHaveLength(before);
+		store.hold();
 		work.discardStranded(work.stranded.map((entry) => entry.id));
 		expect(work.hasUnsavedInput).toBe(false);
-		expect(work.ownsWorkspace(restored!)).toBe(false);
+		expect(work.ownsWorkspace(restored!)).toBe(true);
+		expect(work.stranded.map((entry) => entry.discard)).toEqual(['pending']);
+		store.release();
+		await vi.waitFor(() => expect(work.ownsWorkspace(restored!)).toBe(false));
+		expect(store.get(previous.key)).toBeUndefined();
 	});
 
 	it('drops interrupted input for a different account and skips commands queued before suspension', async () => {
@@ -1400,6 +1405,68 @@ describe('work coordinator: no edit is lost or silently overwritten (review regr
 		await settled(work, 'empty');
 		await vi.waitFor(() => expect(store.get(key())).toBeUndefined());
 		expect(store.get(earlier.key)).toEqual(earlier);
+	});
+
+	it.each(['save', 'discard'])('retries one aborted device deletion after %s', async (reason) => {
+		const time = manualTime();
+		const { work, store } = coordinator(scenarioApi('claimed'), { scheduler: time.scheduler });
+		const old = stored(thirtyEight, { generation: '7' });
+		store.records.set(old.key, old);
+		begin(work);
+		await ready(work);
+		store.fail('remove');
+		if (reason === 'save') {
+			work.edit(shown(work), moved);
+			await vi.waitFor(() => expect(store.get(key())).toBeDefined());
+			time.fire(serverSaveDelay);
+		} else {
+			work.discardStranded(work.stranded.map((entry) => entry.id));
+		}
+		await vi.waitFor(() => expect(store.calls.filter((call) => call === 'remove')).toHaveLength(2));
+		expect(store.get(key())).toBeUndefined();
+		expect(store.get(old.key)).toEqual(reason === 'save' ? old : undefined);
+		expect(work.stranded).toHaveLength(reason === 'save' ? 1 : 0);
+	});
+
+	it('keeps failed discards actionable and clears only a confirmed revision', async () => {
+		const { work, store } = coordinator(scenarioApi('claimed'));
+		const old = stored(thirtyEight, { generation: '7' });
+		store.records.set(old.key, old);
+		begin(work);
+		await ready(work);
+		const ids = work.stranded.map((entry) => entry.id);
+		store.fail('remove', 'failed', 2);
+		work.discardStranded(ids);
+		await vi.waitFor(() => expect(work.stranded[0]?.discard).toBe('failed'));
+		expect(store.get(old.key)).toEqual(old);
+		expect(work.leavingLosesInput).toBe(true);
+		store.hold();
+		work.discardStranded(ids);
+		expect(work.stranded[0]?.discard).toBe('pending');
+		const newer = stored(thirtyNine, { generation: '7', revision: 'newer' });
+		store.records.set(old.key, newer);
+		store.release();
+		await vi.waitFor(() => expect(work.stranded).toHaveLength(0));
+		expect(store.get(old.key)).toEqual(newer);
+	});
+
+	it('retries a saved revision in the background without deleting a later edit', async () => {
+		const time = manualTime();
+		const { work, store } = coordinator(scenarioApi('claimed'), { scheduler: time.scheduler });
+		begin(work);
+		await ready(work);
+		work.edit(shown(work), moved);
+		await vi.waitFor(() => expect(store.get(key())).toBeDefined());
+		store.fail('remove', 'failed', 2);
+		time.fire(serverSaveDelay);
+		await vi.waitFor(() => expect(work.cleanupPending).toBe(true));
+		expect(saveState(work.draft)).toBe('server');
+		expect(contentOf(store.get(key()))).toEqual(moved);
+		work.edit(shown(work), movedAgain);
+		await vi.waitFor(() => expect(contentOf(store.get(key()))).toEqual(movedAgain));
+		time.fire(retryDelay(1));
+		await vi.waitFor(() => expect(work.cleanupPending).toBe(false));
+		expect(contentOf(store.get(key()))).toEqual(movedAgain);
 	});
 
 	it.each(['reading', 'visible', 'suspended'])(
@@ -1837,6 +1904,109 @@ describe('work coordinator: recovery and stranded entries are append-only (findi
 		expect(first.hasUnsavedInput).toBe(true);
 		first.discardStranded([newer.id]);
 		expect(first.hasUnsavedInput).toBe(false);
+	});
+
+	it.each(['discard', 'save', 'replace'] as const)(
+		'resumes only the exact pending device deletion after a tab exits during %s',
+		async (operation) => {
+			const marks = new Map<string, string>();
+			vi.stubGlobal('localStorage', {
+				getItem: (key: string) => marks.get(key) ?? null,
+				setItem: (key: string, value: string) => marks.set(key, value),
+				removeItem: (key: string) => marks.delete(key)
+			});
+			try {
+				const time = manualTime();
+				const store = new MemoryDrafts();
+				const old = stored(thirtyFive, { generation: '9', revision: 'first' });
+				if (operation !== 'save') store.records.set(old.key, old);
+				const { work } = coordinator(scenarioApi('claimed'), { store, scheduler: time.scheduler });
+				begin(work);
+				await ready(work);
+				if (operation === 'save') {
+					work.edit(shown(work), moved);
+					await vi.waitFor(() => expect(store.get(key())).toBeDefined());
+				}
+				store.hold();
+				if (operation === 'save') time.fire(serverSaveDelay);
+				else work.discardStranded(work.stranded.map((e) => e.id));
+				await vi.waitFor(() => expect(store.calls).toContain('remove'));
+				work.pageHidden();
+				expect(
+					[...marks.keys()].filter((k) => k.startsWith('labello-draft-removal:'))
+				).toHaveLength(1);
+				// Closing abandons the first store's pending transaction. Reopen its committed snapshot.
+				const reopened = new MemoryDrafts();
+				for (const [k, v] of store.records) reopened.records.set(k, v);
+				if (operation === 'replace')
+					reopened.records.set(
+						old.key,
+						stored(thirtyEight, { generation: '9', revision: 'second' })
+					);
+				const next = coordinator(scenarioApi('claimed'), { store: reopened }).work;
+				begin(next);
+				await ready(next);
+				expect(next.draft?.local).toEqual(original);
+				expect(next.stranded.map((e) => e.geometry)).toEqual(
+					operation === 'replace' ? [thirtyEight] : []
+				);
+				expect(reopened.records.size).toBe(operation === 'replace' ? 1 : 0);
+				if (operation !== 'replace')
+					expect(
+						[...marks.keys()].filter((k) => k.startsWith('labello-draft-removal:'))
+					).toHaveLength(0);
+				store.release();
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		}
+	);
+
+	it.each([false, true])(
+		'reconciles an earlier lease after a missed delete, with replacement %s',
+		async (replaced) => {
+			const store = new MemoryDrafts();
+			const old = stored(thirtyFive, { generation: '9', revision: 'first' });
+			store.records.set(old.key, old);
+			const { work } = coordinator(scenarioApi('claimed'), { store, scheduler: realTime });
+			begin(work);
+			await ready(work);
+			expect(work.stranded.map((e) => e.geometry)).toEqual([thirtyFive]);
+			work.edit(shown(work), twenty);
+			await vi.waitFor(() => expect(saveState(work.draft)).toBe('server'));
+			if (replaced) {
+				const newer = stored(thirtyEight, { generation: '9', revision: 'second' });
+				store.records.set(old.key, newer);
+				work.edit(shown(work), movedAgain);
+				await vi.waitFor(() =>
+					expect(work.stranded.map((e) => e.geometry)).toEqual([thirtyFive, thirtyEight])
+				);
+				await vi.waitFor(() => expect(saveState(work.draft)).toBe('server'));
+			}
+			// Another tab acknowledges or discards only the last revision this device held.
+			expect(await store.remove(old.key, replaced ? 'second' : 'first')).toBe(true);
+			work.edit(shown(work), moved);
+			await vi.waitFor(() => expect(saveState(work.draft)).toBe('server'));
+			expect(work.stranded.map((e) => e.geometry)).toEqual(replaced ? [thirtyFive] : []);
+			expect(work.leavingLosesInput).toBe(replaced);
+		}
+	);
+
+	it('does not infer removal from a device record this version cannot decode', async () => {
+		const store = new MemoryDrafts();
+		const old = stored(thirtyFive, { generation: '9', revision: 'first' });
+		store.records.set(old.key, old);
+		const { work } = coordinator(scenarioApi('claimed'), { store, scheduler: realTime });
+		begin(work);
+		await ready(work);
+		expect(work.stranded.map((e) => e.geometry)).toEqual([thirtyFive]);
+		store.records.set(old.key, { ...old, schema: draftSchema + 1 });
+		for (const edit of [twenty, moved]) {
+			work.edit(shown(work), edit);
+			await vi.waitFor(() => expect(saveState(work.draft)).toBe('server'));
+		}
+		expect(work.stranded.map((e) => e.geometry)).toEqual([thirtyFive]);
+		expect(work.leavingLosesInput).toBe(true);
 	});
 
 	it('adds a stale tab’s newer write as a new entry and never replaces the one shown', async () => {

@@ -1,4 +1,4 @@
-import type { QueryKey } from '@tanstack/svelte-query';
+import type { QueryClient, QueryKey } from '@tanstack/svelte-query';
 import type { SessionEvent } from '#lib/api/contract.js';
 import { queryKeys } from '#lib/query.js';
 
@@ -31,6 +31,21 @@ export function invalidatedBy(event: SessionEvent, userId: string): QueryKey[] {
 			// heartbeat cadence, so their timing discloses nothing (docs/api.md).
 			return [queryKeys.session, queryKeys.presence(userId)];
 	}
+}
+
+export function refreshReads(client: QueryClient, queryKey: QueryKey) {
+	// Invalidation normally replaces an in-flight read, but joins it when
+	// the cache is still empty. That first answer predates the event too.
+	void client.cancelQueries(
+		{
+			queryKey,
+			type: 'active',
+			fetchStatus: 'fetching',
+			predicate: (query) => query.state.data === undefined
+		},
+		{ silent: true }
+	);
+	return client.invalidateQueries({ queryKey });
 }
 
 export type LiveListener = (event: SessionEvent) => void;

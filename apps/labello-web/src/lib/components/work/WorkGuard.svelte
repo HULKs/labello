@@ -16,16 +16,12 @@
 	 * unresolved: an edit the server lacks, an open conflict choice (even one
 	 * dismissed with Escape), or an entry not yet copied or discarded
 	 * (`leavingLosesInput`). The shell guards unloading even during a session check.
-	 * Once the page goes, the items reserved ahead are released. `pageshow`
-	 * fills the queue again if it comes back.
 	 */
 	let { work, selection }: { work: WorkCoordinator; selection: WorkflowSelection | undefined } =
 		$props();
 
 	let waiting = $state(false);
 	let asking = $state(false);
-	/** Nothing is saved nowhere; what would be left is on this device or awaits a choice. */
-	let pending = $state(false);
 	let held: { url: URL; delta: number | undefined } | undefined;
 	let bypass = false;
 	let closed = false;
@@ -54,7 +50,6 @@
 		waiting = true;
 		void work.settle(undefined, 'leave').then((saved) => {
 			if (closed) return;
-			pending = !work.hasUnsavedInput;
 			waiting = false;
 			if (saved) {
 				proceed(target);
@@ -65,15 +60,17 @@
 		});
 	});
 
+	// A sibling's receipt can resolve the last recovery entry while the
+	// question is open. Withdraw the question without acting for the user.
+	$effect.pre(() => {
+		if (asking && !work.leavingLosesInput) {
+			held = undefined;
+			asking = false;
+		}
+	});
+
 	afterNavigate(() => (bypass = false));
 </script>
-
-<svelte:window
-	onpagehide={() => work.pageHidden()}
-	onpageshow={(event: PageTransitionEvent) => {
-		if (event.persisted) void work.pageRestored();
-	}}
-/>
 
 {#if waiting}
 	<p class="text-sm text-lb-muted" role="status" data-testid="leaving-status">
@@ -84,7 +81,7 @@
 <ConfirmDialog
 	bind:open={asking}
 	title={copy.leaving.title}
-	description={pending ? copy.leaving.pending : copy.leaving.body}
+	description={work.hasUnsavedInput ? copy.leaving.body : copy.leaving.pending}
 	cancelLabel={copy.leaving.stay}
 	confirmLabel={copy.leaving.leave}
 	onConfirm={() => {

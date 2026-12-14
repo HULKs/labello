@@ -93,6 +93,23 @@ test('two tabs: the second takes over explicitly and offers the first tab’s un
 		await action.focus();
 		await expect(action).toBeInViewport({ ratio: 0.9 });
 	}
+	// A refused clipboard must leave both the values and the next action reachable.
+	await second.evaluate(() => {
+		Object.defineProperty(navigator, 'clipboard', {
+			configurable: true,
+			value: {
+				writeText: () => {
+					return Promise.reject(new DOMException('Denied', 'NotAllowedError'));
+				}
+			}
+		});
+	});
+	await offered.getByRole('button', { name: 'Copy my changes' }).press('Enter');
+	await expect(offered.getByText(/Couldn’t copy/)).toBeVisible();
+	await expect(offered.getByTestId('stranded-values')).toBeVisible();
+	await second.keyboard.press('Tab');
+	await expect(discard).toBeFocused();
+	await discard.click({ trial: true });
 	await discard.press('Enter');
 	await second.getByRole('button', { name: 'Keep them' }).press('Escape');
 	await expect(discard).toBeFocused();
@@ -119,8 +136,11 @@ test('two tabs: the second takes over explicitly and offers the first tab’s un
 			.poll(() => dialog.evaluate((node) => node.scrollWidth - node.clientWidth))
 			.toBeLessThanOrEqual(1);
 	}
-	await dialog.getByRole('button', { name: 'Discard them' }).click();
+	await dialog.getByRole('button', { name: 'Discard them' }).press('Enter');
 	await expect(offered).toHaveCount(0);
+	const workflow = second.getByRole('button', { name: 'Workflow panel', exact: true });
+	await expect(workflow).toBeFocused();
+	await expect(workflow).toBeInViewport();
 	await expect.poll(() => deviceBoxes(second)).toEqual([]);
 });
 
@@ -206,40 +226,62 @@ test('a write queued at takeover reaches the sibling even after its first recove
 	}
 });
 
-test('a late receipt clears only the earlier edit in the tab that took over', async ({
-	page,
-	context
-}) => {
-	const datasetId = uniqueDataset('late-takeover');
-	await signInAndSeed(page, datasetId);
-	await startLabeling(page, datasetId);
-	const held = await holdSaves(page);
-	try {
-		await nudgeBox(page);
-		await expect.poll(held.committed).toBe(1);
-		await expect.poll(() => deviceBoxes(page)).toEqual([25.6]);
-		const next = await context.newPage();
-		await startLabeling(next, datasetId);
-		await next.getByRole('button', { name: 'Take over' }).click();
-		await expectBoxLeft(next, 410);
-		await expect(stranded(next)).toHaveCount(0);
-		for (const position of [420, 430]) {
-			const saved = next.waitForResponse('**/api/work/command');
-			await nudgeBox(next);
-			expect((await saved).status()).toBe(200);
-			await expect(saveStatus(next)).toHaveText('Saved to server');
-			await expectBoxLeft(next, position);
+for (const intent of ['leave', 'sign out'] as const) {
+	test(`a late receipt clears the earlier edit and withdraws the ${intent} warning after takeover`, async ({
+		page,
+		context
+	}) => {
+		const datasetId = uniqueDataset('late-takeover');
+		await signInAndSeed(page, datasetId);
+		await startLabeling(page, datasetId);
+		const held = await holdSaves(page);
+		try {
+			await nudgeBox(page);
+			await expect.poll(held.committed).toBe(1);
+			await expect.poll(() => deviceBoxes(page)).toEqual([25.6]);
+			const next = await context.newPage();
+			await startLabeling(next, datasetId);
+			await next.getByRole('button', { name: 'Take over' }).click();
+			await expectBoxLeft(next, 410);
+			await expect(stranded(next)).toHaveCount(0);
+			for (const position of [420, 430]) {
+				const saved = next.waitForResponse('**/api/work/command');
+				await nudgeBox(next);
+				expect((await saved).status()).toBe(200);
+				await expect(saveStatus(next)).toHaveText('Saved to server');
+				await expectBoxLeft(next, position);
+			}
+			const inspect = next
+				.getByTestId('app-bar')
+				.getByRole('link', { name: 'Inspect', exact: true });
+			let logouts = 0;
+			next.on('request', (request) => {
+				if (request.url().endsWith('/api/logout')) logouts++;
+			});
+			await expect(stranded(next).getByTestId('stranded-values')).toHaveText(/Left 25\.6%/);
+			if (intent === 'leave') await inspect.click();
+			else {
+				await next.getByRole('button', { name: /^Account: / }).click();
+				await next.getByRole('menuitem', { name: 'Sign out' }).click();
+			}
+			const question = next.getByRole('dialog', {
+				name:
+					intent === 'leave' ? 'Leave with unsaved changes?' : 'Sign out before your work is saved?'
+			});
+			await expect(question).toBeVisible();
+			held.release();
+			await expect.poll(() => deviceBoxes(next)).toEqual([]);
+			await expect(question).toHaveCount(0);
+			await expect(stranded(next)).toHaveCount(0);
+			await expectBoxLeft(next, 430);
+			expect(logouts).toBe(0);
+			await inspect.click();
+			await expect(next).toHaveURL('/datasets/' + datasetId + '/inspect');
+		} finally {
+			held.release();
 		}
-		held.release();
-		await expect.poll(() => deviceBoxes(next)).toEqual([]);
-		await expect(stranded(next)).toHaveCount(0);
-		await expectBoxLeft(next, 430);
-		await next.getByTestId('app-bar').getByRole('link', { name: 'Inspect', exact: true }).click();
-		await expect(next).toHaveURL('/datasets/' + datasetId + '/inspect');
-	} finally {
-		held.release();
-	}
-});
+	});
+}
 
 test('offline edits stay on this device, reload without a prompt, and are offered after Take over', async ({
 	page

@@ -75,17 +75,19 @@ export class MemoryDrafts implements DraftStore {
 		});
 	}
 
-	others(slot: DraftSlot) {
+	others(slot: DraftSlot, occupied?: Set<string>) {
 		return this.#run('others', () => {
 			const own = draftKey(slot.owner, slot.target);
 			const [lower, upper] = objectKeyBounds(slot.owner, slot.target);
 			const legacy = legacyDraftKey(slot.owner, slot.target);
 			const found: RecoverableDraft[] = [];
 			const old = this.records.get(legacy);
+			if (old !== undefined) occupied?.add(legacy);
 			const decodedLegacy = old === undefined ? undefined : decodeLegacy(old, legacy);
 			if (decodedLegacy) found.push(decodedLegacy);
 			for (const [key, value] of this.records) {
 				if (key === own || key < lower || key > upper) continue;
+				occupied?.add(key);
 				const decoded = decodeDraft(value, key);
 				if (decoded.kind === 'record') found.push(recoverable(decoded.record));
 			}

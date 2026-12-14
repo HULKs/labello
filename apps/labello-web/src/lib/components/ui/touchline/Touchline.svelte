@@ -106,10 +106,10 @@
 	</Popover.Trigger>
 	<Pop.Content
 		align="start"
-		class="flex max-h-(--bits-popover-content-available-height) flex-col gap-3"
+		class="flex max-h-(--bits-popover-content-available-height) flex-col gap-3 p-[min(1rem,16px)] wrap-anywhere"
 	>
 		<div bind:this={details} class="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain">
-			<div class="flex items-baseline justify-between gap-3">
+			<div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
 				<h2 class="text-lg font-semibold">{ui.progress.heading}</h2>
 				{#if notice}
 					<p class="text-sm text-lb-muted" role="status">

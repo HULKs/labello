@@ -56,9 +56,10 @@ export interface DraftStore {
 	/**
 	 * Every other record of the slot's object: schema 2 records under any other
 	 * lease, and a decodable schema 1 record of its task and image. Oldest
-	 * first. Changes nothing.
+	 * first. A caller reconciling a previous scan can also collect occupied
+	 * keys, including records it cannot decode. Only absence proves removal.
 	 */
-	others(slot: DraftSlot): Promise<RecoverableDraft[]>;
+	others(slot: DraftSlot, occupied?: Set<string>): Promise<RecoverableDraft[]>;
 	/** Put `record` at its own key. Refuses to replace a newer build's record. */
 	write(record: DraftRecord): Promise<void>;
 	/** Delete the value at `key` only if it is still `revision`. */
@@ -232,7 +233,7 @@ export function indexedDbDraftStore(options: IndexedDbDraftStoreOptions = {}): D
 			});
 		},
 
-		others(slot) {
+		others(slot, occupied) {
 			const own = draftKey(slot.owner, slot.target);
 			const [lower, upper] = objectKeyBounds(slot.owner, slot.target);
 			const legacy = legacyDraftKey(slot.owner, slot.target);
@@ -246,6 +247,7 @@ export function indexedDbDraftStore(options: IndexedDbDraftStoreOptions = {}): D
 					() => drafts.get(legacy),
 					fail,
 					(value) => {
+						if (value !== undefined) occupied?.add(legacy);
 						const decoded = value === undefined ? undefined : decodeLegacy(value, legacy);
 						if (decoded) {
 							found.push(decoded);
@@ -259,6 +261,7 @@ export function indexedDbDraftStore(options: IndexedDbDraftStoreOptions = {}): D
 					function visit(cursor) {
 						if (!cursor) return;
 						if (cursor.primaryKey !== own) {
+							if (typeof cursor.primaryKey === 'string') occupied?.add(cursor.primaryKey);
 							const decoded = decodeDraft(cursor.value, cursor.primaryKey);
 							if (decoded.kind === 'record') {
 								found.push(recoverable(decoded.record));

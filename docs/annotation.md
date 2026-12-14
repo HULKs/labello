@@ -102,6 +102,12 @@ your choice when the item has changed. A pending save in another tab can
 finish after takeover. The list updates as those changes reach this device
 or the server. A discard question keeps only the listed changes that still
 need your decision. Later arrivals stay available for a separate choice.
+If the browser cannot delete a copy, the entry stays available to copy or
+discard again. If a save succeeded but the browser could not clear the old
+copy, keep the saving tab open while it retries. On reload, Labello tries to
+finish interrupted deletions when you reach the same item. A browser crash or
+blocked storage can leave an older copy to review. A late save that resolves
+the last entry closes the unsaved-work question without leaving or signing out.
 
 Drafts belong to one account on one browser and server. They are recovery copies,
 not offline work. Drafts from the retired client are not read.

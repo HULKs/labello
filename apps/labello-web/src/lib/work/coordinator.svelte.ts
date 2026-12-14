@@ -1,3 +1,4 @@
+import { SvelteMap } from 'svelte/reactivity';
 import type { ApiFailure, ApiResult, LabelloApi } from '#lib/api/client.js';
 import { outcomeUnknown, refusedAgain } from '#lib/api/errors.js';
 import type {
@@ -27,6 +28,12 @@ import {
 	type DiscoveryAttempt,
 	type RecoverableDraft
 } from '#lib/drafts/record.js';
+import {
+	interruptedRemoval,
+	rememberRemoval,
+	type DeviceRevision,
+	type Removal
+} from '#lib/drafts/removals.js';
 import { indexedDbDraftStore, type DraftSlot, type DraftStore } from '#lib/drafts/store.js';
 import { work as copy, type DecidedAs } from '#lib/strings/en.js';
 import {
@@ -216,6 +223,7 @@ export interface StrandedInput {
 	geometry: WorkContent;
 	/** The exact device revision, including a write still in flight at interruption. */
 	device?: { key: string; revision: string };
+	discard?: 'pending' | 'failed';
 }
 
 function deviceEntryId(record: { key: string; revision: string }): string {
@@ -293,7 +301,7 @@ interface LeaseNotice {
 
 /** The device key identifies a lease. Its revision identifies just one write. */
 type DraftNotice = DraftSlot['owner'] & {
-	type: 'draftStored' | 'draftRemoved';
+	type: 'draftStored' | 'draftRemoved' | 'cleanupPending' | 'resumeRemoval';
 	key: string;
 	revision: string;
 };
@@ -314,7 +322,12 @@ function browserChannel(): LeaseChannel | undefined {
 			channel.onmessage = (event: MessageEvent<unknown>) => {
 				const notice = event.data as Partial<WorkNotice> | null;
 				if (typeof notice?.origin !== 'string' || typeof notice.userId !== 'string') return;
-				if (notice.type === 'draftRemoved' || notice.type === 'draftStored') {
+				if (
+					notice.type === 'draftRemoved' ||
+					notice.type === 'draftStored' ||
+					notice.type === 'resumeRemoval' ||
+					notice.type === 'cleanupPending'
+				) {
 					if (typeof notice.key === 'string' && typeof notice.revision === 'string')
 						receive(notice as DraftNotice);
 					return;
@@ -352,6 +365,8 @@ interface Current {
 	writing?: { sequence: number; revision: string };
 	/** Device changes committed after the cursor took its snapshot. */
 	scan?: { removed: Set<string>; changed: boolean };
+	/** The last visible revision per other lease. Replacement does not settle older input. */
+	observed?: Map<string, string>;
 	stranded?: { sequence: number; id: string };
 	discoveryAttempt?: DiscoveryAttempt;
 	discoveryReceipt?: string;
@@ -437,6 +452,26 @@ function concludes(decision: Decision): boolean {
 	return decision.kind !== 'skip' && decision.kind !== 'previous' && decision.kind !== 'forward';
 }
 
+/** Only terminal decisions can consume a reservation and advance in one reply. */
+function expectedOutcome(intent: AnnotationIntent, pass: WorkPass) {
+	switch (intent.kind) {
+		case 'confirm':
+		case 'confirmSuggestion':
+		case 'confirmSuggestionDeletion':
+			return 'confirmed';
+		case 'resolveGuide':
+			return pass === 'objects' ? 'confirmed' : 'committed';
+		case 'submitCorrection':
+		case 'approveUnchanged':
+			return 'reviewed';
+		case 'previous':
+		case 'forward':
+			return 'navigated';
+		default:
+			return 'committed';
+	}
+}
+
 /** The draft-save intent for `content`: an annotation draft, or a reviewer's proposal. */
 function saveIntent(content: WorkContent): AnnotationIntent {
 	switch (content.kind) {
@@ -490,9 +525,9 @@ export class WorkCoordinator {
 	status = $state('');
 	/**
 	 * Input the user still has to settle, oldest first: takeover leftovers and
-	 * device records of earlier sessions. Append-only: nothing replaces or
-	 * drops an entry except the user copying or discarding it, or leaving
-	 * after WorkGuard asked.
+	 * device records of earlier sessions. A newer write cannot replace a
+	 * listed entry. Only its settlement, an explicit user choice or leaving
+	 * after the guard asks can retire it.
 	 */
 	stranded = $state<StrandedInput[]>([]);
 	/**
@@ -519,6 +554,15 @@ export class WorkCoordinator {
 	/** Entries the user copied or discarded: never offered again by this document. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
 	#settled = new Set<string>();
+	/** An acknowledged revision can outlive a failed cleanup on this device. */
+	#cleanup = new SvelteMap<string, string>();
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- pending transactions, never rendered
+	#removing = new Map<string, { notice: DraftNotice; reason: Removal }>();
+
+	get cleanupPending(): boolean {
+		return [...this.#cleanup.values()].some((userId) => userId === this.#owner);
+	}
+
 	#strands = 0;
 	#writes = 0;
 	/** Invalidates an optimistic empty read of a reservation before promotion. */
@@ -1319,17 +1363,29 @@ export class WorkCoordinator {
 	 * stays.
 	 */
 	discardStranded(ids: readonly string[]): void {
-		const gone = this.stranded.filter((entry) => ids.includes(entry.id));
-		for (const id of ids) this.#settled.add(id);
-		this.stranded = this.stranded.filter((entry) => !ids.includes(entry.id));
-		for (const entry of gone) {
-			if (!entry.device) continue;
+		const owner = this.#owner;
+		if (!owner) return;
+		for (const entry of this.stranded) {
+			if (!ids.includes(entry.id) || entry.discard === 'pending') continue;
+			if (!entry.device) {
+				this.#settled.add(entry.id);
+				this.#settleRecovery(entry.id, 'removed');
+				continue;
+			}
 			const { key, revision } = entry.device;
 			for (const [current, queued] of this.#queuedWrites) {
 				if (queued.revision === revision) this.#queuedWrites.delete(current);
 			}
-			if (this.#owner)
-				void this.#removeRecord({ origin: this.#origin, userId: this.#owner }, key, revision);
+			this.#settleRecovery(entry.id, 'pending');
+			const account = { origin: this.#origin, userId: owner };
+			this.#beginRemoval(account, key, revision, 'discarded');
+			// A discard can race the write that stranded this entry.
+			void this.#deviceIdle().then(async () => {
+				const done = await this.#removeRecord(account, key, revision);
+				if (done) this.#settled.add(entry.id);
+				else this.#finishRemoval({ key, revision });
+				this.#settleRecovery(entry.id, done ? 'removed' : 'failed');
+			});
 		}
 	}
 
@@ -1623,8 +1679,8 @@ export class WorkCoordinator {
 	/**
 	 * Offer every other device record of the displayed object for recovery:
 	 * records of other leases (another tab, an earlier visit, a crash
-	 * mid-takeover) and schema 1. Never applied, never deleted here. A record
-	 * that matches the server content has nothing to recover and is skipped.
+	 * mid-takeover) and schema 1. Resume only exact, interrupted removals.
+	 * A record matching server content has nothing to recover.
 	 */
 	async #recover(current: Current): Promise<void> {
 		const slot = current.slot;
@@ -1632,12 +1688,17 @@ export class WorkCoordinator {
 		if (!slot || !draft || this.#current !== current) return;
 		let found: RecoverableDraft[];
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- scoped to this read, never rendered
-		const scan = { removed: new Set<string>(), changed: false };
+		const scan = { removed: new Set<string>(), occupied: new Set<string>(), changed: false };
 		current.scan = scan;
 		try {
 			do {
 				scan.changed = false;
-				found = await this.#store().others(slot);
+				scan.occupied.clear();
+				found = await this.#store().others(slot, scan.occupied);
+				if (this.#current !== current) return;
+				for (const record of found) {
+					if (await this.#resumeRemoval(slot.owner, record)) scan.changed = true;
+				}
 			} while (scan.changed && this.#current === current);
 		} catch {
 			// Fail closed: confirming waits for a scan or the user's explicit choice.
@@ -1647,6 +1708,13 @@ export class WorkCoordinator {
 			current.scan = undefined;
 		}
 		if (this.#current !== current) return;
+		// BroadcastChannel is optional. Reconcile only the last revision known
+		// to occupy a key. Other distinct edits shown earlier must survive.
+		for (const [key, id] of current.observed ?? []) {
+			if (!scan.occupied.has(key)) this.#settleRecovery(id, 'removed');
+		}
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- snapshot of one successful scan
+		current.observed = new Map(found.map((record) => [record.key, deviceEntryId(record)]));
 		if (draft.recovery !== 'skipped') draft.recovery = 'done';
 		const server = this.draft?.server;
 		const fresh = found.filter((record) => {
@@ -1654,6 +1722,7 @@ export class WorkCoordinator {
 			if (
 				scan.removed.has(id) ||
 				this.#settled.has(id) ||
+				this.#cleanup.has(id) ||
 				this.stranded.some((entry) => entry.id === id)
 			)
 				return false;
@@ -1972,6 +2041,12 @@ export class WorkCoordinator {
 	 */
 	pageHidden(): void {
 		this.#away = true;
+		// A queued transaction may never run after pagehide. A live sibling
+		// can resume now, otherwise the next matching claim checks the marker.
+		for (const { notice, reason } of this.#removing.values()) {
+			rememberRemoval(notice, reason);
+			this.#channel?.post(notice);
+		}
 		this.#releaseHiddenReservations();
 	}
 
@@ -2022,7 +2097,13 @@ export class WorkCoordinator {
 		draft.protection = 'reading';
 		let stored: DraftRecord | undefined;
 		try {
-			stored = await this.#store().read(slot);
+			do {
+				stored = await this.#store().read(slot);
+			} while (
+				stored &&
+				this.#current === current &&
+				(await this.#resumeRemoval(slot.owner, stored))
+			);
 		} catch {
 			if (this.draft === draft) {
 				draft.protection = 'readFailed';
@@ -2032,7 +2113,7 @@ export class WorkCoordinator {
 		}
 		if (this.draft !== draft || this.#current !== current) return;
 		draft.protection = 'ready';
-		if (!stored) return;
+		if (!stored || this.#cleanup.has(deviceEntryId(stored))) return;
 		const geometry = payloadContent(stored.payload);
 		draft.deviceRevision = stored.revision;
 		if (sameContent(geometry, draft.server)) return;
@@ -2133,8 +2214,9 @@ export class WorkCoordinator {
 	#receiveNotice(notice: WorkNotice): void {
 		if (notice.origin !== this.#origin || notice.userId !== this.#owner) return;
 		if (notice.type !== 'leaseTaken') {
-			if (notice.type === 'draftRemoved') this.#settleRecovery(deviceEntryId(notice), 'removed');
-			else this.#deviceStored(notice.key);
+			if (notice.type === 'draftStored' || notice.type === 'resumeRemoval')
+				this.#deviceStored(notice.key);
+			else this.#retired(notice);
 			return;
 		}
 		if (this.#suspended) return;
@@ -2536,27 +2618,100 @@ export class WorkCoordinator {
 		);
 	}
 
-	#retireRecord(owner: DraftSlot['owner'], key: string, revision: string): void {
-		this.#settleRecovery(deviceEntryId({ key, revision }), 'removed');
-		this.#channel?.post({ type: 'draftRemoved', ...owner, key, revision });
-	}
-
-	async #removeRecord(owner: DraftSlot['owner'], key: string, revision: string): Promise<void> {
-		try {
-			if (await this.#store().remove(key, revision)) this.#retireRecord(owner, key, revision);
-		} catch {
-			// A failed deletion leaves the device copy for a later visit.
+	#beginRemoval(owner: DraftSlot['owner'], key: string, revision: string, reason: Removal): void {
+		const notice: DraftNotice = { type: 'resumeRemoval', ...owner, key, revision };
+		this.#removing.set(deviceEntryId(notice), { notice, reason });
+		if (this.#away) {
+			rememberRemoval(notice, reason);
+			this.#channel?.post(notice);
 		}
 	}
 
-	#settleRecovery(id: string, state: 'device' | 'removed'): void {
+	#finishRemoval(record: DeviceRevision): void {
+		this.#removing.delete(deviceEntryId(record));
+		rememberRemoval(record);
+	}
+
+	/** Re-read after a successful compare-and-delete, including a concurrent replacement. */
+	async #resumeRemoval(owner: DraftSlot['owner'], record: DeviceRevision): Promise<boolean> {
+		const reason = interruptedRemoval(record);
+		if (!reason || this.#removing.has(deviceEntryId(record))) return false;
+		const { key, revision } = record;
+		if (await this.#removeRecord(owner, key, revision)) return true;
+		if (reason === 'saved') this.#retryRemoval(owner, key, revision, 1);
+		else this.#finishRemoval(record);
+		return false;
+	}
+
+	#retired(notice: DraftNotice): void {
+		const id = deviceEntryId(notice);
+		if (notice.type === 'cleanupPending') this.#cleanup.set(id, notice.userId);
+		else {
+			this.#cleanup.delete(id);
+			this.#finishRemoval(notice);
+		}
+		this.#settleRecovery(id, 'removed');
+	}
+
+	#retireRecord(owner: DraftSlot['owner'], key: string, revision: string, pending = false): void {
+		const notice: DraftNotice = {
+			type: pending ? 'cleanupPending' : 'draftRemoved',
+			...owner,
+			key,
+			revision
+		};
+		this.#retired(notice);
+		this.#channel?.post(notice);
+	}
+
+	async #removeRecord(owner: DraftSlot['owner'], key: string, revision: string): Promise<boolean> {
+		const remove = () => this.#store().remove(key, revision);
+		try {
+			// A transaction can abort or its connection can close. Retry in a
+			// fresh transaction, still comparing the exact revision under lock.
+			await remove().catch(remove);
+		} catch {
+			return false;
+		}
+		// Either the deletion committed or this revision was already gone.
+		this.#retireRecord(owner, key, revision);
+		return true;
+	}
+
+	async #removeSaved(
+		owner: DraftSlot['owner'],
+		key: string,
+		revision: string,
+		attempt = 1
+	): Promise<void> {
+		if (await this.#removeRecord(owner, key, revision)) return;
+		this.#retryRemoval(owner, key, revision, attempt);
+	}
+
+	#retryRemoval(owner: DraftSlot['owner'], key: string, revision: string, attempt: number): void {
+		// Server success is final even when this device cannot delete its
+		// copy. Keep it out of recovery and retry without touching later edits.
+		if (attempt === 1) {
+			rememberRemoval({ key, revision }, 'saved');
+			this.#retireRecord(owner, key, revision, true);
+		}
+		this.#scheduler.after(retryDelay(Math.min(attempt, 4)), () => {
+			if (this.#cleanup.has(deviceEntryId({ key, revision })))
+				void this.#removeSaved(owner, key, revision, attempt + 1);
+		});
+	}
+
+	#settleRecovery(id: string, state: 'device' | 'removed' | 'pending' | 'failed'): void {
 		if (state === 'removed') this.#current?.scan?.removed.add(id);
 		function settle(entries: StrandedInput[]): StrandedInput[] {
 			if (!entries.some((entry) => entry.id === id)) return entries;
 			if (state === 'removed') return entries.filter((entry) => entry.id !== id);
-			return entries.map((entry) =>
-				entry.id === id ? { ...entry, origin: 'earlierSession' } : entry
-			);
+			return entries.map((entry) => {
+				if (entry.id !== id) return entry;
+				return state === 'device'
+					? { ...entry, origin: 'earlierSession' }
+					: { ...entry, discard: state };
+			});
 		}
 		this.stranded = settle(this.stranded);
 		this.#interrupted = settle(this.#interrupted);
@@ -2566,8 +2721,7 @@ export class WorkCoordinator {
 	 * Delete the device record once its writes finish, if it is still the one
 	 * last written and holds nothing newer than edit generation `covers`.
 	 * A newer edit stays on the device: it is offered as a choice when this
-	 * object opens again, and ages out after `draftLifetimeMs`. Resolves to
-	 * whether nothing newer was kept.
+	 * object opens again. Resolves to whether nothing newer was kept.
 	 */
 	async #discardDeviceRecord(
 		current: Current,
@@ -2579,18 +2733,24 @@ export class WorkCoordinator {
 		if (!slot || !draft) return true;
 		if (current.stranded && current.stranded.sequence <= covers)
 			this.#settleRecovery(current.stranded.id, 'removed');
-		await this.#deviceIdle();
 		const key = draftKey(slot.owner, slot.target);
-		if (draft.deviceSequence > covers) {
-			// A newer write already replaced the saved revision. Retire only
-			// that exact row from any tab that read it before the replacement.
-			if (savedRevision) this.#retireRecord(slot.owner, key, savedRevision);
-			return false;
-		}
+		const pending =
+			savedRevision ??
+			(current.writing && current.writing.sequence <= covers
+				? current.writing.revision
+				: draft.deviceSequence <= covers
+					? draft.deviceRevision
+					: undefined);
+		if (pending) this.#beginRemoval(slot.owner, key, pending, 'saved');
+		await this.#deviceIdle();
+		// If another write already replaced the saved record, only retire its
+		// old row in any tab that read it before the replacement.
+		if (pending && pending !== draft.deviceRevision) this.#retireRecord(slot.owner, key, pending);
+		if (draft.deviceSequence > covers) return false;
 		const revision = draft.deviceRevision;
 		if (revision) {
-			await this.#removeRecord(slot.owner, key, revision);
-			this.#settleRecovery(deviceEntryId({ key, revision }), 'removed');
+			if (revision !== pending) this.#beginRemoval(slot.owner, key, revision, 'saved');
+			await this.#removeSaved(slot.owner, key, revision);
 		}
 		return draft.sequence <= covers;
 	}
@@ -2801,14 +2961,10 @@ export class WorkCoordinator {
 			intent
 		};
 		const reserved = this.#visit.reserved[0];
+		const expected = expectedOutcome(intent, current.item.variant);
 		if (
 			reserved &&
-			(intent.kind === 'confirm' ||
-				intent.kind === 'confirmSuggestion' ||
-				intent.kind === 'confirmSuggestionDeletion' ||
-				(intent.kind === 'resolveGuide' && current.item.variant === 'objects') ||
-				intent.kind === 'approveUnchanged' ||
-				intent.kind === 'submitCorrection') &&
+			(expected === 'confirmed' || expected === 'reviewed') &&
 			!current.item.editor?.history.forward
 		) {
 			const { imageId, assignmentId, generation } = reserved;
@@ -2909,12 +3065,24 @@ export class WorkCoordinator {
 		}
 		const result = await this.#api.workCommand(body).finally(() => (this.#carrying -= 1));
 		const outcome = result.ok ? result.value : undefined;
+		// Check the receipt before any branch can retire a draft, consume
+		// a reservation or change the current visit. A mismatch leaves the
+		// outcome unknown, so Retry must send the original command unchanged.
+		if (
+			outcome &&
+			outcome.outcome !== 'blocked' &&
+			(outcome.receipt.operationId !== body.operationId ||
+				outcome.outcome !== expectedOutcome(body.intent, current.item.variant))
+		) {
+			if (this.#current === current && epoch === this.#epoch && current.session === this.#session)
+				this.#unanswered(body);
+			return;
+		}
 		if (current.session !== this.#session) {
 			if (
-				(outcome?.outcome === 'confirmed' ||
-					outcome?.outcome === 'reviewed' ||
-					(outcome?.outcome === 'committed' && body.intent.kind === 'skip')) &&
-				outcome.receipt.operationId === body.operationId
+				outcome?.outcome === 'confirmed' ||
+				outcome?.outcome === 'reviewed' ||
+				(outcome?.outcome === 'committed' && body.intent.kind === 'skip')
 			)
 				void this.#discardDeviceRecord(current, draft, current.confirmCovers);
 			return;
@@ -2926,16 +3094,11 @@ export class WorkCoordinator {
 			if (this.#current !== current || epoch !== this.#epoch) return;
 			const id = outcome.discoveryId;
 			if (
-				outcome.receipt.operationId !== body.operationId ||
 				!id ||
 				(body.intent.kind !== 'createDiscovery' &&
 					(!('annotationId' in body.intent) || body.intent.annotationId !== id))
 			) {
-				this.#setConfirmation({
-					kind: 'unreachable',
-					operationId: body.operationId,
-					decided: body.intent.kind
-				});
+				this.#unanswered(body);
 				return;
 			}
 			current.discoveryReceipt = id;
@@ -2966,14 +3129,22 @@ export class WorkCoordinator {
 				displayed.imageId !== current.item.imageId &&
 				!!displayed.editor &&
 				!!displayed.editor.review === (kindOf(current.selection) === 'review');
+			// A Review decision can display the next retained visit even
+			// without a prefetch hint. Reacquiring could skip that visit.
+			const forward =
+				outcome.outcome === 'reviewed' &&
+				current.item.editor?.history.forward &&
+				!!displayed?.editor?.review &&
+				displayed.assignmentId !== current.item.assignmentId;
 			if (
 				displayed &&
-				reserved &&
 				displayed.writable &&
 				displayed.taskId === current.item.taskId &&
 				displayed.variant === current.item.variant &&
-				(promoted ||
-					(displayed.assignmentId === reserved.assignmentId &&
+				(forward ||
+					promoted ||
+					(reserved &&
+						displayed.assignmentId === reserved.assignmentId &&
 						displayed.generation === reserved.generation &&
 						displayed.imageId === reserved.imageId))
 			) {
@@ -3031,16 +3202,6 @@ export class WorkCoordinator {
 				body.intent.kind === 'resolveGuide')
 		) {
 			if (this.#current !== current || epoch !== this.#epoch) return;
-			if (outcome.receipt.operationId !== body.operationId) {
-				current.pendingConfirm = body;
-				current.pendingDecision = kind;
-				this.#setConfirmation({
-					kind: 'unreachable',
-					operationId: body.operationId,
-					decided: body.intent.kind
-				});
-				return;
-			}
 			await this.#discardDeviceRecord(current, draft, current.confirmCovers);
 			if (this.#current !== current || epoch !== this.#epoch) return;
 			const announce =
@@ -3096,14 +3257,7 @@ export class WorkCoordinator {
 		if (result.ok) return;
 		const { failure } = result;
 		if (outcomeUnknown(failure)) {
-			this.#setConfirmation({
-				kind: 'unreachable',
-				operationId: body.operationId,
-				decided:
-					body.intent.kind === 'resolveGuide' && body.intent.disposition.kind === 'exclude'
-						? 'exclude'
-						: body.intent.kind
-			});
+			this.#unanswered(body);
 			return;
 		}
 		current.pendingConfirm = undefined;
@@ -3115,6 +3269,17 @@ export class WorkCoordinator {
 			return;
 		}
 		this.#setConfirmation({ kind: 'failed', failure });
+	}
+
+	#unanswered(body: AnnotationCommand): void {
+		this.#setConfirmation({
+			kind: 'unreachable',
+			operationId: body.operationId,
+			decided:
+				body.intent.kind === 'resolveGuide' && body.intent.disposition.kind === 'exclude'
+					? 'exclude'
+					: body.intent.kind
+		});
 	}
 
 	async #finishDiscovery(epoch: number, current: Current, body: AnnotationCommand): Promise<void> {

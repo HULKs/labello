@@ -15,7 +15,7 @@
 	import type { Feedback } from '#lib/feedback/feedback.svelte.js';
 	import { Identity, openSessionChannel } from '#lib/identity/identity.svelte.js';
 	import { readSession, sessionOwner, type Session } from '#lib/identity/session.js';
-	import { invalidatedBy, LiveEvents } from '#lib/live/invalidation.js';
+	import { invalidatedBy, LiveEvents, refreshReads } from '#lib/live/invalidation.js';
 	import { browserStreamEnvironment, SessionStream } from '#lib/live/stream.svelte.js';
 	import { decideAccess, routeNeed } from '#lib/navigation/access.js';
 	import { rememberDataset } from '#lib/navigation/recent.js';
@@ -168,7 +168,7 @@
 			const userId = sessionOwner(identity.session);
 			if (!userId) return;
 			for (const queryKey of invalidatedBy(event, userId)) {
-				void queryClient.invalidateQueries({ queryKey });
+				void refreshReads(queryClient, queryKey);
 			}
 			live.emit(event);
 		},
@@ -176,7 +176,7 @@
 			const userId = sessionOwner(identity.session);
 			void queryClient.invalidateQueries({ queryKey: queryKeys.session });
 			if (userId) {
-				void queryClient.invalidateQueries({ queryKey: queryKeys.account(userId) });
+				void refreshReads(queryClient, queryKeys.account(userId));
 				// Inspect also holds a paged window outside the query cache.
 				live.emit({ type: 'resync' });
 			}
@@ -443,6 +443,12 @@
 	let signOutQuestion = $state<SignOutQuestion | undefined>();
 	let answerQuestion: ((proceed?: boolean) => void) | undefined;
 
+	// The outstanding entries can change in another tab. A late save
+	// withdraws only an obsolete unsaved-work question, never grants consent.
+	$effect.pre(() => {
+		if (signOutQuestion?.reason === 'unsaved' && !work.leavingLosesInput) answerQuestion?.(false);
+	});
+
 	function clearSessionFeedback() {
 		feedback.reset();
 		if (signOutPhase === 'preparing') signOutPhase = 'interrupted';
@@ -618,6 +624,14 @@
 		}
 	}
 </script>
+
+<!-- Device cleanup and outstanding reservations can outlive the work route. -->
+<svelte:window
+	onpagehide={() => work.pageHidden()}
+	onpageshow={(event: PageTransitionEvent) => {
+		if (event.persisted) void work.pageRestored();
+	}}
+/>
 
 <a
 	href="#work-area"

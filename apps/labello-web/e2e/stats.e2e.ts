@@ -6,6 +6,27 @@ const statistics = (page: Page) => page.getByRole('dialog', { name: 'Statistics'
 test.describe('statistics', () => {
 	test.use({ viewport: { width: 1440, height: 1000 } });
 
+	test('keeps the scope and Close independently usable with enlarged text', async ({ page }) => {
+		await page.setViewportSize({ width: 320, height: 320 });
+		await page.goto('/datasets/robots/inspect?scenario=dataAdmin&stats=robots');
+		await page.addStyleTag({ content: 'html { font-size: 32px }' });
+		const dialog = statistics(page);
+		const close = dialog.getByRole('button', { name: 'Close', exact: true });
+		await expect(close).toBeFocused();
+		const scope = dialog.getByRole('combobox', { name: 'Statistics scope' });
+		await expect(scope).toBeVisible();
+		const statsRect = await scope.boundingBox();
+		const closeRect = await close.boundingBox();
+		if (!statsRect || !closeRect) throw new Error('Missing Statistics control');
+		expect(closeRect.width).toBeGreaterThanOrEqual(44);
+		expect(closeRect.x + closeRect.width).toBeLessThanOrEqual(320);
+		expect(
+			statsRect.x + statsRect.width <= closeRect.x || statsRect.y >= closeRect.y + closeRect.height
+		).toBe(true);
+		await close.click();
+		await expect(dialog).toHaveCount(0);
+	});
+
 	test('leads with fully labeled images, then what is left and the secondary pair share', async ({
 		page
 	}) => {

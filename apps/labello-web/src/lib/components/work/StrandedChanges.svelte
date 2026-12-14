@@ -27,9 +27,14 @@
 	let {
 		work,
 		selection,
-		seen
-	}: { work: WorkCoordinator; selection: WorkflowSelection | undefined; seen?: DisplayedItem } =
-		$props();
+		seen,
+		fallbackFocus
+	}: {
+		work: WorkCoordinator;
+		selection: WorkflowSelection | undefined;
+		seen?: DisplayedItem;
+		fallbackFocus: () => HTMLElement | null;
+	} = $props();
 
 	const feedback = findFeedback();
 	const entries = $derived(
@@ -61,6 +66,7 @@
 	const covered = $derived(new Set(requested));
 	const discarding = $derived(entries.filter((entry) => covered.has(entry.id)));
 	const asking = $derived(discarding.length > 0);
+	const pending = $derived(discarding.some((entry) => entry.discard === 'pending'));
 	const arrived = $derived(entries.filter((entry) => !covered.has(entry.id)).length);
 	let keep = $state<HTMLElement | null>(null);
 
@@ -73,13 +79,24 @@
 		return navigator.clipboard.writeText(text);
 	}
 
-	function copyResult(message: string) {
-		return (ok: boolean) => {
+	let failedCopy = $state.raw<string[]>([]);
+
+	function copyEntries() {
+		const ids = entries.map((entry) => entry.id);
+		const message = discoveries ? copy.discovery.copied : copy.stranded.copied;
+		work.copyStranded(ids, writeClipboard, (ok) => {
+			failedCopy = ok ? [] : ids;
 			if (ok) feedback?.toast(message);
-			else feedback?.toast(copy.stranded.copyFailed, { tone: 'error' });
-		};
+			else feedback?.announce(copy.stranded.copyFailed, 'assertive');
+		});
 	}
 </script>
+
+{#if work.cleanupPending}
+	<p class="max-w-[60ch] shrink-0 border-l-4 border-lb-warning pl-4 text-lb-ink" role="alert">
+		{copy.stranded.cleanupPending}
+	</p>
+{/if}
 
 {#if entries.length > 0}
 	<!-- The surrounding notice area handles scrolling, including Take over. -->
@@ -159,18 +176,12 @@
 					run={() => selected && work.restoreDiscovery(seen, selected.entry.id, selected.localId)}
 				/>
 			{/if}
-			<OfferedActionButton
-				id="copyMyChanges"
-				variant="primary"
-				run={() =>
-					work.copyStranded(
-						entries.map((entry) => entry.id),
-						writeClipboard,
-						copyResult(discoveries ? copy.discovery.copied : copy.stranded.copied)
-					)}
-			/>
+			<OfferedActionButton id="copyMyChanges" variant="primary" run={copyEntries} />
 			<OfferedActionButton id="discardMyChanges" run={askToDiscard} />
 		</div>
+		{#if entries.some((entry) => failedCopy.includes(entry.id))}
+			<p class="pl-8 text-lb-ink">{copy.stranded.copyFailed}</p>
+		{/if}
 	</section>
 {/if}
 
@@ -186,6 +197,7 @@
 		? copy.discovery.discard
 		: copy.stranded.discard.body}
 	initialFocus={() => keep}
+	returnFocus={() => (entries.length ? undefined : fallbackFocus())}
 >
 	<ul class="flex flex-col divide-y divide-lb-rule wrap-anywhere" data-testid="discard-list">
 		{#each discarding as entry (entry.id)}
@@ -201,21 +213,26 @@
 			</li>
 		{/each}
 	</ul>
+	{#if pending}
+		<p role="status">{copy.stranded.discard.pending}</p>
+	{:else if discarding.some((entry) => entry.discard === 'failed')}
+		<p role="alert">{copy.stranded.discard.failed}</p>
+	{/if}
 	{#if arrived > 0}
 		<p class="text-sm text-lb-ink" role="status" data-testid="discard-arrived">
 			{copy.stranded.discard.arrived(arrived)}
 		</p>
 	{/if}
 	{#snippet footer()}
-		<Button bind:ref={keep} onclick={() => (requested = [])}>{copy.stranded.discard.cancel}</Button>
+		<Button bind:ref={keep} disabled={pending} onclick={() => (requested = [])}>
+			{copy.stranded.discard.cancel}
+		</Button>
 		{#if asking}
 			<OfferedActionButton
 				id="confirmDiscard"
 				variant="dangerFilled"
-				run={() => {
-					work.discardStranded(discarding.map((entry) => entry.id));
-					requested = [];
-				}}
+				enabled={() => !pending}
+				run={() => work.discardStranded(discarding.map((entry) => entry.id))}
 			/>
 		{/if}
 	{/snippet}

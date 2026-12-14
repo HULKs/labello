@@ -446,6 +446,35 @@ describe('work workspace', () => {
 		await expect.element(panel.getByText(/Left 41\.0%/)).toBeVisible();
 	});
 
+	it('shows pending and failed discards until the exact deletion commits', async () => {
+		const drafts = new MemoryDrafts();
+		const { work } = await mount('otherTab', { drafts });
+		await expect.element(page.getByRole('heading', { name: copy.takeover.title })).toBeVisible();
+		drafts.records.set('key-a', { revision: 'revision-a' });
+		work.stranded = [earlier('a', 0.39)];
+		const panel = page.getByTestId('stranded-changes');
+		await panel.getByRole('button', { name: 'Discard my changes' }).click();
+		const ask = page.getByRole('dialog');
+		const confirm = ask.getByRole('button', { name: 'Discard them' });
+		drafts.fail('remove', 'failed', 2);
+		await confirm.click();
+		await expect.element(ask.getByRole('alert')).toHaveTextContent(copy.stranded.discard.failed);
+		await expect.element(ask.getByText(/Left 39\.0%/)).toBeVisible();
+		drafts.hold();
+		await confirm.click();
+		await expect.element(confirm).toBeDisabled();
+		await expect.element(ask.getByText(copy.stranded.discard.pending)).toBeVisible();
+		expect(drafts.records.has('key-a')).toBe(true);
+		expect(work.leavingLosesInput).toBe(true);
+		drafts.release();
+		await expect.element(ask).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: 'Workflow panel', exact: true }))
+			.toHaveFocus();
+		expect(drafts.records.has('key-a')).toBe(false);
+		expect(work.stranded).toHaveLength(0);
+	});
+
 	it('removes settled revisions from a discard question and never substitutes a new arrival', async () => {
 		const { work } = await mount('otherTab');
 		await expect.element(page.getByRole('heading', { name: copy.takeover.title })).toBeVisible();

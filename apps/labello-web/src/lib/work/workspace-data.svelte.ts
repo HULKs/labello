@@ -97,13 +97,8 @@ export function datasetQueries(
 	// Expiring leases send no event, so the picker also rechecks on a bounded cadence.
 	const availability = createQuery(() => ({
 		queryKey: [...queryKeys.dataset(owner(), datasetId()), 'work-availability', kind()],
-		// Invalidation can replace a pending read only when a value exists.
-		// The empty sample must already be stale on account or route changes.
-		initialData: null,
-		initialDataUpdatedAt: 0,
-		queryFn: ({ signal }): Promise<WorkAvailability | null> =>
+		queryFn: ({ signal }): Promise<WorkAvailability> =>
 			value(api.workAvailability(datasetId(), kind(), signal)),
-		select: (sample) => sample ?? undefined,
 		enabled: !!owner() && !!datasetId(),
 		refetchOnMount: 'always' as const,
 		refetchInterval: picking() ? availabilityInterval : (false as const),

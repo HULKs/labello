@@ -143,8 +143,13 @@ clears it until the server supplies a fresh sample.
   holds the `labello.session-events` Web Lock opens the only `EventSource` on
   `/api/events` and relays each event, with its continuity, to the other tabs.
   When it closes, the next tab takes the lock and connects; the new
-  connection's `resync` makes every tab refetch. Lost frames, a changed server
-  incarnation or an unreadable frame also refetch everything. While the
+  connection's `resync` makes every tab refetch. A change replaces even
+  an unfinished first read of the affected active queries, including the
+  catalog, work availability, scoped Statistics and aggregates. The earlier
+  response cannot become the first sample after the change. A pending
+  Statistics read whose only remaining observer is disabled can still report
+  lost access. Lost frames, a changed server incarnation or an unreadable
+  frame also refetch everything. While the
   stream is down every tab refreshes its reads every 20 seconds. "Connected"
   in the app bar means this stream. Without Web Locks or BroadcastChannel each
   tab connects on its own.
@@ -237,13 +242,18 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   **Copy my changes** copies the listed values and keeps the records.
   Overview and Review entries include individual additions, edits, removals,
   source-box decisions and any review comment. If clipboard access fails,
-  the values stay selectable for manual copying. **Discard my
+  the recovery panel shows the error next to its actions and keeps the values
+  selectable for manual copying. **Discard my
   changes**, from the panel or command search, first opens a confirmation
   listing every entry it covers with its values, as they were when it
-  opened. Confirming deletes exactly those revisions. Entries that arrive
-  meanwhile are named in the dialog and kept. If another tab settles a
-  listed revision, it disappears from the question. The question closes
-  when none of the original entries remain. Copy copies the entries
+  opened. Discard waits for pending writes and deletes only the listed
+  revisions. Entries stay visible until deletion commits or the revision
+  has already been replaced. A failed deletion leaves the entry available
+  to copy or retry. Entries that arrive meanwhile are named in the dialog
+  and kept. If another tab settles a listed revision, it disappears from
+  the question. The question closes when none of the original entries remain.
+  Closing returns focus to the opener or, if it disappeared, the Workflow
+  panel button. Copy copies the entries
   listed when it runs. If the scan fails, **Couldn’t
   check this device for earlier changes** offers **Check this device
   again** or **Continue without them**; until one succeeds or is chosen,
@@ -265,12 +275,24 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   including when it lands during or after the first scan. When a later
   write already replaced the saved revision, the matching server receipt
   still retires that earlier entry across tabs. A receipt naming a different
-  save cannot retire the edit. Without cross-tab notifications, claim and
-  redisplay still check the device.
+  operation or the wrong kind of outcome cannot retire the edit. Retry
+  sends the same command again. If removing a saved copy fails, the saving
+  tab retries and warns that the copy may reappear after a reload. Open
+  tabs receiving the notice exclude just that revision from recovery.
+  On page exit with a deletion pending, or after a failed cleanup of a
+  server save, the client tries to leave a localStorage marker containing
+  the device key, revision and reason. A sibling or the next visit can
+  finish the exact conditional deletion. Blocked storage or a browser crash
+  before page exit can leave a copy for manual recovery.
+  Without notifications, claim and redisplay still check the device.
+  A missing key retires only its last observed revision. A newer or
+  unreadable record does not settle a previously listed entry.
   Leaving the workflow waits for a save or confirmation in
   flight, then continues. Leaving gives the assignment up, so it asks first
   while the server lacks an edit (even one this device holds), a draft
   conflict is open (also after Escape), or any entry is still listed.
+  If a late save resolves the last entry while a leave or sign-out question
+  is open, the question closes and the user stays in the workspace.
   Closing or reloading the tab warns only for input not yet saved on this
   device.
 - **Takeover with input saved nowhere.** When another tab takes the object
@@ -380,7 +402,10 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   guides and review comparisons, until the next image decodes. This retained
   view accepts no edits or decisions. The client decodes up to four reserved previews ahead and can
   send the nearest reservation with the decision. A matching server display
-  opens that editor directly. Ranking runs independently of the next item.
+  opens that editor directly. Review advances through retained forward
+  visits first. Its displayed editor opens directly even without a prefetch
+  hint, and reads the destination's device drafts before a decision.
+  Ranking runs independently of the next item.
   The new tools require the correct lease and decoded image. An empty, blocked or failed queue, another workflow or another
   account drops the retained picture.
 - **Editors.** The canvas editor comes from the capability manifest through

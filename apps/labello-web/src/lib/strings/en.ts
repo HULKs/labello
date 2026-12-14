@@ -1019,7 +1019,7 @@ export const work = {
 			origins.takeover && origins.earlier
 				? 'Some changes weren’t saved, and this device kept others from an earlier session. None of them are applied here. Copy the values to enter them again, or discard them.'
 				: origins.earlier
-					? 'This device kept changes to this object that never reached the server. They aren’t applied here. Copy the values to enter them again, or discard them.'
+					? 'This device kept earlier changes to this object. They aren’t applied here. Copy the values to enter them again, or discard them.'
 					: 'These changes weren’t saved on this device or on the server. Copy the values to enter them again, or discard them.',
 		/** Names one entry; the image ID is what the annotator can find again. */
 		entry: (imageId: string, origin: 'takeover' | 'earlierSession') =>
@@ -1027,11 +1027,16 @@ export const work = {
 				? `Changes on image ${imageId}, not saved`
 				: `Changes on image ${imageId}, from an earlier session`,
 		status: 'Another tab took this object over. Your last change wasn’t saved.',
+		cleanupPending:
+			'An old device copy couldn’t be removed. Keep the saving tab open while it retries. The copy may reappear after a reload.',
 		/** Discarding asks first and names exactly what goes. */
 		discard: {
 			title: (count: number) =>
 				count === 1 ? 'Discard this change?' : `Discard these ${count} changes?`,
 			body: 'This removes the listed changes from this page and deletes their earlier copies from this device. You can’t undo this.',
+			pending: 'Removing the selected changes from this device…',
+			failed:
+				'Couldn’t remove the remaining changes from this device. Choose Discard them to try again.',
 			cancel: 'Keep them',
 			arrived: (count: number) =>
 				count === 1

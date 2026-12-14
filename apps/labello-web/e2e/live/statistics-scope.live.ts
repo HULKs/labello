@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { ok, openWorkflow, signIn, signInAndSeed, uniqueDataset } from './seed';
+import { navigateInApp, ok, openWorkflow, png, signIn, signInAndSeed, uniqueDataset } from './seed';
 
 test.use({ viewport: { width: 1440, height: 1000 } });
 
@@ -427,4 +427,51 @@ test('closing a retry keeps fresh progress through a late summary outage', async
 		next.resolve();
 		pairs.resolve();
 	}
+});
+
+test('replaces a delayed first ready sample after another image is indexed', async ({ page }) => {
+	const id = uniqueDataset('late-ready');
+	const path = '/datasets/' + id;
+	await signInAndSeed(page, id);
+	await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
+	await expect
+		.poll(() => ok(page, 'GET', path + '/progress'))
+		.toMatchObject({
+			status: 'ready',
+			sample: { indexedImages: 1 }
+		});
+	const first = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	await page.route(
+		'**/api' + path + '/progress',
+		async (route) => {
+			const response = await route.fetch();
+			expect(await response.json()).toMatchObject({
+				status: 'ready',
+				sample: { indexedImages: 1 }
+			});
+			first.resolve();
+			await release.promise;
+			await route.fulfill({ response });
+		},
+		{ times: 1 }
+	);
+	const rail = page.getByTestId('touchline');
+	try {
+		await navigateInApp(page, path + '/annotate');
+		await first.promise;
+		await ok(page, 'POST', path + '/uploads?root=uploads/e2e&ingest=true', {
+			file: {
+				field: 'files',
+				name: 'extra.png',
+				type: 'image/png',
+				base64: png(63, 68).toString('base64')
+			}
+		});
+		await expect(rail).toHaveAccessibleName(/0 of 2 images fully labeled/);
+	} finally {
+		release.resolve();
+		await page.unrouteAll({ behavior: 'wait' });
+	}
+	await expect(rail).toHaveAccessibleName(/0 of 2 images fully labeled/);
 });

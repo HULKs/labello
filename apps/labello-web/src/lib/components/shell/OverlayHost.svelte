@@ -61,13 +61,13 @@
 			class="fixed inset-0 z-50 flex flex-col bg-lb-surface text-lb-ink shadow-sheet outline-none sm:inset-x-6 sm:top-[6dvh] sm:bottom-auto sm:mx-auto sm:max-h-[88dvh] sm:max-w-[56rem] sm:rounded-sheet"
 		>
 			<div
-				class="flex min-h-14 items-center gap-2 border-b border-lb-rule py-2 pr-2 pl-[max(1.25rem,env(safe-area-inset-left))] sm:gap-3 sm:pl-6"
+				class="@container flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b border-lb-rule py-2 pr-2 pl-[max(1.25rem,env(safe-area-inset-left))] sm:gap-3 sm:pl-6"
 			>
 				<div class="min-w-max flex-1">
-					<Dialog.Title class="text-xl font-bold">{title}</Dialog.Title>
+					<Dialog.Title class="text-xl font-bold @max-[11rem]:text-base">{title}</Dialog.Title>
 				</div>
 				<Dialog.Close
-					class={buttonVariants({ variant: 'quiet', size: 'icon', class: 'order-last' })}
+					class={buttonVariants({ variant: 'quiet', size: 'icon', class: 'order-1' })}
 					aria-label={ui.close}
 				>
 					<XIcon class="size-5" strokeWidth={1.75} aria-hidden="true" />
@@ -77,7 +77,7 @@
 					{@const selected = members?.find((d) => d.datasetId === scope)}
 					<Select
 						aria-label={stats.scope}
-						class="w-[min(22rem,49%)]"
+						class="w-[min(22rem,49%)] @max-[16rem]:order-2 @max-[16rem]:w-full"
 						title={scope === null ? stats.allDatasets : (selected?.name ?? scope)}
 						value={statsValue(scope)}
 						onchange={(event: Event) =>

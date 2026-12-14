@@ -155,11 +155,13 @@ async function open(
 				pending.splice(index, 1);
 				pending.push(next++);
 			}
+			const receipt = { operationId: body.operationId, eventId: 'done' };
 			return gate.open.then(() =>
 				options.overview === 'review'
-					? ok({ outcome: 'reviewed', displayedNext: item(at), requiredNextPass: null })
+					? ok({ outcome: 'reviewed', receipt, displayedNext: item(at), requiredNextPass: null })
 					: ok({
 							outcome: 'confirmed',
+							receipt,
 							displayed: options.displayed,
 							next: { outcome: 'claimed', item: item(at) }
 						})
@@ -474,6 +476,20 @@ describe('items reserved ahead', () => {
 		expect(work.upcoming).toEqual([]);
 		await vi.waitFor(() => expect(log).toContain('leave'));
 		expect(prefetches).toHaveLength(asked);
+	});
+
+	it('opens a displayed forward Review visit without a reservation or a fresh acquisition', async () => {
+		const { work, log, prefetches, seen, ready, drafts } = await open({
+			forward: true,
+			overview: 'review',
+			displayed: true
+		});
+		const recovery = vi.spyOn(drafts, 'others');
+		work.confirm(seen());
+		await ready(1);
+		expect(log).toEqual(['display assignment-0', 'next undefined', 'choices']);
+		expect(recovery.mock.calls.map(([slot]) => slot.target.imageId)).toEqual(['image-1']);
+		expect(prefetches).toEqual([]);
 	});
 
 	it('reserves nothing while going forward through history', async () => {
