@@ -106,8 +106,13 @@ test('continuing without local protection is explicit, and the unload barrier gu
 	await nudgeBox(page);
 	await expect(saveStatus(page)).toHaveText('Not saved on this device');
 	await expect(
-		page.getByRole('alert').filter({ hasText: 'isn’t saving your changes' })
+		page.getByRole('alert').filter({
+			hasText: 'Couldn’t reach the server. Keep this page open until your changes are saved.'
+		})
 	).toBeVisible({ timeout: 5_000 });
+	await expect(
+		page.getByRole('alert').filter({ hasText: 'Your changes are saved on this device' })
+	).toHaveCount(0);
 	expect(await probe.committed()).toEqual([]);
 
 	// Closing the tab now would lose the edit: the browser asks first.
