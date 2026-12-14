@@ -213,6 +213,19 @@ test.describe('account changes', () => {
 	test('signing out purges the account’s cached reads', async ({ page }) => {
 		const catalog = counter(page, /\/api\/datasets$/);
 		await page.goto('/datasets?scenario=twoAccounts');
+
+		// Isolate the sign-in reads from the stream's opening resync. Either
+		// may otherwise reach the catalog first and obscure a cached result.
+		const releaseStream = await page.evaluateHandle(async () => {
+			const held = Promise.withResolvers<void>();
+			const release = Promise.withResolvers<void>();
+			void navigator.locks.request('labello.session-events', () => {
+				held.resolve();
+				return release.promise;
+			});
+			await held.promise;
+			return release.resolve;
+		});
 		await signInLocally(page);
 		await expect(accountButton(page, 'Scenario annotator')).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Pitch frames' })).toBeVisible();
@@ -225,6 +238,8 @@ test.describe('account changes', () => {
 		await expect(page.getByRole('heading', { name: 'Pitch frames' })).toHaveCount(0);
 		await expect(page.getByRole('link', { name: 'New dataset' })).toBeVisible();
 
+		expect(catalog.count).toBe(2);
+
 		// Back as the first account, well within the cache's freshness: the list is
 		// read again because the first account's cache was purged at sign-out.
 		await signOut(page, 'Scenario admin');
@@ -232,6 +247,13 @@ test.describe('account changes', () => {
 		await expect(accountButton(page, 'Scenario annotator')).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Pitch frames' })).toBeVisible();
 		expect(catalog.count).toBe(3);
+		await expect(page.getByRole('heading', { name: 'Robot boxes' })).toHaveCount(0);
+
+		// The initial resync independently refreshes the active account.
+		await releaseStream.evaluate((release) => release());
+		await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
+		await expect.poll(() => catalog.count).toBe(4);
+		await expect(page.getByRole('heading', { name: 'Pitch frames' })).toBeVisible();
 	});
 
 	test('signing out in one tab signs out the other', async ({ context }) => {
