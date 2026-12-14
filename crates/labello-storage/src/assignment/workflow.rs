@@ -109,6 +109,17 @@ fn overview_fingerprint(state: &ImageState, task: &TaskDefinition) -> String {
     state.review_target_fingerprint(&definition)
 }
 
+fn review_task_current(
+    state: &ImageState,
+    task: &TaskId,
+    captured: &WorkflowAssignmentContext,
+) -> bool {
+    state.task_states.get(task).is_some_and(|s| {
+        state.review_work_eligible(task)
+            || (captured.source_assignment_id.is_some() && s.status == TaskStatus::Completed)
+    })
+}
+
 pub(super) fn validate_review_target(
     state: &ImageState,
     task: &TaskDefinition,
@@ -701,10 +712,7 @@ impl DatasetRepository {
         validate_review_target(state, task, context)?;
         if !task.enabled
             || task.review.workflow != ReviewWorkflow::Approval
-            || !state.task_states.get(assignment.task_id).is_some_and(|s| {
-                state.review_work_eligible(assignment.task_id)
-                    || (context.source_assignment_id.is_some() && s.status == TaskStatus::Completed)
-            })
+            || !review_task_current(state, assignment.task_id, context)
             || context.review_target.as_ref() != Some(&review.target)
             || review.decision != ReviewDecision::Approved
         {
@@ -1226,8 +1234,13 @@ impl DatasetRepository {
         }
         // A combined confirmation may have displayed a later reservation or
         // a new Overview before its response was lost. Resume that visit first.
-        if !prefetch && let Some((_, AssignmentStatus::Active, _, item)) = &latest_workspace_visit {
+        let mut displayed_review = None;
+        if !prefetch && let Some((_, AssignmentStatus::Active, id, item)) = &latest_workspace_visit
+        {
             retry = Some(item.clone());
+            if selection.kind == AssignmentKind::Review && !excluded.contains(item) {
+                displayed_review = Some(id.clone());
+            }
         }
         if let Some((_, AssignmentStatus::Cancelled, id, item)) = latest_workspace_visit
             && self.load_events(&item.image_id).await?.iter().rev().any(|e| e.event_id.as_str().ends_with("_skip") && matches!(&e.payload, EventPayload::AssignmentUpdated { assignment } if assignment.assignment_id == id))
@@ -1334,8 +1347,29 @@ impl DatasetRepository {
                 // Only the held-lease pass may resume a displayed Overview with
                 // a pending guide revisit. The later fresh-claim pass must wait.
                 let resume_for = (resume_only && workspace.is_some()).then_some(user);
-                let candidates_here = candidates(projected, task, selection, resume_for)?;
-                if outside_overview_limit {
+                let for_claim = |state: &ImageState| {
+                    // A lost decision reply can leave an approved visit displayed.
+                    // It is no longer pending. Only this tab's exact held lease
+                    // can resume it, without opening work or using another slot.
+                    if resume_only
+                        && Some(image_id) == retry_image
+                        && let Some(id) = &displayed_review
+                        && let Some(visit) = state.workflow_assignments.get(id)
+                        && visit.source_assignment_id.is_some()
+                        && review_task_current(state, &task.task_id, visit)
+                        && validate_review_target(state, task, visit).is_ok()
+                        && state.workflow_held_review_allowed(id, user, !exception)
+                    {
+                        return Ok(vec![visit.clone()]);
+                    }
+                    candidates(state, task, selection, resume_for)
+                };
+                let candidates_here = for_claim(projected)?;
+                if outside_overview_limit
+                    && !candidates_here
+                        .iter()
+                        .any(|c| c.source_assignment_id.is_some())
+                {
                     if !candidates_here.is_empty() {
                         outcome = ItemClaim::OverviewLimit;
                     }
@@ -1424,7 +1458,7 @@ impl DatasetRepository {
                     continue;
                 }
                 let now = labello_domain::now();
-                let mut available = candidates(&state, task, selection, resume_for)?;
+                let mut available = for_claim(&state)?;
                 if let Some((image, item)) = &retry
                     && image == image_id
                 {
@@ -1451,6 +1485,11 @@ impl DatasetRepository {
                         now,
                     );
                     let (item, binding, newly_bound) = if let Some(existing) = existing {
+                        if context.source_assignment_id.is_some()
+                            && Some(&existing.assignment_id) != displayed_review.as_ref()
+                        {
+                            continue;
+                        }
                         if selection.kind == AssignmentKind::Review
                             && !resumable_review(&state, existing, &context, !exception)
                         {
@@ -1823,11 +1862,7 @@ impl DatasetRepository {
                 .await?;
             }
         } else {
-            if !state.task_states.get(context.task_id).is_some_and(|s| {
-                state.review_work_eligible(context.task_id)
-                    || (captured.source_assignment_id.is_some()
-                        && s.status == TaskStatus::Completed)
-            }) {
+            if !review_task_current(&state, context.task_id, captured) {
                 return Err(StorageError::AssignmentConflict(
                     "review item changed before display".into(),
                 ));

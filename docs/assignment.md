@@ -130,8 +130,10 @@ review and revision records remain replayable with their original meaning.
 Previous follows displayed items within a task, assignment kind and variant.
 `workflowQueue.historyDepth` defaults to 5 and accepts 0 through 100. The server
 keeps the current visit plus that many earlier visits. Returning from C to B to A
-preserves forward reservations; advancing returns through B and C. Reopening does
-not reorder the visit or duplicate its reward. The history index is derived from
+preserves forward reservations. Advancing returns through B and C. If the
+approval reply is lost after B opens, the same tab can retry the operation
+and reacquire B while its lease and review eligibility remain valid. Reopening
+keeps the original order and reward. The history index is derived from
 events and rebuilt after restart.
 
 Skip saves unfinished work before releasing its lease. Claims prefer other

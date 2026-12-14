@@ -472,9 +472,29 @@ async fn two_previous_reviews_advance_through_both_retained_visits_once() {
         assert_eq!(next.assignment.image_id, visits[expected]);
         assert_eq!(next.editor.as_ref().unwrap().history.forward, expected == 1);
         let before = q.repo.load_events(&visits[expected]).await.unwrap();
-        assert!(matches!(q.confirm().await,CommandResult::Reviewed(retry, _) if retry==id));
+        assert!(matches!(
+            q.confirm().await,
+            CommandResult::Reviewed(retry, _) if retry == id
+        ));
+        // The retry omits the next editor. Recovery acquires the exact
+        // displayed visit, even if its earlier review is already complete.
+        let ItemClaim::Claimed(resumed) = q
+            .repo
+            .acquire_workspace_item(&q.worker, &q.selection, &q.tab, false, &[])
+            .await
+            .unwrap()
+        else {
+            panic!("expected the displayed review")
+        };
+        assert_eq!(
+            resumed.assignment.assignment_id,
+            next.assignment.assignment_id
+        );
+        assert_eq!(resumed.generation, next.generation);
+        assert_eq!(resumed.revision, next.revision);
+        assert!(resumed.writable);
         assert_eq!(q.repo.load_events(&visits[expected]).await.unwrap(), before);
-        q.shown = *next;
+        q.shown = *resumed;
     }
 }
 
