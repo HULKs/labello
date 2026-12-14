@@ -42,6 +42,7 @@ const reads = [
 	'selection',
 	'isActive',
 	'ownsWorkspace',
+	'workspaceFor',
 	'canReopenReview',
 	'viewFor',
 	'draftFor',

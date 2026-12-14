@@ -98,7 +98,8 @@ export interface LabelloApi extends Administration, Resources {
 	workAvailability(
 		datasetId: string,
 		kind: WorkKind,
-		signal?: AbortSignal
+		signal?: AbortSignal,
+		workspaceToken?: string
 	): Promise<ApiResult<WorkAvailability>>;
 	/** Kind and conversion descriptors; the editor registry resolves against them. */
 	capabilities(): Promise<ApiResult<CapabilityManifest>>;
@@ -154,10 +155,11 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 	// Every 401 outside the session read means the session may have changed.
 	async function watched<T>(
 		pending: Promise<ApiResult<T>>,
-		workspaceToken?: string
+		workspaceToken?: string,
+		signal?: AbortSignal
 	): Promise<ApiResult<T>> {
 		const result = await pending;
-		if (!result.ok && 'status' in result.failure) {
+		if (!signal?.aborted && !result.ok && 'status' in result.failure) {
 			const { status } = result.failure;
 			if (workspaceToken && options.onWorkDenied && (status === 401 || status === 403)) {
 				options.onWorkDenied(workspaceToken);
@@ -235,7 +237,7 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 				settle(() => client.POST('/work/queue-choices', { body }), decodeQueueChoices),
 				body.selection.workspaceToken
 			),
-		workAvailability: (dataset_id, kind, signal) =>
+		workAvailability: (dataset_id, kind, signal, workspaceToken) =>
 			watched(
 				settle(
 					() =>
@@ -244,7 +246,9 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 							signal
 						}),
 					decodeWorkAvailability
-				)
+				),
+				workspaceToken,
+				signal
 			),
 		capabilities: () => settle(() => client.GET('/capabilities'), decodeCapabilities),
 		datasetSchema: (datasetId) =>

@@ -1022,6 +1022,32 @@ describe('work coordinator: draft protection (D12) and recovery', () => {
 		expect(work.view.kind).toBe('idle');
 	});
 
+	it('a leave reply cannot authorize signing out of a replacement visit', async () => {
+		const seen: Request[] = [];
+		const api = scenarioApi('claimed', seen);
+		let release!: () => void;
+		const held = new Promise<void>((done) => (release = done));
+		const { work } = coordinator({
+			...api,
+			leaveWork: async (target) => {
+				const result = await api.leaveWork(target);
+				await held;
+				return result;
+			}
+		});
+		begin(work);
+		await ready(work);
+		const pending = work.prepareSessionChange();
+		await vi.waitFor(() => expect(sent(seen, '/work/leave')).toHaveLength(1));
+		work.start(scenarioSelection);
+		await ready(work);
+		work.edit(shown(work), moved);
+		release();
+		await expect(pending).resolves.toEqual({ ok: false, reason: 'failed' });
+		expect(work.draft?.local).toEqual(moved);
+		expect(sent(seen, '/work/leave')).toHaveLength(1);
+	});
+
 	it('never deletes a device record on its own, however old or unreadable', async () => {
 		const store = new MemoryDrafts();
 		const old = stored(moved, {
@@ -1787,7 +1813,13 @@ describe('work coordinator: the guards wait for the drained queue (re-review fin
 			work.edit(shown(work), moved);
 			const prepared = workSessionGuard(work).prepareSessionChange();
 			await vi.waitFor(() => expect(controls.committedSaves()).toBe(1));
-			expect(work.ownsWorkspace('scenario-workspace-1')).toBe(true);
+			const dataset = scenarioSelection.datasetId;
+			const token = work.workspaceFor(owner, dataset, 'annotation');
+			expect(token).toBe('scenario-workspace-1');
+			expect(work.ownsWorkspace(token!)).toBe(true);
+			expect(work.workspaceFor('someone-else', dataset, 'annotation')).toBeUndefined();
+			expect(work.workspaceFor(owner, 'different', 'annotation')).toBeUndefined();
+			expect(work.workspaceFor(owner, dataset, 'review')).toBeUndefined();
 
 			if (change === 'navigate') work.follow(undefined, owner);
 			else if (change === 'suspend') work.suspend();

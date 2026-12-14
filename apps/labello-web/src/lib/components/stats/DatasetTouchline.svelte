@@ -3,7 +3,7 @@
 	import { useApi, useShell } from '#lib/app-context.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
 	import { completionCounts, progressView } from '#lib/stats/progress.js';
-	import { progressInterval, progressQuery } from '#lib/stats/queries.js';
+	import { progressInterval, progressQuery, summaryQuery } from '#lib/stats/queries.js';
 	import ProgressTouchline from './ProgressTouchline.svelte';
 
 	/** The completeness rail for one dataset; it shares Progress's read and cache entry. */
@@ -16,7 +16,14 @@
 		...progressQuery(api, dataset.userId, datasetId),
 		refetchInterval: (query) => progressInterval(query.state.data)
 	}));
-	const view = $derived(progressView(progress.data ?? undefined));
+	// Observe a denial in Statistics without making an extra request on Inspect.
+	const summary = createQuery(() => ({
+		...summaryQuery(api, dataset.userId, datasetId),
+		enabled: false
+	}));
+	const view = $derived(
+		progressView(summary.data === null ? undefined : (progress.data ?? undefined))
+	);
 </script>
 
 {#if view.sample}

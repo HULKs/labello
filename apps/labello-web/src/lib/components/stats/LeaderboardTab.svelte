@@ -6,7 +6,7 @@
 	import type { RankingMetric, StatisticsPeriod, StatisticsRanking } from '#lib/api/contract.js';
 	import { unwrap } from '#lib/api/errors.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
-	import { rolloverInterval, statsKey } from '#lib/stats/queries.js';
+	import { rolloverInterval, statsQuery } from '#lib/stats/queries.js';
 	import { acceptanceShare, exactPoints, metrics, periods } from '#lib/stats/ranking.js';
 	import { formatCount, stats as copy } from '#lib/strings/en.js';
 	import { Field, Select } from '#lib/components/ui/field/index.js';
@@ -38,22 +38,19 @@
 	let pageIndex = $state(0);
 
 	const ranking = createQuery(() => ({
-		queryKey: statsKey(account.userId, datasetId, 'rankings', grantKey, metric, period, pageIndex),
-		queryFn: async ({ signal }) =>
-			unwrap(
-				await api.stats.rankings(
-					{
-						datasetId,
-						metric,
-						period,
-						offset: pageIndex * limit,
-						limit
-					},
-					signal
-				)
-			),
-		enabled: !!account.userId,
-		gcTime: 0,
+		...statsQuery(
+			account.userId,
+			datasetId,
+			['rankings', metric, period, pageIndex],
+			async (signal) =>
+				unwrap(
+					await api.stats.rankings(
+						{ datasetId, metric, period, offset: pageIndex * limit, limit },
+						signal
+					)
+				),
+			grantKey
+		),
 		refetchInterval: rolloverInterval()
 	}));
 

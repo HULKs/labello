@@ -16,9 +16,8 @@
 	import {
 		progressInterval,
 		progressQuery,
-		progressResult,
 		rolloverInterval,
-		statsKey
+		summaryQuery
 	} from '#lib/stats/queries.js';
 	import { formatCount, stats as copy } from '#lib/strings/en.js';
 	import { DataTable, type Column } from '#lib/components/ui/table/index.js';
@@ -44,10 +43,7 @@
 		refetchInterval: (query) => progressInterval(query.state.data)
 	}));
 	const summary = createQuery(() => ({
-		queryKey: statsKey(dataset.userId, datasetId, 'summary'),
-		queryFn: async ({ signal }) => progressResult(await api.stats.summary(datasetId, signal)),
-		staleTime: 0,
-		enabled: !!dataset.userId,
+		...summaryQuery(api, dataset.userId, datasetId),
 		refetchInterval: rolloverInterval()
 	}));
 

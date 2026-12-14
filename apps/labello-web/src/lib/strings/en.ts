@@ -946,11 +946,13 @@ export const work = {
 		serverUnreachable:
 			'Couldn’t reach the server. Your changes are saved on this device. Labello retries automatically.',
 		serverUnreachableUnprotected:
-			'Couldn’t reach the server, and this device isn’t saving your changes. Keep this page open until Labello reconnects.',
+			'Couldn’t reach the server. Keep this page open until your changes are saved.',
 		serverFailed: 'Couldn’t save to the server. Your changes are saved on this device.',
 		serverFailedUnprotected: 'Couldn’t save to the server. Your changes exist only on this page.',
 		upgradeRequired:
-			'The server can’t store this change until the dataset is upgraded. Your changes are saved on this device.'
+			'The server can’t store this change until the dataset is upgraded. Your changes are saved on this device.',
+		upgradeRequiredUnprotected:
+			'The server can’t store this change until the dataset is upgraded. Your changes exist only on this page.'
 	},
 	device: {
 		failed:

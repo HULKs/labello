@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
-import { createLabelloApi, type ApiResult } from '#lib/api/client.js';
+import { createLabelloApi, type ApiResult, type LabelloApi } from '#lib/api/client.js';
 import type { QueueChoices, WorkspaceOutcome } from '#lib/api/contract.js';
 import { recorded } from '#lib/dev/fixtures.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
@@ -57,6 +57,7 @@ async function mount(
 		start?: boolean;
 		holdAcquire?: (call: number) => Promise<ApiResult<WorkspaceOutcome>> | undefined;
 		drafts?: MemoryDrafts;
+		workCommand?: LabelloApi['workCommand'];
 		search?: boolean;
 		/** Someone else changes the object after it was first displayed. */
 		changes?: boolean;
@@ -100,6 +101,7 @@ async function mount(
 		{
 			...api,
 			displayWork,
+			workCommand: (body) => options.workCommand?.(body) ?? api.workCommand(body),
 			queueChoices: (body) => options.holdChoices?.() ?? api.queueChoices(body),
 			acquireWork: (body) => options.holdAcquire?.(++acquires) ?? api.acquireWork(body)
 		},
@@ -661,6 +663,38 @@ describe('work workspace', () => {
 		await expect.element(status).toHaveTextContent(copy.save.deviceSaving);
 		drafts.release();
 		await expect.element(status).toHaveTextContent(copy.save.device);
+	});
+
+	it.each([
+		['serverUnreachable', 'serverUnreachableUnprotected'],
+		['serverFailed', 'serverFailedUnprotected'],
+		['upgradeRequired', 'upgradeRequiredUnprotected']
+	] as const)('reports %s only once this edit reaches the device', async (saved, unsaved) => {
+		const drafts = new MemoryDrafts();
+		await mount('claimed', {
+			drafts,
+			workCommand: () => {
+				if (saved === 'upgradeRequired')
+					return Promise.resolve({
+						ok: true,
+						value: { outcome: 'blocked', reason: 'requiresUpgradedDataset' }
+					});
+				if (saved === 'serverFailed')
+					return Promise.resolve({ ok: false, failure: { kind: 'unexpected', status: 422 } });
+				return Promise.resolve({ ok: false, failure: { kind: 'unreachable' } });
+			}
+		});
+		await moveBox();
+		await expect.element(page.getByTestId('save-status')).toHaveTextContent(copy.save.device);
+		drafts.hold();
+		try {
+			await moveBox();
+			await expect.element(page.getByText(copy.save[unsaved])).toBeVisible();
+			await expect.element(page.getByText(copy.save[saved])).not.toBeInTheDocument();
+		} finally {
+			drafts.release();
+		}
+		await expect.element(page.getByText(copy.save[saved])).toBeVisible();
 	});
 
 	it('blocks editing after a failed device read until Retry, without deciding silently (D12)', async () => {

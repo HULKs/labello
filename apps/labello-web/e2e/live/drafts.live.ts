@@ -630,11 +630,58 @@ test('revoking access during a volatile edit suspends work without saving or lea
 	await expect(discard).toBeInViewport();
 });
 
+test('availability outages allow edits but a current role denial suspends the editor', async ({
+	page,
+	context
+}) => {
+	const datasetId = uniqueDataset('availability-denial');
+	await signInAndSeed(page, datasetId);
+	await startLabeling(page, datasetId);
+	await expect(page.getByTestId('box-handles')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
+	const sibling = await context.newPage();
+	await sibling.goto('/datasets');
+	await page.bringToFront();
+	await page.route('**/api/datasets', (route) => route.abort('internetdisconnected'));
+	const availability = '**/work-availability?kind=annotation';
+	await page.route(availability, (route) => route.fulfill({ status: 503, json: {} }));
+	const read = (status: number) =>
+		page.waitForResponse(
+			(response) =>
+				response.url().endsWith('/work-availability?kind=annotation') &&
+				response.status() === status
+		);
+	const unavailable = read(503);
+	await setRoles(sibling, datasetId, ['annotator', 'data_admin']);
+	await unavailable;
+	await nudgeBox(page);
+	await expect(saveStatus(page)).toHaveText('Saved to server');
+
+	await page.unroute(availability);
+	const denied = read(403);
+	await setRoles(sibling, datasetId, ['reviewer', 'data_admin']);
+	await denied;
+	const retry = page.getByRole('main').getByRole('button', { name: 'Retry' });
+	await expect(retry).toBeVisible();
+	await expect(page.getByTestId('box-handles')).toHaveCount(0);
+	await page.unroute('**/api/datasets');
+	await retry.click();
+	await expect(page.getByRole('heading', { name: /Annotate isn’t open to you/ })).toBeVisible();
+	await setRoles(sibling, datasetId, ['annotator', 'reviewer', 'data_admin']);
+	await expect(
+		page.getByRole('main').getByRole('button', { name: 'Start labeling' })
+	).toBeVisible();
+});
+
 test('a denied save suspends work through a dataset list outage until a fresh grant', async ({
 	page,
 	context
 }) => {
 	const datasetId = uniqueDataset('e2e-denied');
+	// Isolate the command denial even if the availability refresh wins the race.
+	await page.route('**/work-availability?kind=annotation', (route) =>
+		route.fulfill({ status: 503, json: {} })
+	);
 	await failDraftWrites(page);
 	await signInAndSeed(page, datasetId);
 	await startLabeling(page, datasetId);
@@ -799,5 +846,73 @@ for (const state of ['unsaved', 'stalled'] as const) {
 		}
 		expect(await wouldWarn(page)).toBe(false);
 		expect(logouts).toBe(0);
+	});
+}
+
+for (const stage of ['leave', 'logout', 'discard'] as const) {
+	test(`sign-out prevents new edits during ${stage} and restores work on failure`, async ({
+		page
+	}) => {
+		const id = uniqueDataset('sign-out-boundary');
+		await failDraftWrites(page);
+		await signInAndSeed(page, id);
+		await startLabeling(page, id);
+		const main = page.getByRole('main');
+		const editor = page.getByTestId('box-handles');
+		await expect(editor).toBeVisible();
+		if (stage === 'discard') {
+			await editWithoutSaving(page);
+			await expect(main.getByRole('alert').filter({ hasText: /reach the server/ })).toContainText(
+				'Keep this page open'
+			);
+			expect(await deviceBoxes(page)).toEqual([]);
+		}
+
+		let release!: () => void;
+		const held = new Promise<void>((done) => (release = done));
+		let waiting = false;
+		if (stage === 'leave') {
+			await page.route(
+				'**/api/work/leave',
+				async (route) => {
+					const response = await route.fetch();
+					expect(response.ok()).toBe(true);
+					waiting = true;
+					await held;
+					await route.fulfill({ response });
+				},
+				{ times: 1 }
+			);
+		}
+		await page.route('**/api/logout', async (route) => {
+			if (stage !== 'leave') {
+				waiting = true;
+				await held;
+			}
+			await route.abort('internetdisconnected');
+		});
+		await page.getByRole('button', { name: /^Account: / }).click();
+		await page.getByRole('menuitem', { name: 'Sign out' }).click();
+		if (stage === 'discard') {
+			await page.getByRole('button', { name: 'Sign out anyway' }).click();
+		}
+		try {
+			await expect.poll(() => waiting).toBe(true);
+			await expect(main.getByText('Signing out', { exact: true })).toBeVisible();
+			await expect(main.getByRole('button', { name: 'Start labeling' })).toHaveCount(0);
+			await expect(editor).toHaveCount(0);
+			expect(await wouldWarn(page)).toBe(stage === 'discard');
+		} finally {
+			release();
+		}
+		await expect(main.getByRole('button', { name: 'Start labeling' })).toBeVisible();
+		await expect(main.getByText('Signing out', { exact: true })).toHaveCount(0);
+		if (stage === 'discard') {
+			await expect(stranded(page)).toBeVisible();
+			expect(await wouldWarn(page)).toBe(true);
+		} else {
+			await main.getByRole('button', { name: 'Start labeling' }).click();
+			await expect(editor).toBeVisible();
+		}
 	});
 }

@@ -2,8 +2,8 @@
 	import Flame from '@lucide/svelte/icons/flame';
 	import { createQuery } from '@tanstack/svelte-query';
 	import { useApi } from '#lib/app-context.js';
-	import { failureOf, statusOf, unwrap } from '#lib/api/errors.js';
-	import { queryKeys } from '#lib/query.js';
+	import { unwrap } from '#lib/api/errors.js';
+	import { statsQuery } from '#lib/stats/queries.js';
 	import { untilUtcMidnight } from '#lib/stats/activity.js';
 	import { formatUtc } from '#lib/strings/en.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -22,17 +22,13 @@
 	} = $props();
 	const api = useApi();
 	const query = createQuery(() => ({
-		queryKey: [...queryKeys.dataset(userId, datasetId), 'header'],
-		queryFn: async ({ signal }) => unwrap(await api.stats.header(datasetId, signal)),
-		refetchOnWindowFocus: true,
-		gcTime: 0
+		...statsQuery(userId, datasetId, ['header'], async (signal) =>
+			unwrap(await api.stats.header(datasetId, signal))
+		),
+		refetchOnWindowFocus: true
 	}));
 	const sample = $derived(
-		![401, 403, 404].includes(statusOf(failureOf(query.error)) ?? 0) &&
-			query.data?.datasetId === datasetId &&
-			query.data?.userId === userId
-			? query.data
-			: undefined
+		query.data?.datasetId === datasetId && query.data?.userId === userId ? query.data : undefined
 	);
 	let expiredDay = $state('');
 	$effect(() => {

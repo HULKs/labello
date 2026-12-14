@@ -174,6 +174,7 @@
 			() => datasetId,
 			() => feedbackImage,
 			() => kind,
+			(owner) => work.workspaceFor(owner, datasetId, kind),
 			// The picker rechecks while no item is on screen.
 			() => {
 				const shows = work.viewFor(selection).kind;
@@ -183,7 +184,7 @@
 	const schema = $derived(data.schema.data);
 	const focusWindow = $derived(
 		kind === 'annotation' && data.focus?.isSuccess
-			? workflowFocus(data.focus.data, datasetId)
+			? workflowFocus(data.focus.data ?? undefined, datasetId)
 			: undefined
 	);
 	let focus = $state<ReturnType<typeof workflowFocus>>();
@@ -1006,7 +1007,9 @@
 	 * line would wrap the decision bar and shrink the canvas for a frame.
 	 */
 	const nextOpening = $derived(!!surface && unavailable === workspace.unavailable.opening);
-	const progress = $derived(completionCounts(data.progress.data));
+	const progress = $derived(
+		completionCounts(data.focus?.data === null ? null : data.progress.data)
+	);
 	const moved = $derived(!!draft && isPrediction && !sameContent(draft.local, draft.original));
 	const canCreate = $derived(
 		correctable &&

@@ -29,6 +29,8 @@
 	} = $props();
 
 	const shell = useShell();
+	// The catalog can also list datasets a bootstrap administrator has no role in.
+	const members = $derived(shell.catalog?.filter((dataset) => dataset.roles.length > 0));
 	const title = $derived(overlay?.kind === 'settings' ? copy.settings : copy.statistics);
 	function scopeHref(next: string | null): string {
 		return statsHref(page.shallow?.url ?? page.url, next);
@@ -75,7 +77,7 @@
 				</Dialog.Close>
 				{#if overlay?.kind === 'stats'}
 					{@const scope = overlay.scope}
-					{@const selected = shell.catalog?.find((d) => d.datasetId === scope)}
+					{@const selected = members?.find((d) => d.datasetId === scope)}
 					<Select
 						aria-label={stats.scope}
 						class="w-[min(22rem,49%)]"
@@ -85,11 +87,11 @@
 							changeScope(statsScope((event.currentTarget as HTMLSelectElement).value))}
 					>
 						<option value={statsValue(null)}>{stats.allDatasets}</option>
-						{#each shell.catalog ?? [] as dataset (dataset.datasetId)}
+						{#each members ?? [] as dataset (dataset.datasetId)}
 							<option value={statsValue(dataset.datasetId)}>{dataset.name}</option>
 						{/each}
 						{#if scope !== null && !selected}
-							<option value={statsValue(scope)}>{scope}</option>
+							<option disabled value={statsValue(scope)}>{scope}</option>
 						{/if}
 					</Select>{/if}
 			</div>
@@ -108,6 +110,7 @@
 					<Dialog.Description class="sr-only">{copy.statisticsDescription}</Dialog.Description>
 					<StatisticsPanel
 						datasetId={overlay.scope}
+						grants={members?.map((d) => d.datasetId).sort()}
 						links={{ href: scopeHref, open: changeScope }}
 					/>
 				{/if}

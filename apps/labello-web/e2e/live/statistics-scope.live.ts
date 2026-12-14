@@ -176,14 +176,135 @@ test('Progress clears a denied sample through outages, tab switches and catalog 
 		ok(page, 'PUT', '/datasets/' + id + '/roles', {
 			json: { userId: 'admin', roles: ['annotator', 'reviewer', 'data_admin'] }
 		});
-	const datasets = (await ok(page, 'GET', '/datasets')) as { datasetId: string }[];
-	const removed = datasets.filter((d) => d.datasetId !== id);
-	let visible = removed;
+	const datasets = (await ok(page, 'GET', '/datasets')) as { datasetId: string; roles: string[] }[];
+	let visible = datasets;
 	await page.route('**/api/datasets', (route) => route.fulfill({ json: visible }));
-	await refresh();
-	await expect(dialog.getByText('Statistics unavailable.')).toBeVisible();
-	await expect(headline).toHaveCount(0);
-	visible = datasets;
-	await refresh();
-	await expect(headline).toBeVisible();
+	for (const denied of [
+		datasets.filter((d) => d.datasetId !== id),
+		datasets.map((d) => (d.datasetId === id ? { ...d, roles: [] } : d))
+	]) {
+		visible = denied;
+		await refresh();
+		await expect(dialog.getByText('Statistics unavailable.')).toBeVisible();
+		await expect(headline).toHaveCount(0);
+		await expect(rail).toHaveCount(0);
+		await dialog.getByRole('tab', { name: 'Activity' }).click();
+		await expect(dialog.getByText('Statistics unavailable.')).toBeVisible();
+		await dialog.getByRole('tab', { name: 'Progress' }).click();
+		await expect(headline).toHaveCount(0);
+		visible = datasets;
+		await refresh();
+		await expect(headline).toBeVisible();
+	}
+});
+
+for (const [source, tab] of [
+	['summary', 'Activity'],
+	['rankings', 'Leaderboard'],
+	['chart', 'Activity']
+] as const) {
+	test(`a ${source} denial hides cached Progress on every surface through an outage`, async ({
+		page
+	}) => {
+		const id = uniqueDataset('stats-denied');
+		await signInAndSeed(page, id);
+		await page.goto('/datasets/' + id + '/inspect?stats=' + id);
+		const rail = page.getByTestId('touchline');
+		const dialog = page.getByRole('dialog', { name: 'Statistics' });
+		const headline = dialog.getByTestId('progress-headline');
+		await expect(headline).toBeVisible({ timeout: 15000 });
+		await expect(dialog.getByRole('link', { name: /img_/ }).first()).toBeVisible();
+		await expect(rail).toHaveCount(1);
+
+		const summary = '**/api/statistics/summary**';
+		const rejecting = '**/api/statistics/' + source + '**';
+		await page.route(rejecting, (route) => route.fulfill({ status: 403, json: {} }));
+		const rejected = page.waitForResponse(
+			(r) => r.status() === 403 && r.url().includes('/statistics/' + source)
+		);
+		await dialog.getByRole('tab', { name: tab }).click();
+		await rejected;
+		await expect(dialog.getByRole('alert').first()).toBeVisible();
+		await expect(rail).toHaveCount(0);
+		await page.unroute(rejecting);
+		await page.route(summary, (route) => route.fulfill({ status: 503, json: {} }));
+		const failed = page.waitForResponse(
+			(r) => r.status() === 503 && r.url().includes('/statistics/summary')
+		);
+		await dialog.getByRole('tab', { name: 'Progress' }).click();
+		await failed;
+		await expect(dialog.getByRole('alert')).toContainText('Statistics unavailable.');
+		await expect(headline).toHaveCount(0);
+		await expect(dialog.getByRole('link', { name: /img_/ })).toHaveCount(0);
+		await expect(rail).toHaveCount(0);
+		await page.unroute(summary);
+		await dialog.getByRole('button', { name: 'Retry' }).click();
+		await expect(headline).toBeVisible();
+		await expect(rail).toHaveCount(1);
+	});
+}
+
+test('a rejected image page clears the rail and counts during a progress outage', async ({
+	page
+}) => {
+	const id = uniqueDataset('image-denied');
+	await signInAndSeed(page, id);
+	await page.goto('/datasets/' + id + '/inspect?stats=' + id);
+	const dialog = page.getByRole('dialog', { name: 'Statistics' });
+	const rail = page.getByTestId('touchline');
+	const images = dialog.getByRole('link', { name: /img_/ });
+	await expect(images.first()).toBeVisible({ timeout: 15000 });
+	await expect(rail).toHaveCount(1);
+	const grid = '**/api/datasets/' + id + '/progress/images**';
+	const progress = '**/api/datasets/' + id + '/progress';
+	const summary = '**/api/statistics/summary**';
+	await page.route(grid, (route) => route.fulfill({ status: 401, json: {} }));
+	for (const path of [progress, summary])
+		await page.route(path, (route) => route.fulfill({ status: 503, json: {} }));
+	const rejected = page.waitForResponse(
+		(r) => r.status() === 401 && r.url().includes('/progress/images')
+	);
+	await ok(page, 'PUT', '/datasets/' + id + '/roles', {
+		json: { userId: 'admin', roles: ['annotator', 'reviewer', 'data_admin'] }
+	});
+	await rejected;
+	await expect(images).toHaveCount(0);
+	await expect(rail).toHaveCount(0);
+	await expect(dialog.getByTestId('progress-headline')).toHaveCount(0);
+	for (const path of [grid, progress, summary]) await page.unroute(path);
+	await dialog.getByRole('button', { name: 'Retry' }).click();
+	await expect(images.first()).toBeVisible();
+	await expect(rail).toHaveCount(1);
+});
+
+test('the header keeps an outage sample only until membership is denied', async ({ page }) => {
+	const id = uniqueDataset('streak-denied');
+	await signInAndSeed(page, id);
+	await page.goto('/datasets/' + id + '/inspect');
+	const header = page.getByRole('banner');
+	const streak = header.getByRole('button', { name: /day streak.*Open statistics/i });
+	const disabled = header.getByRole('button', { name: /Workspace streak unavailable/ });
+	await expect(streak).toBeVisible({ timeout: 15000 });
+	await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
+	const path = '**/api/datasets/' + id + '/stats/me';
+	let status = 503;
+	await page.route(path, (route) => route.fulfill({ status, json: {} }));
+	const refresh = async (next: number) => {
+		status = next;
+		const read = page.waitForResponse((r) => r.status() === next && r.url().endsWith('/stats/me'));
+		await ok(page, 'PUT', '/datasets/' + id + '/roles', {
+			json: { userId: 'admin', roles: ['annotator', 'reviewer', 'data_admin'] }
+		});
+		await (await read).finished();
+	};
+	await refresh(503);
+	await expect(streak).toHaveAccessibleName(/Last available sample/);
+	await refresh(401);
+	await expect(disabled).toBeVisible();
+	await refresh(503);
+	await expect(disabled).toBeVisible();
+	await expect(streak).toHaveCount(0);
+	await page.unroute(path);
+	await refresh(200);
+	await expect(streak).toBeVisible();
 });

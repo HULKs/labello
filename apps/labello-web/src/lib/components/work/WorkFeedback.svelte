@@ -2,12 +2,13 @@
 	import OfferedActionButton from '#lib/components/actions/OfferedActionButton.svelte';
 	import { work as copy } from '#lib/strings/en.js';
 	import { failureNotice } from '#lib/work/failure.js';
-	import type {
-		Confirmation,
-		DraftState,
-		ItemIdentity,
-		WorkCoordinator,
-		WorkflowSelection
+	import {
+		saveState,
+		type Confirmation,
+		type DraftState,
+		type ItemIdentity,
+		type WorkCoordinator,
+		type WorkflowSelection
 	} from '#lib/work/coordinator.svelte.js';
 	import DraftDecisions from './DraftDecisions.svelte';
 	import WorkGuard from './WorkGuard.svelte';
@@ -39,19 +40,19 @@
 		quiet?: boolean;
 	} = $props();
 
-	const unprotected = $derived(draft?.protection === 'declined');
+	const onDevice = $derived(saveState(draft) === 'device');
 
 	const serverProblem = $derived.by(() => {
 		if (!draft || draft.sequence <= draft.serverSequence) return undefined;
 		const failure = draft.serverFailure;
 		if (draft.serverStatus === 'unreachable') {
-			return unprotected ? copy.save.serverUnreachableUnprotected : copy.save.serverUnreachable;
+			return onDevice ? copy.save.serverUnreachable : copy.save.serverUnreachableUnprotected;
 		}
 		if (draft.serverStatus !== 'failed') return undefined;
 		if (failure?.kind === 'blocked' && failure.reason === 'requiresUpgradedDataset') {
-			return copy.save.upgradeRequired;
+			return onDevice ? copy.save.upgradeRequired : copy.save.upgradeRequiredUnprotected;
 		}
-		return unprotected ? copy.save.serverFailedUnprotected : copy.save.serverFailed;
+		return onDevice ? copy.save.serverFailed : copy.save.serverFailedUnprotected;
 	});
 </script>
 
@@ -100,7 +101,7 @@
 		/>
 	{:else if confirmation?.kind === 'unsaved'}
 		<p class="text-sm text-lb-ink" role="alert">
-			{unprotected || draft?.device === 'failed' ? copy.stayedUnprotected : copy.stayed}
+			{onDevice ? copy.stayed : copy.stayedUnprotected}
 		</p>
 	{:else if confirmation?.kind === 'blocked'}
 		<p class="text-sm text-lb-ink" role="alert">{copy.commandBlocked[confirmation.reason]}</p>

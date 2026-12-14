@@ -2,9 +2,8 @@
 	import type { StatisticsLinks } from '#lib/navigation/overlays.js';
 	import { createQuery } from '@tanstack/svelte-query';
 	import { useApi, useShell } from '#lib/app-context.js';
-	import { unwrap } from '#lib/api/errors.js';
 	import { DatasetView } from '#lib/data/dataset.svelte.js';
-	import { rolloverInterval, statsKey } from '#lib/stats/queries.js';
+	import { rolloverInterval, summaryQuery } from '#lib/stats/queries.js';
 	import { stats as copy } from '#lib/strings/en.js';
 	import PairProgress from './PairProgress.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -22,10 +21,7 @@
 	const account = new DatasetView(shell, () => '');
 
 	const summary = createQuery(() => ({
-		queryKey: statsKey(account.userId, null, 'progress-summary', grantKey),
-		queryFn: async ({ signal }) => unwrap(await api.stats.summary(null, signal)),
-		gcTime: 0,
-		enabled: !!account.userId,
+		...summaryQuery(api, account.userId, null, grantKey),
 		refetchInterval: rolloverInterval()
 	}));
 
@@ -58,7 +54,7 @@
 		</div>
 		{#if rows.length}<PairProgress {rows} {links} />{/if}
 	</div>
-{:else if summary.isError}
+{:else if summary.isError || summary.data === null}
 	<Notice state="danger" level={3} urgent {...copy.failed}>
 		{#snippet actions()}
 			<Button variant="secondary" onclick={() => summary.refetch()}>{copy.retry}</Button>

@@ -3,6 +3,7 @@
 	import { destinationPath } from '#lib/navigation/paths.js';
 	import type { DatasetView } from '#lib/data/dataset.svelte.js';
 	import { useApi } from '#lib/app-context.js';
+	import { statsQuery } from '#lib/stats/queries.js';
 	import { failureOf, rejectedWith, unwrap } from '#lib/api/errors.js';
 	import type { RevisionQuery } from '#lib/api/resources.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -14,11 +15,12 @@
 	let restart = $state(0);
 	let cursor = $state<RevisionQuery>({});
 	const page = createQuery(() => ({
-		queryKey: dataset.key('progress', 'images', restart, cursor),
-		queryFn: async () => unwrap(await api.stats.images(dataset.id, cursor)),
-		enabled: !!dataset.userId,
+		...statsQuery(dataset.userId, dataset.id, ['images', restart, cursor], async (signal) =>
+			unwrap(await api.stats.images(dataset.id, cursor, signal))
+		),
 		retry: false,
-		refetchInterval: (query) => (query.state.data?.status === 'ready' ? false : 2500)
+		refetchInterval: (query) =>
+			query.state.data === null || query.state.data?.status === 'ready' ? false : 2500
 	}));
 	$effect(() => {
 		if (cursor.after && rejectedWith(failureOf(page.error), 'staleInspectionCursor')) {

@@ -1,3 +1,6 @@
+import { createQueryClient } from '#lib/query.js';
+import { ApiError } from '#lib/api/errors.js';
+import { statsQuery } from './queries.js';
 import { describe, expect, it } from 'vitest';
 import {
 	recordedDatasetProgress,
@@ -161,4 +164,42 @@ describe('history periods and sparse server series', () => {
 		]);
 		expect(stairs([null, -3, 1], 1, -3)).toBe('M200 114 H400 V6 H600');
 	});
+});
+
+describe('membership refusals', () => {
+	it.each([401, 403, 404])(
+		'cancels older samples only for the refused account and dataset on %s',
+		async (status) => {
+			const client = createQueryClient();
+			const read = (user: string, dataset: string) =>
+				statsQuery(user, dataset, ['progress'], () => Promise.resolve(7));
+			const own = read('one', 'first');
+			const neighbor = read('one', 'second');
+			const other = read('two', 'first');
+			for (const query of [own, neighbor, other]) await client.fetchQuery(query);
+			let release!: () => void;
+			const pending = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			let inFlight!: AbortSignal;
+			const late = client.fetchQuery(
+				statsQuery('one', 'first', ['progress'], async (signal) => {
+					inFlight = signal;
+					await pending;
+					return 8;
+				})
+			);
+			const denial = statsQuery('one', 'first', ['summary'], () =>
+				Promise.reject(new ApiError({ kind: 'unexpected', status }))
+			);
+			expect(await client.fetchQuery(denial)).toBeNull();
+			release();
+			expect(inFlight.aborted).toBe(true);
+			expect(await late).toBeNull();
+			expect(client.getQueryData(own.queryKey)).toBeNull();
+			for (const query of [neighbor, other]) expect(client.getQueryData(query.queryKey)).toBe(7);
+			expect(await client.fetchQuery(own)).toBe(7);
+			client.clear();
+		}
+	);
 });

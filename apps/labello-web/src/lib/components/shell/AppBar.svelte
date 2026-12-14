@@ -26,7 +26,9 @@
 	const need = $derived(routeNeed(page.route.id, page.params));
 	const datasetId = $derived(signedIn && need.kind === 'dataset' ? need.datasetId : undefined);
 	const dataset = $derived(
-		datasetId ? shell.catalog?.find((entry) => entry.datasetId === datasetId) : undefined
+		datasetId
+			? shell.catalog?.find((entry) => entry.datasetId === datasetId && entry.roles.length > 0)
+			: undefined
 	);
 	// Only screens the roles reach are offered; the server still authorizes each one.
 	const nav = $derived(dataset ? openableDestinations(dataset.roles) : []);

@@ -52,6 +52,8 @@ and fall back to initials. The workspace streak opens Statistics and reports
 both confirmed-item goals, the sampled server UTC day and the last update from
 `GET /datasets/{id}/stats/me`. It moves into the navigation drawer on compact
 screens. A dataset event, reconnect or UTC rollover refreshes the sample.
+A connection failure labels the last available sample. A membership denial
+clears it until the server supplies a fresh sample.
 
 - **Routes** (decision 15): `/login`, `/about`, `/datasets`, `/datasets/new`,
   `/imports/:jobId`, `/datasets/:id` (opens the first screen the roles reach),
@@ -113,7 +115,10 @@ screens. A dataset event, reconnect or UTC rollover refreshes the sample.
   work while the session exists (`SessionGuard.prepareSessionChange`). If that
   takes longer than 15 seconds, or the coordinator reports unsaved or unknown
   work, a dialog lets the user keep waiting (or stay signed in) or sign out
-  anyway. A session check or account change dismisses an open question
+  anyway. From departure through the logout response, Annotate and Review
+  accept no new work. Choosing **Sign out anyway** also closes the editor
+  while logout is pending. If logout fails, recovery still requires a fresh
+  session and dataset grant. A session check or account change dismisses an open question
   without authorizing sign-out or starting another wait. A delayed save can
   finish, but the old wait cannot flush or leave a replacement visit, even
   after the same account takes over. The sign-out stays bound to the account
@@ -241,7 +246,9 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   runs.
 - **Save state.** The accessible save status says **Saved on this device** only after the
   IndexedDB commit and **Saved to server** only after the server acknowledged
-  the latest edit. Only problems need visible messages. Leaving the workflow waits for a save or confirmation in
+  the latest edit. Save failure alerts use the same test. A pending device
+  write, an older device copy or declined protection cannot back up the
+  current edit. Leaving the workflow waits for a save or confirmation in
   flight, then continues. Leaving gives the assignment up, so it asks first
   while the server lacks an edit (even one this device holds), a draft
   conflict is open (also after Escape), or any entry is still listed.
@@ -258,7 +265,8 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
 - **Interrupted work.** A session announcement or loss of access on the
   current workflow stops the visit without sending a final save or leave.
   A 401 or 403 on a request bound to the current workspace also discards
-  cached and pending grants. The shell checks `GET /me` and `GET /datasets`
+  cached and pending grants. This includes an availability read for that
+  owner, visit, dataset and role. The shell checks `GET /me` and `GET /datasets`
   again and offers **Retry** if a read fails. A denial from a retired
   workspace cannot interrupt the current visit.
   Until access is confirmed, the shell hides the workspace and recovery
@@ -322,7 +330,7 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   (`aria-disabled`, no link). Hover, focus or tap a locked pass in Annotate or
   Review to see why it is unavailable. The same reason is its accessible
   description even when the tooltip is closed. The current pass and a review pass with a
-  visit to go back to stay open. Until the read answers, and after it fails,
+  visit to go back to stay open. While waiting or during a connection outage,
   every pass stays open and opening it still asks the server. The read is
   refreshed on entry, by `datasetChanged`, by **Check again**, and every 30 s
   while no item is on screen. It never claims and never resets the queue
@@ -383,8 +391,8 @@ Not present requires schema v4. On v3 the work bar and Inspector explain the
 upgrade, the picker option is disabled and `N` leaves the draft unchanged.
 Existing answers remain readable and can be cleared or repositioned. If a
 changed pose still contains an explicit absence, the server can return
-`requiresUpgradedDataset`. The draft stays on the device and the decision bar
-says so.
+`requiresUpgradedDataset`. The decision bar reports whether the latest change
+is saved on this device or held only on the open page.
 
 ## Converting boxes to poses
 
@@ -761,10 +769,12 @@ signs, encoded once.
   keeps the previous sample and says “Updating image counts”; the view polls
   until ready and explains a changed image count. Across all datasets there
   is no image count, so the view lists pair completion per dataset.
-  A denied progress read clears the cached sample for both the dialog and
-  the progress rail. A later connection failure cannot restore those counts.
-  The dialog requires current dataset access and a successful retry of the
-  denied read. Aggregate summaries are scoped to the current dataset list.
+  The dialog, progress rail and workspace streak share membership checks
+  for each account and dataset. Denial on progress, its image list, the
+  summary, rankings, charts or the streak clears cached samples and cancels pending
+  reads. A connection failure cannot restore them. A catalog entry without
+  any roles grants no access. The scope chooser and aggregate statistics
+  follow the set of datasets where the account has a role.
 - **Leaderboard** shows the server's podium with “and N tied”, exact points on
   demand for scores, accepted decisions and sample sizes for acceptance,
   and paged rows with exact rank, value and unit. Streak is the current

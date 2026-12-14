@@ -335,9 +335,13 @@ export interface Resources {
 	};
 	stats: {
 		header(dataset: string, signal?: AbortSignal): Promise<ApiResult<WorkspaceHeader>>;
-		images(dataset_id: string, query: RevisionQuery): Promise<ApiResult<ProgressImagePage>>;
+		images(
+			dataset_id: string,
+			query: RevisionQuery,
+			signal?: AbortSignal
+		): Promise<ApiResult<ProgressImagePage>>;
 		/** Whole-image completeness of one dataset, sampled by a background scan. */
-		progress(datasetId: string): Promise<ApiResult<DatasetProgress>>;
+		progress(datasetId: string, signal?: AbortSignal): Promise<ApiResult<DatasetProgress>>;
 		/** Eligible pair completion; without a dataset, across every accessible one. */
 		summary(datasetId: string | null, signal?: AbortSignal): Promise<ApiResult<StatisticsSummary>>;
 		rankings(query: RankingQuery, signal?: AbortSignal): Promise<ApiResult<StatisticsRanking>>;
@@ -547,21 +551,23 @@ export function createResources(client: Client<LabelloPaths>, watched: Watch): R
 						})
 					)
 				),
-			images: (dataset_id, query) =>
+			images: (dataset_id, query, signal) =>
 				watched(
 					settle(
 						() =>
 							client.GET('/datasets/{dataset_id}/progress/images', {
+								signal,
 								params: { path: { dataset_id }, query }
 							}),
 						shaped<ProgressImagePage>('image progress', { status: 'string' })
 					)
 				),
-			progress: (dataset_id) =>
+			progress: (dataset_id, signal) =>
 				watched(
 					settle(
 						() =>
 							client.GET('/datasets/{dataset_id}/progress', {
+								signal,
 								params: { path: { dataset_id } }
 							}),
 						decodeProgress

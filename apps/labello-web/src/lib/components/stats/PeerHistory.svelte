@@ -15,7 +15,7 @@
 	} from '#lib/stats/history.js';
 	import { addDays } from '#lib/stats/activity.js';
 	import { acceptanceShare } from '#lib/stats/ranking.js';
-	import { statsKey, rolloverInterval } from '#lib/stats/queries.js';
+	import { statsQuery, rolloverInterval } from '#lib/stats/queries.js';
 	import { Field, Select } from '#lib/components/ui/field/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { formatCount, stats as copy } from '#lib/strings/en.js';
@@ -47,16 +47,23 @@
 		selection = $state<string[] | null>(null),
 		date = $state('');
 	const roster = createQuery(() => ({
-		queryKey: statsKey(userId, datasetId, 'roster', grantKey, serverDay, metric, period),
-		queryFn: ({ signal }) => readRoster(api.stats, datasetId, metric, period, serverDay, signal),
-		gcTime: 0,
+		...statsQuery(
+			userId,
+			datasetId,
+			['roster', serverDay, metric, period],
+			(signal) => readRoster(api.stats, datasetId, metric, period, serverDay, signal),
+			grantKey
+		),
 		refetchInterval: rolloverInterval()
 	}));
 	const allPeople = createQuery(() => ({
-		queryKey: statsKey(userId, datasetId, 'roster', grantKey, serverDay, 'labeled', 'overall'),
-		queryFn: ({ signal }) =>
-			readRoster(api.stats, datasetId, 'labeled', 'overall', serverDay, signal),
-		gcTime: 0,
+		...statsQuery(
+			userId,
+			datasetId,
+			['roster', serverDay, 'labeled', 'overall'],
+			(signal) => readRoster(api.stats, datasetId, 'labeled', 'overall', serverDay, signal),
+			grantKey
+		),
 		refetchInterval: rolloverInterval()
 	}));
 	const ranked = $derived(roster.isSuccess ? (roster.data ?? []) : []);
@@ -74,24 +81,17 @@
 		selection = ids.includes(id) ? ids.filter((k) => k !== id) : [...ids, id];
 	}
 	const result = createQuery(() => ({
-		queryKey: statsKey(
+		...statsQuery(
 			userId,
 			datasetId,
-			'peer-history',
-			grantKey,
-			start,
-			end,
-			serverDay,
-			metric,
-			ids
+			['peer-history', start, end, serverDay, metric, ids],
+			(signal) => charts.read([...ids], { datasetId, start, end }, serverDay, metric, signal),
+			grantKey
 		),
 		enabled: !!ids.length,
-		gcTime: 0,
-		refetchInterval: rolloverInterval(),
-		queryFn: ({ signal }) =>
-			charts.read([...ids], { datasetId, start, end }, serverDay, metric, signal)
+		refetchInterval: rolloverInterval()
 	}));
-	const series = $derived(result.isSuccess ? result.data : []);
+	const series = $derived(result.isSuccess ? (result.data ?? []) : []);
 	const lines = $derived(
 		series.map((s) => [
 			historyValue(metric, s.opening, s.openingDisplayedScore),
@@ -217,7 +217,9 @@
 			</div>
 		</details>
 		{#if !ids.length}<p>Select a contributor to see their history.</p>
-		{:else if result.isError}<p role="alert">Contributor history unavailable.</p>
+		{:else if result.isError || result.data === null}<p role="alert">
+				Contributor history unavailable.
+			</p>
 			<Button variant="secondary" onclick={() => result.refetch()}>Retry</Button>
 		{:else if !series.length}<p role="status">Loading contributor history…</p>
 		{:else}

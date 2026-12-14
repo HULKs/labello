@@ -19,7 +19,7 @@ import type {
 import type { DatasetSchema } from '#lib/api/dataset-schema.js';
 import type { WorkflowReason } from '#lib/api/reasons.js';
 import type { CompletionCounts } from '#lib/design/completion.js';
-import { progressQuery, statsKey } from '#lib/stats/queries.js';
+import { progressQuery, summaryQuery } from '#lib/stats/queries.js';
 import { queryKeys } from '#lib/query.js';
 
 async function value<T>(pending: Promise<ApiResult<T>>): Promise<T> {
@@ -35,14 +35,14 @@ export interface WorkspaceReads {
 	progress: { readonly data: DatasetProgress | null | undefined };
 	/** Server-sampled focus for this account and dataset. */
 	focus?: {
-		readonly data: StatisticsSummary | undefined;
+		readonly data: StatisticsSummary | null | undefined;
 		readonly dataUpdatedAt: number;
 		readonly isSuccess: boolean;
 		refetch(): unknown;
 	};
 	/**
-	 * This account's pass availability for the picker. Advisory: until it
-	 * answers, and when it fails, every pass stays open.
+	 * Availability is advisory during an outage. A membership denial for the
+	 * current visit suspends the workspace like a rejected command.
 	 */
 	availability?: {
 		readonly data: WorkAvailability | undefined;
@@ -65,6 +65,7 @@ export function datasetQueries(
 	datasetId: () => string,
 	imageId: () => string | undefined,
 	kind: () => WorkKind,
+	workspaceFor: (userId: string) => string | undefined,
 	picking: () => boolean
 ): WorkspaceReads {
 	const labeling = () => kind() === 'annotation';
@@ -89,10 +90,8 @@ export function datasetQueries(
 		enabled: !!owner() && !!datasetId() && !!imageId()
 	}));
 	const focus = createQuery(() => ({
-		queryKey: statsKey(owner(), datasetId(), 'work-focus'),
-		queryFn: ({ signal }) => value(api.stats.summary(datasetId(), signal)),
+		...summaryQuery(api, owner(), datasetId()),
 		enabled: labeling() && !!owner() && !!datasetId(),
-		gcTime: 0,
 		refetchOnWindowFocus: true
 	}));
 	// Under the dataset's key: `datasetChanged` refreshes it, and signing out drops it.
@@ -100,7 +99,7 @@ export function datasetQueries(
 	const availability = createQuery(() => ({
 		queryKey: [...queryKeys.dataset(owner(), datasetId()), 'work-availability', kind()],
 		queryFn: ({ signal }): Promise<WorkAvailability> =>
-			value(api.workAvailability(datasetId(), kind(), signal)),
+			value(api.workAvailability(datasetId(), kind(), signal, workspaceFor(owner()))),
 		enabled: !!owner() && !!datasetId(),
 		refetchOnMount: 'always' as const,
 		refetchInterval: picking() ? availabilityInterval : (false as const),

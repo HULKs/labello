@@ -14,11 +14,14 @@
 	 * one dataset or across every accessible dataset. The scope is the overlay's
 	 * URL state, so changing it replaces the history entry.
 	 */
-	let { datasetId, links }: { datasetId: string | null; links: StatisticsLinks } = $props();
+	let {
+		datasetId,
+		links,
+		grants
+	}: { datasetId: string | null; links: StatisticsLinks; grants: string[] | undefined } = $props();
 
 	const shell = useShell();
 	let metric = $state<RankingMetric>('score');
-	const grants = $derived(shell.catalog?.map((d) => d.datasetId).sort());
 	const access = $derived(
 		shell.catalogState === 'success' &&
 			!!grants &&

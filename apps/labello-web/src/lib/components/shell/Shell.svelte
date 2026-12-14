@@ -26,7 +26,7 @@
 	import { catalog as catalogCopy, shell, work as workCopy } from '#lib/strings/en.js';
 	import { WorkCoordinator } from '#lib/work/coordinator.svelte.js';
 	import { workSessionGuard } from '#lib/work/session-barrier.js';
-	import { workflowFromRoute } from '#lib/work/route.js';
+	import { routeKind, workflowFromRoute } from '#lib/work/route.js';
 	import { stallAfter, within, type GuardResult } from '#lib/work/session-guard.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Dialog } from '#lib/components/ui/dialog/index.js';
@@ -251,7 +251,14 @@
 		});
 	});
 
-	let signingOut = $state(false);
+	let signOutPhase = $state<'preparing' | 'interrupted' | 'sending'>();
+	const signingOut = $derived(signOutPhase !== undefined);
+	// A completed leave must not expose Start while its answer is pending.
+	// An explicit decision to discard applies only to edits made before it.
+	const closingWork = $derived(
+		signOutPhase === 'sending' ||
+			(signOutPhase === 'preparing' && !work.selection && !work.leavingLosesInput)
+	);
 	let stay = $state<HTMLElement | null>(null);
 
 	$effect(() => {
@@ -369,7 +376,7 @@
 		if (signingOut) return;
 		let target = currentTarget();
 		if (!target) return;
-		signingOut = true;
+		signOutPhase = 'preparing';
 		try {
 			// Writes on their way land first; then the tab leaves its work while
 			// the session still exists. Work that is not safe is never dropped
@@ -383,6 +390,7 @@
 					if (!(await askSignOut({ reason: 'accountChanged', name: current.name }))) return;
 				}
 				target = current;
+				signOutPhase = 'sending';
 				identity.expectChange('signedOut');
 				// A reload, managed or by hand, waits for the sign-out and the read after it.
 				const { sent, now } = await barrier.track(logOut(target));
@@ -399,7 +407,7 @@
 				return;
 			}
 		} finally {
-			signingOut = false;
+			signOutPhase = undefined;
 		}
 	}
 
@@ -431,6 +439,7 @@
 
 	function clearSessionFeedback() {
 		feedback.reset();
+		if (signOutPhase === 'preparing') signOutPhase = 'interrupted';
 		// Retire the old session's question. A user choosing "Keep waiting"
 		// answers false, which would start another wait for the old work.
 		answerQuestion?.();
@@ -642,6 +651,8 @@
 			<p class="p-6" role="status">
 				{identity.uncertain ? shell.sessionCheck.title : catalogCopy.loading}
 			</p>
+		{:else if closingWork && routeKind(page.route.id) && access.kind === 'allowed'}
+			<p class="p-6" role="status">{shell.signingOut}</p>
 		{:else if access.kind === 'allowed'}
 			{#key owner}
 				{@render children()}

@@ -11,7 +11,7 @@
 	import { Field, Select } from '#lib/components/ui/field/index.js';
 	import ActivityCalendar from './ActivityCalendar.svelte';
 	import PeerHistory from './PeerHistory.svelte';
-	import { rolloverInterval, statsKey } from '#lib/stats/queries.js';
+	import { rolloverInterval, statsQuery, summaryQuery } from '#lib/stats/queries.js';
 	import { stats as copy } from '#lib/strings/en.js';
 	import { Segmented } from '#lib/components/ui/segmented/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -39,20 +39,22 @@
 		year = $state('');
 	const expectedScope = $derived(datasetId ?? 'across accessible datasets');
 	const summary = createQuery(() => ({
-		queryKey: statsKey(account.userId, datasetId, 'summary', grantKey),
-		queryFn: async ({ signal }) => unwrap(await api.stats.summary(datasetId, signal)),
-		enabled: !!account.userId,
+		...summaryQuery(api, account.userId, datasetId, grantKey),
 		refetchInterval: rolloverInterval()
 	}));
 	const sample = $derived(
-		summary.isSuccess && summary.data.scope === expectedScope ? summary.data : undefined
+		summary.isSuccess && summary.data?.scope === expectedScope ? summary.data : undefined
 	);
 	const end = $derived(sample?.serverDay ?? '');
 	const roster = createQuery(() => ({
-		queryKey: statsKey(account.userId, datasetId, 'roster', grantKey, end, 'labeled', 'overall'),
-		queryFn: ({ signal }) => readRoster(api.stats, datasetId, 'labeled', 'overall', end, signal),
+		...statsQuery(
+			account.userId,
+			datasetId,
+			['roster', end, 'labeled', 'overall'],
+			(signal) => readRoster(api.stats, datasetId, 'labeled', 'overall', end, signal),
+			grantKey
+		),
 		enabled: !!end && view === 'calendar' && who === 'person',
-		gcTime: 0,
 		refetchInterval: rolloverInterval()
 	}));
 	const subject = $derived(
@@ -66,15 +68,19 @@
 	);
 	// One day provides the all-time balance as of today even while browsing a prior year.
 	const latest = createQuery(() => ({
-		queryKey: statsKey(account.userId, datasetId, 'chart', grantKey, end, end, subject, view),
-		queryFn: async ({ signal }) =>
-			unwrap(await api.stats.chart({ datasetId, start: end, end, userId: subject }, signal)),
+		...statsQuery(
+			account.userId,
+			datasetId,
+			['chart', end, end, subject, view],
+			async (signal) =>
+				unwrap(await api.stats.chart({ datasetId, start: end, end, userId: subject }, signal)),
+			grantKey
+		),
 		enabled: view === 'calendar' && !!end && period === 'overall' && subject !== '',
-		gcTime: 0,
 		refetchInterval: rolloverInterval()
 	}));
 	const latestSeries = $derived(
-		latest.isSuccess && latest.data.scope === expectedScope && latest.data.serverDay === end
+		latest.isSuccess && latest.data?.scope === expectedScope && latest.data.serverDay === end
 			? latest.data.data.series
 			: null
 	);
@@ -107,24 +113,19 @@
 		year = String(Number(visibleYear) + delta).padStart(4, '0');
 	}
 	const chart = createQuery(() => ({
-		queryKey: statsKey(
+		...statsQuery(
 			account.userId,
 			datasetId,
-			'chart',
-			grantKey,
-			span.start,
-			span.end,
-			subject,
-			view
+			['chart', span.start, span.end, subject, view],
+			async (signal) =>
+				unwrap(await api.stats.chart({ datasetId, ...span, userId: subject }, signal)),
+			grantKey
 		),
-		queryFn: async ({ signal }) =>
-			unwrap(await api.stats.chart({ datasetId, ...span, userId: subject }, signal)),
 		enabled: !!end && subject !== '' && view === 'calendar',
-		gcTime: 0,
 		refetchInterval: rolloverInterval()
 	}));
 	const current = $derived(
-		chart.isSuccess && chart.data.scope === expectedScope && chart.data.serverDay === end
+		chart.isSuccess && chart.data?.scope === expectedScope && chart.data.serverDay === end
 			? chart.data
 			: undefined
 	);

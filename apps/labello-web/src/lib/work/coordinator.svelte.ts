@@ -551,6 +551,20 @@ export class WorkCoordinator {
 		return this.#visit.token === token;
 	}
 
+	/** Associate an availability read with the visit open when the request starts. */
+	workspaceFor(owner: string, datasetId: string, kind: WorkKind): string | undefined {
+		const active = this.#active;
+		if (
+			owner !== this.#owner ||
+			!active ||
+			active.datasetId !== datasetId ||
+			kindOf(active) !== kind ||
+			!this.isActive(active)
+		)
+			return undefined;
+		return this.#visit.token;
+	}
+
 	/** The view for the workflow a component shows; idle unless it is the active one. */
 	viewFor(selection: WorkflowSelection | undefined): WorkView {
 		return this.isActive(selection) ? this.view : inactive;
@@ -1188,8 +1202,12 @@ export class WorkCoordinator {
 			return { ok: false, reason: 'failed' };
 		if (this.leavingLosesInput) return { ok: false, reason: 'unsaved' };
 		if (this.#active) this.#deactivate();
+		const departed = this.#visit;
 		await this.#queueIdle();
-		return guardCleared;
+		// A late leave can settle after a new visit has started on the same route.
+		if (this.#visit !== departed || this.#active || this.#intent)
+			return { ok: false, reason: 'failed' };
+		return this.leavingLosesInput ? { ok: false, reason: 'unsaved' } : guardCleared;
 	}
 
 	/** Every entry as text the user can paste elsewhere, one per line. */

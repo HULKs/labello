@@ -1,37 +1,74 @@
-import { statusOf, unwrap } from '#lib/api/errors.js';
-import type { ApiResult, LabelloApi } from '#lib/api/client.js';
+import type { Query, QueryFunctionContext } from '@tanstack/svelte-query';
+import { failureOf, statusOf, unwrap } from '#lib/api/errors.js';
+import type { LabelloApi } from '#lib/api/client.js';
 import type { DatasetProgress } from '#lib/api/contract.js';
 import { queryKeys } from '#lib/query.js';
 import { untilUtcMidnight } from './activity.js';
 
 /**
- * Keys for statistics reads. A dataset's reads sit under that dataset, the
- * cross-dataset ones under the account's dataset list, so `datasetChanged`
- * and `resync` revalidate both (docs/api.md, Statistics).
+ * All Statistics reads in a scope check the same membership. A rejection
+ * replaces that scope's cached samples and cancels older answers that could
+ * refill them. An outage alone preserves the last available sample.
  */
-export function statsKey(userId: string, datasetId: string | null, ...parts: unknown[]) {
-	return datasetId
-		? [...queryKeys.dataset(userId, datasetId), 'statistics', ...parts]
-		: [...queryKeys.datasets(userId), 'statistics', ...parts];
-}
-
-/**
- * A rejected read must replace the cached sample. Throwing alone preserves
- * the last successful data through a later outage, even after a role loss.
- */
-export function progressResult<T>(result: ApiResult<T>): T | null {
-	if (!result.ok && [401, 403, 404].includes(statusOf(result.failure) ?? 0)) return null;
-	return unwrap(result);
-}
-
-/** The rail and the dialog share both samples and denials for this dataset. */
-export function progressQuery(api: LabelloApi, userId: string, datasetId: string) {
+export function statsQuery<T>(
+	userId: string,
+	datasetId: string | null,
+	parts: unknown[],
+	read: (signal: AbortSignal) => Promise<T>,
+	grantKey = ''
+) {
+	const prefix =
+		datasetId === null
+			? [...queryKeys.datasets(userId), 'statistics', grantKey]
+			: [...queryKeys.dataset(userId, datasetId), 'statistics'];
 	return {
-		queryKey: statsKey(userId, datasetId, 'progress'),
-		queryFn: async () => progressResult(await api.stats.progress(datasetId)),
-		enabled: !!userId && !!datasetId,
+		queryKey: [...prefix, ...parts],
+		queryFn: async ({ client, queryKey, signal }: QueryFunctionContext): Promise<T | null> => {
+			try {
+				return await read(signal);
+			} catch (error) {
+				if (signal.aborted || ![401, 403, 404].includes(statusOf(failureOf(error)) ?? 0))
+					throw error;
+				// An idle observer can share a denial without issuing its own
+				// request. Do not mark an unread, disabled sample as denied.
+				const siblings = {
+					queryKey: prefix,
+					predicate: (query: Query) =>
+						query.queryKey !== queryKey &&
+						(query.isActive() ||
+							query.state.data !== undefined ||
+							query.state.fetchStatus === 'fetching')
+				};
+				void client.cancelQueries(siblings);
+				client.setQueriesData(siblings, null);
+				return null;
+			}
+		},
+		enabled: !!userId && datasetId !== '',
+		gcTime: 0,
 		staleTime: 0
 	};
+}
+
+export function progressQuery(api: LabelloApi, userId: string, datasetId: string) {
+	return statsQuery(userId, datasetId, ['progress'], async (signal) =>
+		unwrap(await api.stats.progress(datasetId, signal))
+	);
+}
+
+export function summaryQuery(
+	api: LabelloApi,
+	userId: string,
+	datasetId: string | null,
+	grantKey = ''
+) {
+	return statsQuery(
+		userId,
+		datasetId,
+		['summary'],
+		async (signal) => unwrap(await api.stats.summary(datasetId, signal)),
+		grantKey
+	);
 }
 
 /** Statistics revalidate on UTC rollover even when no event arrives. */
