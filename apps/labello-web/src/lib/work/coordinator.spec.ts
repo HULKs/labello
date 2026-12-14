@@ -1368,6 +1368,47 @@ describe('work coordinator: no edit is lost or silently overwritten (review regr
 		expect(third.stranded.map((entry) => entry.geometry)).toEqual([fortyOne]);
 	});
 
+	it.each(['keep', 'discard', 'discard early', 'copy early'])(
+		'tracks the latest queued edit across two takeovers (%s)',
+		async (action) => {
+			const { store, tab } = browser('claimed', { broadcast: true });
+			const first = tab();
+			begin(first);
+			await ready(first);
+			let release!: () => void;
+			const held = new Promise<void>((resume) => (release = resume));
+			const write = store.write.bind(store);
+			vi.spyOn(store, 'write').mockImplementationOnce(async (record) => {
+				await held;
+				await write(record);
+			});
+			first.edit(shown(first), twenty);
+			first.edit(shown(first), thirtyNine);
+			const second = tab();
+			await takeOverIn(second);
+			await settled(first, 'readOnly');
+			expect(first.stranded.map((e) => e.geometry)).toEqual([thirtyNine]);
+			expect(first.hasUnsavedInput).toBe(true);
+			const ids = first.stranded.map((entry) => entry.id);
+			if (action === 'discard early') first.discardStranded(ids);
+			if (action === 'copy early') first.copyStranded(ids, () => Promise.resolve());
+			release();
+			await vi.waitFor(() => expect(first.busy).toBe(false));
+			if (action === 'discard') first.discardStranded(ids);
+			const keep = !action.startsWith('discard');
+			expect(first.hasUnsavedInput).toBe(false);
+			first.takeOver(shown(first)!);
+			await ready(first);
+			expect(first.draft?.local).toEqual(original);
+			expect(first.stranded.map((e) => e.geometry)).toEqual(
+				action === 'keep' ? [thirtyNine] : action === 'discard early' ? [twenty] : []
+			);
+			expect(contentOf(store.get(key()))).toEqual(
+				keep ? thirtyNine : action === 'discard early' ? twenty : undefined
+			);
+		}
+	);
+
 	it('keeps input saved nowhere visible after a takeover, with the unload warning, until discarded', async () => {
 		const { controls, store, tab } = browser('claimed', { broadcast: true });
 		const first = tab();

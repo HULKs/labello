@@ -547,7 +547,9 @@ export class WorkCoordinator {
 	 */
 	#inputTasks = $state(0);
 	#writing = $state(false);
-	#writeAgain = false;
+	/** One coalesced write per lease. Give it its recovery identity before waiting for the device. */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- the queue is private to the writer
+	#queuedWrites = new Map<Current, { draft: DraftState; sequence: number; revision: string }>();
 	#cancelDeviceRetry: (() => void) | undefined;
 	#deviceAttempts = 0;
 	#idleWaiters: (() => void)[] = [];
@@ -1303,6 +1305,9 @@ export class WorkCoordinator {
 		for (const entry of gone) {
 			if (!entry.device) continue;
 			const { key, revision } = entry.device;
+			for (const [current, queued] of this.#queuedWrites) {
+				if (queued.revision === revision) this.#queuedWrites.delete(current);
+			}
 			void this.#store()
 				.remove(key, revision)
 				.catch(() => {
@@ -1525,6 +1530,7 @@ export class WorkCoordinator {
 	/** Retire this visit without sending anything on behalf of an unconfirmed account. */
 	#endSession(): void {
 		this.#session += 1;
+		this.#queuedWrites.clear();
 		this.#deviceAttempts = 0;
 		this.#route = undefined;
 		this.#asked = undefined;
@@ -2042,10 +2048,11 @@ export class WorkCoordinator {
 		const slot = current.slot;
 		if (!slot) return false;
 		const key = draftKey(slot.owner, slot.target);
+		// A takeover can finish a queued device write. Suspension cancels
+		// unstarted writes and leaves the latest edit in memory instead.
+		const pending = (!this.#suspended && this.#queuedWrites.get(current)) || current.writing;
 		const device =
-			current.writing?.sequence === draft.sequence
-				? { key, revision: current.writing.revision }
-				: undefined;
+			pending?.sequence === draft.sequence ? { key, revision: pending.revision } : undefined;
 		const id = device ? deviceEntryId(device) : `${key}#${++this.#strands}`;
 		current.stranded = { sequence: draft.sequence, id };
 		this.stranded = [
@@ -2380,25 +2387,28 @@ export class WorkCoordinator {
 	#persist(): void {
 		const draft = this.draft;
 		const current = this.#current;
-		if (!draft || !current || draft.protection !== 'ready') return;
-		if (this.#writing) {
-			this.#writeAgain = true;
-			return;
-		}
-		void this.#writeLoop(current, draft);
+		if (!draft || !current?.slot || draft.protection !== 'ready' || !unsaved(draft)) return;
+		if (current.writing?.sequence === draft.sequence) return;
+		this.#queuedWrites.set(current, {
+			draft,
+			sequence: draft.sequence,
+			revision: this.#nextRevision()
+		});
+		if (!this.#writing) void this.#writeLoop();
 	}
 
-	async #writeLoop(current: Current, draft: DraftState): Promise<void> {
-		const slot = current.slot;
-		const source = editSource(current.item);
-		if (!slot) return;
+	async #writeLoop(): Promise<void> {
 		this.#writing = true;
 		try {
-			do {
-				this.#writeAgain = false;
-				// The server may have committed the edit while a device retry waited.
-				if (draft.protection !== 'ready' || !unsaved(draft)) break;
-				const sequence = draft.sequence;
+			// A later edit can replace the queued write while this transaction
+			// is in flight. Its revision follows it through recovery or discard.
+			for (const [current, queued] of this.#queuedWrites) {
+				this.#queuedWrites.delete(current);
+				const { draft, sequence, revision } = queued;
+				const slot = current.slot;
+				if (!slot || draft.protection !== 'ready' || !unsaved(draft) || draft.sequence !== sequence)
+					continue;
+				const source = editSource(current.item);
 				const found = itemContent(current.item, kindOf(current.selection));
 				const marker = current.discoveryAttempt;
 				if (
@@ -2416,7 +2426,7 @@ export class WorkCoordinator {
 					owner: slot.owner,
 					target: slot.target,
 					base: baseFingerprint(source, found?.version ?? null, draft.server),
-					revision: this.#nextRevision(),
+					revision,
 					updatedAt: this.#now(),
 					payload: payloadFor(cloneContent(draft.local)),
 					...(current.discoveryAttempt && { discoveryAttempt: current.discoveryAttempt })
@@ -2427,11 +2437,11 @@ export class WorkCoordinator {
 					await this.#store().write(record);
 				} catch {
 					draft.device = 'failed';
-					if (this.#current === current && unsaved(draft)) {
+					if (this.#current === current && unsaved(draft) && !this.#queuedWrites.has(current)) {
 						this.status = copy.device.failedStatus;
 						this.#retryDeviceLater(current, draft);
 					}
-					break;
+					continue;
 				} finally {
 					current.writing = undefined;
 				}
@@ -2441,14 +2451,12 @@ export class WorkCoordinator {
 				draft.deviceSequence = sequence;
 				if (current.stranded?.id === deviceEntryId(record))
 					this.#settleRecovery(current.stranded.id, 'device');
-				if (current.session !== this.#session) break;
+				if (this.#current !== current || this.draft !== draft) continue;
 				this.#deviceAttempts = 0;
 				draft.device = 'idle';
-			} while (this.#writeAgain || unsaved(draft));
+			}
 		} finally {
 			this.#writing = false;
-			// A new visit may have requested a write while the old transaction settled.
-			if (this.#writeAgain && this.#current !== current) this.#persist();
 			this.#wakeIdle();
 		}
 	}
