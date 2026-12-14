@@ -90,6 +90,13 @@ self-review on another task. Reads leave the reservation and event log
 intact. Other reviewers still see the item as claimed, and it contributes
 no unreserved queue yield until released.
 
+For the pending Overview limit, an image still occupies a slot if any
+Object in that pass has been displayed, even after release. Otherwise
+the picker and the independence check count reservations that would
+remain after acquisition. They ignore only the requesting user's unseen
+reservations that acquisition would replace. One other live reservation
+on the image keeps it counted.
+
 The assignment records the exception durably. Its decision is final and satisfies
 completion; it does not create a later independent-review obligation.
 

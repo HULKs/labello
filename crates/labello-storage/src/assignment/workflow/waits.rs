@@ -11,12 +11,13 @@ fn expires(a: &Assignment) -> Timestamp {
 // The Overview cap includes in-flight Objects as well as previously displayed ones.
 pub(super) fn object_allocation_until(
     state: &ImageState,
-    task: &TaskId,
+    task: &TaskDefinition,
     kind: &AssignmentKind,
+    acquiring: Option<&UserId>,
 ) -> Timestamp {
     let mut until = Timestamp::MIN_UTC;
     for a in &state.assignments {
-        if a.task_id != *task
+        if a.task_id != task.task_id
             || a.kind != *kind
             || !state
                 .workflow_assignments
@@ -28,7 +29,12 @@ pub(super) fn object_allocation_until(
         if state.workflow_seen.contains_key(&a.assignment_id) {
             return Timestamp::MAX_UTC;
         }
-        if a.status == AssignmentStatus::Active {
+        // Acquisition retires the actor's stale reservations before testing
+        // the cap. A previous display still counts even after release.
+        if a.status == AssignmentStatus::Active
+            && !(acquiring == Some(&a.assigned_to)
+                && replace_on_acquire(state, a, &labello_domain::workflow_task_fingerprint(task)))
+        {
             until = until.max(expires(a));
         }
     }
@@ -146,7 +152,7 @@ impl QueueWait {
             updated: state.task_states.get(id).map_or(created, |s| s.updated_at),
             free_at,
             allocated_until: if has_objects {
-                object_allocation_until(state, id, &kind)
+                object_allocation_until(state, task, &kind, None)
             } else {
                 Timestamp::MIN_UTC
             },

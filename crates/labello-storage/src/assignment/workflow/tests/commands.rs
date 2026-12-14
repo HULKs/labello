@@ -2003,3 +2003,103 @@ async fn renaming_the_independent_task_does_not_unlock_self_review_elsewhere() {
     );
     assert!(!fresh.editor.unwrap().review.unwrap().self_review_exception);
 }
+
+#[tokio::test]
+async fn overview_cap_counts_only_object_reservations_that_survive_acquisition() {
+    for (rename, displayed, other_owner) in [
+        (false, false, false),
+        (true, true, false),
+        (true, false, true),
+        (true, false, false),
+    ] {
+        let (_tmp, repo, task, users) =
+            crate::assignment::tests::annotation_repo(2, &["reviewer", "peer"]).await;
+        let (writer, mut config) = repo.config_writer().await.unwrap();
+        for grant in &mut config.role_assignments {
+            grant.roles.insert(DatasetRole::Reviewer);
+        }
+        let mut second = config.tasks[0].clone();
+        second.task_id = "second".into();
+        second.name = "Second".into();
+        config.tasks.push(second.clone());
+        config.workflow_queue.max_pending_overviews = Some(1);
+        writer.commit(&config).await.unwrap();
+        let user = &users[0];
+        let holder = if other_owner { &users[1] } else { user };
+        let objects = WorkflowSelection {
+            task_id: task.clone(),
+            kind: AssignmentKind::Review,
+            variant: WorkflowVariant::Objects,
+        };
+        let own = WorkflowSelection {
+            task_id: second.task_id.clone(),
+            kind: AssignmentKind::Review,
+            variant: WorkflowVariant::Overview,
+        };
+        let submit_boxes = async |author: &UserId, image: &str| {
+            seed(&repo, &task, author, image, "box").await;
+            let mut annotation = WorkflowSelection {
+                kind: AssignmentKind::Annotation,
+                ..objects.clone()
+            };
+            submit_annotation_item(&repo, author, &annotation).await;
+            annotation.variant = WorkflowVariant::Overview;
+            submit_annotation_item(&repo, author, &annotation).await;
+        };
+        // Fill the cap before independent Objects work becomes available.
+        submit_boxes(user, "img_0").await;
+        let held = repo
+            .claim_workflow_item_with_prefetch(holder, &objects, &[], true)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(held.image_id.as_str(), "img_0");
+        if displayed {
+            repo.display_workflow_item(holder, context(&held))
+                .await
+                .unwrap();
+        }
+        submit_boxes(&users[1], "img_1").await;
+        submit_annotation_item(
+            &repo,
+            user,
+            &WorkflowSelection {
+                kind: AssignmentKind::Annotation,
+                ..own.clone()
+            },
+        )
+        .await;
+        if rename {
+            let (writer, mut config) = repo.config_writer().await.unwrap();
+            config.tasks[0].name.push_str(" renamed");
+            writer.commit(&config).await.unwrap();
+        }
+        let freed = rename && !displayed && !other_owner;
+        let before = repo.load_events(&held.image_id).await.unwrap();
+        let queues = repo
+            .role_queues(user, AssignmentKind::Review)
+            .await
+            .unwrap();
+        assert_eq!(
+            queues
+                .passes
+                .iter()
+                .find(|p| p.selection == own)
+                .unwrap()
+                .available,
+            !freed
+        );
+        assert_eq!(repo.load_events(&held.image_id).await.unwrap(), before);
+        let restarted = DatasetRepository::new(repo.root());
+        let fallback = restarted
+            .claim_workflow_item(user, &own, &[])
+            .await
+            .unwrap();
+        assert_eq!(fallback.is_none(), freed);
+        let next = restarted
+            .claim_workflow_item(user, &objects, &[])
+            .await
+            .unwrap();
+        assert_eq!(next.is_some_and(|a| a.image_id.as_str() == "img_1"), freed);
+    }
+}

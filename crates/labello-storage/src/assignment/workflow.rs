@@ -1216,7 +1216,7 @@ impl DatasetRepository {
         let restricted_images = if selection.variant == WorkflowVariant::Objects {
             if let Some(limit) = metadata.workflow_queue.max_pending_overviews {
                 let in_flight = self
-                    .workflow_images_awaiting_overview(&metadata, task, selection)
+                    .workflow_images_awaiting_overview(&metadata, task, selection, None)
                     .await?;
                 (in_flight.len() >= limit).then_some(in_flight)
             } else {
@@ -1521,7 +1521,7 @@ impl DatasetRepository {
                     variant: WorkflowVariant::Objects,
                 };
                 let images = self
-                    .workflow_images_awaiting_overview(metadata, task, &selection)
+                    .workflow_images_awaiting_overview(metadata, task, &selection, Some(user))
                     .await?;
                 if images.len() >= limit {
                     limits.insert(task.task_id.clone(), images);
@@ -1574,13 +1574,14 @@ impl DatasetRepository {
         metadata: &DatasetMetadata,
         task: &TaskDefinition,
         selection: &WorkflowSelection,
+        acquiring: Option<&UserId>,
     ) -> StorageResult<std::collections::BTreeSet<ImageId>> {
         let mut images = std::collections::BTreeSet::new();
         for image in metadata.images.keys() {
             let state = self
                 .workflow_polling_state(image, metadata.bounding_box_visibility)
                 .await?;
-            if Self::awaiting_overview(&state, task, selection, labello_domain::now())? {
+            if Self::awaiting_overview(&state, task, selection, acquiring, labello_domain::now())? {
                 images.insert(image.clone());
             }
         }
@@ -1591,6 +1592,7 @@ impl DatasetRepository {
         state: &ImageState,
         task: &TaskDefinition,
         selection: &WorkflowSelection,
+        acquiring: Option<&UserId>,
         sampled_at: labello_domain::Timestamp,
     ) -> StorageResult<bool> {
         let eligible = if selection.kind == AssignmentKind::Annotation {
@@ -1610,7 +1612,7 @@ impl DatasetRepository {
             !state.review_object_targets(task)?.is_empty()
         };
         Ok(has_objects
-            && object_allocation_until(state, &task.task_id, &selection.kind) > sampled_at)
+            && object_allocation_until(state, task, &selection.kind, acquiring) > sampled_at)
     }
 
     /// Called when an item is displayed, never for claim/prefetch alone.

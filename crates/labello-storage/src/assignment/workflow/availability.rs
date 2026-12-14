@@ -209,7 +209,7 @@ impl DatasetRepository {
             let restricted = if let Some(limit) = metadata.workflow_queue.max_pending_overviews {
                 let mut images = std::collections::BTreeSet::new();
                 for state in states {
-                    if Self::awaiting_overview(state, task, &object_selection, sampled_at)? {
+                    if Self::awaiting_overview(state, task, &object_selection, user, sampled_at)? {
                         images.insert(state.image_id.clone());
                     }
                 }
