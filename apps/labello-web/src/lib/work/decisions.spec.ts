@@ -279,6 +279,38 @@ describe('skipping keeps a reviewer’s proposal (REV-18)', () => {
 		expect(intents()).toEqual(['saveReviewDraft', 'saveReviewDraft', 'skip']);
 	});
 
+	it('clears the failed Skip warning once Retry saves the current proposal without skipping', async () => {
+		const { work, answers, seen, confirmation, intents } = await open();
+		answers.push(() => ({ ok: false, failure: { kind: 'unexpected', status: 422 } }));
+		work.edit(seen(), proposal(0.3));
+		work.decide(seen(), { kind: 'skip' });
+		await vi.waitFor(() => expect(confirmation()).toBe('unsaved'));
+		work.retrySave(seen());
+		await work.settle();
+		expect(intents()).toEqual(['saveReviewDraft', 'saveReviewDraft']);
+		expect(work.draft?.server).toEqual(proposal(0.3));
+		expect(confirmation()).toBe('idle');
+	});
+
+	it('keeps the warning when a retry confirms only an older proposal', async () => {
+		const { work, answers, seen, confirmation, sent } = await open();
+		answers.push(() => lost);
+		work.edit(seen(), proposal(0.2));
+		work.decide(seen(), { kind: 'skip' });
+		await vi.waitFor(() => expect(confirmation()).toBe('unsaved'));
+		work.edit(seen(), proposal(0.4));
+		answers.push(
+			() => committed,
+			() => ({ ok: false, failure: { kind: 'unexpected', status: 422 } })
+		);
+		work.retrySave(seen());
+		await work.settle();
+		expect(sent[1]).toEqual(sent[0]);
+		expect(work.draft?.server).toEqual(proposal(0.2));
+		expect(work.draft?.local).toEqual(proposal(0.4));
+		expect(confirmation()).toBe('unsaved');
+	});
+
 	it('sends the edits behind an unanswered save before it leaves', async () => {
 		const { work, sent, answers, seen } = await open();
 		answers.push(() => lost);
@@ -559,7 +591,7 @@ describe('displayed conversion discoveries', () => {
 		await work.settle();
 		store.fail('write');
 		work.decide(seen(), { kind: 'saveDiscovery', localId: 'prior', next: 'next' });
-		await vi.waitFor(() => expect(confirmation()).toBe('unsaved'));
+		await vi.waitFor(() => expect(confirmation()).toBe('discoveryNotSent'));
 		expect(sent).toHaveLength(0);
 		answers.push(() => lost);
 		work.decide(seen(), { kind: 'saveDiscovery', localId: 'prior' });

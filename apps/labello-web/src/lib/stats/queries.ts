@@ -17,30 +17,44 @@ export function statsQuery<T>(
 	read: (signal: AbortSignal) => Promise<T>,
 	grantKey = ''
 ) {
+	const aggregates = [...queryKeys.datasets(userId), 'statistics'];
 	const prefix =
 		datasetId === null
-			? [...queryKeys.datasets(userId), 'statistics', grantKey]
+			? [...aggregates, grantKey]
 			: [...queryKeys.dataset(userId, datasetId), 'statistics'];
 	return {
 		queryKey: [...prefix, ...parts],
 		queryFn: async ({ client, queryKey, signal }: QueryFunctionContext): Promise<T | null> => {
 			try {
-				return await read(signal);
+				const sample = await read(signal);
+				if (!signal.aborted && datasetId !== null) {
+					// The rail also observes the dialog's summary while it is closed.
+					// A fresh authorized read retires idle denial markers, never data.
+					void client.resetQueries({
+						queryKey: prefix,
+						type: 'inactive',
+						predicate: (query) => query.state.data === null && query.state.fetchStatus === 'idle'
+					});
+				}
+				return sample;
 			} catch (error) {
 				if (signal.aborted || ![401, 403, 404].includes(statusOf(failureOf(error)) ?? 0))
 					throw error;
-				// An idle observer can share a denial without issuing its own
-				// request. Do not mark an unread, disabled sample as denied.
-				const siblings = {
-					queryKey: prefix,
-					predicate: (query: Query) =>
-						query.queryKey !== queryKey &&
-						(query.isActive() ||
-							query.state.data !== undefined ||
-							query.state.fetchStatus === 'fetching')
-				};
-				void client.cancelQueries(siblings);
-				client.setQueriesData(siblings, null);
+				// Aggregate samples can include every dataset, even before the
+				// catalog reports a role change. Other scoped datasets are independent.
+				const scopes = datasetId === null ? [prefix] : [prefix, aggregates];
+				for (const scope of scopes) {
+					const siblings = {
+						queryKey: scope,
+						predicate: (query: Query) =>
+							query.queryKey !== queryKey &&
+							(query.isActive() ||
+								query.state.data !== undefined ||
+								query.state.fetchStatus === 'fetching')
+					};
+					void client.cancelQueries(siblings);
+					client.setQueriesData(siblings, null);
+				}
 				return null;
 			}
 		},

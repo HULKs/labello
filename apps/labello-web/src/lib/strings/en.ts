@@ -979,6 +979,8 @@ export const work = {
 	/** Input another tab's takeover left saved nowhere (F6). */
 	discovery: {
 		recovered: 'Placement restored for editing. Save it when ready.',
+		notSent:
+			'Labello couldn’t record the placement on this device, so it didn’t send the change. Keep this page open and try saving the placement again.',
 		refresh: 'Your discovery change was recorded. Refresh to see the updated image and continue.',
 		pendingNext:
 			'The previous discovery was saved. Restore the next placement to continue editing it.',

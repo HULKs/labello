@@ -286,7 +286,7 @@
 	// workflow, switching to another or signing out deactivates it; nothing here
 	// claims. Before a logout request, call `work.prepareSessionChange()`.
 	$effect(() => {
-		if (identity.uncertain) return;
+		if (identity.uncertain || signOutPhase === 'sending') return;
 		const route = routeWorkflow;
 		const userId = owner;
 		const allowed = access.kind === 'allowed';
@@ -391,6 +391,9 @@
 				}
 				target = current;
 				signOutPhase = 'sending';
+				// The guard unmounts while logout is pending. Following a link now
+				// must not discard input if this same owner is still signed in.
+				work.suspend();
 				identity.expectChange('signedOut');
 				// A reload, managed or by hand, waits for the sign-out and the read after it.
 				const { sent, now } = await barrier.track(logOut(target));

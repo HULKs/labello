@@ -777,7 +777,28 @@ test('a failed sibling sign-out hides a volatile edit and restores recovery only
 
 	const values = stranded(page).getByTestId('stranded-values');
 	await expect(values).toHaveText('Left 25.6%, Top 25.0%, Width 50.0%, Height 50.0%');
-	await revokeAndRestore(page, sibling, datasetId);
+	// This time the catalog is unreachable. The role-specific read alone must
+	// hide both the recovery and its open question, even before a new visit.
+	await page.bringToFront();
+	await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
+	await stranded(page).getByRole('button', { name: 'Discard my changes' }).click();
+	await expect(page.getByTestId('discard-list')).toBeVisible();
+	await page.route('**/api/datasets', (route) => route.abort('internetdisconnected'));
+	const denied = page.waitForResponse(
+		(r) => r.status() === 403 && r.url().endsWith('/work-availability?kind=annotation')
+	);
+	await setRoles(sibling, datasetId, ['reviewer', 'data_admin']);
+	await denied;
+	const retry = page.getByRole('main').getByRole('button', { name: 'Retry' });
+	await expect(retry).toBeVisible();
+	await expect(stranded(page)).toHaveCount(0);
+	await expect(page.getByTestId('discard-list')).toHaveCount(0);
+	expect(await wouldWarn(page)).toBe(true);
+	await page.unroute('**/api/datasets');
+	await retry.click();
+	await expect(page.getByRole('heading', { name: /Annotate isn’t open to you/ })).toBeVisible();
+	await setRoles(sibling, datasetId, ['annotator', 'reviewer', 'data_admin']);
+	await expect(values).toHaveCount(1);
 	await page.getByRole('main').getByRole('button', { name: 'Start labeling' }).click();
 	await page.getByRole('button', { name: 'Take over' }).click();
 	await expectBoxLeft(page, 400);
@@ -849,7 +870,7 @@ for (const state of ['unsaved', 'stalled'] as const) {
 	});
 }
 
-for (const stage of ['leave', 'logout', 'discard'] as const) {
+for (const stage of ['leave', 'logout', 'discard', 'navigate', 'recovery'] as const) {
 	test(`sign-out prevents new edits during ${stage} and restores work on failure`, async ({
 		page
 	}) => {
@@ -860,12 +881,22 @@ for (const stage of ['leave', 'logout', 'discard'] as const) {
 		const main = page.getByRole('main');
 		const editor = page.getByTestId('box-handles');
 		await expect(editor).toBeVisible();
-		if (stage === 'discard') {
+		const discard = stage !== 'leave' && stage !== 'logout';
+		const navigate = stage === 'navigate' || stage === 'recovery';
+		if (discard) {
 			await editWithoutSaving(page);
 			await expect(main.getByRole('alert').filter({ hasText: /reach the server/ })).toContainText(
 				'Keep this page open'
 			);
 			expect(await deviceBoxes(page)).toEqual([]);
+			if (stage === 'recovery') {
+				await page.evaluate(() => {
+					const sibling = new BroadcastChannel('labello.session');
+					sibling.postMessage({ type: 'sessionChanged' });
+					sibling.close();
+				});
+				await expect(stranded(page)).toBeVisible();
+			}
 		}
 
 		let release!: () => void;
@@ -893,7 +924,7 @@ for (const stage of ['leave', 'logout', 'discard'] as const) {
 		});
 		await page.getByRole('button', { name: /^Account: / }).click();
 		await page.getByRole('menuitem', { name: 'Sign out' }).click();
-		if (stage === 'discard') {
+		if (discard) {
 			await page.getByRole('button', { name: 'Sign out anyway' }).click();
 		}
 		try {
@@ -901,14 +932,27 @@ for (const stage of ['leave', 'logout', 'discard'] as const) {
 			await expect(main.getByText('Signing out', { exact: true })).toBeVisible();
 			await expect(main.getByRole('button', { name: 'Start labeling' })).toHaveCount(0);
 			await expect(editor).toHaveCount(0);
-			expect(await wouldWarn(page)).toBe(stage === 'discard');
+			expect(await wouldWarn(page)).toBe(discard);
+			if (navigate) {
+				await page
+					.getByTestId('app-bar')
+					.getByRole('link', { name: 'Inspect', exact: true })
+					.click();
+				await expect(page).toHaveURL('/datasets/' + id + '/inspect');
+				expect(await wouldWarn(page)).toBe(true);
+			}
 		} finally {
 			release();
 		}
+		if (navigate) {
+			await expect(page.getByTestId('live-assertive')).toContainText('Couldn’t sign out');
+			await page.goBack();
+		}
 		await expect(main.getByRole('button', { name: 'Start labeling' })).toBeVisible();
 		await expect(main.getByText('Signing out', { exact: true })).toHaveCount(0);
-		if (stage === 'discard') {
-			await expect(stranded(page)).toBeVisible();
+		if (discard) {
+			await expect(stranded(page).getByTestId('stranded-values')).toHaveCount(1);
+			expect(await deviceBoxes(page)).toEqual([]);
 			expect(await wouldWarn(page)).toBe(true);
 		} else {
 			await main.getByRole('button', { name: 'Start labeling' }).click();

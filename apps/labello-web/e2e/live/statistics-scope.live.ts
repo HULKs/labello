@@ -310,3 +310,42 @@ test('the header keeps an outage sample only until membership is denied', async 
 	await refresh(200);
 	await expect(streak).toBeVisible();
 });
+
+for (const mode of ['inspect', 'review']) {
+	test(`fresh progress restores the ${mode} rail after closing Statistics`, async ({ page }) => {
+		const id = uniqueDataset('rail-recovery');
+		await signInAndSeed(page, id);
+		await page.goto('/datasets/' + id + '/' + mode + '?stats=' + id);
+		const dialog = page.getByRole('dialog', { name: 'Statistics' });
+		const rail = page.getByTestId('touchline');
+		await expect(dialog.getByTestId('progress-pairs')).toBeVisible({ timeout: 15_000 });
+		await page.keyboard.press('Escape');
+		await expect(dialog).toHaveCount(0);
+		await expect(rail).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
+
+		const progress = '**/api/datasets/' + id + '/progress';
+		const refresh = async (status: number) => {
+			const read = page.waitForResponse(
+				(r) => r.status() === status && r.url().endsWith('/progress')
+			);
+			await ok(page, 'PUT', '/datasets/' + id + '/roles', {
+				json: { userId: 'admin', roles: ['annotator', 'reviewer', 'data_admin'] }
+			});
+			await (await read).finished();
+		};
+		// Isolate recovery by progress alone. The closed dialog never retries its summary.
+		await page.route('**/api/datasets/' + id + '/stats/me', (route) =>
+			route.fulfill({ status: 503, json: {} })
+		);
+		for (const status of [403, 503]) {
+			await page.route(progress, (route) => route.fulfill({ status, json: {} }));
+			await refresh(status);
+			await expect(rail).toHaveCount(0);
+			await page.unroute(progress);
+		}
+		await refresh(200);
+		await expect(rail).toBeVisible({ timeout: 15_000 });
+		await expect(dialog).toHaveCount(0);
+	});
+}

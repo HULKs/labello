@@ -110,6 +110,7 @@ export type Confirmation =
 	| { kind: 'unreachable'; operationId: string; decided: DecidedAs }
 	/** Moving past the item would have lost edits the server does not have: it stays. */
 	| { kind: 'unsaved' }
+	| { kind: 'discoveryNotSent' }
 	| { kind: 'refreshDiscovery' }
 	| { kind: 'blocked'; reason: AnnotationBlockReason }
 	| { kind: 'failed'; failure: ApiFailure };
@@ -484,6 +485,8 @@ export class WorkCoordinator {
 	#interrupted = $state.raw<StrandedInput[]>([]);
 	/** The workflow the tab's route shows, as reported by the shell. */
 	#route = $state.raw<WorkflowSelection | undefined>();
+	/** Local to recovery on this route. Never sent to the server as a workspace token. */
+	#recoveryRead?: string;
 	/** The workflow commands act on. Set only by explicit intent. */
 	#active = $state.raw<WorkflowSelection | undefined>();
 	/** Intent given before the route arrived, such as the start form's submit. */
@@ -546,23 +549,21 @@ export class WorkCoordinator {
 		return sameSelection(selection, this.#active) && sameSelection(this.#route, this.#active);
 	}
 
-	/** Each visit opens a fresh, session-bound workspace. Ignore late denials from retired visits. */
-	ownsWorkspace(token: string): boolean {
-		return this.#visit.token === token;
+	/** A current read can cover the active visit or recovery shown before Start. */
+	#getWorkScope(): string | undefined {
+		return this.#visit.token ?? (this.stranded.length ? this.#recoveryRead : undefined);
 	}
 
-	/** Associate an availability read with the visit open when the request starts. */
+	ownsWorkspace(token: string): boolean {
+		return this.#getWorkScope() === token;
+	}
+
+	/** Associate an availability read with the work exposed when the request starts. */
 	workspaceFor(owner: string, datasetId: string, kind: WorkKind): string | undefined {
-		const active = this.#active;
-		if (
-			owner !== this.#owner ||
-			!active ||
-			active.datasetId !== datasetId ||
-			kindOf(active) !== kind ||
-			!this.isActive(active)
-		)
+		const route = this.#route;
+		if (owner !== this.#owner || !route || route.datasetId !== datasetId || kindOf(route) !== kind)
 			return undefined;
-		return this.#visit.token;
+		return this.#getWorkScope();
 	}
 
 	/** The view for the workflow a component shows; idle unless it is the active one. */
@@ -678,6 +679,7 @@ export class WorkCoordinator {
 			// The user can also leave after recovery, before starting another visit.
 			if (this.#route && !this.#active) this.stranded = [];
 			this.#route = next;
+			this.#recoveryRead = next ? crypto.randomUUID() : undefined;
 		}
 		if (this.#active && !sameSelection(this.#active, next)) this.#deactivate(next);
 		if (next && this.#interrupted.length) {
@@ -2219,6 +2221,13 @@ export class WorkCoordinator {
 			if (!onScreen()) return;
 			draft.serverStatus = 'idle';
 			draft.serverFailure = undefined;
+			if (
+				draft.sequence <= draft.serverSequence &&
+				this.view.kind === 'claimed' &&
+				this.view.confirmation.kind === 'unsaved'
+			) {
+				this.#setConfirmation({ kind: 'idle' });
+			}
 			if (draft.sequence > draft.serverSequence) {
 				// Newer edits wait on the device; rewrite their record against the new server content.
 				this.#persist();
@@ -2637,7 +2646,7 @@ export class WorkCoordinator {
 			if (this.#current !== current || epoch !== this.#epoch) return true;
 			if (!persisted) {
 				current.discoveryAttempt = undefined;
-				this.#setConfirmation({ kind: 'unsaved' });
+				this.#setConfirmation({ kind: 'discoveryNotSent' });
 				return true;
 			}
 			current.discoveryAttempt = attempt;

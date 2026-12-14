@@ -176,7 +176,11 @@ describe('membership refusals', () => {
 			const own = read('one', 'first');
 			const neighbor = read('one', 'second');
 			const other = read('two', 'first');
-			for (const query of [own, neighbor, other]) await client.fetchQuery(query);
+			const aggregate = (user: string) =>
+				statsQuery(user, null, ['summary'], () => Promise.resolve(7), 'both');
+			const all = aggregate('one');
+			const otherAll = aggregate('two');
+			for (const query of [own, neighbor, other, all, otherAll]) await client.fetchQuery(query);
 			let release!: () => void;
 			const pending = new Promise<void>((resolve) => {
 				release = resolve;
@@ -189,6 +193,13 @@ describe('membership refusals', () => {
 					return 8;
 				})
 			);
+			const lateAll = client.fetchQuery({
+				...all,
+				queryFn: async () => {
+					await pending;
+					return 8;
+				}
+			});
 			const denial = statsQuery('one', 'first', ['summary'], () =>
 				Promise.reject(new ApiError({ kind: 'unexpected', status }))
 			);
@@ -196,9 +207,14 @@ describe('membership refusals', () => {
 			release();
 			expect(inFlight.aborted).toBe(true);
 			expect(await late).toBeNull();
-			expect(client.getQueryData(own.queryKey)).toBeNull();
-			for (const query of [neighbor, other]) expect(client.getQueryData(query.queryKey)).toBe(7);
-			expect(await client.fetchQuery(own)).toBe(7);
+			expect(await lateAll).toBeNull();
+			for (const query of [own, all]) {
+				expect(client.getQueryData(query.queryKey)).toBeNull();
+				expect(await client.fetchQuery(query)).toBe(7);
+			}
+			for (const query of [neighbor, other, otherAll]) {
+				expect(client.getQueryData(query.queryKey)).toBe(7);
+			}
 			client.clear();
 		}
 	);

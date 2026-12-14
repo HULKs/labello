@@ -40,7 +40,8 @@
 		quiet?: boolean;
 	} = $props();
 
-	const onDevice = $derived(saveState(draft) === 'device');
+	const saved = $derived(saveState(draft));
+	const onDevice = $derived(saved === 'device');
 
 	const serverProblem = $derived.by(() => {
 		if (!draft || draft.sequence <= draft.serverSequence) return undefined;
@@ -59,7 +60,7 @@
 <div class="flex min-w-0 grow basis-40 flex-col gap-2 empty:basis-0" aria-live="assertive">
 	<WorkGuard {work} {selection} />
 	<DraftDecisions {work} {draft} {target} />
-	{#if draft?.device === 'failed' && draft.sequence > draft.deviceSequence}
+	{#if saved === 'deviceFailed'}
 		<div class="flex flex-wrap items-center gap-3" role="alert">
 			<p class="text-sm text-lb-ink">{copy.device.failed}</p>
 			<OfferedActionButton
@@ -90,6 +91,8 @@
 				run={() => work.retryDecision(target)}
 			/>
 		</div>
+	{:else if confirmation?.kind === 'discoveryNotSent'}
+		<p class="text-sm text-lb-ink" role="alert">{copy.discovery.notSent}</p>
 	{:else if confirmation?.kind === 'refreshDiscovery'}
 		<p role="alert">
 			{copy.discovery.refresh}

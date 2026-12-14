@@ -926,10 +926,28 @@ describe('work coordinator: draft protection (D12) and recovery', () => {
 		work.follow(scenarioSelection, owner);
 		expect(work.view.kind).toBe('idle');
 		expect(work.stranded.map((entry) => entry.geometry)).toEqual([moved, movedAgain]);
+		// Role-specific availability still protects exposed recovery before Start.
+		const dataset = scenarioSelection.datasetId;
+		const read = work.workspaceFor(owner, dataset, 'annotation');
+		expect(read).toBeDefined();
+		expect(work.ownsWorkspace(read!)).toBe(true);
+		work.start(scenarioSelection);
+		// The panel remains visible while the workspace is opening.
+		expect(work.workspaceFor(owner, dataset, 'annotation')).toBe(read);
+		expect(work.workspaceFor('someone-else', dataset, 'annotation')).toBeUndefined();
+		expect(work.workspaceFor(owner, 'different', 'annotation')).toBeUndefined();
+		expect(work.workspaceFor(owner, dataset, 'review')).toBeUndefined();
+		work.suspend();
+		work.follow(scenarioSelection, owner);
+		expect(work.ownsWorkspace(read!)).toBe(false);
+		const restored = work.workspaceFor(owner, dataset, 'annotation');
+		expect(restored).toBeDefined();
+		expect(work.ownsWorkspace(restored!)).toBe(true);
 		expect(await work.saveBarrier()).toEqual({ ok: false, reason: 'unsaved' });
 		expect(seen).toHaveLength(before);
 		work.discardStranded(work.stranded.map((entry) => entry.id));
 		expect(work.hasUnsavedInput).toBe(false);
+		expect(work.ownsWorkspace(restored!)).toBe(false);
 	});
 
 	it('drops interrupted input for a different account and skips commands queued before suspension', async () => {

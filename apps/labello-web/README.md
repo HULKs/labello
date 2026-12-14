@@ -117,9 +117,11 @@ clears it until the server supplies a fresh sample.
   work, a dialog lets the user keep waiting (or stay signed in) or sign out
   anyway. From departure through the logout response, Annotate and Review
   accept no new work. Choosing **Sign out anyway** also closes the editor
-  while logout is pending. If logout fails, recovery still requires a fresh
-  session and dataset grant. A session check or account change dismisses an open question
-  without authorizing sign-out or starting another wait. A delayed save can
+  while logout is pending. Navigating inside the app during that request
+  preserves unsaved input and the unload warning. If logout fails, recovery
+  still requires a fresh session and dataset grant. A session check or
+  account change dismisses an open question without authorizing sign-out
+  or starting another wait. A delayed save can
   finish, but the old wait cannot flush or leave a replacement visit, even
   after the same account takes over. The sign-out stays bound to the account
   it was asked for: `POST /logout` carries that session's
@@ -248,7 +250,9 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   IndexedDB commit and **Saved to server** only after the server acknowledged
   the latest edit. Save failure alerts use the same test. A pending device
   write, an older device copy or declined protection cannot back up the
-  current edit. Leaving the workflow waits for a save or confirmation in
+  current edit. Retrying a failed save after Skip clears the warning once
+  the server has the latest edit and leaves the item open for a new decision.
+  Leaving the workflow waits for a save or confirmation in
   flight, then continues. Leaving gives the assignment up, so it asks first
   while the server lacks an edit (even one this device holds), a draft
   conflict is open (also after Escape), or any entry is still listed.
@@ -266,7 +270,8 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   current workflow stops the visit without sending a final save or leave.
   A 401 or 403 on a request bound to the current workspace also discards
   cached and pending grants. This includes an availability read for that
-  owner, visit, dataset and role. The shell checks `GET /me` and `GET /datasets`
+  owner, dataset and role during a visit or while recovery entries are visible
+  before Start. The shell checks `GET /me` and `GET /datasets`
   again and offers **Retry** if a read fails. A denial from a retired
   workspace cannot interrupt the current visit.
   Until access is confirmed, the shell hides the workspace and recovery
@@ -433,7 +438,9 @@ marks eligible optional points as absent.
 
 With a one-point template, a second click on blank image space saves the
 preceding discovery. The device record keeps the first change and the intended
-next placement separately. A retry in the live workspace sends the same
+next placement separately. If the device cannot record the pending action,
+the workspace explains that nothing was sent and keeps the placement open.
+A retry after a lost response in the live workspace sends the same
 operation. After its receipt, the editor redisplays the lease and opens the
 next placement for editing. A reload creates a new workspace and requires an
 explicit takeover of a held lease. After a confirmed save, recovery offers
@@ -772,7 +779,9 @@ signs, encoded once.
   The dialog, progress rail and workspace streak share membership checks
   for each account and dataset. Denial on progress, its image list, the
   summary, rankings, charts or the streak clears cached samples and cancels pending
-  reads. A connection failure cannot restore them. A catalog entry without
+  reads, including those for all datasets together. A connection failure
+  cannot restore them. Fresh authorized progress restores the rail even
+  with the dialog closed. A catalog entry without
   any roles grants no access. The scope chooser and aggregate statistics
   follow the set of datasets where the account has a role.
 - **Leaderboard** shows the server's podium with “and N tied”, exact points on
