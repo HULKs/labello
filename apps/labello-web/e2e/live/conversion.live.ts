@@ -88,6 +88,8 @@ test('D09/D10: Not present on the first keypoint is stored and survives a reload
 test('converted boxes are reviewed, corrected in Overview and round-trip through YOLO pose', async ({
 	page
 }, info) => {
+	// This journey covers conversion, annotation, correction, export and reimport.
+	test.slow();
 	await signIn(page);
 	await navigateInApp(page, `/datasets/${upgradedDataset}/admin/automation`);
 	const panel = page.getByTestId('conversion-panel');
