@@ -231,7 +231,7 @@ test('closing the page gives up the items reserved ahead, and a reload opens the
 	await expect(confirm).toHaveAttribute('aria-disabled', 'false');
 
 	// Into the back/forward cache and back: released, then reserved anew.
-	const released = page.waitForResponse('**/api/work/release');
+	const released = page.waitForResponse('**/api/work/release?unseenOnly=true');
 	const refilled = reservation();
 	await page.evaluate(() => {
 		for (const type of ['pagehide', 'pageshow'])

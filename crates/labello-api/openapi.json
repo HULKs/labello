@@ -10045,6 +10045,17 @@
         "operationId": "releaseWorkspaceItem",
         "parameters": [
           {
+            "in": "query",
+            "name": "unseenOnly",
+            "description": "Refuse to release an assignment that has already been displayed.",
+            "schema": {
+              "description": "Refuse to release an assignment that has already been displayed.",
+              "type": "boolean",
+              "default": false
+            },
+            "style": "form"
+          },
+          {
             "in": "header",
             "name": "x-csrf-token",
             "description": "Required with a session cookie",
@@ -10116,6 +10127,17 @@
       "post": {
         "operationId": "skipWorkspaceItem",
         "parameters": [
+          {
+            "in": "query",
+            "name": "unseenOnly",
+            "description": "Refuse to release an assignment that has already been displayed.",
+            "schema": {
+              "description": "Refuse to release an assignment that has already been displayed.",
+              "type": "boolean",
+              "default": false
+            },
+            "style": "form"
+          },
           {
             "in": "header",
             "name": "x-csrf-token",
@@ -22527,6 +22549,18 @@
             ]
           }
         ]
+      },
+      "WorkspaceReleaseQuery": {
+        "description": "A queue cleanup may race a foreground display in the same workspace.",
+        "type": "object",
+        "properties": {
+          "unseenOnly": {
+            "description": "Refuse to release an assignment that has already been displayed.",
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
       },
       "WorkspaceSelection": {
         "type": "object",

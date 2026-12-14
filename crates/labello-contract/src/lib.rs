@@ -297,6 +297,15 @@ pub struct QueueChoices {
     pub continue_with_other_workflows: bool,
 }
 
+/// A queue cleanup may race a foreground display in the same workspace.
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceReleaseQuery {
+    /// Refuse to release an assignment that has already been displayed.
+    #[serde(default)]
+    pub unseen_only: bool,
+}
+
 /// The role whose passes `GET /datasets/{dataset_id}/work-availability` reports.
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

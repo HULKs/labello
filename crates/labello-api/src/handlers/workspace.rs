@@ -469,12 +469,19 @@ pub(super) async fn takeover(
 pub(super) async fn release(
     State(state): State<ApiState>,
     headers: HeaderMap,
+    Query(query): Query<WorkspaceReleaseQuery>,
     Json(t): Json<WorkspaceTarget>,
 ) -> ApiResult<Json<()>> {
     let c = Command::new(&state, &headers, t)?;
-    c.repo
-        .change_workspace_lease(&c.actor.user_id, c.context(), &c.lease(), false)
-        .await?;
+    if query.unseen_only {
+        c.repo
+            .release_workspace_reservation(&c.actor.user_id, c.context(), &c.lease())
+            .await?;
+    } else {
+        c.repo
+            .change_workspace_lease(&c.actor.user_id, c.context(), &c.lease(), false)
+            .await?;
+    }
     c.update_dwell(&state, &headers, |q, task, id| q.release(task, Some(id)))?;
     Ok(Json(()))
 }

@@ -996,7 +996,7 @@ Reusing a live handle identifies both callers as the same workspace.
 | `/work/display` | Acknowledge display of an exact writable generation and renew its lease. Acquire provides the read-only view for sibling tabs. |
 | `/work/takeover` | Submit the observed generation for an active assignment owned by the same user. Use the returned assignment ID and generation for subsequent commands. |
 | `/work/confirm` | Confirm a displayed bounding-box Objects annotation with its revision and operation ID. Keep the operation ID across retries, including after a lost response. |
-| `/work/skip`, `/work/release` | Release the exact generation. Skip retains persisted partial work. Include the skipped assignment ID in the next claim's exclusions to prefer a different item. |
+| `/work/skip`, `/work/release` | Release the exact generation. The optional query flag `unseenOnly=true` returns 409 if the assignment was already displayed. The client sets it for queue cleanup. Skip retains persisted partial work. Include the skipped assignment ID in the next claim's exclusions to prefer a different item. |
 | `/work/leave` | Release this workspace's original reservations for the selection, including unacknowledged claims. Include the assignment IDs and generations obtained through takeover in the optional `transferred` map. Stale generations leave the successor's work active. The optional `followedSuggestion` flag records an explicit choice when the session has an outstanding offer. |
 
 An owner can use the workspace takeover command to resume an eligible assignment recorded before workspace generations were introduced.

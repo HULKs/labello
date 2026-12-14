@@ -549,8 +549,11 @@ state only when the visibility policy changes while an older reader still holds
 it; image mutations retain the existing invalidation contract.
 At reservation capacity, claims consider only images with an active lease owned
 by that user in the selected workflow. They do not prepare or reload unrelated
-images under dataset admission. Existing leases remain reusable, and foreground
-claims retain their extra reservation slot.
+images under dataset admission. Eligible leases remain reusable. Foreground
+claims retain their extra reservation slot. Acquisition retires any excess
+unseen fallback reservations and newly disqualified unseen reviews under the
+image lock as described in [Assignment](assignment.md). A queue cleanup
+request checks the display record under that lock before releasing a lease.
 When an item is displayed, history reservation cleanup checks only images in the
 user's recorded workflow visits. It still reloads releasable assignments under
 the image lock. Workflow departure also scans for unseen prefetch reservations.

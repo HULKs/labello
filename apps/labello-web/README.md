@@ -348,6 +348,14 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   refreshed on entry, by `datasetChanged`, by **Check again**, and every 30 s
   while no item is on screen. It never claims and never resets the queue
   dwell.
+- **Reservation depth.** Annotate and Review read `preloadQueueSize` from
+  the dataset schema on entry, on `datasetChanged` and every 30 seconds.
+  The coordinator keeps the nearest reservations in order, returns surplus
+  items after a decrease and asks for more after an increase. It waits for
+  an outstanding decision to identify the next displayed assignment before
+  trimming. Queue cleanup and page exit use `unseenOnly=true` so a late
+  release cannot cancel a promoted assignment. The server enforces capacity
+  on every claim, including when a configuration refresh fails.
 - **Continuation.** After a decision the canvas stays mounted through
   acquisition and opening. The last picture keeps its framing and marks, including conversion
   guides and review comparisons, until the next image decodes. This retained

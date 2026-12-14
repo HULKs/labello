@@ -4125,6 +4125,14 @@ export interface components {
             /** @constant */
             outcome: "retryLater";
         };
+        /** @description A queue cleanup may race a foreground display in the same workspace. */
+        WorkspaceReleaseQuery: {
+            /**
+             * @description Refuse to release an assignment that has already been displayed.
+             * @default false
+             */
+            unseenOnly?: boolean;
+        };
         WorkspaceSelection: {
             datasetId: string;
             kind: components["schemas"]["WorkKind"];
@@ -9064,7 +9072,10 @@ export interface operations {
     };
     releaseWorkspaceItem: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Refuse to release an assignment that has already been displayed. */
+                unseenOnly?: boolean;
+            };
             header?: {
                 /** @description Required with a session cookie */
                 "x-csrf-token"?: string;
@@ -9108,7 +9119,10 @@ export interface operations {
     };
     skipWorkspaceItem: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Refuse to release an assignment that has already been displayed. */
+                unseenOnly?: boolean;
+            };
             header?: {
                 /** @description Required with a session cookie */
                 "x-csrf-token"?: string;

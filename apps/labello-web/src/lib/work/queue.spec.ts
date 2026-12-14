@@ -363,6 +363,57 @@ describe('items reserved ahead', () => {
 		expect(scans()).toHaveLength(1);
 	});
 
+	it.each(['annotation', 'review'] as const)(
+		'resizes %s reservations without changing the displayed draft',
+		async (overview) => {
+			const { work, log, seen } = await open({ overview });
+			const current = seen();
+			const draft = work.draft;
+			await work.resizeQueue({ ...current.selection, datasetId: 'other' }, 1);
+			expect(work.upcoming).toEqual(['image-1', 'image-2']);
+			await work.resizeQueue(current.selection, 1);
+			expect(work.upcoming).toEqual(['image-1']);
+			expect(log).toEqual(['display assignment-0', 'release assignment-2']);
+			await work.resizeQueue(current.selection, 2);
+			await vi.waitFor(() => expect(work.upcoming).toEqual(['image-1', 'image-2']));
+			expect(seen()).toEqual(current);
+			expect(work.draft).toBe(draft);
+		}
+	);
+
+	it.each(['annotation', 'review'] as const)(
+		'waits for the promoted %s Overview before trimming surplus reservations',
+		async (overview) => {
+			const { work, gate, log, seen, ready } = await open({
+				overview,
+				displayed: true,
+				size: 3,
+				promote: 3
+			});
+			let answer = () => {};
+			gate.open = new Promise((resolve) => (answer = resolve));
+			const current = seen();
+			work.confirm(current);
+			await vi.waitFor(() => expect(log).toContain('next assignment-1'));
+			await work.resizeQueue(current.selection, 1);
+			expect(log.some((line) => line.startsWith('release'))).toBe(false);
+			answer();
+			await ready(3);
+			expect(log.filter((line) => line.startsWith('release'))).toEqual(['release assignment-2']);
+			expect(work.upcoming).toEqual(['image-1']);
+		}
+	);
+
+	it('returns a surplus reservation that arrives after the queue shrinks', async () => {
+		let answer = () => {};
+		const until = new Promise<void>((resolve) => (answer = resolve));
+		const { work, log, seen } = await open({ delay: { item: 2, until } });
+		await work.resizeQueue(seen().selection, 1);
+		answer();
+		await vi.waitFor(() => expect(log).toContain('release assignment-2'));
+		expect(work.upcoming).toEqual(['image-1']);
+	});
+
 	it('fills the queue the server allows, and displays each item anew', async () => {
 		const { work, log, prefetches, ready, seen } = await open();
 		await vi.waitFor(() => expect(work.upcoming).toEqual(['image-1', 'image-2']));

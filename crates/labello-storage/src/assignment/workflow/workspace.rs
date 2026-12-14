@@ -12,6 +12,12 @@ pub struct WorkspaceLease<'a> {
     pub generation: u64,
 }
 
+enum LeaseChange {
+    Takeover,
+    Release,
+    ReleaseUnseen,
+}
+
 /// A display observes lease loss even when a different session takes over.
 #[derive(Clone)]
 pub struct DisplayFocus(tokio::sync::watch::Receiver<Option<labello_domain::Timestamp>>);
@@ -272,6 +278,35 @@ impl DatasetRepository {
         lease: &WorkspaceLease<'_>,
         takeover: bool,
     ) -> StorageResult<(AssignmentId, u64)> {
+        let change = if takeover {
+            LeaseChange::Takeover
+        } else {
+            LeaseChange::Release
+        };
+        self.apply_lease_change(user, target, lease, change).await
+    }
+
+    /// The client may still list a reservation after a command promotes it.
+    /// Check the display record under the same lock as the release.
+    pub async fn release_workspace_reservation(
+        &self,
+        user: &UserId,
+        target: AssignmentContext<'_>,
+        lease: &WorkspaceLease<'_>,
+    ) -> StorageResult<()> {
+        self.apply_lease_change(user, target, lease, LeaseChange::ReleaseUnseen)
+            .await?;
+        Ok(())
+    }
+
+    async fn apply_lease_change(
+        &self,
+        user: &UserId,
+        target: AssignmentContext<'_>,
+        lease: &WorkspaceLease<'_>,
+        change: LeaseChange,
+    ) -> StorageResult<(AssignmentId, u64)> {
+        let takeover = matches!(change, LeaseChange::Takeover);
         self.ensure_artifact_migration().await?;
         let _config = self.review_config_lock.read().await;
         let _admission = self.assignment_claim_lock.lock().await;
@@ -385,6 +420,11 @@ impl DatasetRepository {
             Ok((target.assignment_id.clone(), next))
         } else {
             self.verify_binding(&target, lease).await?;
+            if matches!(change, LeaseChange::ReleaseUnseen)
+                && state.workflow_seen.contains_key(target.assignment_id)
+            {
+                return Err(conflict());
+            }
             self.append_payloads_unlocked(
                 target.image_id,
                 &Actor {

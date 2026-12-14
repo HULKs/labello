@@ -191,6 +191,18 @@ async fn d06_leaving_unused_tab_preserves_own_other_tab_reservation() {
             .0,
         StatusCode::OK
     );
+    // A delayed queue resize or page-hide cleanup must not release an
+    // assignment the server has already promoted and displayed.
+    assert_eq!(
+        workspace_post(&app, &session, "/work/release?unseenOnly=true", current.clone())
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        workspace_post(&app, &session, "/work/display", current.clone()).await.0,
+        StatusCode::OK
+    );
     let another_session = state.create_session("admin".into()).unwrap();
     assert_eq!(
         workspace_post(&app, &another_session, "/work/display", current.clone())

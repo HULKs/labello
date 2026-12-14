@@ -180,6 +180,49 @@ test('a build change waits for a real confirmation receipt before reloading', as
 	await expect.poll(() => order).toEqual(['receipt', 'reload']);
 });
 
+test('a live queue resize releases only surplus reservations and refills after growth', async ({
+	page
+}) => {
+	await signIn(page);
+	const datasetId = uniqueDataset('queue-size');
+	await seedDataset(page, datasetId, 4);
+	const path = `/datasets/${datasetId}/configuration`;
+	const resize = async (preloadQueueSize: number) => {
+		const config = (await ok(page, 'GET', path)) as Record<string, unknown>;
+		await ok(page, 'PUT', path, { json: { ...config, preloadQueueSize } });
+	};
+	await openWorkflowForm(page, datasetId);
+	const reservations: string[] = [];
+	page.on('response', async (response) => {
+		if (!response.url().endsWith('/api/work/acquire')) return;
+		if (!(response.request().postDataJSON() as { prefetch?: boolean }).prefetch) return;
+		const { item } = (await response.json()) as { item?: { assignmentId: string } };
+		if (item) reservations.push(item.assignmentId);
+	});
+	const displayed = page.waitForResponse('**/api/work/display');
+	await openWorkflow(page, 'Ball boxes', 'Overview');
+	const { assignmentId } = (await (await displayed).json()) as { assignmentId: string };
+	await expect.poll(() => reservations.length).toBe(2);
+	await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
+	const cleanup = page.waitForResponse('**/api/work/release?unseenOnly=true', { timeout: 8000 });
+	await resize(1);
+	const released = await cleanup;
+	expect(released.status()).toBe(200);
+	const { item } = released.request().postDataJSON() as { item: { assignmentId: string } };
+	expect(item.assignmentId).toBe(reservations[1]);
+	expect(item.assignmentId).not.toBe(assignmentId);
+	await resize(2);
+	await expect.poll(() => reservations.length).toBe(3);
+	const command = page.waitForRequest('**/api/work/command');
+	await page.getByRole('button', { name: 'Confirm no objects' }).click();
+	const decision = (await command).postDataJSON() as {
+		target: { item: { assignmentId: string } };
+		nextReservation?: { assignmentId: string };
+	};
+	expect(decision.target.item.assignmentId).toBe(assignmentId);
+	expect(decision.nextReservation?.assignmentId).toBe(reservations[0]);
+});
+
 test('a failed next claim leaves the confirmed Overview recorded once', async ({ page }) => {
 	await signIn(page);
 	const datasetId = uniqueDataset('claim-failure');

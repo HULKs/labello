@@ -203,6 +203,13 @@
 	const view = $derived(work.viewFor(selection));
 	const draft = $derived(work.draftFor(selection));
 	const started = $derived(work.isActive(selection));
+	$effect(() => {
+		const size = schema?.preloadQueueSize;
+		const route = selection;
+		if (route && started && schema?.datasetId === route.datasetId && size !== undefined) {
+			untrack(() => void work.resizeQueue(route, size));
+		}
+	});
 	const claimed = $derived(view.kind === 'claimed' ? view : undefined);
 	const readOnly = $derived(view.kind === 'readOnly' ? view : undefined);
 	const shown = $derived<WorkspaceItem | undefined>(claimed?.item ?? readOnly?.item);

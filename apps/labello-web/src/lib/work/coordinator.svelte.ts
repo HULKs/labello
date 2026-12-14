@@ -366,6 +366,7 @@ interface Visit {
 	token?: string;
 	/** Items reserved ahead and not yet displayed. Leaving releases them. */
 	reserved: WorkspaceItem[];
+	limit: number;
 	/** The running refill. `again`: the queue was emptied since it last asked. */
 	refilling?: { again: boolean };
 	transferred: Map<string, string>;
@@ -375,7 +376,13 @@ interface Visit {
 }
 
 function newVisit(): Visit {
-	return { reserved: [], transferred: new Map(), taken: new Map(), tail: Promise.resolve() };
+	return {
+		reserved: [],
+		limit: reservedLimit,
+		transferred: new Map(),
+		taken: new Map(),
+		tail: Promise.resolve()
+	};
 }
 
 function takenElsewhere(visit: Visit, item: WorkspaceItem): boolean {
@@ -1757,7 +1764,10 @@ export class WorkCoordinator {
 			announce
 		);
 		if (this.#away) this.#releaseHiddenReservations();
-		else void this.#refill(this.#visit, selection, item);
+		else {
+			this.#trimQueue();
+			void this.#refill(this.#visit, selection, item);
+		}
 		const found = itemContent(item, kindOf(selection));
 		if (!found) return;
 		const slot = checkedEmpty && this.#slot(current);
@@ -1779,6 +1789,36 @@ export class WorkCoordinator {
 		if (!clean) await Promise.all([this.#protect(current, this.draft), this.#recover(current)]);
 	}
 
+	/** Apply a refreshed dataset setting without leaving the displayed item. */
+	async resizeQueue(selection: WorkflowSelection, limit: number): Promise<void> {
+		const visit = this.#visit;
+		if (!this.isActive(selection) || limit === visit.limit) return;
+		const growing = limit > visit.limit;
+		visit.limit = limit;
+		if (!growing) {
+			this.#trimQueue();
+			return;
+		}
+		// A rapid increase can arrive while a smaller queue is still returning leases.
+		await this.#releases;
+		const current = this.#current;
+		if (this.#visit !== visit || !current || this.#away) return;
+		if (visit.refilling) visit.refilling.again = true;
+		else await this.#refill(visit, selection, current.item);
+	}
+
+	#trimQueue(): void {
+		const visit = this.#visit;
+		const current = this.#current;
+		// An Overview decision may have promoted *any* of these leases.
+		// Wait for its receipt, then preserve the remaining queue's order.
+		if (!current || current.pendingConfirm || this.#away || visit.reserved.length <= visit.limit)
+			return;
+		const surplus = visit.reserved.slice(visit.limit);
+		this.#list(visit, visit.reserved.slice(0, visit.limit));
+		this.#releaseAhead(current.token, current.selection, surplus);
+	}
+
 	/**
 	 * Reserve the items after `shown`, up to the dataset's queue size, which the
 	 * server enforces (ASN-12). Runs beside the lane, so no decision waits for
@@ -1789,7 +1829,7 @@ export class WorkCoordinator {
 		if (this.#away || visit.refilling || !visit.token || shown.editor?.history.forward) return;
 		const refilling = (visit.refilling = { again: false });
 		try {
-			while (this.#visit === visit && visit.reserved.length < reservedLimit) {
+			while (this.#visit === visit && visit.reserved.length < visit.limit) {
 				const held = visit.reserved.map((entry) => entry.assignmentId);
 				const onScreen = this.#current?.item.assignmentId;
 				const result = await this.#api.acquireWork({
@@ -1827,6 +1867,7 @@ export class WorkCoordinator {
 					return;
 				}
 				this.#list(visit, [...visit.reserved, item]);
+				this.#trimQueue();
 				if (this.#away) return;
 			}
 		} finally {
@@ -1859,7 +1900,7 @@ export class WorkCoordinator {
 		);
 	}
 
-	/** Release items nobody has seen, with requests that outlive the page. */
+	/** Keep release requests alive across page exit. Live resizes use ordinary requests. */
 	#releaseAhead(token: string, selection: WorkflowSelection, items: WorkspaceItem[]): void {
 		this.#releases = Promise.all([
 			this.#releases,
@@ -1871,7 +1912,7 @@ export class WorkCoordinator {
 						kind: kindOf(selection),
 						item: { datasetId: selection.datasetId, taskId, imageId, assignmentId }
 					},
-					{ keepalive: true }
+					{ keepalive: this.#away }
 				)
 			)
 		]);
@@ -3013,6 +3054,7 @@ export class WorkCoordinator {
 
 	#setConfirmation(confirmation: Confirmation): void {
 		if (this.#away && this.#visit.reserved.length) this.#releaseHiddenReservations();
+		else this.#trimQueue();
 		const view = this.view;
 		if (view.kind === 'claimed') this.view = { ...view, confirmation };
 	}

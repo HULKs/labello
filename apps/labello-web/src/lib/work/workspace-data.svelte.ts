@@ -74,6 +74,8 @@ export function datasetQueries(
 	const schema = createQuery(() => ({
 		queryKey: [...queryKeys.dataset(owner(), datasetId()), 'schema'],
 		queryFn: ({ signal }): Promise<DatasetSchema> => value(api.datasetSchema(datasetId(), signal)),
+		// Reconcile queue depth even if a dataset notification was missed.
+		refetchInterval: availabilityInterval,
 		enabled: !!owner() && !!datasetId()
 	}));
 	const capabilities = createQuery(() => ({

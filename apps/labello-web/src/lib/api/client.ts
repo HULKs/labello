@@ -85,6 +85,7 @@ export interface LabelloApi extends Administration, Resources {
 	displayWork(target: WorkspaceTarget): Promise<ApiResult<WorkspaceItem>>;
 	takeOverWork(target: WorkspaceTarget): Promise<ApiResult<TakeoverResult>>;
 	/** Give one item up. `keepalive` lets the request outlive the page. */
+	/** Only return unseen reservations. A late cleanup must never undo a display. */
 	releaseWork(target: WorkspaceTarget, options?: { keepalive?: boolean }): Promise<ApiResult<null>>;
 	leaveWork(body: WorkspaceDeparture): Promise<ApiResult<null>>;
 	workCommand(body: AnnotationCommand): Promise<ApiResult<AnnotationCommandOutcome>>;
@@ -221,7 +222,15 @@ export function createLabelloApi(options: LabelloApiOptions = {}): LabelloApi {
 			),
 		releaseWork: (body, { keepalive = false } = {}) =>
 			watched(
-				settle(() => client.POST('/work/release', { body, keepalive }), decodeNothing),
+				settle(
+					() =>
+						client.POST('/work/release', {
+							body,
+							keepalive,
+							params: { query: { unseenOnly: true } }
+						}),
+					decodeNothing
+				),
 				body.workspaceToken
 			),
 		leaveWork: (body) =>

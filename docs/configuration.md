@@ -370,8 +370,11 @@ choose how many assignments to reserve ahead of the current one. The top-level
 `preloadQueueSize` in `labello.dataset.toml` defaults to two and accepts 1 through
 200. An assignment covers one object (including a whole pose) or one image in
 Overview. The server applies the limit to new prefetch claims for both annotation
-and review. Larger queues hold more work away from other people. Reducing
-the limit preserves displayed work and eligible reservations. On the next
+and review. Larger queues hold more work away from other people. An active
+client checks the setting on dataset changes and every 30 seconds. When
+the queue shrinks, it returns surplus unseen reservations, keeping the
+nearest ones in order. When it grows, the client can request more. Both
+changes preserve the displayed work and its draft. On the next
 acquisition the server releases any excess unseen reviews displaced by
 independent work. See [Assignment](assignment.md) for eligibility, release
 and the 30-minute lease.

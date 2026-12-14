@@ -42,6 +42,8 @@ export interface SchemaTask {
 export interface DatasetSchema {
 	datasetId: string;
 	name: string;
+	/** Number of assignments to hold ahead of the displayed one. */
+	preloadQueueSize?: number;
 	classes: SchemaClass[];
 	tasks: SchemaTask[];
 	/**
@@ -114,9 +116,16 @@ function decodeTask(value: unknown): SchemaTask {
 
 export function decodeDatasetSchema(value: unknown): DatasetSchema {
 	const dataset = record(value, 'dataset');
+	const depth = dataset.preloadQueueSize;
+	if (
+		depth !== undefined &&
+		(typeof depth !== 'number' || !Number.isInteger(depth) || depth < 1 || depth > 200)
+	)
+		throw new ContractMismatch('dataset queue size');
 	return {
 		datasetId: text(dataset.datasetId, 'dataset'),
 		name: text(dataset.name, 'dataset'),
+		preloadQueueSize: depth,
 		classes: list(dataset.labelClasses, 'dataset').map((entry) => {
 			const item = record(entry, 'class');
 			return {
