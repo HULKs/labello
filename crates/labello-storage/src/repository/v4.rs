@@ -705,15 +705,19 @@ impl DatasetRepository {
         if journal.phase >= Phase::Verified {
             self.upgrade_colours(&mut journal).await?;
             self.migrate_work(&mut journal).await?;
+            let report = journal
+                .work
+                .and_then(|work| work.active_source)
+                .map_or(journal.report, |generation| generation.report);
             if journal.phase == Phase::Verified
                 && self
-                    .replay_report(CacheMode::RefreshOlder, Some(journal.sealed_report()))
+                    .replay_report(CacheMode::RefreshOlder, Some(&report))
                     .await?
-                    != *journal.sealed_report()
+                    != report
             {
                 return Err(invalid("v4 replay verification failed"));
             }
-            return Ok(journal.report);
+            return Ok(report);
         }
         let config: DatasetConfig = read_toml(&self.dataset_path()).await?;
         if config.dataset_id != journal.dataset {

@@ -285,8 +285,11 @@ claimable annotation item.
 
 Rehearsal pins the normalized source generation. For an active v4 dataset
 without a work checkpoint, the verifier uses the recorded configuration, index,
-pre-checkpoint schema and current replay report. If the upgrade also replaces
-class colors, it checks the baseline against the recorded pre-color configuration.
+pre-checkpoint schema and current replay report. The initial work upgrade and
+its retries return this sealed source report. The original v4 migration report
+stays in the journal even when the index has since changed. If the upgrade also
+replaces class colors, the verifier checks the baseline against the recorded
+pre-color configuration.
 It opens a private reader on the matching baseline copy to compare statistics,
 completeness and exports.
 

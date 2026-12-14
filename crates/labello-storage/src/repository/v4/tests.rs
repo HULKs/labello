@@ -1061,7 +1061,15 @@ async fn earlier_active_root_requires_a_fresh_activation_after_work_upgrade() {
             }
         }
         let baseline = DatasetRepository::new(baseline_dir.path());
-        offline.upgrade_v4().await.unwrap();
+        let current = baseline.v4_report().await.unwrap();
+        assert_ne!(current, journal.report);
+        assert_eq!(offline.upgrade_v4().await.unwrap(), current);
+        assert_eq!(offline.upgrade_v4().await.unwrap(), current);
+        assert_eq!(offline.v4_report().await.unwrap(), current);
+        assert_eq!(
+            offline.v4_journal().await.unwrap().unwrap().report,
+            journal.report
+        );
         assert!(
             DatasetRepository::new(directory.path())
                 .load_dataset()
