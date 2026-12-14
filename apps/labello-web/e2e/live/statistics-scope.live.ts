@@ -93,7 +93,8 @@ test('Open progress keeps the active workflow and item through Back and Escape',
 		const target = new URL(workflow);
 		target.searchParams.set('stats', datasetId);
 		await expect(link).toHaveAttribute('href', target.pathname + target.search);
-		await link.press('Enter');
+		await expect(link).toBeFocused();
+		await page.keyboard.press('Enter');
 		await expect(dialog.getByTestId('progress-headline')).toBeVisible();
 		await expect(page).toHaveURL(target.href);
 		const scope = dialog.getByLabel('Statistics scope');
@@ -155,7 +156,8 @@ test('Progress clears a denied sample through outages, tab switches and catalog 
 	await expect(dialog).toHaveCount(0);
 	await expect(page).toHaveURL('/datasets/' + id + '/inspect');
 	await rail.press('Enter');
-	await page.getByRole('link', { name: 'Open progress' }).press('Enter');
+	await expect(page.getByRole('link', { name: 'Open progress' })).toBeFocused();
+	await page.keyboard.press('Enter');
 	await expect(dialog.getByRole('alert')).toContainText('Statistics unavailable.');
 	await expect(headline).toHaveCount(0);
 	await expect(rail).toHaveCount(0);
