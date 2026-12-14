@@ -374,7 +374,8 @@ test('closing a retry keeps fresh progress through a late summary outage', async
 	await page.route(progress, (route) => route.fulfill({ status: 403, json: {} }));
 	await page.route(summary, (route) => route.fulfill({ status: 503, json: {} }));
 	await rail.press('Enter');
-	await page.getByRole('link', { name: 'Open progress' }).press('Enter');
+	await expect(page.getByRole('link', { name: 'Open progress' })).toBeFocused();
+	await page.keyboard.press('Enter');
 	await expect(dialog.getByRole('alert')).toContainText('Statistics unavailable.');
 	await expect(rail).toHaveCount(0);
 	await page.unroute(progress);

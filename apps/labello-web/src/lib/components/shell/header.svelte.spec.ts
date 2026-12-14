@@ -1,10 +1,11 @@
-import type { ComponentProps } from 'svelte';
+import { createRawSnippet, type ComponentProps } from 'svelte';
 import { describe, it, expect, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { createLabelloApi } from '#lib/api/client.js';
 import { scenarioFetch } from '#lib/dev/scenario-fetch.js';
 import DataHarness from '#lib/test/DataHarness.svelte';
+import OverlayHost from './OverlayHost.svelte';
 import Presence from './Presence.svelte';
 import WorkspaceStreak from './WorkspaceStreak.svelte';
 import { avatarType, validAvatarId } from './avatar.js';
@@ -14,6 +15,30 @@ const catalog = [
 ];
 const userId = 'scenario-admin';
 const client = () => createLabelloApi({ fetch: scenarioFetch('dataAdmin') });
+describe('route overlays', () => {
+	it('keeps the overlay open until the route commits its dismissal', async () => {
+		const onclose = vi.fn();
+		const inner: ComponentProps<typeof OverlayHost> = {
+			overlay: { kind: 'settings' },
+			onclose,
+			returnFocus: () => null,
+			settings: createRawSnippet(() => ({ render: () => '<span></span>' }))
+		};
+		const props = { api: client(), userId, catalog, component: OverlayHost, inner };
+		const view = await render(DataHarness<ComponentProps<typeof OverlayHost>>, props);
+		const dialog = page.getByRole('dialog', { name: 'Settings' });
+		await expect.element(dialog).toBeVisible();
+		await userEvent.keyboard('{Escape}');
+		expect(onclose).toHaveBeenCalledOnce();
+		// During a direct-link replacement, the old URL is still authoritative.
+		expect(dialog.element().getAttribute('data-state')).toBe('open');
+		await view.rerender({ ...props, inner: { ...inner, overlay: undefined } });
+		await expect.element(dialog).not.toBeInTheDocument();
+		await view.rerender(props);
+		await expect.element(dialog).toBeVisible();
+	});
+});
+
 describe('workspace header', () => {
 	it('summarizes only holders and datasets in the selected grant', async () => {
 		const api = client();

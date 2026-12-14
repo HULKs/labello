@@ -75,7 +75,8 @@ clears it until the server supplies a fresh sample.
   ([Statistics scope](#statistics), `?settings`) through SvelteKit shallow routing.
   The route underneath never remounts: Back, Escape and Close all close the
   overlay, return focus to the control that opened it and restore the page's
-  scroll position.
+  scroll position. The dialog stays open until the address bar changes.
+  This lets a second keyboard action reopen a dismissed direct link.
 - **Account boundary** (`identity/identity.svelte.ts`). Every read that only
   one account may see is cached under `['account', userId]`. When the tab's
   account changes (sign-out, expiry, another tab signing in as someone else),

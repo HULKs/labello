@@ -41,12 +41,9 @@
 	}
 </script>
 
-<Dialog.Root
-	open={!!overlay}
-	onOpenChange={(open) => {
-		if (!open) onclose();
-	}}
->
+<!-- A local close before navigation commits can cancel dismissal when a
+     second action immediately reopens the same URL. Keep the route in control. -->
+<Dialog.Root bind:open={() => !!overlay, (open) => !open && onclose()}>
 	<Dialog.Portal>
 		<Dialog.Overlay
 			class="motion-fade fixed inset-0 z-40 bg-lb-scrim data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
