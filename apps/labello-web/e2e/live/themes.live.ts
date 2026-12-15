@@ -1,15 +1,22 @@
 import { expect, test } from '@playwright/test';
 import { signInAndSeed, uniqueDataset } from './seed';
 
-const schemes = {
-	graphite: 'dark',
-	'touchline-plum': 'dark',
-	ember: 'dark',
-	tidewater: 'dark',
-	floodlight: 'dark',
-	paper: 'light',
-	porcelain: 'light'
-};
+const themes = [
+	['graphite', 'Graphite (dark)', 'dark'],
+	['touchline-plum', 'Touchline plum (dark)', 'dark'],
+	['ember', 'Ember (dark)', 'dark'],
+	['tidewater', 'Tidewater (dark)', 'dark'],
+	['floodlight', 'Floodlight (dark)', 'dark'],
+	['autumn-dark', 'Autumn (dark)', 'dark'],
+	['gruvbox-dark-medium', 'Gruvbox Dark Medium', 'dark'],
+	['catppuccin-frappe', 'Catppuccin Frappé (dark)', 'dark'],
+	['catppuccin-macchiato', 'Catppuccin Macchiato (dark)', 'dark'],
+	['catppuccin-mocha', 'Catppuccin Mocha (dark)', 'dark'],
+	['autumn', 'Autumn (light)', 'light'],
+	['catppuccin-latte', 'Catppuccin Latte (light)', 'light'],
+	['paper', 'Paper (light)', 'light'],
+	['porcelain', 'Porcelain (light)', 'light']
+] as const;
 
 test('Settings applies all themes to the dialog and synchronizes browser tabs', async ({
 	page,
@@ -25,16 +32,20 @@ test('Settings applies all themes to the dialog and synchronizes browser tabs', 
 	const dialog = page.getByRole('dialog', { name: 'Settings' });
 	const picker = dialog.getByLabel('Color theme');
 	await expect(picker).toHaveValue('graphite');
-	await expect(picker.locator('option')).toHaveCount(7);
+	await expect(picker.locator('option')).toHaveCount(themes.length);
 	await picker.focus();
-	for (const [theme, scheme] of Object.entries(schemes)) {
+	const surfaces = new Set<string>();
+	for (const [theme, label, scheme] of themes) {
 		await picker.press(theme === 'graphite' ? 'Home' : 'ArrowDown');
 		await expect(picker).toBeFocused();
 		await expect(picker).toHaveValue(theme);
-		await expect(picker.locator('option:checked')).toContainText(`(${scheme})`);
+		await expect(picker.locator('option:checked')).toHaveText(label);
 		await expect(dialog).toHaveCSS('color-scheme', scheme);
+		surfaces.add(await dialog.evaluate((element) => getComputedStyle(element).backgroundColor));
 		await expect(other.locator('html')).toHaveAttribute('data-theme', theme);
 	}
+	// A missing CSS selector would silently reuse Graphite, also a dark theme.
+	expect(surfaces.size).toBe(themes.length);
 	await page.evaluate(() => {
 		Storage.prototype.setItem = () => {
 			throw new DOMException('Unavailable', 'SecurityError');

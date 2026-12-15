@@ -96,7 +96,7 @@
 
 <svelte:window onstorage={() => (theme = window.labelloTheme.current())} />
 
-<Field label={copy.theme} help={copy.themeHelp} class="mb-8 max-w-60">
+<Field label={copy.theme} help={copy.themeHelp} class="mb-8 max-w-68">
 	{#snippet control(attrs)}
 		<Select
 			{...attrs}
