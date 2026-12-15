@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ThemePicker from './ThemePicker.svelte';
 	import { actionCopy, settings as copy } from '#lib/strings/en.js';
 	import { catalog, type BindingId } from '#lib/actions/catalog.js';
 	import {
@@ -32,7 +33,6 @@
 		disabledReason: () => (preferences.conflicts.length ? copy.blocked : copy.clean)
 	});
 
-	let theme = $state(window.labelloTheme.current());
 	let search = $state('');
 	let onlyConflicts = $state(false);
 	let recording = $state<BindingId>();
@@ -94,24 +94,7 @@
 	}
 </script>
 
-<svelte:window onstorage={() => (theme = window.labelloTheme.current())} />
-
-<Field label={copy.theme} help={copy.themeHelp} class="mb-8 max-w-68">
-	{#snippet control(attrs)}
-		<Select
-			{...attrs}
-			value={theme}
-			onchange={(event: Event & { currentTarget: HTMLSelectElement }) => {
-				theme = window.labelloTheme.select(event.currentTarget.value);
-				event.currentTarget.value = theme;
-			}}
-		>
-			{#each Object.entries(window.labelloTheme.choices) as [id, label] (id)}
-				<option value={id}>{label}</option>
-			{/each}
-		</Select>
-	{/snippet}
-</Field>
+<ThemePicker />
 
 {#if preferences.staged}
 	{@const staged = preferences.staged}
