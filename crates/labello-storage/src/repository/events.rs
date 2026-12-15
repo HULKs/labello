@@ -170,7 +170,9 @@ impl DatasetRepository {
                 .with_path(&temporary)?;
             file.write_all(b"\n").await.with_path(&temporary)?;
         }
-        file.sync_all().await.with_path(&temporary)?;
+        crate::fsjson::flush_and_sync(&mut file)
+            .await
+            .with_path(&temporary)?;
         drop(file);
         // Invalidate before publication, including cancellation after the rename.
         // Explorer readers share the image lock with mutation transactions.

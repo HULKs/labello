@@ -156,9 +156,11 @@ containing mouse bindings.
 ## Write and transaction boundaries
 
 IDs and relative paths are validated before filesystem access. Dataset
-repository JSON/TOML replacement writes use a temporary file, file sync, atomic
-rename, and directory sync where required by the operation. Event mutation
-transactions:
+repository JSON/TOML and event log replacements use a temporary file. The
+writer flushes pending writes and syncs the file before atomic rename. If
+either step fails, the previous file remains in place. Directory sync follows
+rename where required by the operation. Event mutation transactions follow
+this sequence.
 
 ```text
 load and authorize
@@ -266,6 +268,15 @@ publication that already succeeded. Any other hash requires investigation.
 Rehearsal recomputes the changes from the baseline and checks the journal and
 resulting configuration, including the historical reviewer-corrections flag.
 To roll back, restore the whole stopped datasets root from the verified backup.
+
+The journal stores one operator choice for each ambiguous task and image.
+`map` records an individual decision. `map-plan` checks the complete
+[approved plan](deployment.md#stage-and-rehearse-a-release) against the sealed report, the selected
+layout and any earlier choices under the same offline lock. It publishes
+all new decisions in a single journal replacement only after validation.
+An interrupted run can repeat the plan in any order. Identical choices
+are accepted and conflicting choices leave the journal unchanged.
+Historical geometry keeps its recorded representation.
 
 After the color checkpoint and the last required operator mapping, the upgrader
 stages one v4 event suffix for each image with legacy work, correction export

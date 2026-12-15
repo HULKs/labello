@@ -360,7 +360,9 @@ impl ImportService {
         let result = async {
             file.write_all(&bytes).await.with_path(&path)?;
             file.write_all(b"\n").await.with_path(&path)?;
-            file.sync_all().await.with_path(&path)?;
+            crate::fsjson::flush_and_sync(&mut file)
+                .await
+                .with_path(&path)?;
             sync_parent(&path)?;
             Ok(())
         }

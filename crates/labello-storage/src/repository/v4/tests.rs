@@ -571,51 +571,133 @@ async fn displayed_legacy_edits_pin_only_a_live_assignment() {
     }
 }
 
+async fn saved_pose_copies(
+    dir: &Path,
+    retired: bool,
+) -> (DatasetRepository, DatasetRepository, TaskId, [ImageId; 2]) {
+    let baseline = fixture(&dir.join("before/dataset"), 3).await;
+    let candidate = fixture(&dir.join("after/dataset"), 3).await;
+    let mut config: DatasetConfig =
+        toml::from_str(include_str!("../../../tests/fixtures/dataset-pose-v4.toml")).unwrap();
+    config.schema_version = 3;
+    config.pose_templates.clear();
+    config.label_classes.push(labello_domain::LabelClass {
+        class_id: "animal".into(),
+        name: "Animal".into(),
+        color: "#ffffff".into(),
+        description: None,
+    });
+    if retired {
+        config.tasks.clear();
+    }
+    let task = TaskId::from("pose");
+    let images = [ImageId::from("img_1"), ImageId::from("unindexed")];
+    let mut history = EVENTS.to_string();
+    for line in include_str!("../../../../labello-domain/tests/fixtures/pose-v4.jsonl")
+        .lines()
+        .take(3)
+    {
+        let mut event: EventLogEntry = serde_json::from_str(line).unwrap();
+        event.schema_version = 3;
+        event.pose = None;
+        history.push_str(&serde_json::to_string(&event).unwrap());
+        history.push('\n');
+    }
+    for repo in [&baseline, &candidate] {
+        write_toml_atomic(&repo.dataset_path(), &config)
+            .await
+            .unwrap();
+        for image in &images {
+            crate::fsjson::write_bytes_atomic(
+                &repo.events_path(image),
+                history.replace("img_1", image.as_str()).as_bytes(),
+            )
+            .await
+            .unwrap();
+        }
+    }
+    (baseline, candidate, task, images)
+}
+
+#[tokio::test]
+async fn mapping_plan_checks_every_choice_before_sealing_and_resumes_the_same_decisions() {
+    for retired in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (baseline, candidate, task, images) = saved_pose_copies(root.path(), retired).await;
+        let report = candidate.upgrade_v4().await.unwrap();
+        let revision = report
+            .target_revisions
+            .get(&task)
+            .map_or("historical-only", String::as_str);
+        let plan = images.map(|image| PoseMappingChoice {
+            task: task.clone(),
+            slots: report.historical_slots[&task][&image]
+                .iter()
+                .map(|name| {
+                    (
+                        name.clone(),
+                        (!retired && name == "left").then(|| "slot-1".into()),
+                    )
+                })
+                .collect(),
+            image,
+            revision: revision.to_owned(),
+        });
+        let path = candidate.v4_directory().join(JOURNAL);
+        let original = std::fs::read(&path).unwrap();
+        let mut bad = plan.to_vec();
+        bad[1].slots.remove("nose");
+        let mut wrong_layout = plan.to_vec();
+        wrong_layout[1].revision.push_str("different");
+        for invalid in [
+            vec![plan[0].clone()],
+            vec![plan[0].clone(); 2],
+            bad,
+            wrong_layout,
+        ] {
+            assert!(candidate.map_v4_plan(invalid).await.is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+        }
+        if retired {
+            candidate
+                .map_v4(
+                    task.clone(),
+                    plan[0].image.clone(),
+                    revision,
+                    plan[0].slots.clone(),
+                )
+                .await
+                .unwrap();
+        }
+        let interrupted = CRASH
+            .scope(Phase::Verified, candidate.map_v4_plan(plan.to_vec()))
+            .await;
+        assert!(interrupted.is_err());
+        let sealed = candidate.v4_journal().await.unwrap().unwrap();
+        assert_eq!(sealed.mappings[&task].len(), 2);
+        assert!(sealed.work.is_none());
+        let reopened = DatasetRepository::new(candidate.root());
+        let mut reversed = plan.to_vec();
+        reversed.reverse();
+        reopened.map_v4_plan(reversed).await.unwrap();
+        baseline.verify_v4_copy(&reopened, &[]).await.unwrap();
+        reopened.activate_v4().await.unwrap();
+        let active = std::fs::read(&path).unwrap();
+        reopened.map_v4_plan(plan.to_vec()).await.unwrap();
+        if !retired {
+            let mut changed = plan.to_vec();
+            changed[0].slots.insert("left".into(), None);
+            assert!(reopened.map_v4_plan(changed).await.is_err());
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), active);
+    }
+}
+
 #[tokio::test]
 async fn saved_pose_edits_require_sealed_mappings_even_after_retirement() {
     for retired in [false, true] {
         let root = tempfile::tempdir().unwrap();
-        let baseline = fixture(&root.path().join("before/dataset"), 3).await;
-        let candidate = fixture(&root.path().join("after/dataset"), 3).await;
-        let mut config: DatasetConfig =
-            toml::from_str(include_str!("../../../tests/fixtures/dataset-pose-v4.toml")).unwrap();
-        config.schema_version = 3;
-        config.pose_templates.clear();
-        config.label_classes.push(labello_domain::LabelClass {
-            class_id: "animal".into(),
-            name: "Animal".into(),
-            color: "#ffffff".into(),
-            description: None,
-        });
-        if retired {
-            config.tasks.clear();
-        }
-        let task = TaskId::from("pose");
-        let images = [ImageId::from("img_1"), ImageId::from("unindexed")];
-        let mut history = EVENTS.to_string();
-        for line in include_str!("../../../../labello-domain/tests/fixtures/pose-v4.jsonl")
-            .lines()
-            .take(3)
-        {
-            let mut event: EventLogEntry = serde_json::from_str(line).unwrap();
-            event.schema_version = 3;
-            event.pose = None;
-            history.push_str(&serde_json::to_string(&event).unwrap());
-            history.push('\n');
-        }
-        for repo in [&baseline, &candidate] {
-            write_toml_atomic(&repo.dataset_path(), &config)
-                .await
-                .unwrap();
-            for image in &images {
-                crate::fsjson::write_bytes_atomic(
-                    &repo.events_path(image),
-                    history.replace("img_1", image.as_str()).as_bytes(),
-                )
-                .await
-                .unwrap();
-            }
-        }
+        let (baseline, candidate, task, images) = saved_pose_copies(root.path(), retired).await;
         let report = candidate.upgrade_v4().await.unwrap();
         assert_eq!(report.ambiguous_images[&task], images.clone().into());
         let revision = report

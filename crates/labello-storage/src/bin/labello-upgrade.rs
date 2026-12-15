@@ -1,5 +1,7 @@
 mod replay;
-use labello_storage::DatasetRepository;
+use labello_storage::{DatasetRepository, PoseMappingChoice};
+use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::{env, error::Error, path::PathBuf};
 
 #[tokio::main]
@@ -29,6 +31,26 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     let _lock = lock_copy(&root)?;
+    if mode.as_deref() == Some(std::ffi::OsStr::new("map-plan")) {
+        let path = args.next().ok_or("expected an approved mapping plan")?;
+        if args.next().is_some() {
+            return Err("unexpected trailing arguments".into());
+        }
+        let entries: Vec<PlanEntry> =
+            serde_json::from_reader(std::io::BufReader::new(std::fs::File::open(path)?))
+                .map_err(|_| "invalid mapping plan")?;
+        let choices = entries
+            .into_iter()
+            .map(|entry| PoseMappingChoice {
+                task: entry.task,
+                image: entry.image,
+                revision: entry.revision,
+                slots: entry.slots.unwrap_or_default().0,
+            })
+            .collect();
+        DatasetRepository::new(root).map_v4_plan(choices).await?;
+        return Ok(());
+    }
     if mode.as_deref() == Some(std::ffi::OsStr::new("map")) {
         let mut values = args.map(|arg| arg.into_string().map_err(|_| "invalid mapping argument"));
         let task = values.next().ok_or("expected task")??;
@@ -75,7 +97,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             report
         }
         _ => return Err(
-            "usage: labello-upgrade report|upgrade DATASET, activate DATASET BASELINE_CAPTURE, map DATASET TASK IMAGE REVISION [SLOTS_JSON], or verify BASELINE CANDIDATE [SELECTIONS]"
+            "usage: labello-upgrade report|upgrade DATASET, activate DATASET BASELINE_CAPTURE, map DATASET TASK IMAGE REVISION [SLOTS_JSON], map-plan DATASET PLAN_JSON, or verify BASELINE CANDIDATE [SELECTIONS]"
                 .into(),
         ),
     };
@@ -87,4 +109,60 @@ fn lock_copy(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     let lock = std::fs::File::open(path)?;
     fs2::FileExt::try_lock_exclusive(&lock)?;
     Ok(lock)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanEntry {
+    task: labello_domain::TaskId,
+    image: labello_domain::ImageId,
+    revision: String,
+    slots: Option<Slots>,
+}
+
+#[derive(Default)]
+struct Slots(BTreeMap<String, Option<String>>);
+
+// In an approved plan, a repeated name must not silently overwrite a decision.
+impl<'de> Deserialize<'de> for Slots {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Slots;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a mapping for each unique source slot")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut values: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut slots = Slots::default();
+                while let Some((key, value)) = values.next_entry()? {
+                    if slots.0.insert(key, value).is_some() {
+                        return Err(serde::de::Error::custom("duplicate source slot"));
+                    }
+                }
+                Ok(slots)
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
+#[test]
+fn plans_reject_ambiguous_decisions_and_unrecognised_fields() {
+    for entry in [
+        r#"{"task":"p","image":"i","revision":"r","slots":{"a":null,"a":"b"}}"#,
+        r#"{"task":"p","image":"i","revision":"r","mapping":{}}"#,
+        r#"{"task":"p","image":"i","revision":"r","revision":"s"}"#,
+    ] {
+        assert!(serde_json::from_str::<PlanEntry>(entry).is_err());
+    }
+    for entry in [
+        r#"{"task":"p","image":"i","revision":"r"}"#,
+        r#"{"task":"p","image":"i","revision":"r","slots":null}"#,
+        r#"{"task":"p","image":"i","revision":"r","slots":{"a":null,"b":"target"}}"#,
+    ] {
+        assert!(serde_json::from_str::<PlanEntry>(entry).is_ok());
+    }
 }

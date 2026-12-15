@@ -805,27 +805,12 @@ impl<P: Platform> DeploymentManager<P> {
                 .join("mappings")
                 .join(format!("{id}.json"));
             if plan.try_exists()? {
-                let mappings: Vec<RehearsedMapping> = serde_json::from_reader(File::open(plan)?)?;
-                for (n, mapping) in mappings.iter().enumerate() {
-                    let mut command = Command::new(&operator);
-                    command
-                        .arg("map")
+                run_operator(
+                    Command::new(&operator)
+                        .arg("map-plan")
                         .arg(&dataset)
-                        .arg(&mapping.task)
-                        .arg(&mapping.image)
-                        .arg(&mapping.revision);
-                    if let Some(slots) = &mapping.slots {
-                        let path = reports.join(format!("{index}-{n}.json"));
-                        let file = OpenOptions::new()
-                            .create_new(true)
-                            .write(true)
-                            .mode(0o600)
-                            .open(&path)?;
-                        serde_json::to_writer(file, slots)?;
-                        command.arg(path);
-                    }
-                    run_operator(&mut command)?;
-                }
+                        .arg(&plan),
+                )?;
             }
             run_operator(
                 Command::new(&operator)
@@ -1059,15 +1044,6 @@ impl<P: Platform> DeploymentManager<P> {
         );
         sync_tree(&data)
     }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RehearsedMapping {
-    task: String,
-    image: String,
-    revision: String,
-    slots: Option<BTreeMap<String, Option<String>>>,
 }
 
 fn run_operator(command: &mut Command) -> Result<()> {

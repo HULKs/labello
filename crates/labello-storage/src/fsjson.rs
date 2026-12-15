@@ -103,6 +103,13 @@ pub(crate) async fn write_bytes_with_notice(
     publish_file(staged, path, notice).await
 }
 
+/// Tokio can defer the final write error until flush. A successful fsync alone
+/// can therefore leave a partial file ready for publication.
+pub(crate) async fn flush_and_sync(file: &mut tokio::fs::File) -> std::io::Result<()> {
+    file.flush().await?;
+    file.sync_all().await
+}
+
 /// Prepare a synced sibling for atomic publication on the destination filesystem.
 pub(crate) async fn stage_bytes(path: &Path, bytes: &[u8]) -> StorageResult<std::path::PathBuf> {
     if let Some(parent) = path.parent() {
@@ -114,7 +121,7 @@ pub(crate) async fn stage_bytes(path: &Path, bytes: &[u8]) -> StorageResult<std:
         .with_path(&tmp_path)?;
     let result = async {
         file.write_all(bytes).await?;
-        file.sync_all().await
+        flush_and_sync(&mut file).await
     }
     .await;
     drop(file);
