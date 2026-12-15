@@ -133,6 +133,23 @@ async function resume(page: Page) {
 test.describe('desktop', () => {
 	test.use({ viewport: { width: 1440, height: 900 } });
 
+	test('workflow image counts stay below the selected and unselected pass labels', async ({
+		page
+	}) => {
+		await open(page, 'Robot boxes, Objects');
+		for (const [pass, count] of [
+			['Objects', '2'],
+			['Overview', '1']
+		] as const) {
+			const link = page.getByRole('link', { name: `Robot boxes, ${pass}` });
+			const images = link.getByText(count, { exact: true });
+			await expect(images).toBeVisible();
+			const label = (await link.getByText(pass, { exact: true }).boundingBox())!;
+			const row = (await images.boundingBox())!;
+			expect(row.y).toBeGreaterThanOrEqual(label.y + label.height);
+		}
+	});
+
 	test('names the workspace regions, workflows and canvas for assistive technology', async ({
 		page
 	}) => {

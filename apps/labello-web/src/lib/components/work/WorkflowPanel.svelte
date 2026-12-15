@@ -207,7 +207,7 @@
 										onopen({ datasetId, taskId: task.taskId, kind, variant: pass }, event);
 									}}
 									class={cn(
-										'flex min-h-11 flex-wrap items-center justify-center gap-x-1 rounded-control border font-semibold transition-colors',
+										'flex min-h-11 flex-col items-center justify-center rounded-control border font-semibold transition-colors',
 										here
 											? 'border-transparent bg-lb-signal text-lb-signal-ink hover:bg-lb-signal-hover'
 											: recommended
@@ -215,10 +215,12 @@
 												: 'border-lb-edge text-lb-ink hover:bg-lb-raised'
 									)}
 								>
-									{#if here}
-										<Check class="size-4 shrink-0" strokeWidth={2.5} aria-hidden="true" />
-									{/if}
-									{copy.title(pass)}
+									<span class="flex items-center gap-1">
+										{#if here}
+											<Check class="size-4 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+										{/if}
+										{copy.title(pass)}
+									</span>
 									{#if counts}
 										<span
 											aria-hidden="true"
