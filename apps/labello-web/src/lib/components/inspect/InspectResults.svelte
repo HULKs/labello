@@ -326,6 +326,7 @@
 											visible={index >= first && index <= last}
 											thumbnail={thumbnails.states.get(tile.imageId)}
 											preview={tile.preview}
+											thumbHash={tile.thumbHash}
 											{showMarks}
 											{palette}
 										/>

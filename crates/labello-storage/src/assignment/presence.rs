@@ -22,7 +22,7 @@ impl DatasetRepository {
         {
             return Ok(unexpired(&value.holders, labello_domain::now()));
         }
-        let index = self.load_images_index().await?;
+        let index = self.load_images_index_shared().await?;
         let mut images = index
             .images_by_hash
             .values()

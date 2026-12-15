@@ -2,6 +2,7 @@
 	import { resolve } from '$app/paths';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import type { DatasetSummary } from '#lib/api/contract.js';
+	import { usePreloadWork } from '#lib/navigation/preload.js';
 	import { useShell } from '#lib/app-context.js';
 	import { homeDestination, openableDestinations } from '#lib/navigation/access.js';
 	import { destinationPath } from '#lib/navigation/paths.js';
@@ -17,6 +18,7 @@
 	 * dataset comes first.
 	 */
 	const shell = useShell();
+	const preload = usePreloadWork();
 	const info = $derived(shell.session?.kind === 'signedIn' ? shell.session.info : undefined);
 	const userId = $derived(info?.account.userId ?? '');
 	const status = $derived(shell.catalogState);
@@ -96,6 +98,8 @@
 									<a
 										class="rounded-control hover:text-lb-signal"
 										href={destinationPath(dataset.datasetId, home)}
+										onpointerenter={() => preload(dataset.datasetId, home)}
+										onfocus={() => preload(dataset.datasetId, home)}
 									>
 										{dataset.name}
 									</a>
@@ -124,6 +128,8 @@
 									size="sm"
 									variant={dataset.datasetId === recent && index === 0 ? 'primary' : 'secondary'}
 									href={destinationPath(dataset.datasetId, destination)}
+									onpointerenter={() => preload(dataset.datasetId, destination)}
+									onfocus={() => preload(dataset.datasetId, destination)}
 								>
 									{shellCopy.destination[destination]}
 								</Button>

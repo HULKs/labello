@@ -28,6 +28,7 @@ impl DatasetRepository {
             return Ok(value);
         }
         let (state, events) = self.load_image_state_with_events(image).await?;
+        self.prime_inspection(&state, &events);
         let mut aggregation = StatsAggregation::new(metadata);
         aggregation.record_image(metadata, &state);
         aggregation.record_contributors(&state, &events);
@@ -53,7 +54,7 @@ impl DatasetRepository {
         &self,
         timestamp: labello_domain::Timestamp,
     ) -> StorageResult<DatasetStats> {
-        let metadata = self.load_dataset().await?;
+        let metadata = self.load_workflow_dataset().await?;
         // Configuration changes can alter contributions without an image event.
         let config = labello_domain::DatasetConfig::from_metadata(&metadata);
         let config = blake3::hash(&serde_json::to_vec(&config).map_err(|source| {
@@ -65,7 +66,6 @@ impl DatasetRepository {
         let mut aggregation = StatsAggregation::new(&metadata);
         let mut scoring = labello_domain::ScoringProjection::default();
         let focus = self.scoring_focus(timestamp).await?;
-        let metadata = Arc::new(metadata);
         let mut missing = Vec::new();
         let mut cached = Vec::new();
         {

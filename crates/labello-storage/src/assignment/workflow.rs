@@ -305,17 +305,20 @@ fn resumable_review(
         )
 }
 
+fn offers_items(state: &ImageState, task: &TaskDefinition) -> bool {
+    task.enabled
+        && state.included_in_completion_denominator(&task.task_id)
+        && (task.manual_box_guide_migration.is_none()
+            || state.migration_target_sets.contains_key(&task.task_id))
+}
+
 fn candidates(
     state: &ImageState,
     task: &TaskDefinition,
     selection: &WorkflowSelection,
     resume_for: Option<&UserId>,
 ) -> StorageResult<Vec<WorkflowAssignmentContext>> {
-    if !task.enabled
-        || !state.included_in_completion_denominator(&task.task_id)
-        || (task.manual_box_guide_migration.is_some()
-            && !state.migration_target_sets.contains_key(&task.task_id))
-    {
+    if !offers_items(state, task) {
         return Ok(vec![]);
     }
     let contexts = match selection.kind {
@@ -556,7 +559,7 @@ impl DatasetRepository {
         self.ensure_artifact_migration().await?;
         let _config = self.review_config_lock.read().await;
         let _admission = self.assignment_claim_lock.lock().await;
-        let metadata = self.load_dataset().await?;
+        let metadata = self.load_workflow_dataset().await?;
         if assignment.kind != AssignmentKind::Annotation {
             return Err(StorageError::InvalidAssignment(
                 "partial drafts require annotation work".into(),
@@ -639,7 +642,7 @@ impl DatasetRepository {
         self.ensure_artifact_migration().await?;
         let _config = self.review_config_lock.read().await;
         let _admission = self.assignment_claim_lock.lock().await;
-        let metadata = self.load_dataset().await?;
+        let metadata = self.load_workflow_dataset().await?;
         require_role(
             &metadata.role_assignments,
             &metadata.dataset_id,
@@ -1040,7 +1043,7 @@ impl DatasetRepository {
         self.ensure_artifact_migration().await?;
         let _config = self.review_config_lock.read().await;
         let _admission = self.assignment_claim_lock.lock().await;
-        let metadata = self.load_dataset().await?;
+        let metadata = self.load_workflow_dataset().await?;
         require_role(
             &metadata.role_assignments,
             &metadata.dataset_id,
@@ -1734,7 +1737,7 @@ impl DatasetRepository {
         self.ensure_artifact_migration().await?;
         let _config = self.review_config_lock.read().await;
         let _admission = self.assignment_claim_lock.lock().await;
-        let metadata = self.load_dataset().await?;
+        let metadata = self.load_workflow_dataset().await?;
         self.refresh_item_locked(
             &metadata, user, context, mark_seen, box_only, workspace, None,
         )
@@ -2055,7 +2058,7 @@ impl DatasetRepository {
         self.ensure_artifact_migration().await?;
         let _config = self.review_config_lock.read().await;
         let _admission = self.assignment_claim_lock.lock().await;
-        let metadata = self.load_dataset().await?;
+        let metadata = self.load_workflow_dataset().await?;
         require_role(
             &metadata.role_assignments,
             &metadata.dataset_id,

@@ -931,6 +931,15 @@
           },
           {
             "in": "query",
+            "name": "layout",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
             "name": "limit",
             "schema": {
               "type": [
@@ -1180,6 +1189,15 @@
                 "null"
               ],
               "default": null
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "layout",
+            "schema": {
+              "type": "boolean",
+              "default": false
             },
             "style": "form"
           },
@@ -17828,6 +17846,10 @@
             ],
             "default": null
           },
+          "layout": {
+            "type": "boolean",
+            "default": false
+          },
           "limit": {
             "type": [
               "integer",
@@ -17979,6 +18001,18 @@
                 "type": "null"
               }
             ]
+          },
+          "thumbHash": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            }
           }
         },
         "required": [

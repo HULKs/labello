@@ -328,6 +328,13 @@ shrinking the window immediately evicts older unshown tiles to that bound. The s
 responses are not cached by the browser. Each thumbnail request still reads
 and verifies its source image on the server, even on a preview cache hit.
 
+A workspace activity read starts a best-effort warmup of the default Inspect
+grid and up to 50 thumbnails. Only one warmup runs per server, with at most
+one start per dataset per minute. Thumbnail warming stops when preview workers
+are busy and is disabled with a single worker. It uses the normal preview
+cache and source verification. Layout requests wait up to 40 ms for optional
+hashes, then the browser can fetch marks and thumbnail bytes independently.
+
 Thumbnail generation or a verified disk hit also produces an in-memory
 ThumbHash, bounded by the preview entry limit. Inspect includes available
 hashes only when a background worker is free and the sources can be verified

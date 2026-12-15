@@ -613,3 +613,31 @@ async fn gallery_hash_is_decodable_and_never_served_after_source_replacement() {
     fs::write(fixture.repo.root().join("source.png"), b"replaced").unwrap();
     assert!(hashes().await.is_empty());
 }
+
+#[tokio::test]
+async fn warming_populates_verified_hashes_and_reserves_foreground_capacity() {
+    let f = Fixture::new(12, 8, PreviewConfig::default());
+    assert!(f.cache.warm_thumbnail(&f.repo, &f.record).await);
+    let hashes = f
+        .cache
+        .cached_thumb_hashes(&f.repo, std::slice::from_ref(&f.record))
+        .await;
+    assert!(hashes.contains_key("image"));
+    f.get(PreviewProfile::ThumbnailV1).await.unwrap();
+    assert_eq!(f.generations(), 1);
+    let single = Fixture::new(
+        12,
+        8,
+        PreviewConfig {
+            workers: 1,
+            ..Default::default()
+        },
+    );
+    assert!(
+        !single
+            .cache
+            .warm_thumbnail(&single.repo, &single.record)
+            .await
+    );
+    assert_eq!(single.generations(), 0);
+}

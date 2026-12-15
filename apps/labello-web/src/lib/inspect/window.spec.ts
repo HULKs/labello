@@ -50,6 +50,45 @@ function server(total: number, options: { staleAt?: number; generationFrom?: num
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('inspect result window', () => {
+	it('shows geometry and hashes before marks and keeps the same seek and tile', async () => {
+		const pending = Promise.withResolvers<ApiResult<InspectionPage>>();
+		const base = { generation: 'one', total: '1', workflowNames: {} };
+		const tile = { imageId: 'one', fileName: 'one.png' };
+		const fetch = vi.fn(
+			async (
+				_offset: number,
+				_seek: string | undefined,
+				_signal: AbortSignal,
+				layout: boolean
+			): Promise<ApiResult<InspectionPage>> =>
+				layout
+					? {
+							ok: true,
+							value: {
+								...base,
+								navigator: { seek: 'token', groups: [], aspectRatios: [1.5] },
+								items: [{ ...tile, thumbHash: [1, 2] }]
+							}
+						}
+					: pending.promise
+		);
+		const win = new InspectWindow(fetch, { layoutFirst: () => true });
+		win.reset();
+		await settle();
+		expect(win.navigator?.aspectRatios).toEqual([1.5]);
+		expect(win.tile(0)?.thumbHash).toEqual([1, 2]);
+		expect(win.tile(0)?.preview).toBeUndefined();
+		expect(fetch).toHaveBeenLastCalledWith(0, 'token', expect.any(AbortSignal), false);
+		pending.resolve({
+			ok: true,
+			value: { ...base, items: [{ ...tile, preview: { count: 0, marks: [] } }] }
+		});
+		await settle();
+		expect(win.tile(0)?.preview?.count).toBe(0);
+		expect(win.tile(0)?.thumbHash).toEqual([1, 2]);
+		expect(fetch).toHaveBeenCalledTimes(2);
+	});
+
 	it('loads the first page and reports the exact total', async () => {
 		const { fetch, calls } = server(35);
 		const win = new InspectWindow(fetch, { pageSize: 10 });

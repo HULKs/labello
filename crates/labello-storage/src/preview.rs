@@ -290,6 +290,28 @@ impl PreviewCache {
         .map_err(|_| PreviewError::Encode)?
     }
 
+    /// Populate one thumbnail and its hash using the same codec, source
+    /// verification, single-flight and quota limits as a foreground request.
+    /// Drop speculative work immediately if a gallery or editor needs capacity.
+    pub async fn warm_thumbnail(&self, repo: &DatasetRepository, record: &ImageRecord) -> bool {
+        let inner = &self.inner;
+        if inner.workers.available_permits() < 2
+            || inner.thumbnail_requests.available_permits() != inner.config.workers * 16
+            || inner.thumbnail_workers.available_permits() == 0
+        {
+            return false;
+        }
+        let profile = PreviewProfile::ThumbnailV1;
+        if !inner
+            .hashes
+            .lock()
+            .contains_key(&cache_key(repo, record, profile))
+        {
+            let _ = self.get(repo, record, profile).await;
+        }
+        true
+    }
+
     /// Never queue the catalog behind image decoding. Recheck source identity
     /// even for placeholders, with a separate per-page read budget.
     pub async fn cached_thumb_hashes(

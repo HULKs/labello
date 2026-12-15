@@ -105,19 +105,23 @@
 
 	let located = $state<string>();
 	const win = new InspectWindow(
-		(offset, seek, signal) => {
+		(offset, seek, signal, layout) => {
 			if (!seek) located = location.image;
 			return api.inspect.list(
 				datasetId,
 				{
 					...toQuery(location.filters, 50),
-					previews: location.view === 'grid',
+					previews: location.view === 'grid' && !layout,
+					...(layout ? { layout: true } : {}),
 					...(seek ? { offset, seek } : { navigator: true, locate: located })
 				},
 				signal
 			);
 		},
-		{ onRestart: () => feedback.announce(copy.restarted) }
+		{
+			onRestart: () => feedback.announce(copy.restarted),
+			layoutFirst: () => location.view === 'grid'
+		}
 	);
 	// Grid thumbnails: a few at a time, visible first, behind the selected image.
 	const thumbnails = new ThumbnailLoader();

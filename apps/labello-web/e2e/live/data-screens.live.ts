@@ -673,6 +673,11 @@ test('Inspect paints a cached ThumbHash while thumbnail bytes are held back', as
 	const tile = page.getByTestId('inspect-results').getByRole('link', { name: 'frame_0001.png' });
 	await expect(tile.locator('img')).toBeVisible();
 	const pending = Promise.withResolvers<void>();
+	await page.route('**/inspect?*', async (route) => {
+		if (new URL(route.request().url()).searchParams.get('previews') === 'true')
+			await pending.promise;
+		await route.continue();
+	});
 	await page.route('**/encoded-preview?profile=thumbnail_v1', async (route) => {
 		await pending.promise;
 		await route.continue();

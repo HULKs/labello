@@ -11,6 +11,7 @@
 		fileName,
 		showMarks,
 		preview,
+		thumbHash,
 		palette
 	}: {
 		visible: boolean;
@@ -18,6 +19,7 @@
 		showMarks: boolean;
 		thumbnail: ThumbnailState | undefined;
 		preview: InspectionTile['preview'];
+		thumbHash?: InspectionTile['thumbHash'];
 		palette: RendererPalette;
 	} = $props();
 	let image = $state<HTMLImageElement>();
@@ -28,7 +30,7 @@
 	let failedUrl = $state<string>();
 	const url = $derived(thumbnail?.kind === 'ready' ? thumbnail.url : undefined);
 	const loaded = $derived(!!url && url === loadedUrl);
-	const hash = $derived(preview?.thumbHash);
+	const hash = $derived(thumbHash ?? preview?.thumbHash);
 	$effect(() => {
 		if (!hash?.length || !placeholder) return;
 		return drawPlaceholder(placeholder, hash, visible);

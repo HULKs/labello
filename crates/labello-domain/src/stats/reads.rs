@@ -26,6 +26,33 @@ pub enum ScoringStatus {
 }
 
 impl DatasetStats {
+    /// Copy the public summary without materializing personal histories or
+    /// the time series used by the detailed statistics views.
+    pub fn summary(&self) -> Self {
+        Self {
+            scoring_version: self.scoring_version,
+            scoring_focus: if self.scoring_status() == ScoringStatus::Supported {
+                self.scoring_focus.clone()
+            } else {
+                None
+            },
+            total_images: self.total_images,
+            completed_tasks: self.completed_tasks,
+            pending_tasks: self.pending_tasks,
+            in_progress_tasks: self.in_progress_tasks,
+            awaiting_review_tasks: self.awaiting_review_tasks,
+            needs_correction_tasks: self.needs_correction_tasks,
+            per_task: self.per_task.clone(),
+            per_class: self.per_class.clone(),
+            throughput: Vec::new(),
+            provenance: self.provenance.clone(),
+            migration: self.migration.clone(),
+            import_coverage: self.import_coverage.clone(),
+            assignment_balance: self.assignment_balance.clone(),
+            contributors: None,
+        }
+    }
+
     pub fn scoring_status(&self) -> ScoringStatus {
         match self.scoring_version {
             Some(scoring::SCORING_VERSION) => ScoringStatus::Supported,

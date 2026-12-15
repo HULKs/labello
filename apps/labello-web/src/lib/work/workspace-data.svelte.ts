@@ -18,6 +18,7 @@ import type {
 import type { DatasetSchema } from '#lib/api/dataset-schema.js';
 import type { WorkflowReason } from '#lib/api/reasons.js';
 import { progressQuery, summaryQuery } from '#lib/stats/queries.js';
+import { availabilityQuery } from '#lib/navigation/preload.js';
 import { queryKeys } from '#lib/query.js';
 
 async function value<T>(pending: Promise<ApiResult<T>>): Promise<T> {
@@ -96,9 +97,7 @@ export function datasetQueries(
 	// Under the dataset's key: `datasetChanged` refreshes it, and signing out drops it.
 	// Expiring leases send no event, so the picker also rechecks on a bounded cadence.
 	const availability = createQuery(() => ({
-		queryKey: [...queryKeys.dataset(owner(), datasetId()), 'work-availability', kind()],
-		queryFn: ({ signal }): Promise<WorkAvailability> =>
-			value(api.workAvailability(datasetId(), kind(), signal)),
+		...availabilityQuery(api, owner(), datasetId(), kind()),
 		enabled: !!owner() && !!datasetId(),
 		refetchOnMount: 'always' as const,
 		refetchInterval: picking() ? availabilityInterval : (false as const),

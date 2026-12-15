@@ -25,7 +25,10 @@ test('dataset links and reads keep URL delimiters and literal escapes distinct f
 	for (const [id, segment] of cases) {
 		const name = `Matches ${id}`;
 		const path = `/datasets/${segment}`;
-		await page.getByRole('heading', { name, exact: true }).getByRole('link').click();
+		const home = page.getByRole('heading', { name, exact: true }).getByRole('link');
+		await home.focus();
+		await expect.poll(() => reads.has(`/api${path}/work-availability`)).toBe(true);
+		await home.click();
 		await expect(page).toHaveURL(`${path}/annotate`);
 		await expect(bar.getByText(name, { exact: true })).toBeVisible();
 		// Check path encoding in both the handwritten schema read and the generated availability read.

@@ -1,6 +1,8 @@
 use std::{collections::BTreeMap, sync::atomic::Ordering};
 
-use labello_domain::{DailyActivityCounts, UserId, UtcActivityWindow, daily_activity_from_events};
+use labello_domain::{
+    DailyActivityCounts, ImageId, UserId, UtcActivityWindow, daily_activity_from_events,
+};
 
 use crate::{DatasetRepository, StorageError, StorageResult};
 
@@ -11,7 +13,34 @@ pub(super) struct CachedActivity {
     users: BTreeMap<UserId, DailyActivityCounts>,
 }
 
+#[derive(Debug)]
+pub(super) struct ImageActivity {
+    window: UtcActivityWindow,
+    users: std::sync::Arc<BTreeMap<UserId, DailyActivityCounts>>,
+}
+
 impl DatasetRepository {
+    async fn image_activity(
+        &self,
+        id: ImageId,
+        window: UtcActivityWindow,
+    ) -> StorageResult<std::sync::Arc<BTreeMap<UserId, DailyActivityCounts>>> {
+        let lock = self.image_lock(&id);
+        let _guard = lock.lock().await;
+        let events = self.load_events(&id).await?;
+        let state = labello_domain::rebuild_state(id.clone(), &events)?;
+        self.prime_inspection(&state, &events);
+        let users = std::sync::Arc::new(daily_activity_from_events(&events, window));
+        self.stats_cache.daily.lock().insert(
+            id,
+            ImageActivity {
+                window,
+                users: users.clone(),
+            },
+        );
+        Ok(users)
+    }
+
     pub async fn daily_activity(
         &self,
         user_id: &UserId,
@@ -27,30 +56,40 @@ impl DatasetRepository {
         {
             return Ok(cached.users.get(user_id).copied().unwrap_or_default());
         }
-        let metadata = self.load_dataset().await?;
-        let mut image_ids = metadata.images.keys().cloned();
+        let metadata = self.load_workflow_dataset().await?;
+        let mut users = BTreeMap::<UserId, DailyActivityCounts>::new();
+        let mut add = |counts: &BTreeMap<UserId, DailyActivityCounts>| {
+            for (user, counts) in counts {
+                let total = users.entry(user.clone()).or_default();
+                total.annotation_tasks_submitted += counts.annotation_tasks_submitted;
+                total.final_task_reviews += counts.final_task_reviews;
+            }
+        };
+        let mut missing = Vec::new();
+        {
+            let daily = self.stats_cache.daily.lock();
+            for id in metadata.images.keys() {
+                if let Some(row) = daily.get(id).filter(|row| row.window == window) {
+                    add(&row.users);
+                } else {
+                    missing.push(id.clone());
+                }
+            }
+        }
+        let mut image_ids = missing.into_iter();
         let mut workers = tokio::task::JoinSet::new();
         let scan = |image_id| {
             let repository = self.clone();
-            async move {
-                let events = repository.load_events(&image_id).await?;
-                labello_domain::rebuild_state(image_id, &events)?;
-                Ok::<_, StorageError>(daily_activity_from_events(&events, window))
-            }
+            async move { repository.image_activity(image_id, window).await }
         };
         for image_id in image_ids.by_ref().take(32) {
             workers.spawn(scan(image_id));
         }
-        let mut users = BTreeMap::<UserId, DailyActivityCounts>::new();
         while let Some(result) = workers.join_next().await {
             let image_counts = result.map_err(|error| {
                 StorageError::BackgroundTask(format!("daily activity worker failed: {error}"))
             })??;
-            for (user, counts) in image_counts {
-                let total = users.entry(user).or_default();
-                total.annotation_tasks_submitted += counts.annotation_tasks_submitted;
-                total.final_task_reviews += counts.final_task_reviews;
-            }
+            add(&image_counts);
             if let Some(image_id) = image_ids.next() {
                 workers.spawn(scan(image_id));
             }

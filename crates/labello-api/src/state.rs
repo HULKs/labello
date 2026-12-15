@@ -42,6 +42,7 @@ pub struct ApiState {
     pub(crate) ingest_workers: Arc<AsyncMutex<crate::ingest_workers::Workers>>,
     repositories: Arc<Mutex<BTreeMap<DatasetId, Arc<DatasetRepository>>>>,
     import_service: Option<Arc<ImportService>>,
+    pub(crate) inspection_warmup: Arc<AsyncMutex<BTreeMap<DatasetId, std::time::Instant>>>,
     pub(crate) inspection_marks: Arc<Mutex<InspectionMarks>>,
     pub(crate) previews: labello_storage::PreviewCache,
     export_service: Option<Arc<labello_storage::export::ExportService>>,
@@ -197,6 +198,7 @@ impl ApiState {
             server_store: ServerStore::new(&datasets_root),
             preferences: labello_storage::UserPreferencesStore::new(&datasets_root)
                 .with_change_feed(changes.clone()),
+            inspection_warmup: Default::default(),
             inspection_marks: Default::default(),
             previews: labello_storage::PreviewCache::new(
                 datasets_root.join(".labello-server/previews"),

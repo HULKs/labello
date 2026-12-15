@@ -32,6 +32,7 @@ pub struct InspectionQuery {
     pub offset: Option<u32>,
     pub seek: Option<String>,
     pub previews: bool,
+    pub layout: bool,
     pub limit: Option<u16>,
 }
 
@@ -44,6 +45,8 @@ pub struct InspectionTile {
     pub admin: Option<InspectionAdminColumns>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview: Option<InspectionPreview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumb_hash: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, Default)]
@@ -73,7 +76,7 @@ pub enum PreviewMark {
     },
 }
 
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InspectionNavigator {
     pub seek: String,
@@ -83,7 +86,7 @@ pub struct InspectionNavigator {
     pub aspect_ratios: Vec<f32>,
 }
 
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct InspectionGroup {
     pub start: u32,
     pub label: String,
