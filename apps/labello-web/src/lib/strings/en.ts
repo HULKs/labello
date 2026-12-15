@@ -2045,7 +2045,10 @@ const configurationErrors: Record<
 /** Account settings: shortcuts and preferences. */
 export const settings = {
 	theme: 'Color theme',
-	themeHelp: 'Applies immediately in this browser.',
+	themeHelp: 'Type to filter. Choosing a theme applies it immediately in this browser.',
+	themeFilter: 'Filter by name, light or dark',
+	themeList: 'Show color themes',
+	themeEmpty: 'No matching themes. Try another name.',
 	loadFailed: 'Couldn’t load your settings.',
 	retry: 'Try again',
 	work: 'Work',

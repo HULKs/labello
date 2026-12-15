@@ -13,9 +13,12 @@ code or this page, the code and this page apply.
 
 - Give the image and the current decision visual priority. Each work screen has
   one primary decision, at the bottom right at every width.
-- Graphite is the default. Settings also offers Touchline plum, Ember, Tidewater
-  and Floodlight in dark, and Paper and Porcelain in light. Use semantic tokens
-  for chrome. Completion gains contrast with its surface as work approaches done.
+- Graphite is the default. The other dark themes are Touchline plum, Ember,
+  Tidewater, Floodlight, Helix’s Autumn and Autumn Night, Gruvbox Dark Medium
+  and Catppuccin Frappé, Macchiato and Mocha. The light themes are Catppuccin
+  Latte, Paper and Porcelain. Filter by name or by light or dark in Settings.
+  Use semantic tokens for chrome. Completion gains contrast
+  with its surface as work approaches done.
   Keep annotation colors, glyphs and the black halo consistent across themes.
 - Show a state in the chrome with a shape and a word. On the image, state changes
   only the stroke form: solid, dashed, dotted or dash-dot. Draw class colors over

@@ -7,6 +7,13 @@
 		ember: 'Ember (dark)',
 		tidewater: 'Tidewater (dark)',
 		floodlight: 'Floodlight (dark)',
+		autumn: 'Autumn (dark)',
+		'autumn-night': 'Autumn Night (dark)',
+		'gruvbox-dark-medium': 'Gruvbox Dark Medium',
+		'catppuccin-frappe': 'Catppuccin Frappé (dark)',
+		'catppuccin-macchiato': 'Catppuccin Macchiato (dark)',
+		'catppuccin-mocha': 'Catppuccin Mocha (dark)',
+		'catppuccin-latte': 'Catppuccin Latte (light)',
 		paper: 'Paper (light)',
 		porcelain: 'Porcelain (light)'
 	};
