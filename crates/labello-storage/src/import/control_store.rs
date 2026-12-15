@@ -158,7 +158,9 @@ impl ImportControlStore {
         }
         let mut file = options.open(&temporary).await.with_path(&temporary)?;
         file.write_all(&bytes).await.with_path(&temporary)?;
-        file.sync_all().await.with_path(&temporary)?;
+        crate::fsjson::flush_and_sync(&mut file)
+            .await
+            .with_path(&temporary)?;
         drop(file);
         crate::fsjson::publish_file_with_sync(temporary, path, notice, self.sync_directory).await
     }

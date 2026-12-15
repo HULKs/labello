@@ -150,3 +150,152 @@ async fn capture_compares_committed_focus_windows_even_without_contributors() {
     capture(&candidate);
     assert!(!compare());
 }
+
+// A single ambiguous pose keeps work publication pending until map-plan.
+#[cfg(target_os = "linux")]
+fn prepare_mapping(root: &Path, plan: &Path, history_path: &Path, history: &[u8]) {
+    let mut config: DatasetConfig =
+        toml::from_str(include_str!("fixtures/dataset-pose-v4.toml")).unwrap();
+    config.schema_version = 3;
+    config.pose_templates.clear();
+    config.label_classes.push(labello_domain::LabelClass {
+        class_id: "animal".into(),
+        name: "Animal".into(),
+        color: "#ffffff".into(),
+        description: None,
+    });
+    fs::create_dir_all(root.join("images")).unwrap();
+    fs::write(
+        root.join("labello.dataset.toml"),
+        toml::to_string(&config).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("images-index.json"),
+        serde_json::to_vec(&ImagesIndex::default()).unwrap(),
+    )
+    .unwrap();
+    let mut pose: labello_domain::EventLogEntry = serde_json::from_str(
+        include_str!("../../labello-domain/tests/fixtures/pose-v4.jsonl")
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    pose.schema_version = 3;
+    pose.pose = None;
+    let events = include_str!("../../labello-domain/tests/fixtures/mixed-events.jsonl");
+    fs::create_dir_all(root.join("annotations/img_1")).unwrap();
+    fs::write(
+        root.join("annotations/img_1/events.jsonl"),
+        format!("{events}{}\n", serde_json::to_string(&pose).unwrap()),
+    )
+    .unwrap();
+    fs::create_dir_all(root.join(history_path.parent().unwrap())).unwrap();
+    fs::write(root.join(history_path), history).unwrap();
+    let upgraded = Command::new(env!("CARGO_BIN_EXE_labello-upgrade"))
+        .arg("upgrade")
+        .arg(root)
+        .output()
+        .unwrap();
+    assert!(upgraded.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&upgraded.stdout).unwrap();
+    fs::write(
+        plan,
+        serde_json::json!([{"task":"pose","image":"img_1","revision":report["target_revisions"]["pose"]}])
+            .to_string(),
+    )
+    .unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn short_writes_preserve_the_last_checkpoint_and_event_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let operator = env!("CARGO_BIN_EXE_labello-upgrade");
+    let plan = dir.path().join("plan.json");
+    let history = include_bytes!("../../labello-domain/tests/fixtures/browser-reported.jsonl");
+    let first: labello_domain::EventLogEntry =
+        serde_json::from_slice(history.split(|b| *b == b'\n').next().unwrap()).unwrap();
+    let history_path = Path::new("annotations")
+        .join(first.image_id.as_str())
+        .join("events.jsonl");
+    let journal = Path::new(".labello/migrations/schema-v3-to-v4/journal.json");
+
+    let source = dir.path().join("source");
+    prepare_mapping(&source, &plan, &history_path, history);
+    let run = |root: &Path| {
+        let status = Command::new(operator)
+            .arg("map-plan")
+            .arg(root)
+            .arg(&plan)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        fs::read(root.join(journal)).unwrap()
+    };
+    let copy = |name: &str| {
+        let copy = dir.path().join(name);
+        assert!(
+            Command::new("cp")
+                .arg("-R")
+                .arg(&source)
+                .arg(&copy)
+                .status()
+                .unwrap()
+                .success()
+        );
+        copy
+    };
+    let original = fs::read(source.join(journal)).unwrap();
+    let good = copy("good");
+    let expected = run(&good);
+    assert!(expected.len() < history.len());
+    for (stage, limit) in [
+        ("seal", original.len()),
+        ("work", expected.len() - 1),
+        ("events", history.len() - 1),
+    ] {
+        let root = copy(stage);
+        // Restrict only this operator. Turn SIGXFSZ into a returned write error.
+        let failed = Command::new("env")
+            .args(["--ignore-signal=XFSZ", "prlimit"])
+            .arg(format!("--fsize={limit}"))
+            .arg("--")
+            .arg(operator)
+            .arg("map-plan")
+            .arg(&root)
+            .arg(&plan)
+            .output()
+            .unwrap();
+        assert_eq!(failed.status.code(), Some(1), "{stage}");
+        assert!(
+            String::from_utf8_lossy(&failed.stderr).contains("FileTooLarge"),
+            "{stage}"
+        );
+        let bytes = fs::read(root.join(journal)).unwrap();
+        let checkpoint: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(checkpoint["phase"], "Verified");
+        if stage == "seal" {
+            assert!(
+                bytes == original,
+                "failed seal replaced the original journal"
+            );
+        } else if stage == "work" {
+            assert!(checkpoint["mappings"]["pose"]["img_1"].is_object());
+            assert!(checkpoint["work"].is_null());
+        } else {
+            assert_eq!(checkpoint["work"]["complete"], false);
+        }
+        assert!(
+            fs::read(root.join(&history_path)).unwrap() == history.as_slice(),
+            "{stage} replaced historical data"
+        );
+        assert!(run(&root) == expected, "{stage} retry changed the journal");
+        assert!(
+            fs::read(root.join(&history_path)).unwrap()
+                == fs::read(good.join(&history_path)).unwrap(),
+            "{stage} retry changed history"
+        );
+    }
+}

@@ -156,9 +156,11 @@ containing mouse bindings.
 ## Write and transaction boundaries
 
 IDs and relative paths are validated before filesystem access. Dataset
-repository JSON/TOML replacement writes use a temporary file, file sync, atomic
-rename, and directory sync where required by the operation. Event mutation
-transactions:
+repository JSON/TOML and event log replacements use a temporary file. The
+writer flushes pending writes and syncs the file before atomic rename. If
+either step fails, the previous file remains in place. Directory sync follows
+rename where required by the operation. Event mutation transactions follow
+this sequence.
 
 ```text
 load and authorize
