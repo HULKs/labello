@@ -641,3 +641,38 @@ async fn warming_populates_verified_hashes_and_reserves_foreground_capacity() {
     );
     assert_eq!(single.generations(), 0);
 }
+
+#[tokio::test]
+async fn cold_grid_hashes_wait_for_a_busy_thumbnail_and_verify_even_memory_hits() {
+    let f = Fixture::new(340, 255, PreviewConfig::default());
+    let lane = f
+        .cache
+        .inner
+        .thumbnail_workers
+        .clone()
+        .acquire_owned()
+        .await
+        .unwrap();
+    let prepare = async || {
+        f.cache
+            .prepare_thumb_hashes(&f.repo, vec![f.record.clone()])
+            .await
+    };
+    let pending = prepare();
+    tokio::pin!(pending);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(10), &mut pending)
+            .await
+            .is_err()
+    );
+    drop(lane);
+    let hashes = pending.await;
+    assert!(thumbhash::thumb_hash_to_rgba(&hashes["image"]).is_ok());
+    assert_eq!(f.generations(), 0);
+    assert_eq!(prepare().await, hashes);
+    let source = f.repo.root().join("source.png");
+    let mut bytes = fs::read(&source).unwrap();
+    bytes[10] ^= 1;
+    fs::write(source, bytes).unwrap();
+    assert!(prepare().await.is_empty());
+}

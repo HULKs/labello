@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { devicePixelRatio } from 'svelte/reactivity/window';
-	import { drawPlaceholder, placeholderColor, rasterize } from '#lib/inspect/preview.js';
+	import Placeholder from './Placeholder.svelte';
+	import { rasterize } from '#lib/inspect/preview.js';
 	import type { InspectionTile } from '#lib/api/contract.js';
 	import type { RendererPalette } from '#lib/design/palette.js';
 	import type { ThumbnailState } from '#lib/inspect/thumbnails.svelte.js';
@@ -19,22 +20,16 @@
 		showMarks: boolean;
 		thumbnail: ThumbnailState | undefined;
 		preview: InspectionTile['preview'];
-		thumbHash?: InspectionTile['thumbHash'];
+		thumbHash?: number[] | Uint8Array;
 		palette: RendererPalette;
 	} = $props();
 	let image = $state<HTMLImageElement>();
 	let bounds = $state<DOMRectReadOnly>();
 	let overlay = $state<HTMLCanvasElement>();
-	let placeholder = $state<HTMLCanvasElement>();
 	let loadedUrl = $state<string>();
 	let failedUrl = $state<string>();
 	const url = $derived(thumbnail?.kind === 'ready' ? thumbnail.url : undefined);
 	const loaded = $derived(!!url && url === loadedUrl);
-	const hash = $derived(thumbHash ?? preview?.thumbHash);
-	$effect(() => {
-		if (!hash?.length || !placeholder) return;
-		return drawPlaceholder(placeholder, hash, visible);
-	});
 	$effect(() => {
 		if (overlay && image && loaded && preview && bounds)
 			rasterize(overlay, image, preview, palette, bounds, devicePixelRatio.current ?? 1);
@@ -48,19 +43,7 @@
 	</span>
 {:else}
 	{#if !loaded}
-		<span
-			aria-hidden="true"
-			class="absolute inset-0 bg-lb-edge/40"
-			style:background-color={hash?.length ? placeholderColor(hash) : undefined}
-		></span>
-		{#if hash?.length}
-			<canvas
-				aria-hidden="true"
-				bind:this={placeholder}
-				data-testid="thumbhash"
-				class="absolute inset-0 size-full"
-			></canvas>
-		{/if}
+		<Placeholder hash={thumbHash} {visible} />
 	{/if}
 	{#if url}
 		<img
@@ -71,6 +54,7 @@
 			onload={() => (loadedUrl = image?.currentSrc)}
 			onerror={() => (failedUrl = image?.src)}
 			class="absolute inset-0 size-full object-contain"
+			class:bg-lb-raised={loaded}
 		/>
 		{#if loaded && showMarks && preview?.marks.length}
 			<canvas

@@ -335,14 +335,22 @@ are busy and is disabled with a single worker. It uses the normal preview
 cache and source verification. Layout requests wait up to 40 ms for optional
 hashes, then the browser can fetch marks and thumbnail bytes independently.
 
-Thumbnail generation or a verified disk hit also produces an in-memory
-ThumbHash, bounded by the preview entry limit. Inspect includes available
-hashes only when a background worker is free and the sources can be verified
-within a 16 MiB source budget per page. While waiting for the first layout,
-Inspect fills the viewport with a grid of estimated proportions. Once
-the layout arrives, tiles use the actual image dimensions. Cold or busy
-reads can show neutral tiles until the thumbnails arrive. The viewer can preload the previous and
-next Data Saver previews after the current image has loaded.
+Inspect fills the viewport with a neutral grid until the real aspect ratios
+arrive. Layout and mark reads can include cached ThumbHashes within a 16 MiB
+source budget per page. A separate pass prepares hashes for the whole
+filtered order, one request at a time. It prioritizes visible tiles in groups
+of eight, then requests up to 64 at a time in the background. Each original
+is verified even on cache hits. On a cold cache this can read and decode the
+entire result set. The server releases the thumbnail worker between images
+and keeps at most four hashes per configured preview entry in memory.
+
+The tab keeps 32 bytes per position plus block bookkeeping. Only rendered
+tiles decode these bytes into pixels. Scrolling can therefore display a hash
+even before its catalog page returns. Unavailable hashes leave the same
+neutral background until the thumbnail loads. Leaving the grid, changing
+accounts or replacing the result order cancels the pass and drops its data.
+The viewer can preload the previous and next Data Saver previews after the
+current image has loaded.
 
 ## Login and session recovery
 

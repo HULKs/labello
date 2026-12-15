@@ -4,14 +4,14 @@ import type { InspectionTile } from '#lib/api/contract.js';
 import { defaultClassColors, type RendererPalette } from '#lib/design/palette.js';
 
 // Paint the average color without waiting for a frame or a full decode.
-export function placeholderColor(hash: number[]) {
+export function placeholderColor(hash: number[] | Uint8Array) {
 	const { r, g, b, a } = thumbHashToAverageRGBA(hash);
 	return `rgb(${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)} / ${a})`;
 }
 
 // Spend a bounded part of each frame on visible tiles before overscan. Retain
 // decoded pixels only as long as their catalog page owns the hash.
-const decoded = new WeakMap<number[], ImageData>();
+const decoded = new WeakMap<number[] | Uint8Array, ImageData>();
 const visible = new Set<() => void>();
 const around = new Set<() => void>();
 let frame: number | undefined;
@@ -30,7 +30,11 @@ function paint() {
 	frame = undefined;
 }
 
-export function drawPlaceholder(canvas: HTMLCanvasElement, hash: number[], priority: boolean) {
+export function drawPlaceholder(
+	canvas: HTMLCanvasElement,
+	hash: number[] | Uint8Array,
+	priority: boolean
+) {
 	const draw = () => {
 		let pixels = decoded.get(hash);
 		if (!pixels) {

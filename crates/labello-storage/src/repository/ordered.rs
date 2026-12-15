@@ -357,7 +357,8 @@ impl DatasetRepository {
         let navigator = std::mem::take(&mut query.navigator);
         let previews = std::mem::take(&mut query.previews);
         let layout = std::mem::take(&mut query.layout);
-        if (layout && (previews || !navigator))
+        // A seek-bound layout read fills missing placeholders, without another directory.
+        if (layout && (previews || (!navigator && seek.is_none())))
             || offset.is_some() != seek.is_some()
             || (offset.is_some() && (cursor.is_some() || navigator))
             || (locate.is_some() && !navigator)

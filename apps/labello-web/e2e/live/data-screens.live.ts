@@ -704,6 +704,58 @@ test('Inspect fills the viewport with a schematic until the one-image layout arr
 	await expect(sketch).toHaveCount(0);
 });
 
+test('Inspect preloads offscreen hashes before the next tile page or thumbnail arrives', async ({
+	page
+}) => {
+	await signIn(page);
+	const datasetId = uniqueDataset('inspect-hashes');
+	await seedDataset(page, datasetId, 60);
+	const marks = Promise.withResolvers<void>();
+	const thumbnails = Promise.withResolvers<void>();
+	await page.route('**/inspect?*', async (route) => {
+		const query = new URL(route.request().url()).searchParams;
+		if (query.get('previews') === 'true' && Number(query.get('offset')) >= 50) await marks.promise;
+		await route.continue();
+	});
+	await page.route('**/encoded-preview?profile=thumbnail_v1', async (route) => {
+		await thumbnails.promise;
+		await route.continue();
+	});
+	const results = page.getByTestId('inspect-results');
+	const last = results.locator('[aria-posinset="60"]');
+	try {
+		const preloaded = page.waitForResponse((response) => {
+			const url = new URL(response.url());
+			const query = url.searchParams;
+			return (
+				url.pathname.endsWith('/inspect') &&
+				query.get('layout') === 'true' &&
+				query.has('seek') &&
+				Number(query.get('offset')) + Number(query.get('limit')) === 60
+			);
+		});
+		await page.goto(`/datasets/${datasetId}/inspect`);
+		await preloaded;
+		await results.evaluate((node) => {
+			node.scrollTop = node.scrollHeight;
+		});
+		await expect(last.getByTestId('thumbhash')).toBeVisible();
+		await expect(last.getByRole('link')).toHaveCount(0);
+		await expect
+			.poll(() => last.getByTestId('thumbhash').evaluate((node: HTMLCanvasElement) => node.width))
+			.toBeLessThanOrEqual(32);
+		marks.resolve();
+		await expect(last.getByRole('link')).toBeVisible();
+		await expect(last.getByTestId('thumbhash')).toBeVisible();
+		await expect(last.locator('img')).toHaveCount(0);
+	} finally {
+		marks.resolve();
+		thumbnails.resolve();
+	}
+	await expect(last.locator('img')).toBeVisible();
+	await expect(last.getByTestId('thumbhash')).toHaveCount(0);
+});
+
 test('Inspect paints a cached ThumbHash while thumbnail bytes are held back', async ({ page }) => {
 	await signIn(page);
 	const datasetId = 'inspect-placeholder';

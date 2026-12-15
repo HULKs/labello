@@ -44,6 +44,9 @@ export class InspectWindow {
 		this.retainPages = Math.max(2, options.retainPages ?? 8);
 		this.#onRestart = options.onRestart;
 	}
+	get generation() {
+		return this.#generation;
+	}
 	tile(index: number) {
 		return this.pages.get(Math.floor(index / this.pageSize))?.[index % this.pageSize];
 	}

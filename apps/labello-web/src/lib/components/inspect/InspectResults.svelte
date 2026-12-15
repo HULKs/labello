@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tick, untrack, type Snippet } from 'svelte';
 	import type { InspectionTile, InspectionSort } from '#lib/api/contract.js';
+	import type { InspectHashes } from '#lib/inspect/hashes.svelte.js';
 	import type { ThumbnailLoader } from '#lib/inspect/thumbnails.svelte.js';
 	import type { InspectView } from '#lib/inspect/filters.js';
 	import type { InspectWindow } from '#lib/inspect/window.svelte.js';
@@ -10,8 +11,10 @@
 	import { cn } from '#lib/utils.js';
 	import Scrubber from './Scrubber.svelte';
 	import Preview from './Preview.svelte';
+	import Placeholder from './Placeholder.svelte';
 	let {
 		thumbnails,
+		hashes,
 		win,
 		view,
 		selected,
@@ -32,6 +35,7 @@
 		onrestore
 	}: {
 		thumbnails: ThumbnailLoader;
+		hashes?: InspectHashes;
 		win: InspectWindow;
 		view: InspectView;
 		selected: string | undefined;
@@ -98,6 +102,7 @@
 	const inset = $derived(wideTable ? 16 + header : header ? 0 : padding);
 	const first = $derived(layout.at(scrollTop + header - inset));
 	const last = $derived(layout.at(scrollTop + height - inset, true));
+	$effect(() => hashes?.prioritize(first, last));
 	const start = $derived(layout.at(scrollTop - inset - 2 * rowHeight));
 	const end = $derived(layout.at(scrollTop + height - inset + 2 * rowHeight, true));
 	const indexes = $derived(
@@ -340,7 +345,7 @@
 								class={cn(
 									'group relative flex size-full flex-col overflow-hidden',
 									view === 'grid'
-										? 'grid-tile bg-lb-raised'
+										? 'grid-tile'
 										: 'justify-center rounded-[3px] border-b border-lb-rule px-2 focus-inset',
 									view !== 'grid' && selected === tile.imageId && 'ring-2 ring-lb-signal'
 								)}
@@ -353,7 +358,7 @@
 											visible={index >= first && index <= last}
 											thumbnail={thumbnails.states.get(tile.imageId)}
 											preview={tile.preview}
-											thumbHash={tile.thumbHash}
+											thumbHash={tile.thumbHash ?? tile.preview?.thumbHash ?? hashes?.at(index)}
 											{showMarks}
 											{palette}
 										/>
@@ -366,6 +371,8 @@
 									</span>
 								{/if}
 							</a>
+						{:else if view === 'grid'}
+							<Placeholder hash={hashes?.at(index)} visible={index >= first && index <= last} />
 						{:else}<span aria-hidden="true" class="block size-full rounded-[3px] bg-lb-edge/40"
 							></span>{/if}
 					</li>

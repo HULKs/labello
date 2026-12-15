@@ -45,6 +45,16 @@ async fn ordered_inspection_roles_filters_and_pinned_timeline() {
     assert!(read(&format!("{layout}&previews=true"), member).await.0.is_client_error());
     assert!(read(&format!("{path}?layout=true"), member).await.0.is_client_error());
     let seek = grid["navigator"]["seek"].as_str().unwrap();
+    let hashes = format!("{path}?offset=1&seek={seek}&layout=true&limit=1");
+    assert_ne!(read(&hashes, "outsider").await.0, StatusCode::OK);
+    let (status, warmed) = read(&hashes, member).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(warmed["generation"], grid["generation"]);
+    assert_eq!(warmed["items"][0]["imageId"], grid["items"][1]["imageId"]);
+    assert!(warmed["items"][0]["thumbHash"].as_array().unwrap().len() >= 5);
+    assert!(warmed["items"][0]["preview"].is_null());
+    assert!(warmed["navigator"].is_null());
+    assert_eq!(read(&format!("{hashes}&descending=true"), member).await.0, StatusCode::CONFLICT);
     let marks = format!("{path}?offset=0&seek={seek}&previews=true");
     let (status, marked) = read(&marks, member).await;
     assert_eq!(status, StatusCode::OK, "{marked}");

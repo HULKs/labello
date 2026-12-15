@@ -104,15 +104,34 @@ pub(super) async fn list(
     ensure_any_dataset_role(&metadata, &actor)?;
     let previews = query.previews;
     let layout = query.layout;
+    let placeholders = layout && query.seek.is_some();
     let query_workflow = query.workflow.clone();
     let query_class = query.class.clone();
     let mut page = repo
         .ordered_inspection(
             &metadata,
             query,
-            has_dataset_role(&metadata, &actor.user_id, &DatasetRole::DataAdmin),
+            !placeholders && has_dataset_role(&metadata, &actor.user_id, &DatasetRole::DataAdmin),
         )
         .await?;
+    if placeholders {
+        let mut records = Vec::with_capacity(page.items.len());
+        for tile in &page.items {
+            records.push(
+                repo.load_image_record(&ImageId::from(tile.image_id.clone()))
+                    .await?,
+            );
+        }
+        drop(_guard);
+        let mut hashes = state.previews.prepare_thumb_hashes(&repo, records).await;
+        let (_guard, current) = config_for_path(&repo, &dataset).await?;
+        ensure_any_dataset_role(&current, &actor_from_headers(&state, &headers)?)?;
+        repo.check_inspection_generation(&page.generation).await?;
+        for tile in &mut page.items {
+            tile.thumb_hash = hashes.remove(&tile.image_id);
+        }
+        return Ok(Json(page));
+    }
     if layout {
         // Geometry is independent of marks. Do not let a slow source volume
         // hold up the first paint while verifying optional placeholders.
