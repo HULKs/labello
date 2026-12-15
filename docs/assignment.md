@@ -230,6 +230,22 @@ The default is no cap.
 Claims revalidate eligibility under the image lock. Event publication invalidates
 cached opportunities. Cached results expire at the earliest live lease deadline.
 
+For images without active assignments, the repository shares annotation
+preparation, pass and ranking inputs across workers. An event discards that
+image's row. A change to scheduling inputs such as task order, roles, model
+configuration or visibility causes the next scan to rebuild affected rows.
+Removing an image drops its row from the catalog.
+
+The workflow picker checks pass availability without ranking suggestions.
+It can reuse a ranked response for the same worker and generation. A picker
+response cannot supply rankings. Both respect grant changes and lease expiry.
+
+Each ranked scan applies the current worker's review obligations, the Overview
+cap, the team priority order and the oldest-first turn before choosing the
+eight-image sample for each pass. The counts cover all eligible images.
+Images with active assignments use the full lease checks. Review eligibility
+and historical focus scoring bypass the shared annotation rows.
+
 ## Return completed work from Inspect
 
 Any dataset member may inspect indexed images without claiming an assignment.

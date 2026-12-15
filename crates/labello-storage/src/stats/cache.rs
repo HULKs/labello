@@ -18,6 +18,8 @@ pub(crate) struct StatsCache {
     pub(super) images: parking_lot::Mutex<
         BTreeMap<labello_domain::ImageId, std::sync::Arc<super::scan::ImageContribution>>,
     >,
+    pub(super) daily:
+        parking_lot::Mutex<BTreeMap<labello_domain::ImageId, super::activity::ImageActivity>>,
     pub(super) generation: AtomicU64,
     pub(super) value: Mutex<Option<CachedStats>>,
     pub(super) activity: Mutex<Option<super::activity::CachedActivity>>,
@@ -36,6 +38,7 @@ pub(crate) struct StatsCache {
 impl StatsCache {
     pub(crate) fn invalidate_image(&self, image: &labello_domain::ImageId) {
         self.images.lock().remove(image);
+        self.daily.lock().remove(image);
         self.invalidate();
     }
 
@@ -44,6 +47,7 @@ impl StatsCache {
         images: &std::collections::BTreeSet<labello_domain::ImageId>,
     ) {
         self.images.lock().retain(|image, _| images.contains(image));
+        self.daily.lock().retain(|image, _| images.contains(image));
         self.invalidate();
     }
 

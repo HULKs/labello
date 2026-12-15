@@ -4,6 +4,7 @@
 	import ChartIcon from '@lucide/svelte/icons/chart-column';
 	import MenuIcon from '@lucide/svelte/icons/menu';
 	import SearchIcon from '@lucide/svelte/icons/search';
+	import { usePreloadWork } from '#lib/navigation/preload.js';
 	import { useShell } from '#lib/app-context.js';
 	import { openableDestinations, routeNeed, type Destination } from '#lib/navigation/access.js';
 	import { destinationPath } from '#lib/navigation/paths.js';
@@ -21,6 +22,7 @@
 	import WorkspaceStreak from './WorkspaceStreak.svelte';
 
 	const shell = useShell();
+	const preload = usePreloadWork();
 
 	const signedIn = $derived(shell.session?.kind === 'signedIn' ? shell.session.info : undefined);
 	const need = $derived(routeNeed(page.route.id, page.params));
@@ -88,6 +90,8 @@
 				{#each nav as destination (destination)}
 					<a
 						href={href(destination)}
+						onpointerenter={() => preload(dataset?.datasetId, destination)}
+						onfocus={() => preload(dataset?.datasetId, destination)}
 						class={cn(
 							'-mb-px flex items-center border-b-2 px-3 text-base font-semibold transition-colors duration-(--lb-dur-1) md:px-3.5',
 							current === destination

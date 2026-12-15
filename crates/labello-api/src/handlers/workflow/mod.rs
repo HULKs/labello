@@ -314,6 +314,7 @@ pub(crate) async fn current_user_activity(
     for _ in 0..2 {
         let window = labello_domain::UtcActivityWindow::containing(labello_domain::now());
         let counts = repo.daily_activity(&actor.user_id, window).await?;
+        inspection::warm_grid(&state, &dataset_id, repo.clone());
         let stats = repo.statistics_snapshot().await?;
         let sampled_at = labello_domain::now();
         if window.contains(sampled_at) {

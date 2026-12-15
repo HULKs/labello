@@ -1,3 +1,4 @@
+use futures::{StreamExt, TryStreamExt, stream};
 use labello_contract::WorkPass;
 use labello_domain::{
     AssignmentKind, EventLogEntry, EventPayload, FocusWindow, QueueYield, TaskId, TaskOutcome,
@@ -183,21 +184,23 @@ impl DatasetRepository {
             0,
         )
         .expect("current UTC interval is representable");
-        let metadata = self.load_dataset().await?;
-        let mut states = Vec::with_capacity(metadata.images.len());
-        for image in metadata.images.keys() {
-            let events = self.load_events(image).await?;
-            let cut = events
-                .iter()
-                .position(|event| event.timestamp >= interval_start)
-                .unwrap_or(events.len());
-            states.push(std::sync::Arc::new(rebuild_state(
-                image.clone(),
-                &events[..cut],
-            )?));
-        }
+        let metadata = self.load_workflow_dataset().await?;
+        // Bound in-flight reads and retain catalog order for the historical
+        // ranking. Live projections can include events past the cutoff.
+        let mut states: Vec<_> = stream::iter(metadata.images.keys().cloned())
+            .map(|image| async move {
+                let events = self.load_events(&image).await?;
+                let cut = events
+                    .iter()
+                    .position(|event| event.timestamp >= interval_start)
+                    .unwrap_or(events.len());
+                Ok::<_, StorageError>(std::sync::Arc::new(rebuild_state(image, &events[..cut])?))
+            })
+            .buffered(16)
+            .try_collect()
+            .await?;
         let queues = self
-            .queues_at(
+            .queues_at::<true>(
                 &metadata,
                 &mut states,
                 AssignmentKind::Annotation,

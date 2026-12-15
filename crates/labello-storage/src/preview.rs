@@ -144,15 +144,17 @@ struct Inner {
 }
 
 impl Inner {
-    fn remember_hash(&self, key: &str, image: image::DynamicImage) {
+    fn remember_hash(&self, key: &str, image: image::DynamicImage) -> Vec<u8> {
         let small = image.thumbnail(32, 32).into_rgba8();
         let hash =
             thumbhash::rgba_to_thumb_hash(small.width() as usize, small.height() as usize, &small);
         let mut hashes = self.hashes.lock();
-        if hashes.len() >= self.config.cache_entries {
+        // Keep compact hashes beyond the much larger WebP working set.
+        if hashes.len() >= self.config.cache_entries * 4 {
             hashes.pop_first();
         }
-        hashes.insert(key.to_owned(), hash);
+        hashes.insert(key.to_owned(), hash.clone());
+        hash
     }
 }
 
@@ -271,6 +273,7 @@ impl PreviewCache {
                     webp,
                 };
                 if thumbnail
+                    && !inner.hashes.lock().contains_key(&key)
                     && let Some(pixels) =
                         image::RgbaImage::from_raw(rgba.width, rgba.height, rgba.rgba)
                 {
@@ -290,6 +293,87 @@ impl PreviewCache {
         .map_err(|_| PreviewError::Encode)?
     }
 
+    /// Populate one thumbnail and its hash using the same codec, source
+    /// verification, single-flight and quota limits as a foreground request.
+    /// Drop speculative work immediately if a gallery or editor needs capacity.
+    pub async fn warm_thumbnail(&self, repo: &DatasetRepository, record: &ImageRecord) -> bool {
+        let inner = &self.inner;
+        if inner.workers.available_permits() < 2
+            || inner.thumbnail_requests.available_permits() != inner.config.workers * 16
+            || inner.thumbnail_workers.available_permits() == 0
+        {
+            return false;
+        }
+        let profile = PreviewProfile::ThumbnailV1;
+        if !inner
+            .hashes
+            .lock()
+            .contains_key(&cache_key(repo, record, profile))
+        {
+            let _ = self.get(repo, record, profile).await;
+        }
+        true
+    }
+
+    /// Fill a seek-bound page without encoding WebPs. Yield the thumbnail lane
+    /// after every source so an editor or scrolling grid never waits for a page.
+    pub async fn prepare_thumb_hashes(
+        &self,
+        repo: &DatasetRepository,
+        records: Vec<ImageRecord>,
+    ) -> BTreeMap<String, Vec<u8>> {
+        let mut hashes = BTreeMap::new();
+        for record in records.into_iter().take(100) {
+            let Ok(admission) = self.admit(true) else {
+                break;
+            };
+            let Ok(background) = self.inner.thumbnail_workers.clone().acquire_owned().await else {
+                break;
+            };
+            let Ok(worker) = self.worker().await else {
+                break;
+            };
+            let root = repo.root().to_path_buf();
+            let profile = PreviewProfile::ThumbnailV1;
+            let key = cache_key(repo, &record, profile);
+            let inner = self.inner.clone();
+            let hash = tokio::task::spawn_blocking(move || {
+                let _permits = (admission, background, worker);
+                let source = codec::source_bytes(&root, &record, &inner.config).ok()?;
+                let hit = inner.hashes.lock().get(&key).cloned();
+                let hash = hit.or_else(|| {
+                    // After restart a verified disk thumbnail can spare a full source decode.
+                    let cached = inner
+                        .disk
+                        .lock()
+                        .ok()?
+                        .read(&inner.root, &key, profile, &record)
+                        .ok()
+                        .flatten();
+                    let image = cached
+                        .and_then(|preview| {
+                            image::load_from_memory_with_format(
+                                &preview.webp,
+                                image::ImageFormat::WebP,
+                            )
+                            .ok()
+                        })
+                        .or_else(|| {
+                            let decoder = codec::decoder(&source, &record, &inner.config).ok()?;
+                            image::DynamicImage::from_decoder(decoder).ok()
+                        })?;
+                    Some(inner.remember_hash(&key, image))
+                })?;
+                Some((record.image_id.to_string(), hash))
+            })
+            .await;
+            if let Ok(Some((id, hash))) = hash {
+                hashes.insert(id, hash);
+            }
+        }
+        hashes
+    }
+
     /// Never queue the catalog behind image decoding. Recheck source identity
     /// even for placeholders, with a separate per-page read budget.
     pub async fn cached_thumb_hashes(
@@ -297,7 +381,7 @@ impl PreviewCache {
         repo: &DatasetRepository,
         records: &[ImageRecord],
     ) -> BTreeMap<String, Vec<u8>> {
-        let mut budget = 16 * 1024 * 1024;
+        let mut budget = 16_u64 * 1024 * 1024;
         let mut hits = Vec::new();
         for record in records.iter().take(100) {
             if record.byte_size > budget {

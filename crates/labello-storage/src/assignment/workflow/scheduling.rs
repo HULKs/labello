@@ -27,13 +27,15 @@ pub(super) struct ImageWork {
 
 #[derive(Debug)]
 pub(in crate::assignment) struct CachedWork {
-    config: blake3::Hash,
+    pub(super) ranked: bool,
+    pub(super) annotation: Option<super::availability::AnnotationRow>,
+    pub(super) config: blake3::Hash,
     facts: Option<(TeamKey, bool)>,
 }
 
 pub(super) struct Schedule<'a> {
-    metadata: &'a DatasetMetadata,
-    config: blake3::Hash,
+    pub(super) metadata: &'a DatasetMetadata,
+    pub(super) config: blake3::Hash,
     tasks: Vec<(&'a TaskDefinition, Option<String>)>,
     reviewers: BTreeSet<UserId>,
     leading: BTreeSet<(TeamKey, ImageId)>,
@@ -65,6 +67,17 @@ impl Priority {
             rank.remaining_items = rank.remaining_items.saturating_mul(2);
         }
         rank
+    }
+}
+
+impl CachedWork {
+    pub(super) fn picker(config: blake3::Hash) -> Self {
+        Self {
+            config,
+            ranked: false,
+            annotation: None,
+            facts: None,
+        }
     }
 }
 
@@ -137,7 +150,7 @@ impl<'a> Schedule<'a> {
             p.schedule
                 .lock()
                 .as_ref()
-                .filter(|entry| entry.config == self.config)
+                .filter(|entry| entry.ranked && entry.config == self.config)
                 .map(|entry| entry.facts)
         });
         let facts = if let Some(facts) = cached {
@@ -146,6 +159,8 @@ impl<'a> Schedule<'a> {
             let facts = self.facts(repo, state).await?;
             if let Some(projection) = projection {
                 *projection.schedule.lock() = Some(CachedWork {
+                    ranked: true,
+                    annotation: None,
                     config: self.config,
                     facts,
                 });

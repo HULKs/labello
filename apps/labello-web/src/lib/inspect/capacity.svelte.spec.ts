@@ -103,3 +103,29 @@ it('retains the viewport pages after crossing a 100,000-image catalog in Chromiu
 	thumbnails.dispose();
 	expect(thumbnails.cached).toBe(0);
 });
+
+it('keeps the schematic fill until a hash or thumbnail supplies color', async () => {
+	const win = new InspectWindow(() =>
+		Promise.resolve({ ok: false, failure: { kind: 'unreachable' } })
+	);
+	const thumbnails = new ThumbnailLoader();
+	const { container } = await render(InspectResults, {
+		railWidth: 24,
+		thumbnails,
+		win,
+		view: 'grid',
+		selected: undefined,
+		hrefFor: (id) => `?image=${id}`,
+		onopen: () => {},
+		class: 'h-[600px] w-[800px]'
+	});
+	const sketch = container.querySelector('[data-testid="inspect-skeleton"] span')!;
+	const color = getComputedStyle(sketch).backgroundColor;
+	win.pages.set(0, [{ imageId: 'first', fileName: 'first.png' }]);
+	win.total = 1;
+	await frame();
+	const link = container.querySelector('a')!;
+	const fill = link.querySelector('span[aria-hidden]')!;
+	expect(getComputedStyle(fill).backgroundColor).toBe(color);
+	expect(getComputedStyle(link).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+});

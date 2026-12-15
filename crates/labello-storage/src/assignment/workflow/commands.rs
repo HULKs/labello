@@ -508,7 +508,7 @@ impl DatasetRepository {
         self.ensure_artifact_migration().await?;
         let _config = self.review_config_lock.read().await;
         let _admission = self.assignment_claim_lock.lock().await;
-        let metadata = self.load_dataset().await?;
+        let metadata = self.load_workflow_dataset().await?;
         let role = role_for_kind(&target.kind);
         require_role(
             &metadata.role_assignments,
@@ -1403,7 +1403,7 @@ impl DatasetRepository {
         self.ensure_artifact_migration().await?;
         let _config = self.review_config_lock.read().await;
         let _admission = self.assignment_claim_lock.lock().await;
-        let metadata = self.load_dataset().await?;
+        let metadata = self.load_workflow_dataset().await?;
         require_role(
             &metadata.role_assignments,
             &metadata.dataset_id,

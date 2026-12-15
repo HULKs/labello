@@ -27,9 +27,12 @@ async function seedTimeline(page: Page, variant: 'narrow' | 'edge' | 'short') {
 					navigator: null
 				});
 			}
+			// Geometry arrives on the navigator. The separate preview read
+			// carries marks, and a resync probe carries neither.
+			if (fixture === 'narrow' && data.navigator)
+				data.navigator.aspectRatios = data.items.map((_, i) => (i === 1 ? 0.05 : 1.5));
+			if (new URL(input.url).searchParams.get('previews') !== 'true') return Response.json(data);
 			if (fixture === 'narrow') {
-				if (data.navigator)
-					data.navigator.aspectRatios = data.items.map((_, i) => (i === 1 ? 0.05 : 1.5));
 				const preview = data.items[1]!.preview!;
 				preview.marks.push({ kind: 'box', classId: 'ball', bounds: [0.6, 0.2, 0.3, 0.4] });
 				preview.count++;

@@ -2,6 +2,7 @@
 	import WorkspaceStreak from './WorkspaceStreak.svelte';
 	import type { DatasetSummary } from '#lib/api/contract.js';
 	import { resolve } from '$app/paths';
+	import { usePreloadWork } from '#lib/navigation/preload.js';
 	import { useShell } from '#lib/app-context.js';
 	import type { Destination } from '#lib/navigation/access.js';
 	import { shell as copy } from '#lib/strings/en.js';
@@ -34,6 +35,7 @@
 	} = $props();
 
 	const shell = useShell();
+	const preload = usePreloadWork();
 	const name = $derived(
 		shell.session?.kind === 'signedIn' ? shell.session.info.account.displayName : ''
 	);
@@ -54,6 +56,8 @@
 			<a
 				class={cn(row, current === destination && 'bg-lb-raised')}
 				href={href(destination)}
+				onpointerenter={() => preload(dataset?.datasetId, destination)}
+				onfocus={() => preload(dataset?.datasetId, destination)}
 				aria-current={current === destination ? 'page' : undefined}
 				onclick={close}
 			>

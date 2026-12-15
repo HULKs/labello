@@ -44,6 +44,20 @@ and cache lifecycle. Repository clones share one process-local parsed image
 index; `save_images_index` serializes durable publication with replacement of
 that cached value.
 
+Claims, displays and commands share a read-only catalog keyed by image ID.
+Each lookup validates the committed configuration, including role grants.
+Reuse requires both an equal configuration and the same parsed index instance.
+Republishing the index therefore refreshes the catalog even if only paths or
+image metadata changed. The catalog and the [annotation queue index](assignment.md#runtime-consistency)
+live only in the repository process and require no migration or backup.
+
+Polling, daily activity and statistics reads share per-image summaries with
+Inspect. The ordered index consumes these summaries and caches the most recent
+grid directory, including display-order aspect ratios. Image events invalidate
+affected rows and the directory. Catalog changes rebuild the index. Daily
+activity reuses unchanged per-image counts within the same UTC day. Statistics
+summaries omit contributor histories and time series when copying a snapshot.
+
 Assignment modules own storage transaction policy:
 
 ```text

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tick, untrack, type Snippet } from 'svelte';
 	import type { InspectionTile, InspectionSort } from '#lib/api/contract.js';
+	import type { InspectHashes } from '#lib/inspect/hashes.svelte.js';
 	import type { ThumbnailLoader } from '#lib/inspect/thumbnails.svelte.js';
 	import type { InspectView } from '#lib/inspect/filters.js';
 	import type { InspectWindow } from '#lib/inspect/window.svelte.js';
@@ -10,8 +11,10 @@
 	import { cn } from '#lib/utils.js';
 	import Scrubber from './Scrubber.svelte';
 	import Preview from './Preview.svelte';
+	import Placeholder from './Placeholder.svelte';
 	let {
 		thumbnails,
+		hashes,
 		win,
 		view,
 		selected,
@@ -32,6 +35,7 @@
 		onrestore
 	}: {
 		thumbnails: ThumbnailLoader;
+		hashes?: InspectHashes;
 		win: InspectWindow;
 		view: InspectView;
 		selected: string | undefined;
@@ -71,6 +75,15 @@
 	const rowHeight = $derived(
 		view === 'grid' ? Math.max(80, ((inner + gap) / density - gap) * 0.75) : compactTable ? 60 : 44
 	);
+	// Only sketch the viewport. Estimated dimensions must never drive paging or navigation.
+	const sketch = $derived.by(() => {
+		const pattern = [3 / 2, 1, 16 / 9, 4 / 3, 5 / 4, 3 / 4, 16 / 9, 4 / 3];
+		// Allow for short rows and portrait tiles, then render through the last visible row.
+		const count = 2 * density * (Math.ceil(height / rowHeight) + 1);
+		const ratios = Array.from({ length: count }, (_, i) => pattern[i % pattern.length]!);
+		const plan = timeline(count, inner, rowHeight, { groups: [], header: 0, gap, ratios });
+		return Array.from({ length: plan.at(height - padding, true) + 1 }, (_, i) => plan.position(i));
+	});
 	const groups = $derived(
 		view === 'grid' && sort === 'status' ? (win.navigator?.groups ?? []) : []
 	);
@@ -89,6 +102,7 @@
 	const inset = $derived(wideTable ? 16 + header : header ? 0 : padding);
 	const first = $derived(layout.at(scrollTop + header - inset));
 	const last = $derived(layout.at(scrollTop + height - inset, true));
+	$effect(() => hashes?.prioritize(first, last));
 	const start = $derived(layout.at(scrollTop - inset - 2 * rowHeight));
 	const end = $derived(layout.at(scrollTop + height - inset + 2 * rowHeight, true));
 	const indexes = $derived(
@@ -265,7 +279,25 @@
 		)}
 		data-testid="inspect-results"
 	>
-		{#if view === 'grid' || compactTable}
+		{#if view === 'grid' && win.total === undefined}
+			<div
+				aria-hidden="true"
+				data-testid="inspect-skeleton"
+				class="pointer-events-none relative h-full overflow-hidden"
+				style:margin-left="{padding}px"
+				style:width="{inner}px"
+			>
+				{#each sketch as pos, i (i)}
+					<span
+						class="absolute rounded-[3px] bg-lb-edge/40"
+						style:top="{pos.top + padding}px"
+						style:left="{pos.left}px"
+						style:width="{pos.width}px"
+						style:height="{pos.height}px"
+					></span>
+				{/each}
+			</div>
+		{:else if view === 'grid' || compactTable}
 			<ul
 				role="list"
 				aria-label={copy.results}
@@ -313,7 +345,7 @@
 								class={cn(
 									'group relative flex size-full flex-col overflow-hidden',
 									view === 'grid'
-										? 'grid-tile bg-lb-raised'
+										? 'grid-tile'
 										: 'justify-center rounded-[3px] border-b border-lb-rule px-2 focus-inset',
 									view !== 'grid' && selected === tile.imageId && 'ring-2 ring-lb-signal'
 								)}
@@ -326,6 +358,7 @@
 											visible={index >= first && index <= last}
 											thumbnail={thumbnails.states.get(tile.imageId)}
 											preview={tile.preview}
+											thumbHash={tile.thumbHash ?? tile.preview?.thumbHash ?? hashes?.at(index)}
 											{showMarks}
 											{palette}
 										/>
@@ -338,6 +371,8 @@
 									</span>
 								{/if}
 							</a>
+						{:else if view === 'grid'}
+							<Placeholder hash={hashes?.at(index)} visible={index >= first && index <= last} />
 						{:else}<span aria-hidden="true" class="block size-full rounded-[3px] bg-lb-edge/40"
 							></span>{/if}
 					</li>

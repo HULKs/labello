@@ -36,6 +36,31 @@ async fn ordered_inspection_roles_filters_and_pinned_timeline() {
     assert_eq!(columns["completedWorkflows"], 0);
     assert!(columns["canonicalPath"].is_string());
     assert_ne!(read(path, "outsider").await.0, StatusCode::OK);
+    let layout = format!("{path}?navigator=true&layout=true");
+    let (status, grid) = read(&layout, member).await;
+    assert_eq!(status, StatusCode::OK, "{grid}");
+    assert_eq!(grid["navigator"]["aspectRatios"], json!([1.0, 1.5]));
+    assert_eq!(grid["items"][0], *tile);
+    assert_ne!(read(&layout, "outsider").await.0, StatusCode::OK);
+    assert!(read(&format!("{layout}&previews=true"), member).await.0.is_client_error());
+    assert!(read(&format!("{path}?layout=true"), member).await.0.is_client_error());
+    let seek = grid["navigator"]["seek"].as_str().unwrap();
+    let hashes = format!("{path}?offset=1&seek={seek}&layout=true&limit=1");
+    assert_ne!(read(&hashes, "outsider").await.0, StatusCode::OK);
+    let (status, warmed) = read(&hashes, member).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(warmed["generation"], grid["generation"]);
+    assert_eq!(warmed["items"][0]["imageId"], grid["items"][1]["imageId"]);
+    assert!(warmed["items"][0]["thumbHash"].as_array().unwrap().len() >= 5);
+    assert!(warmed["items"][0]["preview"].is_null());
+    assert!(warmed["navigator"].is_null());
+    assert_eq!(read(&format!("{hashes}&descending=true"), member).await.0, StatusCode::CONFLICT);
+    let marks = format!("{path}?offset=0&seek={seek}&previews=true");
+    let (status, marked) = read(&marks, member).await;
+    assert_eq!(status, StatusCode::OK, "{marked}");
+    assert_eq!(marked["generation"], grid["generation"]);
+    assert_eq!(marked["items"][0]["preview"]["count"], 0);
+    assert!(marked["navigator"].is_null());
     let annotations = format!("{path}/{id}/annotations");
     let (status, page) = read(&annotations, "reviewer_2").await;
     assert_eq!(status, StatusCode::OK);
@@ -83,6 +108,7 @@ async fn ordered_inspection_roles_filters_and_pinned_timeline() {
         read(&continuation, member).await.1["code"],
         "staleInspectionCursor"
     );
+    assert_eq!(read(&marks, member).await.1["code"], "staleInspectionCursor");
     append("two").await;
     let filter = format!(
         "{path}?workflow=bounding_box%3Apixel&actor=one&action=task_state_changed&status=pending"

@@ -2911,6 +2911,8 @@ export interface components {
             descending?: boolean;
             /** @default null */
             from?: string | null;
+            /** @default false */
+            layout?: boolean;
             /**
              * Format: uint16
              * @default null
@@ -2956,6 +2958,7 @@ export interface components {
             fileName: string;
             imageId: string;
             preview?: components["schemas"]["InspectionPreview"] | null;
+            thumbHash?: number[] | null;
         };
         /** @enum {string} */
         JobKind: "import" | "export" | "ingest" | "prelabel" | "snapshot" | "conversion";
@@ -4568,6 +4571,7 @@ export interface operations {
                 cursor?: string | null;
                 descending?: boolean;
                 from?: string | null;
+                layout?: boolean;
                 limit?: number | null;
                 locate?: string | null;
                 navigator?: boolean;
@@ -4625,6 +4629,7 @@ export interface operations {
                 cursor?: string | null;
                 descending?: boolean;
                 from?: string | null;
+                layout?: boolean;
                 limit?: number | null;
                 locate?: string | null;
                 navigator?: boolean;

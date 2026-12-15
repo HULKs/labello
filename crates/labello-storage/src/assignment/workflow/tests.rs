@@ -1,3 +1,4 @@
+mod queue_index;
 mod scheduling;
 use super::*;
 use labello_domain::{AnnotationType, AnnotationVersion, BoundingBox, ClassId, ReviewId};

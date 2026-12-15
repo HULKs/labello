@@ -136,6 +136,24 @@ impl PollingImage {
 }
 
 impl DatasetRepository {
+    /// Reuse an immutable polling snapshot without a task and an image lock
+    /// per warm read. Active assignments still need deadline cleanup under lock.
+    pub(super) fn idle_workflow_state(
+        &self,
+        image: &ImageId,
+        visibility: labello_domain::BoundingBoxVisibility,
+    ) -> Option<Arc<ImageState>> {
+        let projection = self.polling_images.lock().get(image).cloned()?;
+        if !projection.state.assignments.is_empty() {
+            return None;
+        }
+        let mut state = projection.workflow.lock();
+        if state.bounding_box_visibility != Some(visibility) {
+            Arc::make_mut(&mut state).bounding_box_visibility = Some(visibility);
+        }
+        Some(state.clone())
+    }
+
     pub(crate) async fn workflow_polling_state(
         &self,
         image: &ImageId,
@@ -179,6 +197,7 @@ impl DatasetRepository {
             return Ok(value);
         }
         let (state, events) = self.load_image_state_with_events(image).await?;
+        self.prime_inspection(&state, &events);
         let value = Arc::new(PollingImage::new(&state, &events));
         self.polling_images
             .lock()

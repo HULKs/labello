@@ -22,6 +22,7 @@
 	} from '#lib/inspect/filters.js';
 	import { ImageSource } from '#lib/canvas/image-source.svelte.js';
 	import { PanelLeftClose, PanelLeftOpen, Images } from '@lucide/svelte';
+	import { InspectHashes } from '#lib/inspect/hashes.svelte.js';
 	import { InspectWindow } from '#lib/inspect/window.svelte.js';
 	import {
 		clampNavigator,
@@ -105,19 +106,23 @@
 
 	let located = $state<string>();
 	const win = new InspectWindow(
-		(offset, seek, signal) => {
+		(offset, seek, signal, layout) => {
 			if (!seek) located = location.image;
 			return api.inspect.list(
 				datasetId,
 				{
 					...toQuery(location.filters, 50),
-					previews: location.view === 'grid',
+					previews: location.view === 'grid' && !layout,
+					...(layout ? { layout: true } : {}),
 					...(seek ? { offset, seek } : { navigator: true, locate: located })
 				},
 				signal
 			);
 		},
-		{ onRestart: () => feedback.announce(copy.restarted) }
+		{
+			onRestart: () => feedback.announce(copy.restarted),
+			layoutFirst: () => location.view === 'grid'
+		}
 	);
 	// Grid thumbnails: a few at a time, visible first, behind the selected image.
 	const thumbnails = new ThumbnailLoader();
@@ -212,6 +217,41 @@
 				changed = !result.ok;
 			});
 		return () => controller.abort();
+	});
+
+	// The seek binds positions to a single order. Discard the whole directory
+	// on account, filter or generation changes, even when the image count matches.
+	let hashes = $state.raw<InspectHashes>();
+	const gridView = $derived(location.view === 'grid');
+	$effect(() => {
+		const seek = win.navigator?.seek;
+		const total = win.total;
+		const generation = win.generation;
+		if (!gridView || !userId || changed || !seek || !generation || !total) return;
+		const id = datasetId;
+		// Selection changes the URL, but the seek already binds the filters.
+		const filters = untrack(() => location.filters);
+		const controller = new AbortController();
+		const directory = new InspectHashes();
+		hashes = directory;
+		untrack(
+			() =>
+				void directory.load(
+					total,
+					generation,
+					(offset, limit, signal) =>
+						api.inspect.list(
+							id,
+							{ ...toQuery(filters, limit), seek, offset, layout: true },
+							signal
+						),
+					controller.signal
+				)
+		);
+		return () => {
+			controller.abort();
+			hashes = undefined;
+		};
 	});
 
 	function markChanged() {
@@ -453,6 +493,7 @@
 				showMarks={showMarks && !changed && !checking}
 				class="flex-1"
 				{thumbnails}
+				{hashes}
 				{win}
 				view={location.view}
 				{selected}

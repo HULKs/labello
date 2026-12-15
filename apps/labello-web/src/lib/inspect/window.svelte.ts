@@ -6,13 +6,15 @@ import { decimal } from '#lib/api/shape.js';
 export type PageFetch = (
 	offset: number,
 	seek: string | undefined,
-	signal: AbortSignal
+	signal: AbortSignal,
+	layout: boolean
 ) => Promise<ApiResult<InspectionPage>>;
 
 export interface WindowOptions {
 	pageSize?: number;
 	retainPages?: number;
 	onRestart?: () => void;
+	layoutFirst?: () => boolean;
 }
 
 /** One generation of a filtered catalog. Keep a selected page and its neighbours
@@ -29,15 +31,21 @@ export class InspectWindow {
 	#fetch: PageFetch;
 	#onRestart: (() => void) | undefined;
 	#generation?: string;
+	#layoutFirst: (() => boolean) | undefined;
+	#layoutOnly = false;
 	#wanted = [0];
 	#pinned: number[] = [];
 	#active?: { page: number; controller: AbortController };
 
 	constructor(fetch: PageFetch, options: WindowOptions = {}) {
 		this.#fetch = fetch;
+		this.#layoutFirst = options.layoutFirst;
 		this.pageSize = options.pageSize ?? 50;
 		this.retainPages = Math.max(2, options.retainPages ?? 8);
 		this.#onRestart = options.onRestart;
+	}
+	get generation() {
+		return this.#generation;
 	}
 	tile(index: number) {
 		return this.pages.get(Math.floor(index / this.pageSize))?.[index % this.pageSize];
@@ -78,6 +86,7 @@ export class InspectWindow {
 	reset() {
 		this.dispose();
 		this.#generation = undefined;
+		this.#layoutOnly = false;
 		this.navigator = undefined;
 		this.pages.clear();
 		this.workflowNames = {};
@@ -104,12 +113,16 @@ export class InspectWindow {
 			this.dispose();
 		}
 		if (this.failure) return;
-		const page = this.total === undefined ? 0 : wanted.find((p) => !this.pages.has(p));
+		const page =
+			this.total === undefined
+				? 0
+				: wanted.find((p) => !this.pages.has(p) || (p === 0 && this.#layoutOnly));
 		if (page === undefined) return;
 		const controller = new AbortController();
 		this.#active = { page, controller };
 		this.loading = true;
-		void this.#fetch(page * this.pageSize, this.navigator?.seek, controller.signal).then(
+		const layout = this.#generation === undefined && !!this.#layoutFirst?.();
+		void this.#fetch(page * this.pageSize, this.navigator?.seek, controller.signal, layout).then(
 			(result) => {
 				if (controller.signal.aborted) return;
 				this.#active = undefined;
@@ -133,7 +146,22 @@ export class InspectWindow {
 				if (data.navigator) this.navigator = data.navigator;
 				this.workflowNames = data.workflowNames;
 				this.total = decimal(data.total);
-				this.pages.set(page, data.items);
+				// Render geometry and verified hashes immediately. Reuse the seek
+				// token to fill in marks without transferring the ratios again.
+				let items = data.items;
+				if (page === 0) {
+					if (this.#layoutOnly) {
+						const previous = this.pages.get(0);
+						items = data.items.map((item, index) => {
+							const tile = previous?.[index];
+							return tile?.imageId === item.imageId && tile.thumbHash
+								? { ...item, thumbHash: tile.thumbHash }
+								: item;
+						});
+					}
+					this.#layoutOnly = layout && !!data.navigator?.seek && data.items.length > 0;
+				}
+				this.pages.set(page, items);
 				this.#pump();
 			}
 		);

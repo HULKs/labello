@@ -11,12 +11,12 @@ pub(super) struct Scope {
     dataset_id: Option<String>,
 }
 
-async fn sources(
+async fn authorized_datasets(
     state: &ApiState,
     actor: &Actor,
     dataset: Option<&str>,
-) -> ApiResult<Vec<(DatasetMetadata, DatasetStats)>> {
-    let metadata = match dataset {
+) -> ApiResult<Vec<DatasetMetadata>> {
+    Ok(match dataset {
         Some(id) => {
             let m = state
                 .repo(&DatasetId::from(id))?
@@ -29,7 +29,15 @@ async fn sources(
             vec![m]
         }
         None => global::accessible_datasets(state, actor).await?,
-    };
+    })
+}
+
+async fn sources(
+    state: &ApiState,
+    actor: &Actor,
+    dataset: Option<&str>,
+) -> ApiResult<Vec<(DatasetMetadata, DatasetStats)>> {
+    let metadata = authorized_datasets(state, actor, dataset).await?;
     let users = state.server_store.users()?;
     let mut result = Vec::new();
     for m in metadata {
@@ -103,13 +111,13 @@ pub(super) async fn summary(
 ) -> ApiResult<axum::response::Response> {
     let actor = actor_from_headers(&state, &headers)?;
     let dataset = q.dataset_id.as_deref();
-    let mut rows = sources(&state, &actor, dataset).await?;
-    for (_, s) in &mut rows {
-        if s.scoring_status() != ScoringStatus::Supported {
-            s.scoring_focus = None;
-        }
-        s.contributors = None;
-        s.throughput.clear();
+    let mut rows = Vec::new();
+    for metadata in authorized_datasets(&state, &actor, dataset).await? {
+        let stats = state
+            .repo(&metadata.dataset_id)?
+            .statistics_snapshot()
+            .await?;
+        rows.push((metadata, stats.summary()));
     }
     let total = combined(&rows, dataset);
     let datasets = rows

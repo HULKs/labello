@@ -1,5 +1,15 @@
 use super::*;
 
+/// A workflow uses an image-ID ordered view of the digest-keyed index.
+/// Keep only the most recent view. Every lookup still reads the committed
+/// configuration, including roles, and pins the current index generation.
+#[derive(Debug)]
+pub(super) struct WorkflowDataset {
+    index: std::sync::Weak<ImagesIndex>,
+    config: DatasetMetadata,
+    dataset: Arc<DatasetMetadata>,
+}
+
 /// Holds the dataset configuration write lock across reload, validation and publication.
 pub struct ConfigWriter<'a> {
     repository: &'a DatasetRepository,
@@ -37,6 +47,14 @@ impl ConfigWriter<'_> {
         });
         self.repository.write_config(metadata, notice).await
     }
+}
+
+fn images_by_id(index: &ImagesIndex) -> BTreeMap<ImageId, ImageRecord> {
+    index
+        .images_by_hash
+        .values()
+        .map(|record| (record.image_id.clone(), record.clone()))
+        .collect()
 }
 
 fn members(config: &DatasetMetadata) -> BTreeSet<UserId> {
@@ -163,20 +181,40 @@ impl DatasetRepository {
     }
 
     pub async fn load_dataset(&self) -> StorageResult<DatasetMetadata> {
-        self.ensure_artifact_migration().await?;
-        let config = self.read_committed_dataset_config().await?;
-        labello_domain::validate_preload_queue_size(config.preload_queue_size)?;
-        config.validate_pose_templates()?;
-        config.workflow_queue.validate()?;
-        config.bounding_box_visibility.validate()?;
-        let images = self
-            .load_images_index()
-            .await?
-            .images_by_hash
-            .into_values()
-            .map(|record| (record.image_id.clone(), record))
-            .collect();
-        Ok(config.into_metadata(images))
+        let mut metadata = self.load_dataset_config().await?;
+        let index = self.load_images_index_shared().await?;
+        metadata.images = images_by_id(&index);
+        Ok(metadata)
+    }
+
+    pub(crate) async fn load_workflow_dataset(&self) -> StorageResult<Arc<DatasetMetadata>> {
+        self.workflow_dataset(self.load_dataset_config().await?)
+            .await
+    }
+
+    pub(crate) async fn workflow_dataset(
+        &self,
+        config: DatasetMetadata,
+    ) -> StorageResult<Arc<DatasetMetadata>> {
+        debug_assert!(config.images.is_empty());
+        let index = self.load_images_index_shared().await?;
+        let generation = Arc::downgrade(&index);
+        let mut cached = self.workflow_dataset.lock().await;
+        if let Some(view) = cached.as_ref()
+            && view.index.ptr_eq(&generation)
+            && view.config == config
+        {
+            return Ok(view.dataset.clone());
+        }
+        let mut dataset = config.clone();
+        dataset.images = images_by_id(&index);
+        let dataset = Arc::new(dataset);
+        *cached = Some(WorkflowDataset {
+            index: generation,
+            config,
+            dataset: dataset.clone(),
+        });
+        Ok(dataset)
     }
 
     pub async fn load_dataset_config(&self) -> StorageResult<DatasetMetadata> {
@@ -291,18 +329,26 @@ impl DatasetRepository {
 
     pub async fn load_image_record(&self, image_id: &ImageId) -> StorageResult<ImageRecord> {
         let index = self.load_images_index_shared().await?;
-        // Imported and older IDs need not be the canonical hash-derived ID.
-        image_id
+        if let Some(record) = image_id
             .as_str()
             .strip_prefix("img_")
             .and_then(|hash| index.images_by_hash.get(hash))
             .filter(|record| &record.image_id == image_id)
-            .or_else(|| {
-                index
-                    .images_by_hash
-                    .values()
-                    .find(|record| &record.image_id == image_id)
-            })
+        {
+            return Ok(record.clone());
+        }
+        // Imported and older IDs need not be hash-derived. Reuse the
+        // image-ID view only when it covers this exact catalog.
+        if let Some(view) = self.workflow_dataset.lock().await.as_ref()
+            && view.index.ptr_eq(&Arc::downgrade(&index))
+            && let Some(record) = view.dataset.images.get(image_id)
+        {
+            return Ok(record.clone());
+        }
+        index
+            .images_by_hash
+            .values()
+            .find(|record| &record.image_id == image_id)
             .cloned()
             .ok_or_else(|| StorageError::NotFound(self.images_index_path()))
     }

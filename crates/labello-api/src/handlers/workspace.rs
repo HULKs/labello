@@ -263,9 +263,11 @@ pub(super) async fn availability(
     let actor = actor_from_headers(&state, &headers)?;
     let repo = state.repo(&path.dataset_id.as_str().into())?;
     let role = kind(query.kind);
-    let queues = repo.role_queues(&actor.user_id, role.clone()).await?;
-    let mut passes = Vec::with_capacity(queues.passes.len());
-    for entry in queues.passes {
+    let available = repo
+        .workflow_availability(&actor.user_id, role.clone())
+        .await?;
+    let mut passes = Vec::with_capacity(available.len());
+    for entry in available {
         let history = role == AssignmentKind::Review
             && !entry.available
             && !matches!(

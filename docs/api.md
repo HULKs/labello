@@ -511,7 +511,18 @@ group list. Pass `seek` and zero-based `offset` together with the same filters
 and order to read a window directly. Neither form combines with `cursor`.
 Stale tokens follow the same 409 contract as cursors.
 
-When both `navigator=true` and `previews=true` are set, a nonempty result
+For a progressive grid, send `navigator=true&layout=true`. This first page
+omits annotation previews and may include a verified `thumbHash` on each tile.
+Follow with `previews=true&offset=0&seek=…` using the same filters and order
+to obtain marks for the same generation. Restart on a stale seek.
+
+For the rest of the grid, use `layout=true` with `seek` and `offset` instead
+of `navigator`. This form prepares missing ThumbHashes and returns compact
+tiles in the same order, without the directory, admin columns or marks.
+A hash may be absent when its source cannot be verified or decoded, or
+preview capacity is exhausted. Neither layout form accepts `previews=true`.
+
+With `navigator=true` and either `layout=true` or `previews=true`, a nonempty result
 includes `navigator.aspectRatios`. This array gives the width divided by the
 height of each matching image in display order, across all pages. Members can
 lay out the grid before the thumbnails arrive. Exact pixel dimensions and

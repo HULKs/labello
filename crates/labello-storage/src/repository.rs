@@ -75,6 +75,7 @@ pub struct DatasetRepository {
     v4_active: Arc<AtomicBool>,
     current_schema_published: Arc<AtomicBool>,
     pub(crate) images_index_cache: Arc<AsyncRwLock<Option<Arc<ImagesIndex>>>>,
+    workflow_dataset: Arc<AsyncMutex<Option<config::WorkflowDataset>>>,
     pub(crate) polling_images:
         Arc<Mutex<BTreeMap<ImageId, Arc<crate::assignment::polling::PollingImage>>>>,
     pub(crate) presence_cache: Arc<AsyncMutex<Option<crate::assignment::presence::CachedPresence>>>,
@@ -199,6 +200,7 @@ impl DatasetRepository {
             current_schema_published: Arc::new(AtomicBool::new(false)),
             images_index_cache: Arc::new(AsyncRwLock::new(None)),
             presence_cache: Arc::default(),
+            workflow_dataset: Arc::default(),
             polling_images: Arc::default(),
             #[cfg(test)]
             last_claimed_images: Default::default(),

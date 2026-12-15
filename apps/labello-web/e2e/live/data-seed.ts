@@ -43,7 +43,7 @@ export async function seedDataset(page: Page, datasetId: string, count = 3): Pro
 			}
 		});
 	}
-	const images = (await ok(page, 'GET', `/datasets/${datasetId}/images`)) as {
+	const images = (await ok(page, 'GET', `/datasets/${datasetId}/images?pageSize=100`)) as {
 		items: { image: { imageId: string } }[];
 	};
 	expect(images.items).toHaveLength(count);

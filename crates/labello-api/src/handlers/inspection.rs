@@ -36,6 +36,61 @@ async fn config_for_path<'a>(
     Ok((guard, metadata))
 }
 
+/// An authenticated, active dataset has just replayed its daily activity.
+/// Build the default grid from those summaries before navigation. Never queue
+/// competing warmups or keep the configuration guard during image decoding.
+pub(super) fn warm_grid(
+    state: &ApiState,
+    dataset: &DatasetId,
+    repo: std::sync::Arc<labello_storage::DatasetRepository>,
+) {
+    use std::time::{Duration, Instant};
+    let Ok(mut recent) = state.inspection_warmup.clone().try_lock_owned() else {
+        return;
+    };
+    recent.retain(|_, at| at.elapsed() < Duration::from_secs(60));
+    if recent.contains_key(dataset) {
+        return;
+    }
+    recent.insert(dataset.clone(), Instant::now());
+    let previews = state.previews.clone();
+    let mut shutdown = state.shutdown.subscribe();
+    let dataset = dataset.clone();
+    tokio::spawn(async move {
+        let _slot = recent;
+        let warm = async {
+            let Ok((guard, config)) = config_for_path(&repo, &dataset).await else {
+                return;
+            };
+            let query = InspectionQuery {
+                sort: InspectionSort::LastChange,
+                descending: true,
+                navigator: true,
+                layout: true,
+                limit: Some(50),
+                ..Default::default()
+            };
+            let Ok(page) = repo.ordered_inspection(&config, query, false).await else {
+                return;
+            };
+            drop(guard);
+            for tile in page.items {
+                let Ok(record) = repo.load_image_record(&ImageId::from(tile.image_id)).await else {
+                    break;
+                };
+                if !previews.warm_thumbnail(&repo, &record).await {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::select! {
+            _ = shutdown.wait_for(|stopping| *stopping) => {},
+            _ = warm => {}
+        }
+    });
+}
+
 pub(super) async fn list(
     State(state): State<ApiState>,
     headers: HeaderMap,
@@ -48,15 +103,58 @@ pub(super) async fn list(
     let (_guard, metadata) = config_for_path(&repo, &dataset).await?;
     ensure_any_dataset_role(&metadata, &actor)?;
     let previews = query.previews;
+    let layout = query.layout;
+    let placeholders = layout && query.seek.is_some();
     let query_workflow = query.workflow.clone();
     let query_class = query.class.clone();
     let mut page = repo
         .ordered_inspection(
             &metadata,
             query,
-            has_dataset_role(&metadata, &actor.user_id, &DatasetRole::DataAdmin),
+            !placeholders && has_dataset_role(&metadata, &actor.user_id, &DatasetRole::DataAdmin),
         )
         .await?;
+    if placeholders {
+        let mut records = Vec::with_capacity(page.items.len());
+        for tile in &page.items {
+            records.push(
+                repo.load_image_record(&ImageId::from(tile.image_id.clone()))
+                    .await?,
+            );
+        }
+        drop(_guard);
+        let mut hashes = state.previews.prepare_thumb_hashes(&repo, records).await;
+        let (_guard, current) = config_for_path(&repo, &dataset).await?;
+        ensure_any_dataset_role(&current, &actor_from_headers(&state, &headers)?)?;
+        repo.check_inspection_generation(&page.generation).await?;
+        for tile in &mut page.items {
+            tile.thumb_hash = hashes.remove(&tile.image_id);
+        }
+        return Ok(Json(page));
+    }
+    if layout {
+        // Geometry is independent of marks. Do not let a slow source volume
+        // hold up the first paint while verifying optional placeholders.
+        let hashes = async {
+            let mut records = Vec::with_capacity(page.items.len());
+            for tile in &page.items {
+                records.push(
+                    repo.load_image_record(&ImageId::from(tile.image_id.clone()))
+                        .await?,
+                );
+            }
+            Ok::<_, ApiError>(state.previews.cached_thumb_hashes(&repo, &records).await)
+        };
+        if let Ok(Ok(mut hashes)) =
+            tokio::time::timeout(std::time::Duration::from_millis(40), hashes).await
+        {
+            for tile in &mut page.items {
+                tile.thumb_hash = hashes.remove(&tile.image_id);
+            }
+        }
+        repo.check_inspection_generation(&page.generation).await?;
+        ensure_any_dataset_role(&metadata, &actor_from_headers(&state, &headers)?)?;
+    }
     if previews {
         let filter = blake3::hash(&serde_json::to_vec(&(
             &dataset,

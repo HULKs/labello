@@ -665,6 +665,97 @@ test('Inspect keeps original pixels and annotations across same-account revalida
 	await expect(quality).toHaveText('Showing original pixels');
 });
 
+test('Inspect fills the viewport with a schematic until the one-image layout arrives', async ({
+	page
+}) => {
+	await signIn(page);
+	const datasetId = uniqueDataset('inspect-layout');
+	await seedDataset(page, datasetId, 1);
+	const pending = Promise.withResolvers<void>();
+	await page.route('**/inspect?*', async (route) => {
+		if (new URL(route.request().url()).searchParams.get('layout') === 'true') await pending.promise;
+		await route.continue();
+	});
+	const results = page.getByTestId('inspect-results');
+	const sketch = results.getByTestId('inspect-skeleton');
+	try {
+		await page.goto(`/datasets/${datasetId}/inspect`);
+		await expect(sketch).toBeVisible();
+		await expect(sketch).toHaveAttribute('aria-hidden', 'true');
+		await expect(results.getByRole('link')).toHaveCount(0);
+		await expect
+			.poll(() =>
+				sketch.evaluate((grid) => {
+					const bounds = grid.getBoundingClientRect();
+					const boxes = Array.from(grid.children, (tile) => tile.getBoundingClientRect());
+					return (
+						new Set(boxes.map((box) => box.top)).size > 1 &&
+						new Set(boxes.map((box) => box.width)).size > 1 &&
+						boxes.some((box) => box.bottom >= bounds.bottom - 5 && box.right >= bounds.right - 1)
+					);
+				})
+			)
+			.toBe(true);
+	} finally {
+		pending.resolve();
+	}
+	await expect(results.getByRole('link', { name: 'frame_0001.png' })).toBeVisible();
+	await expect(results.getByRole('link')).toHaveCount(1);
+	await expect(sketch).toHaveCount(0);
+});
+
+test('Inspect preloads offscreen hashes before the next tile page or thumbnail arrives', async ({
+	page
+}) => {
+	await signIn(page);
+	const datasetId = uniqueDataset('inspect-hashes');
+	await seedDataset(page, datasetId, 60);
+	const marks = Promise.withResolvers<void>();
+	const thumbnails = Promise.withResolvers<void>();
+	await page.route('**/inspect?*', async (route) => {
+		const query = new URL(route.request().url()).searchParams;
+		if (query.get('previews') === 'true' && Number(query.get('offset')) >= 50) await marks.promise;
+		await route.continue();
+	});
+	await page.route('**/encoded-preview?profile=thumbnail_v1', async (route) => {
+		await thumbnails.promise;
+		await route.continue();
+	});
+	const results = page.getByTestId('inspect-results');
+	const last = results.locator('[aria-posinset="60"]');
+	try {
+		const preloaded = page.waitForResponse((response) => {
+			const url = new URL(response.url());
+			const query = url.searchParams;
+			return (
+				url.pathname.endsWith('/inspect') &&
+				query.get('layout') === 'true' &&
+				query.has('seek') &&
+				Number(query.get('offset')) + Number(query.get('limit')) === 60
+			);
+		});
+		await page.goto(`/datasets/${datasetId}/inspect`);
+		await preloaded;
+		await results.evaluate((node) => {
+			node.scrollTop = node.scrollHeight;
+		});
+		await expect(last.getByTestId('thumbhash')).toBeVisible();
+		await expect(last.getByRole('link')).toHaveCount(0);
+		await expect
+			.poll(() => last.getByTestId('thumbhash').evaluate((node: HTMLCanvasElement) => node.width))
+			.toBeLessThanOrEqual(32);
+		marks.resolve();
+		await expect(last.getByRole('link')).toBeVisible();
+		await expect(last.getByTestId('thumbhash')).toBeVisible();
+		await expect(last.locator('img')).toHaveCount(0);
+	} finally {
+		marks.resolve();
+		thumbnails.resolve();
+	}
+	await expect(last.locator('img')).toBeVisible();
+	await expect(last.getByTestId('thumbhash')).toHaveCount(0);
+});
+
 test('Inspect paints a cached ThumbHash while thumbnail bytes are held back', async ({ page }) => {
 	await signIn(page);
 	const datasetId = 'inspect-placeholder';
@@ -673,6 +764,11 @@ test('Inspect paints a cached ThumbHash while thumbnail bytes are held back', as
 	const tile = page.getByTestId('inspect-results').getByRole('link', { name: 'frame_0001.png' });
 	await expect(tile.locator('img')).toBeVisible();
 	const pending = Promise.withResolvers<void>();
+	await page.route('**/inspect?*', async (route) => {
+		if (new URL(route.request().url()).searchParams.get('previews') === 'true')
+			await pending.promise;
+		await route.continue();
+	});
 	await page.route('**/encoded-preview?profile=thumbnail_v1', async (route) => {
 		await pending.promise;
 		await route.continue();
