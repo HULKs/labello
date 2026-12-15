@@ -36,10 +36,16 @@ class VerificationPlan(unittest.TestCase):
         self.cmd("git", "-c", "user.name=Tester", "-c", "user.email=test@example.org",
                  "commit", "-qm", "fixture")
 
+    def hosted_plan(self, target):
+        return subprocess.check_output(
+            ["./scripts/verify.sh", "ci", "base", "plan"], cwd=self.root, text=True,
+            env={**os.environ, "GITHUB_BASE_REF": target}, stderr=subprocess.STDOUT,
+        ).splitlines()
+
     def assert_plan(self, *profiles, baseline, web):
         self.assertEqual(self.cmd("./scripts/verify.sh", "classify", "base"), list(profiles))
-        self.assertEqual(self.cmd("./scripts/verify.sh", "ci", "base", "plan"),
-                         [f"baseline={baseline}", f"web={web}"])
+        self.assertEqual(self.hosted_plan("integration"), [f"baseline={baseline}", f"web={web}"])
+        self.assertEqual(self.hosted_plan("main"), ["baseline=true", "web=true"])
         # Locally, only docs/web-only changes defer the broad browser suites
         # to hosted Testing; any change that needs the baseline runs them.
         local_web = "none" if web == "false" else "full" if baseline == "true" else "static"
@@ -115,6 +121,18 @@ class VerificationPlan(unittest.TestCase):
         self.commit()
         self.assert_plan("docs", baseline="false", web="false")
 
+    def test_main_plan_still_rejects_unclassified_paths(self):
+        (self.root / "unexpected.bin").touch()
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            self.hosted_plan("main")
+        self.assertIn("unclassified path: unexpected.bin", error.exception.output)
+
+    def test_documentation_check_runs_on_every_pull_request(self):
+        workflow = (Path(__file__).parents[1] / ".github/workflows/wiki.yml").read_text()
+        self.assertIn("\n  pull_request:\n  push:\n", workflow)
+        self.assertIn("name: Check documentation", workflow)
+        self.assertIn("github.event_name != 'pull_request'", workflow)
+
     def test_plan_uses_checked_out_merge_when_event_base_is_stale(self):
         stale = self.cmd("git", "rev-parse", "HEAD")[0]
         self.cmd("git", "checkout", "-qb", "topic")
@@ -136,7 +154,8 @@ class VerificationPlan(unittest.TestCase):
                      self.root.as_uri(), str(checkout))
             output = Path(temp) / "outputs"
             subprocess.run(["bash", "-e", "-c", script], cwd=checkout, check=True,
-                           env={**os.environ, "CI_BASE_SHA": stale, "GITHUB_OUTPUT": str(output)})
+                           env={**os.environ, "CI_BASE_SHA": stale, "GITHUB_BASE_REF": "integration",
+                                "GITHUB_OUTPUT": str(output)})
             # Only the topic's docs deletion belongs to the PR, not the base's web deletion.
             self.assertEqual(output.read_text().splitlines(), ["baseline=false", "web=false"])
 

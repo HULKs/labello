@@ -2,12 +2,6 @@ name: Documentation wiki
 
 on:
   pull_request:
-    paths:
-      - '**/*.md'
-      - 'docs/wiki.json'
-      - 'scripts/docs.py'
-      - 'scripts/test_docs.py'
-      - '.github/workflows/wiki.yml'
   push:
     branches: [main]
     paths:
