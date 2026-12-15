@@ -665,6 +665,45 @@ test('Inspect keeps original pixels and annotations across same-account revalida
 	await expect(quality).toHaveText('Showing original pixels');
 });
 
+test('Inspect fills the viewport with a schematic until the one-image layout arrives', async ({
+	page
+}) => {
+	await signIn(page);
+	const datasetId = uniqueDataset('inspect-layout');
+	await seedDataset(page, datasetId, 1);
+	const pending = Promise.withResolvers<void>();
+	await page.route('**/inspect?*', async (route) => {
+		if (new URL(route.request().url()).searchParams.get('layout') === 'true') await pending.promise;
+		await route.continue();
+	});
+	const results = page.getByTestId('inspect-results');
+	const sketch = results.getByTestId('inspect-skeleton');
+	try {
+		await page.goto(`/datasets/${datasetId}/inspect`);
+		await expect(sketch).toBeVisible();
+		await expect(sketch).toHaveAttribute('aria-hidden', 'true');
+		await expect(results.getByRole('link')).toHaveCount(0);
+		await expect
+			.poll(() =>
+				sketch.evaluate((grid) => {
+					const bounds = grid.getBoundingClientRect();
+					const boxes = Array.from(grid.children, (tile) => tile.getBoundingClientRect());
+					return (
+						new Set(boxes.map((box) => box.top)).size > 1 &&
+						new Set(boxes.map((box) => box.width)).size > 1 &&
+						boxes.some((box) => box.bottom >= bounds.bottom - 5 && box.right >= bounds.right - 1)
+					);
+				})
+			)
+			.toBe(true);
+	} finally {
+		pending.resolve();
+	}
+	await expect(results.getByRole('link', { name: 'frame_0001.png' })).toBeVisible();
+	await expect(results.getByRole('link')).toHaveCount(1);
+	await expect(sketch).toHaveCount(0);
+});
+
 test('Inspect paints a cached ThumbHash while thumbnail bytes are held back', async ({ page }) => {
 	await signIn(page);
 	const datasetId = 'inspect-placeholder';

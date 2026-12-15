@@ -338,8 +338,10 @@ hashes, then the browser can fetch marks and thumbnail bytes independently.
 Thumbnail generation or a verified disk hit also produces an in-memory
 ThumbHash, bounded by the preview entry limit. Inspect includes available
 hashes only when a background worker is free and the sources can be verified
-within a 16 MiB source budget per page. Cold or busy reads can show neutral
-tiles until the thumbnails arrive. The viewer can preload the previous and
+within a 16 MiB source budget per page. While waiting for the first layout,
+Inspect fills the viewport with a grid of estimated proportions. Once
+the layout arrives, tiles use the actual image dimensions. Cold or busy
+reads can show neutral tiles until the thumbnails arrive. The viewer can preload the previous and
 next Data Saver previews after the current image has loaded.
 
 ## Login and session recovery
