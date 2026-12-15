@@ -1,8 +1,8 @@
 # Labello web client
 
-The Svelte 5 and TypeScript client for Labello. It is a release candidate and is not
-deployed yet; see the [release gates](../../docs/deployment.md#release-gates). This page
-is for developers. The [documentation index](../../docs/README.md) lists the user guides.
+This guide covers development of Labello’s Svelte 5 and TypeScript client.
+See the [documentation index](../../docs/README.md) for user guides and the
+[release gates](../../docs/deployment.md#release-gates) for deployment checks.
 
 ## Stack
 
