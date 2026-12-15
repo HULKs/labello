@@ -1,4 +1,4 @@
 interface:
   display_name: "Labello Verify Change"
-  short_description: "Audit an issue, PR or roadmap package for integration"
-  default_prompt: "Use $labello-verify-change to independently audit this change against its acceptance contract and exact-head CI."
+  short_description: "Independently verify a PR for acceptance"
+  default_prompt: "Use $labello-verify-change to independently review this PR against its original requirements and report a verdict."
