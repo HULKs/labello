@@ -41,6 +41,11 @@ pub struct ReviewRevisionCommit {
     pub missing_objects: Vec<crate::MissingObjectLocation>,
 }
 
+enum ReviewVisibility {
+    WholeImage,
+    TaskAndGuide,
+}
+
 impl ImageState {
     pub fn review_object_targets(
         &self,
@@ -290,6 +295,14 @@ impl ImageState {
     }
 
     pub fn review_target_fingerprint(&self, task: &TaskDefinition) -> String {
+        self.review_fingerprint(task, ReviewVisibility::WholeImage)
+    }
+
+    pub(crate) fn cutover_review_fingerprint(&self, task: &TaskDefinition) -> String {
+        self.review_fingerprint(task, ReviewVisibility::TaskAndGuide)
+    }
+
+    fn review_fingerprint(&self, task: &TaskDefinition, visibility: ReviewVisibility) -> String {
         let mut task_ids = BTreeSet::from([task.task_id.clone()]);
         if let Some(set) = self.migration_target_sets.get(&task.task_id) {
             task_ids.insert(set.guide_task_id.clone());
@@ -316,7 +329,15 @@ impl ImageState {
             self.migration_confirmations.get(&task.task_id),
         ))
         .expect("review context contains serializable domain data");
-        let exclusions = self.bounding_box_exclusions();
+        let mut exclusions = self.bounding_box_exclusions();
+        if matches!(visibility, ReviewVisibility::TaskAndGuide) {
+            // Boxes compete across tasks. Either side can belong to the review.
+            let relevant = |id: &crate::AnnotationId| {
+                self.current_annotation(id)
+                    .is_some_and(|annotation| task_ids.contains(&annotation.task_id))
+            };
+            exclusions.retain(|hidden, winner| relevant(hidden) || relevant(winner));
+        }
         if !exclusions.is_empty() {
             let mut hasher = blake3::Hasher::new();
             hasher.update(&bytes);

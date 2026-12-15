@@ -532,11 +532,17 @@ ci_plan() {
     local web_required=false
 
     profiles="$(classify_changes "$base")"
-    if ! needs_baseline "$profiles"; then
-        baseline_required=false
-    fi
-    if grep -qx web <<<"$profiles"; then
+    # The main ruleset names every worker, including each web matrix job.
+    # A skipped matrix does not produce those named checks.
+    if [[ "${GITHUB_BASE_REF:-}" == main ]]; then
         web_required=true
+    else
+        if ! needs_baseline "$profiles"; then
+            baseline_required=false
+        fi
+        if grep -qx web <<<"$profiles"; then
+            web_required=true
+        fi
     fi
 
     printf 'baseline=%s\n' "$baseline_required"

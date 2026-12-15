@@ -13,14 +13,19 @@ comparison base with:
 ./scripts/verify.sh changed origin/main
 ```
 
-CI uses the equivalent `./scripts/verify.sh ci <pull-request-base-sha>` command
-contract. The hosted workflow first calls its `audit` and `plan` stages, then
-runs the selected verification stages as separate parallel jobs. Calling `ci`
-without a stage runs those same checks sequentially for local reproduction.
-Both forms classify every changed path, and an unclassified path fails closed.
-Documentation-only changes run the documentation profile. Changes confined to
-documentation and the web client in `apps/labello-web` run the audit and the
-[web client checks](#web-client) without the Rust baseline. For those changes
+Hosted CI calls the `audit` and `plan` stages of
+`./scripts/verify.sh ci <pull-request-base-sha>` before it starts parallel jobs.
+All plans classify every changed path and reject unclassified paths.
+The `main` ruleset requires the Rust jobs and all ten web jobs by name.
+For every PR targeting `main`, the plan selects both suites. Reproduce the
+selection with `GITHUB_BASE_REF=main ./scripts/verify.sh ci <base> plan`.
+The wiki workflow checks documentation on every PR.
+
+Other targets and local checks use the changed paths to select suites.
+Calling `ci` without a stage runs the path-selected checks sequentially.
+Documentation-only changes run the documentation profile. Changes confined
+to documentation and the web client in `apps/labello-web` run the audit and
+the [web client checks](#web-client) without the Rust baseline. For those changes
 the local `changed` command stops before the broad browser suites and leaves
 them to the hosted `Testing` job on the exact head; see
 [local browser runs](#local-browser-runs). Classification
@@ -479,11 +484,12 @@ with a reproducer when possible. Keep required checks and assertions intact.
 ## Repository enforcement
 
 The `CI` pull-request workflow exposes descriptive parallel jobs behind the
-required `Testing` status check. Its aggregate job is the stable branch
-protection contract; the worker job names may evolve without changing that
-contract. The workflow has read-only repository permissions and uploads no
-artifacts. Repository administrators must configure a branch protection rule
-or ruleset for `main` that:
+required `Testing` status check. The active `main` ruleset also requires
+`Plan verification`, the four Rust checks, the ten web checks and
+`Check documentation`. Coordinate any job renames with the ruleset.
+The workflow has read-only repository permissions and uploads no artifacts.
+Repository administrators must configure a branch protection rule or ruleset
+for `main` that:
 
 - requires pull requests and at least one approving independent review;
 - requires `Testing` to pass on the current head;
