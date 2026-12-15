@@ -6141,4 +6141,5 @@ async fn workspace_review_migration_exclusion_projects_source_and_proposal() {
     ));
 }
 mod conversion;
+mod legacy_visibility;
 mod receipt_mutations;

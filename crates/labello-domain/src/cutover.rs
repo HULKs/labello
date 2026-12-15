@@ -53,6 +53,31 @@ impl ImageState {
             .collect()
     }
 
+    fn cutover_review_matches(
+        &self,
+        context: &ReviewAssignmentContext,
+        task: &TaskDefinition,
+        events: &[EventLogEntry],
+    ) -> DomainResult<bool> {
+        if context.target_fingerprint == self.review_target_fingerprint(&context.task) {
+            return Ok(true);
+        }
+        // The legacy fingerprint includes unrelated tasks' box exclusions.
+        // Prove the original fingerprint at open before comparing just this
+        // review and its guide. Revisions still require the full fingerprint.
+        if context.decision_revision || &context.task != task {
+            return Ok(false);
+        }
+        let Some(opened) = events.iter().position(|event| matches!(
+            &event.payload,
+            EventPayload::ReviewAssignmentOpened { context: original, .. } if original.as_ref() == context
+        )) else {
+            return Ok(false);
+        };
+        let original = rebuild_state(self.image_id.clone(), &events[..=opened])?;
+        Ok(original.cutover_review_fingerprint(task) == self.cutover_review_fingerprint(task))
+    }
+
     pub fn plan_cutover(
         &self,
         tasks: &[TaskDefinition],
@@ -81,11 +106,11 @@ impl ImageState {
                     .ok_or_else(ambiguous)?;
                 let captured = self.review_assignment_contexts.get(&lease.assignment_id);
                 let all = self.review_targets(task)?;
-                if captured.is_some_and(|c| {
-                    c.targets != all
+                if let Some(c) = captured
+                    && (c.targets != all
                         || self.review_round(&task.task_id) != Some(&c.round)
-                        || c.target_fingerprint != self.review_target_fingerprint(&c.task)
-                }) {
+                        || !self.cutover_review_matches(c, task, events)?)
+                {
                     return Err(ambiguous());
                 }
                 let replaces = captured

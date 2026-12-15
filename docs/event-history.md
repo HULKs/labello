@@ -402,7 +402,16 @@ review IDs, annotation versions, authors and scoring events keep their original
 bytes. The migration itself grants no contribution credit.
 
 The event closes whole-image leases and records unfinished review targets.
-A reopened revision retains the IDs of the decisions it can replace. Confirming
+A legacy review fingerprint includes overlapping box exclusions across the
+entire image. If that fingerprint has changed for an ordinary review, the
+upgrader replays the original assignment opening to verify its capture.
+It requires the same task definition, submission round, targets, versions
+and migration inputs. Every exclusion involving the task or its guide must
+still match, whether that box was hidden or kept. Changes confined to other
+tasks do not invalidate this review. A missing proof blocks the upgrade.
+
+A reopened decision revision still requires the full fingerprint and
+retains the IDs of the decisions it can replace. Confirming
 a current item supersedes the corresponding prior decision. Migration passes
 use the same visit transfer as in-place conversion. Their existing guide and
 disposition versions determine which objects still require a visit.
