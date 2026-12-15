@@ -8,22 +8,24 @@ inside a container.
 
 ## Release gates
 
-**The rewrite candidate is not approved for release.** Every gate below is open. Code
-review and green CI close none of them. Production keeps running the previous client
-until the operator signs them off for one exact tag and commit.
+Check each release against its exact tag and commit. Code review and CI
+cover the source change. The operator must also verify the release artifacts,
+the production guest and the migration on a stopped copy of the data.
+Any explicit acceptance of unverified device, accessibility or UI parity
+risks for v2.0.0 applies only to that release.
 
-| Gate | Required evidence | Known so far |
-| --- | --- | --- |
-| Capacity | Signed latency and memory limits, then cold and warm runs on the production hardware ([method](archive/plans/frontend-rewrite/capacity.md)) | No limits are signed. On a shared development host, 100,000 images, ten workflows and nine users gave a claim p95 of 8.0 to 9.2 s and a queue-choices p95 above 19 s |
-| Screen reader | Critical workflows and Statistics charts in Firefox with NVDA on Windows | Not run |
-| Physical input | iPad Safari with Apple Pencil, a mouse, a trackpad and actual 200% browser zoom ([procedure](stylus-input.md#physical-ipad-procedure)) | Emulated input only |
-| Remaining panels | Keyboard and recovery checks for import, export, predictions and command search | Partly covered ([record](archive/plans/frontend-rewrite/ledger/accessibility.md#remaining-qualification)) |
-| Remaining parity checks | Close or explicitly accept the [open rows](archive/plans/frontend-rewrite/ledger/README.md#remaining-rows-before-release) | 9 rows open |
-| Production data | Upgrade a stopped copy of **every** production dataset and compare it with the deployed release's replay | Generated fixtures only |
-| Production guest | TLS, GitHub sign-in, deep links, missing files, API errors and live events through the real Caddy | Not run |
-| Backup and restore | A verified full-root backup, a timed complete restore, and the previous release running on the restored data. Include interruptions before and after admission | Transaction tests only |
-| Release image | Build and publish the image from the candidate, [verify its exact digest](#release-compiler-and-image-verification) and set `LABELLO_RELEASE_BUILD_IMAGE` | Not built |
-| Approval | A named operator and go/no-go owner approve the exact tag and commit | Not given |
+| Gate | Required evidence |
+| --- | --- |
+| Capacity | Signed latency and memory limits, then cold and warm runs on the production hardware ([method](archive/plans/frontend-rewrite/capacity.md)) |
+| Screen reader | Critical workflows and Statistics charts in Firefox with NVDA on Windows |
+| Physical input | iPad Safari with Apple Pencil, a mouse, a trackpad and actual 200% browser zoom ([procedure](stylus-input.md#physical-ipad-procedure)) |
+| Panel accessibility | [Keyboard and recovery checks](archive/plans/frontend-rewrite/ledger/accessibility.md#remaining-qualification) for import, export, predictions and command search |
+| Remaining parity checks | Close or explicitly accept the [open rows](archive/plans/frontend-rewrite/ledger/README.md#remaining-rows-before-release) |
+| Production data | Upgrade a stopped copy of **every** production dataset and compare it with the deployed release's replay |
+| Production guest | TLS, GitHub sign-in, deep links, missing files, API errors and live events through the real Caddy |
+| Backup and restore | A verified full-root backup, a timed complete restore, and the previous release running on the restored data. Include interruptions before and after admission |
+| Release image | Build and publish the image from the candidate, [verify its exact digest](#release-compiler-and-image-verification) and set `LABELLO_RELEASE_BUILD_IMAGE` |
+| Approval | A named operator and go/no-go owner approve the exact tag and commit |
 
 Record results privately with the candidate commit, versions, counts and outcomes.
 Follow the [redaction rules](operations.md#redaction). A failed, missing or ambiguous
@@ -40,9 +42,9 @@ publishing. Check the resulting deployment request before granting approval.
 
 1. Name the operator, the go/no-go owner and the person who may accept data loss after
    admission. Confirm that the `production` environment requires approval.
-2. Tell users to submit or discard their work in the old client before the
-   cutover and close those tabs. Browser drafts and shortcuts saved per dataset
-   do not transfer. A v1.2.5 tab left open needs a
+2. Tell users to submit or discard their work before the cutover and close
+   old tabs. Browser drafts and per-dataset shortcuts from the pre-Svelte
+   client do not transfer. A v1.2.5 tab left open needs a
    [manual reload after admission](#product-build-identity).
 3. [Stage and rehearse](#stage-and-rehearse-a-release) the exact commit on copies of all
    production data. Time the upgrade and a complete restore.
@@ -53,15 +55,17 @@ publishing. Check the resulting deployment request before granting approval.
 5. Choose a time with no running import, export or conversion.
 6. Record go or no-go against each gate. On go, run **Release** from
    `main` with `version` and the full rehearsed SHA in `approved_commit`.
-   Supplying this optional input stops publication if `main` has advanced
-   since approval. Without it, the workflow uses the commit at dispatch.
+   At initial validation, the workflow checks that the dispatch commit
+   still matches `main` and any supplied `approved_commit`. A later change
+   to `main` during compilation leaves the validated source unchanged.
+   Compare the signed release files with the rehearsed build.
    Before approving production, match the tag and full source commit in the Deploy
    job name and request summary to the approved immutable release. Stop on a
    mismatch. On no-go, do not publish or approve.
 7. After completion, check sign-in, a deep link, an image, progress, Activity and live
    events through the public address. Check the release identity in About.
-8. Keep the backup, journal and previous release. After acceptance, remove the candidate
-   notices from README, AGENTS and this section.
+8. Keep the backup, journal and previous release. Record the outcome and
+   any outstanding limitations in the private rollout record.
 
 After candidate data access and before admission, a failed transaction restores the
 verified full backup and the previous release. After admission it stays in maintenance for

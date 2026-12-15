@@ -1,8 +1,7 @@
 # Working on Labello
 
 Labello is a filesystem-backed image annotation system with a Rust/Axum API
-and a Svelte 5 client. This rewrite is an undeployed candidate until the
-[release gates](docs/deployment.md#release-gates) are signed off.
+and a Svelte 5 client.
 
 ## Scope and authority
 
