@@ -1,4 +1,4 @@
 interface:
   display_name: "Labello Frontend Design"
-  short_description: "Design and verify Touchline screens in the web client"
-  default_prompt: "Use $labello-frontend-design to design and verify this Labello web interaction within Touchline."
+  short_description: "Design or critique Touchline screens and interactions"
+  default_prompt: "Use $labello-frontend-design to assess this interaction against Labello’s current UI guidelines."

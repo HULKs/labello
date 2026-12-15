@@ -1,4 +1,4 @@
 interface:
   display_name: "Labello Implement Issue"
-  short_description: "Implement a filed issue through the CI-gated handoff"
-  default_prompt: "Use $labello-implement-issue to implement this Labello issue and publish it for independent review."
+  short_description: "Implement a filed issue through the requested handoff"
+  default_prompt: "Use $labello-implement-issue to implement this issue and show how the change meets its acceptance criteria."

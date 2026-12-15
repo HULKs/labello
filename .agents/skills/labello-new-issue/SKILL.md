@@ -1,76 +1,40 @@
 ---
 name: labello-new-issue
-description: "Analyze, draft, iterate, and only after explicit approval file a new Labello GitHub issue supplied directly by the user, including suitable labels, Labello project placement, status, and organization issue-field priority. Use when the user describes a bug, improvement, feature request, investigation, or documentation problem in the prompt and wants it turned into a GitHub issue."
+description: Draft or file a GitHub issue in HULKs/labello from a reported problem or proposal.
 ---
 
-# Labello New Issue
+# Turn a concern into an issue
 
-Turn a prompt-supplied concern into a clear, evidence-backed GitHub issue. Preserve the approval boundary: draft first, create only after the user explicitly approves.
+A draft or request for review ends with proposed text. An explicit request
+to file authorizes creation directly unless the user asks to approve the
+draft first. Honor any outstanding approval step. Keep implementation separate.
 
-## Establish the issue
+Search open and closed issues. For a duplicate, return the existing link
+and explain the match. A regression after closure may warrant a new issue.
 
-1. Read the repository `AGENTS.md` and obey its ownership, safety, and verification rules.
-2. Extract the reported behavior, expected outcome, affected workflow, constraints, and any explicit scope exclusions from the prompt.
-3. Make safe, narrow assumptions when details can be discovered from the repository. Ask only when a missing product decision would materially change the issue.
-4. Search open and closed issues in `HULKs/labello` semantically for duplicates
-   or useful existing context.
-5. If the issue already exists on GitHub, return its link and explain the match instead of drafting a duplicate.
+Establish current behavior from relevant code, tests or a focused reproduction.
+Separate observations from hypotheses. Give the issue a searchable title,
+the problem and impact, the desired outcome and testable acceptance criteria.
+Include reproduction steps, exclusions or implementation context where useful.
 
-## Investigate
+## Triage
 
-1. Check `git status` and preserve unrelated worktree changes.
-2. Trace the relevant code, tests, callers, state transitions, and normative current documentation. Use code and tests as the current-behavior authority.
-3. Reproduce or verify the behavior proportionally to the issue. Use the web client's scenarios or the browser for visual and interaction issues when practical.
-4. Distinguish confirmed behavior from inference. Separate adjacent product-policy questions instead of silently broadening scope.
-5. Keep the issue at the narrowest complete owner and search GitHub again with the refined terminology.
+Suggest a type label, relevant `area:` and `workflow:` labels and any
+material cross-cutting labels. Include triage details in drafts.
+Default to `Backlog` in the HULKs Labello project.
+Use the organization's Priority options. Reserve Urgent for immediate
+security, data loss or production risks, High for blocked core workflows,
+Medium for meaningful changes with workarounds and Low for polish.
 
-Do not implement the fix during this workflow.
+## Filing
 
-## Draft
+Before filing, confirm access to the repository, project and requested fields.
+Resolve the project by title, verify labels and check Priority options via
+`GET /orgs/HULKs/issue-fields`. Creating a missing label requires explicit
+permission. Use approved text and metadata when supplied.
 
-Present a complete proposed issue containing:
+Create once, add to the project and set Status. Set Priority through the
+organization issue field values API. Leave backlog issues unassigned.
 
-- title;
-- existing labels and any missing labels proposed for creation;
-- Labello project;
-- project status, normally `Backlog`;
-- priority using the organization Priority field's actual options;
-- body with `Problem`, `Reproduction` or `Current behavior`, `Desired behavior`, `Acceptance criteria`, `Scope`, and `Implementation notes` sections.
-
-Omit sections that genuinely do not apply, but always make the problem, desired outcome, and completion boundary unambiguous. Keep implementation notes helpful but non-prescriptive.
-
-Choose priority from current organization options. Unless the project defines different semantics, use:
-
-- `Urgent`: immediate security, data-loss, or production-blocking risk;
-- `High`: a core workflow is broken without a reasonable workaround;
-- `Medium`: meaningful defect or improvement with a workaround;
-- `Low`: minor polish or long-horizon work.
-
-Use the smallest useful label set: one type label, relevant `area:` and `workflow:` labels, and only material cross-cutting labels such as `ux`, `accessibility`, `performance`, `reliability`, or `security`. Explicitly identify labels that do not yet exist.
-
-Stop after presenting the draft. Iterate on the full text until the user explicitly approves it. Do not interpret general discussion, partial agreement, or requested edits as approval to create the issue.
-
-## File after approval
-
-Before creating anything, preflight all required capabilities:
-
-1. Verify `gh` authentication and at least repository write/triage permission.
-2. Resolve the organization project whose title is exactly `Labello`; do not assume its number.
-3. Verify the token has project access.
-4. Resolve the organization-level issue field named `Priority` with `GET /orgs/HULKs/issue-fields`, and verify the approved option exists.
-5. Verify every approved label. Create a missing label only when its creation was explicitly included in the approved draft.
-6. Leave the new backlog issue unassigned. The implementation workflow assigns it to the pull-request author after the pull request exists and its exact-head CI succeeds.
-
-If a preflight fails, stop before creating the issue and give the exact corrective action.
-
-Then:
-
-1. Create the issue in `HULKs/labello` using exactly the approved title, body, and labels.
-2. Add it to the resolved Labello project.
-3. Set project `Status` to the approved value, normally `Backlog`.
-4. Set priority through the organization issue-field-values API, because an issue-derived Priority field is not a writable project custom field.
-5. Verify the issue title, state, labels, project, project status, and priority through read-back calls.
-6. Leave the issue unassigned and do not request a reviewer. The implementation workflow owns assignment after a pull request exists.
-7. Return the issue link and applied metadata.
-
-If creation succeeds but later metadata fails, repair the existing issue; never create a duplicate. Do not modify local repository files unless the user separately requests it.
+Read back the issue and metadata. Repair partial writes on the existing
+issue. Return its link, applied values and any unresolved gaps.
