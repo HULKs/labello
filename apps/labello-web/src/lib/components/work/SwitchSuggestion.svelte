@@ -26,9 +26,10 @@
 	} = $props();
 
 	const label = $derived(copy.switchSuggestion.kind(kindId));
-	const title = $derived(
-		[opportunity.name, label, copy.title(opportunity.leadingPass)].filter(Boolean).join(' · ')
+	const details = $derived(
+		[label, copy.title(opportunity.leadingPass)].filter(Boolean).join(' · ')
 	);
+	const title = $derived([opportunity.name, details].join(' · '));
 </script>
 
 <section
@@ -44,10 +45,11 @@
 		aria-live="polite"
 		aria-atomic="true"
 	>
-		<strong class="flex flex-wrap gap-1 font-semibold" {title}>
-			<span class="truncate">{opportunity.name}</span>
-			{#if label}<span class="shrink-0"> · {label}</span>{/if}
-			<span class="shrink-0"> · {copy.title(opportunity.leadingPass)}</span>
+		<strong class="flex flex-wrap gap-x-1 font-semibold" {title}>
+			<span class="truncate {inPanel ? 'basis-full' : ''}">{opportunity.name}</span>
+			<span class={inPanel ? 'text-lb-muted' : undefined}>
+				{inPanel ? details : ` · ${details}`}
+			</span>
 		</strong>
 		{copy.switchSuggestion.reasons[reason ?? 'available']}
 	</p>

@@ -1263,7 +1263,9 @@
 								{#snippet icon()}
 									<PanelLeft aria-hidden="true" />
 									{#if prompt}
-										<span class="text-xs leading-none">{workspace.switchSuggestion.prompt}</span>
+										<span class="text-[min(0.6875rem,11px)] leading-none tracking-tight">
+											{workspace.switchSuggestion.prompt}
+										</span>
 									{/if}
 								{/snippet}
 							</ActionButton>
