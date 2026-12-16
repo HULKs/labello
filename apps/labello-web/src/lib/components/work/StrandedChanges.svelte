@@ -133,7 +133,7 @@
 										? copy.discovery.unresolved
 										: copy.discovery.pendingNext}
 								</p>
-								{#each entry.geometry.changes as change (change.annotationId)}
+								{#each entry.geometry.changes as change, index (change.annotationId)}
 									{#if change.kind !== 'remove'}
 										<p>
 											{copy.discovery.name(change.annotationId !== entry.discoveryAttempt.saving)} · {copy.stranded.values(
@@ -145,6 +145,7 @@
 												<input
 													type="radio"
 													name="recover-placement"
+													aria-label={`${copy.discovery.select(change.annotationId !== entry.discoveryAttempt.saving)} ${index + 1} · ${copy.stranded.values(change.geometry)}`}
 													value={JSON.stringify([entry.id, change.annotationId])}
 													bind:group={choice}
 												/>

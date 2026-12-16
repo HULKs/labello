@@ -677,7 +677,10 @@ describe('pose editor slot entry', () => {
 		const queued: unknown[] = [];
 		editor.readOnly = true;
 		expect(editor.pointerDown(blank, f)).toBe(false);
+		expect(editor.description).toContain('View only.');
 		editor.onBlank = (id, point) => queued.push({ id, point });
+		expect(editor.description).toContain('Click blank image space to queue another discovery.');
+		expect(editor.description).not.toContain('View only.');
 		editor.pointerDown(hit, f);
 		editor.pointerUp(blank, f);
 		editor.pointerDown(blank, f);

@@ -434,6 +434,64 @@ describe('displayed conversion discoveries', () => {
 		next = add('next', 0.7);
 	const both = { kind: 'overview' as const, changes: [current, next] };
 
+	it.each([true, false])(
+		'keeps the saved pose visible during slow device cleanup (already queued %s)',
+		async (queued) => {
+			const { work, store, seen, answers, server, confirmation } = await open(
+				'annotation',
+				overview()
+			);
+			work.edit(seen(), { kind: 'overview', changes: queued ? [current, next] : [current] });
+			answers.push(({ operationId }) => {
+				// A redisplay is a new projection, never a mutation of the old one.
+				server.editor = structuredClone(server.editor);
+				server.editor.annotations.push({
+					annotationId: 'saved',
+					classId: 'pixel',
+					geometry: current.geometry,
+					version: 1
+				});
+				server.editor.conversion!.discoveries.push({
+					annotationId: 'saved',
+					version: 1,
+					companion: 'derived'
+				});
+				store.hold();
+				return {
+					ok: true,
+					value: {
+						outcome: 'committed',
+						discoveryId: 'saved',
+						receipt: { operationId, eventId: 'saved' }
+					}
+				};
+			});
+			work.decide(seen(), {
+				kind: 'saveDiscovery',
+				localId: 'prior',
+				next: queued ? 'next' : undefined
+			});
+			await vi.waitFor(() =>
+				expect(work.draft?.local).toEqual({ kind: 'overview', changes: queued ? [next] : [] })
+			);
+			try {
+				expect(confirmation()).toBe('sending');
+				expect(work.view).toMatchObject({
+					kind: 'claimed',
+					item: { editor: { annotations: [{ annotationId: 'saved' }] } }
+				});
+				if (!queued) work.queuePlacement(seen(), next);
+			} finally {
+				store.release();
+			}
+			await vi.waitFor(() => expect(confirmation()).toBe('idle'));
+			await work.settle();
+			expect(work.draft?.local).toEqual({ kind: 'overview', changes: [next] });
+			expect(store.get([...store.records.keys()][0]!)?.discoveryAttempt).toEqual({ next: 'next' });
+			expect(work.status).toContain('Your next placement');
+		}
+	);
+
 	it('resumes on the next fresh hit if a press spanned the preceding save', async () => {
 		const { work } = await open('annotation', overview());
 		if (work.view.kind !== 'claimed') throw new Error('Expected the Overview lease');

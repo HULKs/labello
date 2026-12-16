@@ -890,6 +890,9 @@ export class WorkCoordinator {
 			draft.local.changes.some((entry) => entry.annotationId === change.annotationId)
 		)
 			return;
+		// The receipt may already have retired the last change while its
+		// device record is being removed. Protect this as the next draft.
+		if (!draft.local.changes.length) current.discoveryAttempt = { next: change.annotationId };
 		draft.local = { kind: 'overview', changes: [...draft.local.changes, change] };
 		draft.sequence += 1;
 		this.#persist();
@@ -3404,6 +3407,9 @@ export class WorkCoordinator {
 		draft.server = found.server;
 		draft.local = { kind: 'overview', changes: leftover };
 		draft.sequence += 1;
+		// Show the committed pose and the remaining draft together. The
+		// command stays busy while the device catches up with the receipt.
+		if (this.view.kind === 'claimed') this.view = { ...this.view, item };
 
 		if (!leftover.length && !found.server.changes.length) {
 			draft.serverSequence = draft.sequence;
@@ -3433,7 +3439,7 @@ export class WorkCoordinator {
 		this.status =
 			body.intent.kind === 'removeDiscovery'
 				? copy.discovery.removed
-				: leftover.length
+				: first
 					? copy.discovery.next
 					: copy.discovery.saved;
 	}

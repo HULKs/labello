@@ -681,7 +681,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 				)
 			);
 		}
-		if (this.readOnly) parts.push(canvasCopy.readOnly);
+		if (this.readOnly) parts.push(this.onBlank ? copy.queuedPlacement : canvasCopy.readOnly);
 		else if (this.canEdit) parts.push(copy.keys);
 		return parts.join(' ');
 	}

@@ -1175,6 +1175,7 @@ export const pose = {
 	noPoses: 'No poses on this image yet.',
 	newPose: 'New pose',
 	newPoseHint: 'Answer any point to start a new pose.',
+	queuedPlacement: 'Saving. Click blank image space to queue another discovery.',
 	poseCount: (count: number) =>
 		count === 0 ? 'No poses.' : count === 1 ? '1 pose.' : `${count} poses.`,
 	selected: (name: string, ordinal: number, total: number) =>
