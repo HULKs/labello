@@ -3111,6 +3111,13 @@ export class WorkCoordinator {
 			current.pendingDecision = undefined;
 		}
 		if (outcome?.outcome === 'confirmed' || outcome?.outcome === 'reviewed') {
+			// A required follow-up pass says what remains, not what the reviewer submitted.
+			const announce =
+				outcome.outcome === 'confirmed'
+					? copy.confirmed
+					: body.intent.kind === 'submitCorrection'
+						? copy.decisions.corrected
+						: copy.decisions.approved;
 			const displayed =
 				outcome.outcome === 'reviewed'
 					? outcome.displayedNext
@@ -3153,12 +3160,6 @@ export class WorkCoordinator {
 				this.#beginAcquire();
 				this.#consumeReservation(displayed);
 				void this.#boundary(current.selection, current.token);
-				const announce =
-					outcome.outcome === 'confirmed'
-						? copy.confirmed
-						: outcome.requiredNextPass
-							? copy.decisions.corrected
-							: copy.decisions.approved;
 				await this.#openDisplayed(
 					current.selection,
 					current.token,
@@ -3166,6 +3167,11 @@ export class WorkCoordinator {
 					announce,
 					this.#deviceChanges === deviceChanges ? checkedEmpty : undefined
 				);
+				return;
+			}
+			if (outcome.outcome === 'reviewed') {
+				void this.#discardDeviceRecord(current, draft, current.confirmCovers);
+				await this.#advance(epoch, current, announce, copy.decisions.next(announce), true);
 				return;
 			}
 		}
@@ -3186,12 +3192,6 @@ export class WorkCoordinator {
 			const ranking = this.#boundary(selection, current.token, terminal);
 			if (terminal && (await this.#resume(next, ranking)) === obsolete) return;
 			await this.#show(next, selection, current.token, outcome.next, 0, copy.confirmed);
-			return;
-		}
-		if (outcome?.outcome === 'reviewed') {
-			void this.#discardDeviceRecord(current, draft, current.confirmCovers);
-			const done = outcome.requiredNextPass ? copy.decisions.corrected : copy.decisions.approved;
-			await this.#advance(epoch, current, done, copy.decisions.next(done), true);
 			return;
 		}
 		if (
