@@ -65,6 +65,9 @@ clears it until the server supplies a fresh sample.
   The server authorizes every read. A 401 makes the shell ask `GET /me` again,
   except for replies to a retired workspace. An unknown dataset and one
   without a role read the same.
+- **Browser titles.** Annotate and Review show the destination, the authorized
+  dataset name and Labello in the tab. While checking access or denying a
+  route, the shell resets the title to Labello.
 - **Deep links survive sign-in.** A signed-out visit to a protected route goes
   to `/login?next=<path>`; `next` is accepted only as an in-app path
   (`navigation/next.ts`). GitHub sign-in passes the same path as `returnTo`.
