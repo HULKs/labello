@@ -62,9 +62,26 @@ test('a deep link survives sign-in, roles gate screens live, and sign-out ends t
 
 	await page.goto(`/datasets/${datasetId}/review`);
 	await expect(page).toHaveURL(/\/login\?next=%2Fdatasets%2Fshell-live%2Freview$/);
+	await expect(page).toHaveTitle('Sign in · Labello');
 	await signInHere(page);
 	await expect(page).toHaveURL(`/datasets/${datasetId}/review`);
+	await expect(page).toHaveTitle('Review · Shell journey · Labello');
 	await expect(page.getByRole('heading', { name: 'Review', level: 1 })).toBeVisible();
+	await expect(connected(page)).toBeVisible();
+
+	const nav = page.getByRole('navigation', { name: 'Dataset' });
+	await nav.getByRole('link', { name: 'Inspect' }).click();
+	await expect(page).toHaveTitle('Inspect · Shell journey · Labello');
+	await nav.getByRole('link', { name: 'Annotate' }).press('Enter');
+	await expect(page).toHaveTitle('Annotate · Shell journey · Labello');
+	await page.reload();
+	await expect(page).toHaveTitle('Annotate · Shell journey · Labello');
+	await nav.getByRole('link', { name: 'Review' }).click();
+	await expect(page).toHaveTitle('Review · Shell journey · Labello');
+	await page.goBack();
+	await expect(page).toHaveTitle('Annotate · Shell journey · Labello');
+	await page.goForward();
+	await expect(page).toHaveTitle('Review · Shell journey · Labello');
 	await expect(connected(page)).toBeVisible();
 
 	// Removing the reviewer role reaches this tab through the stream: the
@@ -78,13 +95,19 @@ test('a deep link survives sign-in, roles gate screens live, and sign-out ends t
 	await expect(
 		page.getByRole('heading', { name: 'Review isn’t open to you in Shell journey' })
 	).toBeVisible();
-	const nav = page.getByRole('navigation', { name: 'Dataset' });
+	await expect(page).toHaveTitle('Labello');
 	await expect(nav.getByRole('link')).toHaveText(['Annotate', 'Inspect', 'Admin']);
+
+	await page.getByRole('link', { name: 'Go to datasets' }).click();
+	await expect(page).toHaveTitle('Datasets · Labello');
+	await page.getByRole('heading', { name: 'Shell journey' }).getByRole('link').click();
+	await expect(page).toHaveTitle('Annotate · Shell journey · Labello');
 
 	// The server is the authority: a signed-out read is refused.
 	await page.getByRole('button', { name: /^Account: / }).click();
 	await page.getByRole('menuitem', { name: 'Sign out' }).click();
 	await expect(page).toHaveURL(/\/login$/);
+	await expect(page).toHaveTitle('Sign in · Labello');
 	const status = await page.evaluate(async () => (await fetch('/api/datasets')).status);
 	expect(status).toBe(401);
 });
