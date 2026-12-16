@@ -419,7 +419,9 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   are ready. A conversion frames the dashed source box under the pose, even
   before the first point is placed. Untouched companion boxes frame the linked
   points with at least 8% of each image dimension before the usual focus margin.
-  Draft edits and original-detail loading preserve manual zoom and pan.
+  Switching from Objects to Overview fits the entire image, even when both
+  passes share it. Edits, saves and loading original detail preserve
+  manual zoom and pan.
 - **Decisions.** Every decision is a catalog action (`Space` confirms,
   `X` skips, `A`/`D` accept or discard a prediction, `N` marks an optional
   keypoint Not present). They open once the server records the item as
