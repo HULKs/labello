@@ -593,7 +593,22 @@ test.describe('account changes', () => {
 });
 
 test.describe('a newer server build', () => {
+	// ResizeObserver reports skipped notifications as window errors, not thrown exceptions.
+	// Keep them across the reload so the check covers the entire pending confirmation.
+	async function watchErrors(page: Page) {
+		const errors: string[] = [];
+		await page.exposeFunction('reportWindowError', (message: string) => errors.push(message));
+		await page.addInitScript(() => {
+			const { reportWindowError } = window as typeof window & {
+				reportWindowError: (message: string) => void;
+			};
+			window.addEventListener('error', (event) => reportWindowError(event.message));
+		});
+		return errors;
+	}
+
 	test('the reload waits until the confirmation is saved', async ({ page }) => {
+		const errors = await watchErrors(page);
 		const events: string[] = [];
 		page.on('load', () => events.push('load'));
 		page.on('response', (response) => {
@@ -609,13 +624,16 @@ test.describe('a newer server build', () => {
 		await expect(
 			page.getByText('Labello was updated. This tab reloads as soon as your work is saved.')
 		).toBeVisible();
+		await expect(confirm).toBeInViewport({ ratio: 1 });
 		expect(events).toEqual(['load']);
 		await expect.poll(() => events, { timeout: 10_000 }).toEqual(['load', 'confirmed', 'load']);
+		expect(errors).toEqual([]);
 	});
 
 	test('leaving the workspace and reloading by hand still wait for the confirmation', async ({
 		page
 	}) => {
+		const errors = await watchErrors(page);
 		const events: string[] = [];
 		page.on('load', () => events.push('load'));
 		page.on('response', (response) => {
@@ -636,6 +654,7 @@ test.describe('a newer server build', () => {
 		// Leaving the workspace itself waits for the confirmation in flight
 		// (pending navigation), so it may have landed already; it never aborts.
 		await expect.poll(() => events, { timeout: 10_000 }).toEqual(['load', 'confirmed', 'load']);
+		expect(errors).toEqual([]);
 	});
 
 	test('reloading by hand waits for a sign-out on its way', async ({ page }) => {

@@ -11,13 +11,20 @@ export function fillViewport(node: HTMLElement) {
 		node.style.height = `${Math.max(240, Math.floor(height))}px`;
 	};
 	fit();
-	const observer = new ResizeObserver(fit);
+	// Fitting after a notice appears also shrinks the observed body. Let the
+	// current resize delivery finish before changing its size again.
+	let frame = 0;
+	const observer = new ResizeObserver(() => {
+		cancelAnimationFrame(frame);
+		frame = requestAnimationFrame(fit);
+	});
 	observer.observe(document.body);
 	window.addEventListener('resize', fit);
 	window.visualViewport?.addEventListener('resize', fit);
 	return {
 		destroy() {
 			observer.disconnect();
+			cancelAnimationFrame(frame);
 			window.removeEventListener('resize', fit);
 			window.visualViewport?.removeEventListener('resize', fit);
 		}
