@@ -669,6 +669,32 @@ describe('pose editor slot entry', () => {
 		expect(editor.selectedId).toBe('new-2');
 	});
 
+	it('moves a placed point with the pointer without changing its state or the cursor', () => {
+		const { editor, changes } = editorFor({ objects: structuredClone(poseVectors.poses) });
+		const f = frame();
+		editor.select('b', 0);
+		expect(editor.pointerDown({ point: { x: 806, y: 496 }, pointer: 'pen' }, f)).toBe(true);
+		editor.pointerMove({ point: { x: 856, y: 546 }, pointer: 'pen' }, f);
+		expect(editor.pointOf(editor.selected!, 1)).toEqual({ x: 850, y: 550 });
+		editor.pointerUp({ point: { x: 856, y: 546 }, pointer: 'pen' }, f);
+		expect(editor.selected?.slots[1]).toEqual({ state: 'occluded', point: { x: 850, y: 550 } });
+		expect(editor.activeSlot).toBe(1);
+		expect(changes.at(-1)?.edit).toMatchObject({ kind: 'slot', index: 1 });
+	});
+
+	it('makes no edit for a click on a point or a cancelled drag', () => {
+		const { editor, changes } = editorFor({ objects: structuredClone(poseVectors.poses) });
+		const f = frame();
+		editor.pointerDown({ point: { x: 400, y: 500 }, pointer: 'mouse' }, f);
+		editor.pointerUp({ point: { x: 400, y: 500 }, pointer: 'mouse' }, f);
+		expect(editor.selectedId).toBe('a');
+		expect(editor.activeSlot).toBe(1);
+		editor.pointerDown({ point: { x: 400, y: 500 }, pointer: 'mouse' }, f);
+		editor.pointerMove({ point: { x: 500, y: 500 }, pointer: 'mouse' }, f);
+		editor.cancel();
+		expect(changes).toHaveLength(0);
+	});
+
 	it('adds on blank space after selecting or dragging a single point and keeps each edit undoable', () => {
 		const single = { ...template, slots: template.slots.slice(0, 1), edges: [] };
 		const { editor } = editorFor({ templates: [single] });
@@ -732,32 +758,6 @@ describe('pose editor slot entry', () => {
 		expect(editor.activeSlot).toBe(0);
 		expect(editor.draft).toBe(draft);
 		expect(changes).toHaveLength(4);
-	});
-
-	it('moves a placed point with the pointer without changing its state or the cursor', () => {
-		const { editor, changes } = editorFor({ objects: structuredClone(poseVectors.poses) });
-		const f = frame();
-		editor.select('b', 0);
-		expect(editor.pointerDown({ point: { x: 806, y: 496 }, pointer: 'pen' }, f)).toBe(true);
-		editor.pointerMove({ point: { x: 856, y: 546 }, pointer: 'pen' }, f);
-		expect(editor.pointOf(editor.selected!, 1)).toEqual({ x: 850, y: 550 });
-		editor.pointerUp({ point: { x: 856, y: 546 }, pointer: 'pen' }, f);
-		expect(editor.selected?.slots[1]).toEqual({ state: 'occluded', point: { x: 850, y: 550 } });
-		expect(editor.activeSlot).toBe(1);
-		expect(changes.at(-1)?.edit).toMatchObject({ kind: 'slot', index: 1 });
-	});
-
-	it('makes no edit for a click on a point or a cancelled drag', () => {
-		const { editor, changes } = editorFor({ objects: structuredClone(poseVectors.poses) });
-		const f = frame();
-		editor.pointerDown({ point: { x: 400, y: 500 }, pointer: 'mouse' }, f);
-		editor.pointerUp({ point: { x: 400, y: 500 }, pointer: 'mouse' }, f);
-		expect(editor.selectedId).toBe('a');
-		expect(editor.activeSlot).toBe(1);
-		editor.pointerDown({ point: { x: 400, y: 500 }, pointer: 'mouse' }, f);
-		editor.pointerMove({ point: { x: 500, y: 500 }, pointer: 'mouse' }, f);
-		editor.cancel();
-		expect(changes).toHaveLength(0);
 	});
 
 	it('enters points without a pointer: comma, period, Enter and arrows, grouped for undo', () => {

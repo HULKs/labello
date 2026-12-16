@@ -229,9 +229,9 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 	/** Replace the draft from the host (a claim, a recovered draft). Clears undo. */
 	load(draft: PoseDraft, options: { keepSelection?: boolean } = {}): void {
 		this.cancel();
-		this.#replacePoint = false;
 		this.draft = draft;
 		this.#history.clear();
+		this.#replacePoint = false;
 		this.#revision += 1;
 		this.placeOccluded = false;
 		const keep = options.keepSelection && findPose(draft, this.selectedId);
