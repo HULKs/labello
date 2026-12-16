@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { navigateInApp, ok, openWorkflow, png, signIn, signInAndSeed, uniqueDataset } from './seed';
 
 test.use({ viewport: { width: 1440, height: 1000 } });
@@ -289,6 +289,27 @@ test('a rejected image page clears the rail and counts during a progress outage'
 	await expect(rail).toHaveCount(1);
 });
 
+async function refreshStatistics(
+	page: Page,
+	id: string,
+	resource: 'stats/me' | 'progress',
+	status: number
+) {
+	// A second invalidation can cancel a read after its headers arrive.
+	// Accept whichever matching read finishes, then check the rendered sample.
+	const path = `/api/datasets/${id}/${resource}`;
+	await Promise.all([
+		page.waitForEvent(
+			'requestfinished',
+			(request) =>
+				new URL(request.url()).pathname === path && request.existingResponse()?.status() === status
+		),
+		ok(page, 'PUT', '/datasets/' + id + '/roles', {
+			json: { userId: 'admin', roles: ['annotator', 'reviewer', 'data_admin'] }
+		})
+	]);
+}
+
 test('the header keeps an outage sample only until membership is denied', async ({ page }) => {
 	const id = uniqueDataset('streak-denied');
 	await signInAndSeed(page, id);
@@ -301,13 +322,9 @@ test('the header keeps an outage sample only until membership is denied', async 
 	const path = '**/api/datasets/' + id + '/stats/me';
 	let status = 503;
 	await page.route(path, (route) => route.fulfill({ status, json: {} }));
-	const refresh = async (next: number) => {
+	const refresh = (next: number) => {
 		status = next;
-		const read = page.waitForResponse((r) => r.status() === next && r.url().endsWith('/stats/me'));
-		await ok(page, 'PUT', '/datasets/' + id + '/roles', {
-			json: { userId: 'admin', roles: ['annotator', 'reviewer', 'data_admin'] }
-		});
-		await (await read).finished();
+		return refreshStatistics(page, id, 'stats/me', next);
 	};
 	await refresh(503);
 	await expect(streak).toHaveAccessibleName(/Last available sample/);
@@ -319,6 +336,7 @@ test('the header keeps an outage sample only until membership is denied', async 
 	await page.unroute(path);
 	await refresh(200);
 	await expect(streak).toBeVisible();
+	await expect(streak).toHaveAccessibleName(/Updated/);
 });
 
 for (const mode of ['inspect', 'annotate', 'review']) {
@@ -335,15 +353,7 @@ for (const mode of ['inspect', 'annotate', 'review']) {
 		await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
 
 		const progress = '**/api/datasets/' + id + '/progress';
-		const refresh = async (status: number) => {
-			const read = page.waitForResponse(
-				(r) => r.status() === status && r.url().endsWith('/progress')
-			);
-			await ok(page, 'PUT', '/datasets/' + id + '/roles', {
-				json: { userId: 'admin', roles: ['annotator', 'reviewer', 'data_admin'] }
-			});
-			await (await read).finished();
-		};
+		const refresh = (status: number) => refreshStatistics(page, id, 'progress', status);
 		// During a transport outage the last authorized sample stays visible but is stale.
 		await page.route(progress, (route) => route.fulfill({ status: 503, json: {} }));
 		await refresh(503);
@@ -371,6 +381,7 @@ for (const mode of ['inspect', 'annotate', 'review']) {
 		}
 		await refresh(200);
 		await expect(rail).toBeVisible({ timeout: 15_000 });
+		await expect(rail).toHaveAccessibleName(/0 of 1 image fully labeled/);
 		await expect(rail).not.toHaveAccessibleName(/Image counts are out of date/);
 		await expect(dialog).toHaveCount(0);
 	});
