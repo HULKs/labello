@@ -41,6 +41,9 @@ Heights below 480 px are short.
   open as drawers that return focus to the control that opened them.
 - Keep the decision bar in view and the canvas usable at short heights. Use
   labeled icon buttons and wrap the controls to keep editing actions visible.
+- When the canvas resizes, keep automatically framed selections in view. After
+  manual navigation, preserve the user's zoom and pan. Place live box labels
+  outside the handles and omit the label when no side has space for it.
 - The page never scrolls horizontally, except inside a labeled data region.
 - Truncate or wrap long names deliberately and keep the full value accessible.
 

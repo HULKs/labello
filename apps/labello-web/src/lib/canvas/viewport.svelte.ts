@@ -28,6 +28,11 @@ export class ViewportController {
 	/** Primary drag pans instead of editing (P, CNV-19). Meaningful only when zoomed. */
 	panMode = $state(false);
 	#imageKey: string | undefined;
+	#framed: Rect | undefined;
+
+	/** The host can resolve the current selection after edits or a guide change. */
+	constructor(private readonly focusTarget?: () => Rect | undefined) {}
+
 	// Callbacks, never rendered: a plain set.
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	#viewListeners = new Set<() => void>();
@@ -92,6 +97,7 @@ export class ViewportController {
 			const same = key !== undefined && key === this.#imageKey && !!this.image;
 			this.#imageKey = key;
 			this.image = image;
+			if (!same) this.#framed = undefined;
 			if (!image) return;
 			this.#setView(
 				same ? clampView(this.view, this.container, image) : fitView(this.container, image)
@@ -105,14 +111,20 @@ export class ViewportController {
 		if (before.width === next.width && before.height === next.height) return;
 		this.container = next;
 		if (!this.image) return;
-		this.view = resizeView(this.view, before, next, this.image);
+		// Automatic framing follows the selection through aspect-ratio changes.
+		// Once the user navigates, keep their zoom and centre instead.
+		if (this.#framed && this.focusTarget) this.#framed = this.focusTarget();
+		this.view = this.#framed
+			? focusView(this.#framed, next, this.image)
+			: resizeView(this.view, before, next, this.image);
 		// The same view on a new container is still a new transform.
 		this.#notify();
 	}
 
-	#update(change: (image: Size) => View): void {
+	#update(change: (image: Size) => View, framed?: Rect): void {
 		const image = this.image;
 		if (!image || this.container.width <= 0) return;
+		this.#framed = framed;
 		this.#setView(change(image), true);
 		if (!this.zoomed) this.panMode = false;
 	}
@@ -143,7 +155,7 @@ export class ViewportController {
 
 	focus(rect: Rect | undefined): void {
 		if (!rect) return;
-		this.#update((image) => focusView(rect, this.container, image));
+		this.#update((image) => focusView(rect, this.container, image), rect);
 	}
 
 	togglePan(): void {
