@@ -30,8 +30,13 @@ Overview shows the image's resolved boxes, remaining guides and added poses.
 - Select a resolved box and choose **Revisit source box** to edit it. Saving it returns
   to the leased image.
 - To add a pose without a source box, place its points and choose **Save discovery**.
-  With a one-point template, the next click on blank image space saves the current
-  discovery and starts another.
+  For multi-point templates, finish and save each discovery before starting the next.
+- With a one-point template, clicking blank space saves the current discovery and
+  starts another, even after dragging a point. To move a point, drag it, use the
+  arrow keys, or select its name in the Inspector and click its new position.
+  **Add missing object** in the Inspector or action search (default shortcut `M`)
+  leaves point editing without saving. Escape on the canvas also leaves a completed
+  selection when a new pose is available.
 - Choose **Submit image** after every box is resolved. Saving discoveries does not submit.
 
 A discovery lost between a save and its reply can be compared with the remembered

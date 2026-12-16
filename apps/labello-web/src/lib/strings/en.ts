@@ -1172,6 +1172,7 @@ export const pose = {
 	anyOrder: 'Any order',
 	noPoses: 'No poses on this image yet.',
 	newPose: 'New pose',
+	saveBeforeNext: 'Choose Save discovery before adding another pose.',
 	newPoseHint: 'Answer any point to start a new pose.',
 	poseCount: (count: number) =>
 		count === 0 ? 'No poses.' : count === 1 ? '1 pose.' : `${count} poses.`,
