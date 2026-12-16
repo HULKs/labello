@@ -823,7 +823,7 @@ describe('pose editor slot entry', () => {
 
 	it('describes the selected pose and the next point in words', () => {
 		const { editor } = editorFor({ objects: structuredClone(poseVectors.poses) });
-		expect(editor.description).toContain('3 poses. 1 for reference, 2 selectable.');
+		expect(editor.description).toContain('3 poses. 1 for reference, 2 in the list.');
 		expect(editor.description).toContain('Answer any point to start a new pose.');
 		editor.select('b');
 		expect(editor.description).toContain('Robot 2 selected, 2 of 2.');

@@ -1171,9 +1171,10 @@ export const pose = {
 	points: 'Points',
 	anyOrder: 'Any order',
 	noPoses: 'No poses on this image yet.',
-	contextSummary: (context: number, selectable: number) =>
-		selectable
-			? `${context + selectable} poses. ${context} for reference, ${selectable} selectable.`
+	discoveryDraft: 'Discovery draft',
+	contextSummary: (context: number, listed: number) =>
+		listed
+			? `${context + listed} poses. ${context} for reference, ${listed} in the list.`
 			: `${context} ${context === 1 ? 'pose' : 'poses'} shown for reference.`,
 	newPose: 'New pose',
 	newPoseHint: 'Answer any point to start a new pose.',

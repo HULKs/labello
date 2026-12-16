@@ -35,7 +35,11 @@
 	function detail(object: PoseObject): string {
 		const template = editor.templateOf(object);
 		const editing = object.id === editor.selectedId && isEditable(object) && !editor.readOnly;
-		const state = editing ? canvasCopy.editingState : canvasCopy.roles[object.role];
+		const state = editor.pendingDiscoveryIds.includes(object.id)
+			? copy.discoveryDraft
+			: editing
+				? canvasCopy.editingState
+				: canvasCopy.roles[object.role];
 		if (!template) return `${state}. ${copy.templateUnavailable}`;
 		const progress = poseProgress(template, object.slots);
 		return `${state}, ${copy.answered(progress.answered, progress.total)}`;

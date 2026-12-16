@@ -80,6 +80,8 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 	gesture = $state.raw<PoseGesture | undefined>();
 	classId = $state('');
 	canCreate = $state(false);
+	/** All local discoveries awaiting a receipt, including queued placements after the active one. */
+	pendingDiscoveryIds = $state.raw<readonly string[]>([]);
 	/** A staged discovery must be saved or discarded before switching objects. */
 	pendingObject = $state<string>();
 	/** The visible part of the image, kept by the overlay, so list answers can place without a pointer. */

@@ -284,10 +284,12 @@
 			!projection?.conversion ||
 			projection.guide
 		) {
+			tool.pendingDiscoveryIds = [];
 			tool.pendingObject = undefined;
 			return;
 		}
 		const changes = local.kind === 'overview' ? local.changes : [];
+		tool.pendingDiscoveryIds = changes.map((change) => change.annotationId);
 		const first = changes[0];
 		tool.pendingObject = first?.annotationId;
 		if (first && first.kind !== 'remove' && !tool.selectedId) tool.select(first.annotationId);
