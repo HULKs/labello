@@ -4,19 +4,21 @@
 	import { workspace as copy } from '#lib/strings/en.js';
 
 	/**
-	 * The workflow-switch suggestion (A1, package 23): a strip above the
-	 * decision bar at an item boundary. It never takes focus or blocks the
+	 * The workflow-switch suggestion lives in Workflow while editing and
+	 * above the decision bar at exhaustion. It never takes focus or blocks the
 	 * next decision; the region announces politely. Stay here tells the
 	 * server to start a fresh dwell for this pass.
 	 */
 	let {
 		opportunity,
+		inPanel,
 		kindId,
 		reason,
 		onswitch,
 		onstay
 	}: {
 		opportunity: WorkflowOpportunity;
+		inPanel: boolean;
 		kindId?: string;
 		reason?: SuggestionReason | null;
 		onswitch: () => void;
@@ -32,7 +34,9 @@
 <section
 	aria-label={copy.switchSuggestion.region}
 	data-testid="switch-suggestion"
-	class="motion-fade flex max-h-[35dvh] shrink-0 flex-wrap items-center gap-x-4 gap-y-1 overflow-y-auto border-t border-lb-rule bg-lb-raised px-2 py-1 sm:px-4 sm:py-2"
+	class="motion-fade flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-lb-rule bg-lb-raised px-2 py-1 sm:px-4 sm:py-2 {inPanel
+		? 'border-b'
+		: 'max-h-[35dvh] overflow-y-auto'}"
 >
 	<p
 		class="min-w-0 flex-1 basis-60 text-sm text-lb-ink"
@@ -47,7 +51,7 @@
 		</strong>
 		{copy.switchSuggestion.reasons[reason ?? 'available']}
 	</p>
-	<div class="flex shrink-0 gap-2">
+	<div class="flex flex-wrap gap-2">
 		<Button
 			variant="secondary"
 			aria-label={copy.switchSuggestion.switchTo(opportunity.name, opportunity.leadingPass)}

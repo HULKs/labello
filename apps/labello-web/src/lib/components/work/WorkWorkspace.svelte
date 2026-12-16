@@ -948,6 +948,14 @@
 		);
 	});
 
+	// A choice can arrive after editing has begun. Only an empty queue can
+	// spare a row above the decision bar. Otherwise use the existing panel.
+	const prompt = $derived(
+		view.kind !== 'empty' && (wide.current ? workflowCollapsed : !workflowOpen)
+			? suggestion
+			: undefined
+	);
+
 	function switchTo() {
 		const next = suggestion;
 		if (!next) return;
@@ -963,6 +971,7 @@
 
 	function stayHere() {
 		if (!suggestion || !selection) return;
+		workflowOpen = false;
 		dismissed = { at: selection, boundary: work.boundaries };
 		void refreshChoices(selection, true);
 	}
@@ -1035,7 +1044,23 @@
 	);
 </script>
 
+{#snippet workflowSuggestion(inPanel: boolean)}
+	{#if suggestion && selection}
+		<SwitchSuggestion
+			{inPanel}
+			opportunity={suggestion}
+			kindId={taskById(schema, suggestion.taskId)?.kindId}
+			reason={choices?.suggestionReason}
+			onswitch={switchTo}
+			onstay={stayHere}
+		/>
+	{/if}
+{/snippet}
+
 {#snippet workflowList()}
+	{#if view.kind !== 'empty'}
+		{@render workflowSuggestion(true)}
+	{/if}
 	{#if schema}
 		<WorkflowPanel
 			{schema}
@@ -1218,15 +1243,37 @@
 			>
 				{#if selection}
 					<div class="flex items-center">
-						<ActionButton
-							id="toggleWorkflowPanel"
-							variant="quiet"
-							iconOnly
-							bind:ref={workflowToggle}
-							aria-expanded={wide.current ? !workflowCollapsed : workflowOpen}
+						<div
+							class="flex"
+							role={prompt ? 'region' : undefined}
+							aria-label={prompt ? workspace.switchSuggestion.region : undefined}
+							data-testid={prompt ? 'switch-suggestion' : undefined}
 						>
-							{#snippet icon()}<PanelLeft aria-hidden="true" />{/snippet}
-						</ActionButton>
+							<ActionButton
+								id="toggleWorkflowPanel"
+								variant="quiet"
+								iconOnly
+								bind:ref={workflowToggle}
+								aria-expanded={wide.current ? !workflowCollapsed : workflowOpen}
+								label={prompt ? workspace.switchSuggestion.open : undefined}
+								class={prompt
+									? 'flex-col gap-0.5 bg-lb-raised text-lb-signal ring-1 ring-lb-signal ring-inset'
+									: undefined}
+							>
+								{#snippet icon()}
+									<PanelLeft aria-hidden="true" />
+									{#if prompt}
+										<span class="text-xs leading-none">{workspace.switchSuggestion.prompt}</span>
+									{/if}
+								{/snippet}
+							</ActionButton>
+							{#if prompt}
+								<span role="status" class="sr-only">
+									{workspace.switchSuggestion.switchTo(prompt.name, prompt.leadingPass)}
+									{workspace.switchSuggestion.reasons[choices?.suggestionReason ?? 'available']}
+								</span>
+							{/if}
+						</div>
 						<ActionButton id="openTutorial" variant="quiet" iconOnly>
 							{#snippet icon()}<BookOpen aria-hidden="true" />{/snippet}
 						</ActionButton>
@@ -1500,14 +1547,8 @@
 		{/if}
 	</div>
 
-	{#if suggestion && selection}
-		<SwitchSuggestion
-			opportunity={suggestion}
-			kindId={taskById(schema, suggestion.taskId)?.kindId}
-			reason={choices?.suggestionReason}
-			onswitch={switchTo}
-			onstay={stayHere}
-		/>
+	{#if view.kind === 'empty'}
+		{@render workflowSuggestion(false)}
 	{/if}
 
 	<!-- Decision bar: one primary decision, always bottom right -->
