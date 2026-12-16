@@ -18,21 +18,24 @@ test('a late workflow suggestion keeps the image, decision and in-progress drag 
 	await openWorkInspector(page);
 	const gate = await page.evaluateHandle(() => {
 		const send = window.fetch.bind(window);
-		let release: (() => void) | undefined;
+		let pending = false;
+		let release!: () => void;
+		const wait = new Promise<void>((resolve) => {
+			release = resolve;
+		});
 		window.fetch = async (input, init) => {
 			const response = await send(input, init);
 			if (
 				input instanceof Request &&
 				new URL(input.url).pathname.endsWith('/work/queue-choices') &&
-				!release
+				((await response.clone().json()) as { suggestedTaskId?: string }).suggestedTaskId
 			) {
-				await new Promise<void>((resolve) => {
-					release = resolve;
-				});
+				pending = true;
+				await wait;
 			}
 			return response;
 		};
-		return { pending: () => !!release, show: () => release?.() };
+		return { pending: () => pending, show: release };
 	});
 	await confirm(page).click();
 	await expect(page.getByTestId('work-item')).toHaveAttribute('data-image', 'frame-2');
@@ -42,6 +45,8 @@ test('a late workflow suggestion keeps the image, decision and in-progress drag 
 	const image = canvas.locator('img');
 	const layout = () =>
 		Promise.all([canvas.boundingBox(), image.boundingBox(), confirm(page).boundingBox()]);
+	const suggestion = page.getByRole('region', { name: 'Workflow suggestion' });
+	await expect(suggestion).toHaveCount(0);
 	const before = await layout();
 	const frame = before[1]!;
 	const x = frame.x + frame.width * 0.47;
@@ -51,7 +56,14 @@ test('a late workflow suggestion keeps the image, decision and in-progress drag 
 	await page.mouse.move(x + 10, y);
 	await expect(canvas).toBeFocused();
 	await gate.evaluate((control) => control.show());
-	await expect(page.getByRole('region', { name: 'Workflow suggestion' })).toBeVisible();
+	await expect(suggestion).toBeVisible();
+	// Let layout and the viewport ResizeObserver run before checking the gesture.
+	await page.evaluate(
+		() =>
+			new Promise<void>((resolve) =>
+				requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+			)
+	);
 	await expect(canvas).toBeFocused();
 	expect(await layout()).toEqual(before);
 	await page.mouse.move(x + 30, y);
