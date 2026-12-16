@@ -8,6 +8,7 @@ import type {
 	WorkspaceItem
 } from '#lib/api/contract.js';
 import { decodeWorkspaceItem } from '#lib/api/decode.js';
+import { rapidDiscovery } from './discoveries.js';
 import { recordedWork } from '#lib/dev/fixtures.js';
 import { MemoryDrafts } from '#lib/test/memory-drafts.js';
 import { baselineOf, baseFingerprint, itemContent, type WorkContent } from './content.js';
@@ -432,6 +433,15 @@ describe('displayed conversion discoveries', () => {
 	const current = add('prior', 0.2),
 		next = add('next', 0.7);
 	const both = { kind: 'overview' as const, changes: [current, next] };
+
+	it('resumes on the next fresh hit if a press spanned the preceding save', async () => {
+		const { work } = await open('annotation', overview());
+		if (work.view.kind !== 'claimed') throw new Error('Expected the Overview lease');
+		const item = work.view.item;
+		const resumed = { kind: 'overview' as const, changes: [...both.changes, add('third', 0.9)] };
+		expect(rapidDiscovery(item, both, resumed)).toEqual({ saving: 'prior', next: 'next' });
+		expect(rapidDiscovery(item, both, both)).toBeUndefined();
+	});
 
 	it('drains a burst in order across a lost receipt and leaves the last placement editable', async () => {
 		const { work, server, sent, seen, answers, confirmation, store } = await open(

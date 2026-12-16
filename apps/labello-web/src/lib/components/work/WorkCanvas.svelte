@@ -295,7 +295,7 @@
 			editable &&
 			projection.capabilities.includes('createDiscovery') &&
 			(!first ||
-				(changes.length === 1 &&
+				(changes.slice(1).every((change) => change.kind === 'add') &&
 					first.kind !== 'remove' &&
 					first.geometry.kind === 'pose' &&
 					first.geometry.slots.length === 1 &&
