@@ -171,6 +171,15 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 		return selectablePoses(this.draft).length;
 	}
 
+	/** Context contributes visible marks, but never a keyboard target or selection ordinal. */
+	get contextSummary(): string | undefined {
+		const count = this.draft.objects.filter(
+			(object) =>
+				object.role === 'context' && this.templateOf(object) && object.slots.some(hasPoint)
+		).length;
+		return count ? copy.contextSummary(count, this.objectCount) : undefined;
+	}
+
 	get canDeletePose(): boolean {
 		return !!this.selected && this.selected.removable !== false && this.canEdit && !this.gesture;
 	}
@@ -634,7 +643,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 	/** One sentence a screen reader can act on: the selected pose, its answers and the next point. */
 	get description(): string {
 		const poses = selectablePoses(this.draft);
-		const parts: string[] = [copy.poseCount(poses.length)];
+		const parts: string[] = [this.contextSummary ?? copy.poseCount(poses.length)];
 		const selected = this.selected;
 		const template = this.activeTemplate;
 		if (selected) {

@@ -22,6 +22,7 @@
 
 	const id = $props.id();
 	const objects = $derived(selectablePoses(editor.draft));
+	const contextSummary = $derived(editor.contextSummary);
 	let list = $state<HTMLUListElement>();
 	let focusIndex = $state(0);
 	const current = $derived(
@@ -67,6 +68,9 @@
 	}
 </script>
 
+{#if contextSummary}
+	<p class="px-4 text-sm text-lb-muted">{contextSummary}</p>
+{/if}
 {#if objects.length}
 	<ul
 		bind:this={list}
@@ -128,6 +132,6 @@
 			</li>
 		{/each}
 	</ul>
-{:else}
+{:else if !contextSummary}
 	<p class={cn('px-4 py-3 text-sm text-lb-muted', className)}>{copy.noPoses}</p>
 {/if}

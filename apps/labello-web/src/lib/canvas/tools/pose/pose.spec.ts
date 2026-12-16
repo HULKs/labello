@@ -806,9 +806,24 @@ describe('pose editor slot entry', () => {
 		expect(editor.selectedId).toBe('a');
 	});
 
+	it('counts only visible reference poses and keeps them out of keyboard navigation', () => {
+		const context = poseVectors.poses[2]!;
+		const { editor } = editorFor({
+			objects: [
+				context,
+				{ ...context, id: 'empty', slots: context.slots.map(() => ({ state: 'absent' })) },
+				{ ...context, id: 'unknown', template: 'missing' }
+			]
+		});
+		expect(editor.description).toContain('1 pose shown for reference.');
+		expect(editor.objectCount).toBe(0);
+		editor.select(context.id);
+		expect(editor.selectedId).toBeUndefined();
+	});
+
 	it('describes the selected pose and the next point in words', () => {
 		const { editor } = editorFor({ objects: structuredClone(poseVectors.poses) });
-		expect(editor.description).toContain('2 poses.');
+		expect(editor.description).toContain('3 poses. 1 for reference, 2 selectable.');
 		expect(editor.description).toContain('Answer any point to start a new pose.');
 		editor.select('b');
 		expect(editor.description).toContain('Robot 2 selected, 2 of 2.');

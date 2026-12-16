@@ -110,6 +110,10 @@ test('reacquires the selected guide and creates, edits and removes individual di
 	await expect(page.getByTestId('work-item')).toHaveCount(0);
 	await openWorkflow(page, 'discovered-robots', 'Overview');
 	await expect(progress(page)).toContainText('2 of 2 guides resolved');
+	await expect(canvas(page).locator('[data-form="context"] [data-mark="point"]')).toHaveCount(2);
+	await expect(canvas(page)).toHaveAccessibleDescription(/^2 poses shown for reference\./);
+	await expect(page.getByTestId('work-inspector')).toContainText('2 poses shown for reference.');
+	await expect(page.getByTestId('pose-list')).toHaveCount(0);
 	await progress(page).scrollIntoViewIfNeeded();
 	await page.screenshot({ path: test.info().outputPath('overview.png'), animations: 'disabled' });
 	const boxOption = progress(page).getByRole('radio', { name: 'Select source box 2' });
@@ -192,6 +196,13 @@ test('reacquires the selected guide and creates, edits and removes individual di
 	);
 	expect(second).toMatchObject({ outcome: 'committed', discoveryId: expect.any(String) });
 	await expect(progress(page)).toContainText('2 discoveries');
+	await expect(canvas(page)).toHaveAccessibleDescription(
+		/^4 poses\. 2 for reference, 2 selectable\./
+	);
+	await expect(page.getByTestId('work-inspector')).toContainText(
+		'4 poses. 2 for reference, 2 selectable.'
+	);
+	await expect(page.getByTestId('pose-list').getByRole('option')).toHaveCount(2);
 	await expect(progress(page)).toContainText('Overview unconfirmed');
 	if (second.outcome !== 'committed' || !second.discoveryId)
 		throw new Error('Missing discovery receipt');
