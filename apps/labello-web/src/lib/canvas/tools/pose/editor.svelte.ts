@@ -82,6 +82,8 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 	canCreate = $state(false);
 	/** A staged discovery must be saved or discarded before switching objects. */
 	pendingObject = $state<string>();
+	/** During a save the host may accept blank hits without unlocking the draft. */
+	onBlank = $state<(id: string, point: Point, image: Size) => void>();
 	/** The visible part of the image, kept by the overlay, so list answers can place without a pointer. */
 	visible: Rect | undefined;
 	image: Size | undefined;
@@ -109,7 +111,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 
 	/** Select only. Turning it on abandons any gesture in flight (CNV-08). */
 	set readOnly(value: boolean) {
-		if (value) this.cancel();
+		if (value && !this.readOnly) this.cancel();
 		this.#readOnly = value;
 	}
 
@@ -209,7 +211,8 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 
 	/** Replace the draft from the host (a claim, a recovered draft). Clears undo. */
 	load(draft: PoseDraft, options: { keepSelection?: boolean } = {}): void {
-		this.cancel();
+		// A receipt on this image may land between press and release.
+		if (!this.onBlank || this.gesture?.kind !== 'place' || !options.keepSelection) this.cancel();
 		this.draft = draft;
 		this.#history.clear();
 		this.#revision += 1;
@@ -506,6 +509,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 			pointer: input.pointer,
 			selectedId: this.selectedId,
 			canPlace: this.#canPlace,
+			allowBlank: this.readOnly && !!this.onBlank,
 			readOnly: this.readOnly
 		});
 		return hit.kind === 'point' && this.pendingObject && hit.id !== this.pendingObject
@@ -540,7 +544,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 
 	pointerMove(input: ToolPointer, frame: ToolFrame): void {
 		const gesture = this.gesture;
-		if (!gesture || this.readOnly) return;
+		if (!gesture || (this.readOnly && (!this.onBlank || gesture.kind !== 'place'))) return;
 		this.gesture = updatePoseGesture(gesture, input.point, frame.image);
 	}
 
@@ -548,7 +552,14 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 		const gesture = this.gesture;
 		if (!gesture) return;
 		this.gesture = undefined;
-		if (this.readOnly || gesture.kind === 'select') return;
+		if (gesture.kind === 'select') return;
+		if (this.readOnly) {
+			if (gesture.kind === 'place' && this.onBlank) {
+				const finished = updatePoseGesture(gesture, input.point, frame.image);
+				if (finished.kind === 'place') this.onBlank(this.#newId(), finished.preview, frame.image);
+			}
+			return;
+		}
 		const finished = updatePoseGesture(gesture, input.point, frame.image);
 		this.image = frame.image;
 		if (finished.kind === 'move') {

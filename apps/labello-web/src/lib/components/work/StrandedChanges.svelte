@@ -50,7 +50,7 @@
 					choice === JSON.stringify([entry.id, localId]) &&
 					work.recoverablePlacement(seen, entry, localId)
 				) {
-					return { entry, localId, next: entry.discoveryAttempt.next === localId };
+					return { entry, localId, next: entry.discoveryAttempt.saving !== localId };
 				}
 			}
 		}
@@ -136,7 +136,7 @@
 								{#each entry.geometry.changes as change (change.annotationId)}
 									{#if change.kind !== 'remove'}
 										<p>
-											{copy.discovery.name(change.annotationId === entry.discoveryAttempt.next)} · {copy.stranded.values(
+											{copy.discovery.name(change.annotationId !== entry.discoveryAttempt.saving)} · {copy.stranded.values(
 												change.geometry
 											)}
 										</p>
@@ -148,7 +148,9 @@
 													value={JSON.stringify([entry.id, change.annotationId])}
 													bind:group={choice}
 												/>
-												{copy.discovery.select(change.annotationId === entry.discoveryAttempt.next)}
+												{copy.discovery.select(
+													change.annotationId !== entry.discoveryAttempt.saving
+												)}
 											</label>
 										{/if}
 									{:else}

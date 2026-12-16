@@ -997,6 +997,8 @@ export const work = {
 		copied: 'Copied the discovery input',
 		discard:
 			'Discarding deletes the listed input from this device. Saved discoveries on the server keep their current versions.',
+		saving: (count: number) =>
+			count > 1 ? `Saving discoveries · ${count - 1} waiting` : 'Saving discovery…',
 		saved: 'Discovery saved.',
 		next: 'Discovery saved. Your next placement is ready to edit.',
 		removed: 'Discovery removed.',
