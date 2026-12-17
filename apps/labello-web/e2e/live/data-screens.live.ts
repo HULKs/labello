@@ -822,8 +822,17 @@ test('Inspect keeps the last complete marks after a transient refresh failure, b
 		'aria-disabled',
 		'true'
 	);
-	failure = undefined;
-	await alert.getByRole('button', { name: 'Retry' }).click();
+	// Keep background reads failing until the click reaches Retry. Capture runs
+	// before the app's handler, so its refetch can recover the annotations.
+	const retryButton = alert.getByRole('button', { name: 'Retry' });
+	await page.exposeFunction('restoreAnnotations', () => {
+		failure = undefined;
+	});
+	await retryButton.evaluate((button) => {
+		const { restoreAnnotations } = window as typeof window & { restoreAnnotations: () => void };
+		button.addEventListener('click', () => restoreAnnotations(), { capture: true, once: true });
+	});
+	await retryButton.click();
 	await expect(overlay.getByRole('img')).toHaveCount(2);
 	await expect(alert).toHaveCount(0);
 	failure = { status: 403 };
