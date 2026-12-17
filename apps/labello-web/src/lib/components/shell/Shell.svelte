@@ -23,7 +23,7 @@
 	import { overlayFrom, withOverlay, type Overlay } from '#lib/navigation/overlays.js';
 	import { queryKeys } from '#lib/query.js';
 	import { PreferencesEditor, providePreferences } from '#lib/settings/preferences.svelte.js';
-	import { catalog as catalogCopy, shell, work as workCopy } from '#lib/strings/en.js';
+	import { catalog as catalogCopy, shell, work as workCopy, workspace } from '#lib/strings/en.js';
 	import { WorkCoordinator } from '#lib/work/coordinator.svelte.js';
 	import { workSessionGuard } from '#lib/work/session-barrier.js';
 	import { routeKind, workflowFromRoute } from '#lib/work/route.js';
@@ -262,6 +262,18 @@
 			(signOutPhase === 'preparing' && !work.selection && !work.leavingLosesInput)
 	);
 	let stay = $state<HTMLElement | null>(null);
+
+	// Work routes share a title here. A blocked route has no page to
+	// replace the previous title, so clear it at the same gate as the content.
+	const shellTitle = $derived.by(() => {
+		if (access.kind !== 'allowed') return shell.product;
+		const kind = routeKind(page.route.id);
+		if (!kind || need.kind !== 'dataset') return;
+		const dataset = catalog?.find((entry) => entry.datasetId === need.datasetId);
+		return dataset && !closingWork
+			? `${workspace.destination[kind]} · ${dataset.name} · ${shell.product}`
+			: shell.product;
+	});
 
 	$effect(() => {
 		if (signingOut) return;
@@ -624,6 +636,10 @@
 		}
 	}
 </script>
+
+<svelte:head>
+	{#if shellTitle}<title>{shellTitle}</title>{/if}
+</svelte:head>
 
 <!-- Device cleanup and outstanding reservations can outlive the work route. -->
 <svelte:window
