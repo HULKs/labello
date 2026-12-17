@@ -474,6 +474,39 @@ test.describe('desktop', () => {
 		]);
 	});
 
+	test('Overview starts another pose from the button, shortcut or action search without submitting', async ({
+		page
+	}) => {
+		await open(page, 'Robot pose, Overview');
+		await openWorkInspector(page);
+		const view = canvas(page);
+		const add = page.getByRole('button', { name: 'Add missing object', exact: true });
+		const points = page.getByTestId('point-list');
+		const poses = page.getByTestId('pose-list').getByRole('option');
+		await view.press('Enter');
+		await expect(add).toBeDisabled();
+		await view.press('m');
+		await expect(points).toContainText('1 of 5');
+		for (let i = 1; i < 5; i++) await view.press('Enter');
+		await expect(add).toBeEnabled();
+		await add.click();
+		await expect(points).toContainText('New pose');
+		await poses.first().click();
+		await view.press('m');
+		await expect(points).toContainText('New pose');
+		await poses.first().click();
+		await view.press('Control+k');
+		await expect(page.getByRole('dialog', { name: 'Search actions' })).toBeVisible();
+		await page.keyboard.type('Add missing object');
+		await page.keyboard.press('Enter');
+		await expect(points).toContainText('New pose');
+		await expect(view).toBeFocused();
+		for (let i = 0; i < 5; i++) await page.keyboard.press('Enter');
+		await expect(poses).toHaveCount(2);
+		await expect(points).toContainText('5 of 5');
+		expect((await commands(page)).every(({ intent }) => intent.kind === 'saveDraft')).toBe(true);
+	});
+
 	test('D10: Not present on the optional first keypoint of an empty pose is kept', async ({
 		page
 	}) => {

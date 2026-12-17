@@ -669,6 +669,30 @@ describe('pose editor slot entry', () => {
 		expect(editor.selectedId).toBe('new-2');
 	});
 
+	it('forwards only blank releases during a save, including a press spanning a receipt', () => {
+		const { editor, changes } = editorFor({ objects: structuredClone(poseVectors.poses) });
+		const f = frame();
+		const blank = { point: { x: 50, y: 50 }, pointer: 'pen' as const };
+		const hit = { point: { x: 806, y: 496 }, pointer: 'pen' as const };
+		const queued: unknown[] = [];
+		editor.readOnly = true;
+		expect(editor.pointerDown(blank, f)).toBe(false);
+		expect(editor.description).toContain('View only.');
+		editor.onBlank = (id, point) => queued.push({ id, point });
+		expect(editor.description).toContain('Click blank image space to queue another discovery.');
+		expect(editor.description).not.toContain('View only.');
+		editor.pointerDown(hit, f);
+		editor.pointerUp(blank, f);
+		editor.pointerDown(blank, f);
+		editor.cancel();
+		editor.pointerUp(blank, f);
+		expect(editor.pointerDown(blank, f)).toBe(true);
+		editor.load(editor.draft, { keepSelection: true });
+		editor.pointerUp(blank, f);
+		expect(queued).toEqual([{ id: 'new-1', point: blank.point }]);
+		expect(changes).toEqual([]);
+	});
+
 	it('moves a placed point with the pointer without changing its state or the cursor', () => {
 		const { editor, changes } = editorFor({ objects: structuredClone(poseVectors.poses) });
 		const f = frame();
@@ -693,6 +717,71 @@ describe('pose editor slot entry', () => {
 		editor.pointerMove({ point: { x: 500, y: 500 }, pointer: 'mouse' }, f);
 		editor.cancel();
 		expect(changes).toHaveLength(0);
+	});
+
+	it('adds on blank space after selecting or dragging a single point and keeps each edit undoable', () => {
+		const single = { ...template, slots: template.slots.slice(0, 1), edges: [] };
+		const { editor } = editorFor({ templates: [single] });
+		const first = { x: 100, y: 200 };
+		const second = { x: 400, y: 200 };
+		const moved = { x: 450, y: 250 };
+		step(editor, { place: first });
+		step(editor, { place: first });
+		expect(editor.activeSlot).toBe(0);
+		step(editor, { place: second });
+		expect(editor.draft.objects).toHaveLength(2);
+		editor.pointerDown({ point: second, pointer: 'mouse' }, frame());
+		editor.pointerUp({ point: moved, pointer: 'mouse' }, frame());
+		step(editor, { place: { x: 600, y: 200 } });
+		expect(editor.draft.objects).toHaveLength(3);
+		editor.undo();
+		expect(editor.draft.objects.map((object) => object.slots[0])).toEqual([
+			{ state: 'positioned', point: first },
+			{ state: 'positioned', point: moved }
+		]);
+		editor.undo();
+		expect(editor.draft.objects[1]?.slots[0]).toEqual({ state: 'positioned', point: second });
+	});
+
+	it('honors explicit single-point replacement once and keeps edits in a fixed object', () => {
+		const single = { ...template, slots: template.slots.slice(0, 1), edges: [] };
+		const { editor } = editorFor({ templates: [single] });
+		step(editor, { place: { x: 100, y: 200 } });
+		editor.selectSlot(0);
+		step(editor, { place: { x: 300, y: 200 } });
+		expect(editor.objectCount).toBe(1);
+		expect(editor.selected?.slots[0]).toMatchObject({ point: { x: 300, y: 200 } });
+		step(editor, { place: { x: 500, y: 200 } });
+		expect(editor.objectCount).toBe(2);
+		editor.canCreate = false;
+		step(editor, { place: { x: 500, y: 200 } });
+		step(editor, { place: { x: 700, y: 200 } });
+		expect(editor.selected?.slots[0]).toMatchObject({ point: { x: 700, y: 200 } });
+		expect(editor.objectCount).toBe(2);
+	});
+
+	it('only leaves a complete pose when creation is allowed and keeps the draft intact', () => {
+		const { editor, changes } = editorFor();
+		const escape = () => editor.keydown({ key: 'Escape' } as KeyboardEvent, frame());
+		step(editor, { place: { x: 100, y: 200 } });
+		expect(escape()).toBe(false);
+		expect(editor.startPose()).toBe(false);
+		for (const x of [300, 500, 700]) step(editor, { place: { x, y: 200 } });
+		const draft = editor.draft;
+		editor.pendingObject = editor.selectedId;
+		editor.canCreate = false;
+		expect(editor.startPose()).toBe(false);
+		editor.canCreate = true;
+		editor.readOnly = true;
+		expect(escape()).toBe(false);
+		expect(editor.startPose()).toBe(false);
+		expect(editor.selectedId).toBe('new-1');
+		editor.readOnly = false;
+		expect(escape()).toBe(true);
+		expect(editor.creating).toBe(true);
+		expect(editor.activeSlot).toBe(0);
+		expect(editor.draft).toBe(draft);
+		expect(changes).toHaveLength(4);
 	});
 
 	it('enters points without a pointer: comma, period, Enter and arrows, grouped for undo', () => {

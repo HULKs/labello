@@ -35,8 +35,18 @@ During rapid placement, each pending discovery keeps its own draft label.
   to the leased image.
 - To add a pose without a source box, place its points and choose **Save discovery**.
   With a one-point template, the next click on blank image space saves the current
-  discovery and starts another.
+  discovery and starts another. You can keep placing points while earlier
+  discoveries save. Labello queues them on this device and saves them in order,
+  leaving the last one editable. Choose **Save discovery** for that last point.
 - Choose **Submit image** after every box is resolved. Saving discoveries does not submit.
+
+For a multi-point template, finish and save each discovery before starting the next.
+For a one-point template, clicking blank space still adds a new pose after you
+drag a point. To reposition a point, drag it, use the arrow keys, or select its
+name in the Inspector and click its new position. **Add missing object** in the
+Inspector or action search (default shortcut `M`) leaves point editing without
+saving. Escape on the canvas also leaves a completed selection when a new pose
+is available.
 
 A discovery lost between a save and its reply can be compared with the remembered
 input and restored as a draft. Previous can reopen a submitted Overview. Submitting

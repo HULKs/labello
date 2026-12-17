@@ -74,22 +74,25 @@ export function rapidDiscovery(
 	if (
 		item.editor?.template?.keypoints.length !== 1 ||
 		before?.kind !== 'overview' ||
-		before.changes.length !== 1 ||
+		!before.changes.length ||
 		after.kind !== 'overview' ||
-		after.changes.length !== 2
+		after.changes.length !== before.changes.length + 1
 	)
 		return;
 	const prior = before.changes[0]!;
 	const staged = after.changes.find((change) => change.annotationId === prior.annotationId);
-	const next = after.changes.find((change) => change.annotationId !== prior.annotationId);
+	// A press that began while saving can end after the receipt. The action
+	// gate retains that placement as a draft until a fresh press can save.
+	const queued = after.changes.filter((change) => change.annotationId !== prior.annotationId);
+	const next = queued[0];
 	if (
 		!staged ||
 		prior.kind === 'remove' ||
 		prior.geometry.kind !== 'pose' ||
 		prior.geometry.slots.length !== 1 ||
-		next?.kind !== 'add' ||
+		!next ||
 		!discoveryCommand(item, staged) ||
-		!discoveryCommand(item, next)
+		queued.some((change) => change.kind !== 'add' || !discoveryCommand(item, change))
 	)
 		return;
 	return { saving: prior.annotationId, next: next.annotationId };
