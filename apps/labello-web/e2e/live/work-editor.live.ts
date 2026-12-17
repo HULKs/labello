@@ -105,12 +105,18 @@ test('reacquires the selected guide and creates, edits and removes individual di
 		.click();
 	for (let index = 0; index < 2; index++) {
 		await expect(progress(page)).toContainText(`${index} of 2 guides resolved`);
+		await expect
+			.poll(async () => Number(await canvas(page).getAttribute('data-zoom')))
+			.toBeGreaterThan(1);
 		await saveGuide(page);
 	}
 	await expect(page.getByTestId('work-item')).toHaveCount(0);
 	await openWorkflow(page, 'discovered-robots', 'Overview');
 	await expect(progress(page)).toContainText('2 of 2 guides resolved');
 	await progress(page).scrollIntoViewIfNeeded();
+	// This is the same image as the two guides. The first Overview must show both.
+	await expect(canvas(page)).toHaveAttribute('data-zoom', '1');
+	await expect(canvas(page).locator('img')).toBeInViewport({ ratio: 0.999 });
 	await page.screenshot({ path: test.info().outputPath('overview.png'), animations: 'disabled' });
 	const boxOption = progress(page).getByRole('radio', { name: 'Select source box 2' });
 	await boxOption.press('Space');

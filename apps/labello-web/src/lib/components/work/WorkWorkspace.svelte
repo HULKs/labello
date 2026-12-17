@@ -358,8 +358,10 @@
 	});
 	$effect(() => () => source.dispose());
 	$effect(() => {
-		const size = source.original;
-		controller.setImage(size, size ? source.shown?.imageId : undefined);
+		// Overview starts fitted even when it reuses the last Objects image.
+		// Keep the same view through edits, saves and detail swaps within a pass.
+		const image = source.shown;
+		controller.setImage(source.original, image ? `${pass}/${image.imageId}` : undefined);
 	});
 	// New objects default to the workflow's first class.
 	$effect(() => {
