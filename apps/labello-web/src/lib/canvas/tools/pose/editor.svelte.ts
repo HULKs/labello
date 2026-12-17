@@ -80,6 +80,8 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 	gesture = $state.raw<PoseGesture | undefined>();
 	classId = $state('');
 	canCreate = $state(false);
+	/** All local discoveries awaiting a receipt, including queued placements after the active one. */
+	pendingDiscoveryIds = $state.raw<readonly string[]>([]);
 	/** A staged discovery must be saved or discarded before switching objects. */
 	pendingObject = $state<string>();
 	/** During a save the host may accept blank hits without unlocking the draft. */
@@ -190,6 +192,15 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 
 	get objectCount(): number {
 		return selectablePoses(this.draft).length;
+	}
+
+	/** Context contributes visible marks, but never a keyboard target or selection ordinal. */
+	get contextSummary(): string | undefined {
+		const count = this.draft.objects.filter(
+			(object) =>
+				object.role === 'context' && this.templateOf(object) && object.slots.some(hasPoint)
+		).length;
+		return count ? copy.contextSummary(count, this.objectCount) : undefined;
 	}
 
 	get canDeletePose(): boolean {
@@ -674,7 +685,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 	/** One sentence a screen reader can act on: the selected pose, its answers and the next point. */
 	get description(): string {
 		const poses = selectablePoses(this.draft);
-		const parts: string[] = [copy.poseCount(poses.length)];
+		const parts: string[] = [this.contextSummary ?? copy.poseCount(poses.length)];
 		const selected = this.selected;
 		const template = this.activeTemplate;
 		if (selected) {

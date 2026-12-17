@@ -26,6 +26,10 @@ before another version is saved.
 ## Finish the image in Overview
 
 Overview shows the image's resolved boxes, remaining guides and added poses.
+The Inspector and canvas description count visible poses from resolved boxes as
+references. Only selectable poses, such as editable discoveries, get list entries.
+New or edited discoveries show **Discovery draft** until the saved version appears.
+During rapid placement, each pending discovery keeps its own draft label.
 
 - Select a resolved box and choose **Revisit source box** to edit it. Saving it returns
   to the leased image.
